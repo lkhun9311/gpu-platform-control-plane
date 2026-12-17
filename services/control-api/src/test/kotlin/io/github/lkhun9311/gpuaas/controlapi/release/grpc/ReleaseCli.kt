@@ -91,6 +91,12 @@ fun main(args: Array<String>) {
                     }
                 }
                 "rollback", "rollback-follow" -> {
+                    // The expected UID and generation come as a pair or not at all, because one without the other would
+                    // be dropped and the rollback sent unconditionally.
+                    if (args.size != 5 && args.size != 7) {
+                        System.err.println("usage: <host:port> <user> $verb <namespace> <name> [<expected uid> <expected generation>]")
+                        exitProcess(2)
+                    }
                     val r = stub.rollbackRelease(
                         rollbackReleaseRequest {
                             deployment = ref

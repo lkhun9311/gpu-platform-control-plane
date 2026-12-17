@@ -21,7 +21,11 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.github.lkhun9311.gpuaas.controlapi.config.Role
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
+import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
@@ -41,6 +45,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -127,7 +132,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace)
             .addToAnnotations(
                 RELEASE_ANNOTATION,
-                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":""}""",
+                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":"","modelName":"chat"}""",
             )
             .build()
         previous?.let { d.metadata.annotations[PREVIOUS_RELEASE_ANNOTATION] = it }
@@ -524,15 +529,19 @@ class ModelReleaseGrpcTest : PostgresTest() {
             assertCode(statusOf { rollback("alice", name = name) }, Status.Code.FAILED_PRECONDITION)
             assertThat(storageUri(obj(name = name))).isEqualTo("stub://chat/r1")
         }
+        // The same deployment with a whole record rolls back, so each refusal above is the record's and not the fixture's.
+        deployment("serving-a", "whole", previous = """{"id":"r0","storageUri":"stub://chat/r0","image":"engine:v0","modelRevision":""}""")
+        assertThat(rollback("alice", name = "whole").current.storageUri).isEqualTo("stub://chat/r0")
     }
 
     /**
-     * The two namespace rules, routing and sole ownership, are read from one list of the policies.
-     * Two lists could disagree when policies change between them, and a write could then pass without any one state of
-     * the cluster satisfying both rules.
+     * Each check reads routing and sole ownership from one list of the policies, and a write checks twice: before the
+     * object is read, and again after it.
+     * Two lists within one check could disagree when policies change between them, and a write could then pass without
+     * any one state of the cluster satisfying both rules.
      */
     @Test
-    fun oneCallReadsThePoliciesOnce() {
+    fun eachCheckReadsThePoliciesOnce() {
         while (mockServer.takeRequest(50, TimeUnit.MILLISECONDS) != null) {
             // Drains the fixtures' requests.
         }
@@ -544,7 +553,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 lists++
             }
         }
-        assertThat(lists).isEqualTo(1)
+        assertThat(lists).isEqualTo(2)
     }
 
     /**
@@ -678,6 +687,47 @@ class ModelReleaseGrpcTest : PostgresTest() {
         editSpec { (it["model"] as MutableMap<String, Any?>)["name"] = "chat-renamed" }
         assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
         assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+    }
+
+    /**
+     * A namespace handed to another tenant after the first check, and before the object is read, is not written by the
+     * tenant that held it: the check is made again after the read, because the object's version guards only the object.
+     */
+    @Test
+    fun aNamespaceReassignedDuringTheCallIsNotWritten() {
+        val live = KubernetesTenantNamespaces(client)
+        var reads = 0
+        val racing = object : TenantNamespaces {
+            override fun read(): TenantNamespaces.Policies {
+                val snapshot = live.read()
+                if (reads++ == 0) {
+                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                    policy("team-a", "serving-z")
+                    policy("team-c", "serving-a")
+                }
+                return snapshot
+            }
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+            .isInstanceOf(ReleaseDeniedException::class.java)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
+    }
+
+    /**
+     * After the route was renamed outside this API, what serves is no longer the recorded release, so the next release
+     * keeps it as an unnamed predecessor rather than under the old route's release ID.
+     */
+    @Test
+    fun aRenamedRouteIsKeptUnderNoReleaseName() {
+        create("alice", "stub://chat/r2", "r2")
+        @Suppress("UNCHECKED_CAST")
+        editSpec { (it["model"] as MutableMap<String, Any?>)["name"] = "chat-renamed" }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val r3 = create("alice", "stub://chat/r3", "r3")
+        assertThat(r3.previous.storageUri).isEqualTo("stub://chat/r2")
+        assertThat(r3.previous.releaseId).isEmpty()
     }
 
     // --- authorisation -------------------------------------------------------------------------------------------

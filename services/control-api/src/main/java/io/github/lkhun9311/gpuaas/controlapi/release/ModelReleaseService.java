@@ -45,6 +45,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             throw new InvalidRequestException("release.storage_uri is required");
         }
         DeploymentState state = find(namespace, name);
+        reauthorize(caller, namespace);
         requireWritable(state);
         if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
@@ -75,6 +76,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         requireRef(namespace, name);
         authorize(caller, namespace, true);
         DeploymentState state = find(namespace, name);
+        reauthorize(caller, namespace);
         // The caller names the release it decided to revert, so a release another caller made since is not reverted
         // in its place; this is checked before anything else, because a mismatch means the decision is out of date.
         RolloutStatus at = state.status();
@@ -92,8 +94,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // what preceded the release that runs, and restoring it would overwrite that change with unrelated history.
         // The model name is part of it, because the gateway routes by that name, and the kept weights restored under
         // another name would serve another route.
-        if (state.recorded() == null || !state.recorded().servesSameAs(state.spec())
-                || !state.modelName().equals(state.recordedModelName())) {
+        if (!state.recordedStillServes()) {
             throw new ReleaseStateException(
                     "the spec was changed outside this API since the last release, so the kept release did not precede it");
         }
@@ -153,6 +154,17 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (!allowed) {
             throw new ReleaseDeniedException();
         }
+    }
+
+    /**
+     * Checks the namespace rule again after the object was read.
+     * The write is conditional on the object's version, which says nothing about the policies, so a namespace handed
+     * to another tenant between the first check and the read would otherwise be written by the tenant that held it.
+     * What is left is the time between this read of the policies and the write, which the apiserver gives no way to
+     * close across two objects.
+     */
+    private void reauthorize(Caller caller, String namespace) {
+        authorize(caller, namespace, true);
     }
 
     /**

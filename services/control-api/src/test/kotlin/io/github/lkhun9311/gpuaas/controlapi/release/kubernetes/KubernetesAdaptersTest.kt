@@ -6,6 +6,7 @@ import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
@@ -67,5 +68,26 @@ class KubernetesAdaptersTest {
 
         val next = ModelRelease("r2", "stub://chat/r2", "engine:v1", "b".repeat(40))
         assertThatThrownBy { adapter.write(read, next, read.serving()) }.isInstanceOf(ConcurrentReleaseException::class.java)
+    }
+
+    /**
+     * An apiserver that throttles with 429 past the client's retries is busy, not broken: the pipeline should back off
+     * and call again, so it surfaces as ClusterUnavailableException and not as a fault.
+     */
+    @Test
+    fun aThrottlingApiserverIsUnavailable() {
+        val busy = KubernetesMockServer(false)
+        busy.init()
+        try {
+            busy.expect().get().withPath("/apis/platform.lkhun9311.github.io/v1/gpuquotapolicies")
+                .andReturn(429, "{}").always()
+            val config = ConfigBuilder().withMasterUrl(busy.url("/")).withRequestRetryBackoffLimit(0).build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                assertThatThrownBy { KubernetesTenantNamespaces(c).read() }
+                    .isInstanceOf(ClusterUnavailableException::class.java)
+            }
+        } finally {
+            busy.destroy()
+        }
     }
 }

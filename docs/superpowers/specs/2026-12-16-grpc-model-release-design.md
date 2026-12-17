@@ -183,9 +183,9 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (27) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (29) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (2) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a poll interval under 1ms is refused |
-| `KubernetesAdaptersTest` (2) | an apiserver that gives no HTTP answer is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched |
+| `KubernetesAdaptersTest` (3) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
 the controller would write; the kind rehearsal is where the real controller answers.
@@ -249,6 +249,16 @@ A third review round (codex, the same settings) raised six more; all were fixed,
 | 22 | P2: the rehearsal defaulted to the shared `kind-platform` | none; a default is not a behaviour a test can pin | `TARGET=throwaway` is the default, `platform` an opt-in |
 | 23 | P3: the annotation decoder read the first of two concatenated records | a case added to `aMalformedKeptReleaseIsTreatedAsAbsent`: "the call succeeded" | Jackson's `FAIL_ON_TRAILING_TOKENS` |
 | 24 | P3: the contract golden could not tell a client stream from a unary request | `a client stream renders differently from a unary request`: duplicate lines | the request's streaming modifier is rendered too |
+
+The fourth and last review round raised five more; all were fixed, and no further round was run.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 25 | P2: a namespace handed to another tenant between the check and the read is written by the tenant that held it | `aNamespaceReassignedDuringTheCallIsNotWritten`: nothing thrown | the namespace rule is checked again after the object is read; the gap between that check and the write remains, as the apiserver offers no condition across two objects |
+| 26 | P2: after an outside route rename the next release kept the old route's release ID | `aRenamedRouteIsKeptUnderNoReleaseName`: was `r2` | the recorded release counts only under the model name it was released for |
+| 27 | P2: the rehearsal client dropped an unpaired expected UID and rolled back unconditionally | none in the unit suite; after the fix the client refuses a UID given without a generation, printing its usage line before connecting | the expected UID and generation come as a pair or not at all |
+| 28 | P2: a 429 that outlasted the client's retries answered `INTERNAL` | `aThrottlingApiserverIsUnavailable`: not `ClusterUnavailableException` | 429 is `UNAVAILABLE` |
+| 29 | P3: the malformed-record test passed on the fixture's missing model name, not on the record | the fixture now records the name and a whole record rolls back; turning off trailing-token rejection turns the test red | fixture corrected |
 
 ## Kind rehearsal
 

@@ -30,10 +30,16 @@ public record DeploymentState(
 
     /**
      * The release the spec serves now.
-     * The recorded name is kept only while the spec still serves what it named, so an edit made outside this API is
-     * reported, and kept as a rollback target, under no name rather than under the name of what it replaced.
+     * The recorded name is kept only while the spec still serves what it named, under the model name it was released
+     * for, so an edit made outside this API, a renamed route included, is reported, and kept as a rollback target,
+     * under no name rather than under the name of what it replaced.
      */
     public ModelRelease serving() {
-        return recorded != null && recorded.servesSameAs(spec) ? recorded : spec.named("");
+        return recordedStillServes() ? recorded : spec.named("");
+    }
+
+    /** Whether the spec still serves the recorded release, under the model name the gateway routed it by. */
+    public boolean recordedStillServes() {
+        return recorded != null && recorded.servesSameAs(spec) && modelName.equals(recordedModelName);
     }
 }

@@ -234,11 +234,12 @@ private class Policies(private val policies: List<GenericKubernetesResource>) : 
  * Fabric8 reports a request that got no HTTP response, a refused connection for one, as code -1 (0 in older paths).
  * A 403 from the apiserver is left alone: it means this service's own RBAC is wrong, which is a fault, not an outage.
  * An interrupt at the call's deadline also arrives as code -1; ClusterCalls recognises it by its cause first.
+ * A 429 that outlasted the client's own retries is throttling, which a caller should back off from and retry as well.
  */
 private fun <T> kube(block: () -> T): T = try {
     block()
 } catch (e: KubernetesClientException) {
-    if (e.code <= 0 || e.code >= 500) {
+    if (e.code <= 0 || e.code == 429 || e.code >= 500) {
         throw ClusterUnavailableException("the Kubernetes API is unavailable", e)
     }
     throw e
