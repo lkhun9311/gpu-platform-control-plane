@@ -186,9 +186,11 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (29) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (30) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (2) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a poll interval under 1ms is refused |
-| `KubernetesAdaptersTest` (3) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched |
+| `KubernetesAdaptersTest` (4) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once |
+| `ReleaseCliTest` (2) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers |
+| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
 the controller would write; the kind rehearsal is where the real controller answers.
@@ -253,7 +255,7 @@ A third review round, run the same way, raised six more; all were fixed, five af
 | 23 | P3: the annotation decoder read the first of two concatenated records | a case added to `aMalformedKeptReleaseIsTreatedAsAbsent`: "the call succeeded" | Jackson's `FAIL_ON_TRAILING_TOKENS` |
 | 24 | P3: the contract golden could not tell a client stream from a unary request | `a client stream renders differently from a unary request`: duplicate lines | the request's streaming modifier is rendered too |
 
-The fourth and last review round raised five more; all were fixed, and no further round was run.
+The fourth review round raised five more; all were fixed.
 
 | # | Finding | Test, and how it failed first | Fix |
 |---|---|---|---|
@@ -262,6 +264,17 @@ The fourth and last review round raised five more; all were fixed, and no furthe
 | 27 | P2: the rehearsal client dropped an unpaired expected UID and rolled back unconditionally | none in the unit suite; after the fix the client refuses a UID given without a generation, printing its usage line before connecting | the expected UID and generation come as a pair or not at all |
 | 28 | P2: a 429 that outlasted the client's retries answered `INTERNAL` | `aThrottlingApiserverIsUnavailable`: not `ClusterUnavailableException` | 429 is `UNAVAILABLE` |
 | 29 | P3: the malformed-record test passed on the fixture's missing model name, not on the record | the fixture now records the name and a whole record rolls back; turning off trailing-token rejection turns the test red | fixture corrected |
+
+A fifth round, run on the branch after those fixes, raised five more; all were fixed, the four P1 and P2 findings after a
+test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 30 | P1: fabric8 retries a 429 or 5xx update on its own executor, which the deadline's interrupt does not cancel, so a write could land after the caller was told `DEADLINE_EXCEEDED` | `aRefusedWriteIsNotRetriedByTheClient`: 5 requests, the write sent four times | writes go through a client derived with retries off; reads keep the retries |
+| 31 | P2: a namespace handed to another tenant between the check and the read showed the former tenant the new tenant's status, UID and condition message | `aNamespaceReassignedDuringAStatusReadIsNotShown`: nothing thrown | the namespace rule is checked again after the status is read |
+| 32 | P2: a signal that arrived as the rehearsal's create returned ran teardown before the created names were recorded, leaving them behind | `test-grpc-rehearse-signals.sh`: teardown saw nothing | a signal during the create is held until its output is recorded; the cluster is marked as this run's before it is created, and teardown still deletes it only by the ownership marker |
+| 33 | P2: the rehearsal client set no deadline, so a port-forward that accepts and forwards nothing would hang it | `ReleaseCliTest`, both: hung to the test's 10 s bound | each call gets 60 s and each stream 6 min, fresh per call |
+| 34 | P3: the final check read a `kind get clusters` that failed as the cluster being gone | none; checked by reading | only kind's explicit "not listed" answer counts as deleted |
 
 ## Kind rehearsal
 
