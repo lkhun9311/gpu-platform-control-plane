@@ -46,6 +46,23 @@ def hold_seed(c, rep, rate):
     return c["ladder"]["seed_base"] + 100 * (rep - 1) + int(round(rate * 10))
 
 
+def client_shortfalls(w, c, led):
+    """Where the load client, not the server, fell short in window w: arrivals never sent, or too many sent late.
+
+    Either makes the window's goodput a measure of the client, so neither a hold nor an overload can rest on it.
+    Returns the reasons and the count of late requests.
+    """
+    sent = [r for r in w if r.get("disposition") != "unsent"]
+    lags = [A.lag_ms(r) for r in sent]
+    lagged = sum(1 for x in lags if x is not None and x > c["metrics"]["max_dispatch_lag_ms"])
+    reasons = []
+    if led["unsent"]:
+        reasons.append(f"{led['unsent']} planned arrivals were never sent")
+    if sent and lagged > c["metrics"]["max_lagged_fraction"] * len(sent):
+        reasons.append(f"{lagged} of {len(sent)} sent requests left more than {c['metrics']['max_dispatch_lag_ms']} ms late")
+    return reasons, lagged
+
+
 def hold_verdict(c, d):
     """Whether one hold held: goodput over the whole measured window and in each sub-window, and no TTFT trend.
 
@@ -68,14 +85,7 @@ def hold_verdict(c, d):
     start, end = seg["startMs"] + lad["hold_warmup_s"] * 1000, seg["endMs"]
     w = A.window(rows, start, end)
     led = A.ledger(w, c, out_tokens)
-    sent = [r for r in w if r.get("disposition") != "unsent"]
-    lags = [A.lag_ms(r) for r in sent]
-    lagged = sum(1 for x in lags if x is not None and x > c["metrics"]["max_dispatch_lag_ms"])
-    valid = []
-    if led["unsent"]:
-        valid.append(f"{led['unsent']} planned arrivals were never sent")
-    if sent and lagged > c["metrics"]["max_lagged_fraction"] * len(sent):
-        valid.append(f"{lagged} of {len(sent)} sent requests left more than {c['metrics']['max_dispatch_lag_ms']} ms late")
+    valid, lagged = client_shortfalls(w, c, led)
 
     def good(rows_):
         done = A.completed_rows(rows_, c, out_tokens)
@@ -265,6 +275,12 @@ def cycle_verdict(c, d):
     ov = segs["overload"]
     ow = A.window(rows, ov["startMs"], ov["endMs"])
     oled = A.ledger(ow, c, out_tokens)
+    # A starved client lowers goodput as surely as an overloaded server, so a cycle it starved is refused, not scored.
+    rw = A.window(rows, segs["recovery"]["startMs"], segs["recovery"]["endMs"])
+    for name, w in (("baseline", base_w), ("overload", ow), ("recovery", rw)):
+        reasons, _ = client_shortfalls(w, c, A.ledger(w, c, out_tokens))
+        if reasons:
+            raise Refused(f"{d}: the load client fell short in the {name} stage: {'; '.join(reasons)}")
     good = sum(1 for r in A.completed_rows(ow, c, out_tokens) if A.ttft_ms(r) <= c["stability"]["max_p99_ttft_ms"])
     ogp = good / oled["planned"] if oled["planned"] else 0.0
     # The engine's own queue, when the driver sampled it, is the second sign of overload.

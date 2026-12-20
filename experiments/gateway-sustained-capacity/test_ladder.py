@@ -260,6 +260,20 @@ class CycleTest(Base):
                          ("recovery", plan["low_rps"], o["recovery_s"])])
         self.assertEqual(ladder.cycle_verdict(c, d)["overload"], "higher-rate stage, overload not established")
 
+    def test_a_cycle_whose_client_left_late_is_refused_not_scored_as_overload(self):
+        # Mutation that turns this red: drop the client check from cycle_verdict, which then reads the slow TTFT as overload.
+        c = self.c
+        o = c["overload"]
+        plan = ladder.cycle_plan(c, 6)
+        late = c["metrics"]["max_dispatch_lag_ms"] + 1
+        d = write_stage(os.path.join(self.tmp, "cyc3"), c,
+                        [("baseline", plan["low_rps"], o["baseline_s"]), ("overload", plan["over_rps"], o["overload_s"]),
+                         ("recovery", plan["low_rps"], o["recovery_s"])],
+                        ttft=lambda name, off: 5000.0 if name == "overload" else 200.0,
+                        lag=lambda name, off: late if name == "overload" else 0.0)
+        with self.assertRaisesRegex(ladder.Refused, "fell short in the overload stage"):
+            ladder.cycle_verdict(c, d)
+
 
 class ScaledTest(unittest.TestCase):
     def test_counts_are_kept(self):
