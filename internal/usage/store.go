@@ -72,11 +72,15 @@ const (
 // schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
 // Version 1 summed counted events into tokens and priced records at report time, so its rows cannot be read as
 // version 2's.
-// Version 3 adds the request's trace id, and a version 2 file is upgraded in place, because its rows are version 3
-// rows with no trace id and nothing in them is reinterpreted.
-const schemaVersion = 3
+// The request's trace id is an added column, not a new version, so a gateway rolled back to a build without it still
+// opens the file and writes rows that take the column's default.
+const schemaVersion = 2
 
-// traceIDColumn is the column version 3 adds, written once so a fresh file and an upgraded one cannot differ.
+// traceIDMarkedVersion is the version earlier builds of this change wrote when they added the trace id column.
+// Its rows are version 2 rows with that column, so such a file is read and written the same way.
+const traceIDMarkedVersion = 3
+
+// traceIDColumn is the column a version 2 file gains, written once so a fresh file and an extended one cannot differ.
 // The empty string is a request with no sampled trace, so a billed row never depends on whether tracing was on.
 const traceIDColumn = `trace_id TEXT NOT NULL DEFAULT '' CHECK (trace_id = '' OR (length(trace_id) = 32 AND trace_id NOT GLOB '*[^0-9a-f]*'))`
 
@@ -168,6 +172,9 @@ type Store struct {
 	path string
 	// id is the file's identity, which an export reader keys its cursor by.
 	id string
+	// noTraceID marks a file opened read-only from before the trace id column, whose rows read as having no trace.
+	// A file Open returns always has the column, so the zero value is right for the writer.
+	noTraceID bool
 }
 
 // maxOpenConns bounds the connections the ledger holds: one writer, and a few report readers that WAL lets run beside
@@ -242,31 +249,34 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&have); err != nil {
 		return fmt.Errorf("read usage ledger %s schema version: %w", s.path, err)
 	}
-	if have == 2 {
-		return s.upgradeToTraceID()
-	}
-	if have != schemaVersion {
+	if have != schemaVersion && have != traceIDMarkedVersion {
 		return fmt.Errorf("usage ledger %s is at schema version %d and this binary understands %d", s.path, have, schemaVersion)
+	}
+	return s.addTraceIDColumn()
+}
+
+// addTraceIDColumn adds the trace id column to a file that lacks it and leaves the version alone.
+// A gateway rolled forward keeps its ledger, and with it the rows the control API has not read yet.
+// ALTER TABLE is one statement, so a crash leaves the column either added with its check or absent.
+func (s *Store) addTraceIDColumn() error {
+	has, err := hasTraceIDColumn(s.db)
+	if err != nil {
+		return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
+	}
+	if has {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE usage_records ADD COLUMN ` + traceIDColumn); err != nil {
+		return fmt.Errorf("usage ledger %s add the trace id column: %w", s.path, err)
 	}
 	return nil
 }
 
-// upgradeToTraceID moves a version 2 file to version 3 in one transaction, so a crash leaves it at one version or the other.
-// A gateway rolled forward keeps its ledger, and with it the rows the control API has not read yet.
-func (s *Store) upgradeToTraceID() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin usage ledger %s upgrade: %w", s.path, err)
-	}
-	if _, err := tx.Exec(`ALTER TABLE usage_records ADD COLUMN ` + traceIDColumn); err != nil {
-		_ = tx.Rollback()
-		return fmt.Errorf("usage ledger %s upgrade to version %d: %w", s.path, schemaVersion, err)
-	}
-	if _, err := tx.Exec(`INSERT INTO schema_migrations VALUES (?, ?)`, schemaVersion, time.Now().UnixNano()); err != nil {
-		_ = tx.Rollback()
-		return fmt.Errorf("record usage ledger %s upgrade: %w", s.path, err)
-	}
-	return tx.Commit()
+// hasTraceIDColumn reports whether the file's usage_records table has the trace id column.
+func hasTraceIDColumn(db *sql.DB) (bool, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('usage_records') WHERE name = 'trace_id'`).Scan(&n)
+	return n == 1, err
 }
 
 // ErrCommitUnknown wraps a failed commit.

@@ -176,9 +176,13 @@ func (s *Store) page(ctx context.Context, after int64, limit int, withLosses boo
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(rowid), 0) FROM usage_records`).Scan(&page.MaxSeq); err != nil {
 		return page, fmt.Errorf("usage export max seq: %w", err)
 	}
+	traceID := "trace_id"
+	if s.noTraceID {
+		traceID = "''"
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, entry_id, request_id, tenant, model, status, outcome, cut_short,
 		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
-		started_at_unix_nanos, ended_at_unix_nanos, trace_id
+		started_at_unix_nanos, ended_at_unix_nanos, `+traceID+`
 		FROM usage_records WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, limit)
 	if err != nil {
 		return page, fmt.Errorf("usage export: %w", err)
