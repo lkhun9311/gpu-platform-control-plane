@@ -2,8 +2,9 @@
 #
 # Format: <count><TAB><digest><TAB><path>, sorted by path; the digest is of the values, which are not stored here.
 # A file listed here must hold exactly its count and values, and a file absent from here must hold none.
-# A line bare<TAB><count><TAB><path> pins how often a listed file holds the lab account with no AWS word nearby.
-# It is checked only where the lab account is known, and a path needs its own line above before it may have one.
+# A line bare<TAB><tag><TAB><count><TAB><path> pins how often a listed file holds the lab account with no AWS word nearby.
+# The tag is four hex digits of a hash of the account the count was taken with, and too short to give the account back.
+# It is checked only where an account with that tag is known, and a path needs its own line above before it may have one.
 #
 # Almost every entry is a paid run's archive, kept as it was because hack/verify-published-evidence.sh pins its
 # checksums (owner's decision, 2026-12-17).
@@ -4792,7 +4793,7 @@
 1	ce0ef931f687e550	oss/vllm/68548-tpot/runs/2026-11-18-run1/user-data.sh
 1	ce0ef931f687e550	oss/vllm/68548-tpot/vllm-tpot-session.sh
 8	13cb38d95760c107	oss/vllm/68819-gptq-moe/runs.md
-bare	9	hack/four-gpu/2026-10-29-run3/manual-destroy.log
-bare	22	hack/four-gpu/2026-10-29-run5/manual-destroy.log
-bare	2	hack/slurm-ec2-20261107T190644Z/launch-errors.txt
-bare	1	oss/vllm/68414-gdn/vllm-gdn-68414-session-test.sh
+bare	e56f	9	hack/four-gpu/2026-10-29-run3/manual-destroy.log
+bare	e56f	22	hack/four-gpu/2026-10-29-run5/manual-destroy.log
+bare	e56f	2	hack/slurm-ec2-20261107T190644Z/launch-errors.txt
+bare	e56f	1	oss/vllm/68414-gdn/vllm-gdn-68414-session-test.sh

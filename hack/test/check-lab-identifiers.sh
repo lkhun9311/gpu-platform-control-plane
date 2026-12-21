@@ -204,11 +204,21 @@ commit old-bare-grown
 out="$(LAB_ACCOUNT="$lab2" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
 [[ "$out" == *"run/old.txt holds the lab account 2 time(s) with no AWS context, hack/lab-identifiers.allow allows exactly 1"*"rc=1" ]] &&
   ok "a listed file that gains a bare occurrence beyond its pinned count fails" || bad "listed, bare grown: $out"
+# A pinned count describes the account it was taken with, so a machine configured with another account judges from zero.
+lab3="9999""55554444"
+out="$(LAB_ACCOUNT="$lab3" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"1 grandfathered file(s)"*"rc=0" ]] && ok "a count pinned for one account is not applied to another" ||
+  bad "bare, other account: $out"
+printf 'third %s\n' "$lab3" >>"$repo/run/old.txt"
+commit old-bare-other
+out="$(LAB_ACCOUNT="$lab3" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/old.txt holds the lab account 1 time(s) with no AWS context, hack/lab-identifiers.allow allows exactly 0"*"rc=1" &&
+  "$out" != *"$lab3"* ]] && ok "another account's occurrence in a listed file still fails" || bad "bare, other account added: $out"
 printf 'one %s\n' "$inst" >"$repo/run/old.txt"
 cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
 commit old-bare-dropped
 # A bare line names a count, not a file to admit, so one for an unlisted path is refused rather than letting the file in.
-printf 'bare\t1\trun/other.txt\n' >>"$repo/hack/lab-identifiers.allow"
+printf 'bare\tab12\t1\trun/other.txt\n' >>"$repo/hack/lab-identifiers.allow"
 commit bare-alone
 out="$(scan)"
 [[ "$out" == *"run/other.txt has a bare line but no line of its own"*"rc=1" ]] && ok "a bare line for an unlisted file is refused" ||

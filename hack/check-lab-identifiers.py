@@ -398,8 +398,16 @@ def tracked(root):
     return [p for p in out.decode().split("\0") if p]
 
 
+def account_tag(lab):
+    """A four-hex-digit tag of the lab account, so a bare count is applied only to the account it was taken with."""
+    # Sixteen bits leave about fifteen million twelve-digit accounts per tag, so the tag alone does not give the account back.
+    # A full digest would, since every account can be hashed in minutes, and a keyed one would need a secret in every checkout.
+    # Another account shares a tag one time in 65,536, and then its count is judged against this one's, as before tags existed.
+    return hashlib.sha256(f"check-lab-identifiers bare:{lab}".encode()).hexdigest()[:4]
+
+
 def load_allowlist(root):
-    """Return {path: (count, digest)} and {path: bare count} from the allowlist."""
+    """Return {path: (count, digest)} and {tag: {path: bare count}} from the allowlist."""
     allowed, allowed_bare = {}, {}
     with open(os.path.join(root, ALLOWLIST), encoding="utf-8") as f:
         for n, raw in enumerate(f, 1):
@@ -408,12 +416,14 @@ def load_allowlist(root):
                 continue
             fields = line.split("\t")
             if fields[0] == "bare":
-                # A bare match is always the lab account itself, so its count pins it and no digest is needed.
-                if len(fields) != 3 or not fields[1].isdigit() or int(fields[1]) < 1:
-                    raise SystemExit(f"{ALLOWLIST}:{n}: expected 'bare<TAB><count><TAB><path>' with a count of at least 1")
-                if fields[2] in allowed_bare:
-                    raise SystemExit(f"{ALLOWLIST}:{n}: {fields[2]} has two bare lines")
-                allowed_bare[fields[2]] = int(fields[1])
+                # A bare match is always the lab account itself, so its count and the account's tag pin it.
+                if (len(fields) != 4 or not re.fullmatch(r"[0-9a-f]{4}", fields[1]) or not fields[2].isdigit()
+                        or int(fields[2]) < 1):
+                    raise SystemExit(f"{ALLOWLIST}:{n}: expected 'bare<TAB><tag><TAB><count><TAB><path>' with a count of at least 1")
+                _, tag, count, path = fields
+                if path in allowed_bare.setdefault(tag, {}):
+                    raise SystemExit(f"{ALLOWLIST}:{n}: {path} has two bare lines for one account")
+                allowed_bare[tag][path] = int(count)
                 continue
             if len(fields) != 3 or not fields[0].isdigit() or int(fields[0]) < 1 or not re.fullmatch(r"[0-9a-f]{16}", fields[1]):
                 raise SystemExit(f"{ALLOWLIST}:{n}: expected '<count><TAB><digest><TAB><path>' with a count of at least 1")
@@ -422,7 +432,7 @@ def load_allowlist(root):
                 raise SystemExit(f"{ALLOWLIST}:{n}: {path} is listed twice")
             allowed[path] = (int(count), dig)
     # Only a grandfathered file may keep bare occurrences, so a bare line cannot let a new file in on its own.
-    for path in sorted(set(allowed_bare) - set(allowed)):
+    for path in sorted({p for counts in allowed_bare.values() for p in counts} - set(allowed)):
         raise SystemExit(f"{ALLOWLIST}: {path} has a bare line but no line of its own")
     return allowed, allowed_bare
 
@@ -482,12 +492,14 @@ def main():
             print(f"{len(found[p])}\t{digest(found[p])}\t{p}")
         # A file holding only bare occurrences gets no line, since the list is not a way to let a new file in.
         for p in sorted(set(bare) & set(found)):
-            print(f"bare\t{len(bare[p])}\t{p}")
+            print(f"bare\t{account_tag(lab)}\t{len(bare[p])}\t{p}")
         if not lab:
             print("check-lab-identifiers: the lab account is not known, so no bare lines were printed", file=sys.stderr)
         return 0
 
-    allowed, allowed_bare = load_allowlist(root)
+    allowed, bare_by_tag = load_allowlist(root)
+    # Counts taken with another account say nothing about this one, which must then appear nowhere bare.
+    allowed_bare = bare_by_tag.get(account_tag(lab), {}) if lab else {}
     failures = 0
     for p, e in unreadable:
         print(f"FAIL: {masked(p)} could not be read ({e}), so its content was not checked")
