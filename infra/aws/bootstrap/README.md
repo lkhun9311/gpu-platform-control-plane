@@ -84,7 +84,7 @@ Secrets:
 - `CI_IMAGE_PUSH_ROLE_ARN` from output `ci_image_push_role_arn`
 - `LAB_ACCOUNT_ID` (required by every job, the nightly destroy included), the twelve-digit account this bootstrap was applied in
 - `TF_STATE_KMS_KEY` (required by every job, the nightly destroy included) from output `state_kms_key_arn`
-- `TF_STATE_BUCKET` from output `state_bucket` (optional: `hack/ci-lab-env.sh` derives `gpu-platform-tfstate-<account>` from the assumed role when it is unset)
+- `TF_STATE_BUCKET` from output `state_bucket` (required: `hack/ci-lab-env.sh` refuses every job without it, because `state_bucket_name` can be any name and is not derived)
 
 The workflows read all of these as secrets, the state bucket and key included.
 `LAB_ACCOUNT_ID` fills the stacks' `allowed_account_ids`, which has no default because this repository is public.

@@ -3,7 +3,7 @@
 #
 #   hack/ci-lab-env.sh   # plan, apply and the nightly destroy alike
 #
-#   env: LAB_ACCOUNT_ID, TF_STATE_KMS_KEY, and optionally TF_STATE_BUCKET (all secrets)
+#   env: LAB_ACCOUNT_ID, TF_STATE_KMS_KEY and TF_STATE_BUCKET (all secrets)
 #   writes TF_VAR_allowed_account_ids, TF_STATE_BUCKET and TF_STATE_KMS_KEY to $GITHUB_ENV
 #
 # The stacks' allowed_account_ids has no default, because this repository is public.
@@ -11,9 +11,10 @@
 # Deriving it from the assumed role would make the account check agree with whatever role the job was given.
 # A red nightly run fires its failure notice, which is how a missing secret gets seen before the cluster bills for long.
 #
-# The bucket is gpu-platform-tfstate-<account> by this repository's convention, so it is derived from the assumed role
-# when TF_STATE_BUCKET is not set.
-# allowed_account_ids is never derived that way: it is the check that the assumed role is in the right account.
+# The bucket is a secret too, and every job refuses without it.
+# It used to be derived as gpu-platform-tfstate-<account> from the assumed role, but bootstrap accepts any state_bucket_name.
+# A derived name for a bucket that is not the state would leave a destroy with no resources to find and the cluster billing.
+# allowed_account_ids is never derived either: it is the check that the assumed role is in the right account.
 # The KMS key stays a secret, because the S3 backend documents kms_key_id as a key ARN and not an alias.
 # Every job needs it, the destroy included: both backends set encrypt = true, so without it Terraform asks for AES256.
 # infra/aws/bootstrap/s3.tf denies every state write that is not aws:kms, and the lock file is such a write.
@@ -35,17 +36,13 @@ if [[ -z "${TF_STATE_KMS_KEY:-}" ]]; then
   echo "::error::the TF_STATE_KMS_KEY secret is missing, and the state bucket refuses writes without it. Add it as described in $readme"
   exit 1
 fi
-bucket="${TF_STATE_BUCKET:-}"
-if [[ -z "$bucket" ]]; then
-  caller="$(aws sts get-caller-identity --query Account --output text)"
-  # A derived value is not a secret, so Actions would print it unless it is masked by hand.
-  echo "::add-mask::$caller"
-  bucket="gpu-platform-tfstate-$caller"
-  echo "::add-mask::$bucket"
+if [[ -z "${TF_STATE_BUCKET:-}" ]]; then
+  echo "::error::the TF_STATE_BUCKET secret is missing, and the state bucket's name is not derived because bootstrap accepts any name. Add it as described in $readme"
+  exit 1
 fi
 {
   printf 'TF_VAR_allowed_account_ids=["%s"]\n' "$LAB_ACCOUNT_ID"
-  printf 'TF_STATE_BUCKET=%s\n' "$bucket"
+  printf 'TF_STATE_BUCKET=%s\n' "$TF_STATE_BUCKET"
   printf 'TF_STATE_KMS_KEY=%s\n' "$TF_STATE_KMS_KEY"
 } >>"$GITHUB_ENV"
 echo "the lab's coordinates are set for the Terraform steps"
