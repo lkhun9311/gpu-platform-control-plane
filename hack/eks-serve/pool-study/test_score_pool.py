@@ -157,6 +157,17 @@ class ScorePoolTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("851-Pooled2: row 7 was dispatched 50.0 ms after its scheduled instant", lines[0])
 
+    def test_a_row_whose_scheduled_offset_is_not_the_traces_is_refused(self):
+        # Shifting the offset and the send together keeps the dispatch on time and moves only the measured latency.
+        self.write_all()
+        rows = rows_for(852, sp.DEDICATED)
+        rows[4]["scheduledOffsetMs"] += 30
+        rows[4]["sendUnixNanos"] += 30_000_000
+        self.write(852, sp.DEDICATED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("852-Dedicated2: row 4 is scheduled at", lines[0])
+
     def test_a_row_without_its_replay_timing_is_refused(self):
         self.write_all()
         rows = rows_for(852, sp.POOLED)

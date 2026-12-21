@@ -72,8 +72,12 @@ def check_rows(rows: list[dict], trace: list[dict], checksum: str, arm: str) -> 
     if sorted(r.get("index") for r in rows) != [t["index"] for t in trace]:
         raise Unscorable("the rows are not one per trace request")
     tenant_of = {t["index"]: t["tenant"] for t in trace}
+    offset_of = {t["index"]: t["offsetMs"] for t in trace}
     for r in rows:
         i = r["index"]
+        # Dispatch lateness and every latency are measured from the row's own offset, so a shifted one would move them.
+        if r.get("scheduledOffsetMs") != offset_of[i]:
+            raise Unscorable(f"row {i} is scheduled at {r.get('scheduledOffsetMs')} ms, the trace says {offset_of[i]} ms")
         if r.get("study") != STUDY or r.get("arm") != arm:
             raise Unscorable(f"row {i} is stamped {r.get('study')}/{r.get('arm')}, not {STUDY}/{arm}")
         if r.get("traceChecksum") != checksum:
