@@ -221,6 +221,7 @@ def read_text(path):
 def rooted(name):
     """The name as an absolute path, so a relative home/<user>/... reads like /home/<user>/... to the home pattern."""
     # tar strips the leading slash when it packs an absolute path, and tracked and --redact paths are relative too.
+    # A link target can be written either way, so it is rooted the same before it is read.
     return name if name.startswith("/") else "/" + name
 
 
@@ -249,7 +250,7 @@ def tar_texts(raw, prefix, depth):
             yield f"{where}:name", member.name, rooted(member.name)
             # A symlink or hard link member stores its target string, which unpacks as written, so it is read too.
             if member.issym() or member.islnk():
-                yield f"{where}:link", member.name, member.linkname
+                yield f"{where}:link", member.name, rooted(member.linkname)
             if not member.isfile():
                 continue
             f = tar.extractfile(member)
@@ -346,7 +347,7 @@ def scan_one(item):
         if os.path.islink(full):
             # Git stores a symlink's target string as its content, so that string is published too.
             # It is read as text and never followed, since what it points at is not part of the commit.
-            return p, named + [("link", kind, value) for _, kind, value in text_hits(os.readlink(full), p, lab)], None
+            return p, named + [("link", kind, value) for _, kind, value in text_hits(rooted(os.readlink(full)), p, lab)], None
         if not os.path.isfile(full):
             return p, named, None
         if p == ALLOWLIST:
@@ -404,7 +405,7 @@ def redact_tree(top):
             if any(True for _ in name_hits(rel, lab_account())):
                 named.append(rel)
             # A symlink is packed as its target string, which this does not rewrite, so one that holds an identifier is reported.
-            if os.path.islink(os.path.join(root, d)) and text_hits(os.readlink(os.path.join(root, d)), rel, lab_account()):
+            if os.path.islink(os.path.join(root, d)) and text_hits(rooted(os.readlink(os.path.join(root, d))), rel, lab_account()):
                 linked.append(rel)
         for name in sorted(files):
             path = os.path.join(root, name)
@@ -413,7 +414,7 @@ def redact_tree(top):
             if any(True for _ in name_hits(rel, lab_account())):
                 named.append(rel)
             if os.path.islink(path):
-                if text_hits(os.readlink(path), rel, lab_account()):
+                if text_hits(rooted(os.readlink(path)), rel, lab_account()):
                     linked.append(rel)
                 continue
             if path.endswith(TAR_SUFFIXES):

@@ -225,6 +225,22 @@ out="$(scan)"
   ok "a tracked path under home/<user> is found, masked" || bad "tracked home: $out"
 rm -rf "${repo:?}/home"
 commit untracked-home
+# A link target is a path too, and one without its leading slash, home/<user>/..., is read the same way as a name.
+mkdir -p "$work/hl"
+ln -s "home/$who/session.log" "$work/hl/latest"
+tar -czf "$repo/run/evidence.tgz" -C "$work/hl" latest
+commit tar-home-link
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"latest:link"*"(home directory)"*"rc=1" && "$out" != *"$who"* ]] &&
+  ok "a tar link to home/<user>/... is found" || bad "tar home link: $out"
+rm -f "$repo/run/evidence.tgz"
+ln -s "home/$who/evidence" "$repo/run/latest"
+commit tracked-home-link
+out="$(scan)"
+[[ "$out" == *"run/latest holds 1 identifier(s)"*"(home directory)"*"rc=1" && "$out" != *"$who"* ]] &&
+  ok "a tracked symlink to home/<user>/... is found" || bad "tracked home link: $out"
+rm -f "$repo/run/latest"
+commit untracked-home-link
 # The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
 mkdir -p "$work/tf"
 printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
@@ -401,6 +417,11 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"<home>/x.log has an identifier in its name"*"rc=1" && "$out" != *"$who"* ]] &&
   ok "--redact reports a relative home/<user> path, masked" || bad "redact home: $out"
 rm -rf "${red:?}/home"
+ln -s "home/$who/x" "$red/latest"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"latest is a symlink whose target holds an identifier"*"rc=1" && "$out" != *"$who"* ]] &&
+  ok "--redact reports a symlink to home/<user>/..." || bad "redact home link: $out"
+rm -f "$red/latest"
 # The same holds for a tar whose only identifier is a link member's target.
 tar -czf "$red/linkbundle.tgz" -C "$work/linkb" latest
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
