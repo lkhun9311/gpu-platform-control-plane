@@ -68,13 +68,13 @@ jobs:
       #
       # A missing LAB_ACCOUNT_ID fails this step by name, so the nightly run goes red and its failure notice fires.
       # The account is never taken from the assumed role, which would make the account check agree with any role.
-      # --destroy lets only a missing TF_STATE_KMS_KEY through, with a warning, since it cannot change the account.
+      # A missing TF_STATE_KMS_KEY fails it too, since the state bucket refuses the lock file's write without the key.
       - name: Set the lab's coordinates
         env:
           LAB_ACCOUNT_ID: ${{ secrets.LAB_ACCOUNT_ID }}
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_KMS_KEY: ${{ secrets.TF_STATE_KMS_KEY }}
-        run: hack/ci-lab-env.sh --destroy
+        run: hack/ci-lab-env.sh
 
       # A re-run after the cluster is gone should no-op, not fail into break-glass.
       #

@@ -83,7 +83,7 @@ Secrets:
 - `CI_APPLY_ROLE_ARN` from output `ci_apply_role_arn`
 - `CI_IMAGE_PUSH_ROLE_ARN` from output `ci_image_push_role_arn`
 - `LAB_ACCOUNT_ID` (required by every job, the nightly destroy included), the twelve-digit account this bootstrap was applied in
-- `TF_STATE_KMS_KEY` from output `state_kms_key_arn`
+- `TF_STATE_KMS_KEY` (required by every job, the nightly destroy included) from output `state_kms_key_arn`
 - `TF_STATE_BUCKET` from output `state_bucket` (optional: `hack/ci-lab-env.sh` derives `gpu-platform-tfstate-<account>` from the assumed role when it is unset)
 
 The workflows read all of these as secrets, the state bucket and key included.
@@ -91,5 +91,6 @@ The workflows read all of these as secrets, the state bucket and key included.
 Every job fails without it, by name, before Terraform runs, and the nightly destroy is no exception.
 Set it before enabling `DESTROY_ENABLED`: until it exists the nightly run goes red and destroys nothing.
 The account is never taken from the assumed role, because that would make the account check agree with any role.
-Plan and apply also fail without `TF_STATE_KMS_KEY`.
-The destroy only warns without it, since a missing key cannot point the run at another account.
+Every job also fails without `TF_STATE_KMS_KEY`.
+The state bucket's policy in `s3.tf` denies any write that is not `aws:kms`, and Terraform's lock file is a write.
+Without the key the backend asks for AES256, so even the destroy could not take its lock.
