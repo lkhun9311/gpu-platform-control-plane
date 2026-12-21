@@ -120,18 +120,21 @@ HELD=""
 on_signal() {
   if [ "$HOLD" = 1 ]; then HELD=$1; else die "interrupted ($1)"; fi
 }
+# An apiserver that accepts a connection and then stops answering would hold an unbounded kubectl forever.
+# The failure record and the deletes are bounded, so teardown always reaches the cluster delete.
+CLEANUP_TIMEOUT=20s
 teardown() {
   # kubectl was started directly, so $PF is the forwarder itself and not a subshell around it.
   [ -n "$PF" ] && kill "$PF" 2>/dev/null
   local i
   for ((i = ${#OWNED[@]} - 1; i >= 0; i--)); do
-    if ! run kc delete "${OWNED[$i]}" --ignore-not-found --wait=false; then
+    if ! run kc --request-timeout="$CLEANUP_TIMEOUT" delete "${OWNED[$i]}" --ignore-not-found --wait=false; then
       log "teardown: could not delete ${OWNED[$i]}"
       CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
     fi
   done
   # What was created but never named is found by the run's label; every kind own_create makes is listed here.
-  if [ "$CREATE_TRIED" = 1 ] && ! run kc delete "$OWNED_KINDS" -l "$RUN_LABEL=$RUN" --ignore-not-found --wait=false; then
+  if [ "$CREATE_TRIED" = 1 ] && ! run kc --request-timeout="$CLEANUP_TIMEOUT" delete "$OWNED_KINDS" -l "$RUN_LABEL=$RUN" --ignore-not-found --wait=false; then
     log "teardown: could not delete what carries $RUN_LABEL=$RUN"
     CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
   fi
@@ -151,8 +154,9 @@ teardown() {
 }
 die() {
   log "FAILED at: $*"
-  { k -n "$CNS" logs deploy/control-api --tail=300; k -n "$RNS" get inferencedeployment,deploy,rs,pods; \
-    k -n "$RNS" get events --sort-by=.lastTimestamp | tail -30; } > "$REC/failure-cluster.txt" 2>&1
+  { k --request-timeout="$CLEANUP_TIMEOUT" -n "$CNS" logs deploy/control-api --tail=300
+    k --request-timeout="$CLEANUP_TIMEOUT" -n "$RNS" get inferencedeployment,deploy,rs,pods
+    k --request-timeout="$CLEANUP_TIMEOUT" -n "$RNS" get events --sort-by=.lastTimestamp | tail -30; } > "$REC/failure-cluster.txt" 2>&1
   teardown
   [ "$CLEANUP_FAILED" = 0 ] || log "teardown: $CLEANUP_FAILED cleanup step(s) failed; remove what is left by hand"
   exit 1

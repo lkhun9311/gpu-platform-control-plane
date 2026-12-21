@@ -4,7 +4,7 @@
 # Nothing touches a cluster.
 set -u
 S=${1:-$(dirname "$0")/grpc-rehearse-kind.sh}
-fns=$(awk '/^(own_create|on_signal|teardown)\(\) \{/{p=1} p{print} p&&/^}/{p=0}' "$S")
+fns=$(awk '/^CLEANUP_TIMEOUT=/{print} /^(own_create|on_signal|teardown)\(\) \{/{p=1} p{print} p&&/^}/{p=0}' "$S")
 traps=$(grep -E '^trap .*(INT|TERM)' "$S")
 # Each piece is checked for, so a renamed function fails here rather than leaving a probe that tests nothing.
 for f in own_create teardown; do
@@ -64,6 +64,13 @@ if grep -q -- "delete .*-l grpc-rehearse.lkhun9311.github.io/run=20261217000000-
 else
   echo "FAIL: nameless create case: teardown made no delete by label; kubectl calls: $(tr '\n' ';' < "$calls" 2>/dev/null)"
   fail=1
+fi
+# An apiserver that accepts the connection and then stops answering must not hold teardown before the cluster delete.
+if grep -- "delete " "$calls" 2>/dev/null | grep -qv -- "--request-timeout=[0-9]"; then
+  echo "FAIL: nameless create case: a teardown delete has no request timeout; kubectl calls: $(tr '\n' ';' < "$calls" 2>/dev/null)"
+  fail=1
+else
+  echo "ok: every teardown delete carries a request timeout"
 fi
 
 # 3. A manifest with an object that does not carry the label is refused before anything is created.
