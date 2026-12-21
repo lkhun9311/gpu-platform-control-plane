@@ -20,6 +20,8 @@
 #   - a pool runner whose reserve leaves out a routing study after it, or the release of the cards after it
 #   - a Triton phase whose start check leaves out the phases after it
 #   - a phase after the pool phase that starts when a pool engine could not be scaled to zero or its Pods are still there
+#   - a stopped routing study whose collector is deleted before its live rows, row sidecars and replay log are copied
+#     out, or deleted although the copy failed
 #   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
 #     read the policies
 #
@@ -64,6 +66,13 @@ for line in open(sys.argv[1]).read().split():
 print(json.dumps({"items": items}))' "$STATE" ;;
   "-n "*"-collector delete pod collector"*)
     if [[ -n "${FAIL_COLLECTOR_DELETE:-}" ]]; then exit 1; fi ;;
+  # The routing collector holds a stopped cell's rows: its live rows, the final rows' sidecars and the replay's log.
+  "-n prefix-route-collector get pod collector "*) echo "pod/collector" ;;
+  "-n prefix-route-collector exec collector -- "*)
+    printf 'live-raw-c1.jsonl\nraw-c1.jsonl.status.json\nreplay-c1.log\n' ;;
+  "-n prefix-route-collector cp collector:/study/"*)
+    if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
+    echo "{}" >"${*: -1}" ;;
   "delete gpuquotapolicy "*)
     [[ -n "${FAIL_POOL_DELETE:-}" && "$*" == *pool-premium-1* ]] && exit 1
     shift 2
@@ -103,6 +112,8 @@ cat >"$TREE/hack/eks-serve/prefix-route-study/run.sh" <<'EOF'
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/routing-saw.txt"
 grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/routing-saw-collector.txt"
 echo "prefix-study-premium=premium-1" >>"$STATE"
+mkdir -p "$EXDIR/prefix-route-study"
+if [[ -n "${ROUTING_STOPS:-}" ]]; then echo "stub stop" >"$EXDIR/prefix-route-study/STOPPED"; exit 1; fi
 EOF
 printf 'print("verdict: stub")\n' >"$TREE/hack/eks-serve/gpu-case/score_routing.py"
 chmod +x "$TREE"/hack/eks-serve/*/run.sh
@@ -220,6 +231,26 @@ for c in "FAIL_POOL_PATCH:routing" "POOL_PODS_STUCK:routing" "POOL_PODS_STUCK:ro
 		bad "$v: $next started on cards the pool may still hold: $(head -1 "$WORK/$name/ex/gpu-case/verdict.txt")"
 	fi
 done
+
+say "a stopped routing study's rows are copied out of its collector before the collector is deleted"
+ROUTING_STOPS=1 run_case routing-stopped "routing pool" >/dev/null
+x="$WORK/routing-stopped/ex/prefix-route-study/collector-export"
+if [[ -s "$x/live-raw-c1.jsonl" && -s "$x/raw-c1.jsonl.status.json" && -s "$x/replay-c1.log" ]]; then
+	ok "the live rows, the sidecar and the log are in prefix-route-study/collector-export"
+else
+	bad "collector-export holds: $(ls "$x" 2>/dev/null | tr '\n' ' ')"
+fi
+cp_at=$(grep -n "prefix-route-collector cp collector:/study/live-raw-c1.jsonl" "$WORK/routing-stopped/calls" | head -1 | cut -d: -f1)
+del_at=$(grep -n -- "-n prefix-route-collector delete pod collector" "$WORK/routing-stopped/calls" | head -1 | cut -d: -f1)
+[[ -n "$cp_at" && -n "$del_at" ]] && ((cp_at < del_at)) && ok "copied (call $cp_at) before the delete (call $del_at)" ||
+	bad "the copy (call '$cp_at') did not precede the delete (call '$del_at')"
+FAIL_EXPORT=1 ROUTING_STOPS=1 run_case export-failed "routing pool" >/dev/null
+if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-failed/calls" &&
+	[[ ! -e "$WORK/export-failed/pool-saw.txt" ]]; then
+	ok "a copy that failed keeps the collector, and the pool study does not start beside it"
+else
+	bad "the collector was deleted, or the pool study started, after the copy failed"
+fi
 
 echo
 if ((failures)); then

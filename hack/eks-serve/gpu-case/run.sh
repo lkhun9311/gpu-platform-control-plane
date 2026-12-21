@@ -70,6 +70,35 @@ release_collector() {
   collector_left="$1"
   failed=1
 }
+# export_collector NS DEST copies a stopped study's rows, row sidecars, replay logs and exit codes out of its collector.
+# A routing study that stops mid-cell exports nothing itself, and its completed requests are then only in the
+# collector's live rows, which the collector's deletion would take with it.
+# It succeeds without copying when the study never created a collector.
+export_collector() {
+  local n files f
+  n="$(k -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
+  [[ -n "$n" ]] || return 0
+  # shellcheck disable=SC2016
+  files="$(k -n "$1" exec collector -- sh -c \
+    'cd /study && for f in raw-*.jsonl* live-raw-*.jsonl replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
+    2>>"$OUT/run.log")" || return 1
+  mkdir -p "$2"
+  for f in $files; do
+    k -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
+  done
+}
+# release_routing_collector releases the routing study's collector, after exporting what it holds if the study stopped.
+# A copy that fails keeps the collector, so the evidence stays there for the session's own capture.
+release_routing_collector() {
+  if [[ -e "$EXDIR/prefix-route-study/STOPPED" ]] &&
+    ! export_collector prefix-route-collector "$EXDIR/prefix-route-study/collector-export"; then
+    log "the stopped routing study's rows could not be copied out of its collector, so it is kept"
+    collector_left=prefix-route-collector
+    failed=1
+    return
+  fi
+  release_collector prefix-route-collector
+}
 collector_guard() {
   [[ -z "$collector_left" ]] && return 0
   summary+=("$1: not started, the collector in $collector_left could not be released, and the gate sized room for one")
@@ -131,7 +160,7 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_collector prefix-route-collector
+      release_routing_collector
       ;;
     routing2x2)
       if [[ -n "$pool_cards_held" ]]; then
@@ -169,7 +198,7 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing2x2: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_collector prefix-route-collector
+      release_routing_collector
       ;;
     owui)
       end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))
