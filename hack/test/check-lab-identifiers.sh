@@ -77,6 +77,8 @@ refused "a zero-padded address" "dial tcp 10.001.""022.033:8090" "ipv4 address" 
 # A dot after the fourth number ends a sentence or starts an extension, and only a fifth number makes it something else.
 refused "an address ending a sentence" "the node was 10.1.""22.33." "ipv4 address" "22.33"
 refused "an address in a file name" "see 10.1.""22.33.log" "ipv4 address" "22.33"
+# A hyphen joins a name to an address as often as to a version, so it excuses nothing; versions are excused by their name.
+refused "an address after a hyphen" "wrote run-$(dq 10 1 22 33).log" "ipv4 address" "22.33"
 # A version name excuses only the numbers on its own line, so an address on the next line is still read.
 refused "an address on the line after a version name" "CUDA_VERSION="$'\n'"10.1.""22.33" "ipv4 address" "22.33"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
@@ -163,6 +165,14 @@ commit tar-link
 out="$(scan)"
 [[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"evidence.tgz:latest:link: /hom"*"(home directory)"*"rc=1" &&
   "$out" != *someone* ]] && ok "a tar member's link target is scanned, and not printed" || bad "tar link: $out"
+# A member named after an address with a hyphen before it is found too, since run-<address>.log is how runs name logs.
+mkdir -p "$work/hyb"
+printf 'clean\n' >"$work/hyb/run-$(dq 10 9 8 7).log"
+tar -czf "$repo/run/evidence.tgz" -C "$work/hyb" .
+commit tar-hyphen
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"(ipv4 address)"*"rc=1" && "$out" != *"$(dq 10 9 8 7)"* ]] &&
+  ok "a tar member named run-<address>.log is found, masked" || bad "tar hyphen: $out"
 # The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
 mkdir -p "$work/tf"
 printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
@@ -306,6 +316,12 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"dirlink is a symlink whose target holds an identifier"*"rc=1" && "$out" != *"$host"* ]] &&
   ok "--redact reports a directory symlink whose target holds an identifier" || bad "redact dir link: $out"
 rm -f "$red/dirlink"
+# A file named run-<address>.log is reported by --redact, which does not rename it.
+printf 'clean\n' >"$red/run-$(dq 10 9 8 7).log"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run-<ip>.log has an identifier in its name"*"rc=1" && "$out" != *"$(dq 10 9 8 7)"* ]] &&
+  ok "--redact reports a file named run-<address>.log" || bad "redact hyphen: $out"
+rm -f "$red/run-$(dq 10 9 8 7).log"
 # The same holds for a tar whose only identifier is a link member's target.
 tar -czf "$red/linkbundle.tgz" -C "$work/linkb" latest
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
