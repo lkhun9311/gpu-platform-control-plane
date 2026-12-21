@@ -52,6 +52,26 @@ pool_policies_left=""
 # Set when the pool phase found premium-1 held by a policy no phase created, or could not read the policies to know.
 premium_held=""
 
+# release_collector NS deletes a study's collector Pod once its evidence is exported and scored.
+# The session's purchase gate checks CPU room for one collector, so a second study's collector could not schedule
+# beside the first one's.
+# A collector that cannot be released sets collector_left, and every later study refuses to start.
+collector_left=""
+release_collector() {
+  if k -n "$1" delete pod collector --ignore-not-found --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
+    return 0
+  fi
+  log "the collector in $1 could not be released"
+  collector_left="$1"
+  failed=1
+}
+collector_guard() {
+  [[ -z "$collector_left" ]] && return 0
+  summary+=("$1: not started, the collector in $collector_left could not be released, and the gate sized room for one")
+  failed=1
+  return 1
+}
+
 # budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
 budget_after() {
   local seen="" p total=0
@@ -76,6 +96,7 @@ fi
 for phase in $PHASES; do
   case "$phase" in
     routing)
+      collector_guard routing || continue
       if [[ -n "$pool_policies_left" ]]; then
         summary+=("routing: not started, the pool phase's tenant policies may still route premium-1")
         failed=1
@@ -98,8 +119,10 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
+      release_collector prefix-route-collector
       ;;
     routing2x2)
+      collector_guard routing2x2 || continue
       if [[ -n "$pool_policies_left" ]]; then
         summary+=("routing2x2: not started, the pool phase's tenant policies may still route premium-1")
         failed=1
@@ -129,6 +152,7 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing2x2: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
+      release_collector prefix-route-collector
       ;;
     owui)
       end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))
@@ -176,6 +200,7 @@ for phase in $PHASES; do
       fi
       ;;
     pool)
+      collector_guard pool || continue
       if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after pool))); then
         summary+=("pool: not started, its ${POOL_BUDGET}s budget and the cards' release no longer fit before the deadline")
         failed=1
@@ -244,6 +269,7 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
       fi
       summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
+      release_collector pool-study-collector
       ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;
   esac

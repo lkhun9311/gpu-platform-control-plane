@@ -15,6 +15,8 @@
 #   - a pool phase that starts its runner when the policies cannot be read
 #   - a routing phase after the pool phase that starts while the pool's policies are still there, whether the pool
 #     runner finished or stopped, or the policies could not be deleted
+#   - a study that starts while an earlier study's collector still holds the CPU the purchase gate sized for one, and a
+#     case that ends with either collector left scheduled
 #   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
 #     read the policies
 #
@@ -57,6 +59,8 @@ for line in open(sys.argv[1]).read().split():
     n, t = line.split("=")
     items.append({"metadata": {"name": n}, "spec": {"tenant": t}})
 print(json.dumps({"items": items}))' "$STATE" ;;
+  "-n "*"-collector delete pod collector"*)
+    if [[ -n "${FAIL_COLLECTOR_DELETE:-}" ]]; then exit 1; fi ;;
   "delete gpuquotapolicy "*)
     [[ -n "${FAIL_POOL_DELETE:-}" && "$*" == *pool-premium-1* ]] && exit 1
     shift 2
@@ -77,6 +81,7 @@ cp hack/eks-serve/gpu-case/run.sh hack/eks-serve/gpu-case/triton.sh "$TREE/hack/
 cat >"$TREE/hack/eks-serve/pool-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/pool-saw.txt"
+grep -c -- "-n prefix-route-collector delete pod collector" "$CALLS" >"$WORK_CASE/pool-saw-collector.txt"
 printf 'pool-premium-1=premium-1\npool-standard-noisy=standard-noisy\n' >>"$STATE"
 mkdir -p "$EXDIR/pool-study"
 if [[ -n "${POOL_STOPS:-}" ]]; then echo "stub stop" >"$EXDIR/pool-study/STOPPED"; exit 1; fi
@@ -85,6 +90,7 @@ EOF
 cat >"$TREE/hack/eks-serve/prefix-route-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/routing-saw.txt"
+grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/routing-saw-collector.txt"
 echo "prefix-study-premium=premium-1" >>"$STATE"
 EOF
 printf 'print("verdict: stub")\n' >"$TREE/hack/eks-serve/gpu-case/score_routing.py"
@@ -161,6 +167,22 @@ if [[ ! -e "$WORK/undeleted/routing-saw.txt" ]] && grep -q "routing: not started
 else
 	bad "the routing runner started with the pool's policies possibly in place"
 fi
+
+say "each study's collector is released after its evidence is exported"
+run_case routing-then-pool "routing pool" >/dev/null
+[[ "$(cat "$WORK/routing-then-pool/pool-saw-collector.txt" 2>/dev/null)" -ge 1 ]] &&
+	ok "the routing collector was deleted before the pool runner started" ||
+	bad "the pool runner started with the routing collector still scheduled"
+grep -q -- "-n pool-study-collector delete pod collector" "$WORK/routing-then-pool/calls" &&
+	ok "the pool collector was deleted after the pool phase" || bad "the pool collector was left scheduled"
+run_case pool-then-routing-collector "pool routing" >/dev/null
+[[ "$(cat "$WORK/pool-then-routing-collector/routing-saw-collector.txt" 2>/dev/null)" -ge 1 ]] &&
+	ok "the pool collector was deleted before the routing runner started" ||
+	bad "the routing runner started with the pool collector still scheduled"
+FAIL_COLLECTOR_DELETE=1 run_case collector-stuck "routing pool" >/dev/null
+[[ ! -e "$WORK/collector-stuck/pool-saw.txt" ]] && grep -q "pool: not started" "$WORK/collector-stuck/ex/gpu-case/verdict.txt" &&
+	ok "a collector that could not be released stops the next study before it starts" ||
+	bad "the pool runner started although the routing collector could not be released"
 
 echo
 if ((failures)); then
