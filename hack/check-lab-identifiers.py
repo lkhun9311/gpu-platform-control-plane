@@ -218,11 +218,25 @@ class NestedArchiveLimit(tarfile.TarError):
     """An archive nested deeper or larger than the bounds, which is reported as unchecked rather than read as clean."""
 
 
+# A control byte other than these whitespace and terminal ones does not occur in text.
+TEXT_CONTROLS = set(b"\t\n\r\f\b\v\x1b")
+
+
 def decode(data):
-    """Return the bytes as text, or None for bytes that are not text."""
-    if b"\0" in data[:8192]:
-        return None
+    """Return the bytes as text with NULs removed, or None for bytes that are not text."""
+    # hack/check-evidence-identifiers.sh strips NULs and reads what is left, so a NUL alone no longer makes a file binary.
+    # A log cut short by a crash is padded with NULs, and UTF-16 output has one beside every character; both were skipped.
+    # A binary is told apart by what is left: in a sample of text, few bytes are control bytes or invalid UTF-8.
+    data = data.replace(b"\0", b"")
+    sample = data[:8192]
+    if sample:
+        controls = sum(1 for c in sample if (c < 0x20 and c not in TEXT_CONTROLS) or c == 0x7F)
+        # A character cut at the end of the sample is not counted as invalid.
+        invalid = sample[:-3].decode("utf-8", errors="replace").count("\ufffd")
+        if controls + invalid > 0.3 * len(sample):
+            return None
     # Undecodable bytes become lone surrogates rather than U+FFFD, so --redact can write them back exactly as they were.
+    # The NULs are not written back, so a redacted file differs from its original by them as well.
     return data.decode("utf-8", errors="surrogateescape")
 
 

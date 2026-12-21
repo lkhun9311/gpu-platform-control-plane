@@ -272,6 +272,26 @@ out="$(GPUAAS_LAB_ENV="$work/lab.env" python3 "$check" --root "$repo" 2>&1; echo
 rm -f "$repo/run/caller.txt"
 commit nobare
 
+# hack/check-evidence-identifiers.sh strips NULs and reads what is left, so a log with a NUL in it is read the same way here.
+# A log cut short by a crash is padded with NULs, and UTF-16 output has one beside every character.
+python3 -c 'import sys; open(sys.argv[1], "wb").write(b"\0" * 64 + b"launched " + sys.argv[2].encode() + b"\n")' "$repo/run/crash.log" "$inst"
+python3 -c 'import sys; open(sys.argv[1], "wb").write(("node " + sys.argv[2] + "\n").encode("utf-16-le"))' "$repo/run/wide.log" "$host"
+commit nul-logs
+out="$(scan)"
+[[ "$out" == *"run/crash.log holds 1 identifier(s)"*"rc=1" && "$out" == *"run/wide.log holds 1 identifier(s)"* &&
+  "$out" != *"$inst"* && "$out" != *"$host"* ]] && ok "a log with NULs in it is read with them stripped" || bad "nul logs: $out"
+rm -f "$repo/run/crash.log" "$repo/run/wide.log"
+# A real binary is still skipped, since its bytes are not text with or without the NULs.
+python3 -c '
+import sys
+noise = bytes((i * 151 + 7) % 256 for i in range(6000))
+open(sys.argv[1], "wb").write(b"\x7fELF\x02\x01\x01\0" + noise + sys.argv[2].encode() + noise)
+' "$repo/run/tool.bin" "$inst"
+commit binary
+out="$(scan)"
+[[ "$out" == *"0 grandfathered file(s)"*"rc=0" ]] && ok "a binary is still skipped" || bad "binary: $out"
+rm -f "$repo/run/tool.bin"
+commit nul-dropped
 # The allowlist holds exact counts and a digest of the values, so an archive that gains one, or swaps one, fails.
 printf 'one %s\n' "$inst" >"$repo/run/old.txt"
 commit old
@@ -443,6 +463,13 @@ body="$(cat "$red/pub/run.log")"
   "$body" == *"<lab-account>.dkr.ecr."*'"Account": "<lab-account>"'*"s3://logs-<lab-account>/x" ]] &&
   ok "--redact replaces the accounts the evidence check refuses, public and example ones included" || bad "redact public account: $out / $body"
 rm -rf "${red:?}/pub"
+# --redact reads a NUL-padded log the same way, so the evidence check finds nothing in it afterwards.
+mkdir -p "$red/nul"
+python3 -c 'import sys; open(sys.argv[1], "wb").write(b"\0" * 64 + b"launched " + sys.argv[2].encode() + b"\n")' "$red/nul/crash.log" "$inst"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"1 aws resource id"*"rc=0" ]] && ! tr -d '\0' <"$red/nul/crash.log" | grep -qF "$inst" &&
+  ok "--redact replaces an identifier in a NUL-padded log" || bad "redact nul: $out"
+rm -rf "${red:?}/nul"
 # hack/check-evidence-identifiers.sh refuses every home path, so --redact replaces even the generic ones the scan lets through.
 mkdir -p "$red/gen"
 printf 'ran /%s/%s/x and /%s/%s/y\n' home ubuntu home runner >"$red/gen/run.log"
