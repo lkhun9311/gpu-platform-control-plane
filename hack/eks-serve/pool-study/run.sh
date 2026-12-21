@@ -290,6 +290,19 @@ for p in json.load(sys.stdin)["items"]:
   policies_ok "$arm" || { echo "the tenants do not resolve to one policy each in the arm's namespaces"; return 1; }
 }
 
+# engine_restarts ARM prints the container restart count of each of the arm's engines, in ARM_ENGINES order.
+# The samples show no restart only up to the replay's last return, so the runner compares these counts at the two
+# boundaries around the replay to cover the time after the last sample too.
+engine_restarts() {
+  local e line restarts out=""
+  for e in ${ARM_ENGINES[$1]}; do
+    line="$(pods_json "$e" | live_one)" || return 1
+    read -r _ _ _ restarts _ _ <<<"$line"
+    out+="${out:+ }$restarts"
+  done
+  echo "$out"
+}
+
 # set_arm ARM scales the other arm's engines to zero, waits until their Pods are gone so the two cards are free, writes
 # the arm's policies, and asks for fresh engines: an engine already at one replica has its Pod deleted, the others
 # are scaled to one.
@@ -547,6 +560,7 @@ for seed in "${SEEDS[@]}"; do
 
     # The full check runs again here, so a Pod that arrived during the warm-ups cannot share a card with the replay.
     why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "before the replay: $why"
+    RESTARTS_BEFORE="$(engine_restarts "$arm")" || fail_cell "could not read the engines' restart counts before the replay"
     : >"$D/samples.jsonl"
     (while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &
     SAMPLER=$!
@@ -582,6 +596,7 @@ for seed in "${SEEDS[@]}"; do
     fb_after="$(fallbacks "$D/metrics-gateway-after.prom" 2>&1)" || fail_cell "gateway metrics after: $fb_after"
     [[ "$fb_before" == "$fb_after" ]] || fail_cell "the gateway fell back to another backend during the replay ($fb_before, then $fb_after)"
     why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "after the replay: $why"
+    [[ "$(engine_restarts "$arm")" == "$RESTARTS_BEFORE" ]] || fail_cell "an engine's container restarted during the replay"
     identity >"$D/identity-after.json" || fail_cell "identity after"
     cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
     # The scorer's checks of the rows and samples, before the next cell's engines are paid for; the cell is not yet

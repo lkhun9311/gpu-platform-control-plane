@@ -20,6 +20,7 @@
 #     a study namespace, including one of an engine the study never registered, or a tenant resolves to other than one
 #     policy in the arm's namespace
 #   - a cell whose replay starts without that same check right before it
+#   - a cell accepted when an engine's container restart count rose between the boundaries before and after the replay
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -121,9 +122,9 @@ fn() {
 }
 {
 	grep -E '^declare -A ARM_|^ALL_ENGINES=' "$SRC"
-	for f in pods_json live_one live_count policies_ok topology_ok; do fn "$f"; done
+	for f in pods_json live_one live_count policies_ok topology_ok engine_restarts; do fn "$f"; done
 } >"$WORK/topo.sh"
-for f in pods_json live_one live_count policies_ok topology_ok; do
+for f in pods_json live_one live_count policies_ok topology_ok engine_restarts; do
 	grep -q "^$f() {" "$WORK/topo.sh" || bad "$f was not extracted from $SRC; the check below tests nothing"
 done
 # The stub kubectl serves each engine's Pods from pods-<namespace>-<engine>.json and the policies from policies.json.
@@ -200,6 +201,27 @@ for l in $(grep -n 'topology_ok "\$arm" "\$U1" "\$N1" "\$U2" "\$N2")' "$SRC" | c
 done
 [[ -n "$before" ]] && ok "it runs at line $before, between the fresh engines (line $fresh_at) and the replay (line $start_at)" ||
 	bad "no topology_ok between the fresh engines (line $fresh_at) and the replay's start (line $start_at)"
+
+say "each engine's restart count is read before the replay and must be the same after it"
+got="$(STUB="$WORK/restarts" bash -c '
+	mkdir -p "$STUB"
+	. "$1"
+	echo "{\"items\":[$(pod e1 node-a)]}" >"$STUB/pods-pool-premium-qwen-premium.json"
+	echo "{\"items\":[$(pod e2 node-b)]}" >"$STUB/pods-pool-contender-qwen-contender.json"
+	engine_restarts Dedicated2
+	sed -i "s/\"restartCount\":0/\"restartCount\":2/" "$STUB/pods-pool-contender-qwen-contender.json"
+	engine_restarts Dedicated2
+' _ "$WORK/topo.sh" 2>&1 | tr '\n' '|')"
+[[ "$got" == "0 0|0 2|" ]] && ok "engine_restarts reads 0 0, then 0 2 once the second engine restarted twice" ||
+	bad "engine_restarts read: $got"
+before_at=$(grep -n '^    RESTARTS_BEFORE="\$(engine_restarts "\$arm")" || fail_cell' "$SRC" | cut -d: -f1)
+compare_at=$(grep -n '^    \[\[ "\$(engine_restarts "\$arm")" == "\$RESTARTS_BEFORE" \]\] || fail_cell' "$SRC" | cut -d: -f1)
+if [[ -n "$before_at" && -n "$compare_at" && -n "$start_at" && -n "$done_at" ]] &&
+	((before_at < start_at && start_at < compare_at && compare_at < done_at)); then
+	ok "read at line $before_at before the replay (line $start_at), compared at line $compare_at before the cell is marked complete"
+else
+	bad "the restart counts are not read before the replay and compared after it: $before_at $start_at $compare_at $done_at"
+fi
 
 echo
 if ((failures)); then
