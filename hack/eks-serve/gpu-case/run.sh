@@ -70,28 +70,74 @@ release_collector() {
   collector_left="$1"
   failed=1
 }
+# within SECS ARGS... runs k ARGS and kills it after SECS.
+# kubectl's --request-timeout bounds a request, not a stalled exec or cp stream, and a stop spends the teardown reserve.
+within() {
+  local secs=$1
+  shift
+  export -f k
+  export CONTEXT
+  timeout "$secs" bash -c 'k "$@"' _ "$@"
+}
+# stop_replay NS signals a study's replay in its collector and confirms it exited, in at most about 93 s.
+# A study that stops mid-cell leaves its replay running under nohup, and rows it appends after the copy would be lost.
+stop_replay() {
+  local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped"
+  for _ in 1 2 3; do
+    if [[ "$(within 15 -n "$1" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
+      return 0
+    fi
+    within 15 -n "$1" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    sleep 1
+  done
+  return 1
+}
+# fail_running_cells STUDY_DIR marks a cell still recorded as running failed, so no verdict reads its partial rows.
+fail_running_cells() {
+  local c
+  for c in "$1"/cells/*/cell.json; do
+    [[ -e "$c" ]] || continue
+    python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+if d.get("outcome") == "running":
+    d["outcome"] = "failed: the replay could not be confirmed stopped, so the collector was kept with it"
+    json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$c" || return 1
+  done
+}
 # export_collector NS DEST copies a stopped study's rows, row sidecars, replay logs and exit codes out of its collector.
 # A routing study that stops mid-cell exports nothing itself, and its completed requests are then only in the
 # collector's live rows, which the collector's deletion would take with it.
 # It succeeds without copying when the study never created a collector.
+# It returns 2 when the replay could not be confirmed stopped, since a copy then may miss rows still being written.
+# Each call is bounded, so a stalled stream cannot spend past the teardown reserve: about 93 + 60 + 60 per file.
 export_collector() {
   local n files f
-  n="$(k -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
+  n="$(within 30 -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
   [[ -n "$n" ]] || return 0
+  stop_replay "$1" || return 2
   # shellcheck disable=SC2016
-  files="$(k -n "$1" exec collector -- sh -c \
+  files="$(within 60 -n "$1" exec collector -- sh -c \
     'cd /study && for f in raw-*.jsonl* live-raw-*.jsonl replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
     2>>"$OUT/run.log")" || return 1
   mkdir -p "$2"
   for f in $files; do
-    k -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
+    within 60 -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
   done
 }
 # release_study_collector NS STUDY_DIR releases a study's collector, after exporting what it holds if the study stopped.
 # A copy that fails keeps the collector, so the evidence stays there for the session's own capture.
 # The pool runner copies its own live rows when it stops, but only logs a copy that fails, so it is exported here too.
 release_study_collector() {
-  if [[ -e "$2/STOPPED" ]] && ! export_collector "$1" "$2/collector-export"; then
+  local rc=0
+  [[ -e "$2/STOPPED" ]] && { export_collector "$1" "$2/collector-export" || rc=$?; }
+  if ((rc == 2)); then
+    log "the stopped study's replay in $1 could not be confirmed stopped, so the collector is kept with it"
+    fail_running_cells "$2" || log "a running cell under $2 could not be marked failed"
+    collector_left="$1"
+    failed=1
+    return
+  fi
+  if ((rc != 0)); then
     log "the stopped study's rows could not be copied out of the collector in $1, so it is kept"
     collector_left="$1"
     failed=1

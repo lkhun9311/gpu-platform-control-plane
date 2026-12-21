@@ -23,6 +23,8 @@
 #   - a phase after the pool phase that starts when a pool engine could not be scaled to zero or its Pods are still there
 #   - a stopped routing study whose collector is deleted before its live rows, row sidecars and replay log are copied
 #     out, or deleted although the copy failed
+#   - a stopped study's rows copied out while its replay may still be appending to them, or a collector deleted whose
+#     replay could not be confirmed stopped
 #   - a stopped pool study whose collector is deleted although its rows could not be copied out
 #   - a pool study that stopped before creating its engines holding back the next phase although no pool Pod is left
 #   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
@@ -71,6 +73,11 @@ print(json.dumps({"items": items}))' "$STATE" ;;
     if [[ -n "${FAIL_COLLECTOR_DELETE:-}" ]]; then exit 1; fi ;;
   # The routing collector holds a stopped cell's rows: its live rows, the final rows' sidecars and the replay's log.
   "-n prefix-route-collector get pod collector "*) echo "pod/collector" ;;
+  # Its replay runs until a pkill reaches it, which ROUTING_REPLAY_STUCK says never happens.
+  "-n prefix-route-collector exec collector -- "*pgrep*)
+    if [[ -e "$WORK_CASE/routing-replay-killed" ]]; then echo stopped; else echo running; fi ;;
+  "-n prefix-route-collector exec collector -- pkill "*)
+    if [[ -z "${ROUTING_REPLAY_STUCK:-}" ]]; then touch "$WORK_CASE/routing-replay-killed"; fi ;;
   "-n prefix-route-collector exec collector -- "*)
     printf 'live-raw-c1.jsonl\nraw-c1.jsonl.status.json\nreplay-c1.log\n' ;;
   "-n prefix-route-collector cp collector:/study/"*)
@@ -85,6 +92,8 @@ print(json.dumps({"items": items}))' "$STATE" ;;
     done ;;
   # The pool collector holds a stopped cell's live rows and log.
   "-n pool-study-collector get pod collector "*) echo "pod/collector" ;;
+  # The pool runner has already cancelled its replay.
+  "-n pool-study-collector exec collector -- "*pgrep*) echo stopped ;;
   "-n pool-study-collector exec collector -- "*) printf 'live-raw-851-Dedicated2.jsonl\nreplay-851-Dedicated2.log\n' ;;
   "-n pool-study-collector cp collector:/study/"*)
     if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
@@ -126,7 +135,12 @@ echo "$TEARDOWN_RESERVE" >"$WORK_CASE/routing-reserve.txt"
 grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/routing-saw-collector.txt"
 echo "prefix-study-premium=premium-1" >>"$STATE"
 mkdir -p "$EXDIR/prefix-route-study"
-if [[ -n "${ROUTING_STOPS:-}" ]]; then echo "stub stop" >"$EXDIR/prefix-route-study/STOPPED"; exit 1; fi
+if [[ -n "${ROUTING_STOPS:-}" ]]; then
+  mkdir -p "$EXDIR/prefix-route-study/cells/c1"
+  echo '{"cell": "c1", "outcome": "running"}' >"$EXDIR/prefix-route-study/cells/c1/cell.json"
+  echo "stub stop" >"$EXDIR/prefix-route-study/STOPPED"
+  exit 1
+fi
 EOF
 printf 'print("verdict: stub")\n' >"$TREE/hack/eks-serve/gpu-case/score_routing.py"
 chmod +x "$TREE"/hack/eks-serve/*/run.sh
@@ -257,6 +271,19 @@ cp_at=$(grep -n "prefix-route-collector cp collector:/study/live-raw-c1.jsonl" "
 del_at=$(grep -n -- "-n prefix-route-collector delete pod collector" "$WORK/routing-stopped/calls" | head -1 | cut -d: -f1)
 [[ -n "$cp_at" && -n "$del_at" ]] && ((cp_at < del_at)) && ok "copied (call $cp_at) before the delete (call $del_at)" ||
 	bad "the copy (call '$cp_at') did not precede the delete (call '$del_at')"
+kill_at=$(grep -n "prefix-route-collector exec collector -- pkill" "$WORK/routing-stopped/calls" | head -1 | cut -d: -f1)
+[[ -n "$kill_at" && -n "$cp_at" ]] && ((kill_at < cp_at)) && ok "its replay was stopped (call $kill_at) before the copy" ||
+	bad "the replay was not stopped (call '$kill_at') before the copy (call '$cp_at')"
+bare=$(awk '/^export_collector\(\) \{/ { inside = 1 } inside { print } inside && /^\}/ { exit }' "$TREE/hack/eks-serve/gpu-case/run.sh" | grep -cE '^ *[a-z]+="?\$\(k |^ *k ')
+[[ "$bare" == 0 ]] && ok "every call of the collector's export is bounded" || bad "$bare of the export's calls are unbounded"
+ROUTING_REPLAY_STUCK=1 ROUTING_STOPS=1 run_case replay-stuck "routing pool" >/dev/null
+if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/replay-stuck/calls" &&
+	[[ ! -e "$WORK/replay-stuck/pool-saw.txt" ]] &&
+	grep -q '"outcome": "failed: ' "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json"; then
+	ok "a replay that cannot be stopped keeps the collector, fails the running cell, and blocks the pool study"
+else
+	bad "a replay that could not be stopped: $(grep -c "delete pod collector" "$WORK/replay-stuck/calls") deletes, cell $(cat "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json")"
+fi
 FAIL_EXPORT=1 ROUTING_STOPS=1 run_case export-failed "routing pool" >/dev/null
 if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-failed/calls" &&
 	[[ ! -e "$WORK/export-failed/pool-saw.txt" ]]; then
