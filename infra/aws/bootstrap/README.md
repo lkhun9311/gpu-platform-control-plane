@@ -82,11 +82,14 @@ Secrets:
 - `CI_PLAN_ROLE_ARN` from output `ci_plan_role_arn`
 - `CI_APPLY_ROLE_ARN` from output `ci_apply_role_arn`
 - `CI_IMAGE_PUSH_ROLE_ARN` from output `ci_image_push_role_arn`
-- `LAB_ACCOUNT_ID`, the twelve-digit account this bootstrap was applied in
+- `LAB_ACCOUNT_ID` (required by every job, the nightly destroy included), the twelve-digit account this bootstrap was applied in
 - `TF_STATE_KMS_KEY` from output `state_kms_key_arn`
 - `TF_STATE_BUCKET` from output `state_bucket` (optional: `hack/ci-lab-env.sh` derives `gpu-platform-tfstate-<account>` from the assumed role when it is unset)
 
 The workflows read all of these as secrets, the state bucket and key included.
 `LAB_ACCOUNT_ID` fills the stacks' `allowed_account_ids`, which has no default because this repository is public.
-The plan and apply jobs fail without it or without `TF_STATE_KMS_KEY`, by name, before Terraform runs.
-The nightly destroy does not: it warns, falls back to the assumed role's own account, and carries on, because a teardown that stops on a missing secret leaves the cluster billing.
+Every job fails without it, by name, before Terraform runs, and the nightly destroy is no exception.
+Set it before enabling `DESTROY_ENABLED`: until it exists the nightly run goes red and destroys nothing.
+The account is never taken from the assumed role, because that would make the account check agree with any role.
+Plan and apply also fail without `TF_STATE_KMS_KEY`.
+The destroy only warns without it, since a missing key cannot point the run at another account.

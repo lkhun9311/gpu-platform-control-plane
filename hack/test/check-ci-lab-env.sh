@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks hack/ci-lab-env.sh against a fake aws: plan and apply refuse without LAB_ACCOUNT_ID, and the nightly destroy
-# does not, because a teardown that stops on a missing secret leaves the cluster billing.
+# Checks hack/ci-lab-env.sh against a fake aws: every job refuses without LAB_ACCOUNT_ID, the nightly destroy included.
+# The owner chose a red nightly run over a destroy whose account check was taken from the role it checks (2026-12-21).
 #
 # The fake account is assembled at run time, so this file holds no twelve-digit literal.
 set -uo pipefail
@@ -32,35 +32,43 @@ run() {
 }
 
 out="$(run hack/ci-lab-env.sh)"
-[[ "$out" == *"LAB_ACCOUNT_ID secret is missing"*"rc=1"* && "$out" != *"allowed_account_ids="* ]] &&
-  ok "plan and apply refuse without LAB_ACCOUNT_ID, since allowed_account_ids is their account check" ||
-  bad "strict, missing: $out"
+[[ "$out" == *"::error::the LAB_ACCOUNT_ID secret is missing"*"Required repository secrets"*"rc=1"* &&
+  "$out" != *"allowed_account_ids="* ]] &&
+  ok "plan and apply refuse without LAB_ACCOUNT_ID, naming the secret and the README section" || bad "strict, missing: $out"
 
-out="$(run hack/ci-lab-env.sh --derive-account)"
-[[ "$out" == *"::warning::"*"LAB_ACCOUNT_ID"*"rc=0"*"TF_VAR_allowed_account_ids=[\"$acct\"]"* &&
-  "$out" == *"::add-mask::$acct"$'\n'* && "$out" == *"TF_STATE_BUCKET=gpu-platform-tfstate-$acct"* ]] &&
-  ok "the destroy takes the assumed role's account without the secret, masks it and warns" || bad "derive, missing: $out"
+# The destroy refuses the same way, so the nightly run goes red and its failure notice fires.
+# Taking the account from the assumed role would make allowed_account_ids agree with whatever role it was given.
+out="$(run hack/ci-lab-env.sh --destroy)"
+[[ "$out" == *"::error::the LAB_ACCOUNT_ID secret is missing"*"Required repository secrets"*"rc=1"* &&
+  "$out" != *"allowed_account_ids="* && "$out" != *"::add-mask::$acct"* ]] &&
+  ok "the destroy refuses without LAB_ACCOUNT_ID and never takes the role's account" || bad "destroy, missing: $out"
+out="$(LAB_ACCOUNT_ID="not-an-account" run hack/ci-lab-env.sh --destroy)"
+[[ "$out" == *"::error::the LAB_ACCOUNT_ID secret is missing or is not a twelve-digit account"*"rc=1"* ]] &&
+  ok "the destroy refuses a malformed LAB_ACCOUNT_ID too" || bad "destroy, malformed: $out"
 
-out="$(LAB_ACCOUNT_ID="9999""88887777" run hack/ci-lab-env.sh --derive-account)"
+out="$(LAB_ACCOUNT_ID="9999""88887777" run hack/ci-lab-env.sh --destroy)"
 [[ "$out" == *"rc=0"*"TF_VAR_allowed_account_ids=[\"9999""88887777\"]"* && "$out" != *"::warning::"* ]] &&
-  ok "a set LAB_ACCOUNT_ID still wins in the destroy, so a wrong role is refused by Terraform" || bad "derive, set: $out"
+  ok "the destroy passes the secret's account, so a role in another account is refused by Terraform" || bad "destroy, set: $out"
 
-# The destroy passed an empty key to terraform init before this script existed, so a missing one still does not stop it.
-out="$(TF_STATE_KMS_KEY= run env -u TF_STATE_KMS_KEY hack/ci-lab-env.sh --derive-account)"
+# A missing key cannot point the destroy at another account, since allowed_account_ids still comes from the secret.
+# The destroy passed an empty key to terraform init before this script existed, so it warns there rather than stopping.
+out="$(LAB_ACCOUNT_ID="9999""88887777" run env -u TF_STATE_KMS_KEY hack/ci-lab-env.sh --destroy)"
 [[ "$out" == *"::warning::"*"TF_STATE_KMS_KEY"*"rc=0"*"TF_STATE_KMS_KEY="* ]] &&
-  ok "the destroy goes on without TF_STATE_KMS_KEY, and warns" || bad "derive, no key: $out"
-out="$(run env -u TF_STATE_KMS_KEY hack/ci-lab-env.sh)"
+  ok "the destroy goes on without TF_STATE_KMS_KEY, and warns" || bad "destroy, no key: $out"
+out="$(LAB_ACCOUNT_ID="9999""88887777" run env -u TF_STATE_KMS_KEY hack/ci-lab-env.sh)"
 [[ "$out" == *"TF_STATE_KMS_KEY secret is missing"*"rc=1"* ]] && ok "plan and apply still refuse without TF_STATE_KMS_KEY" ||
   bad "strict, no key: $out"
+out="$(run hack/ci-lab-env.sh --derive-account)"
+[[ "$out" == *"unknown argument"*"rc=2"* ]] && ok "the old --derive-account is refused rather than ignored" || bad "old flag: $out"
 
-# The fallback is for the destroy only; plan and apply keep the account check.
+# Only the destroy passes --destroy; plan and apply keep the key check too.
 destroy_line=$(command grep -F 'run: hack/ci-lab-env.sh' .github/workflows/destroy.yml)
 infra_lines=$(command grep -F 'run: hack/ci-lab-env.sh' .github/workflows/infra.yml)
-[[ "$destroy_line" == *"--derive-account"* && -n "$infra_lines" && "$infra_lines" != *"--derive-account"* ]] &&
-  ok "only the destroy workflow passes --derive-account" || bad "workflows: destroy='$destroy_line' infra='$infra_lines'"
+[[ "$destroy_line" == *"hack/ci-lab-env.sh --destroy" && -n "$infra_lines" && "$infra_lines" != *"--destroy"* ]] &&
+  ok "only the destroy workflow passes --destroy" || bad "workflows: destroy='$destroy_line' infra='$infra_lines'"
 
-command grep -qF '`LAB_ACCOUNT_ID`' infra/aws/bootstrap/README.md &&
-  ok "the bootstrap README names the LAB_ACCOUNT_ID secret" || bad "the bootstrap README does not name LAB_ACCOUNT_ID"
+command grep -qF -- '- `LAB_ACCOUNT_ID` (required' infra/aws/bootstrap/README.md &&
+  ok "the bootstrap README lists LAB_ACCOUNT_ID as required" || bad "the bootstrap README does not list LAB_ACCOUNT_ID as required"
 
 if ((fails)); then
   echo "check-ci-lab-env: $fails check(s) failed"
