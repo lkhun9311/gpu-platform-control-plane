@@ -99,10 +99,25 @@ OUT="$EXDIR/prefix-route-study"
 mkdir -p "$OUT/cells" "$OUT/traces"
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# The study's work ends by the teardown reserve, and a stop's by STUDY_DEADLINE.
+CALL_END=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
 # A stop ends the study; the cells already written are kept, and score.py scores every block that completed.
 stop() {
+  CALL_END=$STUDY_DEADLINE
   log "STOP: $*"
   printf '%s\n' "$*" >"$OUT/STOPPED"
   # Scored even so: a failure a completed block shows stands whatever stopped the study (design, "Verdict rules").
@@ -327,6 +342,7 @@ for p in json.load(open(sys.argv[1]))["items"]:
 
 # fail_cell REASON marks the current cell failed, tries to keep its evidence, and stops the study.
 fail_cell() {
+  CALL_END=$STUDY_DEADLINE
   printf '{"cell":"%s","outcome":"failed: %s"}\n' "$name" "$1" >"$D/cell.json"
   { k -n "$NS" get pod -o wide; k -n "$NS" get events --sort-by=.lastTimestamp; } >"$D/failure-state.txt" 2>&1 || true
   failure_evidence "$D" || true
@@ -491,7 +507,7 @@ spec:
         requests: {cpu: "${COLLECTOR_CPU_M}m", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}
 EOF
-if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
+if ! K_CAP=330 k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
   # The paid session of 2026-10-28 stopped here with nothing to say why, and its cluster was destroyed minutes later.
   # These are kept so the next refusal names its cause: scheduling, image pull or the container itself.
   # Each keeps its own error in its file, and a capture that fails must not skip the stop and its scoring.

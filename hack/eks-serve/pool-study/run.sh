@@ -63,7 +63,21 @@ fi
 mkdir -p "$OUT/cells"
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# Work outside a cell ends by the teardown reserve, a cell's work by the cell's end, and a stop's by STUDY_DEADLINE.
+CALL_END=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
 # stop_sampler ends the cell's background sampler, if one runs, after its current sample, and waits for it.
 # A sampler left running on a TERM or an unexpected error would keep calling kubectl after teardown and append samples
@@ -81,7 +95,7 @@ within() {
   local secs=$1
   shift
   export -f k
-  export CONTEXT
+  export CONTEXT CALL_END K_CAP
   timeout "$secs" bash -c 'k "$@"' _ "$@"
 }
 # save_live_rows copies the cell's live rows out of the collector as live-raw.partial.jsonl, when a replay was started.
@@ -141,6 +155,7 @@ json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$D/cell.json"
   return 1
 }
 stop() {
+  CALL_END=$STUDY_DEADLINE
   log "STOP: $*"
   stop_sampler
   local why="$*" rc=0
@@ -442,6 +457,7 @@ print(json.dumps({"t": int(t), "engine1UID": a[1], "engine1Restarts": a[3], "eng
 }
 fail_cell() {
   local why=$1 e
+  CALL_END=$STUDY_DEADLINE
   python3 -c 'import json,sys; json.dump({"cell": sys.argv[1], "outcome": "failed: " + sys.argv[2]}, open(sys.argv[3], "w"), indent=1)' \
     "$name" "$why" "$D/cell.json" || true
   if [[ "${REPLAY_STARTED:-0}" == 1 ]]; then
@@ -520,7 +536,7 @@ spec:
         requests: {cpu: "${COLLECTOR_CPU_M}m", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}
 EOF
-if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
+if ! K_CAP=330 k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
   k -n "$COLLECTOR_NS" describe pod collector >"$OUT/collector-describe.txt" 2>&1 || true
   k get events -A --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1 || true
   stop "collector not Ready"
@@ -571,6 +587,7 @@ for seed in "${SEEDS[@]}"; do
     fi
     mkdir -p "$D"
     CELL_END=$(($(date +%s) + CELL_BUDGET))
+    CALL_END=$CELL_END
     log "== cell $CELL_NO of 6: $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
     read -r E1 E2 <<<"${ARM_ENGINES[$arm]}"
     set_arm "$arm" || fail_cell "could not set the topology"
@@ -680,6 +697,7 @@ sp.Cell(sys.argv[2], int(sys.argv[3]), sys.argv[4], sp.DEFAULT_DIAGNOSTIC, requi
       "$D/cell.json" "$(date +%s%N)"
     (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom engine-*-args.txt manifest.json identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
+    CALL_END=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
   done
 done
 

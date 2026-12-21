@@ -69,7 +69,7 @@ end_with() {
 	local d="$WORK/$1"
 	mkdir -p "$d/out" "$d/cell"
 	echo '{"cell": "stub", "outcome": "running"}' >"$d/cell/cell.json"
-	OUT="$d/out" HERE="$WORK/here" D="$d/cell" COLLECTOR_NS=stub MODE="$1" CONTEXT=stub timeout 60 bash -c '
+	OUT="$d/out" HERE="$WORK/here" D="$d/cell" COLLECTOR_NS=stub MODE="$1" STUDY_DEADLINE=$(($(date +%s) + 100000)) TEARDOWN_RESERVE=600 CONTEXT=stub timeout 60 bash -c '
 		set -euo pipefail
 		. "$1"
 		CANCEL_S=6
@@ -181,8 +181,6 @@ OUT="$WORK/poll" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
 rc=$?
 [[ -s "$WORK/poll.sh" ]] && ((rc == 0 && SECONDS - t0 <= 40)) && ok "the poll ended in $((SECONDS - t0)) s" ||
 	bad "the poll ended with $rc after $((SECONDS - t0)) s"
-copies=$(fn fail_cell | grep -cE '^ *k [^|]* cp ')
-[[ "$copies" == 0 ]] && ok "the failed cell's copies are each bounded" || bad "$copies of the failed cell's copies are unbounded"
 
 say "the cancel's bound fits the teardown reserve the session passes"
 # CANCEL_S of probes and one round of two 15 s calls past it, then the live rows' copy and the collector's deletion, each
@@ -413,6 +411,34 @@ if [[ -s "$WORK/launch.sh" && "$(cat "$WORK/launch/failed" 2>/dev/null)" == "1 c
 	ok "the stalled launch ended in $((SECONDS - t0)) s and failed the cell with the replay marked started"
 else
 	bad "the stalled launch took $((SECONDS - t0)) s and left '$(cat "$WORK/launch/failed" 2>/dev/null)'"
+fi
+
+say "a cell's evidence copies and checksum after the replay end by the cell's end"
+# The cell's clock lines and its copy step, as the runner has them, against a kubectl whose cp and exec never return.
+{
+	awk '/^k\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^k\(\) \{.*\}$/ { exit }' "$SRC"
+	grep -E '^    (CELL_END=|CALL_END=\$CELL_END$)' "$SRC" | sed 's/^    //'
+	awk '/^    for f in "raw-\$name.jsonl:raw.jsonl" "raw-\$name.jsonl.sender.json/ { inside = 1 } inside { print } inside && /fail_cell "the copied raw rows differ/ { exit }' "$SRC" |
+		sed 's/^    //'
+} >"$WORK/copies.sh"
+mkdir -p "$WORK/copies/bin"
+printf '#!/bin/sh\nexec sleep 300\n' >"$WORK/copies/bin/kubectl"
+chmod +x "$WORK/copies/bin/kubectl"
+t0=$SECONDS
+PATH="$WORK/copies/bin:$PATH" OUT="$WORK/copies" D="$WORK/copies" COLLECTOR_NS=stub CONTEXT=stub timeout 40 bash -c '
+	K_CAP=300
+	CALL_END=$(($(date +%s) + 100000))
+	STUDY_DEADLINE=$CALL_END
+	CELL_BUDGET=3
+	name=stub
+	in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+	fail_cell() { echo "$1" >"$OUT/failed"; exit 1; }
+	. "$1"
+' _ "$WORK/copies.sh" >/dev/null 2>&1
+if [[ "$(cat "$WORK/copies/failed" 2>/dev/null)" == "copy raw-stub.jsonl" ]] && ((SECONDS - t0 <= 8)); then
+	ok "a stalled copy failed the cell in $((SECONDS - t0)) s, by the cell's end"
+else
+	bad "a stalled copy took $((SECONDS - t0)) s and failed the cell with '$(cat "$WORK/copies/failed" 2>/dev/null)'"
 fi
 
 echo
