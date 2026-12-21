@@ -179,6 +179,14 @@ KINDS = (
 
 
 TAR_SUFFIXES = (".tar", ".tgz", ".tar.gz", ".tar.xz", ".txz")
+# A bundle holds per-host bundles, such as diag/head.tgz, so archives inside archives are read to this many levels.
+# A nested archive is read into memory to be opened, so its size is bounded as well.
+MAX_NESTED_DEPTH = 2
+MAX_NESTED_BYTES = 256 << 20
+
+
+class NestedArchiveLimit(tarfile.TarError):
+    """An archive nested deeper or larger than the bounds, which is reported as unchecked rather than read as clean."""
 
 
 def decode(data):
@@ -210,6 +218,45 @@ def masked(name):
     return redact_text(name, name)[0]
 
 
+def tar_stream(name, raw):
+    """The decompressed stream of a tar named name, read from the binary file object raw."""
+    if name.endswith((".tgz", ".tar.gz")):
+        return gzip.GzipFile(fileobj=raw)
+    if name.endswith((".txz", ".tar.xz")):
+        return lzma.LZMAFile(raw)
+    return raw
+
+
+def tar_texts(raw, prefix, depth):
+    """Yield (location, name, text) for each name, link target and text member of the tar streamed from raw."""
+    with tarfile.open(fileobj=raw, mode="r|") as tar:
+        for member in tar:
+            where = prefix + masked(member.name)
+            # A member's name is archive data too, and it can carry a host name or a home directory.
+            yield f"{where}:name", member.name, member.name
+            # A symlink or hard link member stores its target string, which unpacks as written, so it is read too.
+            if member.issym() or member.islnk():
+                yield f"{where}:link", member.name, member.linkname
+            if not member.isfile():
+                continue
+            f = tar.extractfile(member)
+            if f is None:
+                continue
+            if member.name.endswith(TAR_SUFFIXES):
+                # An archive inside the bundle read as binary and passed, so it is opened and read like the outer one.
+                if depth >= MAX_NESTED_DEPTH or member.size > MAX_NESTED_BYTES:
+                    raise NestedArchiveLimit(f"{where} is nested beyond {MAX_NESTED_DEPTH} levels or {MAX_NESTED_BYTES} bytes")
+                yield from tar_texts(tar_stream(member.name, io.BytesIO(f.read())), f"{where}!", depth + 1)
+                continue
+            text = decode(unpack(member.name, f.read()))
+            if text is not None:
+                yield where, member.name, text
+    # tarfile stops at the tar's end marker, so the stream is read to its end.
+    # A bundle cut short then fails on its missing trailer rather than reading as clean.
+    while raw.read(1 << 20):
+        pass
+
+
 def read_texts(path):
     """Yield (location, name, text) for each text a file holds: the file itself, or each regular member of a tar.
 
@@ -217,31 +264,9 @@ def read_texts(path):
     """
     # A run's evidence bundle is a tar of logs, and its header bytes made the whole bundle read as binary and pass.
     if path.endswith(TAR_SUFFIXES):
-        if path.endswith((".tgz", ".tar.gz")):
-            opener = gzip.open
-        elif path.endswith((".txz", ".tar.xz")):
-            opener = lzma.open
-        else:
-            opener = open
         # The tar is streamed member by member, so a large bundle is never held whole in memory.
-        with opener(path, "rb") as raw:
-            with tarfile.open(fileobj=raw, mode="r|") as tar:
-                for member in tar:
-                    # A member's name is archive data too, and it can carry a host name or a home directory.
-                    yield f"{masked(member.name)}:name", member.name, member.name
-                    # A symlink or hard link member stores its target string, which unpacks as written, so it is read too.
-                    if member.issym() or member.islnk():
-                        yield f"{masked(member.name)}:link", member.name, member.linkname
-                    if not member.isfile():
-                        continue
-                    f = tar.extractfile(member)
-                    text = decode(unpack(member.name, f.read())) if f else None
-                    if text is not None:
-                        yield masked(member.name), member.name, text
-            # tarfile stops at the tar's end marker, so the stream is read to its end.
-            # A bundle cut short then fails on its missing trailer rather than reading as clean.
-            while raw.read(1 << 20):
-                pass
+        with open(path, "rb") as f:
+            yield from tar_texts(tar_stream(path, f), "", 0)
         return
     text = read_text(path)
     if text is not None:
@@ -357,8 +382,8 @@ def redact_text(text, path):
 
 
 def redact_tree(top):
-    """Rewrite every text file under top in place; return the counts, the tars left, the names and the links to change."""
-    total, skipped, named, linked = {}, [], [], []
+    """Rewrite every text file under top in place; return the counts, the tars left, the names, the links and the tars not checked."""
+    total, skipped, named, linked, unchecked = {}, [], [], [], []
     for root, dirs, files in os.walk(top):
         # A directory's name is packed too, an empty one's and a symlinked one's included, and os.walk lists both here.
         for d in sorted(dirs):
@@ -380,8 +405,12 @@ def redact_tree(top):
                 continue
             if path.endswith(TAR_SUFFIXES):
                 # A tar is not rewritten member by member; the tree is meant to be redacted before it is packed.
-                if any(True for _ in scan(path, lab_account())):
-                    skipped.append(path)
+                try:
+                    if any(True for _ in scan(path, lab_account())):
+                        skipped.append(path)
+                except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
+                    # A tar that cannot be read through is not known to be clean, so it is reported rather than passed.
+                    unchecked.append((path, type(e).__name__))
                 continue
             text = read_text(path)
             if text is None:
@@ -398,7 +427,7 @@ def redact_tree(top):
                 f.write(data)
             for k, n in counts.items():
                 total[k] = total.get(k, 0) + n
-    return total, skipped, named, linked
+    return total, skipped, named, linked, unchecked
 
 
 def tracked(root):
@@ -458,7 +487,7 @@ def main():
         if not os.path.isdir(args.redact):
             print(f"check-lab-identifiers: {shown_top} is not a directory", file=sys.stderr)
             return 2
-        total, skipped, named, linked = redact_tree(args.redact)
+        total, skipped, named, linked, unchecked = redact_tree(args.redact)
         # The counts are printed so a caller can record what was replaced, and the values are not, for the same reason.
         summary = ", ".join(f"{n} {k}" for k, n in sorted(total.items())) or "nothing"
         print(f"redacted under {shown_top}: {summary}")
@@ -468,7 +497,9 @@ def main():
             print(f"FAIL: {masked(n)} has an identifier in its name; rename it before the archive is packed", file=sys.stderr)
         for n in linked:
             print(f"FAIL: {masked(n)} is a symlink whose target holds an identifier; repoint it before the archive is packed", file=sys.stderr)
-        return 1 if skipped or named or linked else 0
+        for t, e in unchecked:
+            print(f"FAIL: {masked(t)} could not be checked ({e}); redact its tree before packing it", file=sys.stderr)
+        return 1 if skipped or named or linked or unchecked else 0
     root = args.root
     lab = lab_account()
 

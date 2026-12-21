@@ -173,6 +173,25 @@ commit tar-hyphen
 out="$(scan)"
 [[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"(ipv4 address)"*"rc=1" && "$out" != *"$(dq 10 9 8 7)"* ]] &&
   ok "a tar member named run-<address>.log is found, masked" || bad "tar hyphen: $out"
+# A bundle can hold another bundle, such as diag/head.tgz inside a session tar, so archives inside archives are read too.
+mkdir -p "$work/nest1/diag"
+tar -czf "$work/nest1/diag/head.tgz" -C "$work/bundle" logs
+tar -czf "$repo/run/evidence.tgz" -C "$work/nest1" diag
+commit nested
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"evidence.tgz:diag/head.tgz!logs/session.log:1: 9999"*"rc=1" ]] &&
+  ok "a tar inside a tar is read, and the finding names both" || bad "nested: $out"
+# Nesting is read to a bounded depth, and one deeper fails as unchecked rather than passing unread.
+mkdir -p "$work/deep"
+cp "$work/nest1/diag/head.tgz" "$work/deep/l0.tgz"
+for i in 1 2 3; do
+  tar -czf "$work/deep/l$i.tgz" -C "$work/deep" "l$((i - 1)).tgz"
+done
+cp "$work/deep/l3.tgz" "$repo/run/evidence.tgz"
+commit deep
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz could not be read (NestedArchiveLimit)"*"rc=1" ]] &&
+  ok "an archive nested beyond the depth limit fails as unchecked" || bad "deep: $out"
 # The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
 mkdir -p "$work/tf"
 printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
@@ -331,6 +350,17 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"run-<ip>.log has an identifier in its name"*"rc=1" && "$out" != *"$(dq 10 9 8 7)"* ]] &&
   ok "--redact reports a file named run-<address>.log" || bad "redact hyphen: $out"
 rm -f "$red/run-$(dq 10 9 8 7).log"
+# A tar whose identifier sits in a tar inside it is refused too, and one nested too deep to check is reported as unchecked.
+tar -czf "$red/nested.tgz" -C "$work/nest1" diag/head.tgz
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"nested.tgz is a tar that holds identifiers"*"rc=1" ]] && ok "--redact refuses a tar holding a tar with identifiers" ||
+  bad "redact nested: $out"
+rm -f "$red/nested.tgz"
+cp "$work/deep/l3.tgz" "$red/deep.tgz"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"deep.tgz could not be checked (NestedArchiveLimit)"*"rc=1" ]] && ok "--redact reports a tar nested too deep to check" ||
+  bad "redact deep: $out"
+rm -f "$red/deep.tgz"
 # The same holds for a tar whose only identifier is a link member's target.
 tar -czf "$red/linkbundle.tgz" -C "$work/linkb" latest
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
