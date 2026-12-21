@@ -49,6 +49,8 @@ summary=()
 failed=0
 # Set when the pool phase could not delete its tenant policies, which would decide a later routing phase's routes.
 pool_policies_left=""
+# Set when the pool phase found premium-1 held by a policy no phase created, or could not read the policies to know.
+premium_held=""
 
 # budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
 budget_after() {
@@ -79,6 +81,11 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
+      if [[ -n "$premium_held" ]]; then
+        summary+=("routing: not started, premium-1 may resolve to a policy no phase of the case created")
+        failed=1
+        continue
+      fi
       log "routing: $CELLS"
       if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
         TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
@@ -95,6 +102,11 @@ for phase in $PHASES; do
     routing2x2)
       if [[ -n "$pool_policies_left" ]]; then
         summary+=("routing2x2: not started, the pool phase's tenant policies may still route premium-1")
+        failed=1
+        continue
+      fi
+      if [[ -n "$premium_held" ]]; then
+        summary+=("routing2x2: not started, premium-1 may resolve to a policy no phase of the case created")
         failed=1
         continue
       fi
@@ -190,16 +202,21 @@ for phase in $PHASES; do
         continue
       fi
       # Any other policy on the pool's tenants belongs to someone else, so the phase refuses rather than delete it.
+      # Only the two names the pool runner writes are its own, since a pool- prefix alone says nothing about who made it.
+      # Each line is "name tenant", so a later routing phase can tell whether premium-1 is among them.
       if ! foreign="$(k get gpuquotapolicy -o json 2>>"$OUT/run.log" | python3 -c '
 import json, sys
 for p in json.load(sys.stdin)["items"]:
-    if p["spec"]["tenant"] in ("premium-1", "standard-noisy") and not p["metadata"]["name"].startswith("pool-"):
-        print(p["metadata"]["name"])')"; then
+    if p["spec"]["tenant"] in ("premium-1", "standard-noisy") and p["metadata"]["name"] not in ("pool-premium-1", "pool-standard-noisy"):
+        print(p["metadata"]["name"], p["spec"]["tenant"])')"; then
         summary+=("pool: not started, the tenant policies could not be read")
+        premium_held=1
         failed=1
         continue
       fi
       if [[ -n "$foreign" ]]; then
+        # The gateway resolves premium-1 to its oldest policy, which a routing phase's newer prefix-study-premium cannot be.
+        [[ "$foreign" == *" premium-1"* ]] && premium_held=1
         summary+=("pool: not started, policies no phase of the case created hold its tenants: ${foreign//$'\n'/ }")
         failed=1
         continue

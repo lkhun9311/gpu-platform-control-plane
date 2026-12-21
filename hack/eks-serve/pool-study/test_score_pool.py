@@ -268,10 +268,10 @@ class EmbeddedProgramsTest(unittest.TestCase):
         program = re.search(r'foreign="\$\(k get gpuquotapolicy -o json[^|]*\| python3 -c \'(.*?)\'\)"', text, re.S).group(1)
         items = [{"metadata": {"name": n}, "spec": {"tenant": t}} for n, t in (
             ("prefix-study-premium", "premium-1"), ("pool-premium-1", "premium-1"), ("pool-standard-noisy", "standard-noisy"),
-            ("other-team", "team-b"), ("old-noisy", "standard-noisy"))]
+            ("other-team", "team-b"), ("old-noisy", "standard-noisy"), ("pool-experiment", "premium-1"))]
         out = subprocess.run([sys.executable, "-c", program], input=json.dumps({"items": items}),
-                             capture_output=True, text=True, check=True).stdout.split()
-        self.assertEqual(out, ["prefix-study-premium", "old-noisy"])
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(out, ["prefix-study-premium premium-1", "old-noisy standard-noisy", "pool-experiment premium-1"])
 
     def test_the_fallback_read_refuses_a_file_that_is_not_the_gateways(self):
         import subprocess

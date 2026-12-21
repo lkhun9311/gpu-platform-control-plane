@@ -11,10 +11,12 @@
 # WHAT IT REFUSES
 #
 #   - a pool phase that deletes a tenant policy no phase of the case created
-#   - a pool phase that starts its runner while such a policy still holds one of its tenants
+#   - a pool phase that starts its runner while such a policy still holds one of its tenants, its name prefixed pool- or not
 #   - a pool phase that starts its runner when the policies cannot be read
 #   - a routing phase after the pool phase that starts while the pool's policies are still there, whether the pool
 #     runner finished or stopped, or the policies could not be deleted
+#   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
+#     read the policies
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -109,6 +111,25 @@ grep -q "^team-x-premium=premium-1$" "$WORK/foreign/state" && ok "team-x-premium
 	bad "the pool runner started with a foreign policy on premium-1"
 ((rc != 0)) && grep -q "pool: not started" "$WORK/foreign/ex/gpu-case/verdict.txt" && ok "the case failed and says why" ||
 	bad "exit $rc, verdict: $(cat "$WORK/foreign/ex/gpu-case/verdict.txt" 2>/dev/null)"
+
+say "a foreign policy whose name starts with pool- is not taken for one of the pool's own"
+run_case prefixed pool "pool-experiment=premium-1" >/dev/null
+grep -q "^pool-experiment=premium-1$" "$WORK/prefixed/state" && [[ ! -e "$WORK/prefixed/pool-saw.txt" ]] &&
+	ok "pool-experiment is still there and the pool runner was not started" ||
+	bad "pool-experiment passed the preflight: $(cat "$WORK/prefixed/pool-saw.txt" 2>/dev/null || echo 'or was deleted')"
+
+say "a routing phase does not start after the pool phase found a foreign policy on premium-1"
+run_case foreign-then-routing "pool routing" "team-x-premium=premium-1" >/dev/null
+[[ ! -e "$WORK/foreign-then-routing/routing-saw.txt" ]] &&
+	grep -q "routing: not started" "$WORK/foreign-then-routing/ex/gpu-case/verdict.txt" &&
+	ok "the routing runner was not started, and the verdict says why" ||
+	bad "the routing runner started with team-x-premium holding premium-1"
+FAIL_POLICY_READ=1 run_case unreadable-then-routing "pool routing" >/dev/null
+[[ ! -e "$WORK/unreadable-then-routing/routing-saw.txt" ]] && ok "nor after the pool phase could not read the policies" ||
+	bad "the routing runner started although the pool phase could not read the policies"
+run_case noisy-then-routing "pool routing" "old-noisy=standard-noisy" >/dev/null
+[[ -e "$WORK/noisy-then-routing/routing-saw.txt" ]] && ok "a foreign policy on standard-noisy alone does not stop routing" ||
+	bad "routing did not start although only standard-noisy had a foreign policy"
 
 say "the routing study's own policy is deleted before the pool runner"
 rc=$(run_case routing-left pool "prefix-study-premium=premium-1" "other=team-b")
