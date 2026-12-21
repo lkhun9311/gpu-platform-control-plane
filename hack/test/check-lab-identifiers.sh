@@ -326,6 +326,22 @@ out="$(python3 "$check" --redact "$work/dt" 2>&1; echo "rc=$?")"
 [[ "$out" == *"corrupt.tar could not be checked"*"rc=1" ]] && ok "--redact reports a damaged tar unchecked" || bad "redact damaged tar: $out"
 rm -rf "$work/dt" "$repo/run/whole.tar" "$repo/run/corrupt.tar" "$repo/run/cut.tar" "$repo/run/corrupt.tgz"
 commit damaged-tars-dropped
+# A set account that is not twelve digits is refused, since reading it as unknown would skip the bare-account scan.
+# The value is not trimmed into shape and is never printed.
+for v in "$acct " " $acct" "${acct}0" "x$acct"; do
+  out="$(LAB_ACCOUNT="$v" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+  [[ "$out" == *"LAB_ACCOUNT is set but is not a twelve-digit account"*"rc=2" && "$out" != *"$acct"* ]] ||
+    bad "malformed LAB_ACCOUNT '${#v} chars': $out"
+done
+mkdir -p "$work/empty-red"
+out="$(LAB_ACCOUNT="$acct " python3 "$check" --redact "$work/empty-red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"LAB_ACCOUNT is set but is not a twelve-digit account"*"rc=2" && "$out" != *"$acct"* && "$out" != *redacted* ]] &&
+  ok "a malformed LAB_ACCOUNT is refused by the scan and by --redact, unprinted" || bad "malformed, redact: $out"
+printf 'LAB_ACCOUNT=%s1\n' "$acct" >"$work/bad-lab.env"
+out="$(env -u LAB_ACCOUNT GPUAAS_LAB_ENV="$work/bad-lab.env" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"LAB_ACCOUNT in the lab file is set but is not a twelve-digit account"*"rc=2" && "$out" != *"$acct"* ]] &&
+  ok "a malformed account in the lab file is refused, unprinted" || bad "malformed file: $out"
+rm -f "$work/bad-lab.env"
 # The allowlist holds exact counts and a digest of the values, so an archive that gains one, or swaps one, fails.
 printf 'one %s\n' "$inst" >"$repo/run/old.txt"
 commit old

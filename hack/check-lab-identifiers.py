@@ -357,22 +357,40 @@ def read_texts(path):
         yield None, path, text
 
 
+def lab_account_source():
+    """Return (value, where) for the lab account as configured, unvalidated; where is '' when none is set."""
+    lab = os.environ.get("LAB_ACCOUNT", "")
+    if lab:
+        return lab, "LAB_ACCOUNT"
+    f = os.environ.get("GPUAAS_LAB_ENV") or os.path.expanduser("~/.config/gpuaas/lab.env")
+    try:
+        with open(f, encoding="utf-8") as fh:
+            for line in fh:
+                k, _, v = line.strip().partition("=")
+                if k in ("LAB_ACCOUNT", "export LAB_ACCOUNT"):
+                    # The shell that hack/lib/lab-env.sh sources it with drops a trailing comment, so this does too.
+                    lab = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip("\"'")
+    except OSError:
+        pass
+    return lab, "LAB_ACCOUNT in the lab file" if lab else ""
+
+
+def lab_account_error():
+    """Return why a configured lab account is refused, or None; the message never holds the value."""
+    # A set account that is not twelve digits read as unknown, which skipped the bare-account scan without a word.
+    # It is refused as written rather than trimmed, since a secret saved with a stray space is a mistake to fix at its source.
+    lab, where = lab_account_source()
+    if where and not re.fullmatch(r"[0-9]{12}", lab):
+        return f"{where} is set but is not a twelve-digit account; fix it, or unset it to scan without the account"
+    return None
+
+
 def lab_account():
     """The lab account if this machine knows it, from the environment or the lab file, else ''."""
     # Without it an account with no AWS word nearby, such as saved `sts get-caller-identity` output, passes.
     # CI hands it over from the LAB_ACCOUNT_ID secret, and a fork's pull request, which has no secrets, goes without.
-    lab = os.environ.get("LAB_ACCOUNT", "")
-    if not lab:
-        f = os.environ.get("GPUAAS_LAB_ENV") or os.path.expanduser("~/.config/gpuaas/lab.env")
-        try:
-            with open(f, encoding="utf-8") as fh:
-                for line in fh:
-                    k, _, v = line.strip().partition("=")
-                    if k in ("LAB_ACCOUNT", "export LAB_ACCOUNT"):
-                        # The shell that hack/lib/lab-env.sh sources it with drops a trailing comment, so this does too.
-                        lab = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip("\"'")
-        except OSError:
-            pass
+    # main refuses a malformed one first, so the '' here only ever means that none is set.
+    lab, _ = lab_account_source()
     return lab if re.fullmatch(r"[0-9]{12}", lab) else ""
 
 
@@ -612,6 +630,11 @@ def main():
     ap.add_argument("--print-allowlist", action="store_true")
     ap.add_argument("--redact", metavar="DIR", help="replace every identifier in the files under DIR, in place")
     args = ap.parse_args()
+
+    error = lab_account_error()
+    if error:
+        print(f"check-lab-identifiers: {error}", file=sys.stderr)
+        return 2
 
     if args.redact:
         # The directory is often an absolute path through the operator's home, and this output is kept with the run.

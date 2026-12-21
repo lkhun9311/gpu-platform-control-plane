@@ -44,14 +44,15 @@ jobs:
       # With the account known, an occurrence with no AWS word nearby fails too; a fork's pull request has no secrets and
       # runs without it, which the check's last line says.
       # A push always has the secret, so an empty one there means it is missing, and the job fails rather than scan without it.
+      # A value that is not exactly twelve digits, a trailing space included, fails too: the scanner would read it as unknown.
       # Actions masks the secret, and neither this step nor the check prints the account.
       - name: Check every tracked file for the lab's identifiers
         env:
           LAB_ACCOUNT: ${{ secrets.LAB_ACCOUNT_ID }}
           EVENT: ${{ github.event_name }}
         run: |
-          if [[ "$EVENT" == push && -z "$LAB_ACCOUNT" ]]; then
-            echo "::error::the LAB_ACCOUNT_ID secret is missing, so a push cannot be scanned for the bare lab account"
+          if [[ "$EVENT" == push && ! "$LAB_ACCOUNT" =~ ^[0-9]{12}$ ]]; then
+            echo "::error::the LAB_ACCOUNT_ID secret is missing or is not exactly twelve digits, so a push cannot be scanned for the bare lab account"
             exit 1
           fi
           python3 hack/check-lab-identifiers.py

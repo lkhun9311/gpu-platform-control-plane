@@ -168,13 +168,22 @@ PY
 mkdir -p "$WORK/wfbin"
 printf '#!/bin/sh\necho "scanned account=${LAB_ACCOUNT:+known}"\n' >"$WORK/wfbin/python3"
 chmod +x "$WORK/wfbin/python3"
-secret="fake-secret-$RANDOM"
+secret="9999$(printf %08d "$RANDOM")"
 out="$(env PATH="$WORK/wfbin:$PATH" EVENT=push LAB_ACCOUNT= bash -euo pipefail -c "$step" 2>&1)"
 (($? != 0)) && [[ "$out" == *"::error::"*"LAB_ACCOUNT_ID"* && "$out" != *"scanned account="* ]] &&
 	ok "a push without the account fails before scanning" || bad "push, no account: $out"
 out="$(env PATH="$WORK/wfbin:$PATH" EVENT=push LAB_ACCOUNT="$secret" bash -euo pipefail -c "$step" 2>&1)"
 (($? == 0)) && [[ "$out" == *"scanned account=known"* && "$out" != *"$secret"* ]] &&
 	ok "a push with the account scans with it and never prints it" || bad "push, account: $out"
+# A secret saved with a trailing space is not empty, and the scanner would read it as unknown; the push refuses it as written.
+acct="1111""22223333"
+before=$failures
+for v in "$acct " "${acct}0" "acct-$acct"; do
+	out="$(env PATH="$WORK/wfbin:$PATH" EVENT=push LAB_ACCOUNT="$v" bash -euo pipefail -c "$step" 2>&1)"
+	(($? != 0)) && [[ "$out" == *"::error::"*"LAB_ACCOUNT_ID"* && "$out" != *"scanned account="* && "$out" != *"$acct"* ]] ||
+		bad "push, malformed account (${#v} chars): $out"
+done
+((failures == before)) && ok "a push with a malformed account fails before scanning, without printing it"
 out="$(env PATH="$WORK/wfbin:$PATH" EVENT=pull_request LAB_ACCOUNT= bash -euo pipefail -c "$step" 2>&1)"
 (($? == 0)) && [[ "$out" == *"scanned account="* && "$out" != *known* ]] &&
 	ok "a fork's pull request runs the pattern scan without the account" || bad "fork pr: $out"
