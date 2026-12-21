@@ -189,6 +189,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
+            o.metadata.deletionTimestamp != null,
             RolloutStatus(
                 o.metadata.generation ?: 0,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,

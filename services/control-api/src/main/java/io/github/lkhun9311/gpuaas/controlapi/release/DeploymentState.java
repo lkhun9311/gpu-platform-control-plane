@@ -17,6 +17,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
  * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
+ * @param deleting whether the object's deletion has begun, which a finalizer can hold off while it stays readable
  */
 public record DeploymentState(
         String namespace,
@@ -33,6 +34,7 @@ public record DeploymentState(
         String runtime,
         String recordedRuntime,
         long recordedGeneration,
+        boolean deleting,
         RolloutStatus status) {
 
     /**

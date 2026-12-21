@@ -183,6 +183,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * to follow, and its stream would report READY while nothing serves the new revision.
      */
     private static void requireWritable(DeploymentState state) {
+        requireNotDeleting(state);
         if (state.trackedBy() != null) {
             throw new ReleaseStateException("Argo CD tracks this InferenceDeployment (" + state.trackedBy()
                     + "); release it through its Git source, or take it out of the Application first");
@@ -228,7 +229,20 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
     }
 
+    /**
+     * A finalizer can keep an object whose deletion has begun readable, and its status may still say Ready.
+     * A release written there would be reported as done on an object that is about to disappear.
+     */
+    private static void requireNotDeleting(DeploymentState state) {
+        if (state.deleting()) {
+            throw new ReleaseStateException("the InferenceDeployment is being deleted");
+        }
+    }
+
     private static ReleaseResult result(DeploymentState w) {
+        // The write is conditional on the version read, which already had no deletion, so this only catches an
+        // apiserver that answered the update with a deletion it did not refuse; it is checked rather than assumed.
+        requireNotDeleting(w);
         return new ReleaseResult(
                 w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid());
     }
