@@ -4488,9 +4488,9 @@
 8	47e08173f7a35076	hack/slo-autoscaling/runs/20261204T123840Z-outage/admin.log
 1	d8f97c1228f4a15b	hack/slurm-ec2-20261107T190644Z/cleanup.txt
 3	ed5f6b8a6db65b9d	hack/slurm-ec2-20261107T190644Z/cluster.env
-1546	3c7c29732cb8224e	hack/slurm-ec2-20261107T190644Z/diag/gpu1.tgz
-1571	f7fb74e295fc2cff	hack/slurm-ec2-20261107T190644Z/diag/gpu2.tgz
-419	c820abb438e21073	hack/slurm-ec2-20261107T190644Z/diag/head.tgz
+1548	5d690c76a8721190	hack/slurm-ec2-20261107T190644Z/diag/gpu1.tgz
+1573	6032bb2ff2653d33	hack/slurm-ec2-20261107T190644Z/diag/gpu2.tgz
+421	0db8c6afab99630a	hack/slurm-ec2-20261107T190644Z/diag/head.tgz
 7	c93254a91cdc488a	hack/slurm-ec2-20261107T190644Z/evidence.tgz
 4	b2044902b8481745	hack/slurm-ec2-20261107T190644Z/evidence/head/slurmec2-apt.log
 3	ed5f6b8a6db65b9d	hack/slurm-ec2-20261107T190644Z/evidence/head/slurmec2.log
@@ -4534,7 +4534,7 @@
 1	06ba92eebc60f396	hack/tenant-boundary/2026-12-09-eks/runs/20261211T035818Z/lab/run.json
 1	06ba92eebc60f396	hack/tenant-boundary/2026-12-09-eks/runs/20261211T035818Z/lab/run.log
 1	06ba92eebc60f396	hack/tenant-boundary/2026-12-09-eks/runs/20261211T035818Z/lab/verdict.json
-1	1aa6d642b9c4bb7e	hack/tenant-boundary/check.py
+2	4f9f804948279702	hack/tenant-boundary/check.py
 4	a5e660257b539d0f	hack/tenant-boundary/test_contract_check.py
 8	4eee98490d0b0b02	hack/tenant-boundary/test_eks_provenance.py
 6	ba9a732debb2e171	hack/test/check-evidence-identifiers.sh
@@ -4542,9 +4542,9 @@
 2	ae56c1c4b2e8831e	hack/test/check-holdcap-sampler.sh
 1	3e9c023089540f41	hack/test/check-kind-scripts-spare-clusters.sh
 5	cf68a0c7a70ecaf3	hack/test/check-mig-probe-session.sh
-1	02fcdc29e0b11a45	hack/test/check-net-diag.sh
+2	695f05032e8732b8	hack/test/check-net-diag.sh
 5	b9f5e48b2c7cc425	hack/test/check-prefix-runner-evidence.sh
-2	af8cf41e0ffb7eca	hack/test/check-prefix-sampler.sh
+3	7fd85cf96c1b0f52	hack/test/check-prefix-sampler.sh
 32	14c345cafbc83289	hack/test/check-restart-session.sh
 8	ff0c88319eb889eb	hack/test/check-session-teardown.sh
 8	65c248246c492b0b	hack/test/check-slurm-ec2-session.sh

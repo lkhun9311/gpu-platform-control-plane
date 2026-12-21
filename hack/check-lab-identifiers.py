@@ -67,8 +67,9 @@ RESOURCE_ID = re.compile(
 EC2_HOST = re.compile(r"(?<![A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
 # A version pin after == has four dotted numbers too, so one after a version operator or - is not read as an address.
 # A lone = is left out of that, because PRIVATE_IP=<address> and --host=<address> are how a log records a real address.
+# Only a fifth number ends the match, since a dot alone after the fourth closes a sentence or opens a file extension.
 IPV4 = re.compile(
-    r"(?<![0-9A-Za-z.-])(?<![=<>!~]=)([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9.])(/[0-9]{1,2})?"
+    r"(?<![0-9A-Za-z.-])(?<![=<>!~]=)([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9]|\.[0-9])(/[0-9]{1,2})?"
 )
 HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
 # A CI runner's home, a documentation placeholder and the slurm lab's made-up users name no person.
