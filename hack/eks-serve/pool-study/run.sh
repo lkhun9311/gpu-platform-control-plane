@@ -58,8 +58,19 @@ printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
+# stop_sampler ends the cell's background sampler, if one runs, after its current sample, and waits for it.
+# A sampler left running on a TERM or an unexpected error would keep calling kubectl after teardown and append samples
+# while the stopped run is scored.
+stop_sampler() {
+  [[ -n "${SAMPLER:-}" ]] || return 0
+  touch "$D/.stop-sampling"
+  wait "$SAMPLER" || true
+  rm -f "$D/.stop-sampling"
+  SAMPLER=""
+}
 stop() {
   log "STOP: $*"
+  stop_sampler
   printf '%s\n' "$*" >"$OUT/STOPPED"
   # Scored even so, because the scorer names every cell that is missing and the rows already written stay evidence.
   python3 "$HERE/score_pool.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
@@ -468,16 +479,14 @@ for seed in "${SEEDS[@]}"; do
     in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||
-      { touch "$D/.stop-sampling"; wait "$SAMPLER" || true; fail_cell "could not start the replay"; }
+      { stop_sampler; fail_cell "could not start the replay"; }
     rc=""
     while (($(date +%s) < CELL_END - 240)); do
       sleep 10
       rc="$(in_collector cat "/study/replay-$name.rc" 2>/dev/null || true)"
       [[ -n "$rc" ]] && break
     done
-    touch "$D/.stop-sampling"
-    wait "$SAMPLER" || true
-    rm -f "$D/.stop-sampling"
+    stop_sampler
     [[ "$rc" == 0 ]] || fail_cell "the replay exited '${rc:-without finishing}'"
     engine_idle "$IP1" 60 || log "cell $name: engine 1 was not idle 60 s after the replay; the after metrics are read anyway"
     engine_idle "$IP2" 60 || log "cell $name: engine 2 was not idle 60 s after the replay; the after metrics are read anyway"
