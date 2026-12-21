@@ -367,7 +367,11 @@ set_arm() {
   deadline=$((SECONDS + 300))
   for e in $ALL_ENGINES; do
     [[ " ${ARM_ENGINES[$arm]} " == *" $e "* ]] && continue
-    while n="$(live_count "$e")" && ((n > 0)); do
+    # Only a read that succeeded and found none frees the cards: a failed read says nothing, so it is retried.
+    while :; do
+      if n="$(live_count "$e")" && [[ "$n" =~ ^[0-9]+$ ]] && ((n == 0)); then
+        break
+      fi
       ((SECONDS < deadline)) || return 1
       sleep 5
     done
@@ -632,7 +636,8 @@ for seed in "${SEEDS[@]}"; do
       "$name" "$(date +%s%N)" "$E1" "$U1" "$N1" "$E2" "$U2" "$N2" "$GU" "$D/cell.json"
     REPLAY_STARTED=1
     REPLAY_NAME="$name"
-    in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
+    # Bounded, since the exec stream can stall after the replay started; REPLAY_STARTED already lets fail_cell cancel it.
+    within 30 -n "$COLLECTOR_NS" exec collector -- sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||
       { stop_sampler; fail_cell "could not start the replay"; }

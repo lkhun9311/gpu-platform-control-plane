@@ -357,6 +357,64 @@ read -r secs line <<<"$(tick 1 40 | tr '\n' ' ')"
 	ok "a gateway read that hangs is cut off: the tick took $secs s and wrote the gateway as unread" ||
 	bad "a hanging gateway read: $secs s, sample: $line"
 
+say "the next arm starts only after a read that succeeded found the other arm's engines gone"
+# COUNTS is what each live_count returns in turn: a number, or "err" for an API error.
+# The fake sleep moves SECONDS on, so the 300 s bound is reached without waiting for it.
+set_arm_with() {
+	local d="$WORK/setarm-$1"
+	mkdir -p "$d"
+	echo 0 >"$d/n"
+	OUT="$d" D="$d" CONTEXT=stub COUNTS="$2" timeout 60 bash -c '
+		. "$1"
+		declare -A ARM_ENGINES=([Dedicated2]="pool-premium/qwen-premium" [Pooled2]="pool-shared/qwen-a")
+		ALL_ENGINES="pool-premium/qwen-premium pool-shared/qwen-a"
+		STUDY_REHEARSAL=""
+		k() { :; }
+		sleep() { SECONDS=$((SECONDS + $1)); }
+		live_count() {
+			local i c
+			i=$(cat "$D/n")
+			echo $((i + 1)) >"$D/n"
+			read -ra c <<<"$COUNTS"
+			c=${c[$i]:-${c[-1]}}
+			[[ "$c" == err ]] && return 1
+			echo "$c"
+		}
+		policies() { touch "$D/policies-written"; }
+		eval "$(sed -n "/^set_arm() {/,/^}/p" "$2")"
+		set_arm Pooled2
+		echo $? >"$D/rc"
+	' _ "$WORK/exit.sh" "$SRC" >/dev/null 2>&1
+	echo "$(cat "$d/rc" 2>/dev/null) $([[ -e "$d/policies-written" ]] && echo written || echo none) $(cat "$d/n")"
+}
+read -r rc pol n <<<"$(set_arm_with error err)"
+[[ "$rc" == 1 && "$pol" == none ]] && ok "reads that keep failing fail the arm after $n reads" ||
+	bad "reads that keep failing: set_arm returned '$rc' and the policies were $pol after $n reads"
+read -r rc pol n <<<"$(set_arm_with flaky "err err 1 0")"
+[[ "$rc" == 0 && "$pol" == written && "$n" == 4 ]] && ok "two failed reads were retried until a read found zero ($n reads)" ||
+	bad "failed reads then zero: set_arm returned '$rc', policies $pol, after $n reads"
+
+say "the replay's launch is bounded, and a launch that stalls goes to the cancellation"
+awk '/^    REPLAY_STARTED=1$/ { inside = 1 } inside { print } inside && /fail_cell "could not start the replay"/ { exit }' \
+	"$SRC" >"$WORK/launch.sh"
+t0=$SECONDS
+OUT="$WORK/launch" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
+	mkdir -p "$OUT"
+	. "$1"
+	k() { case "$*" in *" exec collector -- "*) command sleep 300 ;; *) return 1 ;; esac; }
+	in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+	stop_sampler() { :; }
+	fail_cell() { echo "$REPLAY_STARTED $1" >"$OUT/failed"; }
+	name=stub
+	eval "$(sed "s/^    //" "$2")"
+' _ "$WORK/exit.sh" "$WORK/launch.sh" >/dev/null 2>&1
+if [[ -s "$WORK/launch.sh" && "$(cat "$WORK/launch/failed" 2>/dev/null)" == "1 could not start the replay" ]] &&
+	((SECONDS - t0 <= 45)); then
+	ok "the stalled launch ended in $((SECONDS - t0)) s and failed the cell with the replay marked started"
+else
+	bad "the stalled launch took $((SECONDS - t0)) s and left '$(cat "$WORK/launch/failed" 2>/dev/null)'"
+fi
+
 echo
 if ((failures)); then
 	echo "check-pool-runner: $failures failure(s)" >&2
