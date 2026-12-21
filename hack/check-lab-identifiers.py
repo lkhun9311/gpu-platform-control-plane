@@ -218,9 +218,17 @@ def read_text(path):
         return decode(unpack(path, f.read()))
 
 
+def rooted(name):
+    """The name as an absolute path, so a relative home/<user>/... reads like /home/<user>/... to the home pattern."""
+    # tar strips the leading slash when it packs an absolute path, and tracked and --redact paths are relative too.
+    return name if name.startswith("/") else "/" + name
+
+
 def masked(name):
-    """A tar member's name with any identifier in it replaced, so a finding can print it."""
-    return redact_text(name, name)[0]
+    """A tar member's name or a path with any identifier in it replaced, so a finding can print it."""
+    shown = redact_text(rooted(name), name)[0]
+    # The slash added for the check is taken off again unless a placeholder replaced it.
+    return shown if name.startswith("/") or not shown.startswith("/") else shown[1:]
 
 
 def tar_stream(name, raw):
@@ -238,7 +246,7 @@ def tar_texts(raw, prefix, depth):
         for member in tar:
             where = prefix + masked(member.name)
             # A member's name is archive data too, and it can carry a host name or a home directory.
-            yield f"{where}:name", member.name, member.name
+            yield f"{where}:name", member.name, rooted(member.name)
             # A symlink or hard link member stores its target string, which unpacks as written, so it is read too.
             if member.issym() or member.islnk():
                 yield f"{where}:link", member.name, member.linkname
@@ -327,7 +335,7 @@ def scan(path, lab=""):
 
 def name_hits(name, lab=""):
     """Yield ("name", kind, value) for each identifier in a path, the lab account included when it is known."""
-    yield from (("name", kind, value) for _, kind, value in text_hits(name, name, lab))
+    yield from (("name", kind, value) for _, kind, value in text_hits(rooted(name), name, lab))
 
 
 def scan_one(item):

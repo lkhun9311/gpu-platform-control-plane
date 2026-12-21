@@ -206,6 +206,25 @@ commit tar-node
 out="$(scan)"
 [[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"node-<instance-id>.log:name"*"(aws resource id)"*"rc=1" && "$out" != *"$inst"* ]] &&
   ok "a tar member named node-<instance-id>.log is found, masked" || bad "tar node: $out"
+# tar drops the leading slash of an absolute path, so a member packed from someone's home is named home/<user>/... .
+who="some""one"
+mkdir -p "$work/hb/home/$who"
+printf 'clean\n' >"$work/hb/home/$who/session.log"
+tar -czf "$repo/run/evidence.tgz" -C "$work/hb" "home/$who/session.log"
+commit tar-home
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"<home>/session.log:name"*"(home directory)"*"rc=1" && "$out" != *"$who"* ]] &&
+  ok "a tar member named home/<user>/... is found, masked" || bad "tar home: $out"
+rm -f "$repo/run/evidence.tgz"
+# A tracked path is relative too, so a directory named home/<user> in the repository is found the same way.
+mkdir -p "$repo/home/$who"
+printf 'clean\n' >"$repo/home/$who/notes.txt"
+commit tracked-home
+out="$(scan)"
+[[ "$out" == *"FAIL: <home>/notes.txt holds 1 identifier(s)"*"(home directory)"*"rc=1" && "$out" != *"$who"* ]] &&
+  ok "a tracked path under home/<user> is found, masked" || bad "tracked home: $out"
+rm -rf "${repo:?}/home"
+commit untracked-home
 # The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
 mkdir -p "$work/tf"
 printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
@@ -375,6 +394,13 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"deep.tgz could not be checked (NestedArchiveLimit)"*"rc=1" ]] && ok "--redact reports a tar nested too deep to check" ||
   bad "redact deep: $out"
 rm -f "$red/deep.tgz"
+# A run tree copied from an absolute path keeps home/<user> as a relative directory, which --redact reports, masked.
+mkdir -p "$red/home/$who"
+printf 'clean\n' >"$red/home/$who/x.log"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"<home>/x.log has an identifier in its name"*"rc=1" && "$out" != *"$who"* ]] &&
+  ok "--redact reports a relative home/<user> path, masked" || bad "redact home: $out"
+rm -rf "${red:?}/home"
 # The same holds for a tar whose only identifier is a link member's target.
 tar -czf "$red/linkbundle.tgz" -C "$work/linkb" latest
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
