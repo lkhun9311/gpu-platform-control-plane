@@ -24,12 +24,14 @@ repo="$work/repo"
 mkdir -p "$repo/hack" "$repo/run"
 git -C "$repo" init -q
 printf '# header\n' >"$repo/hack/lab-identifiers.allow"
+# dq joins its arguments with dots, so the look-alike versions below are assembled at run time like the identifiers.
+dq() { local IFS=.; echo "$*"; }
 # A file of look-alikes, each of which an earlier draft of the check or a sibling project's scan mistook for an identifier.
 cat >"$repo/lookalikes.txt" <<EOF
 account key: arn:aws:kms:ap-northeast-2:111122223333:key/$uuid
 the AWS docs' example account 123456789012 and instance i-0123456789abcdef0
 image sha256:639209c4b3c1f16f${acct}ac889e92db0d4dd4facf5a6987c6d54ef8ac on an account line
-nvidia-cudnn-cu12==9.1.0.70
+nvidia-cudnn-cu12==$(dq 9 1 0 70), a floor of somepkg>=$(dq 1 2 3 4) and CUDA_VERSION=$(dq 13 4 3 001)
 the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169.254.169.254, loopback 127.0.0.1
 /home/runner/work and /home/alice/slurm-1.out
 the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
@@ -66,6 +68,9 @@ refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5
 refused "an EC2 host name" "nodeName: ip-10-1-""22-33" "ec2 host name" "22-33"
 refused "a private address" "dial tcp 10.1.""22.33:8090" "ipv4 address" "22.33"
 refused "a public address" "from 3.35.""200.7" "ipv4 address" "200.7"
+# A version pin is the only thing after = that is not an address, so an assignment or a flag value is still read.
+refused "an address assigned to a variable" "PRIVATE_IP=10.1.""22.33" "ipv4 address" "22.33"
+refused "an address given as a flag's value" "--host=3.35.""200.7" "ipv4 address" "200.7"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
 
 # The tracked path is published too, so a clean file named after an instance fails.

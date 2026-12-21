@@ -64,14 +64,20 @@ RESOURCE_ID = re.compile(
     r"(?<![A-Za-z0-9_-])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})(?![0-9a-zA-Z])"
 )
 EC2_HOST = re.compile(r"(?<![A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
-# A version pin such as ==9.1.0.70 has four dotted numbers too, so one after = or - is not read as an address.
-IPV4 = re.compile(r"(?<![0-9A-Za-z.=-])([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9.])(/[0-9]{1,2})?")
+# A version pin after == has four dotted numbers too, so one after a version operator or - is not read as an address.
+# A lone = is left out of that, because PRIVATE_IP=<address> and --host=<address> are how a log records a real address.
+IPV4 = re.compile(
+    r"(?<![0-9A-Za-z.-])(?<![=<>!~]=)([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9.])(/[0-9]{1,2})?"
+)
 HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
 # A CI runner's home, a documentation placeholder and the slurm lab's made-up users name no person.
 GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "example", "nonroot", "username", "alice", "bob"}
 
 
 def ipv4_names_a_host(m):
+    # No tool prints an address with a zero-padded octet, and a CUDA version string has one.
+    if any(len(m.group(i)) > 1 and m.group(i).startswith("0") for i in range(1, 5)):
+        return False
     octets = [int(m.group(i)) for i in range(1, 5)]
     if any(o > 255 for o in octets):
         return False
