@@ -60,8 +60,10 @@ SPOT_SWEEPER_REGION=ap-northeast-2
 # The one account every paid runner launches in is read by spot_account from hack/lib/lab-env.sh.
 # It cannot be a constant here because this repository is public.
 # It is still never taken from the sts call it is compared with, so a wrong value refuses rather than adopts.
-# shellcheck source=hack/lib/lab-env.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lab-env.sh" || return 1
+# lab-env.sh is loaded by spot_account when it is first needed, not here.
+# Fixtures copy this file alone, and loading it eagerly broke every helper in them, the ones that never read the account included.
+# Its directory is kept now, so a caller that changes directory before the first spot_account still finds it.
+SPOT_RUN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SPOT_LAB_ACCOUNT=""
 
 # spot_account echoes the account id of the current credentials, and fails unless it is the lab account.
@@ -79,6 +81,10 @@ spot_account() {
       return 1
     fi
   done
+  if ! declare -F lab_env_load >/dev/null; then
+    # shellcheck source=hack/lib/lab-env.sh
+    . "$SPOT_RUN_LIB_DIR/lab-env.sh" || { printf 'spot_account: could not load hack/lib/lab-env.sh beside spot-run.sh\n' >&2; return 1; }
+  fi
   lab_env_load LAB_ACCOUNT || return 1
   SPOT_LAB_ACCOUNT="$LAB_ACCOUNT"
   acct=$(aws sts get-caller-identity --query Account --output text) || return 1

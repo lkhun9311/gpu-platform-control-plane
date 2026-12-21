@@ -91,4 +91,24 @@ for f in $(grep -l 'IID=$(spot_launch' hack/*.sh hack/holdcap-conformance/*.sh o
   fi
 done
 
+# Fixtures copy spot-run.sh alone (the vLLM session harnesses, this repository's mutant sessions), so only spot_account
+# may need lab-env.sh, and every other helper must load and work without it.
+mkdir -p "$work/alone/hack/lib"
+cp hack/lib/spot-run.sh "$work/alone/hack/lib/"
+alone() {
+  : >"$CALLS"
+  env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN PATH="$work/bin:$PATH" bash -c \
+    '. "$1/hack/lib/spot-run.sh"; '"$1"'; echo " rc=$?"' _ "$work/alone" 2>&1
+}
+out="$(tags="$tags" alone 'spot_tags_with_deadline "$tags" 600')"
+[[ "$out" == *"Key=study-deadline,Value="*" rc=0" ]] && ok "spot-run.sh copied without lab-env.sh still loads its other helpers" ||
+  bad "alone, helpers: $out"
+out="$(alone 'spot_account')"
+[[ "$out" == *"lab-env.sh"*" rc=1" && "$(cat "$CALLS")" != *sts* ]] &&
+  ok "spot_account without lab-env.sh refuses by naming it, before any AWS call" || bad "alone, account: $out"
+# Runners source the library by a relative path, so its directory is fixed when it is sourced, before any cd.
+out="$(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN PATH="$work/bin:$PATH" bash -c \
+  '. hack/lib/spot-run.sh; cd /; spot_account; echo " rc=$?"' 2>&1)"
+[[ "$out" == "$LAB_ACCOUNT rc=0" ]] && ok "spot_account loads lab-env.sh after the caller changes directory" || bad "cd: $out"
+
 if ((fails == 0)); then echo "check-spot-run-guards: all checks passed"; else echo "check-spot-run-guards: $fails check(s) failed"; exit 1; fi
