@@ -251,6 +251,11 @@ session "gpucase: both routing studies side by side" "GPUCASE_PHASES names both 
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing routing2x2" TTL_MINUTES=800
 session "gpucase: both routing studies, the 2x2 first" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 routing" TTL_MINUTES=800
+# Pool and Triton both delete the routing engines Open WebUI runs on, so owui after either would fail on paid cards.
+session "gpucase: Open WebUI after the pool study" "GPUCASE_PHASES runs owui after pool" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool owui" TTL_MINUTES=900
+session "gpucase: Open WebUI after Triton" "GPUCASE_PHASES runs owui after triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing triton owui" TTL_MINUTES=900
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
   TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=640
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.
