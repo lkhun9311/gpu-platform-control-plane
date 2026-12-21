@@ -302,7 +302,11 @@ case "$STUDY" in
     TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
     ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
+    after_pool=""
     for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      # A phase after the pool study first waits, up to 300 s, for the pool's engines to leave the cards, as run.sh does.
+      [[ -n "$after_pool" ]] && PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300)) && after_pool=""
+      [[ "$phase" == pool ]] && after_pool=1
       case "$phase" in
         routing) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 4 * 1500)) ;;
         # The routing 2x2: the same first start and eight cells of the same 1,500 s.

@@ -38,6 +38,9 @@ TRITON_BUDGET=$((${TRITON_ROUNDS:-4} * ($(triton_const WAIT_READY) + $(triton_co
 RELEASE_BUDGET=300
 # The pool study: its engines' first start (1,500 s) and six cells of 1,200 s, as its runner counts them.
 POOL_BUDGET=$((1500 + 6 * 1200))
+# The routing studies: their engines' first start and four or eight cells of 1,500 s, as the session counts them.
+ROUTING_BUDGET=$((1500 + 4 * 1500))
+ROUTING2X2_BUDGET=$((1500 + 8 * 1500))
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
 OUT="$EXDIR/gpu-case"
 mkdir -p "$OUT"
@@ -49,6 +52,8 @@ summary=()
 failed=0
 # Set when the pool phase could not delete its tenant policies, which would decide a later routing phase's routes.
 pool_policies_left=""
+# Set when the pool phase could not show its engines gone from the cards, so no later phase may submit GPU Pods.
+pool_cards_held=""
 # Set when the pool phase found premium-1 held by a policy no phase created, or could not read the policies to know.
 premium_held=""
 
@@ -78,6 +83,8 @@ budget_after() {
   for p in $PHASES; do
     if [[ -n "$seen" ]]; then
       case "$p" in
+        routing) total=$((total + ROUTING_BUDGET)) ;;
+        routing2x2) total=$((total + ROUTING2X2_BUDGET)) ;;
         owui) total=$((total + OWUI_BUDGET)) ;;
         triton) total=$((total + RELEASE_BUDGET + TRITON_BUDGET)) ;;
         pool) total=$((total + RELEASE_BUDGET + POOL_BUDGET)) ;;
@@ -96,6 +103,11 @@ fi
 for phase in $PHASES; do
   case "$phase" in
     routing)
+      if [[ -n "$pool_cards_held" ]]; then
+        summary+=("routing: not started, $pool_cards_held")
+        failed=1
+        continue
+      fi
       collector_guard routing || continue
       if [[ -n "$pool_policies_left" ]]; then
         summary+=("routing: not started, the pool phase's tenant policies may still route premium-1")
@@ -122,6 +134,11 @@ for phase in $PHASES; do
       release_collector prefix-route-collector
       ;;
     routing2x2)
+      if [[ -n "$pool_cards_held" ]]; then
+        summary+=("routing2x2: not started, $pool_cards_held")
+        failed=1
+        continue
+      fi
       collector_guard routing2x2 || continue
       if [[ -n "$pool_policies_left" ]]; then
         summary+=("routing2x2: not started, the pool phase's tenant policies may still route premium-1")
@@ -169,7 +186,12 @@ for phase in $PHASES; do
       fi
       ;;
     triton)
-      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+      if [[ -n "$pool_cards_held" ]]; then
+        summary+=("triton: not started, $pool_cards_held")
+        failed=1
+        continue
+      fi
+      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after triton)))
       if (($(date +%s) + RELEASE_BUDGET + TRITON_BUDGET > end)); then
         summary+=("triton: not started, its ${TRITON_BUDGET}s budget and the cards' release no longer fit before the deadline")
         failed=1
@@ -201,7 +223,10 @@ for phase in $PHASES; do
       ;;
     pool)
       collector_guard pool || continue
-      if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after pool))); then
+      # A phase after the pool waits for the pool's engines to leave the cards, up to RELEASE_BUDGET, so that is kept too.
+      pool_after=$(budget_after pool)
+      ((pool_after > 0)) && pool_after=$((pool_after + RELEASE_BUDGET))
+      if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > STUDY_DEADLINE - TEARDOWN_RESERVE - pool_after)); then
         summary+=("pool: not started, its ${POOL_BUDGET}s budget and the cards' release no longer fit before the deadline")
         failed=1
         continue
@@ -248,7 +273,7 @@ for p in json.load(sys.stdin)["items"]:
       fi
       log "pool: six cells of the pooled-against-dedicated study"
       if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
-        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after pool))) "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
+        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + pool_after)) "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
         log "pool: the six cells ran"
       else
         log "pool stopped: $(cat "$EXDIR/pool-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
@@ -256,8 +281,24 @@ for p in json.load(sys.stdin)["items"]:
       fi
       # A stopped study leaves its engines up, and a later phase needs the cards.
       for e in pool-premium/qwen-premium pool-contender/qwen-contender pool-shared/qwen-a pool-shared/qwen-b; do
-        k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 || true
+        k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 ||
+          pool_cards_held="the pool engine $e could not be scaled to zero"
       done
+      # A later phase binds its Pods to the nodes, so it waits until the study namespaces, which hold only the pool's
+      # engines, have no Pod left.
+      # The last phase leaves this to the session's scale-down, which waits for the GPU Pods itself.
+      if [[ -z "$pool_cards_held" ]] && ((pool_after > 0)); then
+        pool_cards_held="the pool's engine Pods were still there after ${RELEASE_BUDGET} s"
+        for _ in $(seq 1 $((RELEASE_BUDGET / 5))); do
+          left=""
+          for ns in pool-premium pool-contender pool-shared; do
+            left+="$(k -n "$ns" get pod -o name 2>>"$OUT/run.log" || echo unreadable)"
+          done
+          [[ -z "$left" ]] && { pool_cards_held=""; break; }
+          sleep 5
+        done
+      fi
+      [[ -z "$pool_cards_held" ]] || { log "pool: $pool_cards_held"; failed=1; }
       # The gateway resolves a tenant to its oldest policy, so pool-premium-1 left behind would send a later routing phase's
       # premium-1 requests to the pool's scaled-down namespace instead of prefix-route.
       if k delete gpuquotapolicy pool-premium-1 pool-standard-noisy --ignore-not-found --wait=true --timeout=120s \

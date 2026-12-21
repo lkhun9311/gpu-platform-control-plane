@@ -244,6 +244,10 @@ session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs 
 # budget, so 265 minutes with the hour.
 session "gpucase: the pool study alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 265" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=264
+# The pool study then the routing study adds the wait for the pool's engines to leave the cards, 300 s, and the routing
+# study's 7,500 s: 20,100 s of GPU budget, so 395 minutes.
+session "gpucase: the pool study then routing, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 395" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing" TTL_MINUTES=394
 # With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
 session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800

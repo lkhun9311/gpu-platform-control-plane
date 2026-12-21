@@ -17,6 +17,9 @@
 #     runner finished or stopped, or the policies could not be deleted
 #   - a study that starts while an earlier study's collector still holds the CPU the purchase gate sized for one, and a
 #     case that ends with either collector left scheduled
+#   - a pool runner whose reserve leaves out a routing study after it, or the release of the cards after it
+#   - a Triton phase whose start check leaves out the phases after it
+#   - a phase after the pool phase that starts when a pool engine could not be scaled to zero or its Pods are still there
 #   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
 #     read the policies
 #
@@ -68,11 +71,18 @@ print(json.dumps({"items": items}))' "$STATE" ;;
       [[ "$n" == --* ]] && continue
       grep -v "^$n=" "$STATE" >"$STATE.new"; mv "$STATE.new" "$STATE"
     done ;;
+  "-n pool-"*" patch inferencedeployment "*)
+    if [[ -n "${FAIL_POOL_PATCH:-}" ]]; then exit 1; fi ;;
+  "-n pool-"*" get pod -o name")
+    if [[ -n "${POOL_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-0"; fi ;;
   *" get pod "*) : ;;
   *) : ;;
 esac
 EOF
 chmod +x "$WORK/bin/kubectl"
+# Waits pass at once, so a bounded wait that runs out does so in a moment.
+printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/sleep"
+chmod +x "$WORK/bin/sleep"
 
 # A copy of the tree run.sh reads, with each study runner replaced by one that records the policies it found.
 TREE="$WORK/tree"
@@ -81,6 +91,7 @@ cp hack/eks-serve/gpu-case/run.sh hack/eks-serve/gpu-case/triton.sh "$TREE/hack/
 cat >"$TREE/hack/eks-serve/pool-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/pool-saw.txt"
+echo "$TEARDOWN_RESERVE" >"$WORK_CASE/pool-reserve.txt"
 grep -c -- "-n prefix-route-collector delete pod collector" "$CALLS" >"$WORK_CASE/pool-saw-collector.txt"
 printf 'pool-premium-1=premium-1\npool-standard-noisy=standard-noisy\n' >>"$STATE"
 mkdir -p "$EXDIR/pool-study"
@@ -183,6 +194,32 @@ FAIL_COLLECTOR_DELETE=1 run_case collector-stuck "routing pool" >/dev/null
 [[ ! -e "$WORK/collector-stuck/pool-saw.txt" ]] && grep -q "pool: not started" "$WORK/collector-stuck/ex/gpu-case/verdict.txt" &&
 	ok "a collector that could not be released stops the next study before it starts" ||
 	bad "the pool runner started although the routing collector could not be released"
+
+say "the pool runner keeps back what a routing study after it needs"
+# Routing is its first start and four cells of 1,500 s, the 2x2 its first start and eight, and either needs the pool's
+# cards released first.
+for c in "routing:7800" "routing2x2:13800"; do
+	run_case "reserve-${c%%:*}" "pool ${c%%:*}" >/dev/null
+	got="$(cat "$WORK/reserve-${c%%:*}/pool-reserve.txt" 2>/dev/null)"
+	[[ "$got" == "${c#*:}" ]] && ok "pool then ${c%%:*}: the pool runner keeps ${got} s" ||
+		bad "pool then ${c%%:*}: the pool runner keeps '${got}' s, not ${c#*:}"
+done
+if grep -q '^      end=\$((STUDY_DEADLINE - TEARDOWN_RESERVE - \$(budget_after triton)))$' hack/eks-serve/gpu-case/run.sh; then
+	ok "the Triton phase's start check keeps back the phases after it"
+else
+	bad "the Triton phase starts on time a later phase was counted on"
+fi
+
+say "the cards are handed on only once every pool engine is scaled to zero and its Pods are gone"
+for c in "FAIL_POOL_PATCH:routing" "POOL_PODS_STUCK:routing" "POOL_PODS_STUCK:routing2x2" "POOL_PODS_STUCK:triton" "FAIL_POOL_PATCH:triton"; do
+	v=${c%%:*} next=${c#*:} name="held-$v-$next"
+	env "$v=1" bash -c "$(declare -f run_case); WORK='$WORK' TREE='$TREE' run_case '$name' 'pool $next'" >/dev/null
+	if [[ ! -e "$WORK/$name/routing-saw.txt" ]] && grep -q "$next: not started" "$WORK/$name/ex/gpu-case/verdict.txt"; then
+		ok "$v: $next was not started"
+	else
+		bad "$v: $next started on cards the pool may still hold: $(head -1 "$WORK/$name/ex/gpu-case/verdict.txt")"
+	fi
+done
 
 echo
 if ((failures)); then
