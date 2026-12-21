@@ -20,7 +20,9 @@
 #     a study namespace, including one of an engine the study never registered, or a tenant resolves to other than one
 #     policy in the arm's namespace
 #   - a cell whose replay starts without that same check right before it
-#   - a cell accepted when an engine's container restart count rose between the boundaries before and after the replay
+#   - a cell accepted when an engine's container restart count rose between the boundaries before and after the replay,
+#     or when the gateway's Pod or its restart count changed between them
+#   - a sample tick that reads its three Pods one after another, or waits on a read past its bound
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -122,9 +124,9 @@ fn() {
 }
 {
 	grep -E '^declare -A ARM_|^ALL_ENGINES=' "$SRC"
-	for f in pods_json live_one live_count policies_ok topology_ok engine_restarts; do fn "$f"; done
+	for f in pods_json gateway_pods_json live_one live_count policies_ok topology_ok engine_restarts gateway_state; do fn "$f"; done
 } >"$WORK/topo.sh"
-for f in pods_json live_one live_count policies_ok topology_ok engine_restarts; do
+for f in pods_json gateway_pods_json live_one live_count policies_ok topology_ok engine_restarts gateway_state; do
 	grep -q "^$f() {" "$WORK/topo.sh" || bad "$f was not extracted from $SRC; the check below tests nothing"
 done
 # The stub kubectl serves each engine's Pods from pods-<namespace>-<engine>.json and the policies from policies.json.
@@ -145,6 +147,7 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "pods-" + sys.argv[2] + "-*.
         p["metadata"]["labels"] = {"app.kubernetes.io/instance": inst}
         items.append(p)
 print(json.dumps({"items": items}))' "$STUB" "$2" ;;
+    "-n gw get pod -l app.kubernetes.io/component=gateway -o json") cat "$STUB/pods-gateway.json" ;;
     "get gpuquotapolicy -o json") cat "$STUB/policies.json" ;;
     *) return 1 ;;
   esac
@@ -222,6 +225,61 @@ if [[ -n "$before_at" && -n "$compare_at" && -n "$start_at" && -n "$done_at" ]] 
 else
 	bad "the restart counts are not read before the replay and compared after it: $before_at $start_at $compare_at $done_at"
 fi
+
+say "the gateway's Pod and restart count are read before the replay and must be the same after it"
+got="$(STUB="$WORK/gw-restarts" GW_NS=gw bash -c '
+	mkdir -p "$STUB"
+	. "$1"
+	echo "{\"items\":[$(pod g1 node-a)]}" >"$STUB/pods-gateway.json"
+	gateway_state
+	sed -i "s/\"restartCount\":0/\"restartCount\":1/" "$STUB/pods-gateway.json"
+	gateway_state
+' _ "$WORK/topo.sh" 2>&1 | tr '\n' '|')"
+[[ "$got" == "g1 0|g1 1|" ]] && ok "gateway_state reads g1 0, then g1 1 once its container restarted" ||
+	bad "gateway_state read: $got"
+gw_before=$(grep -n '^    GATEWAY_BEFORE="\$(gateway_state)" || fail_cell' "$SRC" | cut -d: -f1)
+gw_uid=$(grep -n '^    \[\[ "\$GATEWAY_BEFORE" == "\$GU "\* \]\] || fail_cell' "$SRC" | cut -d: -f1)
+gw_compare=$(grep -n '^    \[\[ "\$(gateway_state)" == "\$GATEWAY_BEFORE" \]\] || fail_cell' "$SRC" | cut -d: -f1)
+if [[ -n "$gw_before" && -n "$gw_uid" && -n "$gw_compare" ]] &&
+	((gw_before < gw_uid && gw_uid < start_at && start_at < gw_compare && gw_compare < done_at)); then
+	ok "read at line $gw_before and held to the cell's gateway at line $gw_uid, compared at line $gw_compare"
+else
+	bad "the gateway is not read before the replay and compared after it: '$gw_before' '$gw_uid' '$gw_compare'"
+fi
+
+say "a sample tick reads its three Pods at once, each within a bound"
+{
+	for f in pods_json gateway_pods_json live_one sample_tick; do fn "$f"; done
+	grep -E '^SAMPLE_READ_S=' "$SRC"
+} >"$WORK/tick.sh"
+grep -q "^sample_tick() {" "$WORK/tick.sh" || bad "sample_tick was not extracted from $SRC; the checks below test nothing"
+# tick SLOW HANG: runs one tick against a kubectl that takes SLOW seconds per read, or HANG for the gateway's, and prints
+# the tick's seconds and the sample line.
+tick() {
+	local d="$WORK/tick-$1-$2"
+	mkdir -p "$d"
+	D="$d" E1=pool-premium/qwen-premium E2=pool-contender/qwen-contender GW_NS=gw CONTEXT=stub SLOW=$1 HANG=$2 \
+		timeout 60 bash -c '
+		. "$1"
+		k() {
+			if [[ "$*" == *component=gateway* ]]; then sleep "$HANG"; else sleep "$SLOW"; fi
+			printf "{\"items\":[{\"metadata\":{\"name\":\"p\",\"uid\":\"u\"},\"spec\":{\"nodeName\":\"n\"},\"status\":{\"phase\":\"Running\",\"containerStatuses\":[{\"restartCount\":0}]}}]}"
+		}
+		export -f k
+		t0=$(date +%s)
+		sample_tick
+		echo "$(($(date +%s) - t0))"
+	' _ "$WORK/tick.sh" 2>/dev/null | tail -1
+	cat "$d/samples.jsonl" 2>/dev/null
+}
+read -r secs line <<<"$(tick 3 3 | tr '\n' ' ')"
+[[ -n "$secs" ]] && ((secs <= 5)) && [[ "$line" == *'"engine1UID": "u"'* ]] &&
+	ok "three reads of 3 s each took $secs s together, and the sample names the Pods" ||
+	bad "three reads of 3 s each: $secs s, sample: $line"
+read -r secs line <<<"$(tick 1 40 | tr '\n' ' ')"
+[[ -n "$secs" ]] && ((secs <= 8)) && [[ "$line" == *'"gatewayUID": "-"'* && "$line" == *'"engine1UID": "u"'* ]] &&
+	ok "a gateway read that hangs is cut off: the tick took $secs s and wrote the gateway as unread" ||
+	bad "a hanging gateway read: $secs s, sample: $line"
 
 echo
 if ((failures)); then

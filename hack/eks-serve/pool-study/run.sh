@@ -303,6 +303,16 @@ engine_restarts() {
   echo "$out"
 }
 
+# gateway_state prints the gateway's live Pod UID and its container restart count.
+# A container restart keeps the Pod and its IP but resets the fallback counter the cell compares, and the samples show
+# it only up to the replay's last return, so the runner compares this at both boundaries around the replay.
+gateway_state() {
+  local line uid restarts
+  line="$(gateway_pods_json | live_one)" || return 1
+  read -r _ uid _ restarts _ _ <<<"$line"
+  echo "$uid $restarts"
+}
+
 # set_arm ARM scales the other arm's engines to zero, waits until their Pods are gone so the two cards are free, writes
 # the arm's policies, and asks for fresh engines: an engine already at one replica has its Pod deleted, the others
 # are scaled to one.
@@ -365,14 +375,27 @@ wait_fresh() {
   return 1
 }
 
+# SAMPLE_READ_S bounds each of a tick's reads, and the three run at once, so a tick plus its 5 s sleep stays well under
+# the scorer's 15 s gap.
+# Read one after another, three slow API calls of 4 s each would have made a 17 s gap and voided a paid cell.
+SAMPLE_READ_S=4
 # sample_tick records each engine's and the gateway's live Pod every 5 s, so score_pool.py can show the Pods that
 # answered were the ones the cell started with, with no gap over 15 s across the replay.
 sample_tick() {
-  local t e1 e2 gw
+  local t w="$D/.tick" e1 e2 gw
   t="$(date +%s%N)"
-  e1="$(pods_json "$E1" | live_one 2>/dev/null || echo "- - - - - -")"
-  e2="$(pods_json "$E2" | live_one 2>/dev/null || echo "- - - - - -")"
-  gw="$(gateway_pods_json | live_one 2>/dev/null || echo "- - - - - -")"
+  rm -rf "$w"
+  mkdir -p "$w"
+  export -f k pods_json gateway_pods_json live_one
+  export CONTEXT GW_NS
+  timeout "$SAMPLE_READ_S" bash -c 'pods_json "$1" | live_one' _ "$E1" >"$w/e1" 2>/dev/null &
+  timeout "$SAMPLE_READ_S" bash -c 'pods_json "$1" | live_one' _ "$E2" >"$w/e2" 2>/dev/null &
+  timeout "$SAMPLE_READ_S" bash -c 'gateway_pods_json | live_one' >"$w/gw" 2>/dev/null &
+  wait
+  # A read that failed or was cut off leaves an empty file, which is written as unread.
+  e1="$(cat "$w/e1")"; [[ -n "$e1" ]] || e1="- - - - - -"
+  e2="$(cat "$w/e2")"; [[ -n "$e2" ]] || e2="- - - - - -"
+  gw="$(cat "$w/gw")"; [[ -n "$gw" ]] || gw="- - - - - -"
   python3 -c 'import json,sys; t,a,b,g=sys.argv[1:5]; a,b,g=a.split(),b.split(),g.split()
 print(json.dumps({"t": int(t), "engine1UID": a[1], "engine1Restarts": a[3], "engine2UID": b[1], "engine2Restarts": b[3],
                   "gatewayUID": g[1], "gatewayRestarts": g[3]}))' "$t" "$e1" "$e2" "$gw" >>"$D/samples.jsonl"
@@ -561,6 +584,8 @@ for seed in "${SEEDS[@]}"; do
     # The full check runs again here, so a Pod that arrived during the warm-ups cannot share a card with the replay.
     why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "before the replay: $why"
     RESTARTS_BEFORE="$(engine_restarts "$arm")" || fail_cell "could not read the engines' restart counts before the replay"
+    GATEWAY_BEFORE="$(gateway_state)" || fail_cell "could not read the gateway's Pod before the replay"
+    [[ "$GATEWAY_BEFORE" == "$GU "* ]] || fail_cell "the gateway's Pod is no longer the cell's $GU"
     : >"$D/samples.jsonl"
     (while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &
     SAMPLER=$!
@@ -597,6 +622,7 @@ for seed in "${SEEDS[@]}"; do
     [[ "$fb_before" == "$fb_after" ]] || fail_cell "the gateway fell back to another backend during the replay ($fb_before, then $fb_after)"
     why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "after the replay: $why"
     [[ "$(engine_restarts "$arm")" == "$RESTARTS_BEFORE" ]] || fail_cell "an engine's container restarted during the replay"
+    [[ "$(gateway_state)" == "$GATEWAY_BEFORE" ]] || fail_cell "the gateway's Pod was replaced or its container restarted during the replay"
     identity >"$D/identity-after.json" || fail_cell "identity after"
     cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
     # The scorer's checks of the rows and samples, before the next cell's engines are paid for; the cell is not yet
