@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
 import io.fabric8.kubernetes.api.model.NamespaceBuilder
+import io.fabric8.kubernetes.api.model.NamespaceStatusBuilder
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
@@ -680,6 +681,46 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
+     * A namespace the apiserver reports as Terminating refuses every new Pod, while its InferenceDeployment can still be
+     * read and updated until the namespace controller deletes it.
+     * A release or rollback there would be reported for a generation that can never roll out, and a Ready read there
+     * is about to disappear, so all three are refused and the spec is left alone.
+     */
+    @Test
+    fun aTerminatingNamespaceIsNotReleasedRolledBackOrStreamed() {
+        create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val ns = client.namespaces().withName("serving-a").get()
+        ns.status = NamespaceStatusBuilder().withPhase("Terminating").build()
+        // The mock apiserver has no status subresource for namespaces, so the phase goes in with the object.
+        client.namespaces().resource(ns).update()
+        assertThat(client.namespaces().withName("serving-a").get().status.phase).isEqualTo("Terminating")
+
+        assertTerminatingRefused()
+    }
+
+    /** The same refusal for a namespace whose deletion has begun before its phase was reported. */
+    @Test
+    fun aNamespaceBeingDeletedIsNotReleasedRolledBackOrStreamed() {
+        create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val ns = client.namespaces().withName("serving-a").get()
+        ns.metadata.finalizers = mutableListOf("example.com/hold")
+        client.namespaces().resource(ns).update()
+        client.namespaces().withName("serving-a").delete()
+        assertThat(client.namespaces().withName("serving-a").get().metadata.deletionTimestamp).isNotNull()
+
+        assertTerminatingRefused()
+    }
+
+    private fun assertTerminatingRefused() {
+        assertCode(statusOf { create("alice", "stub://chat/r3", "r3") }, Status.Code.FAILED_PRECONDITION)
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertCode(statusOf { streamFirst("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+    }
+
+    /**
      * A deployment deleted and created again from an exported manifest carries the old object's release annotations.
      * The kept release preceded a release on the old object, not on this one, so restoring it would put back a model
      * this object never served.
@@ -843,6 +884,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val racing = object : TenantNamespaces {
             override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
 
+            override fun terminating(namespace: String) = live.terminating(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 if (reads++ == 0) {
@@ -872,6 +915,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val racing = object : TenantNamespaces {
             override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
 
+            override fun terminating(namespace: String) = live.terminating(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 if (reads++ == 0) {
@@ -898,6 +943,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         var reads = 0
         val racing = object : TenantNamespaces {
             override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
+            override fun terminating(namespace: String) = live.terminating(namespace)
 
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
@@ -928,6 +975,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val racing = object : TenantNamespaces {
             override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
 
+            override fun terminating(namespace: String) = live.terminating(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 if (reads++ == 0) {
@@ -957,6 +1006,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
             var reads = 0
             val racing = object : TenantNamespaces {
                 override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
+                override fun terminating(namespace: String) = live.terminating(namespace)
 
                 override fun read(): TenantNamespaces.Policies {
                     val snapshot = live.read()
@@ -1075,6 +1126,9 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
 
             override fun labelledTenant(namespace: String): Optional<String> =
+                throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
+
+            override fun terminating(namespace: String): Boolean =
                 throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
         }
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), down)

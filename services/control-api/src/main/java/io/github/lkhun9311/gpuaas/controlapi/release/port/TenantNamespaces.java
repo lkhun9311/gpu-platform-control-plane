@@ -16,6 +16,12 @@ public interface TenantNamespaces {
      */
     Optional<String> labelledTenant(String namespace);
 
+    /**
+     * Whether the namespace is being deleted: its deletion has begun or the apiserver reports it Terminating.
+     * Such a namespace refuses every new Pod, while the objects in it stay readable and writable until they are removed.
+     */
+    boolean terminating(String namespace);
+
     /** The policies as one read found them. */
     interface Policies {
 

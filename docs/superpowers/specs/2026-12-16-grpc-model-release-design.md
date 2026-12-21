@@ -198,7 +198,7 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (44) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (47) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (6) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing; a write answered 401 is not sent again with a refreshed token |
 | `ReleaseCliTest` (9) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call; each verb given too few arguments prints its usage before the call |
@@ -356,6 +356,7 @@ A push-gate review after those fixes raised two more P2 findings; both were fixe
 | 58 | P2: finding 54 — an outside edit of the release fields and a second edit that restored them left the spec matching the record, so an unconditional rollback skipped over the release that ran in between | `aRollbackAfterAnOutsideEditAndItsReversalIsRefused`: the rollback succeeded | the recorded release carries the generation its own update produced, and the record counts only while the object is still at that generation; any spec edit outside this API, a replica count included, now refuses a rollback, and a forward release is the way on; `aFixedZeroReplicaTargetIsRefusedBeforeTheControllerReportsIt` now reaches the zero-replica rule through a release, because its outside edits refuse a rollback on their own |
 | 59 | P2: a deployment whose deletion had begun, held by a finalizer, could still read Ready and pass the version check, so a release or rollback there was reported as a success on an object about to disappear | `aDeploymentBeingDeletedIsNotReleasedOrRolledBack`: the release succeeded | both refuse `FAILED_PRECONDITION` when `metadata.deletionTimestamp` is set, before the write and again on the written object |
 | 60 | P2: the writer turned off Fabric8's backoff retries but not its token interceptor, which resends a request answered 401 once it has a new token, so an update could still land after the call returned `DEADLINE_EXCEEDED` | `anUnauthorizedWriteIsNotResentWithARefreshedToken`: the write succeeded on a second PUT | the writer has its own HTTP client whose token interceptor, a `TokenRefreshInterceptor` with `shouldFail` always true, still refreshes before a request but never resends one; reads keep the shared client's resend |
+| 61 | P2: the namespace check read only the tenant label, so a namespace being deleted passed it while its InferenceDeployment stayed writable, and a release or rollback there was reported for a generation whose Pods the namespace refuses | `aTerminatingNamespaceIsNotReleasedRolledBackOrStreamed` and `aNamespaceBeingDeletedIsNotReleasedRolledBackOrStreamed`: the release succeeded | create and rollback refuse `FAILED_PRECONDITION` when the namespace has a deletion timestamp or reports `Terminating`, after the namespace rule and again just before the update, for admins as well; status and the stream refuse it too, because a Ready read there is about to disappear with the namespace, as for a deployment being deleted (finding 59) |
 
 ## Kind rehearsal
 
@@ -434,7 +435,7 @@ sent only when the status changes; the run at `bb8929e1` held two states for the
 - The history is one deep.
 - A rollout longer than the stream cap needs the caller to reopen the stream.
 - Each poll checks the namespace rule before and after it reads the object, and each check lists the cluster's
-  GPUQuotaPolicies; that is two lists per poll per stream, acceptable for a release pipeline and not for a dashboard
-  of many streams.
+  GPUQuotaPolicies; that is two lists per poll per stream, and one more read of the namespace to see whether it is
+  being deleted, acceptable for a release pipeline and not for a dashboard of many streams.
 - The gRPC port is Basic authentication over plaintext; TLS and an OIDC identity are a separate change.
 - The CI-driven release and rollback job of #944 is not built; this change is the API it would call.
