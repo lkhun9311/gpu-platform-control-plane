@@ -87,18 +87,19 @@ export_collector() {
     k -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
   done
 }
-# release_routing_collector releases the routing study's collector, after exporting what it holds if the study stopped.
+# release_study_collector NS STUDY_DIR releases a study's collector, after exporting what it holds if the study stopped.
 # A copy that fails keeps the collector, so the evidence stays there for the session's own capture.
-release_routing_collector() {
-  if [[ -e "$EXDIR/prefix-route-study/STOPPED" ]] &&
-    ! export_collector prefix-route-collector "$EXDIR/prefix-route-study/collector-export"; then
-    log "the stopped routing study's rows could not be copied out of its collector, so it is kept"
-    collector_left=prefix-route-collector
+# The pool runner copies its own live rows when it stops, but only logs a copy that fails, so it is exported here too.
+release_study_collector() {
+  if [[ -e "$2/STOPPED" ]] && ! export_collector "$1" "$2/collector-export"; then
+    log "the stopped study's rows could not be copied out of the collector in $1, so it is kept"
+    collector_left="$1"
     failed=1
     return
   fi
-  release_collector prefix-route-collector
+  release_collector "$1"
 }
+release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study"; }
 collector_guard() {
   [[ -z "$collector_left" ]] && return 0
   summary+=("$1: not started, the collector in $collector_left could not be released, and the gate sized room for one")
@@ -309,9 +310,14 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
       fi
       # A stopped study leaves its engines up, and a later phase needs the cards.
+      # A study that stopped before creating an engine has none to scale, and the Pod wait below still guards the cards.
       for e in pool-premium/qwen-premium pool-contender/qwen-contender pool-shared/qwen-a pool-shared/qwen-b; do
-        k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 ||
-          pool_cards_held="the pool engine $e could not be scaled to zero"
+        if ! there="$(k -n "${e%%/*}" get inferencedeployment "${e##*/}" --ignore-not-found -o name 2>>"$OUT/run.log")"; then
+          pool_cards_held="the pool engine $e could not be read"
+        elif [[ -n "$there" ]]; then
+          k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 ||
+            pool_cards_held="the pool engine $e could not be scaled to zero"
+        fi
       done
       # A later phase binds its Pods to the nodes, so it waits until the study namespaces, which hold only the pool's
       # engines, have no Pod left.
@@ -339,7 +345,7 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
       fi
       summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_collector pool-study-collector
+      release_study_collector pool-study-collector "$EXDIR/pool-study"
       ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;
   esac

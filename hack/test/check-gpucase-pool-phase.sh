@@ -22,6 +22,8 @@
 #   - a phase after the pool phase that starts when a pool engine could not be scaled to zero or its Pods are still there
 #   - a stopped routing study whose collector is deleted before its live rows, row sidecars and replay log are copied
 #     out, or deleted although the copy failed
+#   - a stopped pool study whose collector is deleted although its rows could not be copied out
+#   - a pool study that stopped before creating its engines holding back the next phase although no pool Pod is left
 #   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
 #     read the policies
 #
@@ -80,8 +82,17 @@ print(json.dumps({"items": items}))' "$STATE" ;;
       [[ "$n" == --* ]] && continue
       grep -v "^$n=" "$STATE" >"$STATE.new"; mv "$STATE.new" "$STATE"
     done ;;
+  # The pool collector holds a stopped cell's live rows and log.
+  "-n pool-study-collector get pod collector "*) echo "pod/collector" ;;
+  "-n pool-study-collector exec collector -- "*) printf 'live-raw-851-Dedicated2.jsonl\nreplay-851-Dedicated2.log\n' ;;
+  "-n pool-study-collector cp collector:/study/"*)
+    if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
+    echo "{}" >"${*: -1}" ;;
+  # POOL_MISSING: the study stopped before it created its engines, so none exists and a patch of one fails.
+  "-n pool-"*" get inferencedeployment "*)
+    if [[ -z "${POOL_MISSING:-}" ]]; then echo "inferencedeployment/${*: -3:1}"; fi ;;
   "-n pool-"*" patch inferencedeployment "*)
-    if [[ -n "${FAIL_POOL_PATCH:-}" ]]; then exit 1; fi ;;
+    if [[ -n "${FAIL_POOL_PATCH:-}${POOL_MISSING:-}" ]]; then exit 1; fi ;;
   "-n pool-"*" get pod -o name")
     if [[ -n "${POOL_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-0"; fi ;;
   *" get pod "*) : ;;
@@ -251,6 +262,27 @@ if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-f
 else
 	bad "the collector was deleted, or the pool study started, after the copy failed"
 fi
+
+say "a stopped pool study's collector is kept when its rows cannot be copied out"
+POOL_STOPS=1 run_case pool-stopped pool >/dev/null
+[[ -s "$WORK/pool-stopped/ex/pool-study/collector-export/live-raw-851-Dedicated2.jsonl" ]] &&
+	grep -q -- "-n pool-study-collector delete pod collector" "$WORK/pool-stopped/calls" &&
+	ok "the rows were copied to pool-study/collector-export, then the collector was released" ||
+	bad "pool-study/collector-export holds: $(ls "$WORK/pool-stopped/ex/pool-study/collector-export" 2>/dev/null | tr '\n' ' ')"
+FAIL_EXPORT=1 POOL_STOPS=1 run_case pool-export-failed "pool routing" >/dev/null
+if ! grep -q -- "-n pool-study-collector delete pod collector" "$WORK/pool-export-failed/calls" &&
+	[[ ! -e "$WORK/pool-export-failed/routing-saw.txt" ]]; then
+	ok "a copy that failed keeps the pool collector, and the routing study does not start beside it"
+else
+	bad "the pool collector was deleted, or routing started, after the copy failed"
+fi
+
+say "engines a stopped pool study never created do not hold back the next phase"
+POOL_MISSING=1 POOL_STOPS=1 run_case pool-missing "pool routing" >/dev/null
+[[ -e "$WORK/pool-missing/routing-saw.txt" ]] && ok "routing started, since no pool Pod was left" ||
+	bad "routing did not start: $(head -1 "$WORK/pool-missing/ex/gpu-case/verdict.txt")"
+! grep -q -- "-n pool-premium patch inferencedeployment" "$WORK/pool-missing/calls" &&
+	ok "no patch was sent to an engine that does not exist" || bad "a missing engine was patched"
 
 echo
 if ((failures)); then
