@@ -44,7 +44,21 @@ ROUTING2X2_BUDGET=$((1500 + 8 * 1500))
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
 OUT="$EXDIR/gpu-case"
 mkdir -p "$OUT"
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# The case's own calls end by STUDY_DEADLINE, and a wait with a nearer end lowers CALL_END for its calls.
+CALL_END=$STUDY_DEADLINE
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/run.log"; }
 git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt" 2>&1
 summary=()
@@ -96,18 +110,19 @@ bound() {
   s="$(left "$1")" || return 1
   echo $((s < $2 ? s : $2))
 }
-# stop_replay NS END signals a study's replay in its collector and confirms it exited before END.
+# stop_replay NS END signals a study's replay in its collector and confirms it exited, within 95 s and before END.
 # A study that stops mid-cell leaves its replay running under nohup, and rows it appends after the copy would be lost.
 stop_replay() {
   local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped" b
-  for _ in 1 2 3; do
-    b="$(bound "$2" 15)" || return 1
+  local end=$(($(date +%s) + 95))
+  ((end > $2)) && end=$2
+  while b="$(bound "$end" 15)"; do
     if [[ "$(within "$b" -n "$1" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
       return 0
     fi
-    b="$(bound "$2" 15)" || return 1
+    b="$(bound "$end" 15)" || return 1
     within "$b" -n "$1" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
-    sleep 1
+    sleep 5
   done
   return 1
 }
@@ -139,14 +154,21 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("outcome") == "complete" else 1)'
 # collector's live rows, which the collector's deletion would take with it.
 # The live rows go first and a complete cell's files are skipped, so a short window copies what exists nowhere else.
 # It succeeds without copying when the study never created a collector.
-# It returns 2 when the replay could not be confirmed stopped, since a copy then may miss rows still being written,
-# 3 when END came first, and 1 when a call failed.
+# A replay that could not be confirmed stopped still has its rows copied, since the session destroys the cluster and
+# the collector with it, but the export is marked PARTIAL and the call returns 2, so no cell built on it is complete.
+# It returns 3 when END came first, and 1 when a call failed.
 export_collector() {
-  local n files f b
+  local n files f b partial=""
   b="$(bound "$4" 30)" || return 3
   n="$(within "$b" -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
   [[ -n "$n" ]] || return 0
-  stop_replay "$1" "$4" || { left "$4" >/dev/null && return 2; return 3; }
+  if ! stop_replay "$1" "$4"; then
+    left "$4" >/dev/null || return 3
+    partial=1
+    mkdir -p "$2"
+    echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
+      >"$2/PARTIAL"
+  fi
   b="$(bound "$4" 60)" || return 3
   # shellcheck disable=SC2016
   files="$(within "$b" -n "$1" exec collector -- sh -c \
@@ -158,6 +180,7 @@ export_collector() {
     b="$(bound "$4" 60)" || return 3
     within "$b" -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
   done
+  [[ -z "$partial" ]] || return 2
 }
 # release_study_collector NS STUDY_DIR LATER releases a study's collector, after exporting what it holds if the study
 # stopped, leaving LATER seconds before STUDY_DEADLINE for the phases after it.
@@ -179,6 +202,23 @@ release_study_collector() {
   fail_running_cells "$2" "$why" || log "a running cell under $2 could not be marked failed"
   collector_left="$1"
   failed=1
+}
+# pods_gone END SELECTOR NS... succeeds once a read of every NS that succeeded found no Pod, and fails at END.
+# SELECTOR, when not empty, narrows each read to those Pods.
+# A read that fails says nothing about the cards, so it counts as Pods still there, and each read ends by END.
+pods_gone() {
+  local end=$1 sel=$2 ns seen
+  shift 2
+  ((end > CALL_END)) && end=$CALL_END
+  while left "$end" >/dev/null; do
+    seen=""
+    for ns in "$@"; do
+      seen+="$(CALL_END=$end k -n "$ns" get pod ${sel:+-l "$sel"} -o name 2>>"$OUT/run.log" || echo unreadable)"
+    done
+    [[ -z "$seen" ]] && return 0
+    sleep 5
+  done
+  return 1
 }
 release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study" "$1"; }
 collector_guard() {
@@ -319,12 +359,7 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
-      gone=""
-      for _ in $(seq 1 60); do
-        n=$(k -n prefix-route get pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' -o name 2>>"$OUT/run.log") && [[ -z "$n" ]] && { gone=1; break; }
-        sleep 5
-      done
-      if [[ -z "$gone" ]]; then
+      if ! pods_gone "$(($(date +%s) + RELEASE_BUDGET))" 'app.kubernetes.io/instance in (qwen-a,qwen-b)' prefix-route; then
         summary+=("triton: not started, the routing engines' Pods were still there after 300 s")
         failed=1
         continue
@@ -348,12 +383,7 @@ for phase in $PHASES; do
       fi
       # A routing phase before this one leaves its engines on both cards, and the pool's engines could not schedule.
       k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true >>"$OUT/run.log" 2>&1 || true
-      gone=""
-      for _ in $(seq 1 60); do
-        n=$(k -n prefix-route get pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' -o name 2>>"$OUT/run.log") && [[ -z "$n" ]] && { gone=1; break; }
-        sleep 5
-      done
-      if [[ -z "$gone" ]]; then
+      if ! pods_gone "$(($(date +%s) + RELEASE_BUDGET))" 'app.kubernetes.io/instance in (qwen-a,qwen-b)' prefix-route; then
         summary+=("pool: not started, the routing engines' Pods were still there after 300 s")
         failed=1
         continue
@@ -408,15 +438,8 @@ for p in json.load(sys.stdin)["items"]:
       # engines, have no Pod left.
       # The last phase leaves this to the session's scale-down, which waits for the GPU Pods itself.
       if [[ -z "$pool_cards_held" ]] && ((pool_after > 0)); then
-        pool_cards_held="the pool's engine Pods were still there after ${RELEASE_BUDGET} s"
-        for _ in $(seq 1 $((RELEASE_BUDGET / 5))); do
-          left=""
-          for ns in pool-premium pool-contender pool-shared; do
-            left+="$(k -n "$ns" get pod -o name 2>>"$OUT/run.log" || echo unreadable)"
-          done
-          [[ -z "$left" ]] && { pool_cards_held=""; break; }
-          sleep 5
-        done
+        pods_gone "$(($(date +%s) + RELEASE_BUDGET))" "" pool-premium pool-contender pool-shared ||
+          pool_cards_held="the pool's engine Pods were still there after ${RELEASE_BUDGET} s"
       fi
       [[ -z "$pool_cards_held" ]] || { log "pool: $pool_cards_held"; failed=1; }
       # The gateway resolves a tenant to its oldest policy, so pool-premium-1 left behind would send a later routing phase's

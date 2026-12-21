@@ -105,6 +105,8 @@ print(json.dumps({"items": items}))' "$STATE" ;;
   "-n pool-"*" patch inferencedeployment "*)
     if [[ -n "${FAIL_POOL_PATCH:-}${POOL_MISSING:-}" ]]; then exit 1; fi ;;
   "-n pool-"*" get pod -o name")
+    # SLOW_POOL_READ: each read takes that many seconds of the fake clock, as one that waits on a slow API would.
+    if [[ -n "${SLOW_POOL_READ:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_POOL_READ)) >"$FAKE_CLOCK"; fi
     if [[ -n "${POOL_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-0"; fi ;;
   *" get pod "*) : ;;
   *) : ;;
@@ -112,7 +114,17 @@ esac
 EOF
 chmod +x "$WORK/bin/kubectl"
 # Waits pass at once, so a bounded wait that runs out does so in a moment.
-printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/sleep"
+# The fake sleep moves a fake clock on instead of waiting, and date +%s reads that clock, so a wait bounded in seconds
+# ends as it would in a session without the test waiting for it.
+cat >"$WORK/bin/sleep" <<'EOF'
+#!/bin/sh
+echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + ${1%.*})) >"$FAKE_CLOCK"
+EOF
+cat >"$WORK/bin/date" <<'EOF'
+#!/bin/sh
+if [ "$*" = "+%s" ]; then echo $(($(/usr/bin/date +%s) + $(cat "$FAKE_CLOCK" 2>/dev/null || echo 0))); else exec /usr/bin/date "$@"; fi
+EOF
+chmod +x "$WORK/bin/date"
 chmod +x "$WORK/bin/sleep"
 
 # A copy of the tree run.sh reads, with each study runner replaced by one that records the policies it found.
@@ -156,7 +168,7 @@ run_case() {
 	local d="$WORK/$name"
 	mkdir -p "$d/ex"
 	printf '%s\n' "$@" >"$d/state"
-	PATH="$WORK/bin:$PATH" CALLS="$d/calls" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
+	PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
 		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE=$(($(date +%s) + ${CASE_LEFT:-100000})) TEARDOWN_RESERVE=0 GPUCASE_PHASES="$phases" \
 		bash "$TREE/hack/eks-serve/gpu-case/run.sh" >"$d/out" 2>&1
 	echo $?
@@ -278,15 +290,15 @@ del_at=$(grep -n -- "-n prefix-route-collector delete pod collector" "$WORK/rout
 kill_at=$(grep -n "prefix-route-collector exec collector -- pkill" "$WORK/routing-stopped/calls" | head -1 | cut -d: -f1)
 [[ -n "$kill_at" && -n "$cp_at" ]] && ((kill_at < cp_at)) && ok "its replay was stopped (call $kill_at) before the copy" ||
 	bad "the replay was not stopped (call '$kill_at') before the copy (call '$cp_at')"
-bare=$(awk '/^export_collector\(\) \{/ { inside = 1 } inside { print } inside && /^\}/ { exit }' "$TREE/hack/eks-serve/gpu-case/run.sh" | grep -cE '^ *[a-z]+="?\$\(k |^ *k ')
-[[ "$bare" == 0 ]] && ok "every call of the collector's export is bounded" || bad "$bare of the export's calls are unbounded"
 ROUTING_REPLAY_STUCK=1 ROUTING_STOPS=1 run_case replay-stuck "routing pool" >/dev/null
 if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/replay-stuck/calls" &&
 	[[ ! -e "$WORK/replay-stuck/pool-saw.txt" ]] &&
-	grep -q '"outcome": "failed: ' "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json"; then
+	grep -q '"outcome": "failed: ' "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json" &&
+	[[ -s "$WORK/replay-stuck/ex/prefix-route-study/collector-export/live-raw-c1.jsonl" ]] &&
+	grep -q "partial" "$WORK/replay-stuck/ex/prefix-route-study/collector-export/PARTIAL" 2>/dev/null; then
 	ok "a replay that cannot be stopped keeps the collector, fails the running cell, and blocks the pool study"
 else
-	bad "a replay that could not be stopped: $(grep -c "delete pod collector" "$WORK/replay-stuck/calls") deletes, cell $(cat "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json")"
+	bad "a replay that could not be stopped: $(grep -c "delete pod collector" "$WORK/replay-stuck/calls") deletes, cell $(cat "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json"), export: $(ls "$WORK/replay-stuck/ex/prefix-route-study/collector-export" 2>/dev/null | tr '\n' ' ')"
 fi
 FAIL_EXPORT=1 ROUTING_STOPS=1 run_case export-failed "routing pool" >/dev/null
 
@@ -359,6 +371,19 @@ for c in "routing pool:9000" "routing pool routing2x2:22800"; do
 	[[ "$got" == "${c#*:}" ]] && ok "${c%%:*}: the routing runner keeps $got s" ||
 		bad "${c%%:*}: the routing runner keeps '$got' s, not ${c#*:}"
 done
+
+say "the cards' handoff after the pool ends by its wall-clock bound, however slow each read is"
+# Each read of the pool namespaces takes 30 s and the Pods never leave, so only the clock can end the wait.
+SLOW_POOL_READ=30 POOL_PODS_STUCK=1 run_case slow-handoff "pool routing" >/dev/null
+reads=$(grep -cE -- "-n pool-(premium|contender|shared) get pod -o name" "$WORK/slow-handoff/calls")
+spent=$(cat "$WORK/slow-handoff/clock" 2>/dev/null)
+# 300 s of handoff at three 30 s reads and a 5 s pause a round is four rounds, so at most twelve reads and a few more
+# seconds than the bound for the read that was under way.
+if ((reads <= 15)) && [[ ! -e "$WORK/slow-handoff/routing-saw.txt" ]]; then
+	ok "the handoff made $reads reads in $spent fake seconds, then held the cards"
+else
+	bad "the handoff made $reads reads in $spent fake seconds"
+fi
 
 echo
 if ((failures)); then
