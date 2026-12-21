@@ -10,6 +10,7 @@
 # Run it on the copy that will be committed, then write SHA256SUMS, because the checksums must describe the redacted bytes.
 # A scorer that needs an address or an instance id has to read the run before this, not after.
 redact_identifiers() {
-  [[ -d "${1:-}" ]] || { echo "redact_identifiers: ${1:-<none>} is not a directory" >&2; return 2; }
+  # The check behind it names a missing directory masked, so this one does not print the path it was given.
+  [[ -n "${1:-}" ]] || { echo "redact_identifiers: no directory given" >&2; return 2; }
   python3 "$(dirname "${BASH_SOURCE[0]}")/../check-lab-identifiers.py" --redact "$1"
 }

@@ -196,7 +196,7 @@ printf 'arn:aws:iam::%s:role/x %s ip-10-1-2-%s 10.1.2.%s /%s/someone/x\nbare %s\
 printf 'subnet-%s\n' "0a1b2c3d4e5f6a7b8" | gzip -n >"$red/cell/rows.gz"
 out="$(LAB_ACCOUNT="$acct" python3 "$check" --redact "$red" 2>&1)"
 body="$(cat "$red/cell/log.txt"; gzip -dc "$red/cell/rows.gz")"
-if [[ "$out" == "redacted under $red: 2 aws account, 2 aws resource id, 1 ec2 host name, 1 home directory, 1 ipv4 address" ]] &&
+if [[ "$out" == "redacted under "*"/red: 2 aws account, 2 aws resource id, 1 ec2 host name, 1 home directory, 1 ipv4 address" ]] &&
   [[ "$body" == "arn:aws:iam::<lab-account>:role/x <instance-id> ip-<ip> <ip> <home>/x"*"bare <lab-account>"*"<vpc-id>" ]]; then
   ok "--redact replaces each kind with its placeholder, the bare lab account included, and prints counts only"
 else
@@ -219,6 +219,20 @@ tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"bundle.tgz is a tar that holds identifiers"*"rc=1" ]] && ok "--redact refuses a tar that holds identifiers" ||
   bad "redact tar: $out"
+
+# The directory's own path is printed too, and a caller's log of it is archived, so it is masked like any other name.
+hostdir="$work/run-$host"
+mkdir -p "$hostdir"
+printf 'clean\n' >"$hostdir/log.txt"
+out="$(python3 "$check" --redact "$hostdir" 2>&1; echo "rc=$?")"
+[[ "$out" == "redacted under "*"/run-ip-<ip>: nothing"*"rc=0" && "$out" != *"$host"* ]] &&
+  ok "--redact prints the directory it redacted masked" || bad "redact top: $out"
+out="$(python3 "$check" --redact "$work/gone-$host" 2>&1; echo "rc=$?")"
+[[ "$out" == *"/gone-ip-<ip> is not a directory"*"rc=2" && "$out" != *"$host"* ]] &&
+  ok "--redact names a missing directory masked" || bad "redact missing: $out"
+out="$(bash -c '. hack/lib/redact-identifiers.sh && redact_identifiers "$1"' _ "$work/gone-$host" 2>&1; echo "rc=$?")"
+[[ "$out" == *"/gone-ip-<ip> is not a directory"*"rc=2" && "$out" != *"$host"* ]] &&
+  ok "the shell wrapper names a missing directory masked too" || bad "wrapper missing: $out"
 
 if ((fails)); then
   echo "check-lab-identifiers self-test: $fails check(s) failed"

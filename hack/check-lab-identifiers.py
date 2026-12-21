@@ -416,13 +416,15 @@ def main():
     args = ap.parse_args()
 
     if args.redact:
+        # The directory is often an absolute path through the operator's home, and this output is kept with the run.
+        shown_top = masked(args.redact)
         if not os.path.isdir(args.redact):
-            print(f"check-lab-identifiers: {args.redact} is not a directory", file=sys.stderr)
+            print(f"check-lab-identifiers: {shown_top} is not a directory", file=sys.stderr)
             return 2
         total, skipped, named = redact_tree(args.redact)
         # The counts are printed so a caller can record what was replaced, and the values are not, for the same reason.
         summary = ", ".join(f"{n} {k}" for k, n in sorted(total.items())) or "nothing"
-        print(f"redacted under {args.redact}: {summary}")
+        print(f"redacted under {shown_top}: {summary}")
         for t in skipped:
             print(f"FAIL: {masked(t)} is a tar that holds identifiers; redact its tree before packing it", file=sys.stderr)
         for n in named:
