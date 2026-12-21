@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.grpc
 
+import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.grpc.Context
 import io.grpc.Status
 import io.grpc.StatusException
@@ -35,8 +36,11 @@ class ClusterCalls(private val cap: Duration) {
             throw StatusException(Status.DEADLINE_EXCEEDED.withDescription("the deadline had passed before the call ran"))
         }
         val started = System.nanoTime()
+        // The deadline goes to the worker thread as well, because the interrupt below stops only the wait for a write
+        // and the write itself has to know when it must give up.
+        val deadline = started + TimeUnit.MILLISECONDS.toNanos(budget)
         try {
-            return withTimeout(budget) { runInterruptible(Dispatchers.IO) { block() } }
+            return withTimeout(budget) { runInterruptible(Dispatchers.IO) { CallDeadline.within(deadline) { block() } } }
         } catch (e: TimeoutCancellationException) {
             throw StatusException(toStatus(e))
         } catch (e: CancellationException) {

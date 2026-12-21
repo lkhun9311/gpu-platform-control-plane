@@ -10,6 +10,7 @@ import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.KubernetesClientException
+import io.fabric8.kubernetes.client.RequestConfigBuilder
 import io.fabric8.kubernetes.client.http.HttpClient
 import io.fabric8.kubernetes.client.http.HttpResponse
 import io.fabric8.kubernetes.client.utils.HttpClientUtils
@@ -18,6 +19,7 @@ import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException
 import io.github.lkhun9311.gpuaas.controlapi.release.AvailableCondition
+import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
@@ -144,8 +146,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         if (Thread.currentThread().isInterrupted) {
             throw InterruptedException("the call was cancelled before the update was sent")
         }
+        val sender = boundedWriter()
         val written = try {
-            kube { writer.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }
+            kube { sender.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }
         } catch (e: KubernetesClientException) {
             throw when (e.code) {
                 409 -> ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
@@ -156,6 +159,30 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             }
         }
         return toState(written)
+    }
+
+    /**
+     * The writer with what is left of the call's deadline as the update's own HTTP timeout.
+     * Fabric8 waits for the update with a plain future.get(), and an interrupt there only stops the wait: the future is
+     * not cancelled, and Vert.x goes on acquiring a connection and sending the request.
+     * The request's timeout is what Vert.x itself enforces, both on getting a connection and on waiting for an answer,
+     * so a request not sent by the deadline is never sent.
+     * A request already sent may still be applied after the caller gave up, which no client can take back, and that
+     * is what DEADLINE_EXCEEDED tells a caller of a call that changes state: read the object to learn the outcome.
+     */
+    private fun boundedWriter(): KubernetesClient {
+        val remaining = CallDeadline.remainingMillis()
+        if (remaining.isEmpty) {
+            return writer
+        }
+        if (remaining.asLong == 0L) {
+            throw InterruptedException("the call's deadline passed before the update was sent")
+        }
+        val config = writer.configuration.requestConfig
+        val timeout = minOf(remaining.asLong, config.requestTimeout.toLong().takeIf { it > 0 } ?: Long.MAX_VALUE)
+        return writer.newClient(
+            RequestConfigBuilder(config).withRequestRetryBackoffLimit(0).withRequestTimeout(timeout.toInt()).build(),
+        ).adapt(KubernetesClient::class.java)
     }
 
     private fun resource(namespace: String, name: String) =

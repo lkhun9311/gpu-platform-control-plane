@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
+import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
@@ -128,6 +129,46 @@ class KubernetesAdaptersTest {
                     .isInstanceOf(ClusterUnavailableException::class.java)
                 // One GET re-reads the object, and one PUT is the write itself.
                 assertThat(busy.requestCount - before).isEqualTo(2)
+            }
+        } finally {
+            busy.destroy()
+        }
+    }
+
+    /**
+     * A write carries what is left of the call's deadline as its own HTTP timeout.
+     * The deadline's interrupt stops only the wait for the write, so without that timeout a write still waiting for a
+     * connection, or for an answer, runs on after the caller was told the deadline passed.
+     * The apiserver here holds its answer for seconds, and the write must give up near the deadline, not then.
+     */
+    @Test
+    fun aWriteGivesUpWithinTheCallsDeadline() {
+        val busy = KubernetesMockServer(false)
+        busy.init()
+        try {
+            val path = "/apis/platform.lkhun9311.github.io/v1/namespaces/serving-a/inferencedeployments/chat"
+            val d = GenericKubernetesResource()
+            d.apiVersion = "platform.lkhun9311.github.io/v1"
+            d.kind = "InferenceDeployment"
+            d.metadata = ObjectMetaBuilder().withName("chat").withNamespace("serving-a").withResourceVersion("7").build()
+            d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
+                "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
+                "image" to "engine:v1",
+                "replicas" to 1,
+            )
+            busy.expect().get().withPath(path).andReturn(200, d).always()
+            busy.expect().put().delay(5, TimeUnit.SECONDS).withPath(path).andReturn(200, d).always()
+            val config = ConfigBuilder().withMasterUrl(busy.url("/")).withRequestRetryBackoffLimit(0).build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                val adapter = KubernetesInferenceDeployments(c)
+                val read = adapter.find("serving-a", "chat").orElseThrow()
+                val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
+                val started = System.nanoTime()
+                val deadline = started + TimeUnit.MILLISECONDS.toNanos(500)
+                assertThatThrownBy { CallDeadline.within(deadline) { adapter.write(read, next, read.serving()) {} } }
+                val tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                // Well under the apiserver's five seconds, with room for a slow test machine past the half second.
+                assertThat(tookMillis).isLessThan(2_500)
             }
         } finally {
             busy.destroy()
