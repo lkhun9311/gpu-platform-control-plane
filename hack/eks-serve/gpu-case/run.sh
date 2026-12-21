@@ -108,10 +108,14 @@ collector_guard() {
 }
 
 # budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
+# A pool followed by any phase also hands the cards on, up to RELEASE_BUDGET, so an earlier phase keeps that back too.
 budget_after() {
-  local seen="" p total=0
+  local seen="" p total=0 after_pool=""
   for p in $PHASES; do
     if [[ -n "$seen" ]]; then
+      [[ -n "$after_pool" ]] && total=$((total + RELEASE_BUDGET))
+      after_pool=""
+      [[ "$p" == pool ]] && after_pool=1
       case "$p" in
         routing) total=$((total + ROUTING_BUDGET)) ;;
         routing2x2) total=$((total + ROUTING2X2_BUDGET)) ;;

@@ -19,6 +19,7 @@
 #     case that ends with either collector left scheduled
 #   - a pool runner whose reserve leaves out a routing study after it, or the release of the cards after it
 #   - a Triton phase whose start check leaves out the phases after it
+#   - a phase before the pool study that leaves out the pool's own release of the cards when a phase follows the pool
 #   - a phase after the pool phase that starts when a pool engine could not be scaled to zero or its Pods are still there
 #   - a stopped routing study whose collector is deleted before its live rows, row sidecars and replay log are copied
 #     out, or deleted although the copy failed
@@ -121,6 +122,7 @@ EOF
 cat >"$TREE/hack/eks-serve/prefix-route-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/routing-saw.txt"
+echo "$TEARDOWN_RESERVE" >"$WORK_CASE/routing-reserve.txt"
 grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/routing-saw-collector.txt"
 echo "prefix-study-premium=premium-1" >>"$STATE"
 mkdir -p "$EXDIR/prefix-route-study"
@@ -283,6 +285,16 @@ POOL_MISSING=1 POOL_STOPS=1 run_case pool-missing "pool routing" >/dev/null
 	bad "routing did not start: $(head -1 "$WORK/pool-missing/ex/gpu-case/verdict.txt")"
 ! grep -q -- "-n pool-premium patch inferencedeployment" "$WORK/pool-missing/calls" &&
 	ok "no patch was sent to an engine that does not exist" || bad "a missing engine was patched"
+
+say "a phase before the pool study keeps back the pool's release of the cards when another phase follows it"
+# The pool is its own release, first start and cells (9,000 s), and 300 s more to hand the cards on when a phase follows.
+for c in "routing pool:9000" "routing pool routing2x2:22800"; do
+	name="before-pool-$(tr ' ' - <<<"${c%%:*}")"
+	run_case "$name" "${c%%:*}" >/dev/null
+	got="$(cat "$WORK/$name/routing-reserve.txt" 2>/dev/null)"
+	[[ "$got" == "${c#*:}" ]] && ok "${c%%:*}: the routing runner keeps $got s" ||
+		bad "${c%%:*}: the routing runner keeps '$got' s, not ${c#*:}"
+done
 
 echo
 if ((failures)); then
