@@ -6,7 +6,7 @@
 set -u
 S=${1:-$(dirname "$0")/grpc-rehearse-kind.sh}
 fail=0
-work=$(mktemp -d)
+work=$(mktemp -d) && [ -d "$work" ] || { echo "FAIL: cannot make a scratch folder"; exit 1; }
 trap 'rm -rf "$work"' EXIT
 
 # 1. The script's lines from the work directory's creation to the kubeconfig path built from it.
@@ -33,7 +33,7 @@ grep -q '^record rollback_ready_at_generation' <<<"$check" \
 # last message is READY at FOLLOWED, and prints what the run recorded or why it died.
 rollback_with() {
   local d
-  d=$(mktemp -d -p "$work")
+  d=$(mktemp -d -p "$work") && [ -d "$d" ] || { echo "FAIL: cannot make a case folder"; exit 1; }
   mkdir "$d/rec" "$d/work"
   REC=$d/rec WORK=$d/work bash -uo pipefail -c '
 R1="stub://profile/r1"
