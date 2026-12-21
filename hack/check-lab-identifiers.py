@@ -75,9 +75,13 @@ HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
 GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "example", "nonroot", "username", "alice", "bob"}
 
 
+# A version such as a CUDA_VERSION assignment or a JSON "version" field is four dotted numbers assigned to a name that says so.
+# The exception is tied to that name, since zero padding alone also appears in a fixed-width log column of real addresses.
+VERSION_BEFORE = re.compile(r"version[\"']?\s*[:=]\s*[\"']?v?$", re.IGNORECASE)
+
+
 def ipv4_names_a_host(m):
-    # No tool prints an address with a zero-padded octet, and a CUDA version string has one.
-    if any(len(m.group(i)) > 1 and m.group(i).startswith("0") for i in range(1, 5)):
+    if VERSION_BEFORE.search(m.string[max(0, m.start() - 40) : m.start()]):
         return False
     octets = [int(m.group(i)) for i in range(1, 5)]
     if any(o > 255 for o in octets):
