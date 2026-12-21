@@ -143,6 +143,42 @@ out="$(cd "$WORK/r" && git add ev/cell/raw.jsonl.gz ev/cell/SHA256SUMS && "$SRC"
 (($? == 0)) && ok "a manifest listing raw.jsonl passes with raw.jsonl.gz committed" ||
 	bad "raw.jsonl.gz did not stand in for raw.jsonl: $out"
 
+# The whole-tree scan knows the lab account only where the LAB_ACCOUNT_ID secret reaches it.
+# A fork's pull request gets no secrets and runs the pattern scan, so a push to dev or main runs it again with the account,
+# and there an empty account fails the job rather than letting the scan run without it.
+wf="$(dirname "$SRC")/../.github/workflows/evidence-identifiers.yml"
+step="$(python3 - "$wf" <<'PY'
+import sys, yaml
+w = yaml.safe_load(open(sys.argv[1]))
+on = w.get("on", w.get(True))
+push = (on or {}).get("push") or {}
+assert {"dev", "main"} <= set(push.get("branches", [])), f"push branches: {push}"
+assert "pull_request" in on, "pull_request trigger dropped"
+steps = w["jobs"]["evidence-identifiers"]["steps"]
+rng = [s for s in steps if "--range" in s.get("run", "")]
+assert rng and all(s.get("if") == "github.event_name == 'pull_request'" for s in rng), "range step is not pull_request-only"
+scan = [s for s in steps if "check-lab-identifiers.py" in s.get("run", "")]
+assert len(scan) == 1 and "if" not in scan[0], "the account scan must run on every event"
+env = scan[0].get("env", {})
+assert env.get("LAB_ACCOUNT") == "${{ secrets.LAB_ACCOUNT_ID }}" and env.get("EVENT") == "${{ github.event_name }}", env
+print(scan[0]["run"])
+PY
+)" && ok "the account scan runs on pushes to dev and main with the secret, and the range check only on pull requests" ||
+	bad "evidence-identifiers.yml: $step"
+mkdir -p "$WORK/wfbin"
+printf '#!/bin/sh\necho "scanned account=${LAB_ACCOUNT:+known}"\n' >"$WORK/wfbin/python3"
+chmod +x "$WORK/wfbin/python3"
+secret="fake-secret-$RANDOM"
+out="$(env PATH="$WORK/wfbin:$PATH" EVENT=push LAB_ACCOUNT= bash -euo pipefail -c "$step" 2>&1)"
+(($? != 0)) && [[ "$out" == *"::error::"*"LAB_ACCOUNT_ID"* && "$out" != *"scanned account="* ]] &&
+	ok "a push without the account fails before scanning" || bad "push, no account: $out"
+out="$(env PATH="$WORK/wfbin:$PATH" EVENT=push LAB_ACCOUNT="$secret" bash -euo pipefail -c "$step" 2>&1)"
+(($? == 0)) && [[ "$out" == *"scanned account=known"* && "$out" != *"$secret"* ]] &&
+	ok "a push with the account scans with it and never prints it" || bad "push, account: $out"
+out="$(env PATH="$WORK/wfbin:$PATH" EVENT=pull_request LAB_ACCOUNT= bash -euo pipefail -c "$step" 2>&1)"
+(($? == 0)) && [[ "$out" == *"scanned account="* && "$out" != *known* ]] &&
+	ok "a fork's pull request runs the pattern scan without the account" || bad "fork pr: $out"
+
 echo
 if ((failures)); then
 	echo "check-evidence-identifiers (test): $failures failure(s)" >&2

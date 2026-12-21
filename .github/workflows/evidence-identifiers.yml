@@ -1,7 +1,11 @@
 name: Evidence identifiers
 
+# A fork's pull request gets no secrets, so the whole-tree scan runs there without the lab account.
+# A push to dev or main comes from someone with write access, so it runs again there with the account.
 on:
   pull_request:
+  push:
+    branches: [dev, main]
 
 permissions: {}
 
@@ -22,6 +26,7 @@ jobs:
       # The local pre-commit hook runs the same check, but hooks live outside the repository and can be skipped.
       # This is the gate that holds whoever commits: a pull request that adds an identifier to an evidence archive fails here.
       - name: Check what the pull request adds to evidence archives
+        if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -38,7 +43,15 @@ jobs:
 
       # With the account known, an occurrence with no AWS word nearby fails too; a fork's pull request has no secrets and
       # runs without it, which the check's last line says.
+      # A push always has the secret, so an empty one there means it is missing, and the job fails rather than scan without it.
+      # Actions masks the secret, and neither this step nor the check prints the account.
       - name: Check every tracked file for the lab's identifiers
         env:
           LAB_ACCOUNT: ${{ secrets.LAB_ACCOUNT_ID }}
-        run: python3 hack/check-lab-identifiers.py
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == push && -z "$LAB_ACCOUNT" ]]; then
+            echo "::error::the LAB_ACCOUNT_ID secret is missing, so a push cannot be scanned for the bare lab account"
+            exit 1
+          fi
+          python3 hack/check-lab-identifiers.py
