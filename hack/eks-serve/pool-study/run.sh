@@ -68,10 +68,36 @@ stop_sampler() {
   rm -f "$D/.stop-sampling"
   SAMPLER=""
 }
+# cancel_replay ends the cell's replay in the collector, if one was started, and waits until none runs there.
+# The replay runs under nohup, so a runner that stops without this leaves it sending the cell's requests, with the
+# premium tenant's key, into whatever phase runs next.
+# The pattern's bracket keeps pgrep from matching the shell that runs it.
+cancel_replay() {
+  [[ "${REPLAY_STARTED:-0}" == 1 ]] || return 0
+  local i probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped"
+  for i in $(seq 1 30); do
+    # Only an explicit "stopped" counts, so a collector without pgrep or an exec that fails is never read as no replay.
+    if [[ "$(in_collector sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
+      REPLAY_STARTED=0
+      return 0
+    fi
+    in_collector pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    sleep 1
+  done
+  # Deleting the collector ends every process in it, so it is the last resort once the replay ignores its signal.
+  if k -n "$COLLECTOR_NS" delete pod collector --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
+    log "the replay did not stop within 30 s, so the collector was deleted"
+    REPLAY_STARTED=0
+    return 0
+  fi
+  return 1
+}
 stop() {
   log "STOP: $*"
   stop_sampler
-  printf '%s\n' "$*" >"$OUT/STOPPED"
+  local why="$*"
+  cancel_replay || why+="; the replay in the collector could not be confirmed stopped"
+  printf '%s\n' "$why" >"$OUT/STOPPED"
   # Scored even so, because the scorer names every cell that is missing and the rows already written stay evidence.
   python3 "$HERE/score_pool.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
   exit 1
@@ -325,6 +351,8 @@ fail_cell() {
   python3 -c 'import json,sys; json.dump({"cell": sys.argv[1], "outcome": "failed: " + sys.argv[2]}, open(sys.argv[3], "w"), indent=1)' \
     "$name" "$why" "$D/cell.json" || true
   if [[ "${REPLAY_STARTED:-0}" == 1 ]]; then
+    stop_sampler
+    cancel_replay || log "cell $name: the replay could not be confirmed stopped before its rows were copied"
     for f in "raw-$name.jsonl:raw.jsonl" "replay-$name.log:replay.log"; do
       k -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
     done
@@ -498,6 +526,8 @@ for seed in "${SEEDS[@]}"; do
       --study "$STUDY_ID" >>"$OUT/run.log" 2>&1 || fail_cell "derive manifest"
     k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$name.json" >>"$OUT/run.log" 2>&1 || fail_cell "copy manifest"
 
+    # The full check runs again here, so a Pod that arrived during the warm-ups cannot share a card with the replay.
+    why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "before the replay: $why"
     : >"$D/samples.jsonl"
     (while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &
     SAMPLER=$!

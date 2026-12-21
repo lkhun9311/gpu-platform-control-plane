@@ -6,18 +6,24 @@
 # The runner samples each cell's Pods in the background during the replay, and the scorer judges those samples.
 # A runner that ends without stopping the sampler leaves it calling kubectl and appending samples after teardown, while
 # the stopped run is being scored.
+# The replay itself runs under nohup in the collector, so a runner that ends without cancelling it leaves it sending the
+# cell's requests, with the premium tenant's key, into whatever runs next.
 # The registration also requires the cell's topology to be checked after the replay as before it, because a Pod, an
 # engine of the other arm or a second tenant policy can appear while the replay runs.
 #
 # WHAT IT REFUSES
 #
-#   - a sampler still running after the runner ends on TERM, on HUP, or on an unexpected error during the replay
+#   - a sampler or a replay still running after the runner ends on TERM, on HUP, on an unexpected error or on a stop
+#     during the replay
 #   - a cell accepted after its replay when an engine's Pod changed or moved, a Pod other than the arm's engines runs in
-#     a study namespace, including one of an engine the study never registered, or a tenant resolves to other than one policy in the arm's namespace
+#     a study namespace, including one of an engine the study never registered, or a tenant resolves to other than one
+#     policy in the arm's namespace
+#   - a cell whose replay starts without that same check right before it
 #
 # WHAT IT DOES NOT ESTABLISH
 #
 # That the real sampler's kubectl calls return; sample_tick is replaced by a stub that only appends a line.
+# That busybox in the collector cancels the real replay; in_collector is a stub over a local process standing in for it.
 # That a real API server lists what the stub kubectl does.
 set -uo pipefail
 
@@ -43,30 +49,42 @@ grep -q 'SAMPLER=\$!' "$WORK/start.sh" || bad "the sampler's start was not extra
 mkdir -p "$WORK/here"
 printf 'print("verdict: stub")\n' >"$WORK/here/score_pool.py"
 
-# end_with HOW: runs the runner's exit handling with a sampler going, ends it HOW, and prints the sampler's PID.
+# end_with HOW: runs the runner's exit handling with a sampler and a replay going, ends it HOW, and prints the sampler's
+# PID and the replay's.
+# The replay stands in for the one in the collector: a process the runner did not start, which only in_collector reaches.
 end_with() {
 	local d="$WORK/$1"
 	mkdir -p "$d/out" "$d/cell"
-	OUT="$d/out" HERE="$WORK/here" D="$d/cell" timeout 60 bash -c '
+	OUT="$d/out" HERE="$WORK/here" D="$d/cell" COLLECTOR_NS=stub timeout 60 bash -c '
 		set -euo pipefail
 		. "$1"
 		sample_tick() { echo "{}" >>"$D/samples.jsonl"; }
+		in_collector() {
+			case "$*" in
+				*pgrep*) if kill -0 "$(cat "$D/replay.pid")" 2>/dev/null; then echo running; else echo stopped; fi ;;
+				*pkill*) kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
+			esac
+		}
+		k() { return 1; }
+		(sleep 300 >/dev/null 2>&1 & echo $! >"$D/replay.pid")
+		REPLAY_STARTED=1
 		eval "$(sed "s/^    //" "$2")"
 		echo "$SAMPLER" >"$D/sampler.pid"
 		sleep 1
 		case "$3" in
 			TERM|HUP) kill -s "$3" $$; sleep 30 & wait $! ;;
 			error) false ;;
+			stop) stop "cell stub: the replay exited without finishing" ;;
 		esac
 	' _ "$WORK/exit.sh" "$WORK/start.sh" "$1" >/dev/null 2>&1
-	cat "$d/cell/sampler.pid" 2>/dev/null
+	echo "$(cat "$d/cell/sampler.pid" 2>/dev/null) $(cat "$d/cell/replay.pid" 2>/dev/null)"
 }
 
-for how in TERM HUP error; do
+for how in TERM HUP error stop; do
 	say "the runner ends on $how during the replay"
-	pid="$(end_with "$how")"
-	if [[ -z "$pid" ]]; then
-		bad "the sampler did not start"
+	read -r pid rpid <<<"$(end_with "$how")"
+	if [[ -z "$pid" || -z "$rpid" ]]; then
+		bad "the sampler or the stand-in replay did not start"
 		continue
 	fi
 	[[ -s "$WORK/$how/out/STOPPED" ]] && ok "STOPPED says: $(cat "$WORK/$how/out/STOPPED")" || bad "no STOPPED was written"
@@ -75,6 +93,12 @@ for how in TERM HUP error; do
 		kill "$pid" 2>/dev/null
 	else
 		ok "the sampler had ended with the runner"
+	fi
+	if kill -0 "$rpid" 2>/dev/null; then
+		bad "the replay ($rpid) is still running after the runner ended"
+		kill "$rpid" 2>/dev/null
+	else
+		ok "the replay had been cancelled"
 	fi
 done
 
@@ -146,14 +170,24 @@ for c in replaced gone other-arm unregistered second-policy; do
 	[[ "$rc" == 1 && -n "$why" ]] && ok "$c: refused, $why" || bad "$c: not refused ($rc $why)"
 done
 # The check must run after the replay has ended and before the cell is marked complete.
-after=$(grep -n '^    stop_sampler$' "$SRC" | cut -d: -f1)
-call=$(grep -n 'topology_ok "\$arm" "\$U1" "\$N1" "\$U2" "\$N2")" || fail_cell' "$SRC" | cut -d: -f1)
+after=$(grep -n '^    stop_sampler$' "$SRC" | tail -1 | cut -d: -f1)
+call=$(grep -n 'topology_ok "\$arm" "\$U1" "\$N1" "\$U2" "\$N2")" || fail_cell' "$SRC" | tail -1 | cut -d: -f1)
 done_at=$(grep -n 'd\["outcome"\]="complete"' "$SRC" | cut -d: -f1)
 if [[ -n "$after" && -n "$call" && -n "$done_at" ]] && ((after < call && call < done_at)); then
 	ok "the cell loop calls it after the replay (line $call) and before marking the cell complete (line $done_at)"
 else
 	bad "the cell loop does not check the topology between the replay and the complete mark: $after $call $done_at"
 fi
+
+say "the full topology check also runs right before the replay"
+fresh_at=$(grep -n '^    fresh="\$(wait_fresh ' "$SRC" | cut -d: -f1)
+start_at=$(grep -n '^    : >"\$D/samples.jsonl"$' "$SRC" | cut -d: -f1)
+before=""
+for l in $(grep -n 'topology_ok "\$arm" "\$U1" "\$N1" "\$U2" "\$N2")' "$SRC" | cut -d: -f1); do
+	[[ -n "$fresh_at" && -n "$start_at" ]] && ((fresh_at < l && l < start_at)) && before=$l
+done
+[[ -n "$before" ]] && ok "it runs at line $before, between the fresh engines (line $fresh_at) and the replay (line $start_at)" ||
+	bad "no topology_ok between the fresh engines (line $fresh_at) and the replay's start (line $start_at)"
 
 echo
 if ((failures)); then
