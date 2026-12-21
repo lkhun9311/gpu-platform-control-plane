@@ -237,7 +237,7 @@
 3	16efb9e9475247e6	hack/distributed-restart-eks/2026-11-02-smoke/session/restart/warmed.txt
 16	c78101f14d7b373c	hack/distributed-restart-eks/2026-11-02-smoke/session/session.log
 65	476b098dc155093a	hack/distributed-restart-eks/2026-11-02-smoke/session/tagged-after-destroy.txt
-117	efcd092a8e31850d	hack/distributed-restart-eks/2026-11-02-smoke/session/tagged-before-destroy.txt
+118	7a076399e0b3d4ec	hack/distributed-restart-eks/2026-11-02-smoke/session/tagged-before-destroy.txt
 3	16efb9e9475247e6	hack/distributed-restart-eks/2026-11-02-smoke/session/train/node-zones.txt
 38	a1d6e0367b2dcbdc	hack/distributed-restart-eks/2026-11-02-smoke/session/train/nodes.json
 81	d893201ee2ce4a2c	hack/distributed-restart-eks/2026-11-04-full/session/gpu-instances.txt
@@ -360,7 +360,7 @@
 6	10b954d3bae56778	hack/distributed-restart-eks/2026-11-04-full/session/restart/warmed.txt
 19	8e34647c5bb4f9c5	hack/distributed-restart-eks/2026-11-04-full/session/session.log
 84	d367d6f0775abb0a	hack/distributed-restart-eks/2026-11-04-full/session/tagged-after-destroy.txt
-136	ee2ed926f6c63e07	hack/distributed-restart-eks/2026-11-04-full/session/tagged-before-destroy.txt
+137	b5ce14417ab60fb2	hack/distributed-restart-eks/2026-11-04-full/session/tagged-before-destroy.txt
 3	a83e01ac83508862	hack/distributed-restart-eks/2026-11-04-full/session/train/node-zones.txt
 38	13237413f93f448c	hack/distributed-restart-eks/2026-11-04-full/session/train/nodes.json
 105	ca6139e7f592bb17	hack/distributed-restart-eks/2026-11-05-retarget/session/gpu-instances.txt
@@ -433,12 +433,12 @@
 3	143a8e46ef79870c	hack/distributed-restart-eks/2026-11-05-retarget/session/restart/warmed.txt
 15	6850c50cc65d813b	hack/distributed-restart-eks/2026-11-05-retarget/session/session.log
 63	aa2e196d77f1a5fd	hack/distributed-restart-eks/2026-11-05-retarget/session/tagged-after-destroy.txt
-115	7b726bbc5631209c	hack/distributed-restart-eks/2026-11-05-retarget/session/tagged-before-destroy.txt
+116	7700359fb4e04d81	hack/distributed-restart-eks/2026-11-05-retarget/session/tagged-before-destroy.txt
 3	143a8e46ef79870c	hack/distributed-restart-eks/2026-11-05-retarget/session/train/node-zones.txt
 38	eb63f881cd48148f	hack/distributed-restart-eks/2026-11-05-retarget/session/train/nodes.json
 3	d8ecff6235cec076	hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/session.log
 46	22f27157d8d3e4ed	hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/tagged-after-destroy.txt
-98	a72f2a8e2dd191b3	hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/tagged-before-destroy.txt
+99	0fd2e7225b6f5ae9	hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/tagged-before-destroy.txt
 115	3bd6dcfca89980db	hack/distributed-restart-eks/2026-11-06-corelimit/session/gpu-instances.txt
 2	f636515e3f1cbc1c	hack/distributed-restart-eks/2026-11-06-corelimit/session/restart/dcgm-1/case.json
 2	e6794e4ee2b6cbfa	hack/distributed-restart-eks/2026-11-06-corelimit/session/restart/dcgm-1/case.log
@@ -562,7 +562,7 @@
 3	e308547d64ad03ce	hack/distributed-restart-eks/2026-11-06-corelimit/session/restart/warmed.txt
 16	e765bd45aa683de6	hack/distributed-restart-eks/2026-11-06-corelimit/session/session.log
 75	6414588a44ac3433	hack/distributed-restart-eks/2026-11-06-corelimit/session/tagged-after-destroy.txt
-127	16d482ade911565b	hack/distributed-restart-eks/2026-11-06-corelimit/session/tagged-before-destroy.txt
+128	1df2ea31ff523dc3	hack/distributed-restart-eks/2026-11-06-corelimit/session/tagged-before-destroy.txt
 3	e308547d64ad03ce	hack/distributed-restart-eks/2026-11-06-corelimit/session/train/node-zones.txt
 38	9d923a905f283d29	hack/distributed-restart-eks/2026-11-06-corelimit/session/train/nodes.json
 4	d28c78912eb65401	hack/distributed-restart-kind-20261031T144217Z/deactivated/.nodes.json
@@ -1020,7 +1020,7 @@
 2	b8cbc06e87dde7dc	hack/eks-serve/holdcap-study/runs/20261015T050622Z/runbook-serve/running-image-digests-ready.txt
 6	9377c4677a80b69a	hack/eks-serve/holdcap-study/runs/20261015T050622Z/session.log
 33	9bcbf8bec3cdbc36	hack/eks-serve/holdcap-study/runs/20261015T050622Z/tagged-after-destroy.txt
-85	57c48f0363882f48	hack/eks-serve/holdcap-study/runs/20261015T050622Z/tagged-before-destroy.txt
+86	a2761a0f598f013b	hack/eks-serve/holdcap-study/runs/20261015T050622Z/tagged-before-destroy.txt
 1	20758fb12bdf9b26	hack/eks-serve/holdcap-study/runs/20261015T225425Z/README.md
 1	20758fb12bdf9b26	hack/eks-serve/holdcap-study/runs/20261015T225425Z/gpu-down.txt
 31	700f8a3fd014939c	hack/eks-serve/holdcap-study/runs/20261015T225425Z/gpu-instances.txt
@@ -1066,7 +1066,7 @@
 2	b8cbc06e87dde7dc	hack/eks-serve/holdcap-study/runs/20261015T225425Z/runbook-serve/running-image-digests-ready.txt
 6	36ff584c31d405f2	hack/eks-serve/holdcap-study/runs/20261015T225425Z/session.log
 34	18933163c9f59385	hack/eks-serve/holdcap-study/runs/20261015T225425Z/tagged-after-destroy.txt
-90	c51281c9423a345c	hack/eks-serve/holdcap-study/runs/20261015T225425Z/tagged-before-destroy.txt
+91	499712bb3522a63d	hack/eks-serve/holdcap-study/runs/20261015T225425Z/tagged-before-destroy.txt
 1	d0393a4a9641de1f	hack/eks-serve/holdcap-study/runs/20261021T021149Z/README.md
 1	d0393a4a9641de1f	hack/eks-serve/holdcap-study/runs/20261021T021149Z/gpu-down.txt
 30	50f69ba53781403e	hack/eks-serve/holdcap-study/runs/20261021T021149Z/gpu-instances.txt
@@ -1112,7 +1112,7 @@
 2	b8cbc06e87dde7dc	hack/eks-serve/holdcap-study/runs/20261021T021149Z/runbook-serve/running-image-digests-ready.txt
 6	abd857cfc634cbf8	hack/eks-serve/holdcap-study/runs/20261021T021149Z/session.log
 34	f6ec547a039b5462	hack/eks-serve/holdcap-study/runs/20261021T021149Z/tagged-after-destroy.txt
-86	d0a3dc817e352bd5	hack/eks-serve/holdcap-study/runs/20261021T021149Z/tagged-before-destroy.txt
+87	c43ee112dbf97bbd	hack/eks-serve/holdcap-study/runs/20261021T021149Z/tagged-before-destroy.txt
 2	8a01df8ef072dacf	hack/eks-serve/holdcap-study/runs/eks-session-20261207T053855Z/gpu-node.json
 1	b9f182ddc57ff69b	hack/eks-serve/holdcap-study/runs/eks-session-20261207T053855Z/gpu-plugin-pods.txt
 7	190d5a24fae92093	hack/eks-serve/holdcap-study/runs/eks-session-20261207T053855Z/holdcap-study/cells/851-HoldCap/metrics-gateway-after.prom
@@ -1232,7 +1232,7 @@
 5	986966051e4da4ad	hack/eks-serve/runs/20261012T095840Z/session.log
 4	cf1dad05cc9b190e	hack/eks-serve/runs/20261012T095840Z/session.out.txt
 34	77c74ecdd8d784b2	hack/eks-serve/runs/20261012T095840Z/tagged-after-destroy.txt
-86	5df27aca2057dc34	hack/eks-serve/runs/20261012T095840Z/tagged-before-destroy.txt
+87	a885f5d2cea6c9a0	hack/eks-serve/runs/20261012T095840Z/tagged-before-destroy.txt
 20	9ef13570e210f762	hack/four-gpu-rehearsal-20261026T140451Z/jobs/allreduce-1pod4gpu/.pods.json
 2	6d6e45506af13a09	hack/four-gpu-rehearsal-20261026T140451Z/jobs/allreduce-1pod4gpu/nodes.json
 1	ff7e339d54f0cdf1	hack/four-gpu-rehearsal-20261026T140451Z/jobs/allreduce-1pod4gpu/score.txt
@@ -1258,7 +1258,7 @@
 6	e828db2481878c72	hack/four-gpu/2026-10-27-run1/session-stdout.log
 6	e828db2481878c72	hack/four-gpu/2026-10-27-run1/session.log
 35	4ddf39658443ab92	hack/four-gpu/2026-10-27-run1/tagged-after-destroy.txt
-83	7c5e86a1909d1006	hack/four-gpu/2026-10-27-run1/tagged-before-destroy.txt
+84	77b0dbe469c08d5a	hack/four-gpu/2026-10-27-run1/tagged-before-destroy.txt
 1	fc624a3117db017c	hack/four-gpu/2026-10-27-run1/train/node-zones.txt
 18	9032ef35631b3bd2	hack/four-gpu/2026-10-27-run1/train/nodes.json
 2	b8cbc06e87dde7dc	hack/four-gpu/2026-10-27-run1/train/qualification-final.json
@@ -1283,7 +1283,7 @@
 9	5f4738fc9d55f7da	hack/four-gpu/2026-10-27-run2/session-stdout.log
 9	5f4738fc9d55f7da	hack/four-gpu/2026-10-27-run2/session.log
 36	dd3b0da0f6a5604a	hack/four-gpu/2026-10-27-run2/tagged-after-destroy.txt
-84	0588136fbc23a8f7	hack/four-gpu/2026-10-27-run2/tagged-before-destroy.txt
+85	782761b06c73952c	hack/four-gpu/2026-10-27-run2/tagged-before-destroy.txt
 1	6d85efbcf5f5610b	hack/four-gpu/2026-10-27-run2/train/node-zones.txt
 18	2265bcd2ff8be8e9	hack/four-gpu/2026-10-27-run2/train/nodes.json
 2	b8cbc06e87dde7dc	hack/four-gpu/2026-10-27-run2/train/qualification-final.json
@@ -1318,10 +1318,10 @@
 19	c222fc84c94d7a99	hack/four-gpu/2026-10-29-run3/c/warm/nodes.json
 87	2464cbb5ee1360c9	hack/four-gpu/2026-10-29-run3/c/warm/pods.jsonl
 37	98d009eb0cd08c99	hack/four-gpu/2026-10-29-run3/gpu-instances.txt
-22	5e80f15877212200	hack/four-gpu/2026-10-29-run3/manual-destroy.log
+23	cb3b39e00c092fc4	hack/four-gpu/2026-10-29-run3/manual-destroy.log
 8	0ce15aa751f5cb40	hack/four-gpu/2026-10-29-run3/session-stdout.log
 8	0ce15aa751f5cb40	hack/four-gpu/2026-10-29-run3/session.log
-89	e11e6c9bd58097da	hack/four-gpu/2026-10-29-run3/tagged-before-destroy.txt
+90	dbc14d892a56a381	hack/four-gpu/2026-10-29-run3/tagged-before-destroy.txt
 1	f87fafe845d0b6ea	hack/four-gpu/2026-10-29-run3/train/node-zones.txt
 18	42fae644378bde8b	hack/four-gpu/2026-10-29-run3/train/nodes.json
 2	b8cbc06e87dde7dc	hack/four-gpu/2026-10-29-run3/train/qualification-final.json
@@ -1372,7 +1372,7 @@
 11	23ab71ce8589cd5a	hack/four-gpu/2026-10-29-run4/session-stdout.log
 11	23ab71ce8589cd5a	hack/four-gpu/2026-10-29-run4/session.log
 44	b2c97a082027c612	hack/four-gpu/2026-10-29-run4/tagged-after-destroy.txt
-94	efe90690682e97bc	hack/four-gpu/2026-10-29-run4/tagged-before-destroy.txt
+95	bed4d7c349fe7742	hack/four-gpu/2026-10-29-run4/tagged-before-destroy.txt
 1	894c4f0531107206	hack/four-gpu/2026-10-29-run4/train/node-zones.txt
 18	2d5d208c0baa8953	hack/four-gpu/2026-10-29-run4/train/nodes.json
 2	b8cbc06e87dde7dc	hack/four-gpu/2026-10-29-run4/train/qualification-final.json
@@ -1588,10 +1588,10 @@
 19	a1393f6d282f316f	hack/four-gpu/2026-10-29-run5/c/warm/nodes.json
 91	f49c8804f5f8d325	hack/four-gpu/2026-10-29-run5/c/warm/pods.jsonl
 35	9a4f17ea4ec7189c	hack/four-gpu/2026-10-29-run5/gpu-instances.txt
-294	df5f8ea1da5f685a	hack/four-gpu/2026-10-29-run5/manual-destroy.log
+306	702a7073dab39dbb	hack/four-gpu/2026-10-29-run5/manual-destroy.log
 7	655d030014026c3c	hack/four-gpu/2026-10-29-run5/session-stdout.log
 7	655d030014026c3c	hack/four-gpu/2026-10-29-run5/session.log
-99	94406ee72819a1ee	hack/four-gpu/2026-10-29-run5/tagged-before-destroy.txt
+100	43b81856b029c476	hack/four-gpu/2026-10-29-run5/tagged-before-destroy.txt
 1	c42d114e1f38cc94	hack/four-gpu/2026-10-29-run5/train/node-zones.txt
 18	df9e753018a935ba	hack/four-gpu/2026-10-29-run5/train/nodes.json
 2	b8cbc06e87dde7dc	hack/four-gpu/2026-10-29-run5/train/qualification-final.json
@@ -2793,7 +2793,7 @@
 59	f10b316f79eba7b9	hack/multi-pod-ddp-eks-20261022T004202Z/gpu-instances.txt
 9	37669513fef4b45e	hack/multi-pod-ddp-eks-20261022T004202Z/session.log
 41	6a1053a410236417	hack/multi-pod-ddp-eks-20261022T004202Z/tagged-after-destroy.txt
-89	669c50754c92d759	hack/multi-pod-ddp-eks-20261022T004202Z/tagged-before-destroy.txt
+90	dcae7b817c4a37b6	hack/multi-pod-ddp-eks-20261022T004202Z/tagged-before-destroy.txt
 26	c0252de89e4b10b3	hack/multi-pod-ddp-eks-20261022T004202Z/train/nodes.json
 1	60688072a0a6f277	hack/net-diag-20261107T004649Z/b-r1/case.json
 1	1bec674412a7ca02	hack/net-diag-20261107T004649Z/b-r1/probe.txt
@@ -3164,7 +3164,7 @@
 8	9ecf3ea2bb106545	hack/prefix-route/2026-10-28-run1/session-stdout.log
 8	9ecf3ea2bb106545	hack/prefix-route/2026-10-28-run1/session.log
 61	23e3694249ec68d5	hack/prefix-route/2026-10-28-run1/tagged-after-destroy.txt
-109	889e299e3179f873	hack/prefix-route/2026-10-28-run1/tagged-before-destroy.txt
+110	741ce343b5a89705	hack/prefix-route/2026-10-28-run1/tagged-before-destroy.txt
 60	73b4cb5288dd553b	hack/prefix-route/2026-10-28-run2/gpu-instances.txt
 6	18cb0b5619d0e6b6	hack/prefix-route/2026-10-28-run2/prefix-route-study/cells/control-944-LeastQueue/engine-a.log
 4	af0f14dc1df173d7	hack/prefix-route/2026-10-28-run2/prefix-route-study/cells/control-944-LeastQueue/engine-b.log
@@ -3248,7 +3248,7 @@
 9	02e6fa408e6922e4	hack/prefix-route/2026-10-28-run2/session-stdout.log
 9	02e6fa408e6922e4	hack/prefix-route/2026-10-28-run2/session.log
 44	1ac82df12aab5ee0	hack/prefix-route/2026-10-28-run2/tagged-after-destroy.txt
-92	eb265d6d6a5fd0d2	hack/prefix-route/2026-10-28-run2/tagged-before-destroy.txt
+93	5920e19ca0a99211	hack/prefix-route/2026-10-28-run2/tagged-before-destroy.txt
 1	1a428cbaca3b99f2	hack/prefix-route/2026-12-04-gpu-case/README.md
 1	1a428cbaca3b99f2	hack/prefix-route/2026-12-06-gpu-case/README.md
 1	ce0ef931f687e550	hack/prefix-route/2026-12-06-gpu-case/gpu-case/owui/gateway-deployed.txt
@@ -3290,7 +3290,7 @@
 1	ff7e339d54f0cdf1	hack/prefix-route/2026-12-06-gpu-case/prefix-route-study/traces/shared-943.manifest.yaml
 9	a575eaa038de2490	hack/prefix-route/2026-12-06-gpu-case/session.log
 44	adf431b7538a1a1e	hack/prefix-route/2026-12-06-gpu-case/tagged-after-destroy.txt
-94	0a6f73ffbf6e0568	hack/prefix-route/2026-12-06-gpu-case/tagged-before-destroy.txt
+95	b76b5fcf7bc72934	hack/prefix-route/2026-12-06-gpu-case/tagged-before-destroy.txt
 1	59f5c2c3a287c0f1	hack/prefix-route/2026-12-06-gpu-case/vpc-id.txt
 947	5f9eeb6ef9882436	hack/prefix-route/2026-12-08-gpu-case-triton/gpu-case/triton/round1-triton.log
 961	4a6a6ffe88205390	hack/prefix-route/2026-12-08-gpu-case-triton/gpu-case/triton/round1-vllm.log
@@ -4537,11 +4537,11 @@
 2	4f9f804948279702	hack/tenant-boundary/check.py
 4	a5e660257b539d0f	hack/tenant-boundary/test_contract_check.py
 8	4eee98490d0b0b02	hack/tenant-boundary/test_eks_provenance.py
-6	ba9a732debb2e171	hack/test/check-evidence-identifiers.sh
+7	95ec6983f65557ba	hack/test/check-evidence-identifiers.sh
 1	3401cd36275994f8	hack/test/check-holdcap-run-lib.sh
 2	ae56c1c4b2e8831e	hack/test/check-holdcap-sampler.sh
 1	3e9c023089540f41	hack/test/check-kind-scripts-spare-clusters.sh
-5	cf68a0c7a70ecaf3	hack/test/check-mig-probe-session.sh
+6	c595ad08b03f9420	hack/test/check-mig-probe-session.sh
 2	695f05032e8732b8	hack/test/check-net-diag.sh
 5	b9f5e48b2c7cc425	hack/test/check-prefix-runner-evidence.sh
 3	7fd85cf96c1b0f52	hack/test/check-prefix-sampler.sh

@@ -73,6 +73,10 @@ EC2_HOST = re.compile(r"(?<![A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9
 IPV4 = re.compile(
     r"(?<![0-9A-Za-z.])(?<![=<>!~]=)([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9]|\.[0-9])(/[0-9]{1,2})?"
 )
+# hack/check-evidence-identifiers.sh refuses any SSO role name, and a teardown log's assumed-role ARN carries one.
+# The redactor masked that ARN's account and left the role, so it reported success on an archive the CI check refused.
+# A name must follow the prefix, so code that only names the prefix, as that check and hack/mig-probe/probe.sh do, passes.
+SSO_ROLE = re.compile(r"AWSReservedSSO_[A-Za-z0-9][A-Za-z0-9_+=,.@-]*")
 HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
 # A CI runner's home, a documentation placeholder and the slurm lab's made-up users name no person.
 GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "example", "nonroot", "username", "alice", "bob"}
@@ -152,6 +156,11 @@ def ipv4_hits(text, path):
             yield m.start(), m.group(0)
 
 
+def sso_role_hits(text, path):
+    for m in SSO_ROLE.finditer(text):
+        yield m.start(), m.group(0)
+
+
 def home_hits(text, path):
     for m in HOME.finditer(text):
         if m.group(2) not in GENERIC_HOMES:
@@ -165,6 +174,7 @@ PLACEHOLDERS = {
     "ec2 host name": "ip-<ip>",
     "ipv4 address": "<ip>",
     "home directory": "<home>",
+    "sso role": "<sso-role>",
 }
 
 
@@ -180,6 +190,7 @@ KINDS = (
     ("ec2 host name", ec2_host_hits),
     ("ipv4 address", ipv4_hits),
     ("home directory", home_hits),
+    ("sso role", sso_role_hits),
 )
 
 
@@ -592,7 +603,7 @@ def main():
         print(f"check-lab-identifiers: {failures} finding(s)", file=sys.stderr)
         print(
             "Read the value from the environment or hack/lib/lab-env.sh, or replace it with a placeholder "
-            "(<lab-account>, <instance-id>, <ip>, <vpc-id>, <home>); hack/lib/redact-identifiers.sh does this for a run archive.",
+            "(<lab-account>, <instance-id>, <ip>, <vpc-id>, <home>, <sso-role>); hack/lib/redact-identifiers.sh does this for a run archive.",
             file=sys.stderr,
         )
         return 1

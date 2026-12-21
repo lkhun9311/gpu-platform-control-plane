@@ -88,6 +88,9 @@ refused "an interface address with its prefix" "inet $(dq 10 1 22 33)/24 scope g
 # A version name excuses only the numbers on its own line, so an address on the next line is still read.
 refused "an address on the line after a version name" "CUDA_VERSION="$'\n'"10.1.""22.33" "ipv4 address" "22.33"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
+# hack/check-evidence-identifiers.sh refuses any SSO role name, so this check and its redactor handle the same names.
+sso="AWSReserved""SSO_Admin_0123abcd"
+refused "an SSO role name" "assumed-role/$sso/x" "sso role" "$sso"
 
 # The tracked path is published too, so a clean file named after an instance fails.
 printf 'clean\n' >"$repo/run/$inst.txt"
@@ -370,6 +373,14 @@ want="$(printf 'latin1 \xe9\xff role arn:aws:iam::<lab-account>:role/x\n' | od -
 [[ "$got" == "$want" ]] && ok "--redact keeps the bytes it cannot decode and replaces only the identifier" ||
   bad "redact bytes: got [$got] want [$want]"
 rm -rf "${red:?}/bytes"
+# A teardown log holds the assumed-role ARN, whose role name the evidence check refuses, so --redact replaces it too.
+mkdir -p "$red/sso"
+printf 'caller arn:aws:sts::%s:assumed-role/%s/x\n' "$acct" "$sso" >"$red/sso/tagged-before-destroy.txt"
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+body="$(cat "$red/sso/tagged-before-destroy.txt")"
+[[ "$out" == *"1 aws account"*"1 sso role"*"rc=0" && "$body" == "caller arn:aws:sts::<lab-account>:assumed-role/<sso-role>/x" ]] &&
+  ok "--redact replaces an SSO role name as well as the account" || bad "redact sso: $out / $body"
+rm -rf "${red:?}/sso"
 # A name is not rewritten, since a scorer may read it, so one that holds an identifier fails the redaction.
 mkdir -p "$red/$host"
 printf 'clean\n' >"$red/$host/log.txt"
