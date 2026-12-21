@@ -19,7 +19,7 @@ Tar members are read one by one, since a run's evidence bundle is a tar of logs.
 Member names and each tracked path are read too, since a directory can be named after a host or an instance.
 A symlink's target string is read as text and never followed, since git publishes that string as the link's content.
 With the lab account known (LAB_ACCOUNT, or the lab file hack/lib/lab-env.sh reads), an unlisted file may not hold it
-even with no AWS word nearby.
+even with no AWS word nearby, and a listed file must hold it exactly as often as its bare line says.
 
 A finding prints the path, the line and the first four characters of the value, never the value itself.
 """
@@ -395,20 +395,32 @@ def tracked(root):
 
 
 def load_allowlist(root):
-    allowed = {}
+    """Return {path: (count, digest)} and {path: bare count} from the allowlist."""
+    allowed, allowed_bare = {}, {}
     with open(os.path.join(root, ALLOWLIST), encoding="utf-8") as f:
         for n, raw in enumerate(f, 1):
             line = raw.rstrip("\n")
             if not line or line.startswith("#"):
                 continue
             fields = line.split("\t")
+            if fields[0] == "bare":
+                # A bare match is always the lab account itself, so its count pins it and no digest is needed.
+                if len(fields) != 3 or not fields[1].isdigit() or int(fields[1]) < 1:
+                    raise SystemExit(f"{ALLOWLIST}:{n}: expected 'bare<TAB><count><TAB><path>' with a count of at least 1")
+                if fields[2] in allowed_bare:
+                    raise SystemExit(f"{ALLOWLIST}:{n}: {fields[2]} has two bare lines")
+                allowed_bare[fields[2]] = int(fields[1])
+                continue
             if len(fields) != 3 or not fields[0].isdigit() or int(fields[0]) < 1 or not re.fullmatch(r"[0-9a-f]{16}", fields[1]):
                 raise SystemExit(f"{ALLOWLIST}:{n}: expected '<count><TAB><digest><TAB><path>' with a count of at least 1")
             count, dig, path = fields
             if path in allowed:
                 raise SystemExit(f"{ALLOWLIST}:{n}: {path} is listed twice")
             allowed[path] = (int(count), dig)
-    return allowed
+    # Only a grandfathered file may keep bare occurrences, so a bare line cannot let a new file in on its own.
+    for path in sorted(set(allowed_bare) - set(allowed)):
+        raise SystemExit(f"{ALLOWLIST}: {path} has a bare line but no line of its own")
+    return allowed, allowed_bare
 
 
 def main():
@@ -464,9 +476,14 @@ def main():
     if args.print_allowlist:
         for p in sorted(found):
             print(f"{len(found[p])}\t{digest(found[p])}\t{p}")
+        # A file holding only bare occurrences gets no line, since the list is not a way to let a new file in.
+        for p in sorted(set(bare) & set(found)):
+            print(f"bare\t{len(bare[p])}\t{p}")
+        if not lab:
+            print("check-lab-identifiers: the lab account is not known, so no bare lines were printed", file=sys.stderr)
         return 0
 
-    allowed = load_allowlist(root)
+    allowed, allowed_bare = load_allowlist(root)
     failures = 0
     for p, e in unreadable:
         print(f"FAIL: {masked(p)} could not be read ({e}), so its content was not checked")
@@ -490,12 +507,16 @@ def main():
             print(f"FAIL: {shown} holds {have} identifier(s), {ALLOWLIST} allows exactly {want}")
         for loc, name, value in hits[:3]:
             print(f"  {shown}:{loc}: {value[:4]}… ({name})")
-    # A listed file's bare matches are not judged: its baseline was taken without knowing the account.
-    for p in sorted(set(bare) - set(allowed)):
+    # A listed file's bare matches are held to their own pinned count, so grandfathering a file does not exempt new ones.
+    # They are judged only where the account is known, because elsewhere none was looked for.
+    for p in sorted(set(bare) | set(allowed_bare)) if lab else []:
+        have, want = len(bare.get(p, [])), allowed_bare.get(p, 0)
+        if have == want:
+            continue
         failures += 1
         shown = masked(p)
-        print(f"FAIL: {shown} holds the lab account {len(bare[p])} time(s) with no AWS context")
-        for loc, _, _ in bare[p][:3]:
+        print(f"FAIL: {shown} holds the lab account {have} time(s) with no AWS context, {ALLOWLIST} allows exactly {want}")
+        for loc, _, _ in bare.get(p, [])[:3]:
             print(f"  {shown}:{loc}: (bare lab account)")
 
     if failures:

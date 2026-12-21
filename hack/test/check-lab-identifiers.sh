@@ -182,6 +182,37 @@ python3 "$check" --root "$repo" --print-allowlist >>"$repo/hack/lab-identifiers.
 commit listed
 out="$(scan)"
 [[ "$out" == *"1 grandfathered file(s)"*"rc=0" ]] && ok "a listed file at its count and values passes" || bad "listed: $out"
+# A listed file's bare occurrences are pinned too, so one appended to a grandfathered file fails once the account is known.
+# Its own account keeps the look-alikes, one of which embeds $acct in a digest, out of these results.
+lab2="9999""66665555"
+cp "$repo/hack/lab-identifiers.allow" "$work/allow.saved"
+printf 'caller %s\n' "$lab2" >>"$repo/run/old.txt"
+commit old-bare
+out="$(LAB_ACCOUNT="$lab2" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/old.txt holds the lab account 1 time(s) with no AWS context, hack/lab-identifiers.allow allows exactly 0"*"rc=1" &&
+  "$out" != *"$lab2"* ]] && ok "a bare occurrence added to a listed file fails" || bad "listed, new bare: $out"
+{ printf '# header\n'; LAB_ACCOUNT="$lab2" python3 "$check" --root "$repo" --print-allowlist; } >"$work/allow.new"
+cp "$work/allow.new" "$repo/hack/lab-identifiers.allow"
+commit old-bare-listed
+out="$(LAB_ACCOUNT="$lab2" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"1 grandfathered file(s)"*"rc=0" && "$(cat "$work/allow.new")" != *"$lab2"* ]] &&
+  ok "a listed file's bare occurrences pass at their pinned count, and the list holds only the count" || bad "listed, bare pinned: $out"
+printf 'again %s\n' "$lab2" >>"$repo/run/old.txt"
+commit old-bare-grown
+out="$(LAB_ACCOUNT="$lab2" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/old.txt holds the lab account 2 time(s) with no AWS context, hack/lab-identifiers.allow allows exactly 1"*"rc=1" ]] &&
+  ok "a listed file that gains a bare occurrence beyond its pinned count fails" || bad "listed, bare grown: $out"
+printf 'one %s\n' "$inst" >"$repo/run/old.txt"
+cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
+commit old-bare-dropped
+# A bare line names a count, not a file to admit, so one for an unlisted path is refused rather than letting the file in.
+printf 'bare\t1\trun/other.txt\n' >>"$repo/hack/lab-identifiers.allow"
+commit bare-alone
+out="$(scan)"
+[[ "$out" == *"run/other.txt has a bare line but no line of its own"*"rc=1" ]] && ok "a bare line for an unlisted file is refused" ||
+  bad "bare alone: $out"
+cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
+commit bare-alone-dropped
 printf 'two %s\n' "$inst" >>"$repo/run/old.txt"
 commit grown
 out="$(scan)"
