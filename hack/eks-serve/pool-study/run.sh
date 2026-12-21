@@ -216,6 +216,27 @@ print(t.get("premium-1") == [(sys.argv[1], "premium")] and t.get("standard-noisy
     "${ARM_PREMIUM_NS[$1]}" "${ARM_CONTENDER_NS[$1]}")" == True ]]
 }
 
+# topology_ok ARM UID1 NODE1 UID2 NODE2 succeeds when the arm's two engines still run the one live Pod each the cell
+# started with, on the same nodes, no other study engine has a Pod, and each tenant resolves to one policy in the arm's
+# namespaces; otherwise it prints what differs.
+# The registration requires these after the replay as before it, because any of them can change while the replay runs.
+topology_ok() {
+  local arm=$1 e line uid node n i=0
+  local want=("$2 $3" "$4 $5")
+  for e in ${ARM_ENGINES[$arm]}; do
+    line="$(pods_json "$e" | live_one)" || { echo "$e does not have exactly one live Pod"; return 1; }
+    read -r _ uid _ _ _ node <<<"$line"
+    [[ "$uid $node" == "${want[$i]}" ]] || { echo "$e runs Pod $uid on $node, not the cell's ${want[$i]}"; return 1; }
+    i=$((i + 1))
+  done
+  for e in $ALL_ENGINES; do
+    [[ " ${ARM_ENGINES[$arm]} " == *" $e "* ]] && continue
+    n="$(live_count "$e")" || { echo "could not count $e's Pods"; return 1; }
+    ((n == 0)) || { echo "$e, not of this arm, has $n Pods"; return 1; }
+  done
+  policies_ok "$arm" || { echo "the tenants do not resolve to one policy each in the arm's namespaces"; return 1; }
+}
+
 # set_arm ARM scales the other arm's engines to zero, waits until their Pods are gone so the two cards are free, writes
 # the arm's policies, and asks for fresh engines: an engine already at one replica has its Pod deleted, the others
 # are scaled to one.
@@ -501,6 +522,7 @@ for seed in "${SEEDS[@]}"; do
     fb_before="$(fallbacks "$D/metrics-gateway-before.prom" 2>&1)" || fail_cell "gateway metrics before: $fb_before"
     fb_after="$(fallbacks "$D/metrics-gateway-after.prom" 2>&1)" || fail_cell "gateway metrics after: $fb_after"
     [[ "$fb_before" == "$fb_after" ]] || fail_cell "the gateway fell back to another backend during the replay ($fb_before, then $fb_after)"
+    why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "after the replay: $why"
     identity >"$D/identity-after.json" || fail_cell "identity after"
     cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
     # The scorer's checks of the rows and samples, before the next cell's engines are paid for; the cell is not yet

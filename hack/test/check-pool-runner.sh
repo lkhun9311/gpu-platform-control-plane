@@ -6,14 +6,19 @@
 # The runner samples each cell's Pods in the background during the replay, and the scorer judges those samples.
 # A runner that ends without stopping the sampler leaves it calling kubectl and appending samples after teardown, while
 # the stopped run is being scored.
+# The registration also requires the cell's topology to be checked after the replay as before it, because a Pod, an
+# engine of the other arm or a second tenant policy can appear while the replay runs.
 #
 # WHAT IT REFUSES
 #
 #   - a sampler still running after the runner ends on TERM, on HUP, or on an unexpected error during the replay
+#   - a cell accepted after its replay when an engine's Pod changed or moved, an engine of the other arm has a Pod, or a
+#     tenant resolves to other than one policy in the arm's namespace
 #
 # WHAT IT DOES NOT ESTABLISH
 #
 # That the real sampler's kubectl calls return; sample_tick is replaced by a stub that only appends a line.
+# That a real API server lists what the stub kubectl does.
 set -uo pipefail
 
 cd "$(dirname "$0")/../.." || exit 1
@@ -72,6 +77,71 @@ for how in TERM HUP error; do
 		ok "the sampler had ended with the runner"
 	fi
 done
+
+say "the cell's topology is checked again after the replay"
+# fn NAME: prints the runner's function NAME, a one-line definition or one ending at the first closing brace.
+fn() {
+	awk -v n="$1" '$0 ~ "^" n "\\(\\) \\{" { inside = 1; if ($0 ~ /\}$/) { print; exit } } inside { print } inside && /^\}/ { exit }' "$SRC"
+}
+{
+	grep -E '^declare -A ARM_|^ALL_ENGINES=' "$SRC"
+	for f in pods_json live_one live_count policies_ok topology_ok; do fn "$f"; done
+} >"$WORK/topo.sh"
+for f in pods_json live_one live_count policies_ok topology_ok; do
+	grep -q "^$f() {" "$WORK/topo.sh" || bad "$f was not extracted from $SRC; the check below tests nothing"
+done
+# The stub kubectl serves each engine's Pods from pods-<namespace>-<engine>.json and the policies from policies.json.
+cat >>"$WORK/topo.sh" <<'EOF'
+k() {
+  case "$*" in
+    "-n "*" get pod -l app.kubernetes.io/instance="*" -o json")
+      f="$STUB/pods-$2-${6#app.kubernetes.io/instance=}.json"
+      if [[ -e "$f" ]]; then cat "$f"; else echo '{"items":[]}'; fi ;;
+    "get gpuquotapolicy -o json") cat "$STUB/policies.json" ;;
+    *) return 1 ;;
+  esac
+}
+pod() { printf '{"metadata":{"name":"%s","uid":"%s"},"spec":{"nodeName":"%s"},"status":{"phase":"Running",
+  "containerStatuses":[{"restartCount":0}],"conditions":[{"type":"Ready","status":"True"}]}}' "$1" "$1" "$2"; }
+policy() { printf '{"metadata":{"name":"%s"%s},"spec":{"tenant":"%s","targetNamespace":"%s"}}' "$1" "$2" "$3" "$4"; }
+EOF
+# topo CASE: builds the Dedicated2 cell the runner started (e1 on node-a, e2 on node-b, one policy per tenant), changes
+# it as CASE says, and prints topology_ok's exit status and reason.
+topo() {
+	STUB="$WORK/topo-$1" bash -c '
+		mkdir -p "$STUB"
+		. "$1"
+		echo "{\"items\":[$(pod e1 node-a)]}" >"$STUB/pods-pool-premium-qwen-premium.json"
+		echo "{\"items\":[$(pod e2 node-b)]}" >"$STUB/pods-pool-contender-qwen-contender.json"
+		prem="$(policy pool-premium-1 ",\"annotations\":{\"platform.lkhun9311.github.io/tier\":\"premium\"}" premium-1 pool-premium)"
+		noisy="$(policy pool-standard-noisy "" standard-noisy pool-contender)"
+		extra=""
+		case "$2" in
+			replaced) echo "{\"items\":[$(pod e1b node-a)]}" >"$STUB/pods-pool-premium-qwen-premium.json" ;;
+			gone) echo "{\"items\":[]}" >"$STUB/pods-pool-contender-qwen-contender.json" ;;
+			other-arm) echo "{\"items\":[$(pod s1 node-a)]}" >"$STUB/pods-pool-shared-qwen-a.json" ;;
+			second-policy) extra=",$(policy late-premium "" premium-1 pool-shared)" ;;
+		esac
+		echo "{\"items\":[$prem,$noisy$extra]}" >"$STUB/policies.json"
+		why="$(topology_ok Dedicated2 e1 node-a e2 node-b)" && rc=0 || rc=$?
+		echo "$rc $why"
+	' _ "$WORK/topo.sh" "$1" 2>&1
+}
+read -r rc why <<<"$(topo unchanged)"
+[[ "$rc" == 0 ]] && ok "an unchanged cell passes" || bad "an unchanged cell was refused: $rc $why"
+for c in replaced gone other-arm second-policy; do
+	read -r rc why <<<"$(topo "$c")"
+	[[ "$rc" == 1 && -n "$why" ]] && ok "$c: refused, $why" || bad "$c: not refused ($rc $why)"
+done
+# The check must run after the replay has ended and before the cell is marked complete.
+after=$(grep -n '^    stop_sampler$' "$SRC" | cut -d: -f1)
+call=$(grep -n 'topology_ok "\$arm" "\$U1" "\$N1" "\$U2" "\$N2")" || fail_cell' "$SRC" | cut -d: -f1)
+done_at=$(grep -n 'd\["outcome"\]="complete"' "$SRC" | cut -d: -f1)
+if [[ -n "$after" && -n "$call" && -n "$done_at" ]] && ((after < call && call < done_at)); then
+	ok "the cell loop calls it after the replay (line $call) and before marking the cell complete (line $done_at)"
+else
+	bad "the cell loop does not check the topology between the replay and the complete mark: $after $call $done_at"
+fi
 
 echo
 if ((failures)); then
