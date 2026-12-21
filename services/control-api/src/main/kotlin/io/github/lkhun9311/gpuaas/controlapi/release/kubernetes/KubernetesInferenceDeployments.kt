@@ -361,14 +361,14 @@ class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantN
     override fun read(): TenantNamespaces.Policies =
         Policies(kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items })
 
-    override fun labelledTenant(namespace: String): Optional<String> =
-        Optional.ofNullable(kube { client.namespaces().withName(namespace).get() }?.metadata?.labels?.get(TENANT_LABEL))
-
     // The phase lags the deletion timestamp, so either one is enough.
-    override fun terminating(namespace: String): Boolean {
-        val ns = kube { client.namespaces().withName(namespace).get() } ?: return false
-        return ns.metadata?.deletionTimestamp != null || ns.status?.phase == "Terminating"
-    }
+    override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
+        Optional.ofNullable(kube { client.namespaces().withName(namespace).get() }).map {
+            TenantNamespaces.Namespace(
+                it.metadata?.labels?.get(TENANT_LABEL),
+                it.metadata?.deletionTimestamp != null || it.status?.phase == "Terminating",
+            )
+        }
 }
 
 private class Policies(private val policies: List<GenericKubernetesResource>) : TenantNamespaces.Policies {

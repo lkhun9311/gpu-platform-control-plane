@@ -882,9 +882,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
-            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
-
-            override fun terminating(namespace: String) = live.terminating(namespace)
+            override fun namespace(namespace: String) = live.namespace(namespace)
 
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
@@ -913,9 +911,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
-            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
-
-            override fun terminating(namespace: String) = live.terminating(namespace)
+            override fun namespace(namespace: String) = live.namespace(namespace)
 
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
@@ -942,9 +938,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
-            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
-
-            override fun terminating(namespace: String) = live.terminating(namespace)
+            override fun namespace(namespace: String) = live.namespace(namespace)
 
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
@@ -965,6 +959,49 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
+     * The namespace's tenant label changes after the label was checked and before the final namespace lookup returns.
+     * The final lookup is the last word on the namespace before the update or the reported status, so the owner it
+     * shows must be checked as well as its liveness, or the tenant that lost the namespace still writes or reads there.
+     */
+    @Test
+    fun aNamespaceRelabelledBeforeTheFinalLookupIsNotWrittenOrShown() {
+        val live = KubernetesTenantNamespaces(client)
+        // A write reads the namespace three times, the last just before the update, and a status read twice.
+        // The relabel lands just before the last read, after every earlier check passed.
+        var finalCall = 3
+        var calls = 0
+        val racing = object : TenantNamespaces {
+            override fun read() = live.read()
+
+            override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> {
+                if (++calls == finalCall) {
+                    relabel("serving-a", "team-c")
+                }
+                return live.namespace(namespace)
+            }
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+            .isInstanceOf(ReleaseDeniedException::class.java)
+        // The relabel came with the last read, so every check before it passed and only that read refused.
+        assertThat(calls).isEqualTo(finalCall)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
+
+        relabel("serving-a", "team-a")
+        finalCall = 2
+        calls = 0
+        assertThatThrownBy { service.status(alice, "serving-a", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
+        assertThat(calls).isEqualTo(finalCall)
+    }
+
+    private fun relabel(namespace: String, tenant: String) {
+        val ns = client.namespaces().withName(namespace).get()
+        ns.metadata.labels[TENANT_LABEL] = tenant
+        client.namespaces().resource(ns).update()
+    }
+
+    /**
      * In a namespace handed to another tenant during the lookup, a name that does not exist is refused the same way as
      * one that does, so the tenant that held it cannot tell which names exist.
      */
@@ -973,9 +1010,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
-            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
-
-            override fun terminating(namespace: String) = live.terminating(namespace)
+            override fun namespace(namespace: String) = live.namespace(namespace)
 
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
@@ -1005,9 +1040,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
             val live = KubernetesTenantNamespaces(client)
             var reads = 0
             val racing = object : TenantNamespaces {
-                override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
-
-                override fun terminating(namespace: String) = live.terminating(namespace)
+                override fun namespace(namespace: String) = live.namespace(namespace)
 
                 override fun read(): TenantNamespaces.Policies {
                     val snapshot = live.read()
@@ -1125,10 +1158,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
             override fun read(): TenantNamespaces.Policies =
                 throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
 
-            override fun labelledTenant(namespace: String): Optional<String> =
-                throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
-
-            override fun terminating(namespace: String): Boolean =
+            override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
                 throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
         }
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), down)

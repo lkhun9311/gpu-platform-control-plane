@@ -10,17 +10,23 @@ public interface TenantNamespaces {
     Policies read();
 
     /**
-     * The tenant the namespace's own tenant label names, or empty when it has none or does not exist.
-     * The tenant bundle sets that label on the namespace, which a tenant cannot edit, so it says who owns the namespace
-     * where a policy only says where a tenant's requests are routed.
+     * One read of the namespace, or empty when it does not exist.
+     * Its owner and its liveness come from the same response, so a check cannot pass on one answer's owner and another
+     * answer's liveness.
      */
-    Optional<String> labelledTenant(String namespace);
+    Optional<Namespace> namespace(String namespace);
 
     /**
-     * Whether the namespace is being deleted: its deletion has begun or the apiserver reports it Terminating.
-     * Such a namespace refuses every new Pod, while the objects in it stay readable and writable until they are removed.
+     * A namespace as one read found it.
+     *
+     * @param tenant the tenant its own tenant label names, or null when it has none; the tenant bundle sets that label,
+     *     which a tenant cannot edit, so it says who owns the namespace where a policy only says where a tenant's
+     *     requests are routed
+     * @param terminating whether its deletion has begun or the apiserver reports it Terminating; such a namespace
+     *     refuses every new Pod, while the objects in it stay readable and writable until they are removed
      */
-    boolean terminating(String namespace);
+    record Namespace(String tenant, boolean terminating) {
+    }
 
     /** The policies as one read found them. */
     interface Policies {

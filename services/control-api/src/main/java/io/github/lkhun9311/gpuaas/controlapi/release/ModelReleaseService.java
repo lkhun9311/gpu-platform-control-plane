@@ -47,7 +47,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         DeploymentState state = findOwned(caller, namespace, name, true);
         requireWritable(state);
-        requireNamespaceLive(namespace);
         if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
         }
@@ -86,7 +85,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
                     + " (now generation " + at.generation() + "); read it again before rolling back");
         }
         requireWritable(state);
-        requireNamespaceLive(namespace);
         ModelRelease previous = state.previous();
         if (previous == null) {
             throw new ReleaseStateException("no release is kept to roll back to");
@@ -126,7 +124,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // A finalizer can hold a deleted object readable with its Ready status while its replicas go away.
         // The stream ends on READY, so a reading from such an object is refused instead of reported.
         requireNotDeleting(state);
-        requireNamespaceLive(namespace);
         return state.status();
     }
 
@@ -135,14 +132,28 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * and only when that namespace's tenant label names the same tenant.
      * The role rule is Access's, applied to the caller's own tenant.
      * It runs before the object is read, so a refusal is the same whether or not the deployment exists.
+     * It also refuses a namespace being deleted, for an admin as well, from the same read of the namespace that names
+     * its owner.
      */
     private void authorize(Caller caller, String namespace, boolean write) {
         if (caller == null) {
             throw new ReleaseDeniedException();
         }
-        if (caller.role() == Role.ADMIN) {
-            return;
+        Optional<TenantNamespaces.Namespace> ns = caller.role() == Role.ADMIN
+                ? namespaces.namespace(namespace)
+                : Optional.of(authorizeTenant(caller, namespace, write));
+        // A namespace being deleted refuses every new Pod, while its InferenceDeployment stays readable and writable.
+        // A release written there would be reported for a generation that can never roll out, and a Ready read there
+        // is about to disappear with the namespace.
+        // A tenant caller reaches this only once the same response named it the owner, so it learns nothing about a
+        // namespace it may not act in.
+        if (ns.map(TenantNamespaces.Namespace::terminating).orElse(false)) {
+            throw new ReleaseStateException("namespace " + namespace + " is being deleted");
         }
+    }
+
+    /** The tenant rules of authorize; returns the namespace read that named the caller's tenant as its owner. */
+    private TenantNamespaces.Namespace authorizeTenant(Caller caller, String namespace, boolean write) {
         String tenant = caller.tenant();
         // A usage-reader is bound to no tenant, so it has no namespace and is refused here.
         if (tenant == null) {
@@ -167,9 +178,11 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // A policy can be provisioned against a namespace another tenant owns, and routing alone would then hand that
         // tenant's deployments to this one, so the namespace's own tenant label must name this tenant as well.
-        if (!namespaces.labelledTenant(namespace).equals(Optional.of(tenant))) {
+        TenantNamespaces.Namespace ns = namespaces.namespace(namespace).orElse(null);
+        if (ns == null || !tenant.equals(ns.tenant())) {
             throw new ReleaseDeniedException();
         }
+        return ns;
     }
 
     /**
@@ -181,8 +194,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      */
     private void reauthorize(Caller caller, String namespace) {
         authorize(caller, namespace, true);
-        // The namespace's deletion may also have begun since the first check, and it applies to an admin as well.
-        requireNamespaceLive(namespace);
     }
 
     /**
@@ -207,18 +218,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (s.stateFor(s.generation()) == RolloutState.READY && s.readyReplicas() == 0) {
             throw new ReleaseStateException(
                     "the deployment is scaled to zero, so no replica would serve the release; scale it up first");
-        }
-    }
-
-    /**
-     * A namespace being deleted refuses every new Pod, while its InferenceDeployment stays readable and writable.
-     * A release written there would be reported for a generation that can never roll out, and a Ready read there is
-     * about to disappear with the namespace.
-     * It runs after the namespace rule, so a caller who may not act there learns nothing about the namespace.
-     */
-    private void requireNamespaceLive(String namespace) {
-        if (namespaces.terminating(namespace)) {
-            throw new ReleaseStateException("namespace " + namespace + " is being deleted");
         }
     }
 
