@@ -12,8 +12,8 @@
 # WHAT IT REFUSES
 #
 #   - a sampler still running after the runner ends on TERM, on HUP, or on an unexpected error during the replay
-#   - a cell accepted after its replay when an engine's Pod changed or moved, an engine of the other arm has a Pod, or a
-#     tenant resolves to other than one policy in the arm's namespace
+#   - a cell accepted after its replay when an engine's Pod changed or moved, a Pod other than the arm's engines runs in
+#     a study namespace, including one of an engine the study never registered, or a tenant resolves to other than one policy in the arm's namespace
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -97,6 +97,17 @@ k() {
     "-n "*" get pod -l app.kubernetes.io/instance="*" -o json")
       f="$STUB/pods-$2-${6#app.kubernetes.io/instance=}.json"
       if [[ -e "$f" ]]; then cat "$f"; else echo '{"items":[]}'; fi ;;
+    "-n "*" get pod -o json")
+      # A namespace's Pods are every engine file of it, each Pod labelled with the engine its file names.
+      python3 -c '
+import glob, json, os, sys
+items = []
+for f in sorted(glob.glob(os.path.join(sys.argv[1], "pods-" + sys.argv[2] + "-*.json"))):
+    inst = os.path.basename(f)[len("pods-" + sys.argv[2] + "-"):-len(".json")]
+    for p in json.load(open(f))["items"]:
+        p["metadata"]["labels"] = {"app.kubernetes.io/instance": inst}
+        items.append(p)
+print(json.dumps({"items": items}))' "$STUB" "$2" ;;
     "get gpuquotapolicy -o json") cat "$STUB/policies.json" ;;
     *) return 1 ;;
   esac
@@ -120,6 +131,7 @@ topo() {
 			replaced) echo "{\"items\":[$(pod e1b node-a)]}" >"$STUB/pods-pool-premium-qwen-premium.json" ;;
 			gone) echo "{\"items\":[]}" >"$STUB/pods-pool-contender-qwen-contender.json" ;;
 			other-arm) echo "{\"items\":[$(pod s1 node-a)]}" >"$STUB/pods-pool-shared-qwen-a.json" ;;
+			unregistered) echo "{\"items\":[$(pod x1 node-a)]}" >"$STUB/pods-pool-premium-qwen-extra.json" ;;
 			second-policy) extra=",$(policy late-premium "" premium-1 pool-shared)" ;;
 		esac
 		echo "{\"items\":[$prem,$noisy$extra]}" >"$STUB/policies.json"
@@ -129,7 +141,7 @@ topo() {
 }
 read -r rc why <<<"$(topo unchanged)"
 [[ "$rc" == 0 ]] && ok "an unchanged cell passes" || bad "an unchanged cell was refused: $rc $why"
-for c in replaced gone other-arm second-policy; do
+for c in replaced gone other-arm unregistered second-policy; do
 	read -r rc why <<<"$(topo "$c")"
 	[[ "$rc" == 1 && -n "$why" ]] && ok "$c: refused, $why" || bad "$c: not refused ($rc $why)"
 done

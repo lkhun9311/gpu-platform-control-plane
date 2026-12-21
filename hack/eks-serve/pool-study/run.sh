@@ -217,11 +217,11 @@ print(t.get("premium-1") == [(sys.argv[1], "premium")] and t.get("standard-noisy
 }
 
 # topology_ok ARM UID1 NODE1 UID2 NODE2 succeeds when the arm's two engines still run the one live Pod each the cell
-# started with, on the same nodes, no other study engine has a Pod, and each tenant resolves to one policy in the arm's
-# namespaces; otherwise it prints what differs.
+# started with, on the same nodes, no other Pod runs in the study namespaces, and each tenant resolves to one policy
+# in the arm's namespaces; otherwise it prints what differs.
 # The registration requires these after the replay as before it, because any of them can change while the replay runs.
 topology_ok() {
-  local arm=$1 e line uid node n i=0
+  local arm=$1 e line uid node ns extra i=0
   local want=("$2 $3" "$4 $5")
   for e in ${ARM_ENGINES[$arm]}; do
     line="$(pods_json "$e" | live_one)" || { echo "$e does not have exactly one live Pod"; return 1; }
@@ -229,10 +229,19 @@ topology_ok() {
     [[ "$uid $node" == "${want[$i]}" ]] || { echo "$e runs Pod $uid on $node, not the cell's ${want[$i]}"; return 1; }
     i=$((i + 1))
   done
-  for e in $ALL_ENGINES; do
-    [[ " ${ARM_ENGINES[$arm]} " == *" $e "* ]] && continue
-    n="$(live_count "$e")" || { echo "could not count $e's Pods"; return 1; }
-    ((n == 0)) || { echo "$e, not of this arm, has $n Pods"; return 1; }
+  # Every live Pod of the study namespaces is listed, so an engine the study never registered is seen too.
+  for ns in pool-premium pool-contender pool-shared; do
+    extra="$(k -n "$ns" get pod -o json | python3 -c '
+import json, sys
+arm = sys.argv[1].split()
+for p in json.load(sys.stdin)["items"]:
+    if p.get("status", {}).get("phase") in ("Succeeded", "Failed"):
+        continue
+    inst = (p["metadata"].get("labels") or {}).get("app.kubernetes.io/instance", "")
+    if sys.argv[2] + "/" + inst not in arm:
+        print(p["metadata"]["name"] + " (" + (inst or "no instance label") + ")")' "${ARM_ENGINES[$arm]}" "$ns")" ||
+      { echo "could not list the Pods of $ns"; return 1; }
+    [[ -z "$extra" ]] || { echo "$ns runs Pods that are not this arm's engines: ${extra//$'\n'/, }"; return 1; }
   done
   policies_ok "$arm" || { echo "the tenants do not resolve to one policy each in the arm's namespaces"; return 1; }
 }
