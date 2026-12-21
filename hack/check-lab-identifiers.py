@@ -270,6 +270,27 @@ def masked(name):
     return shown if name.startswith("/") or not shown.startswith("/") else shown[1:]
 
 
+class TarEndInvalid(tarfile.ReadError):
+    """A tar that stops without its end-of-archive blocks, which is reported as unread rather than read as clean."""
+
+
+class Recorded:
+    """A read-only stream that keeps its last bytes, so the bytes where tarfile stopped can be looked at again."""
+
+    KEEP = 1 << 20
+
+    def __init__(self, raw):
+        self.raw, self.tail, self.tail_start = raw, b"", 0
+
+    def read(self, n=-1):
+        data = self.raw.read(n)
+        self.tail += data
+        if len(self.tail) > 2 * self.KEEP:
+            self.tail_start += len(self.tail) - self.KEEP
+            self.tail = self.tail[-self.KEEP:]
+        return data
+
+
 def tar_stream(name, raw):
     """The decompressed stream of a tar named name, read from the binary file object raw."""
     if name.endswith((".tgz", ".tar.gz")):
@@ -281,6 +302,7 @@ def tar_stream(name, raw):
 
 def tar_texts(raw, prefix, depth):
     """Yield (location, name, text) for each name, link target and text member of the tar streamed from raw."""
+    raw = Recorded(raw)
     with tarfile.open(fileobj=raw, mode="r|") as tar:
         for member in tar:
             where = prefix + masked(member.name)
@@ -303,10 +325,20 @@ def tar_texts(raw, prefix, depth):
             text = decode(unpack(member.name, f.read()))
             if text is not None:
                 yield where, member.name, text
-    # tarfile stops at the tar's end marker, so the stream is read to its end.
-    # A bundle cut short then fails on its missing trailer rather than reading as clean.
-    while raw.read(1 << 20):
-        pass
+        end = tar.offset
+    # tarfile ends its iteration without an error at a corrupted or cut header after the first member.
+    # So the tar must end in the two zero blocks that close an archive, followed by nothing but zero padding.
+    # A bundle damaged after its first members failed neither way before and read as clean.
+    if end < raw.tail_start:
+        raise TarEndInvalid(f"{prefix or 'the tar'} stopped where its end could not be read again")
+    after = len(raw.tail) - (end - raw.tail_start)
+    rest_ok = after >= 0 and not raw.tail[end - raw.tail_start:].strip(b"\0")
+    # The stream is read to its end, so a compressed bundle cut short also fails on its missing trailer.
+    while chunk := raw.read(1 << 20):
+        after += len(chunk)
+        rest_ok = rest_ok and not chunk.strip(b"\0")
+    if not rest_ok or after < 2 * tarfile.BLOCKSIZE:
+        raise TarEndInvalid(f"{prefix or 'the tar'} does not end in the end-of-archive blocks")
 
 
 def read_texts(path):

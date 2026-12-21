@@ -292,6 +292,40 @@ out="$(scan)"
 [[ "$out" == *"0 grandfathered file(s)"*"rc=0" ]] && ok "a binary is still skipped" || bad "binary: $out"
 rm -f "$repo/run/tool.bin"
 commit nul-dropped
+# tarfile ends its iteration quietly at a bad header after the first member, so a damaged bundle read as clean.
+# Each copy holds a clean member and then one with an identifier; the second header is corrupted, or the tar is cut inside it.
+python3 -c '
+import gzip, io, sys, tarfile
+def tar(members):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        for name, body in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            t.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+data = tar([("a.log", b"clean\n" * 100), ("b.log", ("launched " + sys.argv[2] + "\n").encode())])
+second = 512 + 1024  # the first header and its 600 bytes of data, padded to whole blocks
+corrupt = bytearray(data)
+corrupt[second + 148:second + 156] = b"9999999\0"  # a checksum no header has
+cut = data[:second + 300]
+out = sys.argv[1]
+open(out + "/whole.tar", "wb").write(data)
+open(out + "/corrupt.tar", "wb").write(bytes(corrupt))
+open(out + "/cut.tar", "wb").write(cut)
+open(out + "/corrupt.tgz", "wb").write(gzip.compress(bytes(corrupt)))
+' "$repo/run" "$inst"
+commit damaged-tars
+out="$(scan)"
+[[ "$out" == *"run/whole.tar holds 1 identifier(s)"* && "$out" == *"run/corrupt.tar could not be read"* &&
+  "$out" == *"run/cut.tar could not be read"* && "$out" == *"run/corrupt.tgz could not be read"* && "$out" == *"rc=1" ]] &&
+  ok "a tar with a bad or cut header after its first member is reported unread" || bad "damaged tars: $out"
+mkdir -p "$work/dt"
+cp "$repo/run/corrupt.tar" "$work/dt/"
+out="$(python3 "$check" --redact "$work/dt" 2>&1; echo "rc=$?")"
+[[ "$out" == *"corrupt.tar could not be checked"*"rc=1" ]] && ok "--redact reports a damaged tar unchecked" || bad "redact damaged tar: $out"
+rm -rf "$work/dt" "$repo/run/whole.tar" "$repo/run/corrupt.tar" "$repo/run/cut.tar" "$repo/run/corrupt.tgz"
+commit damaged-tars-dropped
 # The allowlist holds exact counts and a digest of the values, so an archive that gains one, or swaps one, fails.
 printf 'one %s\n' "$inst" >"$repo/run/old.txt"
 commit old
