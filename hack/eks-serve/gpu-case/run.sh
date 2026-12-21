@@ -63,7 +63,7 @@ premium_held=""
 # A collector that cannot be released sets collector_left, and every later study refuses to start.
 collector_left=""
 release_collector() {
-  if k -n "$1" delete pod collector --ignore-not-found --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
+  if within "$RELEASE_TAIL" -n "$1" delete pod collector --ignore-not-found --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
     return 0
   fi
   log "the collector in $1 could not be released"
@@ -79,20 +79,39 @@ within() {
   export CONTEXT
   timeout "$secs" bash -c 'k "$@"' _ "$@"
 }
-# stop_replay NS signals a study's replay in its collector and confirms it exited, in at most about 93 s.
+# EXPORT_S caps a stopped study's export, and RELEASE_TAIL is what the collector's deletion after it may take.
+# An export ends by the earlier of EXPORT_S from its start and RELEASE_TAIL before the time the phases after it keep,
+# so the export and the deletion both end inside the reserve, whatever the stopped runner already spent of it.
+EXPORT_S=300
+RELEASE_TAIL=150
+# left END prints the seconds until END, and fails once there are none.
+left() {
+  local s=$(($1 - $(date +%s)))
+  ((s > 0)) || return 1
+  echo "$s"
+}
+# bound END CAP prints the smaller of CAP and the seconds until END, and fails once there are none.
+bound() {
+  local s
+  s="$(left "$1")" || return 1
+  echo $((s < $2 ? s : $2))
+}
+# stop_replay NS END signals a study's replay in its collector and confirms it exited before END.
 # A study that stops mid-cell leaves its replay running under nohup, and rows it appends after the copy would be lost.
 stop_replay() {
-  local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped"
+  local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped" b
   for _ in 1 2 3; do
-    if [[ "$(within 15 -n "$1" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
+    b="$(bound "$2" 15)" || return 1
+    if [[ "$(within "$b" -n "$1" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
       return 0
     fi
-    within 15 -n "$1" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    b="$(bound "$2" 15)" || return 1
+    within "$b" -n "$1" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
     sleep 1
   done
   return 1
 }
-# fail_running_cells STUDY_DIR marks a cell still recorded as running failed, so no verdict reads its partial rows.
+# fail_running_cells STUDY_DIR WHY marks a cell still recorded as running failed, so no verdict reads its partial rows.
 fail_running_cells() {
   local c
   for c in "$1"/cells/*/cell.json; do
@@ -100,52 +119,68 @@ fail_running_cells() {
     python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 if d.get("outcome") == "running":
-    d["outcome"] = "failed: the replay could not be confirmed stopped, so the collector was kept with it"
-    json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$c" || return 1
+    d["outcome"] = "failed: " + sys.argv[2]
+    json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$c" "$2" || return 1
   done
 }
-# export_collector NS DEST copies a stopped study's rows, row sidecars, replay logs and exit codes out of its collector.
+# saved STUDY_DIR FILE succeeds when the runner itself already copied FILE out, as a cell it recorded complete.
+# A complete cell's rows were copied and checked against the collector's hash, and a failed cell's copy may be cut short.
+saved() {
+  local b=$2
+  b=${b#live-}
+  b=${b#raw-}
+  b=${b#replay-}
+  python3 -c 'import json,sys
+sys.exit(0 if json.load(open(sys.argv[1])).get("outcome") == "complete" else 1)' "$1/cells/${b%%.*}/cell.json" 2>/dev/null
+}
+# export_collector NS DEST STUDY_DIR END copies a stopped study's rows, row sidecars, replay logs and exit codes out of
+# its collector, all before END.
 # A routing study that stops mid-cell exports nothing itself, and its completed requests are then only in the
 # collector's live rows, which the collector's deletion would take with it.
+# The live rows go first and a complete cell's files are skipped, so a short window copies what exists nowhere else.
 # It succeeds without copying when the study never created a collector.
-# It returns 2 when the replay could not be confirmed stopped, since a copy then may miss rows still being written.
-# Each call is bounded, so a stalled stream cannot spend past the teardown reserve: about 93 + 60 + 60 per file.
+# It returns 2 when the replay could not be confirmed stopped, since a copy then may miss rows still being written,
+# 3 when END came first, and 1 when a call failed.
 export_collector() {
-  local n files f
-  n="$(within 30 -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
+  local n files f b
+  b="$(bound "$4" 30)" || return 3
+  n="$(within "$b" -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
   [[ -n "$n" ]] || return 0
-  stop_replay "$1" || return 2
+  stop_replay "$1" "$4" || { left "$4" >/dev/null && return 2; return 3; }
+  b="$(bound "$4" 60)" || return 3
   # shellcheck disable=SC2016
-  files="$(within 60 -n "$1" exec collector -- sh -c \
-    'cd /study && for f in raw-*.jsonl* live-raw-*.jsonl replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
+  files="$(within "$b" -n "$1" exec collector -- sh -c \
+    'cd /study && for f in live-raw-*.jsonl raw-*.jsonl* replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
     2>>"$OUT/run.log")" || return 1
   mkdir -p "$2"
   for f in $files; do
-    within 60 -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
+    saved "$3" "$f" && continue
+    b="$(bound "$4" 60)" || return 3
+    within "$b" -n "$1" cp "collector:/study/$f" "$2/$f" >>"$OUT/run.log" 2>&1 || return 1
   done
 }
-# release_study_collector NS STUDY_DIR releases a study's collector, after exporting what it holds if the study stopped.
-# A copy that fails keeps the collector, so the evidence stays there for the session's own capture.
+# release_study_collector NS STUDY_DIR LATER releases a study's collector, after exporting what it holds if the study
+# stopped, leaving LATER seconds before STUDY_DEADLINE for the phases after it.
+# An export that cannot finish keeps the collector, so the evidence stays there for the session's own capture, and
+# fails the cell it was running.
 # The pool runner copies its own live rows when it stops, but only logs a copy that fails, so it is exported here too.
 release_study_collector() {
-  local rc=0
-  [[ -e "$2/STOPPED" ]] && { export_collector "$1" "$2/collector-export" || rc=$?; }
-  if ((rc == 2)); then
-    log "the stopped study's replay in $1 could not be confirmed stopped, so the collector is kept with it"
-    fail_running_cells "$2" || log "a running cell under $2 could not be marked failed"
-    collector_left="$1"
-    failed=1
-    return
-  fi
-  if ((rc != 0)); then
-    log "the stopped study's rows could not be copied out of the collector in $1, so it is kept"
-    collector_left="$1"
-    failed=1
-    return
-  fi
-  release_collector "$1"
+  local rc=0 end why
+  end=$(($(date +%s) + EXPORT_S))
+  ((end > STUDY_DEADLINE - $3 - RELEASE_TAIL)) && end=$((STUDY_DEADLINE - $3 - RELEASE_TAIL))
+  [[ -e "$2/STOPPED" ]] && { export_collector "$1" "$2/collector-export" "$2" "$end" || rc=$?; }
+  ((rc == 0)) && { release_collector "$1"; return; }
+  case "$rc" in
+    2) why="the replay could not be confirmed stopped, so the collector was kept with it" ;;
+    3) why="the reserve ran out before the rows were copied out, so the collector was kept" ;;
+    *) why="the rows could not be copied out of the collector, so it was kept" ;;
+  esac
+  log "the stopped study in $1: $why"
+  fail_running_cells "$2" "$why" || log "a running cell under $2 could not be marked failed"
+  collector_left="$1"
+  failed=1
 }
-release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study"; }
+release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study" "$1"; }
 collector_guard() {
   [[ -z "$collector_left" ]] && return 0
   summary+=("$1: not started, the collector in $collector_left could not be released, and the gate sized room for one")
@@ -211,7 +246,7 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_routing_collector
+      release_routing_collector "$(budget_after routing)"
       ;;
     routing2x2)
       if [[ -n "$pool_cards_held" ]]; then
@@ -249,7 +284,7 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing2x2: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_routing_collector
+      release_routing_collector "$(budget_after routing2x2)"
       ;;
     owui)
       end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))
@@ -395,7 +430,7 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
       fi
       summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_study_collector pool-study-collector "$EXDIR/pool-study"
+      release_study_collector pool-study-collector "$EXDIR/pool-study" "$pool_after"
       ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;
   esac

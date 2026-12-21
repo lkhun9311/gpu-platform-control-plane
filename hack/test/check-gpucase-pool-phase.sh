@@ -79,6 +79,7 @@ print(json.dumps({"items": items}))' "$STATE" ;;
   "-n prefix-route-collector exec collector -- pkill "*)
     if [[ -z "${ROUTING_REPLAY_STUCK:-}" ]]; then touch "$WORK_CASE/routing-replay-killed"; fi ;;
   "-n prefix-route-collector exec collector -- "*)
+    if [[ -n "${ROUTING_DONE_CELL:-}" ]]; then printf 'raw-c0.jsonl\nraw-c0.jsonl.status.json\nreplay-c0.log\n'; fi
     printf 'live-raw-c1.jsonl\nraw-c1.jsonl.status.json\nreplay-c1.log\n' ;;
   "-n prefix-route-collector cp collector:/study/"*)
     if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
@@ -136,7 +137,10 @@ grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/
 echo "prefix-study-premium=premium-1" >>"$STATE"
 mkdir -p "$EXDIR/prefix-route-study"
 if [[ -n "${ROUTING_STOPS:-}" ]]; then
-  mkdir -p "$EXDIR/prefix-route-study/cells/c1"
+  mkdir -p "$EXDIR/prefix-route-study/cells/c1" "$EXDIR/prefix-route-study/cells/c0"
+  if [[ -n "${ROUTING_DONE_CELL:-}" ]]; then
+    echo '{"cell": "c0", "outcome": "complete"}' >"$EXDIR/prefix-route-study/cells/c0/cell.json"
+  fi
   echo '{"cell": "c1", "outcome": "running"}' >"$EXDIR/prefix-route-study/cells/c1/cell.json"
   echo "stub stop" >"$EXDIR/prefix-route-study/STOPPED"
   exit 1
@@ -153,7 +157,7 @@ run_case() {
 	mkdir -p "$d/ex"
 	printf '%s\n' "$@" >"$d/state"
 	PATH="$WORK/bin:$PATH" CALLS="$d/calls" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
-		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE=$(($(date +%s) + 100000)) TEARDOWN_RESERVE=0 GPUCASE_PHASES="$phases" \
+		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE=$(($(date +%s) + ${CASE_LEFT:-100000})) TEARDOWN_RESERVE=0 GPUCASE_PHASES="$phases" \
 		bash "$TREE/hack/eks-serve/gpu-case/run.sh" >"$d/out" 2>&1
 	echo $?
 }
@@ -285,6 +289,39 @@ else
 	bad "a replay that could not be stopped: $(grep -c "delete pod collector" "$WORK/replay-stuck/calls") deletes, cell $(cat "$WORK/replay-stuck/ex/prefix-route-study/cells/c1/cell.json")"
 fi
 FAIL_EXPORT=1 ROUTING_STOPS=1 run_case export-failed "routing pool" >/dev/null
+
+say "a stopped study's export ends inside the reserve, and copies only what the runner did not"
+# 100 s before the deadline is less than the 150 s the deletion keeps, so nothing may be copied and the collector stays.
+CASE_LEFT=100 ROUTING_STOPS=1 run_case export-late routing >/dev/null
+# The phase may make no kubectl call at all, and then there is no call log.
+touch "$WORK/export-late/calls"
+late_cp=$(grep -c -- "-n prefix-route-collector cp " "$WORK/export-late/calls")
+if [[ "$late_cp" == 0 ]] && ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-late/calls" &&
+	grep -q '"outcome": "failed: the reserve ran out' "$WORK/export-late/ex/prefix-route-study/cells/c1/cell.json"; then
+	ok "with 100 s left nothing was copied, the collector was kept and the running cell failed"
+else
+	bad "with 100 s left: $late_cp copies, cell $(cat "$WORK/export-late/ex/prefix-route-study/cells/c1/cell.json")"
+fi
+ROUTING_DONE_CELL=1 ROUTING_STOPS=1 run_case export-skip routing >/dev/null
+skipped=$(grep -c -- "-n prefix-route-collector cp collector:/study/[a-z-]*c0" "$WORK/export-skip/calls")
+copied=$(grep -c -- "-n prefix-route-collector cp collector:/study/[a-z-]*c1" "$WORK/export-skip/calls")
+[[ "$skipped" == 0 && "$copied" == 3 ]] && ok "the complete cell's three files were skipped and the stopped cell's three copied" ||
+	bad "$skipped of the complete cell's files and $copied of the stopped cell's were copied"
+glob=$(grep -oE "for f in [a-z*. -]+; do \[ -e" "$TREE/hack/eks-serve/gpu-case/run.sh" | head -1)
+[[ "$glob" == "for f in live-raw-"* ]] && ok "the live rows are listed first: $glob" || bad "the live rows are not listed first: '$glob'"
+# The worst case: the export ends by the earlier of EXPORT_S from its start and RELEASE_TAIL before what the phases after
+# it keep, and the deletion is bounded by RELEASE_TAIL, so both end by STUDY_DEADLINE less those phases' time.
+# Inside the 600 s reserve the pool runner's own stop spends at most 541 s, so this export gets at most 59 s, and with
+# less than RELEASE_TAIL left it copies nothing and keeps the collector rather than spend past the deadline.
+src="$TREE/hack/eks-serve/gpu-case/run.sh"
+e=$(sed -nE 's/^EXPORT_S=([0-9]+)$/\1/p' "$src")
+t=$(sed -nE 's/^RELEASE_TAIL=([0-9]+)$/\1/p' "$src")
+if [[ -n "$e" && -n "$t" ]] && grep -q 'within "$RELEASE_TAIL" -n "$1" delete pod collector' "$src" &&
+	grep -q 'STUDY_DEADLINE - $3 - RELEASE_TAIL' "$src"; then
+	ok "export end <= min(start + $e, STUDY_DEADLINE - later - $t), deletion <= $t: both end by STUDY_DEADLINE - later"
+else
+	bad "the export or the deletion is not bounded by the deadline (EXPORT_S '$e', RELEASE_TAIL '$t')"
+fi
 if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-failed/calls" &&
 	[[ ! -e "$WORK/export-failed/pool-saw.txt" ]]; then
 	ok "a copy that failed keeps the collector, and the pool study does not start beside it"
