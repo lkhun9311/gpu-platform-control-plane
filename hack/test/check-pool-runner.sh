@@ -57,6 +57,10 @@ printf 'print("verdict: stub")\n' >"$WORK/here/score_pool.py"
 
 # end_with HOW: runs the runner's exit handling with a sampler and a replay going, ends it HOW, and prints the sampler's
 # PID and the replay's.
+# fn NAME: prints the runner's function NAME, a one-line definition or one ending at the first closing brace.
+fn() {
+	awk -v n="$1" '$0 ~ "^" n "\\(\\) \\{" { inside = 1; if ($0 ~ /\}$/) { print; exit } } inside { print } inside && /^\}/ { exit }' "$SRC"
+}
 # The replay stands in for the one in the collector: a process the runner did not start, which only an exec reaches.
 # HOW is TERM, HUP, error or stop, or one of three stops whose replay survives its signal: "ignored", where the collector
 # is then deleted, "stall", where every exec takes 5 s, and "nocopy", where the live rows cannot be copied out.
@@ -70,16 +74,20 @@ end_with() {
 		. "$1"
 		CANCEL_S=6
 		sample_tick() { echo "{}" >>"$D/samples.jsonl"; }
+		pods_json() { echo "{\"items\": []}"; }
+		ALL_ENGINES=stub/engine
+		eval "$3"
 		fake_exec() {
 			[[ "$MODE" == stall ]] && { sleep 5; return 1; }
 			case "$*" in
 				*pgrep*) if kill -0 "$(cat "$D/replay.pid")" 2>/dev/null; then echo running; else echo stopped; fi ;;
-				*pkill*) [[ "$MODE" == ignored || "$MODE" == nocopy ]] || kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
+				*pkill*) [[ "$MODE" == ignored || "$MODE" == nocopy || "$MODE" == failcell ]] || kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
 			esac
 		}
 		in_collector() { fake_exec "$@"; }
 		# The stub collector holds the replay'"'"'s live rows until it is deleted, which also ends the replay.
 		k() {
+			echo "$*" >>"$D/calls"
 			case "$*" in
 				*" exec collector -- "*) fake_exec "$@" ;;
 				*" cp collector:/study/live-raw-stub.jsonl "*)
@@ -98,9 +106,10 @@ end_with() {
 		case "$MODE" in
 			TERM|HUP) kill -s "$MODE" $$; sleep 30 & wait $! ;;
 			error) false ;;
+			failcell) fail_cell "the replay exited without finishing" ;;
 			*) stop "cell stub: the replay exited without finishing" ;;
 		esac
-	' _ "$WORK/exit.sh" "$WORK/start.sh" >/dev/null 2>&1
+	' _ "$WORK/exit.sh" "$WORK/start.sh" "$(fn fail_cell)" >/dev/null 2>&1
 	echo "$(cat "$d/cell/sampler.pid" 2>/dev/null) $(cat "$d/cell/replay.pid" 2>/dev/null)"
 }
 
@@ -144,22 +153,51 @@ grep -q '"outcome": "failed: ' "$WORK/nocopy/cell/cell.json" && ok "the cell is 
 	bad "the cell is not marked failed: $(cat "$WORK/nocopy/cell/cell.json")"
 [[ -n "$rpid" ]] && kill "$rpid" 2>/dev/null
 
+say "a failed cell whose replay survived its signal does not copy from the collector it deleted"
+t0=$SECONDS
+read -r _ rpid <<<"$(end_with failcell)"
+[[ -s "$WORK/failcell/out/STOPPED" ]] && ok "STOPPED says: $(cat "$WORK/failcell/out/STOPPED")" || bad "no STOPPED was written"
+((SECONDS - t0 <= 30)) && ok "it ended in $((SECONDS - t0)) s" || bad "it took $((SECONDS - t0)) s"
+del_at=$(grep -n "delete pod collector" "$WORK/failcell/cell/calls" 2>/dev/null | head -1 | cut -d: -f1)
+late=$( [[ -n "$del_at" ]] && tail -n +"$del_at" "$WORK/failcell/cell/calls" | grep -c " cp collector:" )
+[[ -n "$del_at" && "$late" == 0 ]] && ok "no copy was attempted after the collector was deleted (call $del_at)" ||
+	bad "the collector was deleted at call '$del_at' and '$late' copies followed it"
+[[ -n "$rpid" ]] && kill "$rpid" 2>/dev/null
+
+say "a replay poll whose exec stalls ends by its bound, not the exec's"
+# The poll as the runner has it, with every exec stalling for 300 s and the poll's window ten seconds long.
+awk '/^    rc=""$/ { inside = 1 } inside { print } inside && /^    done$/ { exit }' "$SRC" >"$WORK/poll.sh"
+t0=$SECONDS
+OUT="$WORK/poll" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
+	mkdir -p "$OUT"
+	. "$1"
+	k() { case "$*" in *" exec collector -- "*) command sleep 300 ;; *) return 1 ;; esac; }
+	sleep() { :; }
+	in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+	name=stub
+	CELL_END=$(($(date +%s) + 250))
+	eval "$(sed "s/^    //" "$2")" || true
+' _ "$WORK/exit.sh" "$WORK/poll.sh" >/dev/null 2>&1
+rc=$?
+[[ -s "$WORK/poll.sh" ]] && ((rc == 0 && SECONDS - t0 <= 40)) && ok "the poll ended in $((SECONDS - t0)) s" ||
+	bad "the poll ended with $rc after $((SECONDS - t0)) s"
+copies=$(fn fail_cell | grep -cE '^ *k [^|]* cp ')
+[[ "$copies" == 0 ]] && ok "the failed cell's copies are each bounded" || bad "$copies of the failed cell's copies are unbounded"
+
 say "the cancel's bound fits the teardown reserve the session passes"
 # CANCEL_S of probes and one round of two 15 s calls past it, then the live rows' copy and the collector's deletion, each
 # bounded, and the stop's second copy.
 cancel_s=$(sed -nE 's/^CANCEL_S=([0-9]+)$/\1/p' "$SRC")
 bounds=$(grep -oE 'within (60|150) ' "$SRC" | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-if [[ -n "$cancel_s" ]] && ((cancel_s + 31 + 60 + 150 + 60 <= 420)); then
-	ok "CANCEL_S=$cancel_s, a 31 s round past it, a 60 s copy, a 150 s deletion and a second copy: $((cancel_s + 301)) s of the 600 s reserve ($bounds)"
+# The longest stop is a failed cell's whose replay ignores its signal and whose live rows cannot be copied: the cancel
+# (CANCEL_S, 31 s, a 60 s copy), the cell's two 60 s copies, six 30 s reads of the failure state, and the stop's copy.
+if [[ -n "$cancel_s" ]] && ((cancel_s + 31 + 60 + 120 + 180 + 60 <= 560)); then
+	ok "CANCEL_S=$cancel_s: at most $((cancel_s + 451)) s of the 600 s reserve ($bounds)"
 else
 	bad "CANCEL_S is '$cancel_s'; the cancel does not fit well inside the 600 s reserve"
 fi
 
 say "the cell's topology is checked again after the replay"
-# fn NAME: prints the runner's function NAME, a one-line definition or one ending at the first closing brace.
-fn() {
-	awk -v n="$1" '$0 ~ "^" n "\\(\\) \\{" { inside = 1; if ($0 ~ /\}$/) { print; exit } } inside { print } inside && /^\}/ { exit }' "$SRC"
-}
 {
 	grep -E '^declare -A ARM_|^ALL_ENGINES=' "$SRC"
 	for f in pods_json gateway_pods_json live_one live_count policies_ok topology_ok engine_restarts gateway_state; do fn "$f"; done

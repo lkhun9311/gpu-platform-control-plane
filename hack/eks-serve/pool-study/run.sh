@@ -48,8 +48,10 @@ ALL_ENGINES="pool-premium/qwen-premium pool-contender/qwen-contender pool-shared
 CELL_BUDGET=1200
 CELL_AFTER_FRESH=800
 # A stop's cancel of the replay probes and signals it for at most CANCEL_S, each call bounded by `within`.
-# With the bounded copy (60 s), deletion (150 s) and the stop's second copy (60 s) after it, and one probe round past the
-# limit (31 s), a stop spends at most about 390 s here, inside the 600 s teardown reserve the session passes.
+# The longest stop is a failed cell's whose replay ignores its signal and whose live rows cannot be copied out:
+# the cancel (CANCEL_S, one 31 s probe round past it, a 60 s copy), the cell's two 60 s copies, six 30 s reads of the
+# failure state and the stop's 60 s copy, about 540 s inside the 600 s teardown reserve the session passes.
+# A cancel that deletes the collector skips the copies after it, since nothing is left to copy.
 # The earlier 30 attempts of two calls of up to 30 s each could spend half an hour on a stalled API.
 CANCEL_S=90
 OUT="$EXDIR/pool-study"
@@ -88,7 +90,7 @@ within() {
 # The partial name keeps every reader of raw.jsonl from counting these rows as a cell's.
 # A copy that fails leaves an earlier one in place rather than an empty file.
 save_live_rows() {
-  [[ -n "${REPLAY_NAME:-}" ]] || return 0
+  [[ -n "${REPLAY_NAME:-}" && "${COLLECTOR_GONE:-}" != 1 ]] || return 0
   if within 60 -n "$COLLECTOR_NS" cp "collector:/study/live-raw-$REPLAY_NAME.jsonl" "$D/.live-raw.copy" >>"$OUT/run.log" 2>&1 &&
     [[ -s "$D/.live-raw.copy" ]]; then
     mv "$D/.live-raw.copy" "$D/live-raw.partial.jsonl"
@@ -131,6 +133,7 @@ json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$D/cell.json"
     return 2
   fi
   if within 150 -n "$COLLECTOR_NS" delete pod collector --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
+    COLLECTOR_GONE=1
     log "the replay did not stop within ${CANCEL_S} s, so the collector was deleted"
     REPLAY_STARTED=0
     return 0
@@ -441,7 +444,8 @@ fail_cell() {
     stop_sampler
     cancel_replay || log "cell $name: the replay could not be confirmed stopped before its rows were copied"
     for f in "raw-$name.jsonl:raw.jsonl" "replay-$name.log:replay.log"; do
-      k -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
+      [[ "${COLLECTOR_GONE:-}" == 1 ]] && break
+      within 60 -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
     done
   fi
   {
@@ -635,7 +639,8 @@ for seed in "${SEEDS[@]}"; do
     rc=""
     while (($(date +%s) < CELL_END - 240)); do
       sleep 10
-      rc="$(in_collector cat "/study/replay-$name.rc" 2>/dev/null || true)"
+      # Bounded, since a stalled exec stream would otherwise hold the poll past CELL_END and into the teardown reserve.
+      rc="$(within 15 -n "$COLLECTOR_NS" exec collector -- cat "/study/replay-$name.rc" 2>/dev/null || true)"
       [[ -n "$rc" ]] && break
     done
     stop_sampler
