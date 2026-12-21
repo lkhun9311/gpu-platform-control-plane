@@ -151,6 +151,14 @@ commit named
 out="$(scan)"
 [[ "$out" == *"run/evidence.tgz holds 3 identifier(s)"*"ip-<ip>"*"rc=1" && "$out" != *"$host"* ]] &&
   ok "a tar member's name is scanned, and printed with its identifier masked" || bad "member name: $out"
+# A tar stores a symlink member's target string, so a member named latest that points into someone's home fails.
+mkdir -p "$work/linkb"
+ln -s "/""home/""someone/evidence" "$work/linkb/latest"
+tar -czf "$repo/run/evidence.tgz" -C "$work/linkb" latest
+commit tar-link
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"evidence.tgz:latest:link: /hom"*"(home directory)"*"rc=1" &&
+  "$out" != *someone* ]] && ok "a tar member's link target is scanned, and not printed" || bad "tar link: $out"
 # The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
 mkdir -p "$work/tf"
 printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
@@ -294,6 +302,12 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"dirlink is a symlink whose target holds an identifier"*"rc=1" && "$out" != *"$host"* ]] &&
   ok "--redact reports a directory symlink whose target holds an identifier" || bad "redact dir link: $out"
 rm -f "$red/dirlink"
+# The same holds for a tar whose only identifier is a link member's target.
+tar -czf "$red/linkbundle.tgz" -C "$work/linkb" latest
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"linkbundle.tgz is a tar that holds identifiers"*"rc=1" && "$out" != *someone* ]] &&
+  ok "--redact refuses a tar whose link member points into a home" || bad "redact tar link: $out"
+rm -f "$red/linkbundle.tgz"
 # A tar is not rewritten in place, so one that holds identifiers fails the redaction rather than passing as done.
 tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"

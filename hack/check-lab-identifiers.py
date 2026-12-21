@@ -226,6 +226,9 @@ def read_texts(path):
                 for member in tar:
                     # A member's name is archive data too, and it can carry a host name or a home directory.
                     yield f"{masked(member.name)}:name", member.name, member.name
+                    # A symlink or hard link member stores its target string, which unpacks as written, so it is read too.
+                    if member.issym() or member.islnk():
+                        yield f"{masked(member.name)}:link", member.name, member.linkname
                     if not member.isfile():
                         continue
                     f = tar.extractfile(member)
@@ -279,7 +282,7 @@ def scan(path, lab=""):
         found = text_hits(text, name, lab)
         if not found:
             continue
-        if where is not None and where.endswith(":name"):
+        if where is not None and where.endswith((":name", ":link")):
             for _, kind, value in found:
                 yield where, kind, value
             continue
