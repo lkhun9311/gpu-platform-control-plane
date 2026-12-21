@@ -432,6 +432,17 @@ want="$(printf 'latin1 \xe9\xff role arn:aws:iam::<lab-account>:role/x\n' | od -
 [[ "$got" == "$want" ]] && ok "--redact keeps the bytes it cannot decode and replaces only the identifier" ||
   bad "redact bytes: got [$got] want [$want]"
 rm -rf "${red:?}/bytes"
+# The evidence check excuses no account, so --redact replaces the public and example ones the scan lets through.
+mkdir -p "$red/pub"
+pub="6024""01143452"
+ex="1111""22223333"
+printf 'image %s.dkr.ecr.ap-northeast-2.amazonaws.com/eks/pause\n{"Account": "%s"}\ncp s3://logs-%s/x\n' "$pub" "$ex" "$ex" >"$red/pub/run.log"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+body="$(cat "$red/pub/run.log")"
+[[ "$out" == *"3 aws account"*"rc=0" && "$body" != *"$pub"* && "$body" != *"$ex"* &&
+  "$body" == *"<lab-account>.dkr.ecr."*'"Account": "<lab-account>"'*"s3://logs-<lab-account>/x" ]] &&
+  ok "--redact replaces the accounts the evidence check refuses, public and example ones included" || bad "redact public account: $out / $body"
+rm -rf "${red:?}/pub"
 # hack/check-evidence-identifiers.sh refuses every home path, so --redact replaces even the generic ones the scan lets through.
 mkdir -p "$red/gen"
 printf 'ran /%s/%s/x and /%s/%s/y\n' home ubuntu home runner >"$red/gen/run.log"

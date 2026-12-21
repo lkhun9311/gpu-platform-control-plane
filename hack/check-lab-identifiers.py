@@ -77,6 +77,19 @@ IPV4 = re.compile(
 # The redactor masked that ARN's account and left the role, so it reported success on an archive the CI check refused.
 # A name must follow the prefix, so code that only names the prefix, as that check and hack/mig-probe/probe.sh do, passes.
 SSO_ROLE = re.compile(r"AWSReservedSSO_[A-Za-z0-9][A-Za-z0-9_+=,.@-]*")
+# hack/check-evidence-identifiers.sh refuses an account in these places and excuses none, the public and example ones included.
+# The whole-tree scan keeps its exemptions, since docs and fixtures name those accounts, but --redact follows the evidence check.
+# Its success then means the archive passes that check, which a public EKS add-on image in a pod log used to fail.
+# The check reads a file line by line, so no space class here crosses a newline.
+EVIDENCE_ACCOUNT = re.compile(
+    r"arn:aws:[a-z0-9-]+:[a-z0-9-]*:(?P<a>[0-9]{12}):"
+    r"|(?P<b>[0-9]{12})\.dkr\.ecr\."
+    r"|\"Account\"[^\S\n]*:[^\S\n]*\"(?P<c>[0-9]{12})\""
+    r"|[Aa]ccount[_ -]?(?:[Ii][Dd])?[=: \"]{1,3}(?P<d>[0-9]{12})(?![0-9])"
+)
+# Its bucket rule matches twelve digits anywhere in an s3:// name, so every such run in the name is replaced.
+EVIDENCE_BUCKET = re.compile(r"s3://[A-Za-z0-9.-]*")
+EVIDENCE_DIGITS = re.compile(r"[0-9]{12,}")
 HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
 # A CI runner's home, a documentation placeholder and the slurm lab's made-up users name no person.
 GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "example", "nonroot", "username", "alice", "bob"}
@@ -381,9 +394,21 @@ def digest(hits):
     return h.hexdigest()[:16]
 
 
-def redact_text(text, path, lab=None):
+def evidence_account_spans(text):
+    """Yield (start, end) of each account hack/check-evidence-identifiers.sh would refuse."""
+    for m in EVIDENCE_ACCOUNT.finditer(text):
+        group = next(g for g in "abcd" if m.group(g) is not None)
+        yield m.start(group), m.end(group)
+    for m in EVIDENCE_BUCKET.finditer(text):
+        for d in EVIDENCE_DIGITS.finditer(m.group(0)):
+            yield m.start() + d.start(), m.start() + d.end()
+
+
+def redact_text(text, path, lab=None, evidence=False):
     """Return the text with every identifier replaced, and the number replaced per kind."""
     spans = []
+    if evidence:
+        spans += [(start, end, PLACEHOLDERS["aws account"], "aws account") for start, end in evidence_account_spans(text)]
     for name, hits in KINDS:
         for pos, value in hits(text, path):
             spans.append((pos, pos + len(value), placeholder(name, value), name))
@@ -445,7 +470,7 @@ def redact_tree(top):
             text = read_text(path)
             if text is None:
                 continue
-            new, counts = redact_text(text, path)
+            new, counts = redact_text(text, path, evidence=True)
             if not counts:
                 continue
             data = new.encode("utf-8", errors="surrogateescape")
