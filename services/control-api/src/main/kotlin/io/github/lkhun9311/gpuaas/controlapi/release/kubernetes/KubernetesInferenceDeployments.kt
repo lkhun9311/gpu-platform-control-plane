@@ -107,8 +107,14 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         }
         val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
         // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
+        // The object's UID goes beside it too, so a copy of these annotations on another object is not read as history.
         annotations[RELEASE_ANNOTATION] =
-            encode(current, (spec["model"] as? Map<*, *>)?.get("name") as? String, runtimeConfig(spec))
+            encode(
+                current,
+                (spec["model"] as? Map<*, *>)?.get("name") as? String,
+                runtimeConfig(spec),
+                obj.metadata.uid,
+            )
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
@@ -147,7 +153,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             (spec["image"] as? String).orEmpty(),
             revision,
         )
-        val annotations = o.metadata.annotations.orEmpty()
+        // A manifest exported from another object and applied again keeps its annotations, but not its UID.
+        // History recorded on that object did not precede anything on this one, so it is read as absent, and a record
+        // written before the UID was recorded is read the same way, because it cannot show whose it was.
+        val all = o.metadata.annotations.orEmpty()
+        val uid = o.metadata.uid.orEmpty()
+        val annotations = if (uid.isNotEmpty() && recordedUid(all[RELEASE_ANNOTATION]) == uid) all else emptyMap()
         val status: Map<*, *> = o.mapOrNull("status") ?: emptyMap<String, Any?>()
         val available = (status["conditions"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             .firstOrNull { it["type"] == "Available" }
@@ -206,9 +217,26 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         null
     }
 
-    private fun encode(r: ModelRelease, modelName: String? = null, runtime: String? = null): String = json.writeValueAsString(
+    private fun recordedUid(value: String?): String? = try {
+        (value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("uid") as? String
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun encode(
+        r: ModelRelease,
+        modelName: String? = null,
+        runtime: String? = null,
+        uid: String? = null,
+    ): String = json.writeValueAsString(
         mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
-            .plus(listOfNotNull(modelName?.let { "modelName" to it }, runtime?.let { "runtime" to it })),
+            .plus(
+                listOfNotNull(
+                    modelName?.let { "modelName" to it },
+                    runtime?.let { "runtime" to it },
+                    uid?.let { "uid" to it },
+                ),
+            ),
     )
 
     // A record written before the runtime was recorded, or by a deployment with neither field, holds none.

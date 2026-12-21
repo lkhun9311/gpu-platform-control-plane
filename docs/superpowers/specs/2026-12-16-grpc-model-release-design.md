@@ -34,6 +34,8 @@ such a decision ends in, so it stays a single-object operation and leaves the ga
 The release this API wrote is recorded in the annotation `platform.lkhun9311.github.io/release`, and the release it
 replaced in `platform.lkhun9311.github.io/previous-release`, both as JSON (`id`, `storageUri`, `image`,
 `modelRevision`).
+The recorded release also carries the object's `metadata.uid`, and both annotations are read as absent on an object
+whose UID differs, so a manifest exported with them and applied again starts with no rollback target.
 Spec and both annotations change in one update guarded by the resourceVersion that was read, so no reader ever sees a
 spec whose rollback target belongs to a different release, and a concurrent edit ends the call `ABORTED`.
 The previous release is taken from the **spec**, not from the recorded annotation, so a model put there by hand is

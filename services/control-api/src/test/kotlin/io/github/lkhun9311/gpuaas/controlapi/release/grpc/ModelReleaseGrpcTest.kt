@@ -153,20 +153,23 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val d = GenericKubernetesResource()
         d.apiVersion = "platform.lkhun9311.github.io/v1"
         d.kind = "InferenceDeployment"
-        d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace)
-            .addToAnnotations(
-                RELEASE_ANNOTATION,
-                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":"","modelName":"chat"}""",
-            )
-            .build()
-        previous?.let { d.metadata.annotations[PREVIOUS_RELEASE_ANNOTATION] = it }
+        d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace).build()
         d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
             "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
             "image" to "engine:v1",
             "gpuCount" to 0,
             "replicas" to 1,
         )
-        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).resource(d).create()
+        val objects = client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace)
+        val created = objects.resource(d).create()
+        // The record names the UID the apiserver gave this object, as a release call writes it.
+        val uid = created.metadata.uid
+        created.metadata.annotations = mutableMapOf(
+            RELEASE_ANNOTATION to
+                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":"","modelName":"chat","uid":"$uid"}""",
+        )
+        previous?.let { created.metadata.annotations[PREVIOUS_RELEASE_ANNOTATION] = it }
+        objects.resource(created).update()
         report(namespace, name, "Ready", 1, "True", "MinimumReplicasAvailable")
     }
 
@@ -614,6 +617,37 @@ class ModelReleaseGrpcTest : PostgresTest() {
         assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
         assertThat(storageUri(obj())).isEqualTo("stub://chat/r3")
         assertThat(obj().metadata.annotations).containsKey(PREVIOUS_RELEASE_ANNOTATION)
+    }
+
+    /**
+     * A deployment deleted and created again from an exported manifest carries the old object's release annotations.
+     * The kept release preceded a release on the old object, not on this one, so restoring it would put back a model
+     * this object never served.
+     * The caller's own UID and generation for the new object do not make that history its own.
+     */
+    @Test
+    fun aRecreatedDeploymentDoesNotRollBackToInheritedHistory() {
+        create("alice", "stub://chat/r2", "r2")
+        val exported = obj()
+        assertThat(exported.metadata.annotations).containsKey(PREVIOUS_RELEASE_ANNOTATION)
+        delete()
+        val copy = GenericKubernetesResource()
+        copy.apiVersion = exported.apiVersion
+        copy.kind = exported.kind
+        copy.metadata = ObjectMetaBuilder().withName("chat").withNamespace("serving-a")
+            .withAnnotations<String, String>(exported.metadata.annotations).build()
+        copy.additionalProperties["spec"] = exported.additionalProperties["spec"]
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace("serving-a").resource(copy).create()
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val recreated = obj()
+        assertThat(recreated.metadata.uid).isNotEqualTo(exported.metadata.uid)
+
+        assertCode(
+            statusOf { rollbackExpecting("alice", recreated.metadata.uid, recreated.metadata.generation) },
+            Status.Code.FAILED_PRECONDITION,
+        )
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
     }
 
     /**
