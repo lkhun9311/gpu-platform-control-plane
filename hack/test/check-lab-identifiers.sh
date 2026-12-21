@@ -360,6 +360,19 @@ commit keyed-grown
 out="$(scan)"
 [[ "$out" == *"run/<instance-id>/log.txt holds 3 identifier(s), hack/lab-identifiers.allow allows exactly 2"*"rc=1" && "$out" != *"$inst"* ]] &&
   ok "a keyed file that gains one fails" || bad "keyed grown: $out"
+# A run directory can be named after the bare account, which only a machine that knows the account can see.
+# The key masks every twelve-digit number, so it is the same with the account known or not, and never holds the account.
+mkdir -p "$repo/run/$acct"
+printf 'one %s\n' "$inst" >"$repo/run/$acct/log.txt"
+commit acct-dir
+known="$(LAB_ACCOUNT="$acct" python3 "$check" --root "$repo" --print-allowlist 2>&1)"
+unknown="$(env -u LAB_ACCOUNT GPUAAS_LAB_ENV=/nonexistent python3 "$check" --root "$repo" --print-allowlist 2>/dev/null)"
+[[ "$known" != *"$acct"* && "$unknown" != *"$acct"* && "$(grep -v '^bare' <<<"$known")" == "$unknown" ]] &&
+  ok "a path holding the bare account is keyed alike with the account known or not" || bad "acct dir key: $known / $unknown"
+rm -rf "${repo:?}/run/$acct"
+commit acct-dir-dropped
+badlist "a path line holding a twelve-digit number" "$(printf '1\t0123456789abcdef\trun/%s/log.txt' "$acct")"$'\n' \
+  "the path holds an identifier (twelve-digit number)"
 # Two paths that mask alike and share a tag cannot be told apart by their key, so the check refuses rather than pool them.
 twin="$(python3 -c '
 import hashlib, sys

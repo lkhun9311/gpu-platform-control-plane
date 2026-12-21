@@ -473,20 +473,33 @@ def account_tag(lab):
     return hashlib.sha256(f"check-lab-identifiers bare:{lab}".encode()).hexdigest()[:4]
 
 
+# A path can hold the lab account bare, as a run directory named after it, and only a machine that knows it would see it.
+# The key masks every twelve-digit number instead, which covers any account and does not depend on knowing it.
+PATH_NUMBER = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])")
+
+
+def path_kinds(path, lab=""):
+    """Return the kinds of identifier a path holds, a twelve-digit number counted as one."""
+    kinds = {kind for _, kind, _ in text_hits(rooted(path), path, lab)}
+    if PATH_NUMBER.search(path):
+        kinds.add("twelve-digit number")
+    return sorted(kinds)
+
+
 def list_key(path):
     """Return the allowlist's name for a tracked path: the path itself, or a masked path and a tag when it holds an identifier."""
     # The allowlist is published, so a path naming an instance would be published again by its own line.
     # The masked path keeps the line readable, and the tag tells apart the paths that mask alike.
     # Four hex digits are too few to give back even an eight-digit resource id, as with the bare tag.
     # The key does not depend on the lab account, so every checkout reads the same list.
-    if not text_hits(rooted(path), path):
+    if not path_kinds(path):
         return path
-    shown = redact_text(rooted(path), path, "")[0]
+    shown = PATH_NUMBER.sub("<12-digits>", redact_text(rooted(path), path, "")[0])
     shown = shown if path.startswith("/") or not shown.startswith("/") else shown[1:]
     return shown + "#" + hashlib.sha256(f"check-lab-identifiers path:{path}".encode()).hexdigest()[:4]
 
 
-def load_allowlist(root):
+def load_allowlist(root, lab=""):
     """Return {path: (count, digest)} and {tag: {path: bare count}} from the allowlist."""
     allowed, allowed_bare = {}, {}
     with open(os.path.join(root, ALLOWLIST), encoding="utf-8") as f:
@@ -496,7 +509,7 @@ def load_allowlist(root):
                 continue
             fields = line.split("\t")
             # A line naming a path in the clear would publish the identifier the scan exists to keep out.
-            kinds = sorted({kind for _, kind, _ in text_hits(rooted(fields[-1]), fields[-1])})
+            kinds = path_kinds(fields[-1], lab)
             if kinds:
                 raise SystemExit(f"{ALLOWLIST}:{n}: the path holds an identifier ({', '.join(kinds)}); "
                                  "list it by the key --print-allowlist prints")
@@ -593,7 +606,7 @@ def main():
             print("check-lab-identifiers: the lab account is not known, so no bare lines were printed", file=sys.stderr)
         return 0
 
-    allowed, bare_by_tag = load_allowlist(root)
+    allowed, bare_by_tag = load_allowlist(root, lab)
     # Counts taken with another account say nothing about this one, which must then appear nowhere bare.
     allowed_bare = bare_by_tag.get(account_tag(lab), {}) if lab else {}
     failures = 0

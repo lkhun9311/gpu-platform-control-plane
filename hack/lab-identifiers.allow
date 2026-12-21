@@ -4047,8 +4047,8 @@
 3	4668553a05b7858d	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-9ec47a45-8377-48df-bf90-cfd71ff2758c.1.txt
 3	4668553a05b7858d	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-9ec47a45-8377-48df-bf90-cfd71ff2758c.2.txt
 4	b0398e54dbd51fe7	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-ae999663-7e91-40fe-ae71-dd3a21b9d84c.1.txt
-3	44d883a51697f4b6	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-ddbd09d4-738d-4408-a942-148794050618.1.txt
-3	44d883a51697f4b6	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-ddbd09d4-738d-4408-a942-148794050618.2.txt
+3	44d883a51697f4b6	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-ddbd09d4-738d-4408-a942-<12-digits>.1.txt#a7fe
+3	44d883a51697f4b6	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/log-ddbd09d4-738d-4408-a942-<12-digits>.2.txt#19e4
 7	765c8d4bd5fb3948	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/nodes-after.json
 7	765c8d4bd5fb3948	hack/restart-lifecycle-kind-20261105T054801Z/run-e/rank-kill-2/nodes-before.json
 3	44d883a51697f4b6	hack/restart-lifecycle-kind-20261105T054801Z/run-e/reference/log-166e1b7d-2158-4ed8-b490-548e3b97c253.1.txt
