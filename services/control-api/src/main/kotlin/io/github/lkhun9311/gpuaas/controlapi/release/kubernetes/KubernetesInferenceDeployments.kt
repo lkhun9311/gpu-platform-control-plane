@@ -5,9 +5,15 @@ import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
+import io.fabric8.kubernetes.client.Config
+import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
-import io.fabric8.kubernetes.client.RequestConfigBuilder
+import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.KubernetesClientException
+import io.fabric8.kubernetes.client.http.HttpClient
+import io.fabric8.kubernetes.client.http.HttpResponse
+import io.fabric8.kubernetes.client.utils.HttpClientUtils
+import io.fabric8.kubernetes.client.utils.TokenRefreshInterceptor
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException
@@ -19,6 +25,8 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
+import jakarta.annotation.PreDestroy
+import java.time.Instant
 import java.util.Optional
 import org.springframework.stereotype.Component
 
@@ -69,10 +77,16 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     // Writes go through a client that does not retry.
     // Fabric8 schedules a 429 or 5xx retry on its own executor, and interrupting the caller at the RPC deadline does
     // not cancel it, so a retried update could land after the caller was told the release did not happen.
-    // Reads keep the shared client's retries, because a late read changes nothing.
-    private val writer: KubernetesClient = client.newClient(
-        RequestConfigBuilder(client.configuration.requestConfig).withRequestRetryBackoffLimit(0).build(),
-    ).adapt(KubernetesClient::class.java)
+    // Its token interceptor resends a request answered 401 once it has a new token, outside those retries, with the
+    // same effect, so the writer's own HTTP client carries a token interceptor that never resends.
+    // That interceptor still refreshes the token before a request is sent, so a rotated token does not fail every write.
+    // Reads keep the shared client's retries and resends, because a late read changes nothing.
+    private val writer: KubernetesClient = writerFor(client)
+
+    @PreDestroy
+    fun close() {
+        writer.close()
+    }
 
     override fun find(namespace: String, name: String): Optional<DeploymentState> =
         Optional.ofNullable(kube { resource(namespace, name).get() }?.let { toState(it) })
@@ -316,6 +330,24 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         }
         return ModelRelease(id, storageUri, image, revision)
     }
+}
+
+private fun writerFor(client: KubernetesClient): KubernetesClient {
+    val config = ConfigBuilder(client.configuration).withRequestRetryBackoffLimit(0).build()
+    val factory = HttpClientUtils.getHttpClientFactory()
+    return KubernetesClientBuilder().withConfig(config).withHttpClientFactory(factory)
+        .withHttpClientBuilderConsumer { it.addOrReplaceInterceptor(TokenRefreshInterceptor.NAME, NoResend(config, factory)) }
+        .build()
+}
+
+/**
+ * Fabric8's token interceptor with its resend after a failure turned off.
+ * shouldFail is the hook the class gives for that choice: true makes afterFailure answer that the request is not to be
+ * sent again, so the 401 reaches the caller as the answer to the one request that was sent.
+ */
+private class NoResend(config: Config, factory: HttpClient.Factory) :
+    TokenRefreshInterceptor(config, factory, Instant.now()) {
+    override fun shouldFail(response: HttpResponse<*>): Boolean = true
 }
 
 /**

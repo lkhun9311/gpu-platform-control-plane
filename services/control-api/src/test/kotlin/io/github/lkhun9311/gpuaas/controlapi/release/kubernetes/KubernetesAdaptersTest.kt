@@ -11,6 +11,8 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import java.net.ServerSocket
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -126,6 +128,57 @@ class KubernetesAdaptersTest {
                     .isInstanceOf(ClusterUnavailableException::class.java)
                 // One GET re-reads the object, and one PUT is the write itself.
                 assertThat(busy.requestCount - before).isEqualTo(2)
+            }
+        } finally {
+            busy.destroy()
+        }
+    }
+
+    /**
+     * A write the apiserver answers with 401 is not sent again with a refreshed token.
+     * Fabric8's token interceptor resends a request after a 401 once it obtains a new token, outside the backoff
+     * retries, and an interrupt at the RPC's deadline does not stop that resend either.
+     */
+    @Test
+    fun anUnauthorizedWriteIsNotResentWithARefreshedToken() {
+        val busy = KubernetesMockServer(false)
+        busy.init()
+        try {
+            val path = "/apis/platform.lkhun9311.github.io/v1/namespaces/serving-a/inferencedeployments/chat"
+            val d = GenericKubernetesResource()
+            d.apiVersion = "platform.lkhun9311.github.io/v1"
+            d.kind = "InferenceDeployment"
+            d.metadata = ObjectMetaBuilder().withName("chat").withNamespace("serving-a").withResourceVersion("7").build()
+            d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
+                "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
+                "image" to "engine:v1",
+                "replicas" to 1,
+            )
+            busy.expect().get().withPath(path).andReturn(200, d).always()
+            busy.expect().put().withPath(path).andReturn(401, "{}").once()
+            busy.expect().put().withPath(path).andReturn(200, d).always()
+            // A provider hands out a new token on every call, as a projected service account token does after rotation.
+            val tokens = AtomicInteger()
+            val config = ConfigBuilder().withMasterUrl(busy.url("/")).withRequestRetryBackoffLimit(0)
+                .withOauthTokenProvider { "token-${tokens.incrementAndGet()}" }.build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                val adapter = KubernetesInferenceDeployments(c)
+                val read = adapter.find("serving-a", "chat").orElseThrow()
+                while (busy.takeRequest(50, TimeUnit.MILLISECONDS) != null) {
+                    // Drains the read.
+                }
+                val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
+                assertThatThrownBy { adapter.write(read, next, read.serving()) {} }
+                val puts = mutableListOf<String?>()
+                while (true) {
+                    val req = busy.takeRequest(500, TimeUnit.MILLISECONDS) ?: break
+                    if (req.method == "PUT") {
+                        puts.add(req.getHeader("Authorization"))
+                    }
+                }
+                // The one PUT carries the provider's token, so the writer kept the credentials and only the resend is gone.
+                assertThat(puts).hasSize(1)
+                assertThat(puts[0]).startsWith("Bearer token-")
             }
         } finally {
             busy.destroy()
