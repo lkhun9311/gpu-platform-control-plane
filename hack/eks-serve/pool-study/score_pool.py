@@ -90,8 +90,9 @@ def check_rows(rows: list[dict], trace: list[dict], checksum: str, arm: str) -> 
         late = r["sendUnixNanos"] - scheduled(r)
         if late > DISPATCH_MAX_NS:
             raise Unscorable(f"row {i} was dispatched {late / 1e6:.1f} ms after its scheduled instant, over 50 ms")
-        # A row the gateway answered carries its routing decision; one it never answered has none to check.
-        if r.get("httpStatus") == 200:
+        # The gateway names its route before proxying, so a row carries it whether the engine then answered or failed.
+        # Only a row with neither field never reached a routing decision, and only that one is not checked.
+        if r.get("httpStatus") == 200 or r.get("routingPolicy") is not None or r.get("routedBackend") is not None:
             if r.get("routingPolicy") != POLICY:
                 raise Unscorable(f"row {i} was routed under {r.get('routingPolicy')!r}, not {POLICY}")
             if r.get("routedBackend") not in BACKENDS[arm][r["tenant"]]:

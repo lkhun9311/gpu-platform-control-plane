@@ -115,6 +115,28 @@ class ScorePoolTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("851-Pooled2", lines[0])
 
+    def test_a_misrouted_row_the_engine_failed_is_refused(self):
+        # The gateway names its backend before proxying, so an error the engine returned still carries the route taken.
+        self.write_all()
+        rows = rows_for(853, sp.DEDICATED)
+        first = next(r for r in rows if r["tenant"] == sp.PREMIUM)
+        first["httpStatus"] = 500
+        first["routedBackend"] = "pool-contender/qwen-contender"
+        self.write(853, sp.DEDICATED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn(f"853-Dedicated2: row {first['index']} (premium-1) reached 'pool-contender/qwen-contender'", lines[0])
+
+    def test_a_failed_row_with_no_routing_decision_is_not_refused_for_it(self):
+        # A request the gateway never answered carries no headers, so there is no route to check.
+        self.write_all()
+        rows = rows_for(851, sp.POOLED)
+        rows[2]["httpStatus"] = 0
+        del rows[2]["routedBackend"], rows[2]["routingPolicy"]
+        self.write(851, sp.POOLED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 0, lines)
+
     def test_a_row_routed_under_another_policy_is_refused(self):
         self.write_all()
         rows = rows_for(852, sp.POOLED)
