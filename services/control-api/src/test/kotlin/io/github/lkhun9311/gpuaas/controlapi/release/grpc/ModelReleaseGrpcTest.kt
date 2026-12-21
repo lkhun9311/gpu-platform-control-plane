@@ -162,11 +162,15 @@ class ModelReleaseGrpcTest : PostgresTest() {
         )
         val objects = client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace)
         val created = objects.resource(d).create()
-        // The record names the UID the apiserver gave this object, as a release call writes it.
+        // The record names the UID and generation the apiserver gave this object, as a release call writes them.
+        // An annotation change leaves the generation where it is, so the one read here is the one the record is read at.
         val uid = created.metadata.uid
+        val generation = created.metadata.generation
         created.metadata.annotations = mutableMapOf(
-            RELEASE_ANNOTATION to
-                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":"","modelName":"chat","uid":"$uid"}""",
+            RELEASE_ANNOTATION to (
+                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":"","modelName":"chat",""" +
+                    """"uid":"$uid","generation":$generation}"""
+                ),
         )
         previous?.let { created.metadata.annotations[PREVIOUS_RELEASE_ANNOTATION] = it }
         objects.resource(created).update()
@@ -620,6 +624,23 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
+     * An outside writer changes the release to r3 and then puts r2 back, so the spec again matches the record by content.
+     * r3 was what preceded r2 there, not the kept r1, so restoring r1 would skip over a release nobody made through
+     * this API.
+     */
+    @Test
+    fun aRollbackAfterAnOutsideEditAndItsReversalIsRefused() {
+        create("alice", "stub://chat/r2", "r2")
+        @Suppress("UNCHECKED_CAST")
+        editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/r3" }
+        @Suppress("UNCHECKED_CAST")
+        editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/r2" }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+    }
+
+    /**
      * A deployment deleted and created again from an exported manifest carries the old object's release annotations.
      * The kept release preceded a release on the old object, not on this one, so restoring it would put back a model
      * this object never served.
@@ -743,17 +764,20 @@ class ModelReleaseGrpcTest : PostgresTest() {
      * A fixed replica target of zero is refused as soon as the spec says so, before the controller has drained the old
      * replicas and reported Ready with none, because no replica will ever serve what the write restores.
      * Under autoscaling the target is the autoscaler's, not spec.replicas, so zero there is not refused by this rule.
+     * The rule is exercised through a release, because these spec edits are made outside this API, and a rollback
+     * after any such edit is refused on its own account.
      */
     @Test
     fun aFixedZeroReplicaTargetIsRefusedBeforeTheControllerReportsIt() {
-        create("alice", "stub://chat/r2", "r2")
-        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
         editSpec { it["replicas"] = 0 }
-        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
-        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+        // The controller has not drained yet, so only the spec can tell.
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        assertCode(statusOf { create("alice", "stub://chat/r2", "r2") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
 
         editSpec { it["autoscaling"] = mutableMapOf("minReplicas" to 1, "maxReplicas" to 2) }
-        assertThat(rollback("alice").current.storageUri).isEqualTo("stub://chat/r1")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        assertThat(create("alice", "stub://chat/r2", "r2").current.storageUri).isEqualTo("stub://chat/r2")
     }
 
     /**

@@ -16,6 +16,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  * @param runtime spec.engine without its model revision, spec.admission, the serving port unless it is 8080, and the
  *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
+ * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
  */
 public record DeploymentState(
         String namespace,
@@ -31,6 +32,7 @@ public record DeploymentState(
         String recordedModelName,
         String runtime,
         String recordedRuntime,
+        long recordedGeneration,
         RolloutStatus status) {
 
     /**
@@ -48,9 +50,12 @@ public record DeploymentState(
      * engine configuration, admission settings, serving port and GPU count it was released with.
      * Any of those changed outside this API leaves every release field alone, and the kept release restored under it
      * would run in a way it never ran.
+     * The generation must also be the one the release call's own write produced.
+     * A spec edited outside this API and then put back matches the record by content, yet what ran in between, not the
+     * kept release, preceded it; only the generation, which every spec write raises, shows that it happened.
      */
     public boolean recordedStillServes() {
         return recorded != null && recorded.servesSameAs(spec) && modelName.equals(recordedModelName)
-                && runtime.equals(recordedRuntime);
+                && runtime.equals(recordedRuntime) && recordedGeneration == status.generation();
     }
 }

@@ -36,6 +36,9 @@ replaced in `platform.lkhun9311.github.io/previous-release`, both as JSON (`id`,
 `modelRevision`).
 The recorded release also carries the object's `metadata.uid`, and both annotations are read as absent on an object
 whose UID differs, so a manifest exported with them and applied again starts with no rollback target.
+It also carries the generation its own update gave the object, and a rollback is refused once the generation has moved
+past it: every spec write outside this API raises the generation, so an edit and its reversal are seen even when the
+spec ends up matching the record again.
 Spec and both annotations change in one update guarded by the resourceVersion that was read, so no reader ever sees a
 spec whose rollback target belongs to a different release, and a concurrent edit ends the call `ABORTED`.
 The previous release is taken from the **spec**, not from the recorded annotation, so a model put there by hand is
@@ -195,7 +198,7 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (42) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (43) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (5) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing |
 | `ReleaseCliTest` (9) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call; each verb given too few arguments prints its usage before the call |
@@ -336,7 +339,7 @@ other P2 is follow-up issue #984.
 |---|---|---|---|
 | 52 | P2: the fix for 51 let teardown delete a cluster another run made, because a name kind listed as free can be taken before the create, and teardown then recorded that run's nodes as its own | `check-kind-scripts-spare-clusters.sh`, which now runs this script: with the name lost in a race it removed the other run's node; `test-grpc-rehearse-signals.sh`: teardown removed a node it had no marker for | teardown removes only the nodes `ko_create` recorded, as the other kind scripts do; nodes with no marker are left up, logged, and counted as a failed cleanup step |
 | 53 | P3: the rehearsal client threw an array index exception when create, create-follow or stream was given too few arguments | one `ReleaseCliTest` case per verb: an array index exception for create, create-follow and stream; the rollback cases passed before, as the client already refused half a precondition | each verb checks its argument count first, and too few prints its usage and exits 2 |
-| 54 | P2: an unconditional rollback after the spec went from the recorded release to another and back, both outside this API, still restores the kept release, because the record is compared by content | none in this change | follow-up #984 |
+| 54 | P2: an unconditional rollback after the spec went from the recorded release to another and back, both outside this API, still restores the kept release, because the record is compared by content | none in this change | follow-up #984; fixed by 58 |
 
 A twelfth round raised two P2 findings and one P3; all three were fixed after a test that failed first.
 
@@ -345,6 +348,12 @@ A twelfth round raised two P2 findings and one P3; all three were fixed after a 
 | 55 | P2: a deployment created again from an exported manifest kept the old object's release annotations, and a rollback, even one pinned to the new object's UID and generation, restored a model that never preceded a release on it | `aRecreatedDeploymentDoesNotRollBackToInheritedHistory`: the pinned rollback succeeded | the recorded release carries the object's UID, and both annotations are read as absent on an object whose UID differs or that has none recorded |
 | 56 | P2: the rehearsal recorded the rollback as Ready at its generation without comparing the stream's last observed generation with it, as the release check does | `test-grpc-rehearse-checks.sh`: a stream ending at another generation was recorded as Ready at the answered one | the rollback check compares the last observed generation with the one the rollback answered |
 | 57 | P3: a failed `mktemp -d` left the rehearsal's work directory empty, so its kubeconfig and credentials paths started at `/` | `test-grpc-rehearse-checks.sh`: the run went on with `KCFG=/kubeconfig` | the run stops unless the work directory was made |
+
+A push-gate review after those fixes raised two more P2 findings; both were fixed after a test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 58 | P2: finding 54 — an outside edit of the release fields and a second edit that restored them left the spec matching the record, so an unconditional rollback skipped over the release that ran in between | `aRollbackAfterAnOutsideEditAndItsReversalIsRefused`: the rollback succeeded | the recorded release carries the generation its own update produced, and the record counts only while the object is still at that generation; any spec edit outside this API, a replica count included, now refuses a rollback, and a forward release is the way on; `aFixedZeroReplicaTargetIsRefusedBeforeTheControllerReportsIt` now reaches the zero-replica rule through a release, because its outside edits refuse a rollback on their own |
 
 ## Kind rehearsal
 

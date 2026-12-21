@@ -108,12 +108,16 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
         // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
         // The object's UID goes beside it too, so a copy of these annotations on another object is not read as history.
+        // So does the generation this update gives the object: the caller writes only a spec that differs, and the
+        // apiserver raises the generation by one for each spec change.
+        // A guess that turns out wrong reads as an outside edit, which refuses a rollback rather than allowing one.
         annotations[RELEASE_ANNOTATION] =
             encode(
                 current,
                 (spec["model"] as? Map<*, *>)?.get("name") as? String,
                 runtimeConfig(spec),
                 obj.metadata.uid,
+                (obj.metadata.generation ?: 0L) + 1,
             )
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
@@ -184,6 +188,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             recordedModelName(annotations[RELEASE_ANNOTATION]),
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
+            recordedGeneration(annotations[RELEASE_ANNOTATION]),
             RolloutStatus(
                 o.metadata.generation ?: 0,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,
@@ -223,11 +228,18 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         null
     }
 
+    private fun recordedGeneration(value: String?): Long = try {
+        ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("generation") as? Number)?.toLong() ?: 0L
+    } catch (e: Exception) {
+        0L
+    }
+
     private fun encode(
         r: ModelRelease,
         modelName: String? = null,
         runtime: String? = null,
         uid: String? = null,
+        generation: Long? = null,
     ): String = json.writeValueAsString(
         mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
             .plus(
@@ -235,6 +247,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                     modelName?.let { "modelName" to it },
                     runtime?.let { "runtime" to it },
                     uid?.let { "uid" to it },
+                    generation?.let { "generation" to it },
                 ),
             ),
     )
