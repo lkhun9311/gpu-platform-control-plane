@@ -22,9 +22,25 @@ lab_env_load() {
     [[ -n "${!v:-}" ]] || missing+=("$v")
   done
   if ((${#missing[@]})) && [[ -f "$file" ]]; then
+    # The file is sourced as shell, so whoever can write it runs commands in every paid runner that loads it.
+    # A file someone else owns, or that its group or others can write, is therefore refused before it is read.
+    # The mode is that of the file a symlink points at, since the link's own mode is always 777.
+    mode="$(stat -L -c %a "$file" 2>/dev/null || stat -L -f %Lp "$file" 2>/dev/null)"
+    if [[ ! -O "$file" ]]; then
+      printf 'lab-env: %s is not owned by %s, so it is not read; chown it or set the values in the environment\n' \
+        "$shown" "$(id -un)" >&2
+      return 1
+    fi
+    if [[ ! "$mode" =~ ^[0-7]+$ ]]; then
+      printf 'lab-env: the mode of %s could not be read, so it is not read\n' "$shown" >&2
+      return 1
+    fi
+    if (((8#$mode) & 8#022)); then
+      printf 'lab-env: %s is writable by its group or others (mode %s), so it is not read; chmod 600 it\n' "$shown" "$mode" >&2
+      return 1
+    fi
     # The file names the account and the state key, so anyone else on the machine able to read it is told so.
-    mode="$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null)"
-    if [[ "$mode" =~ ^[0-7]+$ ]] && (((8#$mode) & 8#077)); then
+    if (((8#$mode) & 8#077)); then
       printf 'lab-env: WARNING: %s has mode %s; chmod 600 it\n' "$shown" "$mode" >&2
     fi
     # The file is read in a subshell, one name at a time, so it sets nothing in the caller but the names asked for.

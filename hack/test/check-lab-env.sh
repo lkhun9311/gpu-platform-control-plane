@@ -51,6 +51,32 @@ chmod 644 "$f"
 out="$(load GPUAAS_LAB_ENV="$f" -- LAB_ACCOUNT)"
 [[ "$out" == *"WARNING: $f has mode 644; chmod 600 it"*"rc=0"* ]] && ok "a file others can read is warned about" || bad "mode: $out"
 
+# The file is sourced as shell, so one that someone else can write runs their commands in every paid runner.
+# It is refused before it is read, and the probe it carries shows it was not sourced.
+ex_acct="4444""55556666"
+for m in 664 646 620; do
+  printf 'LAB_ACCOUNT=%s\ntouch %q\n' "$ex_acct" "$work/sourced-$m" >"$f"
+  chmod "$m" "$f"
+  out="$(load GPUAAS_LAB_ENV="$f" -- LAB_ACCOUNT)"
+  [[ "$out" == *"is writable by its group or others (mode $m)"*"rc=1 A= "* && ! -e "$work/sourced-$m" ]] &&
+    ok "a file mode $m is refused unread" || bad "writable $m: $out"
+done
+# A symlink's own mode is 777, so the mode is read from the file it points at, and a private target is still accepted.
+printf 'LAB_ACCOUNT=%s\n' "$ex_acct" >"$f"
+chmod 600 "$f"
+ln -s "$f" "$work/lab-link.env"
+out="$(load GPUAAS_LAB_ENV="$work/lab-link.env" -- LAB_ACCOUNT)"
+[[ "$out" == *"rc=0 A=$ex_acct"* ]] && ok "a symlink to a private file is read" || bad "symlink: $out"
+# A file another user owns is refused too, since its owner can rewrite it whatever its mode.
+other=""
+for c in /etc/hostname /etc/passwd; do [[ -f "$c" && ! -O "$c" ]] && other="$c" && break; done
+if [[ -n "$other" ]]; then
+  out="$(load GPUAAS_LAB_ENV="$other" -- LAB_ACCOUNT)"
+  [[ "$out" == *"is not owned by $(id -un)"*"rc=1"* ]] && ok "a file another user owns is refused" || bad "owner: $out"
+else
+  echo "skip: no file owned by another user to point at (running as its owner)"
+fi
+
 mkdir -p "$work/home/.config/gpuaas"
 printf 'LAB_ACCOUNT=444455556666\n' >"$work/home/.config/gpuaas/lab.env"
 chmod 600 "$work/home/.config/gpuaas/lab.env"
