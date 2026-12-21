@@ -50,7 +50,7 @@
 1	ff7e339d54f0cdf1	docs/superpowers/specs/2026-10-22-staged-admission-feasibility-memo.md
 1	8955e86ac0b0daa9	docs/superpowers/specs/2026-10-24-c3-headroom-calibration.md
 3	2bebc810699d9903	docs/superpowers/specs/2026-10-25-c3-headroom-main.md
-7	2fb5f09c0a74679e	docs/superpowers/specs/2026-10-27-four-gpu-nccl-design.md
+8	53b9a518a992ae16	docs/superpowers/specs/2026-10-27-four-gpu-nccl-design.md
 3	6e42004fce45cd62	docs/superpowers/specs/2026-10-27-gpu-fault-reaction-design.md
 1	1a8359b16a4637de	docs/superpowers/specs/2026-11-01-decision-records.md
 1	3ffef926733333df	docs/superpowers/specs/2026-11-01-failure-matrix.md

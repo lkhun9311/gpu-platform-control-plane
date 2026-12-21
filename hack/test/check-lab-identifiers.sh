@@ -66,6 +66,9 @@ refused "an account as a bucket suffix" "s3 cp x s3://gpufault-gpu-$acct/y" "aws
 refused "an account beside the word account" "ACCOUNT_WANT=$acct" "aws account" "$acct"
 refused "an instance id" "launched $inst" "aws resource id" "$inst"
 refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
+# A hyphen or an underscore joins a resource id to a name, as in node-<instance-id>.log, so it is a boundary like a space.
+refused "an instance id after a hyphen" "wrote node-$inst.log" "aws resource id" "$inst"
+refused "an instance id after an underscore" "wrote node_$inst.log" "aws resource id" "$inst"
 refused "an EC2 host name" "nodeName: ip-10-1-""22-33" "ec2 host name" "22-33"
 refused "a private address" "dial tcp 10.1.""22.33:8090" "ipv4 address" "22.33"
 refused "a public address" "from 3.35.""200.7" "ipv4 address" "200.7"
@@ -192,6 +195,14 @@ commit deep
 out="$(scan)"
 [[ "$out" == *"run/evidence.tgz could not be read (NestedArchiveLimit)"*"rc=1" ]] &&
   ok "an archive nested beyond the depth limit fails as unchecked" || bad "deep: $out"
+# The same boundary holds in a tar member's name.
+mkdir -p "$work/nodeb"
+printf 'clean\n' >"$work/nodeb/node-$inst.log"
+tar -czf "$repo/run/evidence.tgz" -C "$work/nodeb" "node-$inst.log"
+commit tar-node
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1 identifier(s)"*"node-<instance-id>.log:name"*"(aws resource id)"*"rc=1" && "$out" != *"$inst"* ]] &&
+  ok "a tar member named node-<instance-id>.log is found, masked" || bad "tar node: $out"
 # The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
 mkdir -p "$work/tf"
 printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"

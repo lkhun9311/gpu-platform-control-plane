@@ -61,8 +61,9 @@ TERRAFORM_SUFFIXES = (".tf", ".tfvars", ".hcl")
 # A sibling project found that every twelve-digit match its scan made was such a tail.
 UUID_HEAD = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-$")
 
+# A hyphen or an underscore before the id is a boundary, since node-<instance-id>.log is how a log is named after a host.
 RESOURCE_ID = re.compile(
-    r"(?<![A-Za-z0-9_-])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})(?![0-9a-zA-Z])"
+    r"(?<![A-Za-z0-9])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})(?![0-9a-zA-Z])"
 )
 EC2_HOST = re.compile(r"(?<![A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
 # A version pin after == has four dotted numbers too, so one after a version operator is not read as an address.
