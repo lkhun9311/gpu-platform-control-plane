@@ -68,6 +68,21 @@ stop_sampler() {
   rm -f "$D/.stop-sampling"
   SAMPLER=""
 }
+# save_live_rows copies the cell's live rows out of the collector as live-raw.partial.jsonl, when a replay was started.
+# The replay appends each request's row there as it ends and writes raw.jsonl only when it finishes, so a replay cut short
+# leaves its completed requests only in the live file, and the collector is deleted after the study.
+# The partial name keeps every reader of raw.jsonl from counting these rows as a cell's.
+# A copy that fails leaves an earlier one in place rather than an empty file.
+save_live_rows() {
+  [[ -n "${REPLAY_NAME:-}" ]] || return 0
+  if k -n "$COLLECTOR_NS" cp "collector:/study/live-raw-$REPLAY_NAME.jsonl" "$D/.live-raw.copy" >>"$OUT/run.log" 2>&1 &&
+    [[ -s "$D/.live-raw.copy" ]]; then
+    mv "$D/.live-raw.copy" "$D/live-raw.partial.jsonl"
+  else
+    rm -f "$D/.live-raw.copy"
+    log "could not copy live-raw-$REPLAY_NAME.jsonl out of the collector"
+  fi
+}
 # cancel_replay ends the cell's replay in the collector, if one was started, and waits until none runs there.
 # The replay runs under nohup, so a runner that stops without this leaves it sending the cell's requests, with the
 # premium tenant's key, into whatever phase runs next.
@@ -85,6 +100,8 @@ cancel_replay() {
     sleep 1
   done
   # Deleting the collector ends every process in it, so it is the last resort once the replay ignores its signal.
+  # It also deletes the live rows, so they are copied out first.
+  save_live_rows
   if k -n "$COLLECTOR_NS" delete pod collector --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
     log "the replay did not stop within 30 s, so the collector was deleted"
     REPLAY_STARTED=0
@@ -97,6 +114,7 @@ stop() {
   stop_sampler
   local why="$*"
   cancel_replay || why+="; the replay in the collector could not be confirmed stopped"
+  save_live_rows
   printf '%s\n' "$why" >"$OUT/STOPPED"
   # Scored even so, because the scorer names every cell that is missing and the rows already written stay evidence.
   python3 "$HERE/score_pool.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
@@ -470,6 +488,7 @@ for seed in "${SEEDS[@]}"; do
     name="$seed-$arm"
     D="$OUT/cells/$name"
     REPLAY_STARTED=0
+    REPLAY_NAME=""
     if (($(date +%s) + CELL_BUDGET + TEARDOWN_RESERVE > STUDY_DEADLINE)); then
       stop "cell $name would not finish before the teardown reserve; the remaining cells are not started"
     fi
@@ -536,6 +555,7 @@ for seed in "${SEEDS[@]}"; do
         engine2Node=sys.argv[8], gatewayUID=sys.argv[9]), open(sys.argv[10], "w"), indent=1, sort_keys=True)' \
       "$name" "$(date +%s%N)" "$E1" "$U1" "$N1" "$E2" "$U2" "$N2" "$GU" "$D/cell.json"
     REPLAY_STARTED=1
+    REPLAY_NAME="$name"
     in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||

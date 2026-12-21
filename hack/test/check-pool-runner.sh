@@ -14,7 +14,8 @@
 # WHAT IT REFUSES
 #
 #   - a sampler or a replay still running after the runner ends on TERM, on HUP, on an unexpected error or on a stop
-#     during the replay
+#     during the replay, or a replay cancelled without its live rows copied out first, including when the collector
+#     has to be deleted
 #   - a cell accepted after its replay when an engine's Pod changed or moved, a Pod other than the arm's engines runs in
 #     a study namespace, including one of an engine the study never registered, or a tenant resolves to other than one
 #     policy in the arm's namespace
@@ -62,25 +63,34 @@ end_with() {
 		in_collector() {
 			case "$*" in
 				*pgrep*) if kill -0 "$(cat "$D/replay.pid")" 2>/dev/null; then echo running; else echo stopped; fi ;;
-				*pkill*) kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
+				*pkill*) [[ "$3" == ignored ]] || kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
 			esac
 		}
-		k() { return 1; }
+		# The stub collector holds the replay'"'"'s live rows until it is deleted, which also ends the replay.
+		k() {
+			case "$*" in
+				*" cp collector:/study/live-raw-stub.jsonl "*) [[ ! -e "$D/collector-gone" ]] && echo "{\"index\": 0}" >"${*: -1}" ;;
+				*" delete pod collector"*) kill "$(cat "$D/replay.pid")" 2>/dev/null; touch "$D/collector-gone" ;;
+				*) return 1 ;;
+			esac
+		}
+		name=stub
 		(sleep 300 >/dev/null 2>&1 & echo $! >"$D/replay.pid")
-		REPLAY_STARTED=1
+		REPLAY_STARTED=1 REPLAY_NAME=stub
 		eval "$(sed "s/^    //" "$2")"
 		echo "$SAMPLER" >"$D/sampler.pid"
 		sleep 1
 		case "$3" in
 			TERM|HUP) kill -s "$3" $$; sleep 30 & wait $! ;;
 			error) false ;;
-			stop) stop "cell stub: the replay exited without finishing" ;;
+			stop|ignored) stop "cell stub: the replay exited without finishing" ;;
 		esac
 	' _ "$WORK/exit.sh" "$WORK/start.sh" "$1" >/dev/null 2>&1
 	echo "$(cat "$d/cell/sampler.pid" 2>/dev/null) $(cat "$d/cell/replay.pid" 2>/dev/null)"
 }
 
-for how in TERM HUP error stop; do
+# "ignored" is a replay that survives its signal, so the collector is deleted, which takes 30 s of retries first.
+for how in TERM HUP error stop ignored; do
 	say "the runner ends on $how during the replay"
 	read -r pid rpid <<<"$(end_with "$how")"
 	if [[ -z "$pid" || -z "$rpid" ]]; then
@@ -100,6 +110,8 @@ for how in TERM HUP error stop; do
 	else
 		ok "the replay had been cancelled"
 	fi
+	[[ -s "$WORK/$how/cell/live-raw.partial.jsonl" ]] && ok "the replay's live rows were kept as live-raw.partial.jsonl" ||
+		bad "the replay's live rows were not copied out before the runner ended"
 done
 
 say "the cell's topology is checked again after the replay"
