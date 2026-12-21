@@ -185,7 +185,8 @@ def decode(data):
     """Return the bytes as text, or None for bytes that are not text."""
     if b"\0" in data[:8192]:
         return None
-    return data.decode("utf-8", errors="replace")
+    # Undecodable bytes become lone surrogates rather than U+FFFD, so --redact can write them back exactly as they were.
+    return data.decode("utf-8", errors="surrogateescape")
 
 
 def unpack(name, data):
@@ -388,7 +389,7 @@ def redact_tree(top):
             new, counts = redact_text(text, path)
             if not counts:
                 continue
-            data = new.encode("utf-8")
+            data = new.encode("utf-8", errors="surrogateescape")
             if path.endswith(".gz"):
                 data = gzip.compress(data, mtime=0)
             elif path.endswith(".xz"):

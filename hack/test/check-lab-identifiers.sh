@@ -293,6 +293,15 @@ if [[ "$out" == "redacted under "*"/red: 2 aws account, 2 aws resource id, 1 ec2
 else
   bad "redact: $out / $body"
 fi
+# A log is not always UTF-8, and a redaction rewrites the file, so every byte it does not replace must come back unchanged.
+mkdir -p "$red/bytes"
+printf 'latin1 \xe9\xff role arn:aws:iam::%s:role/x\n' "$acct" >"$red/bytes/log.txt"
+LAB_ACCOUNT="$acct" python3 "$check" --redact "$red" >/dev/null 2>&1
+got="$(od -An -c "$red/bytes/log.txt" | tr -s ' \n' ' ')"
+want="$(printf 'latin1 \xe9\xff role arn:aws:iam::<lab-account>:role/x\n' | od -An -c | tr -s ' \n' ' ')"
+[[ "$got" == "$want" ]] && ok "--redact keeps the bytes it cannot decode and replaces only the identifier" ||
+  bad "redact bytes: got [$got] want [$want]"
+rm -rf "${red:?}/bytes"
 # A name is not rewritten, since a scorer may read it, so one that holds an identifier fails the redaction.
 mkdir -p "$red/$host"
 printf 'clean\n' >"$red/$host/log.txt"
