@@ -362,8 +362,8 @@ def scan_one(item):
         if not os.path.isfile(full):
             return p, named, None
         if p == ALLOWLIST:
-            # The allowlist's path fields repeat tracked paths, which are counted against those paths already.
-            # Its comments are free text, so they are read like any other file.
+            # Its path fields are refused by load_allowlist when they hold an identifier, so only the comments are read here.
+            # The comments are free text, so they are read like any other file.
             with open(full, encoding="utf-8") as f:
                 text = "".join(line for line in f if line.startswith("#"))
             return p, named + [("comment", kind, value) for _, kind, value in text_hits(text, p, lab)], None
@@ -381,14 +381,14 @@ def digest(hits):
     return h.hexdigest()[:16]
 
 
-def redact_text(text, path):
+def redact_text(text, path, lab=None):
     """Return the text with every identifier replaced, and the number replaced per kind."""
     spans = []
     for name, hits in KINDS:
         for pos, value in hits(text, path):
             spans.append((pos, pos + len(value), placeholder(name, value), name))
     # The lab account is also replaced where no context marks it, since a runner knows the exact value it must hide.
-    lab = lab_account()
+    lab = lab_account() if lab is None else lab
     if lab:
         for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
             spans.append((m.start(), m.end(), "<lab-account>", "aws account"))
@@ -468,6 +468,19 @@ def account_tag(lab):
     return hashlib.sha256(f"check-lab-identifiers bare:{lab}".encode()).hexdigest()[:4]
 
 
+def list_key(path):
+    """Return the allowlist's name for a tracked path: the path itself, or a masked path and a tag when it holds an identifier."""
+    # The allowlist is published, so a path naming an instance would be published again by its own line.
+    # The masked path keeps the line readable, and the tag tells apart the paths that mask alike.
+    # Four hex digits are too few to give back even an eight-digit resource id, as with the bare tag.
+    # The key does not depend on the lab account, so every checkout reads the same list.
+    if not text_hits(rooted(path), path):
+        return path
+    shown = redact_text(rooted(path), path, "")[0]
+    shown = shown if path.startswith("/") or not shown.startswith("/") else shown[1:]
+    return shown + "#" + hashlib.sha256(f"check-lab-identifiers path:{path}".encode()).hexdigest()[:4]
+
+
 def load_allowlist(root):
     """Return {path: (count, digest)} and {tag: {path: bare count}} from the allowlist."""
     allowed, allowed_bare = {}, {}
@@ -477,6 +490,11 @@ def load_allowlist(root):
             if not line or line.startswith("#"):
                 continue
             fields = line.split("\t")
+            # A line naming a path in the clear would publish the identifier the scan exists to keep out.
+            kinds = sorted({kind for _, kind, _ in text_hits(rooted(fields[-1]), fields[-1])})
+            if kinds:
+                raise SystemExit(f"{ALLOWLIST}:{n}: the path holds an identifier ({', '.join(kinds)}); "
+                                 "list it by the key --print-allowlist prints")
             if fields[0] == "bare":
                 # A bare match is always the lab account itself, so its count and the account's tag pin it.
                 if (len(fields) != 4 or not re.fullmatch(r"[0-9a-f]{4}", fields[1]) or not fields[2].isdigit()
@@ -551,6 +569,15 @@ def main():
             if len(counted) != len(hits):
                 bare[p] = [h for h in hits if h[1] == "bare lab account"]
 
+    # The allowlist names a file by its key, so the scan's results are keyed the same way before they are compared.
+    keyed, shared = {}, set()
+    for p in sorted(set(found) | set(bare)):
+        k = list_key(p)
+        if keyed.setdefault(k, p) != p:
+            shared.add(k)
+    found = {list_key(p): hits for p, hits in found.items()}
+    bare = {list_key(p): hits for p, hits in bare.items()}
+
     if args.print_allowlist:
         for p in sorted(found):
             print(f"{len(found[p])}\t{digest(found[p])}\t{p}")
@@ -568,6 +595,9 @@ def main():
     for p, e in unreadable:
         print(f"FAIL: {masked(p)} could not be read ({e}), so its content was not checked")
         failures += 1
+    for k in sorted(shared):
+        print(f"FAIL: two files share the key {k}, so their counts cannot be told apart; rename one")
+        failures += 1
     for p in sorted(set(found) | set(allowed)):
         hits = found.get(p, [])
         have = len(hits)
@@ -576,7 +606,7 @@ def main():
             continue
         failures += 1
         # The path is printed masked, because an identifier in a file's name would otherwise reach the CI log whole.
-        shown = masked(p)
+        shown = masked(keyed.get(p, p))
         if want == 0:
             print(f"FAIL: {shown} holds {have} identifier(s) and is not in {ALLOWLIST}")
         elif have == 0:
@@ -594,7 +624,7 @@ def main():
         if have == want:
             continue
         failures += 1
-        shown = masked(p)
+        shown = masked(keyed.get(p, p))
         print(f"FAIL: {shown} holds the lab account {have} time(s) with no AWS context, {ALLOWLIST} allows exactly {want}")
         for loc, _, _ in bare.get(p, [])[:3]:
             print(f"  {shown}:{loc}: (bare lab account)")

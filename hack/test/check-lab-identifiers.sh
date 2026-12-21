@@ -330,11 +330,57 @@ badlist() {
   commit "drop $1"
   [[ "$out" == *"$3"*"rc=1" && "$out" != *"$host"* ]] && ok "$1 is refused with its path masked" || bad "$1: $out"
 }
-badlist "an orphan bare line" "$(printf 'bare\tab12\t1\trun/%s.txt' "$host")"$'\n' "run/ip-<ip>.txt has a bare line but no line of its own"
-badlist "a doubled bare line" "$(printf '1\t0123456789abcdef\trun/%s.txt\nbare\tab12\t1\trun/%s.txt\nbare\tab12\t1\trun/%s.txt' "$host" "$host" "$host")"$'\n' \
-  "run/ip-<ip>.txt has two bare lines for one account"
-badlist "a doubled path line" "$(printf '1\t0123456789abcdef\trun/%s.txt\n1\t0123456789abcdef\trun/%s.txt' "$host" "$host")"$'\n' \
-  "run/ip-<ip>.txt is listed twice"
+badlist "an orphan bare line" "$(printf 'bare\tab12\t1\trun/ip-<ip>.txt#ab12')"$'\n' "run/ip-<ip>.txt#ab12 has a bare line but no line of its own"
+badlist "a doubled bare line" "$(printf '1\t0123456789abcdef\trun/ip-<ip>.txt#ab12\nbare\tab12\t1\trun/ip-<ip>.txt#ab12\nbare\tab12\t1\trun/ip-<ip>.txt#ab12')"$'\n' \
+  "run/ip-<ip>.txt#ab12 has two bare lines for one account"
+badlist "a doubled path line" "$(printf '1\t0123456789abcdef\trun/ip-<ip>.txt#ab12\n1\t0123456789abcdef\trun/ip-<ip>.txt#ab12')"$'\n' \
+  "run/ip-<ip>.txt#ab12 is listed twice"
+# The allowlist is public, so a line that repeats a path holding an identifier would publish it; such a line is refused.
+badlist "a path line holding an identifier" "$(printf '1\t0123456789abcdef\trun/%s.txt' "$host")"$'\n' \
+  "hack/lab-identifiers.allow:"
+badlist "a bare line holding an identifier" "$(printf '1\t0123456789abcdef\trun/ip-<ip>.txt#ab12\nbare\tab12\t1\trun/%s.txt' "$host")"$'\n' \
+  "the path holds an identifier (ec2 host name)"
+out="$(printf '1\t0123456789abcdef\trun/%s.txt\n' "$host" >>"$repo/hack/lab-identifiers.allow"; commit raw-path; scan)"
+cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
+commit drop-raw-path
+[[ "$out" == *"the path holds an identifier (ec2 host name)"* ]] && ok "the refusal names the kind" || bad "raw path kind: $out"
+# A file whose own path holds an identifier is listed by its masked path and a short tag of the real one.
+mkdir -p "$repo/run/$inst"
+printf 'one %s\n' "$inst" >"$repo/run/$inst/log.txt"
+commit keyed
+{ printf '# header\n'; python3 "$check" --root "$repo" --print-allowlist; } >"$work/allow.keyed"
+cp "$work/allow.keyed" "$repo/hack/lab-identifiers.allow"
+commit keyed-listed
+out="$(scan)"
+[[ "$out" == *"2 grandfathered file(s)"*"rc=0" && "$(cat "$work/allow.keyed")" != *"$inst"* &&
+  "$(cat "$work/allow.keyed")" =~ run/\<instance-id\>/log\.txt#[0-9a-f]{4} ]] &&
+  ok "a file whose path holds an identifier is listed by a key that does not repeat it" || bad "keyed: $out / $(cat "$work/allow.keyed")"
+printf 'two %s\n' "$inst" >>"$repo/run/$inst/log.txt"
+commit keyed-grown
+out="$(scan)"
+[[ "$out" == *"run/<instance-id>/log.txt holds 3 identifier(s), hack/lab-identifiers.allow allows exactly 2"*"rc=1" && "$out" != *"$inst"* ]] &&
+  ok "a keyed file that gains one fails" || bad "keyed grown: $out"
+# Two paths that mask alike and share a tag cannot be told apart by their key, so the check refuses rather than pool them.
+twin="$(python3 -c '
+import hashlib, sys
+want = hashlib.sha256(("check-lab-identifiers path:run/" + sys.argv[1] + "/log.txt").encode()).hexdigest()[:4]
+n = 0
+while True:
+    cand = "i-0" + format(n, "016x")
+    if cand != sys.argv[1] and hashlib.sha256(("check-lab-identifiers path:run/" + cand + "/log.txt").encode()).hexdigest()[:4] == want:
+        print(cand)
+        break
+    n += 1
+' "$inst")"
+mkdir -p "$repo/run/$twin"
+printf 'one %s\n' "$inst" >"$repo/run/$twin/log.txt"
+commit keyed-twin
+out="$(scan)"
+[[ "$out" == *"share the key run/<instance-id>/log.txt#"*"rc=1" && "$out" != *"$inst"* && "$out" != *"$twin"* ]] &&
+  ok "two files sharing one key are refused" || bad "keyed twin: $out"
+rm -rf "${repo:?}/run/$inst" "${repo:?}/run/$twin"
+cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
+commit keyed-dropped
 printf 'two %s\n' "$inst" >>"$repo/run/old.txt"
 commit grown
 out="$(scan)"
