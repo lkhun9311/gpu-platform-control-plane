@@ -120,7 +120,11 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         authorize(caller, namespace, false);
         // The namespace may have passed to another tenant while the object was read, and the status carries that
         // tenant's UID and condition message, so the check is made again before anything is returned.
-        return findOwned(caller, namespace, name, false).status();
+        DeploymentState state = findOwned(caller, namespace, name, false);
+        // A finalizer can hold a deleted object readable with its Ready status while its replicas go away.
+        // The stream ends on READY, so a reading from such an object is refused instead of reported.
+        requireNotDeleting(state);
+        return state.status();
     }
 
     /**

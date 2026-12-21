@@ -662,6 +662,24 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
+     * A finalizer keeps a deployment whose deletion has begun readable with its UID, generation and Ready status.
+     * Its replicas are on their way out, so the stream must not end on READY for it.
+     */
+    @Test
+    fun aDeploymentBeingDeletedDoesNotStreamReady() {
+        create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val objects = client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace("serving-a")
+        val held = obj()
+        held.metadata.finalizers = mutableListOf("example.com/hold")
+        objects.resource(held).update()
+        delete()
+        assertThat(obj().metadata.deletionTimestamp).isNotNull()
+
+        assertCode(statusOf { streamFirst("alice") }, Status.Code.FAILED_PRECONDITION)
+    }
+
+    /**
      * A deployment deleted and created again from an exported manifest carries the old object's release annotations.
      * The kept release preceded a release on the old object, not on this one, so restoring it would put back a model
      * this object never served.
