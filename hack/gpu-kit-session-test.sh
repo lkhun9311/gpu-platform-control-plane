@@ -280,6 +280,30 @@ mcheck "mutant: a launch that releases the lock right after taking it is caught"
 check "the launch asks EC2 to terminate, not stop, on the instance's own shutdown" \
   "command grep -qF -- '--instance-initiated-shutdown-behavior terminate' '$ROOT/hack/lib/spot-run.sh'"
 
+# A lab file others can read loads with a warning on stderr, and an account line that took stderr in put the warning into ACCOUNT.
+# The sweeper's ARN check then compared against warning text and refused valid credentials.
+# The fake EC2's account, assembled at run time so this check adds no twelve-digit literal.
+fake_acct="1111""22223333"
+# account_of SCRIPT: ACCOUNT as SCRIPT's own account line sets it, from a lab file of mode 644 with no LAB_ACCOUNT in the environment.
+account_of() {
+  local line
+  line=$(command grep -m1 '^ACCOUNT=$(spot_account' "$1") || return 1
+  printf 'LAB_ACCOUNT=%s\n' "$fake_acct" >"$WORK/lab644.env" && chmod 644 "$WORK/lab644.env"
+  (
+    unset LAB_ACCOUNT
+    export GPUAAS_LAB_ENV="$WORK/lab644.env" PATH="$WORK/awsbin:$PATH"
+    fail() { echo "refused: $*"; exit 1; }
+    . "$ROOT/hack/lib/spot-run.sh" || exit 1
+    eval "$line"
+    printf '%s' "$ACCOUNT"
+  ) 2>"$WORK/account.err"
+}
+check "a lab file others can read is warned about and still yields the bare account" \
+  "[ \"\$(account_of '$S')\" = $fake_acct ] && command grep -qF 'has mode 644' '$WORK/account.err'"
+m=$(mutant accountstderr 's/^ACCOUNT=$(spot_account) /ACCOUNT=$(spot_account 2>\&1) /')
+mcheck "mutant: an account line that takes stderr in carries the warning into the account, and the check catches it" \
+  "[ \"\$(account_of '$m')\" != $fake_acct ]"
+
 # ---------------------------------------------------------------- the termination path
 mkdir -p "$WORK/end"
 # ends SCRIPT STATE [TERMINATE_FAIL]: the exit status and record of SCRIPT's --end-instance against a fake EC2 answering STATE.
