@@ -419,6 +419,14 @@ want="$(printf 'latin1 \xe9\xff role arn:aws:iam::<lab-account>:role/x\n' | od -
 [[ "$got" == "$want" ]] && ok "--redact keeps the bytes it cannot decode and replaces only the identifier" ||
   bad "redact bytes: got [$got] want [$want]"
 rm -rf "${red:?}/bytes"
+# hack/check-evidence-identifiers.sh refuses every home path, so --redact replaces even the generic ones the scan lets through.
+mkdir -p "$red/gen"
+printf 'ran /%s/%s/x and /%s/%s/y\n' home ubuntu home runner >"$red/gen/run.log"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+body="$(cat "$red/gen/run.log")"
+[[ "$out" == *"2 home directory"*"rc=0" && "$body" == "ran <home>/x and <home>/y" ]] &&
+  ok "--redact replaces a generic home path as the evidence check refuses it" || bad "redact generic home: $out / $body"
+rm -rf "${red:?}/gen"
 # A teardown log holds the assumed-role ARN, whose role name the evidence check refuses, so --redact replaces it too.
 mkdir -p "$red/sso"
 printf 'caller arn:aws:sts::%s:assumed-role/%s/x\n' "$acct" "$sso" >"$red/sso/tagged-before-destroy.txt"

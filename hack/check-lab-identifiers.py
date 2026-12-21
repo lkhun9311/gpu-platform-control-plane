@@ -387,6 +387,11 @@ def redact_text(text, path, lab=None):
     for name, hits in KINDS:
         for pos, value in hits(text, path):
             spans.append((pos, pos + len(value), placeholder(name, value), name))
+    # hack/check-evidence-identifiers.sh refuses every home path, the generic ones the scan lets through included.
+    # A run archive is held to that check, so the redactor replaces them too and its success means the archive passes.
+    for m in HOME.finditer(text):
+        if m.group(2) in GENERIC_HOMES:
+            spans.append((m.start(), m.end(), PLACEHOLDERS["home directory"], "home directory"))
     # The lab account is also replaced where no context marks it, since a runner knows the exact value it must hide.
     lab = lab_account() if lab is None else lab
     if lab:
