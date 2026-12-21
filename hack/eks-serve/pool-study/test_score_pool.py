@@ -258,13 +258,14 @@ class EmbeddedProgramsTest(unittest.TestCase):
             for p in programs:
                 compile(p, name, "exec")
 
-    def test_the_pool_phase_finds_an_earlier_phases_policy_for_its_tenants(self):
-        # A routing phase leaves prefix-study-premium for premium-1; the pool runner would then see two policies.
+    def test_the_pool_phase_finds_every_other_policy_for_its_tenants(self):
+        # The phase deletes prefix-study-premium first, so any name this finds afterwards is one it refuses to start on.
+        # hack/test/check-gpucase-pool-phase.sh drives the deletion and the refusal.
         import subprocess
         here = os.path.dirname(os.path.abspath(__file__))
         with open(os.path.join(here, "..", "gpu-case", "run.sh")) as f:
             text = f.read()
-        program = re.search(r'stale="\$\(k get gpuquotapolicy -o json[^|]*\| python3 -c \'(.*?)\'\)"', text, re.S).group(1)
+        program = re.search(r'foreign="\$\(k get gpuquotapolicy -o json[^|]*\| python3 -c \'(.*?)\'\)"', text, re.S).group(1)
         items = [{"metadata": {"name": n}, "spec": {"tenant": t}} for n, t in (
             ("prefix-study-premium", "premium-1"), ("pool-premium-1", "premium-1"), ("pool-standard-noisy", "standard-noisy"),
             ("other-team", "team-b"), ("old-noisy", "standard-noisy"))]

@@ -47,6 +47,8 @@ git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt" 2>&1
 summary=()
 # Each phase sets this on any outcome short of complete, so the session never reports a partial case as done.
 failed=0
+# Set when the pool phase could not delete its tenant policies, which would decide a later routing phase's routes.
+pool_policies_left=""
 
 # budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
 budget_after() {
@@ -72,6 +74,11 @@ fi
 for phase in $PHASES; do
   case "$phase" in
     routing)
+      if [[ -n "$pool_policies_left" ]]; then
+        summary+=("routing: not started, the pool phase's tenant policies may still route premium-1")
+        failed=1
+        continue
+      fi
       log "routing: $CELLS"
       if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
         TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
@@ -86,6 +93,11 @@ for phase in $PHASES; do
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
       ;;
     routing2x2)
+      if [[ -n "$pool_policies_left" ]]; then
+        summary+=("routing2x2: not started, the pool phase's tenant policies may still route premium-1")
+        failed=1
+        continue
+      fi
       # Its cells and order are the runner's ROUTING_STUDY=2x2 registration; this phase only selects it.
       # It writes to the same prefix-route-study directory, so it and the four-cell routing phase are never run together.
       if [[ " $PHASES " == *" routing "* ]]; then
@@ -169,21 +181,28 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
-      # A routing phase leaves its tenants' policies, and a second policy for the same tenant would fail the pool runner's
-      # one-policy-per-tenant check after its engines were paid for.
-      stale="$(k get gpuquotapolicy -o json 2>>"$OUT/run.log" | python3 -c '
+      # The routing study leaves prefix-study-premium on premium-1, and a second policy for one tenant would fail the pool
+      # runner's one-policy-per-tenant check after its engines were paid for.
+      # That policy is the only one a phase of this case creates for the pool's tenants, so it is the only one deleted.
+      if ! k delete gpuquotapolicy prefix-study-premium --ignore-not-found --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
+        summary+=("pool: not started, the routing study's policy prefix-study-premium could not be deleted")
+        failed=1
+        continue
+      fi
+      # Any other policy on the pool's tenants belongs to someone else, so the phase refuses rather than delete it.
+      if ! foreign="$(k get gpuquotapolicy -o json 2>>"$OUT/run.log" | python3 -c '
 import json, sys
 for p in json.load(sys.stdin)["items"]:
     if p["spec"]["tenant"] in ("premium-1", "standard-noisy") and not p["metadata"]["name"].startswith("pool-"):
-        print(p["metadata"]["name"])')" || stale=""
-      if [[ -n "$stale" ]]; then
-        # shellcheck disable=SC2086
-        k delete gpuquotapolicy $stale --wait=true --timeout=120s >>"$OUT/run.log" 2>&1 || {
-          summary+=("pool: not started, an earlier phase's tenant policies ($stale) could not be deleted")
-          failed=1
-          continue
-        }
-        log "pool: deleted the earlier phase's tenant policies: $stale"
+        print(p["metadata"]["name"])')"; then
+        summary+=("pool: not started, the tenant policies could not be read")
+        failed=1
+        continue
+      fi
+      if [[ -n "$foreign" ]]; then
+        summary+=("pool: not started, policies no phase of the case created hold its tenants: ${foreign//$'\n'/ }")
+        failed=1
+        continue
       fi
       log "pool: six cells of the pooled-against-dedicated study"
       if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
@@ -197,6 +216,16 @@ for p in json.load(sys.stdin)["items"]:
       for e in pool-premium/qwen-premium pool-contender/qwen-contender pool-shared/qwen-a pool-shared/qwen-b; do
         k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 || true
       done
+      # The gateway resolves a tenant to its oldest policy, so pool-premium-1 left behind would send a later routing phase's
+      # premium-1 requests to the pool's scaled-down namespace instead of prefix-route.
+      if k delete gpuquotapolicy pool-premium-1 pool-standard-noisy --ignore-not-found --wait=true --timeout=120s \
+        >>"$OUT/run.log" 2>&1; then
+        pool_policies_left=""
+      else
+        log "pool: its tenant policies could not be deleted"
+        pool_policies_left=1
+        failed=1
+      fi
       summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
       ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;

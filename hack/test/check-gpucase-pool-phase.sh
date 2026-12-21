@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Drives the GPU case's pool phase (hack/eks-serve/gpu-case/run.sh) against a stub kubectl and stub study runners.
+#
+# WHY THIS EXISTS
+#
+# The pool phase clears tenant policies before its runner and leaves its own behind, and both touch objects that other
+# phases and other people read.
+# The gateway resolves a tenant to its oldest GPUQuotaPolicy, so a policy left for premium-1 or standard-noisy decides
+# where a later phase's requests go.
+#
+# WHAT IT REFUSES
+#
+#   - a pool phase that deletes a tenant policy no phase of the case created
+#   - a pool phase that starts its runner while such a policy still holds one of its tenants
+#   - a pool phase that starts its runner when the policies cannot be read
+#   - a routing phase after the pool phase that starts while the pool's policies are still there, whether the pool
+#     runner finished or stopped, or the policies could not be deleted
+#
+# WHAT IT DOES NOT ESTABLISH
+#
+# That a real API server deletes the policies within the timeout; the stub deletes at once.
+set -uo pipefail
+
+cd "$(dirname "$0")/../.." || exit 1
+
+failures=0
+say() { echo; echo "== $*"; }
+ok() { echo "   ok: $*"; }
+bad() {
+	echo "   FAIL: $*" >&2
+	failures=$((failures + 1))
+}
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# The stub kubectl keeps the cluster's GPUQuotaPolicies as one name=tenant line each in $STATE.
+mkdir -p "$WORK/bin"
+cat >"$WORK/bin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+echo "kubectl $*" >>"$CALLS"
+args=()
+for a in "$@"; do
+  case "$a" in --context|--context=*|--request-timeout=*) ;; *) args+=("$a") ;; esac
+done
+set -- "${args[@]}"
+[[ "$1" == "$CONTEXT_NAME" ]] && shift
+case "$*" in
+  "get gpuquotapolicy -o json")
+    [[ -n "${FAIL_POLICY_READ:-}" ]] && exit 1
+    python3 -c '
+import json, sys
+items = []
+for line in open(sys.argv[1]).read().split():
+    n, t = line.split("=")
+    items.append({"metadata": {"name": n}, "spec": {"tenant": t}})
+print(json.dumps({"items": items}))' "$STATE" ;;
+  "delete gpuquotapolicy "*)
+    [[ -n "${FAIL_POOL_DELETE:-}" && "$*" == *pool-premium-1* ]] && exit 1
+    shift 2
+    for n in "$@"; do
+      [[ "$n" == --* ]] && continue
+      grep -v "^$n=" "$STATE" >"$STATE.new"; mv "$STATE.new" "$STATE"
+    done ;;
+  *" get pod "*) : ;;
+  *) : ;;
+esac
+EOF
+chmod +x "$WORK/bin/kubectl"
+
+# A copy of the tree run.sh reads, with each study runner replaced by one that records the policies it found.
+TREE="$WORK/tree"
+mkdir -p "$TREE/hack/eks-serve/gpu-case" "$TREE/hack/eks-serve/pool-study" "$TREE/hack/eks-serve/prefix-route-study"
+cp hack/eks-serve/gpu-case/run.sh hack/eks-serve/gpu-case/triton.sh "$TREE/hack/eks-serve/gpu-case/"
+cat >"$TREE/hack/eks-serve/pool-study/run.sh" <<'EOF'
+#!/usr/bin/env bash
+sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/pool-saw.txt"
+printf 'pool-premium-1=premium-1\npool-standard-noisy=standard-noisy\n' >>"$STATE"
+mkdir -p "$EXDIR/pool-study"
+if [[ -n "${POOL_STOPS:-}" ]]; then echo "stub stop" >"$EXDIR/pool-study/STOPPED"; exit 1; fi
+echo "verdict: stub" >"$EXDIR/pool-study/verdict.txt"
+EOF
+cat >"$TREE/hack/eks-serve/prefix-route-study/run.sh" <<'EOF'
+#!/usr/bin/env bash
+sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/routing-saw.txt"
+echo "prefix-study-premium=premium-1" >>"$STATE"
+EOF
+printf 'print("verdict: stub")\n' >"$TREE/hack/eks-serve/gpu-case/score_routing.py"
+chmod +x "$TREE"/hack/eks-serve/*/run.sh
+
+# run_case NAME PHASES POLICIES...: runs run.sh with the stub cluster holding POLICIES and prints its exit status.
+run_case() {
+	local name=$1 phases=$2
+	shift 2
+	local d="$WORK/$name"
+	mkdir -p "$d/ex"
+	printf '%s\n' "$@" >"$d/state"
+	PATH="$WORK/bin:$PATH" CALLS="$d/calls" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
+		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE=$(($(date +%s) + 100000)) TEARDOWN_RESERVE=0 GPUCASE_PHASES="$phases" \
+		bash "$TREE/hack/eks-serve/gpu-case/run.sh" >"$d/out" 2>&1
+	echo $?
+}
+
+say "a tenant policy no phase created is left alone, and the pool runner does not start"
+rc=$(run_case foreign pool "team-x-premium=premium-1" "other=team-b")
+grep -q "^team-x-premium=premium-1$" "$WORK/foreign/state" && ok "team-x-premium is still there" ||
+	bad "the pool phase deleted team-x-premium, a policy it did not create"
+[[ ! -e "$WORK/foreign/pool-saw.txt" ]] && ok "the pool runner was not started" ||
+	bad "the pool runner started with a foreign policy on premium-1"
+((rc != 0)) && grep -q "pool: not started" "$WORK/foreign/ex/gpu-case/verdict.txt" && ok "the case failed and says why" ||
+	bad "exit $rc, verdict: $(cat "$WORK/foreign/ex/gpu-case/verdict.txt" 2>/dev/null)"
+
+say "the routing study's own policy is deleted before the pool runner"
+rc=$(run_case routing-left pool "prefix-study-premium=premium-1" "other=team-b")
+[[ "$(cat "$WORK/routing-left/pool-saw.txt" 2>/dev/null)" == "other=team-b " ]] &&
+	ok "the pool runner found only the unrelated team-b policy" ||
+	bad "the pool runner found: $(cat "$WORK/routing-left/pool-saw.txt" 2>/dev/null || echo 'it did not start')"
+
+say "an unreadable policy list does not start the pool runner"
+FAIL_POLICY_READ=1 run_case unreadable pool "prefix-study-premium=premium-1" >/dev/null
+[[ ! -e "$WORK/unreadable/pool-saw.txt" ]] && ok "the pool runner was not started" ||
+	bad "the pool runner started although the policies could not be read"
+
+say "a routing phase after the pool phase finds none of the pool's policies"
+for c in "finished:" "stopped:1"; do
+	name="pool-then-routing-${c%%:*}"
+	POOL_STOPS="${c#*:}" run_case "$name" "pool routing" >/dev/null
+	saw="$(cat "$WORK/$name/routing-saw.txt" 2>/dev/null || echo 'did not start')"
+	if [[ "$saw" != *pool-* && "$saw" != "did not start" ]]; then
+		ok "after a ${c%%:*} pool runner the routing runner found '$saw'"
+	else
+		bad "after a ${c%%:*} pool runner the routing runner found: $saw"
+	fi
+done
+
+say "a routing phase does not start when the pool's policies could not be deleted"
+FAIL_POOL_DELETE=1 run_case undeleted "pool routing" >/dev/null
+if [[ ! -e "$WORK/undeleted/routing-saw.txt" ]] && grep -q "routing: not started" "$WORK/undeleted/ex/gpu-case/verdict.txt"; then
+	ok "the routing runner was not started, and the verdict says why"
+else
+	bad "the routing runner started with the pool's policies possibly in place"
+fi
+
+echo
+if ((failures)); then
+	echo "check-gpucase-pool-phase: $failures failure(s)" >&2
+	exit 1
+fi
+echo "check-gpucase-pool-phase: every check passed"
