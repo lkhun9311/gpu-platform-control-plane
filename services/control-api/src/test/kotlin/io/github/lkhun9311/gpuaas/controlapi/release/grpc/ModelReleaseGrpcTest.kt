@@ -334,7 +334,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
      * Each status is written only after the previous message arrived, so the sequence does not depend on timing.
      */
     @Test
-    fun theStreamFollowsTheReleaseToReadyAndEnds() = runBlocking {
+    fun theStreamFollowsTheReleaseToReadyAndEnds(): Unit = runBlocking {
         val r = create("alice", "stub://chat/r2", "r2")
         val got = Channel<RolloutStatus>(Channel.UNLIMITED)
         val done = async {
@@ -373,7 +373,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     @Test
-    fun aDegradedRolloutEndsTheStreamFailed() = runBlocking {
+    fun aDegradedRolloutEndsTheStreamFailed(): Unit = runBlocking {
         val r = create("alice", "stub://chat/r2", "r2")
         report("serving-a", "chat", "Degraded", 0, "False", "ProgressDeadlineExceeded")
         val all = withTimeout(10_000) {
@@ -500,7 +500,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
      * generation, is not reported as the followed release becoming Ready.
      */
     @Test
-    fun aStreamDoesNotFollowARecreatedObjectToReady() = runBlocking {
+    fun aStreamDoesNotFollowARecreatedObjectToReady(): Unit = runBlocking {
         val r = create("alice", "stub://chat/r2", "r2")
         val got = Channel<RolloutStatus>(Channel.UNLIMITED)
         val done = async {
