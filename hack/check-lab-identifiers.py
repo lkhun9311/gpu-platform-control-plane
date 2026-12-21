@@ -93,9 +93,13 @@ def ipv4_names_a_host(m):
         return False
     a, b, c, _ = octets
     prefix = m.group(5)
-    # A CIDR shorter than /32 is a range a configuration chooses, not a machine that existed.
+    # A network address with its prefix is a range a configuration chooses, not a machine that existed.
+    # A host address with one is an interface, as ip addr prints inet <address>/24, so only zero host bits excuse it.
     if prefix and int(prefix[1:]) < 32:
-        return False
+        bits = 32 - int(prefix[1:])
+        address = (a << 24) | (b << 16) | (c << 8) | octets[3]
+        if address & ((1 << bits) - 1) == 0:
+            return False
     if a in (0, 127) or a >= 224:
         return False
     # Link-local holds the instance metadata address every EC2 script uses.

@@ -33,6 +33,7 @@ the AWS docs' example account 123456789012 and instance i-0123456789abcdef0
 image sha256:639209c4b3c1f16f${acct}ac889e92db0d4dd4facf5a6987c6d54ef8ac on an account line
 nvidia-cudnn-cu12==$(dq 9 1 0 70), a floor of somepkg>=$(dq 1 2 3 4), CUDA_VERSION=$(dq 13 4 3 001) and "version": "$(dq 12 2 0 1)"
 a five-part build number $(dq 1 2 3 4 5) and a six-part one $(dq 10 1 22 33 44 55)
+the subnet $(dq 172 31 16 0)/20 and the route $(dq 0 0 0 0)/0
 the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169.254.169.254, loopback 127.0.0.1
 /home/runner/work and /home/alice/slurm-1.out
 the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
@@ -82,6 +83,8 @@ refused "an address ending a sentence" "the node was 10.1.""22.33." "ipv4 addres
 refused "an address in a file name" "see 10.1.""22.33.log" "ipv4 address" "22.33"
 # A hyphen joins a name to an address as often as to a version, so it excuses nothing; versions are excused by their name.
 refused "an address after a hyphen" "wrote run-$(dq 10 1 22 33).log" "ipv4 address" "22.33"
+# A prefix after a host address is the interface's netmask, as ip addr prints it, so only a network address is excused.
+refused "an interface address with its prefix" "inet $(dq 10 1 22 33)/24 scope global eth0" "ipv4 address" "22.33"
 # A version name excuses only the numbers on its own line, so an address on the next line is still read.
 refused "an address on the line after a version name" "CUDA_VERSION="$'\n'"10.1.""22.33" "ipv4 address" "22.33"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"

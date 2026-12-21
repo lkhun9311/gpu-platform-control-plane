@@ -4488,9 +4488,9 @@
 8	47e08173f7a35076	hack/slo-autoscaling/runs/20261204T123840Z-outage/admin.log
 1	d8f97c1228f4a15b	hack/slurm-ec2-20261107T190644Z/cleanup.txt
 3	ed5f6b8a6db65b9d	hack/slurm-ec2-20261107T190644Z/cluster.env
-1548	5d690c76a8721190	hack/slurm-ec2-20261107T190644Z/diag/gpu1.tgz
-1573	6032bb2ff2653d33	hack/slurm-ec2-20261107T190644Z/diag/gpu2.tgz
-421	0db8c6afab99630a	hack/slurm-ec2-20261107T190644Z/diag/head.tgz
+1550	4468d61977f7a840	hack/slurm-ec2-20261107T190644Z/diag/gpu1.tgz
+1575	252e59f056856afa	hack/slurm-ec2-20261107T190644Z/diag/gpu2.tgz
+423	29366eca7b38190a	hack/slurm-ec2-20261107T190644Z/diag/head.tgz
 7	c93254a91cdc488a	hack/slurm-ec2-20261107T190644Z/evidence.tgz
 4	b2044902b8481745	hack/slurm-ec2-20261107T190644Z/evidence/head/slurmec2-apt.log
 3	ed5f6b8a6db65b9d	hack/slurm-ec2-20261107T190644Z/evidence/head/slurmec2.log
