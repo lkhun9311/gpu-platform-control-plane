@@ -17,6 +17,7 @@ A file absent from the list must hold no identifier, and a listed file must hold
 The list also pins a digest of each file's values, so an archive that swaps one identifier for another fails too.
 Tar members are read one by one, since a run's evidence bundle is a tar of logs.
 Member names and each tracked path are read too, since a directory can be named after a host or an instance.
+A symlink's target string is read as text and never followed, since git publishes that string as the link's content.
 With the lab account known (LAB_ACCOUNT, or the lab file hack/lib/lab-env.sh reads), an unlisted file may not hold it
 even with no AWS word nearby.
 
@@ -254,17 +255,22 @@ def lab_account():
     return lab if re.fullmatch(r"[0-9]{12}", lab) else ""
 
 
+def text_hits(text, name, lab=""):
+    """Return (pos, kind, value) for each identifier in a text, the bare lab account included when it is known."""
+    found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, name)]
+    if lab:
+        taken = {pos for pos, _, _ in found}
+        found += [(m.start(), "bare lab account", lab) for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text)
+                  if m.start() not in taken]
+    return found
+
+
 def scan(path, lab=""):
     """Yield (location, kind, value) for each identifier in one file, the location being line or member:line."""
     for where, name, text in read_texts(path):
         # The patterns run over the whole text, because a per-line loop took 90 s over this repository's rows.
         # They are given the member's own name, so a .tf inside a tar is held to the Terraform rule.
-        found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, name)]
-        if lab:
-            taken = {pos for pos, _, _ in found}
-            for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
-                if m.start() not in taken:
-                    found.append((m.start(), "bare lab account", lab))
+        found = text_hits(text, name, lab)
         if not found:
             continue
         if where is not None and where.endswith(":name"):
@@ -279,34 +285,26 @@ def scan(path, lab=""):
 
 def name_hits(name, lab=""):
     """Yield ("name", kind, value) for each identifier in a path, the lab account included when it is known."""
-    found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(name, name)]
-    yield from (("name", kind, value) for _, kind, value in found)
-    if lab:
-        taken = {pos for pos, _, _ in found}
-        for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", name):
-            if m.start() not in taken:
-                yield "name", "bare lab account", lab
+    yield from (("name", kind, value) for _, kind, value in text_hits(name, name, lab))
 
 
 def scan_one(item):
     p, full, lab = item
     try:
         # The tracked path is published as well, and a run directory can be named after an instance.
-        # A symlink's name is published even though its target is not read.
         named = list(name_hits(p, lab))
-        if os.path.islink(full) or not os.path.isfile(full):
+        if os.path.islink(full):
+            # Git stores a symlink's target string as its content, so that string is published too.
+            # It is read as text and never followed, since what it points at is not part of the commit.
+            return p, named + [("link", kind, value) for _, kind, value in text_hits(os.readlink(full), p, lab)], None
+        if not os.path.isfile(full):
             return p, named, None
         if p == ALLOWLIST:
             # The allowlist's path fields repeat tracked paths, which are counted against those paths already.
             # Its comments are free text, so they are read like any other file.
             with open(full, encoding="utf-8") as f:
                 text = "".join(line for line in f if line.startswith("#"))
-            found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, p)]
-            if lab:
-                taken = {pos for pos, _, _ in found}
-                found += [(m.start(), "bare lab account", lab) for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text)
-                          if m.start() not in taken]
-            return p, named + [("comment", kind, value) for _, kind, value in found], None
+            return p, named + [("comment", kind, value) for _, kind, value in text_hits(text, p, lab)], None
         return p, named + list(scan(full, lab)), None
     except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
         return p, None, type(e).__name__
@@ -347,14 +345,17 @@ def redact_text(text, path):
 
 
 def redact_tree(top):
-    """Rewrite every text file under top in place; return the counts, the tars left and the names to change."""
-    total, skipped, named = {}, [], []
+    """Rewrite every text file under top in place; return the counts, the tars left, the names and the links to change."""
+    total, skipped, named, linked = {}, [], [], []
     for root, dirs, files in os.walk(top):
         # A directory's name is packed too, an empty one's and a symlinked one's included, and os.walk lists both here.
         for d in sorted(dirs):
             rel = os.path.relpath(os.path.join(root, d), top)
             if any(True for _ in name_hits(rel, lab_account())):
                 named.append(rel)
+            # A symlink is packed as its target string, which this does not rewrite, so one that holds an identifier is reported.
+            if os.path.islink(os.path.join(root, d)) and text_hits(os.readlink(os.path.join(root, d)), rel, lab_account()):
+                linked.append(rel)
         for name in sorted(files):
             path = os.path.join(root, name)
             # A name is not renamed here, since a scorer may read it, so one that holds an identifier is reported instead.
@@ -362,6 +363,8 @@ def redact_tree(top):
             if any(True for _ in name_hits(rel, lab_account())):
                 named.append(rel)
             if os.path.islink(path):
+                if text_hits(os.readlink(path), rel, lab_account()):
+                    linked.append(rel)
                 continue
             if path.endswith(TAR_SUFFIXES):
                 # A tar is not rewritten member by member; the tree is meant to be redacted before it is packed.
@@ -383,7 +386,7 @@ def redact_tree(top):
                 f.write(data)
             for k, n in counts.items():
                 total[k] = total.get(k, 0) + n
-    return total, skipped, named
+    return total, skipped, named, linked
 
 
 def tracked(root):
@@ -421,7 +424,7 @@ def main():
         if not os.path.isdir(args.redact):
             print(f"check-lab-identifiers: {shown_top} is not a directory", file=sys.stderr)
             return 2
-        total, skipped, named = redact_tree(args.redact)
+        total, skipped, named, linked = redact_tree(args.redact)
         # The counts are printed so a caller can record what was replaced, and the values are not, for the same reason.
         summary = ", ".join(f"{n} {k}" for k, n in sorted(total.items())) or "nothing"
         print(f"redacted under {shown_top}: {summary}")
@@ -429,7 +432,9 @@ def main():
             print(f"FAIL: {masked(t)} is a tar that holds identifiers; redact its tree before packing it", file=sys.stderr)
         for n in named:
             print(f"FAIL: {masked(n)} has an identifier in its name; rename it before the archive is packed", file=sys.stderr)
-        return 1 if skipped or named else 0
+        for n in linked:
+            print(f"FAIL: {masked(n)} is a symlink whose target holds an identifier; repoint it before the archive is packed", file=sys.stderr)
+        return 1 if skipped or named or linked else 0
     root = args.root
     lab = lab_account()
 

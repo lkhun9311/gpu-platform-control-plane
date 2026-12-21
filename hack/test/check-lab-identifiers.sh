@@ -81,13 +81,22 @@ out="$(scan)"
   ok "an identifier in a file's path is found, and the path is printed masked" || bad "path name: $out"
 rm -f "$repo/run/$inst.txt"
 commit unnamed-file
-# Git publishes a symlink's name although its target is not read.
+# Git publishes a symlink's name, so one named after an instance fails whatever it points at.
 ln -s lookalikes.txt "$repo/run/$inst"
 commit named-link
 out="$(scan)"
 [[ "$out" == *"run/<instance-id> holds 1 identifier(s)"*"rc=1" ]] && ok "an identifier in a symlink's name is found" || bad "symlink: $out"
 rm -f "$repo/run/$inst"
 commit unnamed-link
+# Git publishes a symlink's target string as its content, so a clean name pointing into someone's home fails.
+# The link dangles on purpose: the target is read as text and never opened.
+ln -s "/home/""someone/evidence" "$repo/run/latest"
+commit target-link
+out="$(scan)"
+[[ "$out" == *"run/latest holds 1 identifier(s)"*"run/latest:link: /hom"*"(home directory)"*"rc=1" && "$out" != *someone* ]] &&
+  ok "an identifier in a symlink's target is found, and not printed" || bad "symlink target: $out"
+rm -f "$repo/run/latest"
+commit untarget-link
 # The allowlist's comments are free text, so an identifier there fails like anywhere else.
 printf '# launched %s\n' "$inst" >>"$repo/hack/lab-identifiers.allow"
 commit allow-comment
@@ -214,6 +223,17 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"empty-ip-<ip> has an identifier in its name"*"rc=1" ]] && ok "--redact reports an empty directory's name" ||
   bad "redact dir: $out"
 rmdir "$red/empty-$host"
+# A symlink is not rewritten either, so one whose target holds an identifier fails the redaction, a directory link included.
+ln -s "/home/""someone/x" "$red/cell/latest"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"cell/latest is a symlink whose target holds an identifier"*"rc=1" && "$out" != *someone* ]] &&
+  ok "--redact reports a symlink whose target holds an identifier" || bad "redact link: $out"
+rm -f "$red/cell/latest"
+mkdir -p "$work/run-$host" && ln -s "$work/run-$host" "$red/dirlink"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"dirlink is a symlink whose target holds an identifier"*"rc=1" && "$out" != *"$host"* ]] &&
+  ok "--redact reports a directory symlink whose target holds an identifier" || bad "redact dir link: $out"
+rm -f "$red/dirlink"
 # A tar is not rewritten in place, so one that holds identifiers fails the redaction rather than passing as done.
 tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
