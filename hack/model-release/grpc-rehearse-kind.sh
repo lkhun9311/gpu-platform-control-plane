@@ -77,7 +77,10 @@ CLEANUP_FAILED=0
 PF=""
 mkdir -p "$REC" || exit 1
 LOG=$REC/log.txt
-WORK=$(mktemp -d)
+# The script runs without set -e, so a failed mktemp would leave WORK empty and every path below would start at /.
+# The run stops here instead, before the kubeconfig and the generated credentials are written anywhere.
+WORK=$(mktemp -d) && [ -n "$WORK" ] && [ -d "$WORK" ] \
+  || { echo "FAILED at: setup, could not create a private work directory" | tee -a "$LOG" >&2; exit 1; }
 KCFG=$WORK/kubeconfig
 
 # scrub keeps this machine's temporary paths out of the record, which kind and the kubeconfig flag would print.
@@ -564,6 +567,9 @@ G3=$(jq -r .generation "$REC/rollback.json")
 [ "$(jq -r .current.storageUri "$REC/rollback.json")" = "$R1" ] || die "rollback did not return to r1"
 [ "$(tail -1 "$REC/rollback-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
   || die "rollback stream did not end READY: $(tail -1 "$REC/rollback-stream.jsonl")"
+# The other checks compare the stream with the controller's status, which a later generation serving the same URI also
+# satisfies, so only this one ties the READY the run records to the generation the rollback answered.
+[ "$(tail -1 "$REC/rollback-stream.jsonl" | jq -r .observedGeneration)" = "$G3" ] || die "rollback stream ended off its generation"
 matches "$REC/rollback-stream.jsonl" "$RNS" "$NAME" || die "rollback stream disagrees with the controller"
 consistent "$REC/rollback-stream.jsonl" || die "rollback stream has an inconsistent message"
 rendered "$RNS" "$NAME" "$R1" || die "the Deployment does not run r1 after the rollback"
