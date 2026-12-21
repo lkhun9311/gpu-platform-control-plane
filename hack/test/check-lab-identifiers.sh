@@ -73,6 +73,8 @@ refused "an address assigned to a variable" "PRIVATE_IP=10.1.""22.33" "ipv4 addr
 refused "an address given as a flag's value" "--host=3.35.""200.7" "ipv4 address" "200.7"
 # Zero padding alone is not a version, since a fixed-width log column prints a real address that way.
 refused "a zero-padded address" "dial tcp 10.001.""022.033:8090" "ipv4 address" "022.033"
+# A version name excuses only the numbers on its own line, so an address on the next line is still read.
+refused "an address on the line after a version name" "CUDA_VERSION="$'\n'"10.1.""22.33" "ipv4 address" "22.33"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
 
 # The tracked path is published too, so a clean file named after an instance fails.
@@ -225,6 +227,21 @@ out="$(scan)"
   bad "bare alone: $out"
 cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
 commit bare-alone-dropped
+# A refused allowlist line prints its path, and a path can name a host, so each refusal prints it masked.
+# badlist NAME LINES EXPECTED: an allowlist ending in LINES is refused with EXPECTED, and the host is not printed.
+badlist() {
+  printf '%s' "$2" >>"$repo/hack/lab-identifiers.allow"
+  commit "$1"
+  out="$(scan)"
+  cp "$work/allow.saved" "$repo/hack/lab-identifiers.allow"
+  commit "drop $1"
+  [[ "$out" == *"$3"*"rc=1" && "$out" != *"$host"* ]] && ok "$1 is refused with its path masked" || bad "$1: $out"
+}
+badlist "an orphan bare line" "$(printf 'bare\tab12\t1\trun/%s.txt' "$host")"$'\n' "run/ip-<ip>.txt has a bare line but no line of its own"
+badlist "a doubled bare line" "$(printf '1\t0123456789abcdef\trun/%s.txt\nbare\tab12\t1\trun/%s.txt\nbare\tab12\t1\trun/%s.txt' "$host" "$host" "$host")"$'\n' \
+  "run/ip-<ip>.txt has two bare lines for one account"
+badlist "a doubled path line" "$(printf '1\t0123456789abcdef\trun/%s.txt\n1\t0123456789abcdef\trun/%s.txt' "$host" "$host")"$'\n' \
+  "run/ip-<ip>.txt is listed twice"
 printf 'two %s\n' "$inst" >>"$repo/run/old.txt"
 commit grown
 out="$(scan)"

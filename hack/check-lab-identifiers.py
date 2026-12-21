@@ -77,7 +77,9 @@ GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "e
 
 # A version such as a CUDA_VERSION assignment or a JSON "version" field is four dotted numbers assigned to a name that says so.
 # The exception is tied to that name, since zero padding alone also appears in a fixed-width log column of real addresses.
-VERSION_BEFORE = re.compile(r"version[\"']?\s*[:=]\s*[\"']?v?$", re.IGNORECASE)
+# Only spaces and tabs may stand between the name and the number, so a version on the line above excuses nothing.
+# It ends at \Z rather than $, because $ also matches before a final newline and let VERSION= on the line above through.
+VERSION_BEFORE = re.compile(r"version[\"']?[ \t]*[:=][ \t]*[\"']?v?\Z", re.IGNORECASE)
 
 
 def ipv4_names_a_host(m):
@@ -422,18 +424,18 @@ def load_allowlist(root):
                     raise SystemExit(f"{ALLOWLIST}:{n}: expected 'bare<TAB><tag><TAB><count><TAB><path>' with a count of at least 1")
                 _, tag, count, path = fields
                 if path in allowed_bare.setdefault(tag, {}):
-                    raise SystemExit(f"{ALLOWLIST}:{n}: {path} has two bare lines for one account")
+                    raise SystemExit(f"{ALLOWLIST}:{n}: {masked(path)} has two bare lines for one account")
                 allowed_bare[tag][path] = int(count)
                 continue
             if len(fields) != 3 or not fields[0].isdigit() or int(fields[0]) < 1 or not re.fullmatch(r"[0-9a-f]{16}", fields[1]):
                 raise SystemExit(f"{ALLOWLIST}:{n}: expected '<count><TAB><digest><TAB><path>' with a count of at least 1")
             count, dig, path = fields
             if path in allowed:
-                raise SystemExit(f"{ALLOWLIST}:{n}: {path} is listed twice")
+                raise SystemExit(f"{ALLOWLIST}:{n}: {masked(path)} is listed twice")
             allowed[path] = (int(count), dig)
     # Only a grandfathered file may keep bare occurrences, so a bare line cannot let a new file in on its own.
     for path in sorted({p for counts in allowed_bare.values() for p in counts} - set(allowed)):
-        raise SystemExit(f"{ALLOWLIST}: {path} has a bare line but no line of its own")
+        raise SystemExit(f"{ALLOWLIST}: {masked(path)} has a bare line but no line of its own")
     return allowed, allowed_bare
 
 
