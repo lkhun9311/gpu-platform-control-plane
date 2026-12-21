@@ -65,12 +65,15 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       # allowed_account_ids has no default in this public repository; hack/ci-lab-env.sh says where each value comes from.
+      #
+      # --derive-account: a missing LAB_ACCOUNT_ID must not stop the teardown, or the cluster keeps billing.
+      # The step then uses the assumed role's own account and warns, rather than failing before any destroy runs.
       - name: Set the lab's coordinates
         env:
           LAB_ACCOUNT_ID: ${{ secrets.LAB_ACCOUNT_ID }}
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_KMS_KEY: ${{ secrets.TF_STATE_KMS_KEY }}
-        run: hack/ci-lab-env.sh
+        run: hack/ci-lab-env.sh --derive-account
 
       # A re-run after the cluster is gone should no-op, not fail into break-glass.
       #
