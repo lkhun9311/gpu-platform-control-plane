@@ -243,3 +243,21 @@ After the expected release, on the read the write is conditional on, so a marker
 `ABORTED`.
 A retry of a finished operation is answered without it, because it writes nothing.
 Reads and streams do not look at it.
+
+### Evidence for #960
+
+Run against the branch before the check, 4 of the 6 `ReleaseOwnershipTest` cases failed on their assertions: an unmarked
+object was written, one marked for another owner was written, an object released before the marker existed was rolled
+back without it, and the refusal of a marked object under Argo CD did not name two owners.
+The other two pin what must stay: a marked object is read and written, and a finished operation is answered whoever owns
+the object now.
+
+| Mutation | Red test |
+|---|---|
+| skip the owner check | `anUnmarkedObjectIsReadAndNotWritten` and two more |
+| accept any owner | `anObjectMarkedForAnotherOwnerIsRefusedByItsName` |
+| no conflict between the marker and Argo CD | `aMarkedObjectArgoCdTracksIsReadAndNotWritten` |
+| check the owner before the finished operation | `aFinishedOperationIsAnsweredAfterTheObjectChangedOwner` |
+
+On kind the tenant admin's release was `FAILED_PRECONDITION` and named the label while the same object could be streamed;
+`kubectl label` moved no generation; and every release after it was the rehearsal's own.
