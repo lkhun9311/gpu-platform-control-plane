@@ -75,21 +75,24 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("outcome") == "complete" else 1)'
 # A later export that confirms the replay stopped copies every file again, since the earlier copies may end mid-write
 # and miss rows written after them, and only then removes PARTIAL.
 # It returns 3 when END came first, and 1 when a call failed.
+# The stop ends COPY_RESERVE_S before END, so a replay that will not stop still leaves the listing and the live rows' copy
+# their time: a stop that spent the whole window would end the session's last export with nothing copied.
+COPY_RESERVE_S=80
 export_collector() {
   local n files f b partial="" refresh=""
   b="$(bound "$4" 30)" || return 3
   n="$(within "$b" -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
   [[ -n "$n" ]] || return 4
-  if stop_replay "$1" "$4"; then
+  if stop_replay "$1" "$(($4 - COPY_RESERVE_S))"; then
     [[ -e "$2/PARTIAL" ]] && refresh=1
   else
-    left "$4" >/dev/null || return 3
     partial=1
     # Without the marker the copies below would read as whole, so a marker that cannot be written is a failed export.
     mkdir -p "$2" && echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
       >"$2/PARTIAL" || return 1
   fi
-  b="$(bound "$4" 60)" || return 3
+  # The listing keeps to 20 s, so the reserve still holds one full copy, the live rows', after it.
+  b="$(bound "$4" 20)" || return 3
   # shellcheck disable=SC2016
   files="$(within "$b" -n "$1" exec collector -- sh -c \
     'cd /study && for f in live-raw-*.jsonl raw-*.jsonl* replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \

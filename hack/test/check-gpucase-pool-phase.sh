@@ -586,6 +586,22 @@ x="$WORK/partial-kept/ex/prefix-route-study/collector-export"
 	ok "a replay never confirmed stopped leaves the export PARTIAL and the collector kept" ||
 	bad "a replay never confirmed stopped: PARTIAL $([[ -e "$x/PARTIAL" ]] && echo kept || echo removed)"
 
+say "the last export copies a replay it cannot stop as PARTIAL, inside a window shorter than the stop's 95 s"
+# The case kept the collector with nothing copied, and the session's last try has 90 s, less than the stop's own budget.
+# A stop that spent the whole window would leave the only copy of the completed requests in a cluster about to go.
+FAIL_EXPORT=1 ROUTING_REPLAY_STUCK=1 ROUTING_STOPS=1 run_case stuck-left routing >/dev/null
+d="$WORK/stuck-left"
+ROUTING_REPLAY_STUCK=1 PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls-left" STATE="$d/state" WORK_CASE="$d" \
+	CONTEXT_NAME=stub CONTEXT=stub EXDIR="$d/ex" EXPORT_LEFT_S=90 bash "$TREE/hack/eks-serve/gpu-case/export-left.sh" \
+	>"$d/left.out" 2>&1
+rc=$?
+x="$d/ex/prefix-route-study/collector-export"
+if [[ $rc == 0 && -s "$x/live-raw-c1.jsonl" ]] && grep -q partial "$x/PARTIAL" 2>/dev/null; then
+	ok "the live rows were copied and marked PARTIAL with 90 s left"
+else
+	bad "with 90 s left and a replay that will not stop: exit $rc, export holds: $(ls -A "$x" 2>/dev/null | tr '\n' ' ')"
+fi
+
 say "export-left.sh says when the collector is already gone"
 d="$WORK/export-kept"
 COLLECTOR_GONE=1 PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls-gone" STATE="$d/state" WORK_CASE="$d" \
