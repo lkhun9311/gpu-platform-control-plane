@@ -92,15 +92,6 @@ renders_images() {
   done
 }
 
-# untouched_since_recorded MAIN TIP DEPLOYED: TIP's tree is the one this script last wrote, whoever committed TIP.
-# The whole tree is compared, pins included, because reverting a rebuild of one main commit changes nothing but the pins.
-# A branch seeded by hand has no commit of this script's yet, and its tree must then be DEPLOYED's own.
-untouched_since_recorded() {
-  local recorded
-  recorded="$(git log --first-parent -1 --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$1..$2")" || die "git could not read $DEPLOY_BRANCH's history"
-  [[ "$(git rev-parse "$2^{tree}")" == "$(git rev-parse "${recorded:-$3}^{tree}")" ]]
-}
-
 # try_once: one read of the remote, one decision, and at most one push.
 # Returns 1 only when the push was refused, which is the one outcome worth reading the remote again for.
 try_once() {
@@ -135,7 +126,10 @@ try_once() {
     contains "$deployed" "$SOURCE" || die "$DEPLOY_BRANCH deploys $deployed, which is neither older nor newer than $SOURCE"
     # A change made by hand on the branch is either a hold someone put there or an edit main never got.
     # Writing over it would end the first and lose the second, both without a word.
-    untouched_since_recorded "$main" "$tip" "$deployed" ||
+    rc=0
+    deploy_untouched "$main" "$tip" "$deployed" || rc=$?
+    ((rc <= 1)) || die "git could not read $DEPLOY_BRANCH's history"
+    ((rc == 0)) ||
       die "$DEPLOY_BRANCH at $tip holds a change made by hand. Put the change in $SOURCE_BRANCH if it should stay, git revert it on $DEPLOY_BRANCH, then re-run this job. If it is a rollback, end it with hack/rollback-deployment.sh"
     parents=(-p "$tip")
     [[ "$deployed" == "$SOURCE" ]] || parents+=(-p "$SOURCE")

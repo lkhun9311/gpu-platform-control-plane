@@ -38,12 +38,6 @@ for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
 done
 [[ "$(git rev-parse "$target^{tree}")" != "$(git rev-parse "$tip^{tree}")" ]] || die "$DEPLOY_BRANCH already deploys $target's tree"
 
-# Going back to the newest build's tree ends a rollback, and its commit must not read as another one.
-subject="$DEPLOY_ROLLBACK_SUBJECT"
-newest="$(git log --first-parent -1 --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$tip")" || die "could not read $DEPLOY_BRANCH's history"
-if [[ -n "$newest" && "$(git rev-parse "$newest^{tree}")" == "$(git rev-parse "$target^{tree}")" ]]; then
-  subject="chore: end the rollback and deploy again "
-fi
-commit="$(git commit-tree "$target^{tree}" -p "$tip" -m "$subject${target:0:12} [skip ci]")" || die "could not write the commit"
+commit="$(git commit-tree "$target^{tree}" -p "$tip" -m "chore: roll the deployment back to ${target:0:12} [skip ci]")" || die "could not write the commit"
 git push "$REMOTE" "$commit:refs/heads/$DEPLOY_BRANCH" || die "$DEPLOY_BRANCH was not moved; if a build landed meanwhile, look at it and run this again"
 echo "$DEPLOY_BRANCH deploys ${target:0:12}'s manifests and images again. It was at $tip"

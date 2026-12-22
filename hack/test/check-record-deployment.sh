@@ -20,7 +20,8 @@ RECORD="$REPO/hack/record-deployment.sh"
 fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
-work=$(mktemp -d)
+# An empty path would put the stubs below in the system's own directories.
+work=$(mktemp -d) && [[ -n "$work" ]] || { echo "FAIL: no scratch directory"; exit 1; }
 trap 'rm -rf "$work"' EXIT
 
 # The machine's own git configuration must not decide a case.
@@ -222,6 +223,12 @@ held="$(tip)"
 out="$(cd "$clone" && deploy_pin_holds_main "$M2" "$held" 2>&1)"
 rc=$?
 holds "a cluster on a rollback is not reported as running main" is "$rc" 1
+# A later commit that keeps the older tree is still the rollback, whatever its message says.
+follow="$(git -C "$clone" commit-tree "$held^{tree}" -p "$held" -m "note on the rollback")"
+git -C "$clone" push -q origin "$follow:refs/heads/follow"
+out="$(cd "$clone" && deploy_pin_holds_main "$M2" "$follow" 2>&1)"
+rc=$?
+holds "nor is one on a commit that follows the rollback" is "$rc" 1
 rollback "$first"
 holds "rolling back to what is deployed is refused" is "$rc $(tip)" "1 $held"
 rollback "$M2"

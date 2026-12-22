@@ -9,10 +9,8 @@
 DEPLOY_PIN_OPERATOR_FILE=config/manager/kustomization.yaml
 # shellcheck disable=SC2034
 DEPLOY_PIN_GATEWAY_FILE=config/gateway/kustomization.yaml
-# How the two scripts that write the branch find each other's commits again.
-# shellcheck disable=SC2034
+# How a build's commits are found again on the branch.
 DEPLOY_RECORD_SUBJECT="chore: pin operator and gateway images built from "
-DEPLOY_ROLLBACK_SUBJECT="chore: roll the deployment back to "
 
 # deploy_pin_valid REF: REF is <repository>@sha256:<64 hex> and is not the placeholder.
 deploy_pin_valid() {
@@ -51,6 +49,17 @@ deploy_pin_read() {
   }
   deploy_pin_valid "$ref" || return 1
   printf '%s\n' "$ref"
+}
+
+# deploy_untouched MAIN TIP BASE: TIP's tree is the newest recorded build's, whoever committed TIP; 1 for no, 2 for unknown.
+# The whole tree is compared, pins included, because rolling back a rebuild of one main commit changes nothing but the pins.
+# Where no build is recorded yet, on a branch seeded by hand, the tree must be BASE's own.
+deploy_untouched() {
+  local recorded has want
+  recorded="$(git log --first-parent -1 --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$1..$2")" || return 2
+  has="$(git rev-parse --verify -q "$2^{tree}")" || return 2
+  want="$(git rev-parse --verify -q "${recorded:-$3}^{tree}")" || return 2
+  [[ "$has" == "$want" ]]
 }
 
 # deploy_line MAIN TIP: the commits that were the deploy branch's tip, newest first, for a branch now at TIP.
@@ -104,13 +113,13 @@ deploy_pin_fill() {
 # A rollback keeps the newer commit in its history while deploying the older tree, so it is a no of its own.
 # The fetch is bounded because a paid cluster is billing while this runs.
 deploy_pin_holds_main() {
-  local main="$1" deployed="$2" rc=0 subject
+  local main="$1" deployed="$2" rc=0
   timeout 60 git fetch -q origin "$main" "$deployed" || rc=$?
   if ((rc == 0)); then git merge-base --is-ancestor "$main" "$deployed" || rc=$?; else rc=128; fi
   if ((rc == 0)); then
-    subject="$(git log -1 --format=%s "$deployed")"
-    if [[ "$subject" == "$DEPLOY_ROLLBACK_SUBJECT"* ]]; then
-      echo "it is a rollback, not main's $main: $subject"
+    deploy_untouched "$main" "$deployed" "$deployed" || rc=$?
+    if ((rc == 1)); then
+      echo "it does not deploy main's $main: the newest build was rolled back or changed by hand"
       return 1
     fi
   fi
