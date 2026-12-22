@@ -402,7 +402,7 @@ are shown the same way.
 | the intent is not bounded by the call | `aStalledIntentEndsWithTheCall` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 
-On kind, `hack/model-release/grpc-runs/20261222124206-10754-tenant/` ran every step of #958 and #960 again, and then:
+On kind, `hack/model-release/grpc-runs/20261222211217-27828-tenant/` ran every step of #958 and #960 again, and then:
 
 - a trigger in Postgres held the outcome while the API's JVM was killed with SIGKILL, so the write was done, its caller
   got `UNAVAILABLE`, and the log held the intent alone;
@@ -415,4 +415,4 @@ On kind, `hack/model-release/grpc-runs/20261222124206-10754-tenant/` ran every s
 
 The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
 No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
-It ran at `1cc6b1c86`, before the last review fixes to the audit trail, which the unit tests cover.
+It ran at the last commit of this branch that changes code or the rehearsal.

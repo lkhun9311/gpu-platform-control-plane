@@ -1,19 +1,19 @@
 
-===== 0. preflight (12:42:06) =====
+===== 0. preflight (21:12:17) =====
 target=throwaway
-commit=1cc6b1c862e7f600b968f4e5ea12b0b927bda00c
-go_and_config_diff_from_origin_dev=15 files
+commit=2e58a47e73950cf1d3eecf9e8d0ef1c7c71f940d
+go_and_config_diff_from_origin_dev=40 files
 release_namespace=relrh-serving
 r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
 r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
-operator=controller:grpc-release-rh-1cc6b1c862e7 built from this commit
+operator=controller:grpc-release-rh-2e58a47e7395 built from this commit
 
-===== 1. build the images (12:42:08) =====
-built the images tagged grpc-release-rh-1cc6b1c862e7
+===== 1. build the images (21:12:19) =====
+built the images tagged grpc-release-rh-2e58a47e7395
 
-===== 1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks (12:42:24) =====
-+ ko_create grpc-release-20261222124206-10754 <marker> --kubeconfig <work>/kubeconfig
-Creating cluster "grpc-release-20261222124206-10754" ...
+===== 1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks (21:12:40) =====
++ ko_create grpc-release-20261222211217-27828 <marker> --kubeconfig <work>/kubeconfig
+Creating cluster "grpc-release-20261222211217-27828" ...
  • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
  ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
  • Preparing nodes 📦   ...
@@ -26,18 +26,18 @@ Creating cluster "grpc-release-20261222124206-10754" ...
  ✓ Installing CNI 🔌
  • Installing StorageClass 💾  ...
  ✓ Installing StorageClass 💾
-Set kubectl context to "kind-grpc-release-20261222124206-10754"
+Set kubectl context to "kind-grpc-release-20261222211217-27828"
 You can now use your cluster with:
 
-kubectl cluster-info --context kind-grpc-release-20261222124206-10754 --kubeconfig <work>/kubeconfig
+kubectl cluster-info --context kind-grpc-release-20261222211217-27828 --kubeconfig <work>/kubeconfig
 
-Have a nice day! 👋
-+ kind load docker-image control-api:grpc-release-rh-1cc6b1c862e7 --name grpc-release-20261222124206-10754
-Image: "control-api:grpc-release-rh-1cc6b1c862e7" with ID "sha256:bca9b9135e2d3a31eaffb206b5d8b862f25f167bed3e51b65f3257d703956e59" not yet present on node "grpc-release-20261222124206-10754-control-plane", loading...
-+ kind load docker-image controller:grpc-release-rh-1cc6b1c862e7 --name grpc-release-20261222124206-10754
-Image: "controller:grpc-release-rh-1cc6b1c862e7" with ID "sha256:236ef4b815426137aa474ec41fd544b57918e47efeea405792c11f709ac777b1" not yet present on node "grpc-release-20261222124206-10754-control-plane", loading...
-+ kind load docker-image benchharness:grpc-release-rh-1cc6b1c862e7 --name grpc-release-20261222124206-10754
-Image: "benchharness:grpc-release-rh-1cc6b1c862e7" with ID "sha256:6ceeffcda394926ec012d3b57851f33a03b0df7ca067db6c503fe1be68c609c4" not yet present on node "grpc-release-20261222124206-10754-control-plane", loading...
+Thanks for using kind! 😊
++ kind load docker-image control-api:grpc-release-rh-2e58a47e7395 --name grpc-release-20261222211217-27828
+Image: "control-api:grpc-release-rh-2e58a47e7395" with ID "sha256:681fd75d747346b73520c4d4186a18f18d0b725b4ea4d784ae91e47d9ace7a26" not yet present on node "grpc-release-20261222211217-27828-control-plane", loading...
++ kind load docker-image controller:grpc-release-rh-2e58a47e7395 --name grpc-release-20261222211217-27828
+Image: "controller:grpc-release-rh-2e58a47e7395" with ID "sha256:1b35f61f5e716e7d401aafa55b7bb91117198b0bdfac31a0ffbdaa6db358caef" not yet present on node "grpc-release-20261222211217-27828-control-plane", loading...
++ kind load docker-image benchharness:grpc-release-rh-2e58a47e7395 --name grpc-release-20261222211217-27828
+Image: "benchharness:grpc-release-rh-2e58a47e7395" with ID "sha256:7d9489e8689c193163191f21c11b2fb9772d5353232069466c475a83bf1f2072" not yet present on node "grpc-release-20261222211217-27828-control-plane", loading...
 + k apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
 namespace/cert-manager created
 customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
@@ -234,16 +234,17 @@ deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
 certificate.cert-manager.io/gpu-platform-control-plane-serving-cert serverside-applied
 issuer.cert-manager.io/gpu-platform-control-plane-selfsigned-issuer serverside-applied
 validatingwebhookconfiguration.admissionregistration.k8s.io/gpu-platform-control-plane-validating-webhook-configuration serverside-applied
-+ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:grpc-release-rh-1cc6b1c862e7
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:grpc-release-rh-2e58a47e7395
 deployment.apps/gpu-platform-control-plane-controller-manager image updated
 + k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=300s
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
 deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
 
-===== 1c. two tenants, each with its own namespace (12:45:06) =====
+===== 1c. two tenants, each with its own namespace (21:13:55) =====
 namespace/relrh-serving serverside-applied
 namespace/other-serving serverside-applied
 gpuquotapolicy.platform.lkhun9311.github.io/relrh-quota serverside-applied
@@ -251,7 +252,7 @@ gpuquotapolicy.platform.lkhun9311.github.io/other-quota serverside-applied
 pod/webhook-probe
   webhooks_answer: true
 
-===== 2. deploy the control API with its RBAC (12:45:06) =====
+===== 2. deploy the control API with its RBAC (21:13:55) =====
 serviceaccount/control-api created
 secret/control-api-db created
 secret/control-api-config created
@@ -259,21 +260,21 @@ deployment.apps/postgres created
 service/postgres created
 deployment.apps/control-api created
 service/control-api created
-+ k -n grpc-release-api-20261222124206-10754 rollout status deploy/postgres --timeout=300s
++ k -n grpc-release-api-20261222211217-27828 rollout status deploy/postgres --timeout=300s
 Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
 deployment "postgres" successfully rolled out
-+ k -n grpc-release-api-20261222124206-10754 rollout status deploy/control-api --timeout=300s
++ k -n grpc-release-api-20261222211217-27828 rollout status deploy/control-api --timeout=300s
 Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
 deployment "control-api" successfully rolled out
 
-===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (12:45:24) =====
+===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (21:14:12) =====
 inferencedeployment.platform.lkhun9311.github.io/chat-rh created
 r1 Ready at generation 1
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
 Handling connection for 39091
 
-===== 4. writes the tenant rule refuses (12:45:27) =====
+===== 4. writes the tenant rule refuses (21:14:16) =====
 Handling connection for 39091
 
 FAILURE: Build failed with an exception.
@@ -341,21 +342,21 @@ Handling connection for 39091
 inferencedeployment.platform.lkhun9311.github.io/chat-rh labeled
   owner_label_moved_no_generation: true
 
-===== 5. tenant-read: t-viewer in relrh-serving (12:45:34) =====
+===== 5. tenant-read: t-viewer in relrh-serving (21:14:23) =====
 Handling connection for 39091
   tenant_read_matches_controller: true
 
-===== 6. release r2 through the API as t-admin and follow it (12:45:35) =====
+===== 6. release r2 through the API as t-admin and follow it (21:14:24) =====
 Handling connection for 39091
-  release_states: ["PROGRESSING","READY"]
+  release_states: ["PROGRESSING","PROGRESSING","READY"]
   release_ready_at_generation: 2
 
-===== 7. roll back through the API as t-admin and follow it (12:45:37) =====
+===== 7. roll back through the API as t-admin and follow it (21:14:27) =====
 Handling connection for 39091
   rollback_states: ["PROGRESSING","PROGRESSING","READY"]
   rollback_ready_at_generation: 3
 
-===== 8. the history is one deep (12:45:39) =====
+===== 8. the history is one deep (21:14:30) =====
 Handling connection for 39091
 
 FAILURE: Build failed with an exception.
@@ -373,7 +374,7 @@ Execution failed for task ':releaseCli' (registered in build file 'build.gradle'
 BUILD FAILED in 1s
   second_rollback_refused: true
 
-===== 9. a release decided on a generation the object has left (12:45:41) =====
+===== 9. a release decided on a generation the object has left (21:14:31) =====
 Handling connection for 39091
 
 FAILURE: Build failed with an exception.
@@ -391,9 +392,9 @@ Execution failed for task ':releaseCli' (registered in build file 'build.gradle'
 BUILD FAILED in 1s
   stale_release_aborted: true
 
-===== 10. a retry after the API was killed (12:45:42) =====
+===== 10. a retry after the API was killed (21:14:32) =====
 Handling connection for 39091
-pod/control-api-7864886996-s46rk condition met
+pod/control-api-85bff88d78-6q6fd condition met
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
 Handling connection for 39091
@@ -417,11 +418,11 @@ Execution failed for task ':releaseCli' (registered in build file 'build.gradle'
 BUILD FAILED in 1s
   reused_id_refused: true
 
-===== 11. the API is killed as soon as the write is seen (12:46:05) =====
+===== 11. the API is killed as soon as the write is seen (21:14:53) =====
 Handling connection for 39091
-E1222 21:46:05.809694   54462 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod 003cc0bda8efb612fe043ca4e44a8599c38a08018459413fbb8452df584a01c3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-6d1e55ac-1a30-d911-2f69-e8964f75828c\": writeto tcp4 127.0.0.1:49860->127.0.0.1:9090: read tcp4 127.0.0.1:49860->127.0.0.1:9090: read: connection reset by peer"
+E1223 06:14:54.192674 4144480 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod 4f481c221be2a6e18517efb91fc2e09f92914ad6d509b088d4f56b83b25b606e, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-06c75227-8448-0ff8-b947-7d92a9093448\": writeto tcp4 127.0.0.1:59204->127.0.0.1:9090: read tcp4 127.0.0.1:59204->127.0.0.1:9090: read: connection reset by peer"
 error: lost connection to pod
-pod/control-api-7864886996-s46rk condition met
+pod/control-api-85bff88d78-6q6fd condition met
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
 Handling connection for 39091
@@ -429,51 +430,51 @@ Handling connection for 39091
 Handling connection for 39091
   retry_of_a_killed_call_wrote_once: true
 
-===== 12. one operation sent to two replicas at once (12:46:37) =====
-+ k -n grpc-release-api-20261222124206-10754 scale deploy/control-api --replicas=2
+===== 12. one operation sent to two replicas at once (21:15:23) =====
++ k -n grpc-release-api-20261222211217-27828 scale deploy/control-api --replicas=2
 deployment.apps/control-api scaled
-+ k -n grpc-release-api-20261222124206-10754 rollout status deploy/control-api --timeout=180s
++ k -n grpc-release-api-20261222211217-27828 rollout status deploy/control-api --timeout=180s
 Waiting for deployment "control-api" rollout to finish: 1 out of 2 new replicas have been updated...
 Waiting for deployment "control-api" rollout to finish: 1 of 2 updated replicas are available...
 deployment "control-api" successfully rolled out
-Forwarding from 127.0.0.1:39092 -> 9090
-Forwarding from [::1]:39092 -> 9090
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
+Forwarding from 127.0.0.1:39092 -> 9090
+Forwarding from [::1]:39092 -> 9090
 Handling connection for 39091
 Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
 Handling connection for 39091
-Handling connection for 39092
-Handling connection for 39092
 Handling connection for 39092
 Handling connection for 39091
 Handling connection for 39091
   two_replicas_wrote_once: true
 
-===== 13. every call so far has one completed record (12:46:45) =====
+===== 13. every call so far has one completed record (21:15:31) =====
   every_call_recorded_once: true
 
-===== 14. the API is killed between the write and its outcome (12:46:45) =====
-+ k -n grpc-release-api-20261222124206-10754 scale deploy/control-api --replicas=1
+===== 14. the API is killed between the write and its outcome (21:15:31) =====
++ k -n grpc-release-api-20261222211217-27828 scale deploy/control-api --replicas=1
 deployment.apps/control-api scaled
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
 Handling connection for 39091
 Handling connection for 39091
   killed_call_left_only_its_intent: true
-pod/control-api-7864886996-s46rk condition met
+pod/control-api-85bff88d78-6q6fd condition met
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
 Handling connection for 39091
 Handling connection for 39091
   retry_after_a_lost_answer_wrote_once: true
 
-===== 15. updates that did not land, and one that cannot be told (12:47:48) =====
+===== 15. updates that did not land, and one that cannot be told (21:16:35) =====
 inferencedeployment.platform.lkhun9311.github.io/chat-edited created
 + k -n relrh-serving label inferencedeployment chat-edited platform.lkhun9311.github.io/release-owner=control-api
 inferencedeployment.platform.lkhun9311.github.io/chat-edited labeled
-+ k patch clusterrole grpc-release-api-20261222124206-10754 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get"]}]
-clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222124206-10754 patched
++ k patch clusterrole grpc-release-api-20261222211217-27828 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get"]}]
+clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 patched
 Handling connection for 39091
 
 FAILURE: Build failed with an exception.
@@ -489,8 +490,8 @@ Execution failed for task ':releaseCli' (registered in build file 'build.gradle'
 > Get more help at https://help.gradle.org.
 
 BUILD FAILED in 1s
-+ k patch clusterrole grpc-release-api-20261222124206-10754 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]
-clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222124206-10754 patched
++ k patch clusterrole grpc-release-api-20261222211217-27828 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]
+clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 patched
   forbidden_update_recorded_at_once: true
 + k apply -f <work>/no-answer.yaml
 validatingwebhookconfiguration.admissionregistration.k8s.io/no-answer created
@@ -529,22 +530,23 @@ BUILD FAILED in 1s
 validatingwebhookconfiguration.admissionregistration.k8s.io "no-answer" deleted
 inferencedeployment.platform.lkhun9311.github.io/chat-edited patched
 
-===== 16. the reconciler completes the three open calls from the objects (12:47:54) =====
+===== 16. the reconciler completes the three open calls from the objects (21:16:42) =====
   killed_call_settled_as: "APPLIED"
   refused_update_settled_as: "NOT_APPLIED"
   edited_object_settled_as: "UNDECIDABLE"
   every_call_completed_once: true
 
-===== 17. verdict and cleanup (12:49:10) =====
+===== 17. verdict and cleanup (21:17:58) =====
 {
   "target": "throwaway",
-  "commit": "1cc6b1c862e7f600b968f4e5ea12b0b927bda00c",
+  "commit": "2e58a47e73950cf1d3eecf9e8d0ef1c7c71f940d",
   "webhooks_answer": true,
   "refused_writes_left_the_object_unchanged": true,
   "unowned_object_read_and_not_written": true,
   "owner_label_moved_no_generation": true,
   "tenant_read_matches_controller": true,
   "release_states": [
+    "PROGRESSING",
     "PROGRESSING",
     "READY"
   ],
@@ -571,14 +573,14 @@ inferencedeployment.platform.lkhun9311.github.io/chat-edited patched
   "edited_object_settled_as": "UNDECIDABLE",
   "every_call_completed_once": true
 }
-+ kc --request-timeout=20s delete clusterrolebinding.rbac.authorization.k8s.io/grpc-release-api-20261222124206-10754 --ignore-not-found --wait=false
-clusterrolebinding.rbac.authorization.k8s.io "grpc-release-api-20261222124206-10754" deleted
-+ kc --request-timeout=20s delete clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222124206-10754 --ignore-not-found --wait=false
-clusterrole.rbac.authorization.k8s.io "grpc-release-api-20261222124206-10754" deleted
-+ kc --request-timeout=20s delete namespace/grpc-release-api-20261222124206-10754 --ignore-not-found --wait=false
-namespace "grpc-release-api-20261222124206-10754" deleted
-+ kc --request-timeout=20s delete namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io -l grpc-rehearse.lkhun9311.github.io/run=20261222124206-10754 --ignore-not-found --wait=false
-namespace "grpc-release-api-20261222124206-10754" deleted
-483b454914f4c9e9b5b0d7b41921800e002867b3141b32556aed06975ae7ebce
-cluster grpc-release-20261222124206-10754 deleted
-PASS: hack/model-release/grpc-runs/20261222124206-10754-tenant
++ kc --request-timeout=20s delete clusterrolebinding.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 --ignore-not-found --wait=false
+clusterrolebinding.rbac.authorization.k8s.io "grpc-release-api-20261222211217-27828" deleted
++ kc --request-timeout=20s delete clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 --ignore-not-found --wait=false
+clusterrole.rbac.authorization.k8s.io "grpc-release-api-20261222211217-27828" deleted
++ kc --request-timeout=20s delete namespace/grpc-release-api-20261222211217-27828 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261222211217-27828" deleted
++ kc --request-timeout=20s delete namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io -l grpc-rehearse.lkhun9311.github.io/run=20261222211217-27828 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261222211217-27828" deleted
+6a4e242c5d570d101a374ce4f63a0a8228da96771c99b9c94bc3db1b6f1d8d89
+cluster grpc-release-20261222211217-27828 deleted
+PASS: hack/model-release/grpc-runs/20261222211217-27828-tenant
