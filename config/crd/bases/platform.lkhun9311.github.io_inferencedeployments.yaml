@@ -168,6 +168,19 @@ spec:
                 - Native
                 - KServe
                 type: string
+              endpointSelection:
+                description: |-
+                  endpointSelection names who chooses the engine Pod inside this deployment: Service or Delegated.
+                  Absent is Service, where the same-name Service spreads requests over the ready Pods.
+                  Delegated also renders a Gateway API inference extension InferencePool of this name, selecting exactly this deployment's serving Pods, and one llm-d endpoint picker for it, <name>-epp.
+                  The gateway does not send requests through that picker yet; it keeps using the Service, so turning this on or off moves no traffic.
+                  The DelegatedRoutingReady condition says whether the pool and its picker are in place, and Available keeps describing the engines alone.
+                  It is separate from routing.policy, which chooses among deployments rather than among one deployment's Pods.
+                  docs/superpowers/specs/2026-12-22-delegated-routing-design.md says what is rendered and what a tenant can change.
+                enum:
+                - Service
+                - Delegated
+                type: string
               engine:
                 description: |-
                   engine has the controller render an engine itself instead of the generic serving container.
@@ -425,6 +438,22 @@ spec:
                 a Deployment this controller renders, and KServe owns the predictor''s
                 replicas'
               rule: '!has(self.backend) || self.backend != ''KServe'' || !has(self.autoscaling)'
+            - message: 'endpointSelection Delegated refuses backend KServe: KServe
+                renders its own endpoint picker, and two would disagree about the
+                same Pods'
+              rule: '!has(self.endpointSelection) || self.endpointSelection != ''Delegated''
+                || !has(self.backend) || self.backend != ''KServe'''
+            - message: 'endpointSelection Delegated refuses admission.mode HoldCap:
+                HoldCap was measured with no endpoint picker in the path'
+              rule: '!has(self.endpointSelection) || self.endpointSelection != ''Delegated''
+                || !has(self.admission) || self.admission.mode != ''HoldCap'''
+            - message: 'spec.port cannot change while endpointSelection is Delegated:
+                a pool names its port by number, so every engine still on the old
+                port would leave it at once; set endpointSelection to Service first'
+              rule: '!has(self.endpointSelection) || self.endpointSelection != ''Delegated''
+                || !has(oldSelf.endpointSelection) || oldSelf.endpointSelection !=
+                ''Delegated'' || (has(self.port) ? self.port : 8080) == (has(oldSelf.port)
+                ? oldSelf.port : 8080)'
           status:
             description: status defines the observed state of InferenceDeployment
             properties:
@@ -591,6 +620,10 @@ spec:
             because KServe labels the predictor app=isvc.<name>-predictor
           rule: '!has(self.spec.backend) || self.spec.backend != ''KServe'' || size(self.metadata.name)
             <= 48'
+        - message: endpointSelection Delegated requires metadata.name of at most 59
+            characters, because the endpoint picker is named <name>-epp
+          rule: '!has(self.spec.endpointSelection) || self.spec.endpointSelection
+            != ''Delegated'' || size(self.metadata.name) <= 59'
     served: true
     storage: true
     subresources:

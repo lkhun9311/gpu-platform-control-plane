@@ -101,6 +101,11 @@ func main() {
 	flag.BoolVar(&enableKServeBackend, "enable-kserve-backend", false,
 		"Render InferenceDeployments with spec.backend KServe as KServe InferenceServices. "+
 			"Needs KServe's CRDs on the cluster (docs/18_KSERVE_BACKEND.md pins the version); without the flag such deployments report KServeBackendDisabled.")
+	var endpointPickerImage string
+	flag.StringVar(&endpointPickerImage, "endpoint-picker-image", "",
+		"The llm-d endpoint picker image for InferenceDeployments with endpointSelection Delegated, for a registry mirror or a rollback. "+
+			"Empty is the release this operator renders its arguments for, "+controller.DefaultEndpointPickerImage+". "+
+			"Changing it rolls every picker, one new beside the old.")
 	var engineWeightCacheDir string
 	flag.StringVar(&engineWeightCacheDir, "engine-weight-cache-dir", "",
 		"Lab profile only. Keep vLLM engines' downloaded weights in a hostPath directory per namespace below this node path, such as "+
@@ -302,6 +307,7 @@ func main() {
 		KServeEnabled: enableKServeBackend,
 
 		EngineWeightCacheDir: engineWeightCacheDir,
+		EndpointPickerImage:  endpointPickerImage,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "inferencedeployment")
 		os.Exit(1)

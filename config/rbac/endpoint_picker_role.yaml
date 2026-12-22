@@ -1,0 +1,21 @@
+# What one llm-d endpoint picker may read, granted in its own namespace by a RoleBinding the operator writes (internal/controller/inference_delegated.go).
+# It is installed rather than written per deployment, so the operator needs the right to bind this role by name and no right to write roles.
+# The rules are llm-d router v1.1.0's own chart's, without its cluster-wide TokenReview grant: metrics scrapes are refused until something needs them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/managed-by: kustomize
+  name: endpoint-picker
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["inference.networking.k8s.io"]
+  resources: ["inferencepools"]
+  verbs: ["get", "list", "watch"]
+# Read only where llm-d's own CRDs are installed; without the grant a picker there would never become ready.
+- apiGroups: ["llm-d.ai"]
+  resources: ["inferenceobjectives", "inferencemodelrewrites"]
+  verbs: ["get", "list", "watch"]

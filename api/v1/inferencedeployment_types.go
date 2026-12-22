@@ -52,6 +52,9 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.rollout) || self.engine.rollout != 'Surge' || !has(self.backend) || self.backend != 'KServe'",message="engine.rollout Surge refuses backend KServe: KServe owns the predictor's rollout, and this controller has not reviewed how it surges"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="backend KServe refuses replicasOwner External: KServe owns the predictor's autoscaler, and this controller pins it to spec.replicas"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.autoscaling)",message="backend KServe refuses autoscaling: the autoscaler scales a Deployment this controller renders, and KServe owns the predictor's replicas"
+// +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(self.backend) || self.backend != 'KServe'",message="endpointSelection Delegated refuses backend KServe: KServe renders its own endpoint picker, and two would disagree about the same Pods"
+// +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="endpointSelection Delegated refuses admission.mode HoldCap: HoldCap was measured with no endpoint picker in the path"
+// +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(oldSelf.endpointSelection) || oldSelf.endpointSelection != 'Delegated' || (has(self.port) ? self.port : 8080) == (has(oldSelf.port) ? oldSelf.port : 8080)",message="spec.port cannot change while endpointSelection is Delegated: a pool names its port by number, so every engine still on the old port would leave it at once; set endpointSelection to Service first"
 type InferenceDeploymentSpec struct {
 	// backend selects what renders the serving engine: Native or KServe.
 	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
@@ -128,12 +131,29 @@ type InferenceDeploymentSpec struct {
 	// Absent keeps the gateway's ordering: the oldest deployment serves and the others are fallback.
 	// +optional
 	Routing *InferenceRouting `json:"routing,omitempty"`
+
+	// endpointSelection names who chooses the engine Pod inside this deployment: Service or Delegated.
+	// Absent is Service, where the same-name Service spreads requests over the ready Pods.
+	// Delegated also renders a Gateway API inference extension InferencePool of this name, selecting exactly this deployment's serving Pods, and one llm-d endpoint picker for it, <name>-epp.
+	// The gateway does not send requests through that picker yet; it keeps using the Service, so turning this on or off moves no traffic.
+	// The DelegatedRoutingReady condition says whether the pool and its picker are in place, and Available keeps describing the engines alone.
+	// It is separate from routing.policy, which chooses among deployments rather than among one deployment's Pods.
+	// docs/superpowers/specs/2026-12-22-delegated-routing-design.md says what is rendered and what a tenant can change.
+	// +kubebuilder:validation:Enum=Service;Delegated
+	// +optional
+	EndpointSelection string `json:"endpointSelection,omitempty"`
 }
 
 // The serving backends spec.backend can name.
 const (
 	BackendNative = "Native"
 	BackendKServe = "KServe"
+)
+
+// The values of spec.endpointSelection.
+const (
+	EndpointSelectionService   = "Service"
+	EndpointSelectionDelegated = "Delegated"
 )
 
 // The routing policies an InferenceDeployment can ask for.
@@ -178,6 +198,11 @@ const ConditionEngineInForce = "EngineInForce"
 
 // ConditionAvailable is the condition the controller sets from the serving Deployment and from any refusal to sync it.
 const ConditionAvailable = "Available"
+
+// ConditionDelegatedRoutingReady is True while the InferencePool is in place and its endpoint picker is available.
+// It exists only while spec.endpointSelection is Delegated, or while what that rendered is still being removed.
+// It says nothing about the engines: a picker with no ready engine behind it is still ready.
+const ConditionDelegatedRoutingReady = "DelegatedRoutingReady"
 
 // ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
@@ -480,6 +505,8 @@ type InferenceDeploymentStatus struct {
 // KServe labels and selects the predictor's Deployment with app=isvc.<name>-predictor, and its own webhook does not check that this still fits a label value.
 // That value adds 15 characters to the name, so 48 is the longest name whose value stays within the 63-character limit.
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.backend) || self.spec.backend != 'KServe' || size(self.metadata.name) <= 48",message="backend KServe requires metadata.name of at most 48 characters, because KServe labels the predictor app=isvc.<name>-predictor"
+// The endpoint picker's objects are named <name>-epp, and its Service name is held to the same 63 characters.
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.endpointSelection) || self.spec.endpointSelection != 'Delegated' || size(self.metadata.name) <= 59",message="endpointSelection Delegated requires metadata.name of at most 59 characters, because the endpoint picker is named <name>-epp"
 
 // InferenceDeployment is the Schema for the inferencedeployments API
 type InferenceDeployment struct {
