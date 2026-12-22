@@ -202,6 +202,10 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // The first answer is taken from the record a retry will be answered from, so the two cannot differ.
         // Without room for the record, or when admission changed what was sent, there is no replay to agree with: the
         // answer is then the object the apiserver returned, and it says that a retry will not be recognised.
+        // This is also the one place that can see a webhook take the record off the update, and the one limit of "at most
+        // once": the object holds no trace of the operation then, so if the webhook also undid the spec change, a retry
+        // is evaluated anew.
+        // It is told and not refused, because the write is done; no check before it could know what admission will do.
         return Optional.ofNullable(operation).flatMap(o -> written.operation(o.id()))
                 .filter(o -> o.key().equals(operation) && o.generation() != 0)
                 .map(o -> answer(written, o))

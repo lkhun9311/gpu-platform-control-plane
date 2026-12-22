@@ -9,7 +9,8 @@ It builds on `2026-12-16-grpc-model-release-design.md`; the Go controller and th
 
 **Invariant.**
 A write that names the release it was decided on is applied only on that release, and a write that carries an operation
-ID is applied at most once, whatever is retried, restarted or run beside it.
+ID is applied at most once, whatever is retried, restarted or run beside it, as long as nobody takes its record off the
+object.
 
 **The precondition is the object's UID and generation**, the two values `Release` and every `RolloutStatus` carry.
 Every spec write raises the generation, so a release made meanwhile, by this API or by anything else, makes the pair
@@ -37,16 +38,42 @@ A control API restart changes nothing, because the process holds no part of the 
 Both read the object, both send an update conditional on the version read, and the apiserver accepts one.
 The other is refused with a conflict, reads the object once more, finds the operation, and returns the first result.
 
-**Retention.**
-The last 16 operations are kept, in at most 32 KiB, and in no more than the object's other annotations leave of the
-256 KiB the apiserver allows them together.
-What does not fit is dropped oldest first, down to nothing: the history is there for the release and never a reason to
-refuse one, with an operation ID or without.
+**Retention: a caller that sends an operation ID asked for at most once, so for it that wins over availability.**
+A retry carries the generation N its operation was decided on.
+Once the object is past N the precondition refuses the retry without any record.
+While the object is still at N only the record stands in the way, because admission can turn a release into no change
+and let the same release through later.
+
+| An operation decided at | May be forgotten | Because |
+|---|---|---|
+| a generation below the live one | yes, the oldest first | its retry is stale and ends `ABORTED` |
+| the live generation | never | its retry would pass the precondition and be written again |
+
+At most 16 operations are kept, in at most 32 KiB, and in what the object's other annotations leave of the 256 KiB the
+apiserver allows them together, less 16 KiB kept free for what admission adds afterwards.
+When the needed ones do not fit, they keep their ID and lose their result, so a retry ends `ABORTED` as unknown.
 There is no clock in it.
-Forgetting an ID must not allow a second write, so **an operation ID requires the expected release**: a retry whose ID
-was forgotten is then stale by its own precondition and ends `ABORTED`.
-The caller learns nothing false from that `ABORTED`: it reads the object, as it would after any lost answer.
-When the operation just written is itself dropped, `Release` answers with an empty `operation_id`.
+
+**A request whose operation cannot be remembered is refused before the write**, `FAILED_PRECONDITION`.
+It is not `RESOURCE_EXHAUSTED`, which clients retry after a pause: waiting frees nothing here, and only a state change
+does, a generation that moves or annotations that are removed.
+Sixteen operations that admission all turned into no change bring an object there; a release without an ID, or any edit
+of the spec, ends it.
+
+**A request without an operation ID is not refused for the history.**
+It drops whatever is not needed, and when admission added more than the 16 KiB and the apiserver refused the update for
+its annotations, it is sent once more with the IDs of the needed operations alone.
+That refusal is definite, so sending again cannot apply it twice.
+What stays, at most 16 IDs in less than 6 KiB, is refused by the apiserver only where other annotations already leave less
+than that, and there the earlier promise is kept over the new release.
+
+**The one limit: a webhook that strips the record removes the guarantee.**
+If it also undid the spec change, the object is what it was before the call, and a retry is evaluated anew.
+The first answer is the only place that can see it, and says so with an empty `operation_id`; a caller that lost that
+answer cannot know.
+Nothing on the object can prove it, and a dry run before the write would only show what admission did that time.
+The same holds for anybody else who edits the annotation.
+
 A deleted object takes its record with it, and the UID in the precondition refuses the retry on its successor.
 
 **The same ID with a different request** is `INVALID_ARGUMENT`.
@@ -95,11 +122,8 @@ was reported as the release.
 
 **What else a write could be assumed to do, and does not have to.**
 A status or annotation write by anyone moves the resourceVersion and not the generation, and changes no answer.
-An admission policy that drops the record leaves an empty echo and a retry that ends `ABORTED`.
-A release that changed nothing and is no longer remembered is evaluated again on its retry, at the same generation.
-Sixteen later releases that change nothing can push it out that way, and if admission then lets the retry through, it is
-applied: one change of the spec, but after an answer that said it was done.
-#998 keeps that case.
+An admission policy that drops the record of a release that changed the spec leaves an empty echo and a retry that ends
+`ABORTED`; the limit under retention is the case where it changed nothing.
 
 | Alternative | Why not |
 |---|---|
@@ -134,8 +158,11 @@ the defect.
 | an operation ID needs no precondition | `anIncompleteIntentIsInvalid` |
 | a copied list is left in place | `anOperationCopiedFromAnotherObjectIsNotReplayed` |
 | 15 operations kept | `aRetryWhoseIdWasForgottenIsAbortedAndNotAppliedAgain` |
-| no byte bound | `theRememberedOperationsStayBoundedInBytes`, `anOperationTooLongToRememberIsWrittenAndItsRetryIsAborted` |
-| the other annotations are not counted, or counted in characters, or one byte too many is allowed | `theHistoryGivesWayToOtherAnnotationsAtTheApiserversLimit` |
+| no byte bound | `theRememberedOperationsStayBoundedInBytes`, `anOperationTooLongToRememberIsRefusedAndTheReleaseWithoutAnIdIsNot` |
+| an operation at the live generation is forgotten, or a request that cannot be remembered is written | `anOperationAtTheLiveGenerationIsNeverForgotten`, `noOperationIsEverWrittenTwice` |
+| a needed operation is dropped where its result does not fit | `anOperationAtTheLiveGenerationIsKnownWhenItsResultNoLongerFits` |
+| no room is left for admission, or the update is not sent again without the history | `aReleaseIsNotRefusedForTheHistoryWhenAWebhookAddsAnAnnotation` |
+| the other annotations are not counted, or counted in characters, or one byte too many is allowed | `anOperationIsWrittenOnlyWhereItsRecordFitsBesideOtherAnnotations` |
 | the newest operation is dropped first | `theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten` |
 | an operation of another object is replayed | `anOperationRestoredOntoASuccessorIsAborted` |
 | the first answer never comes from the record, or ignores that a retry will not be answered | `aRetryAfterARestartWritesOnceAndReturnsTheFirstResult`, `aReleaseAdmissionRewroteInPartIsAnsweredOnceAndItsRetryIsAborted` |

@@ -166,8 +166,11 @@ message CreateReleaseRequest {
   // It ends ABORTED, again with nothing written and saying that the outcome is unknown, once the deployment's spec was
   // edited outside this service, whichever field was edited: the first result is returned only while it can be seen.
   // The same ID with a different request, or from another caller, is INVALID_ARGUMENT.
-  // It needs the expected UID and generation: at most the last 16 operations are remembered, fewer when the object's
-  // annotations are nearly full, and the precondition is what refuses a retry whose ID was forgotten.
+  // It needs the expected UID and generation: an operation is forgotten only once the object is past the generation it
+  // was decided on, and the precondition then refuses its retry.
+  // FAILED_PRECONDITION with nothing written when the object has no room to remember it, which holds until the
+  // generation moves or annotations are removed; a request without an operation ID is not refused for that.
+  // A webhook, or anyone else, that takes the record off the object takes this guarantee with it.
   string operation_id = 5;
 }
 
@@ -193,9 +196,9 @@ message Release {
   // The object's UID, which StreamRollout takes so a deployment deleted and created again is not followed as this one.
   string uid = 5;
   // The request's operation ID, when the object remembers the operation and a retry will return this result.
-  // Empty although one was sent, the release was written and a retry will not be recognised: the object's other
-  // annotations left no room to remember it, or an admission webhook changed what was sent, such as an image tag it
-  // pinned; or the server predates the field and looked at neither the ID nor the expected release of a CreateRelease.
+  // Empty although one was sent, the release was written and a retry will not return this result: an admission webhook
+  // changed what was sent, such as an image tag it pinned, or took the record off; or the server predates the field and
+  // looked at neither the ID nor the expected release of a CreateRelease.
   string operation_id = 6;
 }
 

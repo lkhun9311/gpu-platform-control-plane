@@ -9,12 +9,20 @@ import java.util.List;
 /**
  * A finished operation as the object remembers it: which request it was, and what it answered.
  *
+ * @param from the generation the write was decided on, and so the only one at which its retry is not stale
  * @param generation a generation at which the object was seen to hold this release, which is the one the write started
  *     from when admission turned it into no change; 0 when no such generation is known, and then the outcome is unknown
- * @param current the release as that generation holds it, or as it was sent when the generation is not known
+ * @param current the release as that generation holds it, or as it was sent when the generation is not known; null when only the ID was
+ *     kept, for lack of room
  * @param previous null when the operation kept no rollback target
  */
-public record ReleaseOperation(Key key, long generation, ModelRelease current, ModelRelease previous) {
+public record ReleaseOperation(
+        Key key, long from, long generation, ModelRelease current, ModelRelease previous) {
+
+    /** The same operation with its outcome unknown, which still refuses a retry and takes little room. */
+    public ReleaseOperation withoutResult() {
+        return new ReleaseOperation(key, from, 0, null, null);
+    }
 
     /**
      * @param id the caller's operation ID

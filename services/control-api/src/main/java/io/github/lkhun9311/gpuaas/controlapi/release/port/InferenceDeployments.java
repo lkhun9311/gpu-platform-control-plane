@@ -21,6 +21,8 @@ public interface InferenceDeployments {
      * @param beforeUpdate runs after the object's last read, before that read's outcome is reported or the update is
      *     sent; a throw from it sends nothing and reports nothing else
      * @return the object as written, whose generation is the one the rollout will report on
+     * @throws io.github.lkhun9311.gpuaas.controlapi.release.ReleaseStateException when the operation cannot be remembered
+     *     on the object; nothing was sent then
      * @throws io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException when it changed since the read
      */
     DeploymentState write(DeploymentState read, ModelRelease current, ModelRelease previous,

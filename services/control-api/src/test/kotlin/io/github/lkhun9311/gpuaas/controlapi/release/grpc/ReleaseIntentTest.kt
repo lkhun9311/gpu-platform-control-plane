@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.sun.net.httpserver.HttpServer
 import io.fabric8.kubernetes.client.Config
 import io.fabric8.kubernetes.client.ConfigBuilder
@@ -27,6 +28,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseUnchangedException
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
@@ -44,7 +46,9 @@ import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -55,7 +59,12 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 
+private val MAPPER = ObjectMapper()
+
 private const val PINNED = "engine@sha256:0a51ea5b"
+
+/** What the history leaves free of it, for annotations that admission adds after the history was measured. */
+private const val HEADROOM = 16 * 1024
 
 /** The apiserver's own limit on one object's annotations. */
 private const val ANNOTATION_LIMIT = 256 * 1024
@@ -582,6 +591,26 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(reordering.sendImage("engine:v2", uid, gen, "op-1", storage = "stub://chat/r2")).isEqualTo(first)
     }
 
+    /**
+     * The one limit of "at most once", pinned so that a change to it is noticed.
+     * Admission undid the release and took the record off the same update, so the object is as it was before the call.
+     * The first answer says that the operation is not remembered, and nothing else ever can.
+     */
+    @Test
+    fun aRecordStrippedFromAReleaseThatChangedNothingLeavesNoTraceOfIt() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val stripping = admitting { pin("engine:v2")(it).replace("$OPERATIONS_ANNOTATION\"", "example.com/dropped\"") }
+
+        val first = stripping.sendImage("engine:v2", uid, gen, "op-1")
+
+        assertThat(first.generation).isEqualTo(gen)
+        assertThat(first.operationId).isEmpty()
+        assertThat(stub.sendImage("engine:v2", uid, gen, "op-1").generation).isEqualTo(gen + 1)
+    }
+
     /** An admission policy that drops annotations it does not know takes the memory with it, and the answer says so. */
     @Test
     fun aReleaseWhoseRecordAdmissionDroppedSaysThatItIsNotRemembered() {
@@ -815,6 +844,12 @@ class ReleaseIntentTest : PostgresTest() {
         proxy.createContext("/") { x ->
             val body = x.requestBody.readAllBytes().toString(Charsets.UTF_8)
             val sent = if (x.requestMethod == "PUT") mutate(body) else body
+            tooManyAnnotations(sent).takeIf { x.requestMethod == "PUT" }?.let { refusal ->
+                x.responseHeaders.add("Content-Type", "application/json")
+                x.sendResponseHeaders(422, refusal.length.toLong())
+                x.responseBody.use { it.write(refusal.toByteArray()) }
+                return@createContext
+            }
             val answer = http.send(
                 HttpRequest.newBuilder(URI(upstream + x.requestURI)).header("Content-Type", "application/json")
                     .method(x.requestMethod, HttpRequest.BodyPublishers.ofString(sent)).build(),
@@ -843,56 +878,246 @@ class ReleaseIntentTest : PostgresTest() {
     }
 
     /**
-     * A single operation past the bound does not stop the release it belongs to.
-     * The empty echo tells the caller that it is not remembered, and its retry is then refused as stale.
+     * A caller that names an operation asks for at most once, so one that cannot be remembered is not started.
+     * The same release without an ID asks for nothing that has to be remembered, and is written.
      */
     @Test
-    fun anOperationTooLongToRememberIsWrittenAndItsRetryIsAborted() {
+    fun anOperationTooLongToRememberIsRefusedAndTheReleaseWithoutAnIdIsNot() {
         val uid = cluster.uid()
         val gen = cluster.generation()
+        val version = cluster.get().metadata.resourceVersion
         val id = "n".repeat(40_000)
 
-        val written = create(id, uid, gen, "op-1")
+        val refused = statusOf { create(id, uid, gen, "op-1") }
 
-        assertThat(written.current.releaseId).isEqualTo(id)
-        assertThat(written.operationId).isEmpty()
-        assertThat(cluster.get().metadata.annotations).doesNotContainKey(OPERATIONS_ANNOTATION)
-        assertCode(statusOf { create(id, uid, gen, "op-1") }, Status.Code.ABORTED)
-        assertThat(cluster.generation()).isEqualTo(gen + 1)
+        assertCode(refused, Status.Code.FAILED_PRECONDITION)
+        assertThat(refused.description).contains("cannot be remembered").contains("nothing was written")
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+        assertThat(create(id, uid, gen).generation).isEqualTo(gen + 1)
+    }
+
+    /**
+     * Admission turns each release into no change, so every operation stays at the live generation and could be let
+     * through on its retry.
+     * None of them is forgotten: the seventeenth is refused instead, until the generation moves and makes them stale.
+     */
+    @Test
+    fun anOperationAtTheLiveGenerationIsNeverForgotten() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        val first = (0..15).map { pinning.sendImage("engine:v2", uid, gen, "op-$it") }.first()
+        assertThat(cluster.generation()).isEqualTo(gen)
+        val version = cluster.get().metadata.resourceVersion
+
+        val refused = statusOf { pinning.sendImage("engine:v2", uid, gen, "op-16") }
+
+        assertCode(refused, Status.Code.FAILED_PRECONDITION)
+        assertThat(refused.description).contains("cannot be remembered").contains("nothing was written")
+        // Admission lets the tag through by now, so a forgotten operation would be rolled out here.
+        assertThat(stub.sendImage("engine:v2", uid, gen, "op-0")).isEqualTo(first)
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+
+        // A release without an ID is not held up by them, and moves the generation past them all.
+        create("r3")
+        cluster.ready()
+        assertThat(create("r4", uid, gen + 1, "op-16").operationId).isEqualTo("op-16")
+        assertCode(statusOf { stub.sendImage("engine:v2", uid, gen, "op-0") }, Status.Code.ABORTED)
+        assertThat(cluster.serves()).isEqualTo("stub://chat/r4")
+    }
+
+    /**
+     * Another tool's annotation grows until the record of an operation at the live generation no longer fits beside it.
+     * A release without an ID comes, admission turns it into no change, and the operation could still be let through.
+     * Its result gives way, and that it was written does not.
+     */
+    @Test
+    fun anOperationAtTheLiveGenerationIsKnownWhenItsResultNoLongerFits() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        pinning.sendImage("engine:v2", uid, gen, "op-1")
+        fill("chat", ANNOTATION_LIMIT - 8 * 1024)
+        pinning.sendImage("engine:v2", "", 0, "")
+        assertThat(cluster.generation()).isEqualTo(gen)
+        val version = cluster.get().metadata.resourceVersion
+
+        val refused = statusOf { stub.sendImage("engine:v2", uid, gen, "op-1") }
+
+        assertCode(refused, Status.Code.ABORTED)
+        assertThat(refused.description).contains("outcome is unknown")
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+        assertCode(statusOf { stub.sendImage("engine:v3", uid, gen, "op-1") }, Status.Code.INVALID_ARGUMENT)
+    }
+
+    /**
+     * The history is measured before admission runs, and a webhook that adds an annotation comes after.
+     * What it usually adds fits into the room the history leaves free, and for more than that the release is sent again
+     * without the operations whose retry is stale anyway.
+     */
+    @Test
+    fun aReleaseIsNotRefusedForTheHistoryWhenAWebhookAddsAnAnnotation() {
+        for ((name, added) in listOf("small" to 10 * 1024, "large" to 40 * 1024)) {
+            cluster.deployment(name)
+            val uid = cluster.uid(name)
+            for (i in 1..12) {
+                runBlocking { stub.send("m$i" + "n".repeat(900), uid, cluster.generation(name), "op-$i", name = name) }
+                cluster.ready(name)
+            }
+            val history = cluster.get(name).metadata.annotations[OPERATIONS_ANNOTATION]!!.length
+            assertThat(history).isGreaterThan(24 * 1024)
+            // The webhook's own annotation fits beside everything but the history.
+            fill(name, ANNOTATION_LIMIT - annotationBytes(name) + history - added - 4 * 1024)
+            val gen = cluster.generation(name)
+            val puts = AtomicInteger()
+            val adding = admitting { puts.incrementAndGet(); annotate(it, "example.com/webhook", "w".repeat(added)) }
+
+            val written = runBlocking { adding.send("last", "", 0, "", name = name) }
+
+            assertThat(written.generation).describedAs(name).isEqualTo(gen + 1)
+            assertThat(cluster.serves(name)).isEqualTo("stub://chat/last")
+            assertThat(puts.get()).describedAs("$name: updates sent").isEqualTo(if (name == "small") 1 else 2)
+        }
+    }
+
+    /**
+     * Random histories of releases with and without an ID, edits, other tools' annotations and an admission that
+     * changes its mind, with every operation retried at random moments and again at the end.
+     *
+     * The oracle is the list of operations that were written once, which no rule under test sees.
+     * None may ever be written again, a refusal may write nothing, and a release without an ID may not be refused for
+     * what others left on the object.
+     * The one exception is an operation at the live generation whose record admission took off an update, its own or a
+     * later one; one whose retry is stale is held to the rule even then.
+     */
+    @Test
+    fun noOperationIsEverWrittenTwice() {
+        val seen = HashMap<String, Int>()
+        val pinned = AtomicBoolean()
+        val added = AtomicInteger()
+        val stripping = AtomicBoolean()
+        val admitted = KubernetesClientBuilder().withConfig(
+            admittingConfig {
+                val image = if (pinned.get()) pin("engine:v2")(it) else it
+                val kept = if (stripping.get()) image.replace("$OPERATIONS_ANNOTATION\"", "example.com/stripped\"") else image
+                if (added.get() == 0) kept else annotate(kept, "example.com/webhook", "w".repeat(added.get()))
+            },
+        ).build().also { replicas += it }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        fun count(what: String) = seen.merge(what, 1, Int::plus)
+        for (seed in 1..40) {
+            val random = Random(seed)
+            cluster.deployment("q", image = PINNED)
+            pinned.set(true)
+            added.set(0)
+            stripping.set(false)
+            val written = LinkedHashMap<String, Pair<ModelRelease, ReleaseIntent>>()
+            fun version() = cluster.get("q").metadata.resourceVersion
+            fun retry(op: String) {
+                val (release, intent) = written.getValue(op)
+                val before = version()
+                val again = runCatching { service.create(alice, "serving-a", "q", release, intent) }
+                assertThat(version()).describedAs("seed $seed: $op was written again").isEqualTo(before)
+                again.onFailure { assertThat(it).describedAs("seed $seed, $op").isInstanceOf(ConcurrentReleaseException::class.java) }
+                count(if (again.isSuccess) "retry answered" else "retry unknown")
+                if (again.isFailure && !cluster.get("q").metadata.annotations[OPERATIONS_ANNOTATION].orEmpty().contains("\"$op\"")) {
+                    count("retry of a forgotten one")
+                }
+            }
+            fun forgetStripped() {
+                val generation = cluster.generation("q")
+                if (stripping.get() && written.values.removeIf { it.second.expectedGeneration == generation }) {
+                    count("stripped")
+                }
+            }
+            for (step in 1..45) {
+                val live = cluster.get("q")
+                // Mostly the tag that admission can turn into no change, so operations pile up at one generation.
+                val release = if (random.nextInt(8) == 0) {
+                    ModelRelease("s$step", "stub://chat/s$step", "", "")
+                } else {
+                    ModelRelease("s$step", "", "engine:v2", "").let { ModelRelease(it.id, cluster.serves(live), it.image, "") }
+                }
+                val before = live.metadata.resourceVersion
+                when (random.nextInt(13)) {
+                    in 0..5 -> {
+                        val intent = ReleaseIntent(live.metadata.uid, live.metadata.generation, "op-$step")
+                        runCatching { service.create(alice, "serving-a", "q", release, intent) }
+                            .onSuccess {
+                                written["op-$step"] = release to intent
+                                forgetStripped()
+                            }
+                            .onFailure {
+                                assertThat(version()).describedAs("seed $seed, step $step: ${it.message}").isEqualTo(before)
+                                count(if (it.message!!.contains("cannot be remembered")) "not started" else it.javaClass.simpleName)
+                            }
+                    }
+                    6 -> runCatching { service.create(alice, "serving-a", "q", release, ReleaseIntent.NONE) }
+                        .onSuccess {
+                            count("without an ID")
+                            forgetStripped()
+                        }
+                        .onFailure {
+                            assertThat(it).describedAs("seed $seed, step $step").isInstanceOf(ReleaseUnchangedException::class.java)
+                        }
+                    7 -> {
+                        cluster.edit("q") { it.metadata.annotations?.remove("example.com/other") }
+                        fill("q", listOf(1_000, 100_000, 215_000, 230_000, 236_000)[random.nextInt(5)])
+                    }
+                    8 -> pinned.set(random.nextInt(3) != 0)
+                    9 -> added.set(if (annotationBytes("q") > 220_000 + 32_768) 0 else listOf(0, 2_000, 9_000)[random.nextInt(3)])
+                    11 -> stripping.set(random.nextInt(4) == 0)
+                    10 -> if (random.nextInt(3) == 0) cluster.editSpec("q") { it["image"] = PINNED }
+                    else -> written.keys.randomOrNull(random)?.let(::retry)
+                }
+                cluster.ready("q")
+            }
+            written.keys.toList().forEach(::retry)
+            cluster.delete("q")
+            while (mockServer.takeRequest(0, TimeUnit.MILLISECONDS) != null) {
+                // Nothing here reads them.
+            }
+        }
+        // Each of these has to have been met, or the rule was not tried.
+        assertThat(seen.keys).contains(
+            "retry answered", "retry unknown", "retry of a forgotten one", "not started", "without an ID", "stripped",
+        )
     }
 
     /**
      * Other tools' annotations share the 256 KiB the apiserver allows an object, counted in bytes of keys and values.
-     * The history takes only what they leave, to the byte: where it just fits it is kept, and with one byte less room
-     * the release is still written and only the history gives way.
+     * The history takes only what they leave beside a fixed reserve, to the byte: where the operation just fits it is
+     * written, and with one byte less room it is refused and nothing is.
      */
     @Test
-    fun theHistoryGivesWayToOtherAnnotationsAtTheApiserversLimit() {
+    fun anOperationIsWrittenOnlyWhereItsRecordFitsBesideOtherAnnotations() {
         cluster.deployment("plain")
         runBlocking { stub.send("r2", cluster.uid("plain"), cluster.generation("plain"), "op-1", name = "plain") }
-        val room = ANNOTATION_LIMIT - annotationBytes("plain")
+        val room = ANNOTATION_LIMIT - HEADROOM - annotationBytes("plain")
 
-        for ((name, spare) in listOf("fits" to 0, "short" to 1)) {
-            cluster.deployment(name)
-            fill(name, room + spare)
-            val uid = cluster.uid(name)
-            val gen = cluster.generation(name)
+        cluster.deployment("fits")
+        fill("fits", room)
+        val uid = cluster.uid("fits")
+        val gen = cluster.generation("fits")
+        val written = runBlocking { stub.send("r2", uid, gen, "op-1", name = "fits") }
+        assertThat(annotationBytes("fits")).isEqualTo(ANNOTATION_LIMIT - HEADROOM)
+        assertThat(written.operationId).isEqualTo("op-1")
+        assertThat(runBlocking { stub.send("r2", uid, gen, "op-1", name = "fits") }).isEqualTo(written)
 
-            val written = runBlocking { stub.send("r2", uid, gen, "op-1", name = name) }
-
-            assertThat(cluster.serves(name)).isEqualTo("stub://chat/r2")
-            assertThat(annotationBytes(name)).describedAs(name).isLessThanOrEqualTo(ANNOTATION_LIMIT)
-            val retry = runCatching { runBlocking { stub.send("r2", uid, gen, "op-1", name = name) } }
-            if (spare == 0) {
-                assertThat(annotationBytes(name)).isEqualTo(ANNOTATION_LIMIT)
-                assertThat(written.operationId).isEqualTo("op-1")
-                assertThat(retry.getOrThrow()).isEqualTo(written)
-            } else {
-                assertThat(written.operationId).isEmpty()
-                assertCode((retry.exceptionOrNull() as StatusException).status, Status.Code.ABORTED)
-            }
-            assertThat(cluster.generation(name)).isEqualTo(gen + 1)
-        }
+        cluster.deployment("short")
+        fill("short", room + 1)
+        val version = cluster.get("short").metadata.resourceVersion
+        assertCode(
+            statusOf { runBlocking { stub.send("r2", cluster.uid("short"), cluster.generation("short"), "op-1", name = "short") } },
+            Status.Code.FAILED_PRECONDITION,
+        )
+        assertThat(cluster.get("short").metadata.resourceVersion).isEqualTo(version)
+        assertThat(runBlocking { stub.send("r2", "", 0, "", name = "short") }.current.releaseId).isEqualTo("r2")
     }
 
     /** The oldest go first, and a release without an operation ID is not refused for the history of the others. */
@@ -906,19 +1131,19 @@ class ReleaseIntentTest : PostgresTest() {
         }
         // Room for about one operation and a half beside what the next release writes for itself.
         val history = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length
-        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + history / 2)
+        fill("chat", ANNOTATION_LIMIT - HEADROOM - annotationBytes("chat") + history / 2)
 
         create("plain")
         cluster.ready()
 
         assertThat(cluster.serves()).isEqualTo("stub://chat/plain")
-        assertThat(annotationBytes("chat")).isLessThanOrEqualTo(ANNOTATION_LIMIT)
+        assertThat(annotationBytes("chat")).isLessThanOrEqualTo(ANNOTATION_LIMIT - HEADROOM)
         assertThat(create("m3", uid, start + 2, "op-3").current.releaseId).isEqualTo("m3")
         assertCode(statusOf { create("m1", uid, start, "op-1") }, Status.Code.ABORTED)
 
         // With no room for any of them the list goes as a whole.
         cluster.edit { it.metadata.annotations.remove("example.com/other") }
-        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length)
+        fill("chat", ANNOTATION_LIMIT - 4 * 1024)
         create("last")
         assertThat(cluster.serves()).isEqualTo("stub://chat/last")
         assertThat(cluster.get().metadata.annotations).doesNotContainKey(OPERATIONS_ANNOTATION)
@@ -928,6 +1153,29 @@ class ReleaseIntentTest : PostgresTest() {
     /** What the apiserver adds up (TotalAnnotationSizeLimitB): the UTF-8 bytes of every key and value. */
     private fun annotationBytes(name: String): Int =
         cluster.get(name).metadata.annotations.orEmpty().entries.sumOf { it.key.toByteArray().size + it.value.toByteArray().size }
+
+    /** One more annotation on the object as a mutating webhook would add it to the update. */
+    private fun annotate(body: String, key: String, value: String): String {
+        val o = MAPPER.readTree(body) as ObjectNode
+        (o["metadata"] as ObjectNode).withObjectProperty("annotations").put(key, value)
+        return MAPPER.writeValueAsString(o)
+    }
+
+    /**
+     * The answer of an apiserver whose ValidateAnnotationsSize refuses the update, or null when it does not.
+     * The mock apiserver stores annotations of any size.
+     */
+    private fun tooManyAnnotations(body: String): String? {
+        val annotations = MAPPER.readTree(body).path("metadata").path("annotations")
+        val size = annotations.fields().asSequence().sumOf { it.key.toByteArray().size + it.value.asText().toByteArray().size }
+        val message = "metadata.annotations: Too long: may not be more than 262144 bytes"
+        return if (size <= ANNOTATION_LIMIT) {
+            null
+        } else {
+            """{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Invalid","code":422,"message":"$message",""" +
+                """"details":{"causes":[{"reason":"FieldValueTooLong","message":"$message","field":"metadata.annotations"}]}}"""
+        }
+    }
 
     /** Adds another tool's annotation of [bytes] bytes, key included, half of it in two-byte characters. */
     private fun fill(name: String, bytes: Int) = cluster.edit(name) {
