@@ -402,7 +402,7 @@ are shown the same way.
 | the answer waits for the record without a limit, for all the time that is left, or not at all | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit`, `aSlowOutcomeLeavesTheClientTimeForItsAnswer`, `aPromptOutcomeIsRecordedBeforeTheAnswer` |
 | the attempt in the release record is not read, or an unseen target is taken from the request | `anAttemptTheReleaseRecordNamesIsAppliedWithoutAnEntry`, `aCrashedWriteFollowedByAnEditIsAppliedAtAnUnknownGeneration` |
 | a stopping server does not wait for records | `aRecordStillWaitingIsWrittenBeforeTheServerStops` |
-| an admin's write goes on after the namespace changed its owner | `anAdminsWriteIsAbortedWhenTheNamespaceChangesOwner`, `anAdminsUpdateIsNotSentAgainAfterTheNamespaceChangedOwner` |
+| an admin's write goes on after the namespace changed its owner | `anAdminsWriteIsAbortedWhenTheNamespaceChangesOwner`, `anAdminsUpdateIsNotSentAgainAfterTheNamespaceChangedOwner`, `aChangedOwnerEndsAnOperationWithoutAnotherLook` |
 | the intent is not bounded by the call | `aStalledIntentEndsWithTheCall` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 

@@ -22,6 +22,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.createReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
@@ -498,6 +499,34 @@ class ReleaseAuditTest : PostgresTest() {
                 assertThat(added.last().text("uid") == null).describedAs("$case: object read").isEqualTo(handedOverAfter == 1)
             }
         }
+    }
+
+    /**
+     * A conflict is followed by another look at the object, for the same operation done by somebody else.
+     * A namespace that changed its owner is no conflict, and what that look would find, here a cluster that does not
+     * answer, must not take the place of the reason.
+     */
+    @Test
+    fun aChangedOwnerEndsAnOperationWithoutAnotherLook() {
+        val live = KubernetesTenantNamespaces(client)
+        val reads = AtomicInteger()
+        val changing = object : TenantNamespaces by live {
+            override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> = when (reads.incrementAndGet()) {
+                1, 2 -> live.namespace(namespace)
+                3 -> Optional.of(TenantNamespaces.Namespace("team-b", false))
+                else -> throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
+            }
+        }
+        serve(KubernetesInferenceDeployments(client), journal, namespaces = changing)
+
+        val refused = statusOf {
+            create("r2", user = "root", uid = cluster.uid(name), generation = cluster.generation(name), operation = "op-1")
+        }
+
+        assertCode(refused, Status.Code.ABORTED)
+        assertThat(refused.description).contains("owner")
+        assertThat(reads.get()).isEqualTo(3)
+        assertThat(outcomes().map { "${it.text("effect")} ${it.text("code")}" }).containsExactly("NOT_APPLIED ABORTED")
     }
 
     /** A refused call chooses its own strings, so it can neither escape its record nor fill the log with one. */

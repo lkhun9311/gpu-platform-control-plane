@@ -212,6 +212,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         try {
             written = deployments.write(state, target, previous, operation, attempt.id(),
                     () -> reauthorize(attempt));
+        } catch (NamespaceOwnerChangedException e) {
+            attempt.refused();
+            throw e;
         } catch (ConcurrentReleaseException e) {
             attempt.refused();
             // The change that got in first may be this same operation, sent to another replica or still in flight when
@@ -342,7 +345,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      */
     private static void requireSameOwner(ReleaseAttempt attempt, String owner) {
         if (!Objects.equals(attempt.tenant(), owner)) {
-            throw new ConcurrentReleaseException("the namespace changed its owner during this call, and nothing was written;"
+            throw new NamespaceOwnerChangedException("the namespace changed its owner during this call, and nothing was written;"
                     + " check whose deployment it is before deciding again");
         }
     }
