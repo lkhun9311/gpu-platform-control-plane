@@ -163,6 +163,7 @@ the defect.
 | an operation at the live generation is forgotten, or a request that cannot be remembered is written | `anOperationAtTheLiveGenerationIsNeverForgotten`, `noOperationIsEverWrittenTwice` |
 | a needed operation is dropped where its result does not fit | `anOperationAtTheLiveGenerationIsKnownWhenItsResultNoLongerFits` |
 | no room is left for admission, or the update is not sent again without the history | `aReleaseIsNotRefusedForTheHistoryWhenAWebhookAddsAnAnnotation` |
+| the second update is sent without the namespace check, or without the needed operations | `anUpdateIsNotSentAgainForATenantThatLostTheNamespace`, `anUpdateSentAgainKeepsTheOperationsThatAreStillNeeded` |
 | the other annotations are not counted, or counted in characters, or one byte too many is allowed | `anOperationIsWrittenOnlyWhereItsRecordFitsBesideOtherAnnotations` |
 | the newest operation is dropped first | `theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten` |
 | an operation of another object is replayed | `anOperationRestoredOntoASuccessorIsAborted` |

@@ -1066,25 +1066,62 @@ class ReleaseIntentTest : PostgresTest() {
         val gen = cluster.generation()
         val pinning = admitting(pin("engine:v2"))
         repeat(16) { pinning.sendImage("engine:v2", uid, gen, "op-$it") }
-        val live = KubernetesTenantNamespaces(client)
         val reads = AtomicInteger()
-        val racing = object : TenantNamespaces by live {
-            override fun read(): TenantNamespaces.Policies {
-                val snapshot = live.read()
-                // The second read is the check after the service's own read of the object.
-                if (reads.incrementAndGet() == 2) {
-                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
-                }
-                return snapshot
-            }
-        }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        // The second read is the check after the service's own read of the object.
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), losingTheNamespaceAfter(2, reads))
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
 
         assertThatThrownBy {
             service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent(uid, gen, "op-16"))
         }.isInstanceOf(ReleaseDeniedException::class.java)
         assertThat(reads.get()).isEqualTo(3)
+    }
+
+    /**
+     * The apiserver refused the first update for its annotations, and the namespace is handed over before the second.
+     * The second is another write, so it needs the check that every write has just before it is sent.
+     */
+    @Test
+    fun anUpdateIsNotSentAgainForATenantThatLostTheNamespace() {
+        for (i in 1..12) {
+            create("m$i" + "n".repeat(900), cluster.uid(), cluster.generation(), "op-$i")
+            cluster.ready()
+        }
+        val history = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length
+        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + history - 44 * 1024)
+        val version = cluster.get().metadata.resourceVersion
+        val updates = AtomicInteger()
+        val adding = KubernetesClientBuilder().withConfig(
+            admittingConfig {
+                updates.incrementAndGet()
+                annotate(it, "example.com/webhook", "w".repeat(40 * 1024))
+            },
+        ).build().also { replicas += it }
+        val reads = AtomicInteger()
+        // The third read is the check before the first update.
+        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), losingTheNamespaceAfter(3, reads))
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+
+        assertThatThrownBy {
+            service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)
+        }.isInstanceOf(ReleaseDeniedException::class.java)
+
+        assertThat(updates.get()).isEqualTo(1)
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+    }
+
+    /** The tenant's policies, whose policy for team-a is gone after the read with this number. */
+    private fun losingTheNamespaceAfter(read: Int, reads: AtomicInteger): TenantNamespaces {
+        val live = KubernetesTenantNamespaces(client)
+        return object : TenantNamespaces by live {
+            override fun read(): TenantNamespaces.Policies {
+                val snapshot = live.read()
+                if (reads.incrementAndGet() == read) {
+                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                }
+                return snapshot
+            }
+        }
     }
 
     /**
