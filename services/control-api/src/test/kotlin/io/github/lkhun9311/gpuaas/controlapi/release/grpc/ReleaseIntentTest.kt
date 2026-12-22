@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
+import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
@@ -19,12 +20,16 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.createReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.grpc.Status
 import io.grpc.StatusException
 import java.net.InetSocketAddress
@@ -427,8 +432,8 @@ class ReleaseIntentTest : PostgresTest() {
 
     /**
      * Admission pins the image of a release that also names a new model.
-     * The model it asked for is what the next generation holds, so that generation is its own, and both answers name
-     * the release as it was sent.
+     * The model it asked for is what the next generation holds, so that generation is its own, and both answers say
+     * what that generation holds.
      */
     @Test
     fun aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheImage() {
@@ -442,6 +447,8 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(cluster.image()).isEqualTo(PINNED)
         assertThat(first.generation).isEqualTo(gen + 1)
         assertThat(first.current.releaseId).isEqualTo("r2")
+        // What the generation holds, not the tag that was kept in the request.
+        assertThat(first.current.image).isEqualTo(PINNED)
         assertThat(pinning.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")).isEqualTo(first)
     }
 
@@ -480,26 +487,34 @@ class ReleaseIntentTest : PostgresTest() {
     }
 
     /**
-     * An edit of another field leaves the released model in place, which still says that the release made its generation.
-     * An edit that replaces the model leaves nothing that does, so the retry is refused, not answered with a guess and
-     * not applied again.
+     * A release of a model and an image, whose model somebody replaced since: the image alone still matches, and is no
+     * evidence that the release stands.
+     * An edit of an unrelated field hides the outcome as well, because the object then holds a generation the release
+     * cannot have made.
+     * The caller is told that the outcome is unknown and where to look, and not that its release was refused.
      */
     @Test
-    fun aRetryAfterAnOutsideEditIsAnsweredOnlyWhileTheReleaseIsStillThere() {
-        val uid = cluster.uid()
-        val gen = cluster.generation()
-        val first = create("r2", uid, gen, "op-1")
-        cluster.editSpec { it["replicas"] = 3 }
+    fun aRetryAfterAnOutsideEditIsUnknownAndLeavesTheEdit() {
+        val edits = mapOf<String, (MutableMap<String, Any?>) -> Unit>(
+            "model" to {
+                @Suppress("UNCHECKED_CAST")
+                (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/edited"
+            },
+            "replicas" to { it["replicas"] = 3 },
+        )
+        for ((name, edit) in edits) {
+            cluster.deployment(name)
+            val uid = cluster.uid(name)
+            val gen = cluster.generation(name)
+            stub.sendImage("engine:v2", uid, gen, "op-1", storage = "stub://chat/r2", name = name)
+            cluster.editSpec(name, edit)
 
-        assertThat(create("r2", uid, gen, "op-1")).isEqualTo(first)
-        assertThat(first.generation).isEqualTo(gen + 1)
+            val refused = statusOf { stub.sendImage("engine:v2", uid, gen, "op-1", storage = "stub://chat/r2", name = name) }
 
-        @Suppress("UNCHECKED_CAST")
-        cluster.editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/edited" }
-
-        assertCode(statusOf { create("r2", uid, gen, "op-1") }, Status.Code.ABORTED)
-        assertThat(cluster.serves()).isEqualTo("stub://chat/edited")
-        assertThat(cluster.generation()).isEqualTo(gen + 3)
+            assertCode(refused, Status.Code.ABORTED)
+            assertThat(refused.description).contains("op-1").contains("outcome is unknown").contains("kubectl get inferencedeployment $name")
+            assertThat(cluster.generation(name)).isEqualTo(gen + 2)
+        }
     }
 
     private fun ModelReleaseServiceCoroutineStub.sendImage(
@@ -508,12 +523,13 @@ class ReleaseIntentTest : PostgresTest() {
         generation: Long,
         operation: String,
         storage: String = "stub://chat/r1",
+        name: String = "chat",
     ): Release = runBlocking {
         createRelease(
             createReleaseRequest {
                 deployment = deploymentRef {
                     namespace = "serving-a"
-                    name = "chat"
+                    this.name = name
                 }
                 release = releaseSpec {
                     releaseId = "r2"
@@ -528,6 +544,132 @@ class ReleaseIntentTest : PostgresTest() {
         )
     }
 
+    /**
+     * Every release, under every admission behaviour, followed by every sequence of up to two changes, and then retried.
+     *
+     * The oracle is the content the object held at each generation, noted as it went, which no rule under test sees.
+     * A retry may answer success only for a generation that held exactly the release it reports, and only the one the
+     * write itself left or one that holds what was asked for.
+     * It never writes, and every other answer says that the outcome is unknown.
+     */
+    @Test
+    fun noRetryEverReportsAReleaseTheObjectDidNotHold() {
+        val sent = mapOf(
+            "model" to Content("stub://chat/r2", "engine:v1"),
+            "image" to Content("stub://chat/r1", "engine:v2"),
+            "both" to Content("stub://chat/r2", "engine:v2"),
+        )
+        val pinV2: (String) -> String = pin("engine:v2")
+        val mirror: (String) -> String =
+            { it.replace("\"storageUri\":\"stub://chat/r2\"", "\"storageUri\":\"stub://mirror/r2\"") }
+        // The old model comes back, as a policy that allows only approved ones could make it.
+        val keep: (String) -> String =
+            { it.replace("\"storageUri\":\"stub://chat/r2\"", "\"storageUri\":\"stub://chat/r1\"") }
+        val admissions = mapOf<String, (String) -> String>(
+            "none" to { it },
+            "pin" to pinV2,
+            "mirror" to mirror,
+            "pin and mirror" to { mirror(pinV2(it)) },
+            "keep the old model" to keep,
+            "pin and keep the old model" to { keep(pinV2(it)) },
+        )
+        val sequences = listOf(emptyList<Step>()) + Step.entries.map { listOf(it) } +
+            Step.entries.flatMap { a -> Step.entries.map { listOf(a, it) } }
+        val answers = HashMap<String, Int>()
+        for ((admission, mutate) in admissions) {
+            val admitted = KubernetesClientBuilder().withConfig(admittingConfig(mutate)).build().also { replicas += it }
+            val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
+            for (image in listOf("engine:v1", PINNED)) {
+                for ((what, content) in sent) {
+                    // A release may keep the image it finds, and then only its model is a change.
+                    val asked = if (what == "model") content.copy(image = image) else content
+                    for (steps in sequences) {
+                        val outcome = retryAfter(service, "p", image, asked, steps, "$admission, $image, $what, $steps")
+                        // The mock apiserver looks through every object it holds, so thousands of them would slow it down.
+                        cluster.delete("p")
+                        answers.merge(if (steps.isEmpty()) "$outcome at once" else outcome, 1, Int::plus)
+                    }
+                }
+            }
+        }
+        // Both answers must occur, or the rule could pass by never answering or the oracle by never being asked.
+        assertThat(answers.keys).containsExactlyInAnyOrder("success at once", "unknown at once", "success", "unknown")
+        assertThat(answers.values.sum()).isEqualTo(admissions.size * 2 * sent.size * sequences.size)
+    }
+
+    private data class Content(val storageUri: String, val image: String)
+
+    private enum class Step {
+        MODEL_EDITED, IMAGE_EDITED, BOTH_EDITED, MODEL_REVERTED, IMAGE_REVERTED, BOTH_REVERTED, MODEL_AS_SENT,
+        IMAGE_AS_SENT, BOTH_AS_SENT, REPLICAS, STATUS, LATER_RELEASE,
+    }
+
+    private fun retryAfter(
+        service: ModelReleaseService,
+        name: String,
+        image: String,
+        asked: Content,
+        steps: List<Step>,
+        case: String,
+    ): String {
+        cluster.deployment(name, image = image)
+        val held = HashMap<Long, Content>()
+        fun note(): Pair<Long, Content> {
+            val o = cluster.get(name)
+            return (o.metadata.generation to Content(cluster.serves(o), cluster.image(o))).also { held += it }
+        }
+        val (from, before) = note()
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        val intent = ReleaseIntent(cluster.uid(name), from, "op-1")
+        fun send() = service.create(alice, "serving-a", name, ModelRelease("r2", asked.storageUri, asked.image, ""), intent)
+        val first = send()
+        val landed = note()
+        val left = landed.first
+        var now = landed.second
+        assertThat(first.generation).describedAs(case).isEqualTo(left)
+        for (step in steps) {
+            fun edit(content: Content) = cluster.editSpec(name) {
+                @Suppress("UNCHECKED_CAST")
+                (it["model"] as MutableMap<String, Any?>)["storageUri"] = content.storageUri
+                it["image"] = content.image
+            }
+            when (step) {
+                Step.MODEL_EDITED -> edit(now.copy(storageUri = "stub://chat/edited"))
+                Step.IMAGE_EDITED -> edit(now.copy(image = "engine:edited"))
+                Step.BOTH_EDITED -> edit(Content("stub://chat/edited", "engine:edited"))
+                Step.MODEL_REVERTED -> edit(now.copy(storageUri = before.storageUri))
+                Step.IMAGE_REVERTED -> edit(now.copy(image = before.image))
+                Step.BOTH_REVERTED -> edit(before)
+                Step.MODEL_AS_SENT -> edit(now.copy(storageUri = asked.storageUri))
+                Step.IMAGE_AS_SENT -> edit(now.copy(image = asked.image))
+                Step.BOTH_AS_SENT -> edit(asked)
+                Step.REPLICAS -> cluster.editSpec(name) { it["replicas"] = (it["replicas"] as Number).toInt() + 1 }
+                Step.STATUS -> cluster.ready(name)
+                Step.LATER_RELEASE -> {
+                    cluster.ready(name)
+                    service.create(
+                        alice, "serving-a", name,
+                        ModelRelease("later", "stub://chat/later-${held.size}", "", ""), ReleaseIntent.NONE,
+                    )
+                }
+            }
+            now = note().second
+        }
+        val version = cluster.get(name).metadata.resourceVersion
+
+        val retried = runCatching { send() }
+
+        assertThat(cluster.get(name).metadata.resourceVersion).describedAs(case).isEqualTo(version)
+        val answer = retried.getOrElse {
+            assertThat(it).describedAs(case).isInstanceOf(ConcurrentReleaseException::class.java)
+            return if (it.message!!.contains("outcome is unknown")) "unknown" else "refused as if nothing was written"
+        }
+        val reported = Content(answer.current.storageUri, answer.current.image)
+        assertThat(held[answer.generation]).describedAs(case).isEqualTo(reported)
+        assertThat(answer.generation == left || reported == asked).describedAs("$case: generation ${answer.generation}, left at $left").isTrue()
+        return "success"
+    }
+
     /** Pins the spec's image alone; the annotations quote theirs with backslashes, and a webhook leaves those be. */
     private fun pin(tag: String): (String) -> String = { it.replace("\"image\":\"$tag\"", "\"image\":\"$PINNED\"") }
 
@@ -535,7 +677,10 @@ class ReleaseIntentTest : PostgresTest() {
      * A replica whose updates pass a mutating admission step: a proxy before the apiserver that rewrites each PUT.
      * The apiserver then stores, compares and answers the admitted object, as it does behind a real webhook.
      */
-    private fun admitting(mutate: (String) -> String): ModelReleaseServiceCoroutineStub {
+    private fun admitting(mutate: (String) -> String): ModelReleaseServiceCoroutineStub =
+        replica(config = admittingConfig(mutate))
+
+    private fun admittingConfig(mutate: (String) -> String): Config {
         val upstream = client.configuration.masterUrl.trimEnd('/')
         val http = HttpClient.newHttpClient()
         val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -553,7 +698,7 @@ class ReleaseIntentTest : PostgresTest() {
         }
         proxy.start()
         replicas += AutoCloseable { proxy.stop(0) }
-        return replica(config = ConfigBuilder(client.configuration).withMasterUrl("http://127.0.0.1:${proxy.address.port}").build())
+        return ConfigBuilder(client.configuration).withMasterUrl("http://127.0.0.1:${proxy.address.port}").build()
     }
 
     /** Long release names would otherwise fill the 256 KiB an object's annotations share, and refuse every later write. */

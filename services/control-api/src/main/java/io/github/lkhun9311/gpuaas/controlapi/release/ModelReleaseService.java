@@ -140,7 +140,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             if (!first.key().equals(operation)) {
                 throw new InvalidRequestException("operation_id was already used for a different request");
             }
-            // An answer without its generation would be a guess, and the expected release then refuses the retry.
+            // The answer is given only when the object was seen to hold it; the expected release refuses the rest.
             return first.generation() == 0 ? Optional.empty() : Optional.of(new ReleaseResult(state.namespace(), state.name(), first.generation(), first.current(),
                     first.previous(), state.status().uid(), operation.id()));
         });
@@ -152,10 +152,19 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * It is checked before the object's other rules, because a mismatch means the decision itself is out of date.
      */
     private static void requireExpected(DeploymentState state, ReleaseIntent intent) {
-        if (!intent.matches(state.status())) {
-            throw new ConcurrentReleaseException("the InferenceDeployment is no longer at the release this call expects"
-                    + " (now generation " + state.status().generation() + "); read it again before deciding");
+        if (intent.matches(state.status())) {
+            return;
         }
+        String now = "the InferenceDeployment is no longer at the release this call expects (now generation "
+                + state.status().generation() + ")";
+        // The first call under this ID may have been written, and nothing here can say, so the caller is told exactly
+        // that and not that its release was refused.
+        throw new ConcurrentReleaseException(intent.namesOperation()
+                ? now + ", and it does not show what became of operation " + intent.operationId() + "; if this repeats an"
+                        + " earlier call, that call's outcome is unknown: read the object's spec and generation"
+                        + " (kubectl get inferencedeployment " + state.name() + " -n " + state.namespace()
+                        + " -o yaml) before deciding again"
+                : now + "; read it again before deciding");
     }
 
     private ReleaseResult write(Caller caller, DeploymentState state, ModelRelease target, ModelRelease previous,
@@ -170,8 +179,13 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             if (operation == null) {
                 throw e;
             }
-            return finished(findOwned(caller, state.namespace(), state.name(), true), operation, intent)
-                    .orElseThrow(() -> e);
+            DeploymentState now = findOwned(caller, state.namespace(), state.name(), true);
+            Optional<ReleaseResult> first = finished(now, operation, intent);
+            if (first.isEmpty()) {
+                requireExpected(now, intent);
+                throw e;
+            }
+            return first.get();
         }
         ReleaseResult asRead = result(written);
         // The first answer is taken from the record a retry will be answered from, so an admission webhook that rewrites

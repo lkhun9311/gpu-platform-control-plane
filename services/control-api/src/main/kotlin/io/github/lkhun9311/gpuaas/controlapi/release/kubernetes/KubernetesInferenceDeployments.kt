@@ -48,6 +48,9 @@ const val OPERATIONS_ANNOTATION = "$PLATFORM_GROUP/release-operations"
 /** How many operations the object remembers; a setting, not a measurement. */
 private const val MAX_OPERATIONS = 16
 
+/** No object has generation 0, so it stands for an operation whose outcome the object no longer shows. */
+private const val UNKNOWN_GENERATION = 0L
+
 /** What the apiserver allows all keys and values of an object's annotations together (TotalAnnotationSizeLimitB). */
 private const val MAX_ANNOTATION_BYTES = 256L * 1024
 
@@ -338,7 +341,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * The apiserver raises the generation only when the spec that admission lets through differs from the stored one,
      * and that is known after the entry is written.
      * So it holds what is certain, the generation the write is conditional on and the fields it changes, and
-     * [generationOf] works the rest out from the object as it is found.
+     * [observed] reads the rest off the object as it is found.
      */
     private fun newEntry(
         key: ReleaseOperation.Key,
@@ -348,25 +351,25 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     ): Map<String, Any?> {
         val before = fields(read.spec)
         val changed = fields(current).filter { (name, value) -> name != "id" && value != before[name] }.keys.toList()
-        return entry(ReleaseOperation(key, 0, current, previous)) - "generation" +
+        return entry(ReleaseOperation(key, UNKNOWN_GENERATION, current, previous)) - "generation" +
             mapOf("from" to read.status.generation, "changed" to changed)
     }
 
     /**
-     * The generation the newest operation left the object at, or 0 when the object no longer says.
-     * At the generation it started from, it changed no spec, because admission turned it into what was stored already.
-     * Past that, the next generation is its own if a field it changed still holds the value it sent: nothing else
-     * would have put that value there.
-     * Otherwise it may have been rewritten or followed by an edit, or the edit may be all that happened, and these look
-     * alike.
+     * What the newest operation left on the object, which is known only while the object is seen to hold it.
+     * At the generation the write started from, no spec was changed, so what stands is what admission made of it.
+     * At the next one, with every field the write changed holding the value it sent, what stands is the release.
+     * Anything else is unknown, and stays so: the operation may have been rewritten, replaced or followed by an edit,
+     * and those look alike.
+     * The release is read from the spec and not from the record, so a known answer is always what that generation holds.
      */
-    private fun generationOf(m: Map<*, *>, current: ModelRelease, spec: ModelRelease, now: Long): Long {
+    private fun observed(m: Map<*, *>, sent: ModelRelease, spec: ModelRelease, now: Long): Pair<Long, ModelRelease> {
         val from = (m["from"] as Number).toLong()
         val changed = m["changed"] as List<*>
+        val standsAsSent = changed.isNotEmpty() && changed.all { fields(spec)[it] == fields(sent).getValue(it as String) }
         return when {
-            now == from -> from
-            changed.any { fields(spec)[it] == fields(current).getValue(it as String) } -> from + 1
-            else -> 0
+            now == from || now == from + 1 && standsAsSent -> now to spec.named(sent.id)
+            else -> UNKNOWN_GENERATION to sent
         }
     }
 
@@ -378,10 +381,13 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     private fun decodeOperations(value: String?, spec: ModelRelease, now: Long): List<ReleaseOperation> = try {
         (value?.let { json.readValue(it, Any::class.java) } as? List<*>).orEmpty().map {
             val m = it as Map<*, *>
-            val current = release(m["current"] as Map<*, *>) ?: error("no current release")
+            val recorded = release(m["current"] as Map<*, *>) ?: error("no current release")
+            // A later write by this API stored what it observed, and that generation's content cannot change any more.
+            val (generation, current) = (m["generation"] as Number?)?.let { g -> g.toLong() to recorded }
+                ?: observed(m, recorded, spec, now)
             ReleaseOperation(
                 ReleaseOperation.Key(m["id"] as String, m["request"] as String),
-                if (m.containsKey("generation")) (m["generation"] as Number).toLong() else generationOf(m, current, spec, now),
+                generation,
                 current,
                 previous(m),
             )

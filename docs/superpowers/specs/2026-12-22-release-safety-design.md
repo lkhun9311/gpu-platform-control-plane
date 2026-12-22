@@ -58,25 +58,33 @@ The caller's account is part of the request's hash, so one caller is never given
 It is part of the update that makes the generation, so it cannot name that generation.
 Admission runs after the record is written, and the apiserver raises the generation only if the spec that comes out
 differs from the stored one: a tag resolved to the digest already there changes the annotations and nothing else.
-The record therefore holds what is certain, the generation the write was conditional on (N) and the fields it changed,
-and the generation is worked out when the object is read:
+The record therefore holds what is certain, the generation the write was conditional on (N) and the fields it changed.
 
-| The object | The operation's generation |
-|---|---|
-| is still at N | N: the update was accepted and changed no spec |
-| is past N, and a field the operation changed holds the value it sent | N+1 |
-| is past N, and none does | not known |
+**A retry is answered with success only from what is seen on the object**, by this table and nothing else:
 
-The third row is a release that admission rewrote entirely, or one whose model was replaced by an edit since, or a
-no-op followed by an edit that made N+1.
-These look alike, so none is answered: the retry ends `ABORTED` by its precondition.
-The next write by this API stores the generation worked out from its own read, so later releases do not hide it.
-The second row takes one thing on trust: that nobody else, after a release that changed nothing, set the same field to
-the very value it had sent.
+| The live generation | The fields the operation changed | Answer |
+|---|---|---|
+| N | any | success at N: the update was accepted and changed no spec |
+| N+1 | all hold the value it sent | success at N+1 |
+| N+1 | any does not | outcome unknown, `ABORTED` |
+| past N+1 | any | outcome unknown, `ABORTED` |
+| any, and a later write by this API stored the answer | | the stored answer, which that write took from this table |
 
-The first answer uses the same reading, of the object the apiserver returned.
-Where that gives a generation, the first answer and every retry name the operation as it was sent, also when admission
-pinned its image; where it does not, the answer is the object as returned, with an empty `operation_id`.
+The release in the answer is read from the spec at that generation, not from the record, so a success always says what
+that generation holds: an image that admission pinned is reported pinned, under the release ID the caller sent.
+The first answer is taken from the same table, applied to the object the apiserver returned.
+When that says unknown, as for an image-only release that admission rewrote, the caller still gets the returned object,
+which is certain, with an empty `operation_id` because a retry will not be answered.
+
+The `ABORTED` message says that the outcome is unknown and names the command that reads the object.
+**The rule is strict on purpose:** an outside edit of an unrelated field, such as a replica count, moves the generation
+past N+1 and makes the retry unknown, although the release is still there.
+Every looser rule tried here gave a success that some edit could make false.
+
+One thing the object cannot show is who made N+1.
+If admission turned the release into no change, and somebody then set exactly the values it had sent past admission, the
+retry answers N+1 where the first answer was N.
+The answer is still true of that generation, which holds the release that was asked for.
 
 **What else a write could be assumed to do, and does not have to.**
 A status or annotation write by anyone moves the resourceVersion and not the generation, and changes no answer.
@@ -123,7 +131,8 @@ the defect.
 | an operation of another object is replayed | `anOperationRestoredOntoASuccessorIsAborted` |
 | the first answer is built from the object | `aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheImage` |
 | the generation is predicted as N+1, or a no-op is not told from a change | `aReleaseAdmissionTurnedIntoNoChangeAnswersTheGenerationThatStands` |
-| an unknown generation is answered as N+1 | `aReleaseThatChangedNothingIsNotCreditedWithALaterEditsGeneration` |
+| an unknown generation is answered as N+1, one matching field is enough, or a generation past N+1 is accepted | `noRetryEverReportsAReleaseTheObjectDidNotHold` |
+| the release is answered from the record and not from the spec | `noRetryEverReportsAReleaseTheObjectDidNotHold` |
 | a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |
 | a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |
 

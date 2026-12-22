@@ -163,7 +163,8 @@ message CreateReleaseRequest {
   int64 expected_generation = 4;
   // Names this one operation, up to 128 letters, digits, dots, underscores, colons and hyphens, on this deployment.
   // The same request sent again with the same ID returns the first result and writes nothing, also after a restart.
-  // It ends ABORTED, again with nothing written, once an edit outside this service has replaced what it released.
+  // It ends ABORTED, again with nothing written and saying that the outcome is unknown, once the deployment's spec was
+  // edited outside this service, whichever field was edited: the first result is returned only while it can be seen.
   // The same ID with a different request, or from another caller, is INVALID_ARGUMENT.
   // It needs the expected UID and generation: at most the last 16 operations are remembered, fewer when the object's
   // annotations are nearly full, and the precondition is what refuses a retry whose ID was forgotten.

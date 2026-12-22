@@ -28,14 +28,14 @@ class ReleaseCluster(private val client: KubernetesClient) {
     }
 
     /** A deployment serving stub://chat/r1 that no release call has written yet, Ready at its generation. */
-    fun deployment(name: String = "chat", namespace: String = "serving-a") {
+    fun deployment(name: String = "chat", namespace: String = "serving-a", image: String = "engine:v1") {
         val d = GenericKubernetesResource()
         d.apiVersion = "platform.lkhun9311.github.io/v1"
         d.kind = "InferenceDeployment"
         d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace).build()
         d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
             "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
-            "image" to "engine:v1",
+            "image" to image,
             "gpuCount" to 0,
             "replicas" to 1,
         )
@@ -54,12 +54,16 @@ class ReleaseCluster(private val client: KubernetesClient) {
 
     fun uid(name: String = "chat"): String = get(name).metadata.uid
 
-    @Suppress("UNCHECKED_CAST")
-    fun serves(name: String = "chat"): String =
-        ((get(name).additionalProperties["spec"] as Map<String, Any?>)["model"] as Map<String, Any?>)["storageUri"] as String
+    fun serves(name: String = "chat"): String = serves(get(name))
+
+    fun image(name: String = "chat"): String = image(get(name))
 
     @Suppress("UNCHECKED_CAST")
-    fun image(name: String = "chat"): String = (get(name).additionalProperties["spec"] as Map<String, Any?>)["image"] as String
+    fun serves(o: GenericKubernetesResource): String =
+        ((o.additionalProperties["spec"] as Map<String, Any?>)["model"] as Map<String, Any?>)["storageUri"] as String
+
+    @Suppress("UNCHECKED_CAST")
+    fun image(o: GenericKubernetesResource): String = (o.additionalProperties["spec"] as Map<String, Any?>)["image"] as String
 
     /** Writes the object as something outside this API would. */
     fun edit(name: String = "chat", namespace: String = "serving-a", change: (GenericKubernetesResource) -> Unit) {
