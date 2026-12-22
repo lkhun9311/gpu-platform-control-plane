@@ -136,12 +136,13 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (operation == null || !intent.expectedUid().equals(state.status().uid())) {
             return Optional.empty();
         }
-        return state.operation(operation.id()).map(first -> {
+        return state.operation(operation.id()).flatMap(first -> {
             if (!first.key().equals(operation)) {
                 throw new InvalidRequestException("operation_id was already used for a different request");
             }
-            return new ReleaseResult(state.namespace(), state.name(), first.generation(), first.current(),
-                    first.previous(), state.status().uid(), operation.id());
+            // An answer without its generation would be a guess, and the expected release then refuses the retry.
+            return first.generation() == 0 ? Optional.empty() : Optional.of(new ReleaseResult(state.namespace(), state.name(), first.generation(), first.current(),
+                    first.previous(), state.status().uid(), operation.id()));
         });
     }
 
@@ -175,7 +176,8 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         ReleaseResult asRead = result(written);
         // The first answer is taken from the record a retry will be answered from, so an admission webhook that rewrites
         // the spec, such as one that pins an image, does not make the two differ.
-        // Without room for the record there is no replay to agree with, and the result says that it is not remembered.
+        // Without room for the record, or when admission left nothing on the object that ties its generation to this
+        // write, there is no replay to agree with: the answer is the apiserver's, and it says that it is not remembered.
         return finished(written, operation, intent).orElse(asRead);
     }
 

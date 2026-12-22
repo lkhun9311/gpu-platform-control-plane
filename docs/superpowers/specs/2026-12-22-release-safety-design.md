@@ -54,9 +54,41 @@ It is not `ALREADY_EXISTS`, which this API answers when the spec already serves 
 read as success.
 The caller's account is part of the request's hash, so one caller is never given another's result.
 
-**The answer to an operation is the operation as it was sent**, the first time as well as on a retry.
-Where an admission webhook rewrites a field, such as an image tag pinned to a digest, the object says what was admitted
-and both answers say what was asked for; built from the object, the first would differ from every later one.
+**What the record can and cannot hold.**
+It is part of the update that makes the generation, so it cannot name that generation.
+Admission runs after the record is written, and the apiserver raises the generation only if the spec that comes out
+differs from the stored one: a tag resolved to the digest already there changes the annotations and nothing else.
+The record therefore holds what is certain, the generation the write was conditional on (N) and the fields it changed,
+and the generation is worked out when the object is read:
+
+| The object | The operation's generation |
+|---|---|
+| is still at N | N: the update was accepted and changed no spec |
+| is past N, and a field the operation changed holds the value it sent | N+1 |
+| is past N, and none does | not known |
+
+The third row is a release that admission rewrote entirely, or one whose model was replaced by an edit since, or a
+no-op followed by an edit that made N+1.
+These look alike, so none is answered: the retry ends `ABORTED` by its precondition.
+The next write by this API stores the generation worked out from its own read, so later releases do not hide it.
+The second row takes one thing on trust: that nobody else, after a release that changed nothing, set the same field to
+the very value it had sent.
+
+The first answer uses the same reading, of the object the apiserver returned.
+Where that gives a generation, the first answer and every retry name the operation as it was sent, also when admission
+pinned its image; where it does not, the answer is the object as returned, with an empty `operation_id`.
+
+**What else a write could be assumed to do, and does not have to.**
+A status or annotation write by anyone moves the resourceVersion and not the generation, and changes no answer.
+An admission policy that drops the record leaves an empty echo and a retry that ends `ABORTED`.
+A release that changed nothing and could not be remembered either is evaluated again on its retry, at the same
+generation: the invariant is at most one change of the spec, and the first attempt made none.
+
+| Alternative | Why not |
+|---|---|
+| Predict N+1 | wrong whenever admission leaves the spec as it was, and the caller then follows a rollout that never comes |
+| Correct the record with a second update | another crash point, and an update that admission may rewrite again |
+| A dry run first, to see what admission makes of it | a second pass through every webhook, whose answer the real update need not repeat |
 
 **A caller that omits both** gets what it got before: the write is guarded against a change during the call and not
 against one before it.
@@ -89,7 +121,10 @@ the defect.
 | the other annotations are not counted, or counted in characters, or one byte too many is allowed | `theHistoryGivesWayToOtherAnnotationsAtTheApiserversLimit` |
 | the newest operation is dropped first | `theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten` |
 | an operation of another object is replayed | `anOperationRestoredOntoASuccessorIsAborted` |
-| the first answer is built from the object | `aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheRelease` |
+| the first answer is built from the object | `aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheImage` |
+| the generation is predicted as N+1, or a no-op is not told from a change | `aReleaseAdmissionTurnedIntoNoChangeAnswersTheGenerationThatStands` |
+| an unknown generation is answered as N+1 | `aReleaseThatChangedNothingIsNotCreditedWithALaterEditsGeneration` |
+| a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |
 | a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |
 
 On kind, `hack/model-release/grpc-runs/20261222052636-28273-tenant/`: a release naming a generation the object had left was `ABORTED`; an
@@ -98,5 +133,5 @@ generation; the same ID with another storage URI was `INVALID_ARGUMENT`; and one
 API Pods gave six equal answers and one new generation.
 In the step that kills the API as soon as the write is seen, the caller had already been answered
 (`killed_call_had_been_answered`), so that run does not show a lost answer.
-It ran at commit `cbb2adaa4`, before the later review fixes to the replay rules and to the annotation budget, which the
-unit tests cover.
+It ran at commit `cbb2adaa4`, before the later review fixes to the replay rules, the annotation budget and the
+generation, which the unit tests cover.

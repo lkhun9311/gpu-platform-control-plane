@@ -141,14 +141,13 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         // So does the generation this update gives the object: the caller writes only a spec that differs, and the
         // apiserver raises the generation by one for each spec change.
         // A guess that turns out wrong reads as an outside edit, which refuses a rollback rather than allowing one.
-        val generation = (obj.metadata.generation ?: 0L) + 1
         annotations[RELEASE_ANNOTATION] =
             encode(
                 current,
                 (spec["model"] as? Map<*, *>)?.get("name") as? String,
                 runtimeConfig(spec),
                 obj.metadata.uid,
-                generation,
+                (obj.metadata.generation ?: 0L) + 1,
             )
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
@@ -159,10 +158,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         // The record above makes the annotations this object's, so a list copied from another object and left in place
         // would be read as its history from here on.
         // It is written last, because it takes only the room every other annotation leaves.
+        // The operations read are written with the generation worked out from that read, which was the last chance to
+        // see the object as the newest of them left it.
         annotations.remove(OPERATIONS_ANNOTATION)
-        val operations = read.operations +
-            listOfNotNull(operation?.let { ReleaseOperation(it, generation, current, previous) })
-        encodeOperations(operations, roomForOperations(annotations))?.let { annotations[OPERATIONS_ANNOTATION] = it }
+        val entries = read.operations.map(::entry) +
+            listOfNotNull(operation?.let { newEntry(it, read, current, previous) })
+        encodeOperations(entries, roomForOperations(annotations))?.let { annotations[OPERATIONS_ANNOTATION] = it }
         beforeUpdate.run()
         // Fabric8 sends the update before it waits on anything that notices an interrupt, so a cancellation that
         // arrived while the update was prepared is checked here, the last point at which nothing has been sent.
@@ -253,7 +254,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
-            decodeOperations(annotations[OPERATIONS_ANNOTATION]),
+            decodeOperations(annotations[OPERATIONS_ANNOTATION], specRelease, o.metadata.generation ?: 0),
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
                 o.metadata.generation ?: 0,
@@ -312,20 +313,10 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * A release is never refused for the sake of the history, because forgetting an operation is safe: its retry is
      * stale by its own precondition.
      */
-    private fun encodeOperations(operations: List<ReleaseOperation>, room: Int): String? {
-        var kept = operations.takeLast(MAX_OPERATIONS)
+    private fun encodeOperations(entries: List<Map<String, Any?>>, room: Int): String? {
+        var kept = entries.takeLast(MAX_OPERATIONS)
         while (kept.isNotEmpty()) {
-            val value = json.writeValueAsString(
-                kept.map {
-                    mapOf(
-                        "id" to it.key.id,
-                        "request" to it.key.request,
-                        "generation" to it.generation,
-                        "current" to fields(it.current),
-                        "previous" to it.previous?.let(::fields),
-                    )
-                },
-            )
+            val value = json.writeValueAsString(kept)
             if (value.toByteArray().size <= room) {
                 return value
             }
@@ -334,18 +325,64 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         return null
     }
 
+    private fun entry(o: ReleaseOperation): Map<String, Any?> = mapOf(
+        "id" to o.key.id,
+        "request" to o.key.request,
+        "generation" to o.generation,
+        "current" to fields(o.current),
+        "previous" to o.previous?.let(::fields),
+    )
+
+    /**
+     * The entry of the write that carries it, which cannot name the generation that write makes.
+     * The apiserver raises the generation only when the spec that admission lets through differs from the stored one,
+     * and that is known after the entry is written.
+     * So it holds what is certain, the generation the write is conditional on and the fields it changes, and
+     * [generationOf] works the rest out from the object as it is found.
+     */
+    private fun newEntry(
+        key: ReleaseOperation.Key,
+        read: DeploymentState,
+        current: ModelRelease,
+        previous: ModelRelease?,
+    ): Map<String, Any?> {
+        val before = fields(read.spec)
+        val changed = fields(current).filter { (name, value) -> name != "id" && value != before[name] }.keys.toList()
+        return entry(ReleaseOperation(key, 0, current, previous)) - "generation" +
+            mapOf("from" to read.status.generation, "changed" to changed)
+    }
+
+    /**
+     * The generation the newest operation left the object at, or 0 when the object no longer says.
+     * At the generation it started from, it changed no spec, because admission turned it into what was stored already.
+     * Past that, the next generation is its own if a field it changed still holds the value it sent: nothing else
+     * would have put that value there.
+     * Otherwise it may have been rewritten or followed by an edit, or the edit may be all that happened, and these look
+     * alike.
+     */
+    private fun generationOf(m: Map<*, *>, current: ModelRelease, spec: ModelRelease, now: Long): Long {
+        val from = (m["from"] as Number).toLong()
+        val changed = m["changed"] as List<*>
+        return when {
+            now == from -> from
+            changed.any { fields(spec)[it] == fields(current).getValue(it as String) } -> from + 1
+            else -> 0
+        }
+    }
+
     /**
      * A list with any part this API would not have written is read as no list at all.
      * Forgetting an operation is safe, because its precondition refuses the retry; answering a retry from an edited
      * record would report a release that never happened.
      */
-    private fun decodeOperations(value: String?): List<ReleaseOperation> = try {
+    private fun decodeOperations(value: String?, spec: ModelRelease, now: Long): List<ReleaseOperation> = try {
         (value?.let { json.readValue(it, Any::class.java) } as? List<*>).orEmpty().map {
             val m = it as Map<*, *>
+            val current = release(m["current"] as Map<*, *>) ?: error("no current release")
             ReleaseOperation(
                 ReleaseOperation.Key(m["id"] as String, m["request"] as String),
-                (m["generation"] as Number).toLong(),
-                release(m["current"] as Map<*, *>) ?: error("no current release"),
+                if (m.containsKey("generation")) (m["generation"] as Number).toLong() else generationOf(m, current, spec, now),
+                current,
                 previous(m),
             )
         }

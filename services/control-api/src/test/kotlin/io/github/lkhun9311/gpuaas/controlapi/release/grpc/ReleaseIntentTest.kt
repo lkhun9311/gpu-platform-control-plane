@@ -1,5 +1,8 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
+import com.sun.net.httpserver.HttpServer
+import io.fabric8.kubernetes.client.Config
+import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
@@ -17,15 +20,18 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
-import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
-import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.grpc.Status
 import io.grpc.StatusException
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CyclicBarrier
@@ -41,6 +47,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 
+private const val PINNED = "engine@sha256:0a51ea5b"
+
 /** The apiserver's own limit on one object's annotations. */
 private const val ANNOTATION_LIMIT = 256 * 1024
 
@@ -51,7 +59,7 @@ private const val ANNOTATION_LIMIT = 256 * 1024
  * Mutations that turn this red: skip the expected-release check in ModelReleaseService.create or rollback; skip the
  * lookup of the operation before the write, or after a conflict; leave the operation out of the object's update.
  */
-@EnableKubernetesMockClient(crud = true)
+@EnableKubernetesMockClient(crud = true, https = false)
 class ReleaseIntentTest : PostgresTest() {
 
     @Autowired lateinit var production: GrpcServices
@@ -74,8 +82,11 @@ class ReleaseIntentTest : PostgresTest() {
     fun stop() = replicas.forEach { it.close() }
 
     /** One control API process: nothing is shared with another but the apiserver. */
-    private fun replica(wrap: (InferenceDeployments) -> InferenceDeployments = { it }): ModelReleaseServiceCoroutineStub {
-        val own = KubernetesClientBuilder().withConfig(client.configuration).build()
+    private fun replica(
+        config: Config = client.configuration,
+        wrap: (InferenceDeployments) -> InferenceDeployments = { it },
+    ): ModelReleaseServiceCoroutineStub {
+        val own = KubernetesClientBuilder().withConfig(config).build()
         val releases = ModelReleaseService(wrap(KubernetesInferenceDeployments(own)), KubernetesTenantNamespaces(own))
         val service = ModelReleaseGrpcService(
             releases, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
@@ -287,7 +298,7 @@ class ReleaseIntentTest : PostgresTest() {
                 }
             }
         }
-        val stubs = listOf(replica(together), replica(together))
+        val stubs = listOf(replica(wrap = together), replica(wrap = together))
 
         val results = runBlocking(Dispatchers.IO) {
             stubs.map { s -> async { runCatching { s.send("r2", uid, gen, "op-1") } } }.awaitAll()
@@ -335,44 +346,214 @@ class ReleaseIntentTest : PostgresTest() {
         val operations = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!
         cluster.delete()
         cluster.deployment()
-        create("own")
+        // The successor was released to the same model on its own, so its spec does not give the copy away.
+        create("r2")
+        cluster.ready()
+        val version = cluster.get().metadata.resourceVersion
         cluster.edit { it.metadata.annotations[OPERATIONS_ANNOTATION] = operations }
+        assertThat(cluster.get().metadata.resourceVersion).isNotEqualTo(version)
 
         assertCode(statusOf { create("r2", uid, gen, "op-1") }, Status.Code.ABORTED)
-        assertThat(cluster.serves()).isEqualTo("stub://chat/own")
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+    }
+
+    // --- what admission makes of the update ----------------------------------------------------------------------------
+
+    /**
+     * Admission resolves the requested tag to the digest already in the spec, so the update stores the annotations and
+     * no spec change, and the apiserver leaves the generation where it was.
+     * Both answers must name that generation, because a rollout stream of the next one would wait for a release that was
+     * never made, or follow somebody else's.
+     */
+    @Test
+    fun aReleaseAdmissionTurnedIntoNoChangeAnswersTheGenerationThatStands() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+
+        val first = pinning.sendImage("engine:v2", uid, gen, "op-1")
+
+        assertThat(cluster.generation()).isEqualTo(gen)
+        assertThat(first.generation).isEqualTo(gen)
+        assertThat(first.operationId).isEqualTo("op-1")
+        val version = cluster.get().metadata.resourceVersion
+        // The controller writes its status meanwhile, which moves the object's version and not its generation.
+        @Suppress("UNCHECKED_CAST")
+        cluster.edit { (it.additionalProperties["status"] as MutableMap<String, Any?>)["readyReplicas"] = 2 }
+        val afterStatus = cluster.get().metadata.resourceVersion
+        assertThat(afterStatus).isNotEqualTo(version)
+
+        val again = runCatching { pinning.sendImage("engine:v2", uid, gen, "op-1") }
+
+        assertThat(again.exceptionOrNull()).isNull()
+        assertThat(again.getOrThrow()).isEqualTo(first)
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(afterStatus)
+    }
+
+    /** The generation this release would have made was made by an edit, so nothing may present it as the release's. */
+    @Test
+    fun aReleaseThatChangedNothingIsNotCreditedWithALaterEditsGeneration() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        pinning.sendImage("engine:v2", uid, gen, "op-1")
+        cluster.editSpec { it["image"] = "engine:edited" }
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+
+        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+    }
+
+    /** What a later release finds is settled for good, so the operation keeps its generation while others follow it. */
+    @Test
+    fun aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        val first = pinning.sendImage("engine:v2", uid, gen, "op-1")
+        create("r3")
+        cluster.ready()
+        create("r4")
+
+        assertThat(pinning.sendImage("engine:v2", uid, gen, "op-1")).isEqualTo(first)
+        assertThat(cluster.serves()).isEqualTo("stub://chat/r4")
     }
 
     /**
-     * A mutating admission webhook changes the image on its way in, such as one that pins a tag to a digest.
-     * Both answers name the operation as it was sent, so a caller comparing them does not see two releases.
+     * Admission pins the image of a release that also names a new model.
+     * The model it asked for is what the next generation holds, so that generation is its own, and both answers name
+     * the release as it was sent.
      */
     @Test
-    fun aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheRelease() {
+    fun aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheImage() {
         val uid = cluster.uid()
         val gen = cluster.generation()
-        val rewriting = replica { real ->
-            object : InferenceDeployments by real {
-                override fun write(
-                    read: DeploymentState,
-                    current: ModelRelease,
-                    previous: ModelRelease?,
-                    operation: ReleaseOperation.Key?,
-                    beforeUpdate: Runnable,
-                ): DeploymentState {
-                    val w = real.write(read, current, previous, operation, beforeUpdate)
-                    // The mock apiserver runs no webhook, so its answer is changed here to the one an admitted write gets.
-                    return DeploymentState(
-                        w.namespace, w.name, w.version, ModelRelease("", w.spec.storageUri, "engine@sha256:pinned", ""),
-                        w.recorded, w.previous, w.hasEngine, w.trackedBy, w.fixedZero, w.modelName, w.recordedModelName,
-                        w.runtime, w.recordedRuntime, w.recordedGeneration, w.operations, w.deleting, w.status,
-                    )
-                }
-            }
-        }
-        val first = create("r2", uid, gen, "op-1", on = rewriting)
+        val pinning = admitting(pin("engine:v1"))
 
+        val first = pinning.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")
+
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+        assertThat(cluster.image()).isEqualTo(PINNED)
+        assertThat(first.generation).isEqualTo(gen + 1)
         assertThat(first.current.releaseId).isEqualTo("r2")
+        assertThat(pinning.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")).isEqualTo(first)
+    }
+
+    /**
+     * Admission rewrote everything the release changed, so the object holds nothing that ties its generation to it.
+     * The first answer comes from the apiserver and is right; it says that a retry will not be recognised, and the
+     * retry is refused and not applied again.
+     */
+    @Test
+    fun aReleaseAdmissionRewroteEntirelyIsAnsweredOnceAndItsRetryIsAborted() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+
+        val first = pinning.sendImage("engine:v2", uid, gen, "op-1")
+
+        assertThat(first.generation).isEqualTo(gen + 1).isEqualTo(cluster.generation())
+        assertThat(first.current.image).isEqualTo(PINNED)
+        assertThat(first.operationId).isEmpty()
+        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+    }
+
+    /** An admission policy that drops annotations it does not know takes the memory with it, and the answer says so. */
+    @Test
+    fun aReleaseWhoseRecordAdmissionDroppedSaysThatItIsNotRemembered() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val dropping = admitting { it.replace("$OPERATIONS_ANNOTATION\"", "example.com/dropped\"") }
+
+        val first = dropping.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")
+
+        assertThat(first.generation).isEqualTo(gen + 1)
+        assertThat(first.operationId).isEmpty()
+        assertCode(statusOf { dropping.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2") }, Status.Code.ABORTED)
+    }
+
+    /**
+     * An edit of another field leaves the released model in place, which still says that the release made its generation.
+     * An edit that replaces the model leaves nothing that does, so the retry is refused, not answered with a guess and
+     * not applied again.
+     */
+    @Test
+    fun aRetryAfterAnOutsideEditIsAnsweredOnlyWhileTheReleaseIsStillThere() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val first = create("r2", uid, gen, "op-1")
+        cluster.editSpec { it["replicas"] = 3 }
+
         assertThat(create("r2", uid, gen, "op-1")).isEqualTo(first)
+        assertThat(first.generation).isEqualTo(gen + 1)
+
+        @Suppress("UNCHECKED_CAST")
+        cluster.editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/edited" }
+
+        assertCode(statusOf { create("r2", uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertThat(cluster.serves()).isEqualTo("stub://chat/edited")
+        assertThat(cluster.generation()).isEqualTo(gen + 3)
+    }
+
+    private fun ModelReleaseServiceCoroutineStub.sendImage(
+        requestedImage: String,
+        uid: String,
+        generation: Long,
+        operation: String,
+        storage: String = "stub://chat/r1",
+    ): Release = runBlocking {
+        createRelease(
+            createReleaseRequest {
+                deployment = deploymentRef {
+                    namespace = "serving-a"
+                    name = "chat"
+                }
+                release = releaseSpec {
+                    releaseId = "r2"
+                    storageUri = storage
+                    image = requestedImage
+                }
+                expectedUid = uid
+                expectedGeneration = generation
+                operationId = operation
+            },
+            basic("alice"),
+        )
+    }
+
+    /** Pins the spec's image alone; the annotations quote theirs with backslashes, and a webhook leaves those be. */
+    private fun pin(tag: String): (String) -> String = { it.replace("\"image\":\"$tag\"", "\"image\":\"$PINNED\"") }
+
+    /**
+     * A replica whose updates pass a mutating admission step: a proxy before the apiserver that rewrites each PUT.
+     * The apiserver then stores, compares and answers the admitted object, as it does behind a real webhook.
+     */
+    private fun admitting(mutate: (String) -> String): ModelReleaseServiceCoroutineStub {
+        val upstream = client.configuration.masterUrl.trimEnd('/')
+        val http = HttpClient.newHttpClient()
+        val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        proxy.createContext("/") { x ->
+            val body = x.requestBody.readAllBytes().toString(Charsets.UTF_8)
+            val sent = if (x.requestMethod == "PUT") mutate(body) else body
+            val answer = http.send(
+                HttpRequest.newBuilder(URI(upstream + x.requestURI)).header("Content-Type", "application/json")
+                    .method(x.requestMethod, HttpRequest.BodyPublishers.ofString(sent)).build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            x.responseHeaders.add("Content-Type", "application/json")
+            x.sendResponseHeaders(answer.statusCode(), if (answer.body().isEmpty()) -1 else answer.body().size.toLong())
+            x.responseBody.use { it.write(answer.body()) }
+        }
+        proxy.start()
+        replicas += AutoCloseable { proxy.stop(0) }
+        return replica(config = ConfigBuilder(client.configuration).withMasterUrl("http://127.0.0.1:${proxy.address.port}").build())
     }
 
     /** Long release names would otherwise fill the 256 KiB an object's annotations share, and refuse every later write. */

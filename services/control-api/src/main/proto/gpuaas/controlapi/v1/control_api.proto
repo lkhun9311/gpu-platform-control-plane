@@ -163,6 +163,7 @@ message CreateReleaseRequest {
   int64 expected_generation = 4;
   // Names this one operation, up to 128 letters, digits, dots, underscores, colons and hyphens, on this deployment.
   // The same request sent again with the same ID returns the first result and writes nothing, also after a restart.
+  // It ends ABORTED, again with nothing written, once an edit outside this service has replaced what it released.
   // The same ID with a different request, or from another caller, is INVALID_ARGUMENT.
   // It needs the expected UID and generation: at most the last 16 operations are remembered, fewer when the object's
   // annotations are nearly full, and the precondition is what refuses a retry whose ID was forgotten.
@@ -183,6 +184,7 @@ message RollbackReleaseRequest {
 message Release {
   DeploymentRef deployment = 1;
   // The object's generation after the write, which StreamRollout takes to follow this release.
+  // It is the generation before the write when an admission webhook turned the release into what was served already.
   int64 generation = 2;
   ReleaseSpec current = 3;
   // The rollback target; unset when there is none.
@@ -190,9 +192,9 @@ message Release {
   // The object's UID, which StreamRollout takes so a deployment deleted and created again is not followed as this one.
   string uid = 5;
   // The request's operation ID, when the object remembers the operation and a retry will return this result.
-  // Empty although one was sent, the release was written and a retry will not be recognised: either the object's other
-  // annotations left no room to remember it, and a retry ends ABORTED, or the server predates the field and looked at
-  // neither the ID nor the expected release of a CreateRelease.
+  // Empty although one was sent, the release was written and a retry will not be recognised: the object's other
+  // annotations left no room to remember it, or an admission webhook rewrote all of it; or the server predates the
+  // field and looked at neither the ID nor the expected release of a CreateRelease.
   string operation_id = 6;
 }
 

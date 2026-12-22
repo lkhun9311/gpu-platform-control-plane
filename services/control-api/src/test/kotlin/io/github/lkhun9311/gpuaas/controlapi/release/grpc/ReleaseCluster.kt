@@ -58,6 +58,9 @@ class ReleaseCluster(private val client: KubernetesClient) {
     fun serves(name: String = "chat"): String =
         ((get(name).additionalProperties["spec"] as Map<String, Any?>)["model"] as Map<String, Any?>)["storageUri"] as String
 
+    @Suppress("UNCHECKED_CAST")
+    fun image(name: String = "chat"): String = (get(name).additionalProperties["spec"] as Map<String, Any?>)["image"] as String
+
     /** Writes the object as something outside this API would. */
     fun edit(name: String = "chat", namespace: String = "serving-a", change: (GenericKubernetesResource) -> Unit) {
         val o = get(name, namespace)

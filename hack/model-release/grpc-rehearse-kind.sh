@@ -324,7 +324,11 @@ for tool in docker kind kubectl jq python3 git ss; do command -v "$tool" >/dev/n
 KUSTOMIZE=$PWD/bin/kustomize
 [ -z "$(git status --porcelain -- services/control-api hack/model-release/grpc-rehearse-kind.sh cmd internal api config)" ] \
   || die "uncommitted changes under services/control-api, cmd, internal, api, config or this script; the rehearsed code must be a commit"
-if ss -ltn | awk '{print $4}' | grep -qE "[:.]$GRPC_PORT\$"; then die "port $GRPC_PORT is already in use; set GRPC_PORT"; fi
+# The step with two replicas forwards the next port too, and a port found taken there would waste the whole run.
+listening=$(ss -ltn | awk '{print $4}')
+for port in "$GRPC_PORT" "$((GRPC_PORT + 1))"; do
+  if grep -qE "[:.]$port\$" <<<"$listening"; then die "port $port is already in use; set GRPC_PORT"; fi
+done
 {
   echo "target=$TARGET"
   echo "commit=$(git rev-parse HEAD)"

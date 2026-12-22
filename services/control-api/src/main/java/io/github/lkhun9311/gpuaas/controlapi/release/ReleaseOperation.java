@@ -9,6 +9,8 @@ import java.util.List;
 /**
  * A finished operation as the object remembers it: which request it was, and what it answered.
  *
+ * @param generation the generation it left the object at, which is the one it started from when admission turned it into
+ *     no change; 0 when the object was changed since in a way that hides which it was
  * @param previous null when the operation kept no rollback target
  */
 public record ReleaseOperation(Key key, long generation, ModelRelease current, ModelRelease previous) {
