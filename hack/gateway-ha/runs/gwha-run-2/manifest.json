@@ -1,0 +1,23 @@
+{
+  "study": "gateway-ha-2026-12-12",
+  "reps": 3,
+  "commit": "488328d3344bf23933c477c07c710d730d686802",
+  "dirty_files": 0,
+  "target": "kind",
+  "images": {
+    "gateway": "gateway:gwha",
+    "stub": "benchharness:gwha",
+    "redis": "redis:7.4.7-alpine"
+  },
+  "clock_offsets_ms": {
+    "ramp-asis-r1": 17.301,
+    "ramp-tobe-r1": 16.979,
+    "ramp-direct-r1": 16.718,
+    "ramp-tobe-r2": 16.8,
+    "ramp-asis-r2": 26.807,
+    "ramp-direct-r2": 14.71,
+    "ramp-asis-r3": 15.933,
+    "ramp-tobe-r3": 15.283,
+    "ramp-direct-r3": 17.164
+  }
+}

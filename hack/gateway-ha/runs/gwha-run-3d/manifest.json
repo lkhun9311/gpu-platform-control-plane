@@ -1,0 +1,13 @@
+{
+  "study": "gateway-ha-2026-12-12",
+  "reps": 3,
+  "commit": "6a61e8bdceecd6d2abdf91a1fd79bcaac1f47c84",
+  "dirty_files": 0,
+  "target": "kind",
+  "images": {
+    "gateway": "gateway:gwha",
+    "stub": "benchharness:gwha",
+    "redis": "redis:7.4.7-alpine"
+  },
+  "clock_offsets_ms": {}
+}

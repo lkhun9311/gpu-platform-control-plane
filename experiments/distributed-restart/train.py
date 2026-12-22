@@ -18,9 +18,11 @@ MLTrainingJob has no env field.
 
 from __future__ import annotations
 
+import ctypes
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -84,13 +86,33 @@ BALLAST_MB = int(os.environ.get("CKPT_BALLAST_MB", "0"))
 # what leaves that node's NFS client caching the name as absent; nothing else sets it.
 SHARD_DELAY = float(os.environ.get("CKPT_SHARD_DELAY", "0"))
 
-LOAD_MODES = ("none", "full", "no-optimizer", "no-scheduler", "no-sampler", "no-rng")
+# mlp, the 4-8-1 regression every earlier check ran, or gpt, a small character-level transformer trained on a public
+# corpus, so a resume is checked on a workload whose optimizer, schedule, data order and dropout all shape the result.
+# The default is mlp so that nothing that ran before this setting existed runs differently now.
+WORKLOAD = os.environ.get("CKPT_WORKLOAD", "mlp")
+WORKLOADS = ("mlp", "gpt")
+# Steps between checkpoints; 1 keeps the MLP's save after every step.
+# A real job does not save every step, so a fault between saves makes the resumed attempt replay steps, and the replayed
+# steps must reproduce the uninterrupted run's losses too.
+SAVE_EVERY = int(os.environ.get("CKPT_SAVE_EVERY", "1"))
+# The corpus gpt trains on, put on the volume by the runner before any rank starts.
+DATA_PATH = os.environ.get("CKPT_DATA", "")
+# Tiny Shakespeare as karpathy/char-rnn publishes it (data/tinyshakespeare/input.txt, 1,115,394 bytes).
+# Pinned, because a different corpus would make two runs differ for a reason no checkpoint explains.
+DATA_SHA256 = "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
+
+# The gpt workload's own controls: no-epoch restores the position within the epoch and not the epoch; wrong-rank-rng
+# restores the RNG the other rank saved; rank1-no-model leaves rank 1's freshly built weights for DDP to overwrite.
+LOAD_MODES = ("none", "full", "no-optimizer", "no-scheduler", "no-sampler", "no-rng", "no-epoch", "wrong-rank-rng",
+              "rank1-no-model")
 # kill-before-fsync: the rank dies with its shard written but not synced or renamed.
 # kill-before-manifest: every shard is in place and rank 0 dies before writing the manifest.
 # kill-before-latest: the manifest is in place and rank 0 dies before LATEST names it.
 # kill-after-latest: LATEST names the new checkpoint and rank 0 dies right after.
 # skew: the rank labels its shard one step ahead, as a rank that ran ahead would; the manifest must be refused.
-FAULT_POINTS = ("kill-before-fsync", "kill-before-manifest", "kill-before-latest", "kill-after-latest", "skew")
+# hang: the rank stops before the step's forward pass and never enters another collective, as a rank stuck in a driver
+# call or a deadlock would; its peers wait in the step's all-reduce until the process group's timeout ends them.
+FAULT_POINTS = ("kill-before-fsync", "kill-before-manifest", "kill-before-latest", "kill-after-latest", "skew", "hang")
 BATCH = 4
 # 40 samples over two ranks is five batches an epoch, so the protocol check's resume at step 6 lands one batch into the
 # second epoch, where restoring the epoch without the position, or the position without the epoch, feeds other batches.
@@ -121,13 +143,57 @@ def emit(rank: int, event: str, **fields: object) -> None:
     sys.stdout.flush()
 
 
+def tensor_bytes(tensor: torch.Tensor) -> bytes:
+    """The tensor's memory, read from its address rather than through .numpy(), which the CPU torch image lacks.
+
+    The bytes are those the uint8 view listed, read without building a Python int per byte, which for the gpt workload's
+    weights and Adam moments took longer than the step being checkpointed.
+    """
+    flat = tensor.detach().cpu().contiguous()
+    return ctypes.string_at(flat.data_ptr(), flat.numel() * flat.element_size()) if flat.numel() else b""
+
+
 def digest(model: nn.Module) -> str:
     hasher = hashlib.sha256()
     for name, tensor in sorted(model.state_dict().items()):
         hasher.update(name.encode())
-        # A uint8 view rather than .numpy(): the CPU torch image ships without numpy.
-        hasher.update(bytes(tensor.detach().contiguous().flatten().view(torch.uint8).tolist()))
+        hasher.update(tensor_bytes(tensor))
     return hasher.hexdigest()
+
+
+def canonical(obj: object, hasher: "hashlib._Hash") -> None:
+    """Feeds obj to hasher in one order whatever produced it: dict keys sorted, tensors as dtype, shape and bytes."""
+    if isinstance(obj, torch.Tensor):
+        hasher.update(f"T{obj.dtype}{tuple(obj.shape)}".encode())
+        hasher.update(tensor_bytes(obj))
+    elif isinstance(obj, dict):
+        hasher.update(b"{")
+        for key in sorted(obj, key=str):
+            hasher.update(repr(str(key)).encode())
+            canonical(obj[key], hasher)
+        hasher.update(b"}")
+    elif isinstance(obj, (list, tuple)):
+        hasher.update(b"[")
+        for item in obj:
+            canonical(item, hasher)
+        hasher.update(b"]")
+    else:
+        hasher.update(repr(obj).encode())
+
+
+def component_digests(state: dict) -> dict[str, str]:
+    """One sha256 per saved component, so a restore can be checked component by component against what was saved.
+
+    The losses after a resume cannot show every component: DDP overwrites every rank's model with rank 0's at
+    construction, so a rank that failed to restore its own model would still train on and match a baseline.
+    """
+    out = {}
+    for name in ("model", "optimizer", "scheduler", "sampler", "rng", "cuda_rng"):
+        if name in state:
+            hasher = hashlib.sha256()
+            canonical(state[name], hasher)
+            out[name] = hasher.hexdigest()
+    return out
 
 
 def params(model: nn.Module) -> list[float]:
@@ -252,6 +318,11 @@ class Fault:
         # The marker is written first and survives the kill, so the next attempt does not die again.
         write_new(self.marker, b"1")
         emit(rank, "fault", point=self.point, step=step)
+        if self.point == "hang":
+            # Alive and silent: the process keeps its Pod Running, so only the peers' timeout can end the attempt.
+            # A TERM from the Job's teardown still ends it, as it would a rank stuck in a call that returns to Python.
+            while True:
+                time.sleep(3600)
         if self.point != "skew":
             # The kernel drops a signal PID 1 sends itself, so as a container's first process this kill would do nothing
             # and the rank would train on, which is what the first kind rehearsal did when python was exec'd.
@@ -280,6 +351,7 @@ def save(rank: int, world: int, step: int, state: dict, fault: Fault) -> None:
         time.sleep(SHARD_DELAY)
 
     labelled = dict(state)
+    components = component_digests(state)
     if fault.due("skew", step, rank):
         fault.fire(rank, step)
         labelled["step"] = step + 1
@@ -317,7 +389,8 @@ def save(rank: int, world: int, step: int, state: dict, fault: Fault) -> None:
     # Held until LATEST names this checkpoint, so no rank runs ahead of what a restart would resume from.
     dist.barrier()
     # Through the barrier, so the cost is what training waited for: the slowest rank's write and the publication.
-    emit(rank, "checkpoint", step=step, dir=os.path.relpath(ckpt, ROOT), save_s=time.monotonic() - started)
+    emit(rank, "checkpoint", step=step, dir=os.path.relpath(ckpt, ROOT), bytes=size,
+         save_s=time.monotonic() - started, components=components)
 
 
 def candidates() -> list[str]:
@@ -461,6 +534,169 @@ def synthetic_dataset() -> TensorDataset:
     return TensorDataset(x, y)
 
 
+# The default gpt shape stays small because kind rehearses restart logic on CPUs rather than measuring model scale.
+GPT_LAYERS, GPT_HEADS, GPT_WIDTH, GPT_CONTEXT, GPT_DROPOUT = 4, 4, 128, 64, 0.1
+# At the small context the train split holds 15,443 windows and 241 steps an epoch over two ranks.
+# At the large context it holds 3,906 windows and 61 steps an epoch at 32 windows per rank per step.
+# A 300-step run therefore crosses an epoch boundary, so the sampler's epoch is part of what a late resume must restore.
+GPT_BATCH = 32
+# The schedule's length, fixed rather than CKPT_STEPS, for the reason LR_STEP gives: a checkpoint written by a shortened
+# attempt must equal the full run's at the same step.
+GPT_WARMUP, GPT_HORIZON, GPT_LR, GPT_MIN_LR = 20, 300, 1e-3, 1e-4
+# Validation batches read at every save, from fixed offsets, so every evaluation of every run sees the same text.
+GPT_VAL_BATCHES = 8
+
+
+def configure_gpt() -> None:
+    """Read and validate the gpt shape without making its environment affect the mlp workload."""
+    global GPT_LAYERS, GPT_HEADS, GPT_WIDTH, GPT_CONTEXT, GPT_BATCH
+    names = {
+        "CKPT_GPT_LAYERS": GPT_LAYERS,
+        "CKPT_GPT_HEADS": GPT_HEADS,
+        "CKPT_GPT_WIDTH": GPT_WIDTH,
+        "CKPT_GPT_CONTEXT": GPT_CONTEXT,
+        "CKPT_GPT_BATCH": GPT_BATCH,
+    }
+    values = {}
+    for name, default in names.items():
+        raw = os.environ.get(name, str(default))
+        try:
+            value = int(raw)
+        except ValueError:
+            raise SystemExit(f"{name}={raw!r} is not a positive integer") from None
+        if value <= 0:
+            raise SystemExit(f"{name}={raw!r} is not a positive integer")
+        values[name] = value
+    if values["CKPT_GPT_WIDTH"] % values["CKPT_GPT_HEADS"]:
+        raise SystemExit(f"CKPT_GPT_WIDTH={values['CKPT_GPT_WIDTH']} is not divisible by "
+                         f"CKPT_GPT_HEADS={values['CKPT_GPT_HEADS']}")
+    GPT_LAYERS = values["CKPT_GPT_LAYERS"]
+    GPT_HEADS = values["CKPT_GPT_HEADS"]
+    GPT_WIDTH = values["CKPT_GPT_WIDTH"]
+    GPT_CONTEXT = values["CKPT_GPT_CONTEXT"]
+    GPT_BATCH = values["CKPT_GPT_BATCH"]
+
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.qkv = nn.Linear(GPT_WIDTH, 3 * GPT_WIDTH)
+        self.proj = nn.Linear(GPT_WIDTH, GPT_WIDTH)
+        self.drop = nn.Dropout(GPT_DROPOUT)
+        # Not persistent, so the mask is rebuilt on construction and never enters a checkpoint or the digest.
+        self.register_buffer("mask", torch.tril(torch.ones(GPT_CONTEXT, GPT_CONTEXT, dtype=torch.bool)), persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, t, c = x.shape
+        q, k, v = self.qkv(x).split(GPT_WIDTH, dim=2)
+        shape = (b, t, GPT_HEADS, c // GPT_HEADS)
+        q, k, v = (z.view(shape).transpose(1, 2) for z in (q, k, v))
+        # Written out instead of scaled_dot_product_attention, whose fused CUDA kernels deterministic mode may refuse or
+        # silently route around; these are matmuls and a softmax, each with a deterministic implementation.
+        att = (q @ k.transpose(-2, -1)) / math.sqrt(c // GPT_HEADS)
+        att = att.masked_fill(~self.mask[:t, :t], float("-inf")).softmax(dim=-1)
+        y = (self.drop(att) @ v).transpose(1, 2).contiguous().view(b, t, c)
+        return self.drop(self.proj(y))
+
+
+class Block(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ln1, self.attn = nn.LayerNorm(GPT_WIDTH), CausalSelfAttention()
+        self.ln2 = nn.LayerNorm(GPT_WIDTH)
+        self.mlp = nn.Sequential(nn.Linear(GPT_WIDTH, 4 * GPT_WIDTH), nn.GELU(), nn.Linear(4 * GPT_WIDTH, GPT_WIDTH),
+                                 nn.Dropout(GPT_DROPOUT))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.attn(self.ln1(x))
+        return x + self.mlp(self.ln2(x))
+
+
+class TinyGPT(nn.Module):
+    """A decoder-only transformer over characters, returning the mean cross-entropy of next-character prediction."""
+
+    def __init__(self, vocab: int) -> None:
+        super().__init__()
+        self.vocab = vocab
+        # Embeddings as one-hot matmuls rather than nn.Embedding, and the loss from log_softmax rather than an index
+        # gather: on CUDA both of those backward passes accumulate through atomics, whose order varies between runs,
+        # and a resume could then never be compared with a baseline bit for bit.
+        self.tok = nn.Parameter(torch.randn(vocab, GPT_WIDTH) * 0.02)
+        self.pos = nn.Parameter(torch.randn(GPT_CONTEXT, GPT_WIDTH) * 0.02)
+        self.drop = nn.Dropout(GPT_DROPOUT)
+        self.blocks = nn.Sequential(*[Block() for _ in range(GPT_LAYERS)])
+        self.ln = nn.LayerNorm(GPT_WIDTH)
+        self.head = nn.Linear(GPT_WIDTH, vocab, bias=False)
+
+    def forward(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        t = idx.shape[1]
+        # One-hot by comparison with the vocabulary, not nn.functional.one_hot, which scatters on CUDA: the same zeros and
+        # ones, from an elementwise op that no deterministic-mode check can refuse on the GPU the CPU rehearsal lacks.
+        ids = torch.arange(self.vocab, device=idx.device)
+        x = (idx.unsqueeze(-1) == ids).to(self.tok.dtype) @ self.tok + self.pos[:t]
+        x = self.ln(self.blocks(self.drop(x)))
+        logp = self.head(x).log_softmax(dim=-1)
+        onehot = (targets.unsqueeze(-1) == ids).to(logp.dtype)
+        return -(logp * onehot).sum(dim=-1).mean()
+
+
+def corpus() -> tuple[torch.Tensor, int]:
+    """The pinned corpus as character ids, and the vocabulary size; refuses any other bytes."""
+    if not DATA_PATH:
+        raise SystemExit("CKPT_WORKLOAD=gpt needs CKPT_DATA, the corpus on the volume")
+    with open(DATA_PATH, "rb") as handle:
+        raw = handle.read()
+    got = hashlib.sha256(raw).hexdigest()
+    if got != DATA_SHA256:
+        raise SystemExit(f"{DATA_PATH} has sha256 {got}, not the pinned {DATA_SHA256}")
+    text = raw.decode("ascii")
+    # Sorted, so the id of every character is a function of the corpus alone.
+    chars = sorted(set(text))
+    lookup = {ch: i for i, ch in enumerate(chars)}
+    return torch.tensor([lookup[ch] for ch in text], dtype=torch.long), len(chars)
+
+
+def gpt_splits(ids: torch.Tensor) -> tuple[TensorDataset, tuple[torch.Tensor, torch.Tensor]]:
+    """Non-overlapping training windows of the first 90 %, and fixed validation batches from the rest."""
+    cut = len(ids) * 9 // 10
+    span = GPT_CONTEXT + 1
+    train = ids[:cut]
+    windows = train[:(len(train) // span) * span].view(-1, span)
+    dataset = TensorDataset(windows[:, :-1].contiguous(), windows[:, 1:].contiguous())
+    val = ids[cut:]
+    starts = torch.linspace(0, len(val) - span - 1, GPT_VAL_BATCHES * GPT_BATCH).long()
+    vx = torch.stack([val[s:s + GPT_CONTEXT] for s in starts.tolist()])
+    vy = torch.stack([val[s + 1:s + 1 + GPT_CONTEXT] for s in starts.tolist()])
+    return dataset, (vx, vy)
+
+
+def gpt_lr(step: int) -> float:
+    """The multiplier on GPT_LR after `step` scheduler steps: linear warmup, then a cosine down to GPT_MIN_LR."""
+    if step < GPT_WARMUP:
+        return (step + 1) / GPT_WARMUP
+    progress = min(1.0, (step - GPT_WARMUP) / (GPT_HORIZON - GPT_WARMUP))
+    floor = GPT_MIN_LR / GPT_LR
+    return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def val_loss(model: nn.Module, val: tuple[torch.Tensor, torch.Tensor], device: torch.device) -> float:
+    """The mean validation loss over the fixed batches, with dropout off and so no draw from any RNG."""
+    was = model.training
+    model.eval()
+    total = 0.0
+    with torch.no_grad():
+        for i in range(GPT_VAL_BATCHES):
+            sl = slice(i * GPT_BATCH, (i + 1) * GPT_BATCH)
+            total += float(model(val[0][sl].to(device), val[1][sl].to(device)))
+    model.train(was)
+    return total / GPT_VAL_BATCHES
+
+
+def fingerprint(model: nn.Module) -> dict[str, list[float]]:
+    """Per tensor, its sum and L2 norm in float64: what a tolerance comparison reads when bits cannot be compared."""
+    return {name: [float(t.double().sum()), float(t.double().norm())] for name, t in sorted(model.state_dict().items())}
+
+
 def capture(step: int, model: nn.Module, optimiser: torch.optim.Optimizer,
             scheduler: torch.optim.lr_scheduler.LRScheduler, epoch: int, position: int,
             ballast: torch.Tensor | None = None) -> dict:
@@ -537,6 +773,29 @@ def train() -> int:
     if RENDEZVOUS_TIMEOUT is not None and os.environ.get("TORCHELASTIC_USE_AGENT_STORE"):
         print("CKPT_RENDEZVOUS_TIMEOUT needs train.py started directly, not under torchrun", file=sys.stderr)
         return 2
+    if WORKLOAD not in WORKLOADS:
+        print(f"CKPT_WORKLOAD={WORKLOAD!r} is not one of {WORKLOADS}", file=sys.stderr)
+        return 2
+    if SAVE_EVERY < 1:
+        print(f"CKPT_SAVE_EVERY={SAVE_EVERY} is not positive", file=sys.stderr)
+        return 2
+    # A save fault on a step that saves nothing would never fire, and the case would run as an uninterrupted one.
+    # The predicate is the loop's own: every SAVE_EVERY-th step, and the final step whatever the interval.
+    spec = FAULT.split(":")
+    if (FAULT and spec[0] not in ("hang",) and len(spec) > 1 and spec[1].isdigit() and int(spec[1]) % SAVE_EVERY
+            and int(spec[1]) != STEPS):
+        print(f"CKPT_FAULT={FAULT!r} is at a step CKPT_SAVE_EVERY={SAVE_EVERY} does not save", file=sys.stderr)
+        return 2
+    if WORKLOAD == "gpt":
+        configure_gpt()
+        # Set before any CUDA work, because cuBLAS reads it when its first handle is made; without it deterministic mode
+        # refuses the matmuls, and with another value the reductions inside them may be ordered differently.
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        torch.use_deterministic_algorithms(True)
+        # Off explicitly: TF32 rounding is deterministic too, but it is not what the CPU rehearsal computes, and a
+        # changed default in a later torch would change every number without changing this file.
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
     rank = int(os.environ["RANK"])
     world = int(os.environ["WORLD_SIZE"])
     device = select_device(rank)
@@ -576,17 +835,33 @@ def train() -> int:
 
     # Dropout draws its masks from the global RNG, which is what makes that RNG part of the state a resume must restore.
     # Built on the CPU and then moved, so its initial weights come from the same CPU draws under either backend.
-    model = nn.Sequential(nn.Linear(4, 8), nn.ReLU(), nn.Dropout(0.25), nn.Linear(8, 1)).to(device)
-    dataset = synthetic_dataset()
+    val = None
+    if WORKLOAD == "gpt":
+        ids, vocab = corpus()
+        dataset, val = gpt_splits(ids)
+        model = TinyGPT(vocab).to(device)
+        batch = GPT_BATCH
+        # Every rank built the same weights from seed 0; from here each rank draws its own dropout masks.
+        # Identical streams would leave both ranks with equal RNG states, and a restore that gave every rank rank 0's
+        # state would then pass unseen.
+        torch.manual_seed(1000 + rank)
+    else:
+        model = nn.Sequential(nn.Linear(4, 8), nn.ReLU(), nn.Dropout(0.25), nn.Linear(8, 1)).to(device)
+        dataset = synthetic_dataset()
+        batch = BATCH
     # drop_last, so every rank takes the same number of batches an epoch and no rank waits on a collective alone.
     sampler = DistributedSampler(dataset, num_replicas=world, rank=rank, shuffle=True, seed=0, drop_last=True)
-    batches = sampler.num_samples // BATCH
+    batches = sampler.num_samples // batch
     if batches == 0:
-        raise SystemExit(f"{DATASET_SIZE} samples over {world} ranks is not one batch of {BATCH} per rank")
+        raise SystemExit(f"{len(dataset)} samples over {world} ranks is not one batch of {batch} per rank")
     # Batches already consumed in the current epoch; epoch and position together are the sampler's position.
     epoch, position = 0, 0
     start_step = 0
     loaded = None
+    # The load timer covers checkpoint selection and agreement that waits for the slower rank.
+    # It also covers shard verification, rejected offers and restoration.
+    # The scorer uses the maximum over ranks, and this duration is not comparable with earlier stages' figures.
+    load_started = time.monotonic() if LOAD_MODE != "none" else None
     chosen = choose(rank, world) if LOAD_MODE != "none" else None
     if chosen is not None:
         rel, manifest = chosen
@@ -598,18 +873,29 @@ def train() -> int:
         if loaded.get("step") != start_step:
             emit(rank, "refused", reason=f"{rel} rank-{rank}.pt holds step {loaded.get('step')}, its manifest {start_step}")
             return 3
-        model.load_state_dict(loaded["model"])
-        if LOAD_MODE != "no-sampler":
+        if not (LOAD_MODE == "rank1-no-model" and rank == 1):
+            model.load_state_dict(loaded["model"])
+        if LOAD_MODE == "no-epoch":
+            position = loaded["sampler"]["position"]
+        elif LOAD_MODE != "no-sampler":
             epoch, position = loaded["sampler"]["epoch"], loaded["sampler"]["position"]
-        emit(rank, "resume", from_dir=rel, from_step=start_step)
+        if LOAD_MODE == "wrong-rank-rng":
+            other = torch.load(os.path.join(ROOT, rel, f"rank-{1 - rank}.pt"), weights_only=True, map_location=device)
+            loaded = dict(loaded, rng=other["rng"], **({"cuda_rng": other["cuda_rng"]} if "cuda_rng" in other else {}))
+        # Read before DDP exists, since its construction would overwrite this rank's weights with rank 0's.
+        restored_model = component_digests({"model": model.state_dict()})["model"]
     else:
         # Recorded, so a restart that found nothing is never read as a resume.
         emit(rank, "restart_from_zero", load_mode=LOAD_MODE)
 
-    # Loaded before DDP wraps the model, because DDP broadcasts rank 0's parameters at construction.
-    ddp = DDP(model, device_ids=[device.index]) if device.type == "cuda" else DDP(model)
-    optimiser = torch.optim.SGD(ddp.parameters(), lr=0.05, momentum=0.9)
-    scheduler = torch.optim.lr_scheduler.StepLR(optimiser, step_size=LR_STEP, gamma=LR_GAMMA)
+    if WORKLOAD == "gpt":
+        # foreach=False: one kernel per parameter in a fixed order, rather than the grouped kernels whose grouping depends
+        # on how the tensors happen to sit in memory.
+        optimiser = torch.optim.AdamW(model.parameters(), lr=GPT_LR, betas=(0.9, 0.95), weight_decay=0.1, foreach=False)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, gpt_lr)
+    else:
+        optimiser = torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9)
+        scheduler = torch.optim.lr_scheduler.StepLR(optimiser, step_size=LR_STEP, gamma=LR_GAMMA)
     if loaded is not None and LOAD_MODE != "no-optimizer":
         optimiser.load_state_dict(loaded["optimizer"])
     if loaded is not None and LOAD_MODE != "no-scheduler":
@@ -627,6 +913,20 @@ def train() -> int:
             return 3
         if torch.cuda.is_available() and "cuda_rng" in loaded:
             torch.cuda.set_rng_state_all([s.cpu() for s in loaded["cuda_rng"]])
+    if loaded is not None:
+        emit(rank, "resume", from_dir=rel, from_step=start_step, load_s=time.monotonic() - load_started)
+        # What this rank now holds, component by component, for comparison with the digests its save recorded.
+        live = capture(start_step, model, optimiser, scheduler, epoch, position)
+        restored = component_digests(live)
+        restored["model"] = restored_model
+        emit(rank, "restored", step=start_step, components=restored)
+
+    # Loading finishes before DDP wraps the model because construction broadcasts rank 0's parameters.
+    # The GPT workload's constant attention masks need no broadcast before every forward.
+    # Such a broadcast would be the first collective a hung peer blocks instead of the registered all-reduce.
+    sync = WORKLOAD != "gpt"
+    ddp = (DDP(model, device_ids=[device.index], broadcast_buffers=sync) if device.type == "cuda"
+           else DDP(model, broadcast_buffers=sync))
 
     cuda = {}
     if device.type == "cuda":
@@ -638,7 +938,14 @@ def train() -> int:
     emit(rank, "start", world_size=world, load_mode=LOAD_MODE, resumed_from_step=start_step, steps=STEPS,
          fault=FAULT, torch_version=torch.__version__, epoch=epoch, position=position,
          lr=optimiser.param_groups[0]["lr"], backend=BACKEND, device=str(device), ballast_mb=BALLAST_MB,
-         volume=volume(), visibility_retries=VISIBILITY_RETRIES, shard_delay=SHARD_DELAY, **cuda)
+         volume=volume(), visibility_retries=VISIBILITY_RETRIES, shard_delay=SHARD_DELAY, workload=WORKLOAD,
+         save_every=SAVE_EVERY, deterministic=torch.are_deterministic_algorithms_enabled(),
+         gpt_layers=GPT_LAYERS, gpt_heads=GPT_HEADS, gpt_width=GPT_WIDTH, gpt_context=GPT_CONTEXT,
+         gpt_batch=GPT_BATCH, step_sleep=STEP_SLEEP,
+         params_count=sum(p.numel() for p in model.parameters()), **cuda)
+    # The untrained model's validation loss, once per run, so the learning check has its starting point on record.
+    if val is not None and start_step == 0:
+        emit(rank, "eval", step=0, val_loss=val_loss(model, val, device))
 
     ddp.train()
     step = start_step
@@ -649,19 +956,36 @@ def train() -> int:
         # RNG: re-entering an epoch on resume would spend a draw the uninterrupted run never made.
         order = list(sampler)
         while position < batches and step < STEPS:
-            x, y = dataset[order[position * BATCH:(position + 1) * BATCH]]
+            if fault.due("hang", step + 1, rank):
+                fault.fire(rank, step + 1)
+            x, y = dataset[order[position * batch:(position + 1) * batch]]
             x, y = x.to(device), y.to(device)
             step += 1
             position += 1
             optimiser.zero_grad()
-            loss = ((ddp(x) - y) ** 2).mean()
-            loss.backward()
+            if WORKLOAD == "gpt":
+                loss = ddp(x, y)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(ddp.parameters(), 1.0)
+            else:
+                loss = ((ddp(x) - y) ** 2).mean()
+                loss.backward()
             optimiser.step()
             scheduler.step()
-            # The first step record of an attempt is what the experiment reads as training resumed, not Pod readiness.
-            emit(rank, "step", step=step, loss=float(loss), digest=digest(model),
-                 params=params(model) if step == STEPS else None)
-            save(rank, world, step, capture(step, model, optimiser, scheduler, epoch, position, ballast), fault)
+            saving = step % SAVE_EVERY == 0 or step == STEPS
+            if WORKLOAD == "gpt":
+                # The digest only where a checkpoint is written: hashing every weight every step would cost more than the
+                # step, and the loss of every step is already compared.
+                emit(rank, "step", step=step, loss=float(loss), digest=digest(model) if saving else None,
+                     fingerprint=fingerprint(model) if step == STEPS else None)
+            else:
+                # The first step record of an attempt is what the experiment reads as training resumed, not Pod readiness.
+                emit(rank, "step", step=step, loss=float(loss), digest=digest(model),
+                     params=params(model) if step == STEPS else None)
+            if saving:
+                if val is not None:
+                    emit(rank, "eval", step=step, val_loss=val_loss(model, val, device))
+                save(rank, world, step, capture(step, model, optimiser, scheduler, epoch, position, ballast), fault)
             if STEP_SLEEP:
                 time.sleep(STEP_SLEEP)
         if position == batches:
@@ -672,4 +996,10 @@ def train() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        # On record before the traceback, so a scorer can tell a rank that failed on a timed-out collective from one that
+        # failed on anything else without parsing tracebacks.
+        emit(int(os.environ.get("RANK", "-1")), "error", error=f"{type(exc).__name__}: {str(exc)[:500]}")
+        raise

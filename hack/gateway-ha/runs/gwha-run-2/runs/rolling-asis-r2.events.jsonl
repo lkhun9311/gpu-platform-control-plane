@@ -1,0 +1,2 @@
+{"event":"restart","before_ms":1797035817397.774,"after_ms":1797035817496.947,"ok":true,"detail":""}
+{"event":"rollout_complete","before_ms":1797035817546.741,"after_ms":1797035828872.409,"ok":true,"detail":""}

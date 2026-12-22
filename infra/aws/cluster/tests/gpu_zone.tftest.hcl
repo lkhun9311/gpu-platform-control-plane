@@ -79,6 +79,11 @@ override_module {
 # Every comparison converts both sides to a list, because Terraform's == is false between a list and a tuple
 # holding the same strings, and which of the two a local is depends on how it is written, not on its value.
 
+# allowed_account_ids has no default, and the provider is mocked, so AWS's documented example account stands in.
+variables {
+  allowed_account_ids = ["111122223333"]
+}
+
 run "unpinned_keeps_every_zone_that_offers_the_type" {
   command = plan
 

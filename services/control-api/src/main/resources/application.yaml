@@ -66,3 +66,5 @@ control-api:
     # Both bounds are settings, not measurements: one unary call or one stream page, and one whole stream.
     max-call-duration: ${CONTROL_API_GRPC_MAX_CALL_DURATION:10s}
     max-stream-duration: ${CONTROL_API_GRPC_MAX_STREAM_DURATION:5m}
+    # How often StreamRollout reads the InferenceDeployment; the console polls a rollout every 3s, also a setting.
+    rollout-poll-interval: ${CONTROL_API_GRPC_ROLLOUT_POLL_INTERVAL:2s}

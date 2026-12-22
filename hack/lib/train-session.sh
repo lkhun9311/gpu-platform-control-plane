@@ -15,11 +15,23 @@ TRAIN_GPU_QUOTA_CODE="L-DB2E81BA"
 # The account quota "All G and VT Spot Instance Requests", in vCPU, which the GPU case's Spot nodes count against.
 TRAIN_GPU_SPOT_QUOTA_CODE="L-3819A6DF"
 
-# train_spot_price_gate REGION TYPE CEILING: the highest current Spot price of TYPE over the zones that offer it.
-# The highest, because a managed node group places its nodes in any of the cluster's zones and the session cannot pick.
+# train_gpu_deadline_minutes MODE RESTART_STAGE GPU_BUDGET WATCHDOG_MINUTES: the paid nodes' registered leash.
+train_gpu_deadline_minutes() {
+  local mode="$1" stage="$2" budget="$3" watchdog_minutes="$4"
+  if [[ "$mode" == allreduce || "$mode" == restart && "$stage" == realtrain ]]; then
+    echo $(((budget + 59) / 60))
+  else
+    echo "$watchdog_minutes"
+  fi
+}
+
+# train_spot_price_gate REGION TYPE CEILING [ZONE]: the highest current Spot price of TYPE over the zones that offer it.
+# A zone restricts the query because a pinned node group cannot buy capacity in the region's other zones.
 train_spot_price_gate() {
-  local region="$1" itype="$2" ceiling="$3" raw
+  local region="$1" itype="$2" ceiling="$3" zone="${4:-}" raw zone_arg=()
+  [[ -z "$zone" ]] || zone_arg=(--availability-zone "$zone")
   raw="$(aws ec2 describe-spot-price-history --region "$region" --instance-types "$itype" \
+    "${zone_arg[@]}" \
     --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output json 2>&1)" || {
     echo "could not read the $itype Spot price in $region: ${raw:0:300}"
@@ -27,22 +39,25 @@ train_spot_price_gate() {
   }
   python3 -c '
 import json, sys
-itype, ceiling = sys.argv[1], float(sys.argv[2])
+itype, ceiling, wanted_zone = sys.argv[1], float(sys.argv[2]), sys.argv[3]
 try:
     rows = json.loads(sys.stdin.read())
 except Exception as exc:
     sys.exit(f"the Spot price answer does not parse: {exc}")
 prices = {}
 for zone, price in rows:
-    prices[zone] = max(prices.get(zone, 0.0), float(price))
+    if not wanted_zone or zone == wanted_zone:
+        prices[zone] = max(prices.get(zone, 0.0), float(price))
 if not prices or min(prices.values()) <= 0:
     sys.exit(f"no positive {itype} Spot price was listed: {rows}")
 top = max(prices.values())
 listed = ", ".join(f"{z} ${p:.4f}" for z, p in sorted(prices.items()))
+scope = f"in {wanted_zone}" if wanted_zone else "in the dearest zone"
 if top > ceiling:
-    sys.exit(f"{itype} Spot is ${top:.4f} an hour in the dearest zone, over the ceiling ${ceiling:.2f} ({listed})")
-print(f"{itype} Spot at most ${top:.4f} an hour over every zone, ceiling ${ceiling:.2f} ({listed})")
-' "$itype" "$ceiling" <<<"$raw" 2>&1
+    sys.exit(f"{itype} Spot is ${top:.4f} an hour {scope}, over the ceiling ${ceiling:.2f} ({listed})")
+summary = f"in {wanted_zone}" if wanted_zone else "over every zone"
+print(f"{itype} Spot at most ${top:.4f} an hour {summary}, ceiling ${ceiling:.2f} ({listed})")
+' "$itype" "$ceiling" "$zone" <<<"$raw" 2>&1
 }
 
 # train_spot_quota_gate REGION ADD: the Spot G and VT quota holds ADD more vCPU beside every Spot G or VT instance running.
@@ -105,21 +120,22 @@ for iid, itype, lifecycle in rows:
       return 1
     }
   fi
-  used="$(python3 -c '
+  used="$(printf '%s\0%s' "$types_raw" "$counted" | python3 -c '
 import json, sys
 try:
-    vcpus = dict(json.loads(sys.argv[1]))
+    types_raw, counted = sys.stdin.buffer.read().split(b"\0", 1)
+    vcpus = dict(json.loads(types_raw))
 except Exception as exc:
     sys.exit(f"the instance types do not parse: {exc}")
 total, seen = 0, []
-for line in sys.argv[2].splitlines():
+for line in counted.decode().splitlines():
     iid, itype = line.split()
     if not vcpus.get(itype):
         sys.exit(f"{itype} has no default vCPU in the answer, so {iid} cannot be counted")
     total += vcpus[itype]
     seen.append(f"{iid} {itype} {vcpus[itype]}")
 print(total, "; ".join(seen) or "none")
-' "$types_raw" "$counted" 2>&1)" || {
+' 2>&1)" || {
     echo "could not count running G and VT vCPU: $used"
     return 1
   }
@@ -261,12 +277,13 @@ train_qualify_nodes() {
     verdict=""
     if nodes="$(kubectl --context "$ctx" --request-timeout=20s get nodes -l "eks.amazonaws.com/nodegroup=$group" -o json 2>&1)" &&
       plugins="$(kubectl --context "$ctx" --request-timeout=20s get pods -A -l app.kubernetes.io/component=nvidia-device-plugin -o json 2>&1)"; then
-      verdict="$(python3 -c '
+      verdict="$(printf '%s\0%s' "$nodes" "$plugins" | python3 -c '
 import json, sys
-want, per_node = int(sys.argv[1]), sys.argv[4]
+want, per_node = int(sys.argv[1]), sys.argv[2]
 try:
-    nodes = json.loads(sys.argv[2]).get("items", [])
-    plugins = json.loads(sys.argv[3]).get("items", [])
+    nodes_raw, plugins_raw = sys.stdin.buffer.read().split(b"\0", 1)
+    nodes = json.loads(nodes_raw).get("items", [])
+    plugins = json.loads(plugins_raw).get("items", [])
 except Exception as exc:
     print(f"WAIT unreadable: {exc}"); sys.exit()
 def ready(o):
@@ -288,7 +305,7 @@ elif len(good) == want:
     print("OK " + " | ".join(good))
 else:
     print(f"WAIT {len(good)} of {want} qualified; " + ("; ".join(why) or f"{len(nodes)} node(s) joined"))
-' "$want" "$nodes" "$plugins" "$gpus")"
+' "$want" "$gpus")"
     else
       verdict="WAIT unreadable: ${nodes:0:200} ${plugins:0:200}"
     fi
@@ -379,11 +396,11 @@ train_node_zones() {
     echo "could not read the nodes of group $group: ${nodes:0:200}"
     return 1
   }
-  python3 -c '
+  printf '%s' "$nodes" | python3 -c '
 import json, sys
 zone = sys.argv[1]
 try:
-    nodes = json.loads(sys.argv[2]).get("items", [])
+    nodes = json.load(sys.stdin).get("items", [])
 except Exception as exc:
     print(f"the node list is unreadable: {exc}"); sys.exit(1)
 if not nodes:
@@ -400,7 +417,7 @@ for n in nodes:
 if faults:
     print("; ".join(faults)); sys.exit(1)
 print("\n".join(rows))
-' "$zone" "$nodes"
+' "$zone"
 }
 
 # train_sync_app CONTEXT APP WAIT_SECONDS: a manual Argo CD Application synced, judged by an operation started after
@@ -423,25 +440,25 @@ train_sync_app() {
   }
   while :; do
     if out="$(kubectl --context "$ctx" --request-timeout=20s -n argocd get application "$app" -o json 2>&1)"; then
-      verdict="$(python3 -c '
+      verdict="$(printf '%s' "$out" | python3 -c '
 import json, sys
 try:
-    st = json.loads(sys.argv[1]).get("status") or {}
+    st = json.load(sys.stdin).get("status") or {}
 except Exception as exc:
     print(f"WAIT unreadable: {exc}"); sys.exit()
 op = st.get("operationState") or {}
 started, phase = op.get("startedAt") or "", op.get("phase") or "?"
 sync = (st.get("sync") or {}).get("status") or "?"
 revision = (st.get("sync") or {}).get("revision") or "?"
-if not started or started <= sys.argv[2]:
-    print("WAIT no operation started since " + sys.argv[2] + " (last started " + (started or "never") + ")")
+if not started or started <= sys.argv[1]:
+    print("WAIT no operation started since " + sys.argv[1] + " (last started " + (started or "never") + ")")
 elif phase in ("Failed", "Error"):
     print("REFUSE the sync operation started " + started + " ended " + phase + ": " + (op.get("message") or "")[:200])
 elif phase == "Succeeded" and sync == "Synced":
     print("OK " + revision)
 else:
     print("WAIT operation started " + started + " is " + phase + ", sync " + sync)
-' "$out" "$requested")"
+' "$requested")"
     else
       verdict="WAIT unreadable: ${out:0:200}"
     fi
@@ -466,13 +483,13 @@ train_only_clusterqueue() {
   local ctx="$1" name="$2" wait="$3" deadline=$((SECONDS + $3)) out verdict
   while :; do
     if out="$(kubectl --context "$ctx" --request-timeout=20s get clusterqueues -o json 2>&1)"; then
-      verdict="$(python3 -c '
+      verdict="$(printf '%s' "$out" | python3 -c '
 import json, sys
 try:
-    items = json.loads(sys.argv[1]).get("items", [])
+    items = json.load(sys.stdin).get("items", [])
 except Exception as exc:
     print(f"WAIT unreadable: {exc}"); sys.exit()
-want = sys.argv[2]
+want = sys.argv[1]
 others = sorted(o["metadata"]["name"] for o in items if o["metadata"]["name"] != want)
 mine = [o for o in items if o["metadata"]["name"] == want]
 conds = ((mine[0].get("status") or {}).get("conditions") or []) if mine else []
@@ -484,7 +501,7 @@ elif any(c.get("type") == "Active" and c.get("status") == "True" for c in conds)
     print("OK")
 else:
     print(f"WAIT {want} is not Active: " + str([(c.get("type"), c.get("status"), c.get("reason")) for c in conds]))
-' "$out" "$name")"
+' "$name")"
     else
       verdict="WAIT unreadable: ${out:0:200}"
     fi
@@ -516,11 +533,12 @@ train_qualification_held() {
   while :; do
     if job="$(kubectl --context "$ctx" --request-timeout=20s -n "$ns" get mltrainingjob "$name" -o json 2>&1)" &&
       pods="$(kubectl --context "$ctx" --request-timeout=20s -n "$ns" get pods -l "batch.kubernetes.io/job-name=$name" -o json 2>&1)"; then
-      verdict="$(python3 -c '
+      verdict="$(printf '%s\0%s' "$job" "$pods" | python3 -c '
 import json, sys
 try:
-    st = json.loads(sys.argv[1]).get("status") or {}
-    pods = json.loads(sys.argv[2]).get("items", [])
+    job_raw, pods_raw = sys.stdin.buffer.read().split(b"\0", 1)
+    st = json.loads(job_raw).get("status") or {}
+    pods = json.loads(pods_raw).get("items", [])
 except Exception as exc:
     print(f"WAIT unreadable: {exc}"); sys.exit()
 phase, stamp = st.get("phase") or "none", st.get("admittedAt")
@@ -529,11 +547,11 @@ if placed:
     print(f"REFUSE a qualification Pod was placed before any GPU node was bought: {placed}")
 elif phase in ("Running", "Succeeded", "Failed"):
     print(f"REFUSE the qualification job is {phase} with no GPU node bought")
-elif phase == "Admitted" and stamp and len(pods) == int(sys.argv[3]):
+elif phase == "Admitted" and stamp and len(pods) == int(sys.argv[1]):
     print(f"OK admitted at {stamp}, " + ("both Pods" if len(pods) == 2 else f"{len(pods)} Pod(s)") + " unplaced")
 else:
-    print(f"WAIT phase {phase}, admittedAt " + (stamp or "absent") + f", {len(pods)} Pod(s) of {sys.argv[3]}")
-' "$job" "$pods" "$want")"
+    print(f"WAIT phase {phase}, admittedAt " + (stamp or "absent") + f", {len(pods)} Pod(s) of {sys.argv[1]}")
+' "$want")"
     else
       verdict="WAIT unreadable: ${job:0:200} ${pods:0:200}"
     fi
@@ -557,10 +575,10 @@ train_qualification_released() {
   local ctx="$1" ns="$2" name="$3" wait="$4" deadline=$((SECONDS + $4)) job verdict
   while :; do
     if job="$(kubectl --context "$ctx" --request-timeout=20s -n "$ns" get mltrainingjob "$name" -o json 2>&1)"; then
-      verdict="$(python3 -c '
+      verdict="$(printf '%s' "$job" | python3 -c '
 import json, sys
 try:
-    st = json.loads(sys.argv[1]).get("status") or {}
+    st = json.load(sys.stdin).get("status") or {}
 except Exception as exc:
     print(f"WAIT unreadable: {exc}"); sys.exit()
 phase = st.get("phase") or "none"
@@ -574,7 +592,7 @@ elif phase == "Succeeded":
     print("OK " + ", ".join(f"{k} {v}" for k, v in stamps.items()))
 else:
     print(f"WAIT phase {phase}")
-' "$job")"
+')"
     else
       verdict="WAIT unreadable: ${job:0:200}"
     fi

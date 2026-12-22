@@ -143,10 +143,13 @@ class Run:
         self.set_rows(seed, arm, rows)
 
     def judge(self):
+        return self.judge_with(None)
+
+    def judge_with(self, report):
         # The runner hashes a cell's files last, so every edit is resummed.
         for name in os.listdir(os.path.join(self.run, "cells")):
             self.sums(os.path.join(self.run, "cells", name))
-        return score_saved.judge(self.run, self.traces, self.identity)
+        return score_saved.judge(self.run, self.traces, self.identity, report)
 
 
 class JudgeTest(unittest.TestCase):
@@ -163,7 +166,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(verdict, want, lines)
         self.assertTrue(any(needle in line for line in lines), "%r not in %s" % (needle, lines))
         if want != "consolidation held":
-            self.assertFalse(any("GPU-hours per hour" in line for line in lines), lines)
+            self.assertFalse(any("GPU allocation" in line for line in lines), lines)
         return lines
 
     def slow_premium(self, seed, arm, ms, count):
@@ -176,8 +179,8 @@ class JudgeTest(unittest.TestCase):
     def test_the_fixture_holds_and_prints_the_headline(self):
         verdict, lines = self.r.judge()
         self.assertEqual(verdict, "consolidation held", lines)
-        self.assertEqual(lines[0], "GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2; "
-                                   "consolidation saved 1 per hour on these three traces")
+        self.assertEqual(lines[0], "GPU allocation at equal SLO attainment: shared 1, dedicated 2 (stipulated one card "
+                                   "per tenant); consolidation allocates 1 fewer per hour on these three traces")
 
     # The premium SLO.
     def test_a_shared_premium_p99_over_the_limit_refutes(self):
@@ -356,6 +359,103 @@ class FrozenTracesTest(unittest.TestCase):
         self.assertIn("trace-off-1.jsonl does not match diagnostic/SHA256SUMS", problems)
 
 
+class WriteLatenessTest(unittest.TestCase):
+    """The HTTP write-callback lateness is reported beside the verdict and never decides it."""
+
+    LABEL = "HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        synthetic_traces(os.path.join(self.tmp, "traces"))
+        self.r = Run(self.tmp, os.path.join(self.tmp, "traces"))
+        # Every row is dispatched 1 ms late and its WroteRequest callback fires 2 ms late, as the replay's clock records them.
+        for seed in score_saved.SEEDS:
+            for arm in score_saved.ORDER[seed]:
+                self.r.edit_rows(seed, arm, lambda r, k: r.update(clock=self.clock(r, 1, 2)))
+        self.baseline = self.r.judge()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    @staticmethod
+    def clock(row, send_ms, write_ms):
+        offset = row["scheduledOffsetMs"] * 10**6
+        return {"originUnixNanos": row["replayOriginUnixNanos"], "intendedNanos": offset,
+                "sendNanos": offset + send_ms * 10**6, "transportWriteNanos": offset + write_ms * 10**6,
+                "firstContentNanos": offset + 100 * 10**6, "terminalNanos": offset + 5000 * 10**6}
+
+    def judge(self):
+        report = []
+        verdict, lines = self.r.judge_with(report)
+        return verdict, lines, {line.split(" ", 1)[0]: line for line in report}
+
+    def test_a_callback_60_ms_late_is_reported_and_changes_no_verdict(self):
+        # The dispatch stamp stays 1 ms late, so only a figure read from the callback time can show 60 ms.
+        self.r.edit_rows(852, "Shared", lambda r, k: r.update(clock=self.clock(r, 1, 60))
+                         if r["tenant"] == P and k == 7 else None)
+        verdict, lines, report = self.judge()
+        self.assertEqual((verdict, lines), self.baseline)
+        self.assertEqual(verdict, "consolidation held")
+        self.assertEqual(report["852-Shared"],
+                         f"852-Shared {self.LABEL}: "
+                         "max 60.0 ms, premium over 13 ms 1 of 300, over 50 ms 1 of 330; "
+                         "registered scheduler dispatch lateness max 1.0 ms")
+        self.assertIn("max 2.0 ms, premium over 13 ms 0 of 300, over 50 ms 0 of 330", report["851-Shared"])
+        self.assertEqual(len(report), 9, report)
+
+    def test_the_figure_is_not_the_dispatch_stamp_nor_the_first_content_event(self):
+        # The three stamps are made to differ, so reading either neighbour of the callback time gives another maximum.
+        self.r.edit_rows(853, "DedicatedPremium", lambda r, k: r.update(clock=self.clock(r, 5, 20)))
+        _, _, report = self.judge()
+        self.assertIn("max 20.0 ms, premium over 13 ms 300 of 300, over 50 ms 0 of 300", report["853-DedicatedPremium"])
+
+    def test_a_row_without_a_callback_time_is_refused_not_read_as_zero(self):
+        def drop(r, k):
+            if r["tenant"] == P and k == 3:
+                del r["clock"]["transportWriteNanos"]
+        self.r.edit_rows(851, "Shared", drop)
+        verdict, lines, report = self.judge()
+        self.assertEqual((verdict, lines), self.baseline)
+        self.assertEqual(report["851-Shared"], f"851-Shared {self.LABEL}: refused, row 3 has no WroteRequest callback time")
+
+    def test_a_row_without_a_clock_is_refused(self):
+        self.r.edit_rows(851, "DedicatedPremium", lambda r, k: r.pop("clock") if k == 0 else None)
+        _, _, report = self.judge()
+        self.assertIn("refused, row 0 has no WroteRequest callback time", report["851-DedicatedPremium"])
+
+    def test_a_callback_time_from_another_origin_is_refused(self):
+        def shift(r, k):
+            if k == 0:
+                r["clock"]["originUnixNanos"] += 1
+        self.r.edit_rows(852, "DedicatedContender", shift)
+        _, _, report = self.judge()
+        self.assertIn("refused, row 10 times its WroteRequest callback from another origin", report["852-DedicatedContender"])
+
+    def test_a_callback_before_the_send_is_refused_not_read_as_early(self):
+        # Sent 1 ms late with the callback 200 ms before the scheduled instant: a broken clock, which must not read as punctual.
+        self.r.edit_rows(852, "Shared", lambda r, k: r.update(clock=self.clock(r, 1, -200))
+                         if r["tenant"] == P and k == 5 else None)
+        verdict, lines, report = self.judge()
+        self.assertEqual((verdict, lines), self.baseline)
+        self.assertIn(": refused, row 5 has its WroteRequest callback at", report["852-Shared"])
+        self.assertIn("not between its send at", report["852-Shared"])
+
+    def test_a_callback_after_the_terminal_is_refused(self):
+        self.r.edit_rows(853, "Shared", lambda r, k: r.update(clock=self.clock(r, 1, 6000))
+                         if r["tenant"] == P and k == 0 else None)
+        verdict, lines, report = self.judge()
+        self.assertEqual((verdict, lines), self.baseline)
+        self.assertIn("refused, row 0 has its WroteRequest callback at", report["853-Shared"])
+
+    def test_a_row_without_a_terminal_time_is_refused(self):
+        def drop(r, k):
+            if k == 0:
+                del r["clock"]["terminalNanos"]
+        self.r.edit_rows(851, "DedicatedContender", drop)
+        _, _, report = self.judge()
+        self.assertIn("refused, row 10 has no send or terminal time", report["851-DedicatedContender"])
+
+
 class ManifestTest(unittest.TestCase):
     """A dedicated cell's manifest names its own trace, by the checksum of that file's bytes."""
 
@@ -406,6 +506,11 @@ class EndToEndTest(unittest.TestCase):
             rc = score_saved.main(["score_saved.py", self.r.run])
         self.assertEqual(rc, 0, out.getvalue())
         self.assertTrue(out.getvalue().startswith("verdict: consolidation held\n"), out.getvalue())
+        # These rows carry no replay clock, so every cell's callback lateness is refused and the verdict still holds.
+        reported = out.getvalue().split("\nreported, not judged:\n", 1)[1].splitlines()
+        self.assertEqual(len(reported), 9, out.getvalue())
+        self.assertTrue(all("(net/http WroteRequest, reported, not a registered validity check): refused, row " in line
+                            and line.endswith("has no WroteRequest callback time") for line in reported), reported)
 
     def test_a_tampered_diagnostic_is_inconclusive_and_exits_1(self):
         diag = os.path.join(self.tmp, "diag")

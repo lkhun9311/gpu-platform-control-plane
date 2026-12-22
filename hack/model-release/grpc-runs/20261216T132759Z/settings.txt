@@ -1,0 +1,6 @@
+commit=ab1ae93773eb73d92a213731db31e30e15bb44b1
+context=kind-platform
+operator=controller:latest
+release_namespace=grpc-release-rh
+r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
+r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2

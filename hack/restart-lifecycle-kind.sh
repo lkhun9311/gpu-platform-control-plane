@@ -17,6 +17,9 @@
 #    one expected ACCEPTED (docs/superpowers/specs/2026-11-04-restart-retarget-design.md).
 # f  RESTART_STAGE=corelimit as registered: reference, rank-kill-1 to 6 with the even ones' core dumps off, dcgm-1 to 3,
 #    every one expected ACCEPTED and every rank's core limit logged (docs/superpowers/specs/2026-11-06-restart-corelimit-design.md).
+# g  RESTART_STAGE=realtrain as registered: two baselines, no-rng-control, then rank-kill, hang and terminate-wait three
+#    times each, the gpt workload on a group of two with no spare, every case expected ACCEPTED
+#    (docs/superpowers/specs/2026-12-12-restart-real-training-design.md); needs RESTART_CORPUS, Tiny Shakespeare's input.txt.
 # d  reference; then every node's clock made unreadable, so rank-kill-1 and rank-kill-2 are VOID before their faults,
 #    two VOIDs in a row stop the run, and dcgm-1 must be recorded NOTRUN.
 # Evidence goes to hack/restart-lifecycle-kind-<UTC>/, one RESTART_OUT per run; KEEP=1 keeps the cluster.
@@ -116,7 +119,7 @@ die() {
   exit 1
 }
 
-for r in $RUNS; do case "$r" in a | b | c | d | e | f) ;; *) die "run '$r' is not a, b, c, d, e or f" ;; esac; done
+for r in $RUNS; do case "$r" in a | b | c | d | e | f | g) ;; *) die "run '$r' is not a, b, c, d, e, f or g" ;; esac; done
 for tool in docker kind kubectl python3 make; do command -v "$tool" >/dev/null || die "missing tool $tool"; done
 rstk_cluster_listed "$CLUSTER" 2>>"$LOG"
 case $? in
@@ -143,6 +146,9 @@ export PATH="$PWD/hack/test/restart-kind/stubs:$PATH"
 . hack/lib/restart-session.sh
 # shellcheck source=hack/lib/restart-kind-shims.sh
 . hack/lib/restart-kind-shims.sh
+# Run g's corpus is checked here, after the library that holds the check and before anything is built: placed above the
+# sourcing, it died on "command not found" whatever the corpus was (bare review of the realtrain stage).
+case " $RUNS " in *" g "*) why=$(RESTART_STAGE=realtrain && restart_apply_stage && restart_corpus_refusal) || die "run g: $why" ;; esac
 # In this shell, not a command substitution: a subshell would install them and throw them away (codex review of 69ec494f).
 rstk_install 2>>"$LOG" || die "the substitutions did not apply; see $LOG"
 [ "$RESTART_IMAGE" = "$IMG" ] && declare -f train_qualify_nodes | grep -qF component=dcgm-exporter ||
@@ -157,7 +163,14 @@ WAIT_GPU_NODE=900 WAIT_GPU_PLUGIN=600 WAIT_GPU_GONE=600 WAIT_QUAL_RUN=1500
 
 COMMIT=$(git rev-parse HEAD)
 # Every change but this run's own evidence directory, which is untracked while it is written.
-DIRTY=$(git status --porcelain -- . ":(exclude)$OUT" | wc -l)
+REPO_ROOT=$(git rev-parse --show-toplevel) || die "could not inspect the tree for uncommitted changes"
+REPO_ROOT=$(realpath -m -- "$REPO_ROOT") || die "could not resolve the repository root"
+OUT_REAL=$(realpath -m -- "$OUT") || die "could not resolve the evidence directory"
+DIRTY_PATHS=(.)
+# Git rejects an outside absolute exclusion, so only evidence that resolves within this repository is hidden.
+case "$OUT_REAL" in "$REPO_ROOT" | "$REPO_ROOT"/*) DIRTY_PATHS+=(":(exclude)$OUT_REAL") ;; esac
+DIRTY_STATUS=$(git status --porcelain -- "${DIRTY_PATHS[@]}") || die "could not inspect the tree for uncommitted changes"
+DIRTY=$(printf '%s\n' "$DIRTY_STATUS" | grep -c .)
 {
   echo "commit=$COMMIT"
   echo "dirty_files=$DIRTY"
@@ -169,7 +182,11 @@ DIRTY=$(git status --porcelain -- . ":(exclude)$OUT" | wc -l)
   echo "runs=$RUNS"
 } >"$OUT/provenance.txt"
 log "provenance: $(tr '\n' ' ' <"$OUT/provenance.txt")"
-[ "$DIRTY" = 0 ] || log "WARNING: the tree has $DIRTY uncommitted change(s); the scorer will refuse every run"
+if [ "$DIRTY" != 0 ]; then
+  log "the tree has $DIRTY uncommitted change(s); the first few are:"
+  while IFS= read -r line; do log "  $line"; done < <(printf '%s\n' "$DIRTY_STATUS" | head -5)
+  die "the tree has $DIRTY uncommitted change(s); the scorer would refuse every run"
+fi
 
 log "== images"
 docker build -q -t "$IMG" experiments/distributed-restart >>"$LOG" 2>&1 || die "image build"
@@ -502,7 +519,7 @@ run_stage() {
   export RESTART_INSTANCES_FILE="$RESTART_OUT/instances.txt"
   warmed="$RESTART_OUT/warmed.txt"
   : >"$warmed"
-  if [ "$cases" = smoke ] || [ "$cases" = retarget ] || [ "$cases" = corelimit ]; then
+  if [ "$cases" = smoke ] || [ "$cases" = retarget ] || [ "$cases" = corelimit ] || [ "$cases" = realtrain ]; then
     # A registered stage as registered: the runner's own case list, not one chosen here.
     export RESTART_STAGE="$cases"
     eval "restart_cases() $(declare -f rstk_registered_cases | tail -n +2)"
@@ -511,14 +528,16 @@ run_stage() {
     export RESTART_STAGE=full
     eval "restart_cases() { printf '%s\n' $cases; }"
   fi
-  # The purchase: the group back at three, which the session's scale-up does.
-  echo 3 >"$RSTK_STATE/desired"
+  # The stage's own settings, as the session applies them once the stage is named.
+  restart_apply_stage
+  # The purchase: the group at the stage's size, which the session's scale-up does.
+  echo "$RESTART_GROUP_SIZE" >"$RSTK_STATE/desired"
   # The GPU deadline the session arms after the purchase, as the stub's one schedule.
   budget=$(restart_gpu_budget) || die "run $name: no GPU budget"
   dl=$(date -u -d "+$((budget + 3600)) seconds" +%Y-%m-%dT%H:%M:%S)
   echo "$dl" >"$RSTK_STATE/deadline"
   log "run $name: cases $(restart_cases | paste -sd' '), GPU budget ${budget}s, deadline $dl"
-  out=$(restart_wait_group 3 $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN))) || die "run $name: T6/T7: $out"
+  out=$(restart_wait_group "$RESTART_GROUP_SIZE" $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN))) || die "run $name: T6/T7: $out"
   log "run $name: $out"
   {
     echo "commit=$COMMIT"
@@ -534,6 +553,9 @@ run_stage() {
     echo "rendezvous_timeout=$RESTART_RENDEZVOUS_TIMEOUT"
     echo "case_budget=$RESTART_CASE_BUDGET"
     echo "stage=$RESTART_STAGE"
+    echo "group_size=$RESTART_GROUP_SIZE"
+    echo "workload_env=$RESTART_WORKLOAD_ENV"
+    echo "fault_window=$RESTART_FAULT_MIN_STEP-$RESTART_FAULT_MAX_STEP"
     echo "gpu_budget_s=$budget"
     echo "efs=none: NFS-Ganesha $NFS_IP with $EFS_OPTS"
     echo "nodes=$(paste -sd' ' "$RESTART_INSTANCES_FILE")"
@@ -541,6 +563,8 @@ run_stage() {
   } >"$RESTART_OUT/provenance.txt"
   out=$(restart_reader) || die "run $name: R3: $out"
   log "run $name: R3: $out"
+  out=$(restart_seed_corpus) || die "run $name: R3 corpus: $out"
+  log "run $name: R3 corpus: $out"
   out=$(restart_prepare_nodes "$warmed" $(($(phase_mono) + RESTART_WARM_BUDGET))) || die "run $name: R5: $out"
   log "run $name: R5: $out"
   out=$(restart_fault_path_ready "$RESTART_SIGNAL_BUDGET") || die "run $name: R6: $out"
@@ -684,6 +708,11 @@ print(json.dumps([f for f in json.load(sys.stdin)["metadata"].get("finalizers", 
       # this host writes no cores, so this shows only that the arms are applied, logged and scored.
       echo 5 >"$RSTK_STATE/launch_delays"
       run_stage f corelimit
+      ;;
+    g)
+      # Each terminate-wait's replacement joins 60 s after its termination, so its recovery waits for a machine.
+      printf '60\n60\n60\n' >"$RSTK_STATE/launch_delays"
+      run_stage g realtrain
       ;;
     d)
       echo 5 >"$RSTK_STATE/launch_delays"

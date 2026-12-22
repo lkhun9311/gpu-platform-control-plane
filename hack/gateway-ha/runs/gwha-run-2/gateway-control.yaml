@@ -1,0 +1,191 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway
+  namespace: gateway-ha
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway-secret-reader
+  namespace: gateway-ha
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - gateway-api-keys
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway-role
+rules:
+- apiGroups:
+  - platform.lkhun9311.github.io
+  resources:
+  - inferencedeployments
+  - gpuquotapolicies
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway-secret-reader-binding
+  namespace: gateway-ha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gwha-gateway-secret-reader
+subjects:
+- kind: ServiceAccount
+  name: gwha-gateway
+  namespace: gateway-ha
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gwha-gateway-role
+subjects:
+- kind: ServiceAccount
+  name: gwha-gateway
+  namespace: gateway-ha
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway
+  namespace: gateway-ha
+spec:
+  ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+    targetPort: http
+  selector:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/name: gpu-platform-control-plane
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gpu-platform-control-plane
+    gwha.lkhun9311.github.io/study: gateway-ha-2026-12-12
+  name: gwha-gateway
+  namespace: gateway-ha
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: gateway
+      app.kubernetes.io/name: gpu-platform-control-plane
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: gateway
+      labels:
+        app.kubernetes.io/component: gateway
+        app.kubernetes.io/name: gpu-platform-control-plane
+    spec:
+      containers:
+      - args:
+        - --rate-limit-store=memory
+        - --tenant-max-inflight=tenant-load=100000,tenant-gcap=100000,tenant-cap=20
+        command:
+        - /gateway
+        env:
+        - name: GATEWAY_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: GATEWAY_API_KEY_SECRET
+          value: gateway-api-keys
+        image: gateway:gwha
+        livenessProbe:
+          failureThreshold: 6
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        name: gateway
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        - containerPort: 8081
+          name: metrics
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: gwha-gateway
+      terminationGracePeriodSeconds: 30

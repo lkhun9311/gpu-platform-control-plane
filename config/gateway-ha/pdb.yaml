@@ -1,0 +1,16 @@
+# Two of three replicas stay up through a voluntary eviction such as a node drain.
+# No test in the study evicts a Pod, so this is part of the profile and not something it measured.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gateway
+  namespace: system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gpu-platform-control-plane
+      app.kubernetes.io/component: gateway

@@ -1,0 +1,1 @@
+Error from server (BadRequest): previous terminated container "gateway" in pod "gwha-gateway-64b9d6b595-djpw7" not found

@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "attempts": [
+    {
+      "host_ms": 1797036236471.508,
+      "pods_ok": true,
+      "endpoints_before": "2",
+      "endpoints_after": "2",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 0
+    }
+  ],
+  "pods": {
+    "stub-c45f9f959-n9f2v": {
+      "uid": "b604fc36-e969-4ef2-bb1a-4687d9dc3be8",
+      "container": "containerd://b4c2313682e9f7d31256d023aa2bd973222c4ee9c394e8c68b8c52dd076f0dfa",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    },
+    "stub-c45f9f959-qjp5d": {
+      "uid": "29bdad03-7d9d-4bf2-bd92-6cb7a9e0351f",
+      "container": "containerd://ae824d189453365d51fcf193b43c03c9f5179ef28b657ac106998f02dcebe170",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    }
+  }
+}

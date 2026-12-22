@@ -13,6 +13,8 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -579,5 +581,157 @@ func TestEveryRolloutInTheCRDIsOneTheControllerRenders(t *testing.T) {
 	want := []string{platformv1.EngineRolloutRecreate, platformv1.EngineRolloutSurge}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the CRD's rollout enum is %v, want %v", got, want)
+	}
+}
+
+// A namespace LimitRange fills in only what a container leaves unset, so an engine without its own memory took the
+// tenant's default, 4 GiB in config/tenants, as its whole host memory with /dev/shm inside it.
+// Mutation that turns this red: drop the memory request or limit from the rendered container, or size /dev/shm past the
+// limit's headroom.
+func TestEveryRenderedEngineCarriesItsOwnMemory(t *testing.T) {
+	prefix := engineInfD("")
+	prefix.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCache
+	for name, infd := range map[string]*platformv1.InferenceDeployment{
+		"holdcap":      engineInfD(platformv1.AdmissionModeHoldCap),
+		"prefix-cache": prefix,
+		"async-on":     experimentalInfD(platformv1.AsyncSchedulingEnabled),
+	} {
+		dep := &appsv1.Deployment{}
+		if !mutateEngineDeployment(infd, dep, engineCache{}) {
+			t.Fatalf("%s has no rendering", name)
+		}
+		res := dep.Spec.Template.Spec.Containers[0].Resources
+		req, hasReq := res.Requests[corev1.ResourceMemory]
+		lim, hasLim := res.Limits[corev1.ResourceMemory]
+		if !hasReq || !hasLim {
+			t.Fatalf("%s: the engine sets memory request %v and limit %v, so a namespace default would fill the rest", name, hasReq, hasLim)
+		}
+		if req.Cmp(lim) > 0 {
+			t.Errorf("%s: memory request %s is above its limit %s", name, req.String(), lim.String())
+		}
+		// The smallest one-A10G node the profiles allow is a g5.xlarge with 16 GiB, so the request must leave room for
+		// the node's own daemons, or the engine could never be placed there.
+		if req.Cmp(resource.MustParse("12Gi")) > 0 {
+			t.Errorf("%s: memory request %s does not fit a g5.xlarge beside its daemons", name, req.String())
+		}
+		var shm *resource.Quantity
+		for _, v := range dep.Spec.Template.Spec.Volumes {
+			if v.Name == "dshm" && v.EmptyDir != nil {
+				shm = v.EmptyDir.SizeLimit
+			}
+		}
+		if shm == nil {
+			t.Fatalf("%s: /dev/shm has no size limit", name)
+		}
+		// A memory-backed emptyDir is charged to the container, so the limit must hold it and still leave the request.
+		room := lim.DeepCopy()
+		room.Sub(*shm)
+		if room.Cmp(req) < 0 {
+			t.Errorf("%s: limit %s less /dev/shm %s leaves less than the request %s", name, lim.String(), shm.String(), req.String())
+		}
+	}
+}
+
+// A KServe predictor keeps what KServe's webhook defaulted, but never in place of a resource the rendering sets.
+// Mutation that turns this red: copy only the GPU from the rendering in mergeGPUResources.
+func TestKServeResourcesTakeTheRenderedMemoryOverAStoredDefault(t *testing.T) {
+	pred := map[string]any{"containers": []any{map[string]any{"resources": map[string]any{
+		"requests": map[string]any{"cpu": "1", "memory": "2Gi"},
+		"limits":   map[string]any{"cpu": "1", "memory": "2Gi"},
+	}}}}
+	want := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1"), corev1.ResourceMemory: engineMemoryRequest},
+		Limits:   corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1"), corev1.ResourceMemory: engineMemoryLimit},
+	}
+	got := mergeGPUResources(pred, want, false)
+	for side, mem := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
+		m, _ := got[side].(map[string]any)
+		if m["memory"] != mem {
+			t.Errorf("%s memory is %v, not the rendered %s", side, m["memory"], mem)
+		}
+		if m[string(nvidiaGPUResource)] != "1" {
+			t.Errorf("%s GPU is %v, not the rendered 1", side, m[string(nvidiaGPUResource)])
+		}
+		// The rendering names no cpu, so KServe's default stays and a second reconcile writes nothing.
+		if m["cpu"] != "1" {
+			t.Errorf("%s cpu is %v, not KServe's stored default 1", side, m["cpu"])
+		}
+	}
+}
+
+// The KServe call site must replace webhook-defaulted memory with the engine rendering while retaining unrelated defaults.
+func TestKServeEngineCallSiteMergesRenderedResources(t *testing.T) {
+	infd := engineInfD("")
+	infd.Spec.Backend = platformv1.BackendKServe
+	u := newInferenceService()
+	u.Object["spec"] = map[string]any{"predictor": map[string]any{"containers": []any{map[string]any{
+		"resources": map[string]any{
+			"requests": map[string]any{"cpu": "1", "memory": "2Gi"},
+			"limits":   map[string]any{"cpu": "1", "memory": "2Gi"},
+		},
+	}}}}
+	mutateInferenceService(&InferenceDeploymentReconciler{}, infd, u, "")
+	pred, _, err := unstructured.NestedMap(u.Object, "spec", "predictor")
+	if err != nil {
+		t.Fatalf("read predictor: %v", err)
+	}
+	cs := pred["containers"].([]any)
+	resources := cs[0].(map[string]any)["resources"].(map[string]any)
+	for side, memory := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
+		got := resources[side].(map[string]any)
+		if got["memory"] != memory || got["cpu"] != "1" || got[string(nvidiaGPUResource)] != "1" {
+			t.Errorf("%s resources are %v, want memory %s, cpu 1 and GPU 1", side, got, memory)
+		}
+	}
+}
+
+func TestKServeDroppedEngineRemovesMarkedEngineMemory(t *testing.T) {
+	infd := engineInfD("")
+	infd.Spec.Backend = platformv1.BackendKServe
+	infd.Spec.Engine = nil
+	u := newInferenceService()
+	u.Object["spec"] = map[string]any{"predictor": map[string]any{
+		"annotations": map[string]any{renderedEngineAnnotation: "stored rendering"},
+		"containers": []any{map[string]any{"resources": map[string]any{
+			"requests": map[string]any{"memory": engineMemoryRequest.String()},
+			"limits":   map[string]any{"memory": engineMemoryLimit.String()},
+		}}},
+	}}
+	mutateInferenceService(&InferenceDeploymentReconciler{}, infd, u, "")
+	pred, _, err := unstructured.NestedMap(u.Object, "spec", "predictor")
+	if err != nil {
+		t.Fatalf("read predictor: %v", err)
+	}
+	resources := pred["containers"].([]any)[0].(map[string]any)["resources"].(map[string]any)
+	for _, side := range []string{"requests", "limits"} {
+		values, _ := resources[side].(map[string]any)
+		if _, present := values["memory"]; present {
+			t.Errorf("%s retained engine memory in %v", side, resources)
+		}
+	}
+}
+
+func TestKServeEngineLessPredictorKeepsCoincidentalEngineSizedMemory(t *testing.T) {
+	infd := engineInfD("")
+	infd.Spec.Backend = platformv1.BackendKServe
+	infd.Spec.Engine = nil
+	u := newInferenceService()
+	u.Object["spec"] = map[string]any{"predictor": map[string]any{
+		"containers": []any{map[string]any{"resources": map[string]any{
+			"requests": map[string]any{"memory": engineMemoryRequest.String()},
+			"limits":   map[string]any{"memory": engineMemoryLimit.String()},
+		}}},
+	}}
+	mutateInferenceService(&InferenceDeploymentReconciler{}, infd, u, "")
+	pred, _, err := unstructured.NestedMap(u.Object, "spec", "predictor")
+	if err != nil {
+		t.Fatalf("read predictor: %v", err)
+	}
+	resources := pred["containers"].([]any)[0].(map[string]any)["resources"].(map[string]any)
+	for side, memory := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
+		values := resources[side].(map[string]any)
+		if values["memory"] != memory {
+			t.Errorf("%s memory is %v, want stored %s", side, values["memory"], memory)
+		}
 	}
 }

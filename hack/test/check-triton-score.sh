@@ -93,13 +93,8 @@ edit "$WORK/p" round1-triton-c4.json total_output_tokens 25412
 edit "$WORK/p" round1-vllm-c1.json failed 3
 expect "an incomplete cell outranks a token difference" 2 "INCOMPLETE" "$WORK/p"
 
-echo "== the scorer's constants are triton.sh's"
-for v in PROMPTS OUTPUT_LEN; do
-	sh_v="$(sed -nE "s/^$v=([0-9]+)$/\1/p" hack/eks-serve/gpu-case/triton.sh)"
-	py_v="$(sed -nE "s/^$v = ([0-9]+)$/\1/p" "$SCORE")"
-	if [[ -n "$sh_v" && "$sh_v" == "$py_v" ]]; then ok "$v is $sh_v in both"; else bad "$v: triton.sh '$sh_v', score_triton.py '$py_v'"; fi
-done
-
+# score_triton.py now re-scores the 2026-12-08 and 2026-12-09 archives only; triton.sh writes the layout that
+# score_triton_isolate.py reads, and test_score_triton_isolate.py pins that scorer's shapes to the runner's.
 echo "== the committed 2026-12-08 archive is refused"
 expect "2026-12-08 gpu-case/triton" 2 "INCOMPLETE: 0 of 200" hack/prefix-route/2026-12-08-gpu-case/gpu-case/triton
 

@@ -16,7 +16,7 @@ import (
 
 // A response that has started can still end before its upstream finishes it, and under a real http.Server ReverseProxy
 // says so only by panicking with http.ErrAbortHandler when copying the body fails (issue #571).
-// These name the three ways that happens.
+// These name the four ways that happens.
 const (
 	// cutShortUpstream is an upstream that stopped mid-response: the engine died or dropped the connection.
 	cutShortUpstream = "upstream_aborted"
@@ -24,6 +24,8 @@ const (
 	cutShortClient = "client_gone"
 	// cutShortIdle is the gateway's own idle bound ending a response its upstream left silent.
 	cutShortIdle = "idle_timeout"
+	// cutShortLease is the tenant in-flight cap ending a response whose reservation could no longer be shown held.
+	cutShortLease = "inflight_lease_lost"
 )
 
 // responsesCutShort counts started responses that ended before their upstream finished them, by cause.
@@ -39,7 +41,8 @@ var responsesCutShort = promauto.With(metrics.Registry).NewCounterVec(prometheus
 // that left.
 // It is checked first for the rarer case of a client leaving after the bound already fired, where the bound is what
 // ended the stream.
-func cutShortCause(proxy func(), client context.Context, idleExpired *atomic.Bool) (cause string) {
+// A lost in-flight lease, like the idle bound, cancels only the attempt, and is checked before the client for the same reason.
+func cutShortCause(proxy func(), client context.Context, idleExpired, leaseLost *atomic.Bool) (cause string) {
 	defer func() {
 		p := recover()
 		if p == nil {
@@ -51,6 +54,8 @@ func cutShortCause(proxy func(), client context.Context, idleExpired *atomic.Boo
 		switch {
 		case idleExpired.Load():
 			cause = cutShortIdle
+		case leaseLost != nil && leaseLost.Load():
+			cause = cutShortLease
 		case client.Err() != nil:
 			cause = cutShortClient
 		default:
@@ -81,6 +86,7 @@ func abortIfCutShort(cause string) {
 var cutShortMessages = map[string]string{
 	cutShortUpstream: "the model server stopped before the response was complete",
 	cutShortIdle:     "the model server sent nothing within the gateway's idle bound, so the response was ended",
+	cutShortLease:    "the gateway could no longer show this request within the tenant's in-flight cap, so the response was ended",
 }
 
 // errorEventWriteTimeout bounds the one write of the closing error event.

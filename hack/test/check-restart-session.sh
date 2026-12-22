@@ -68,6 +68,7 @@ case "$tool $*" in
   "aws service-quotas get-service-quota"*) echo "${STUB_QUOTA:-128.0}" ;;
   "aws ec2 describe-instances"*) echo "${STUB_RUNNING:-[]}" ;;
   "aws ec2 describe-instance-types"*) echo '[["g5.xlarge", 4], ["g5.12xlarge", 48]]' ;;
+  "aws ec2 describe-spot-price-history"*) printf '[["ap-northeast-2a", "%s"]]\n' "${STUB_SPOT_PRICE:-0.4500}" ;;
   "aws pricing get-products"*)
     python3 -c '
 import json, sys
@@ -104,8 +105,13 @@ chmod +x "$work/bin/date"
 repo="$work/repo"
 mkdir -p "$repo/hack/lib" "$repo/experiments/distributed-restart" "$repo/experiments/cpu-ddp" "$repo/experiments/multi-gpu-throughput"
 cp hack/eks-gitops-session.sh "$repo/hack/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/gpu-fault.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh \
+cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/gpu-fault.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh \
   hack/lib/allreduce-arms.sh "$repo/hack/lib/"
+# The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
+mkdir -p "$work/home/.config/gpuaas" &&
+  printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
+    STATE_KMS=arn:aws:kms:ap-northeast-2:111122223333:key/00000000-0000-0000-0000-000000000000 >"$work/home/.config/gpuaas/lab.env" &&
+  chmod 600 "$work/home/.config/gpuaas/lab.env" || exit 1
 cp experiments/distributed-restart/train.py "$repo/experiments/distributed-restart/"
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 (cd "$repo" && git init -q && git add -A && git -c user.name=check -c user.email=check@example.invalid commit -qm fixture) ||
@@ -156,8 +162,8 @@ session "no zone" "TRAIN=restart is registered in ap-northeast-2a" TRAIN_AZ=
 session "another zone" "TRAIN=restart is registered in ap-northeast-2a, and TRAIN_AZ is 'ap-northeast-2c'" TRAIN_AZ=ap-northeast-2c
 session "no approved hash" "needs APPROVED_TRAIN_SHA256" APPROVED_TRAIN_SHA256=
 session "another train.py" "not the approved" APPROVED_TRAIN_SHA256="$(printf '%064d' 0)"
-session "no stage" "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget or corelimit" RESTART_STAGE=
-session "an unknown stage" "RESTART_STAGE is 'all', not smoke, full, retarget or corelimit" RESTART_STAGE=all
+session "no stage" "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget, corelimit or realtrain" RESTART_STAGE=
+session "an unknown stage" "RESTART_STAGE is 'all', not smoke, full, retarget, corelimit or realtrain" RESTART_STAGE=all
 session "a deadline too short" "with RESTART_STAGE=smoke needs TTL_MINUTES of at least 288 for its waits; it is 280" TTL_MINUTES=280
 # A deadline the stage needs, and more than a fresh credential can cover with the destroy after it.
 session "a deadline past the credential limit" "TTL_MINUTES=670 and the 40-minute destroy need 710 min of credential, more than the 700" TTL_MINUTES=670
@@ -234,6 +240,7 @@ EOF
 }
 gh_rules destroy-active active 0
 gh_rules destroy-disabled disabled_manually 1
+gh_rules destroy-disabled-none disabled_manually 0
 gh_rules destroy-unreadable - 0
 gh_rules destroy-waiting disabled_manually 1
 # Every run is listed and each not completed counted, rather than asking status by status, so a run that changes status
@@ -248,6 +255,9 @@ fi
 # The retarget stage registers the workflow disabled, so an enabled one refuses it even at an hour the window allows.
 session "the retarget stage with the destroy enabled" "RESTART_STAGE=retarget registers the nightly destroy disabled for the session, and its state is 'active'" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-active" RESTART_STAGE=retarget TTL_MINUTES=340
 session "the corelimit stage with the destroy enabled" "RESTART_STAGE=corelimit registers the nightly destroy disabled for the session, and its state is 'active'" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-active" RESTART_STAGE=corelimit TTL_MINUTES=460
+session "the realtrain stage with the destroy enabled" "RESTART_STAGE=realtrain registers the nightly destroy disabled for the session" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-active" RESTART_STAGE=realtrain TTL_MINUTES=600
+session "the realtrain stage with no corpus" "RESTART_CORPUS is" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-disabled-none" RESTART_STAGE=realtrain TTL_MINUTES=600
+session "the realtrain stage with an expensive Spot price" "over the ceiling \$0.80" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-disabled-none" STUB_SPOT_PRICE=0.9000 RESTART_STAGE=realtrain TTL_MINUTES=600
 session "the destroy enabled, within its window" "falls within two hours of this session's 300 min" STUB_UTC_HM=17:00 STUB_RULES="$work/rules/destroy-active"
 session "the destroy disabled by hand, a run queued" "1 destroy workflow run(s) are not completed" STUB_UTC_HM=17:00 STUB_RULES="$work/rules/destroy-disabled"
 if grep -qF "the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced" "$work/the destroy disabled by hand, a run queued/session.log"; then
@@ -268,6 +278,97 @@ lib() {
     RESTART_QUEUE=gpu-train-a RESTART_SYS=gpu-platform-control-plane-system RESTART_OUT="$work/out/$name" \
     bash -c ". hack/lib/train-session.sh; . hack/lib/gpu-ttl.sh; . hack/lib/gpu-fault.sh; . hack/lib/restart-session.sh; $script" 2>&1
 }
+
+# The sampler must not put a large MLTrainingJob in one argv entry because Linux limits each argument to 128 KiB.
+out="$(lib sample-large "
+rk() {
+  python3 -c 'import json; print(json.dumps({\"metadata\": {\"annotations\": {\"large\": \"x\" * 300000}}, \"status\": {\"attempts\": [{\"index\": 1}]}}))'
+}
+mkdir -p '$work/sample'
+restart_sample x '$work/sample'
+")"
+if [[ "$(wc -l <"$work/sample/timeline.jsonl")" == 1 ]] && python3 -c '
+import json, sys
+row = json.load(open(sys.argv[1]))
+sys.exit(0 if row["status"] == {"attempts": [{"index": 1}]} and len(row["annotations"]["large"]) == 300000 else 1)
+' "$work/sample/timeline.jsonl"; then
+  ok "restart_sample records a 300 KB MLTrainingJob status and annotations"
+else
+  bad "restart_sample did not record a 300 KB MLTrainingJob: $out"
+fi
+
+# Every cluster object reader must keep a 300 KB JSON document out of argv.
+mkdir -p "$work/rules/large-readers"
+cat >"$work/rules/large-readers/kubectl.sh" <<'EOF'
+case " $* " in
+  *" patch application "*) echo '{}' ;;
+  *" get nodes "*) LARGE_KIND=nodes ;;
+  *" get pods "*"nvidia-device-plugin"*) LARGE_KIND=plugins ;;
+  *" get pods "*"gpu-simulator"*) exit 0 ;;
+  *" get application "*) LARGE_KIND=application ;;
+  *" get clusterqueues "*) LARGE_KIND=clusterqueue ;;
+  *" get mltrainingjob "*) LARGE_KIND=job ;;
+  *" get pods "*) LARGE_KIND=pods ;;
+  *) exit 1 ;;
+esac
+[[ -n "${LARGE_KIND:-}" ]] || exit 0
+export LARGE_KIND
+python3 -c '
+import json, os
+pad = "x" * 300000
+kind = os.environ["LARGE_KIND"]
+phase = os.environ.get("LARGE_PHASE", "")
+ready = [{"type": "Ready", "status": "True"}]
+objects = {
+    "nodes": {"items": [{"metadata": {"name": "node-a", "annotations": {"large": pad}, "labels": {"topology.kubernetes.io/zone": "ap-northeast-2a"}}, "spec": {"providerID": "aws:///ap-northeast-2a/i-a"}, "status": {"allocatable": {"nvidia.com/gpu": "1"}, "conditions": ready}}]},
+    "plugins": {"items": [{"metadata": {"annotations": {"large": pad}}, "spec": {"nodeName": "node-a"}, "status": {"conditions": ready}}]},
+    "application": {"metadata": {"annotations": {"large": pad}}, "status": {"operationState": {"startedAt": "2999-01-01T00:00:00Z", "phase": "Succeeded"}, "sync": {"status": "Synced", "revision": "abc123"}}},
+    "clusterqueue": {"items": [{"metadata": {"name": "gpu-train-a", "annotations": {"large": pad}}, "status": {"conditions": [{"type": "Active", "status": "True"}]}}]},
+    "job": {"metadata": {"annotations": {"large": pad}}, "status": {"phase": phase, "admittedAt": "2026-01-01T00:00:00Z", "runningObservedAt": "2026-01-01T00:01:00Z", "admitToRunningSeconds": 60}},
+    "pods": {"items": [{"metadata": {"name": "q-0", "annotations": {"large": pad}}, "spec": {}}]},
+}
+print(json.dumps(objects[kind]))'
+EOF
+out="$(lib large-readers '
+export LARGE_PHASE=Admitted
+train_qualify_nodes ctx gpu 1 0 1 >/dev/null || exit
+train_node_zones ctx gpu ap-northeast-2a >/dev/null || exit
+train_sync_app ctx app 0 >/dev/null || exit
+train_only_clusterqueue ctx gpu-train-a 0 >/dev/null || exit
+train_qualification_held ctx ns q 0 1 >/dev/null || exit
+export LARGE_PHASE=Succeeded
+train_qualification_released ctx ns q 0 >/dev/null || exit
+echo passed')"
+if [[ "$out" == passed ]]; then
+  ok "the training gates read 300 KB cluster objects on stdin"
+else
+  bad "a training gate did not read a 300 KB cluster object: $out"
+fi
+
+out="$(lib large-operator '
+python3 -c '\''import json; print(json.dumps({"items": [{"metadata": {"name": "manager", "annotations": {"large": "x" * 300000}}, "status": {"conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "manager", "imageID": "repo@sha256:good"}]}}]}))'\'' | restart_operator_pods_check sha256:good
+')"
+if [[ -z "$out" ]]; then
+  ok "the operator gate reads a 300 KB Pod list on stdin"
+else
+  bad "the operator gate did not read a 300 KB Pod list: $out"
+fi
+
+out="$(lib large-instances '
+aws() {
+  if [[ " $* " == *" describe-instances "* ]]; then
+    python3 -c '\''import json; print(json.dumps([[f"i-{i:08x}", "g5.xlarge", None] for i in range(10000)]))'\''
+  else
+    echo '\''[["g5.xlarge", 4]]'\''
+  fi
+}
+train_gvt_vcpu_in_use region on-demand >/dev/null && echo passed
+')"
+if [[ "$out" == passed ]]; then
+  ok "the quota gate reads a 300 KB instance list on stdin"
+else
+  bad "the quota gate did not read a 300 KB instance list: $out"
+fi
 
 # A credential helper that hangs is not bounded by kubectl's request timeout, so rk is cut by the wall clock (codex
 # gpt-6-astra attack of the retarget registration).
@@ -377,7 +478,29 @@ else
   bad "rkd past an enclosing deadline: $out; calls: $(cat "$work/rkd-expired.calls" 2>&1 | head -2)"
 fi
 
+# The stages that register the nightly destroy disabled refuse it in any other state; the others only record it.
+out="$(lib destroy 'for st in retarget corelimit realtrain full smoke; do RESTART_STAGE=$st; restart_destroy_refusal active >/dev/null; echo -n "$st=$? "; restart_destroy_refusal disabled_manually >/dev/null; echo -n "$?|"; done')"
+if [[ "$out" == "retarget=1 0|corelimit=1 0|realtrain=1 0|full=0 0|smoke=0 0|" ]]; then
+  ok "retarget, corelimit and realtrain refuse an active nightly destroy, full and smoke do not"
+else
+  bad "the destroy guard per stage: $out"
+fi
+# The paid GPU stage defaults to Spot because only real training has approval to use the cheaper capacity.
+out="$(lib capacity 'for st in realtrain full; do RESTART_STAGE=$st RESTART_ON_DEMAND=; echo -n "$st="; restart_capacity | tr -d "\n"; echo -n " "; done; RESTART_STAGE=realtrain RESTART_ON_DEMAND=yes; echo -n "override="; restart_capacity')"
+if [[ "$out" == "realtrain=SPOT full=ON_DEMAND override=ON_DEMAND" ]]; then
+  ok "realtrain defaults to Spot, its explicit override uses On-Demand, and full remains On-Demand"
+else
+  bad "the capacity per stage and override: $out"
+fi
+# An invalid override is refused because only an explicit yes may authorize On-Demand for the paid GPU stage.
+out="$(lib capacity-refusal 'RESTART_STAGE=realtrain RESTART_ON_DEMAND=no; restart_capacity_refusal; echo rc=$?')"
+if [[ "$out" == *"RESTART_ON_DEMAND must be yes or unset"* && "$out" == *"rc=1"* ]]; then
+  ok "RESTART_ON_DEMAND=no is refused"
+else
+  bad "the invalid capacity override: $out"
+fi
 # The retarget stage runs only on the operator it registers, and a promotion after the registration refuses the launch.
+# corelimit and realtrain adopt it; the nightly destroy guard reads the same restart_registered_stage, so this list is both.
 pin_rev=44bd5e74aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 pin_dig=sha256:12d60cfce8a5c0c0f9c3b9e8981059ee5de70c813585eec2d823887a6ac82d3c
 for c in "retarget|||$pin_rev|$pin_dig|1|must be given" \
@@ -388,6 +511,8 @@ for c in "retarget|||$pin_rev|$pin_dig|1|must be given" \
   "corelimit|||$pin_rev|$pin_dig|1|must be given" \
   "corelimit|$pin_rev|$pin_dig|$pin_rev|$pin_dig|0|the registered operator" \
   "corelimit|$pin_rev|$pin_dig|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|$pin_dig|1|not the registered $pin_rev" \
+  "realtrain|||$pin_rev|$pin_dig|1|must be given" \
+  "realtrain|$pin_rev|$pin_dig|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|$pin_dig|1|not the registered $pin_rev" \
   "full|||$pin_rev|$pin_dig|0|pins $pin_dig"; do
   IFS='|' read -r st want_rev want_dig rev dig want_rc expect <<<"$c"
   out="$(lib pin "RESTART_STAGE=$st RESTART_OPERATOR_REV=$want_rev RESTART_OPERATOR_DIGEST=$want_dig restart_operator_pin $rev $dig; echo rc=\$?")"
@@ -438,7 +563,7 @@ fi
 mkdir -p "$work/rules/fence"
 cat >"$work/rules/fence/aws.sh" <<'EOF'
 case "$*" in
-  "ec2 terminate-instances"*) echo "TERMINATINGINSTANCES" ;;
+  "ec2 terminate-instances"*) echo "credential cache refreshed" >&2; echo '{"TerminatingInstances":[{"InstanceId":"i-0abc0123456789def","PreviousState":{"Name":"running"},"CurrentState":{"Name":"shutting-down"}}]}' ;;
   "ec2 describe-instances"*)
     n=$(grep -c 'describe-instances' "$STUB_CALLS")
     case "$n" in 1) echo shutting-down ;; 2) echo "throttled" >&2; exit 255 ;; *) echo terminated ;; esac ;;
@@ -447,10 +572,12 @@ EOF
 out="$(lib fence 'restart_terminate_and_fence i-0abc0123456789def ip-10-0-64-12 rst-t1 "$RESTART_OUT" 30')"
 marks="$(python3 -c 'import json, sys; print(" ".join(json.loads(l)["mark"] for l in open(sys.argv[1])))' "$work/out/fence/marks.jsonl")"
 annotations="$(grep -c 'annotate mltrainingjob rst-t1 platform.lkhun9311.github.io/fenced-nodes=ip-10-0-64-12' "$work/fence.calls")"
-if [[ "$marks" == "fault-start fault-end terminated-read fence-request fenced" && "$annotations" == 1 && "$out" == *"fenced"* ]]; then
-  ok "the node is fenced once, after EC2 said terminated: $marks"
+previous="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["TerminatingInstances"][0]["PreviousState"]["Name"])' "$work/out/fence/terminate-instances.json")"
+warning="$(cat "$work/out/fence/terminate-instances.stderr" 2>/dev/null)"
+if [[ "$marks" == "fault-start fault-end terminated-read fence-request fenced" && "$annotations" == 1 && "$out" == *"fenced"* && "$previous" == running && "$warning" == "credential cache refreshed" ]]; then
+  ok "the node is fenced once after EC2 said terminated, and stdout and stderr from termination are recorded separately: $marks"
 else
-  bad "the fencing order was '$marks' with $annotations annotation(s): $out"
+  bad "the fencing order was '$marks' with $annotations annotation(s), previous state '$previous', and warning '$warning': $out"
 fi
 # The case loop does not sample while the fencing is waited for, so one sample follows the fencing at once.
 annotate_line="$(grep -n 'annotate mltrainingjob rst-t1' "$work/fence.calls" | cut -d: -f1)"
@@ -535,7 +662,7 @@ out="$(lib render2 'restart_render_job x train-a gpu-train-a x-1 fsdp-1; echo "r
 if [[ "$out" == *"not a registered case"*"rc=1" ]]; then ok "an unregistered case is refused"; else bad "an unregistered case: $out"; fi
 out="$(lib cases 'RESTART_STAGE=smoke restart_cases | paste -sd" "; RESTART_STAGE=full restart_cases | paste -sd" "; RESTART_STAGE=retarget restart_cases | paste -sd" "; RESTART_STAGE=corelimit restart_cases | paste -sd" "; RESTART_STAGE= restart_cases; echo "rc=$?"')"
 want_cases="reference no-rng-control dcgm-1 terminate-wait-1"$'\n'"reference no-rng-control rank-kill-1 rank-kill-2 dcgm-1 dcgm-2 terminate-spare-1 terminate-spare-2 terminate-wait-1 terminate-wait-2"$'\n'"reference no-rng-control rank-kill-1 rank-kill-2 dcgm-1 dcgm-2"$'\n'"reference rank-kill-1 rank-kill-2 rank-kill-3 rank-kill-4 rank-kill-5 rank-kill-6 dcgm-1 dcgm-2 dcgm-3"
-if [[ "$out" == "$want_cases"$'\n'*"not smoke, full, retarget or corelimit"*"rc=1" ]]; then ok "smoke's four cases, full's ten, retarget's six and corelimit's ten in the registered order, and no stage refused"; else bad "the cases: $out"; fi
+if [[ "$out" == "$want_cases"$'\n'*"not smoke, full, retarget, corelimit or realtrain"*"rc=1" ]]; then ok "smoke's four cases, full's ten, retarget's six and corelimit's ten in the registered order, and no stage refused"; else bad "the cases: $out"; fi
 # corelimit's arms: core dumps off for its even rank-kill cases only, set in the rank's own shell before the trainer, and
 # every rank records what it ran with (the corelimit registration).
 out="$(lib arms 'RESTART_STAGE=corelimit; for c in $(restart_cases); do printf "%s=%s " $c $(restart_core_limit $c); done; echo; RESTART_STAGE=retarget restart_core_limit rank-kill-2; RESTART_STAGE=corelimit RESTART_NOCORE_CASES= restart_core_limit rank-kill-2
@@ -543,11 +670,59 @@ for c in rank-kill-1 rank-kill-2; do RESTART_STAGE=corelimit restart_render_job 
 want_arms="reference=inherited rank-kill-1=inherited rank-kill-2=0 rank-kill-3=inherited rank-kill-4=0 rank-kill-5=inherited rank-kill-6=0 dcgm-1=inherited dcgm-2=inherited dcgm-3=inherited "$'\n'"inherited"$'\n'"inherited"$'\n'"0"$'\n'"1"
 if [[ "$out" == "$want_arms" ]]; then ok "corelimit runs its even rank-kill cases without core dumps, and no other stage or case"; else bad "the core-limit arms: $(tr '\n' '|' <<<"$out")"; fi
 out="$(lib arms2 'RESTART_STAGE=corelimit restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | python3 -c "import json, sys; print(json.load(sys.stdin)[\"spec\"][\"command\"][-1])"')"
-if grep -qF 'echo "rank-env: core_limit=$(ulimit -c) core_pattern=$(cat /proc/sys/kernel/core_pattern) torch_nccl_async_error_handling=${TORCH_NCCL_ASYNC_ERROR_HANDLING:-unset}"' <<<"$out" &&
+if grep -qF 'echo "rank-env: core_limit=$(ulimit -c) core_pattern=$(cat /proc/sys/kernel/core_pattern) torch_nccl_async_error_handling=${TORCH_NCCL_ASYNC_ERROR_HANDLING:-unset} torch_nccl_blocking_wait=${TORCH_NCCL_BLOCKING_WAIT:-unset} torch_distributed_debug=${TORCH_DISTRIBUTED_DEBUG:-unset} torch_nccl_dump_on_timeout=${TORCH_NCCL_DUMP_ON_TIMEOUT:-unset}"' <<<"$out" &&
   [[ "$(grep -n 'rank-env' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^python /tmp/train.py &$' <<<"$out" | cut -d: -f1)" ]]; then
   ok "every rank records its core limit, the node's core_pattern and NCCL's error handling before the trainer starts"
 else
   bad "the rank's environment line: $(grep -n 'rank-env\|train.py &' <<<"$out")"
+fi
+
+# realtrain: its cases in rounds, its settings, and what every rank of each of its cases is started with.
+out="$(lib realtrain 'RESTART_STAGE=realtrain; restart_apply_stage; restart_cases | paste -sd" "
+echo "$RESTART_STEPS $RESTART_STEP_SLEEP $RESTART_BALLAST_MB $RESTART_FAULT_MIN_STEP $RESTART_FAULT_MAX_STEP $RESTART_GROUP_SIZE"
+for c in rank-kill-1 hang-1 no-rng-control terminate-wait-1; do restart_case_env $c; restart_core_limit $c; done')"
+want_rt="reference reference-2 no-rng-control rank-kill-1 hang-1 terminate-wait-1 rank-kill-2 hang-2 terminate-wait-2 rank-kill-3 hang-3 terminate-wait-3"$'\n'"300 0.25 0 100 250 2"$'\n'"export CKPT_FAULT=kill-before-fsync:150:1"$'\n'"0"$'\n'"export CKPT_FAULT=hang:150:1"$'\n'"0"$'\n'"export CKPT_FAULT=kill-before-fsync:150:1 CKPT_LOAD=no-rng"$'\n'"0"$'\n\n'"0"
+if [[ "$out" == "$want_rt" ]]; then ok "realtrain's twelve cases in rounds, its settings, its faults at step 150 and no core dumps"; else bad "realtrain's cases and settings: $(tr '\n' '|' <<<"$out")"; fi
+body="$(lib realtrain-render 'RESTART_STAGE=realtrain; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 hang-1' | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+for want in 'CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=10 CKPT_DATA=/state/corpus/input.txt' 'CKPT_FAULT=hang:150:1' 'CKPT_STEPS=300 CKPT_STEP_SLEEP=0' \
+  'CKPT_GPT_LAYERS=6 CKPT_GPT_HEADS=6 CKPT_GPT_WIDTH=384 CKPT_GPT_CONTEXT=256 CKPT_GPT_BATCH=32' \
+  'CKPT_BALLAST_MB=0' 'unset TORCH_DISTRIBUTED_DEBUG; export TORCH_NCCL_ASYNC_ERROR_HANDLING=3 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_DUMP_ON_TIMEOUT=0' \
+  'ulimit -c 0 || exit 88'; do
+  if { [[ "$want" == *CKPT_STEP_SLEEP=* ]] && grep -qE "(^|[[:space:]])${want}([[:space:]]|$)" <<<"$body"; } ||
+    { [[ "$want" != *CKPT_STEP_SLEEP=* ]] && grep -qF -- "$want" <<<"$body"; }; then
+    ok "realtrain's hang-1 command has $want"
+  else
+    bad "realtrain's hang-1 command lacks $want"
+  fi
+done
+# Only terminate-wait needs an observable window between the runner's probes.
+for row in reference:0 rank-kill-1:0 hang-1:0 no-rng-control:0 terminate-wait-1:0.25; do
+  c="${row%%:*}"
+  want="CKPT_STEP_SLEEP=${row#*:}"
+  body="$(lib "realtrain-step-sleep-$c" "RESTART_STAGE=realtrain; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 $c" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+  if grep -qE "(^|[[:space:]])${want}([[:space:]]|$)" <<<"$body"; then ok "realtrain renders $want for $c"; else bad "realtrain's $c command lacks $want"; fi
+done
+# The kind wrapper keeps the CPU rehearsal at the small size while preserving the paid rendering above.
+for c in reference terminate-wait-1; do
+  body="$(lib "realtrain-kind-render-$c" "RESTART_STAGE=realtrain; restart_apply_stage; . hack/lib/restart-kind-shims.sh; restart_render_job x train-a gpu-train-a x-1 $c" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+  if grep -qF 'CKPT_BACKEND=gloo' <<<"$body" &&
+    grep -qF 'CKPT_GPT_LAYERS=4 CKPT_GPT_HEADS=4 CKPT_GPT_WIDTH=128 CKPT_GPT_CONTEXT=64 CKPT_GPT_BATCH=32' <<<"$body" &&
+    grep -qxF 'ulimit -c 0 || exit 88' <<<"$body"; then
+    ok "the kind shim renders $c with gloo, the small GPT size and an intact core-limit line"
+  else
+    bad "the kind shim's $c command has: $(grep -o 'CKPT_BACKEND=[^[:space:]]*\|CKPT_GPT_[A-Z]*=[^[:space:]]*\|ulimit.*' <<<"$body" | paste -sd' ')"
+  fi
+done
+# The earlier stages render as they ran because their baselines must stay byte-identical.
+out="$(lib realtrain-old 'RESTART_STAGE=full; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | grep -c "CKPT_WORKLOAD\|TORCH_NCCL_BLOCKING_WAIT=0"; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | python3 -c "import json, sys; print(json.load(sys.stdin)[\"spec\"][\"command\"][2])" | grep -o "CKPT_STEP_SLEEP=[^ ]*" | head -1; restart_case_env hang-1; echo "rc=$?"; echo "$RESTART_GROUP_SIZE $RESTART_STEPS"')"
+if [[ "$out" == "0"$'\n'"CKPT_STEP_SLEEP=2"$'\n'"rc=1"$'\n'"3 30" ]]; then ok "full renders its original sleep without the realtrain settings, refuses a hang, and keeps its group of three"; else bad "full after realtrain's settings: $(tr '\n' '|' <<<"$out")"; fi
+# The corpus: refused unless it is the pinned file, before anything is bought.
+printf 'not the corpus' >"$work/corpus-wrong.txt"
+out="$(lib corpus "RESTART_STAGE=realtrain; restart_apply_stage; RESTART_CORPUS=$work/none restart_corpus_refusal; echo rc=\$?; RESTART_CORPUS=$work/corpus-wrong.txt restart_corpus_refusal; echo rc=\$?; RESTART_CORPUS_SHA256=\$(sha256sum $work/corpus-wrong.txt | cut -d' ' -f1) RESTART_CORPUS=$work/corpus-wrong.txt restart_corpus_refusal; echo rc=\$?; RESTART_STAGE=full; restart_apply_stage; restart_corpus_refusal; echo rc=\$?")"
+if [[ "$out" == *"not a file"*"rc=1"*"not the pinned"*"rc=1"*"is the pinned"*"rc=0"*"trains no corpus"*"rc=0" ]]; then
+  ok "a missing or different corpus is refused, the pinned one passes, and a stage without the workload needs none"
+else
+  bad "the corpus refusal: $(tr '\n' '|' <<<"$out")"
 fi
 
 # The budget is the sum of the enforced shares: preparation 4,080 s, each slot its pre share, 1,380 s of submission,
@@ -572,6 +747,13 @@ if [[ "$out" == "22320"$'\n'*"needs TTL_MINUTES of at least 452"*"rc=1"$'\n'*"co
   ok "corelimit's GPU budget of 22320 s, and its TTL_MINUTES of at least 452"
 else
   bad "corelimit's budget: $out"
+fi
+out="$(budget 'for stage in smoke full retarget corelimit realtrain; do RESTART_STAGE=$stage; printf "%s=%s " "$stage" "$(restart_gpu_budget)"; done; echo; RESTART_STAGE=realtrain RESTART_REALTRAIN_GPU_CAP=40000; echo "smaller=$(restart_gpu_budget)"; RESTART_REALTRAIN_GPU_CAP=11220; restart_ttl_refusal realtrain 266 "$(restart_gpu_budget)" 1200; echo "rc=$?"; restart_ttl_refusal realtrain 267 "$(restart_gpu_budget)" 1200; echo "rc=$?"')"
+realtrain_share_sum=$((30000 - 60))
+if [[ "$out" == "smoke=12480 full=26640 retarget=15420 corelimit=22320 realtrain=11220 "$'\n'"smaller=$realtrain_share_sum"$'\n'*"needs TTL_MINUTES of at least 267"*"rc=1"$'\n'*"covers its 267"*"rc=0" ]]; then
+  ok "every stage's pinned GPU budget, and realtrain's TTL_MINUTES floor of 267"
+else
+  bad "realtrain's budget: $out"
 fi
 out="$(budget 'RESTART_STAGE=full; restart_gpu_budget; restart_ttl_refusal full 524 "$(restart_gpu_budget)" 1200; echo "rc=$?"')"
 if [[ "$out" == "26640"$'\n'*"covers its 524"*"rc=0" ]]; then ok "full at its two repetitions fits: $(tail -2 <<<"$out" | head -1)"; else bad "full at two: $out"; fi
@@ -644,6 +826,9 @@ fi
 crd_json="$(python3 -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' config/crd/bases/platform.lkhun9311.github.io_mltrainingjobs.yaml 2>&1)"
 out="$(bash -c '. hack/lib/train-session.sh; . hack/lib/gpu-ttl.sh; . hack/lib/gpu-fault.sh; . hack/lib/restart-session.sh; restart_crd_check "$1"; echo "rc=$?"' _ "$crd_json")"
 if [[ "$out" == "rc=0" ]]; then ok "the repository's CRD has both fields the gate requires"; else bad "the gate refuses the repository's own CRD: $out"; fi
+python3 -c 'import json, sys; c = json.loads(sys.argv[1]); c["metadata"] = {"annotations": {"large": "x" * 300000}}; print(json.dumps(c))' "$crd_json" >"$work/large-crd.json"
+out="$(lib large-crd 'restart_crd_check "$(cat '"$work"'/large-crd.json)"; echo "rc=$?"')"
+if [[ "$out" == "rc=0" ]]; then ok "the CRD gate reads a 300 KB object on stdin"; else bad "the CRD gate did not read a 300 KB object: $out"; fi
 for drop in nodeUIDs maxRestarts; do
   bent="$(python3 -c '
 import json, sys
@@ -1176,6 +1361,37 @@ runner() {
   lib "$1" "REAL_CASE=$2; $RUNNER_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"; echo "rc=$?"'
 }
 
+# The realtrain deadline must leave its scale-down reserve after a whole case slot, while earlier stages still need only the slot.
+ADMISSION_PRELUDE='WAIT_GPU_GONE=600 RESTART_REQUALIFY_BUDGET=3 RESTART_REPLENISH_BUDGET=3 RESTART_WARM_BUDGET=1
+restart_cases() { printf "%s\n" reference no-rng-control; }
+restart_slot_seconds() { echo 600; }
+restart_pre_seconds() { echo 3; }
+ttl_remaining_minutes() { echo "$STUB_MINUTES"; }
+restart_wait_group() { :; }
+restart_prepare_nodes() { :; }
+restart_run_case() { echo "ran:$1"; }
+restart_verdict() { echo ACCEPTED; }'
+out="$(lib admission-realtrain-slot-only "RESTART_STAGE=realtrain STUB_MINUTES=10; $ADMISSION_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"')"
+first_notrun="$(cat "$work/out/admission-realtrain-slot-only/reference/NOTRUN" 2>/dev/null || echo '<missing>')"
+later_notrun="$(cat "$work/out/admission-realtrain-slot-only/no-rng-control/NOTRUN" 2>/dev/null || echo '<missing>')"
+if [[ "$first_notrun" == *"shutdown reserve"* && "$later_notrun" == "$first_notrun" && "$out" != *"ran:"* ]]; then
+  ok "realtrain refuses a slot-only remainder and records its shutdown reserve refusal for every later case"
+else
+  bad "realtrain with only its next slot remaining: first='$first_notrun'; later='$later_notrun'; output='$(tr '\n' '|' <<<"$out")'"
+fi
+out="$(lib admission-realtrain-boundary "RESTART_STAGE=realtrain STUB_MINUTES=25; $ADMISSION_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"')"
+if [[ "$out" == *"ran:reference"* && ! -e "$work/out/admission-realtrain-boundary/reference/NOTRUN" ]]; then
+  ok "realtrain admits a case when the remainder equals its slot plus the shutdown reserve"
+else
+  bad "realtrain at its slot-plus-reserve boundary: $(tr '\n' '|' <<<"$out")"
+fi
+out="$(lib admission-smoke-slot-only "RESTART_STAGE=smoke STUB_MINUTES=10; $ADMISSION_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"')"
+if [[ "$out" == *"ran:reference"* && ! -e "$work/out/admission-smoke-slot-only/reference/NOTRUN" ]]; then
+  ok "a non-realtrain stage still admits a case when only its slot remains"
+else
+  bad "a non-realtrain stage at its slot boundary: $(tr '\n' '|' <<<"$out")"
+fi
+
 # A scheduler query that hangs between cases ends with the share before the submission, and nothing starts after it
 # (sixth attack, 2: restart_deadline_ok's queries ran under no deadline at all).
 mkdir -p "$work/rules/sched-hang"
@@ -1371,7 +1587,7 @@ EOF
 case "$*" in
   "scheduler list-schedules"*) echo "gpu-ttl-gpu-platform-gpu-1" ;;
   "scheduler get-schedule"*) echo "at($(date -u -d '+600 minutes' +%Y-%m-%dT%H:%M:%S))" ;;
-  "ec2 terminate-instances"*) echo "TERMINATINGINSTANCES" ;;
+  "ec2 terminate-instances"*) echo '{"TerminatingInstances":[{"InstanceId":"i-0abc0123456789def","PreviousState":{"Name":"running"},"CurrentState":{"Name":"shutting-down"}}]}' ;;
   "ec2 describe-instances"*) echo terminated ;;
 esac
 EOF
@@ -2334,7 +2550,7 @@ for log in sorted(d.glob("log-*.txt")):
     log.write_text("".join(out))
 EOF
 out="$(python3 experiments/distributed-restart/score_eks.py "$work/h1" 2>&1)"
-if grep -q '^VOID *reference: .*has save records of steps .* which is not every step but at most its last' <<<"$out"; then
+if grep -q '^VOID *reference: .*has save records of steps .* which is not every step due a save but at most its last' <<<"$out"; then
   ok "a reference with 2 of its 60 saves recorded is VOID, not a median over 2"
 else
   bad "a thin save sample: $(grep '^[A-Z]* *reference' <<<"$out")"

@@ -49,7 +49,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 370, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES that covers the phases it names (the session refuses a shorter one and prints the minimum; TRITON_ROUNDS, default 4, and TRITON_SWEEPS set the Triton phase), and a passing Triton runtime check
 #                     STUDY=e2e buys nothing: after the GitOps baseline it clears what Argo CD deployed and runs the
 #                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
 #                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
@@ -68,8 +68,20 @@
 #                     root that may change only the vpc-cni add-on, then hack/tenant-boundary/run.sh and attacks.sh with
 #                     TB_PLATFORM=eks (hack/tenant-boundary/2026-12-09-eks/README.md); TTL_MINUTES of at least
 #                     (E2E_BUDGET + BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 5700) / 60
+#   GATEWAY_HA        with STUDY=e2e, set to `yes` to run the gateway HA study (hack/gateway-ha/rehearse-kind.sh with
+#                     TARGET=existing, registration docs/superpowers/specs/2026-12-12-gateway-ha-registration.md) after
+#                     the harness, on CPU stubs, buying nothing but a second CPU worker of the default type; never with
+#                     TENANT_BOUNDARY; TTL_MINUTES of at least (E2E_BUDGET + GATEWAY_HA_BUDGET + 3600) / 60
+#   GATEWAY_HA_BUDGET with GATEWAY_HA, the seconds the study may take, its image builds and pushes included (default 9000)
 #   BOUNDARY_LAB_BUDGET    with TENANT_BOUNDARY, the seconds run.sh may take (default 1200)
 #   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
+#   BOUNDARY_SUITES        with TENANT_BOUNDARY, lab and then attacks or contract (default "lab attacks");
+#                          contract is attacks.sh with TB_SUITE=contract (hack/tenant-boundary/2026-12-12-contract/README.md)
+#   BOUNDARY_CONTRACT_BUDGET with contract among them, the seconds it may take, its image builds and the real engine's load included (default 5400)
+#   BOUNDARY_GPU      with contract among them, set to `yes` to buy one g5.xlarge in gpu_single on Spot, through the same
+#                     price gate and GPU deadline SERVE uses, for the contract's real vLLM engine (TB_REAL=vllm), which
+#                     the EKS contract scorer requires; the card is bought when the contract starts and scaled to zero
+#                     when it ends
 #   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
 #                     TARGET=existing) on this cluster's CPU nodes after the harness, and after the tenant boundary suite
 #                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
@@ -93,7 +105,7 @@
 #   APPROVED_STEP_SHA256   with TRAIN=allreduce, the sha256 of experiments/multi-gpu-throughput/ddp_step_bench.py
 #   NCCLTESTS_IMAGE   with TRAIN=allreduce, the nccl-tests image built from experiments/multi-gpu-throughput/nccl-tests,
 #                     named by digest (repository@sha256:...)
-#   TRAIN=restart     instead buys THREE g5.xlarge in the `gpu` group in ap-northeast-2a, builds the EFS volume, and runs the
+#   TRAIN=restart     instead buys THREE g5.xlarge (TWO for RESTART_STAGE=realtrain) in the `gpu` group in ap-northeast-2a, builds the EFS volume, and runs the
 #                     distributed restart session's registered cases (docs/superpowers/specs/2026-11-01-distributed-restart-design.md,
 #                     "The paid session: apparatus"); needs TRAIN_AZ=ap-northeast-2a, APPROVED_TRAIN_SHA256 of
 #                     experiments/distributed-restart/train.py, a clean tree, RESTART_STAGE, and a credential and
@@ -101,8 +113,15 @@
 #   RESTART_STAGE     with TRAIN=restart, `smoke` (reference, no-rng-control, dcgm-1, terminate-wait-1: the first paid
 #                     stage, inspected before anything else is bought) or `full` (every kind at hack/lib/restart-session.sh's
 #                     RESTART_REPS) or `retarget` (reference, no-rng-control, rank-kill and dcgm twice each: the changes made
-#                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md); a stage whose TTL_MINUTES
-#                     and destroy outlive a 720-minute credential is refused
+#                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md) or `realtrain` (a small GPT
+#                     on Tiny Shakespeare, two baselines, the RNG control, rank-kill, hang and terminate-wait three times
+#                     each on two nodes, docs/superpowers/specs/2026-12-12-restart-real-training-design.md; needs
+#                     RESTART_CORPUS and TTL_MINUTES of at least 267); a stage whose TTL_MINUTES and destroy outlive a
+#                     720-minute credential is refused
+#   RESTART_CORPUS    with RESTART_STAGE=realtrain, the path of Tiny Shakespeare's input.txt on this machine, checked
+#                     against its pinned sha256 before anything is built
+# RESTART_ON_DEMAND explicitly approves On-Demand for RESTART_STAGE=realtrain because the paid GPU run otherwise uses Spot.
+# RESTART_MAX_SPOT_PRICE caps a realtrain Spot node-hour at 0.80 by default because a higher price must stop the purchase.
 
 set -euo pipefail
 
@@ -132,8 +151,6 @@ SESSION_SCALE_DOWN_EXTRA=90
 REGION="${REGION:-ap-northeast-2}"
 CLUSTER="${CLUSTER:-gpu-platform}"
 TTL_MINUTES="${TTL_MINUTES:-120}"
-STATE_BUCKET="${STATE_BUCKET:-gpu-platform-tfstate-007635145730}"
-STATE_KMS="${STATE_KMS:-arn:aws:kms:ap-northeast-2:007635145730:key/7402454f-937a-48fd-a192-89561efc1e0a}"
 CLUSTER_DIR=infra/aws/cluster
 ARGO_DIR=infra/aws/argo-bootstrap
 EXDIR="${EXDIR:-ex/eks-session-$(date -u +%Y%m%dT%H%M%SZ)}"
@@ -161,6 +178,9 @@ bad() {
   printf '   FAIL %s\n' "$*" | tee -a "$EXDIR/session.log" >&2
   failures=$((failures + 1))
 }
+# Claim tracking is shared so contract-only boundary sessions can declare that no claim is expected.
+# shellcheck source=hack/lib/claim-volumes.sh
+. hack/lib/claim-volumes.sh || die "could not source hack/lib/claim-volumes.sh"
 
 [[ "${SESSION_CONFIRM:-}" == "yes" ]] || die "SESSION_CONFIRM=yes is required; this spends money"
 [[ -n "${AWS_PROFILE:-}" ]] || die "AWS_PROFILE is required (gpu-lab; gpu-lab-ro cannot decrypt the state)"
@@ -272,7 +292,13 @@ case "$STUDY" in
     # A sweep count outside triton.sh's 1 to 5 would only be refused after the cards are bought, so it is refused here.
     TRITON_SWEEPS="${TRITON_SWEEPS:-1}"
     [[ "$TRITON_SWEEPS" =~ ^[1-5]$ ]] || die "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$TRITON_SWEEPS'"
-    export TRITON_SWEEPS
+    TRITON_ROUNDS="${TRITON_ROUNDS:-4}"
+    [[ "$TRITON_ROUNDS" =~ ^[246]$ ]] || die "STUDY=gpucase: TRITON_ROUNDS must be 2, 4 or 6, not '$TRITON_ROUNDS'"
+    export TRITON_SWEEPS TRITON_ROUNDS
+    # triton.sh's own waits, read from it, so the card budget cannot drift from what the runner waits for.
+    triton_const() { sed -nE "s/^$1=([0-9]+)$/\1/p" hack/eks-serve/gpu-case/triton.sh; }
+    TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
+    ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
     for phase in ${GPUCASE_PHASES:-routing owui triton}; do
       case "$phase" in
@@ -280,8 +306,8 @@ case "$STUDY" in
         # The routing 2x2: the same first start and eight cells of the same 1,500 s.
         routing2x2) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 8 * 1500)) ;;
         owui) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500)) ;;
-        # Each round is triton.sh's WAIT_READY and SWEEP_BUDGET per sweep, as run.sh's TRITON_BUDGET counts it.
-        triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 2 * (1500 + 1500 * TRITON_SWEEPS))) ;;
+        # The cards' release, then TRITON_ROUNDS rounds, as run.sh's TRITON_BUDGET counts them.
+        triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + TRITON_ROUNDS * TRITON_ROUND)) ;;
         *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui or triton" ;;
       esac
     done
@@ -415,6 +441,7 @@ TRAIN_QUAL_PODS=2
 # Whether the operator named a ceiling, so a mode's own default applies only when nobody did.
 TRAIN_MAX_PRICE_SET="${TRAIN_MAX_PRICE:+1}"
 TRAIN_MAX_PRICE="${TRAIN_MAX_PRICE:-1.40}"
+RESTART_MAX_SPOT_PRICE="${RESTART_MAX_SPOT_PRICE:-0.80}"
 # Experiment C (TRAIN=allreduce): its price ceiling is the g5.12xlarge On-Demand list price read on 2026-10-26,
 # $6.97442, rounded up to the cent, so any rise in the price refuses and the budget the owner approved stays the one
 # that is spent (docs/superpowers/specs/2026-10-27-four-gpu-nccl-design.md, "Budget").
@@ -535,7 +562,8 @@ case "$TRAIN" in
     log "TRAIN=allreduce: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE of $TRAIN_GPUS_PER_NODE GPUs, price ceiling \$$TRAIN_MAX_PRICE, GPU budget ${TRAIN_GPU_BUDGET}s"
     ;;
   restart)
-    # The distributed restart session: three g5.xlarge, two ranks and a spare, an EFS volume, the stage's cases.
+    # The distributed restart session: g5.xlarge for two ranks (and a spare, for every stage before realtrain), an EFS
+    # volume, the stage's cases.
     [[ -z "$SERVE$STUDY" ]] || die "TRAIN=restart with SERVE or STUDY would buy GPUs in two groups under one deadline; run one"
     # shellcheck source=hack/lib/train-session.sh
     . hack/lib/train-session.sh
@@ -545,7 +573,10 @@ case "$TRAIN" in
     . hack/lib/gpu-fault.sh
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh
-    TRAIN_NODES=3
+    # The stage is named, never defaulted, because which cases are bought is the owner's decision, not this script's.
+    RESTART_STAGE="${RESTART_STAGE:-}"
+    restart_apply_stage
+    TRAIN_NODES="$RESTART_GROUP_SIZE"
     # The provenance is a commit: the trainer is hashed from this tree and the scorer refuses a dirty one afterwards,
     # so a dirty tree is refused here, before anything is spent on a run the scorer would refuse.
     why="$(restart_clean_tree_refusal)" || die "$why"
@@ -557,10 +588,8 @@ case "$TRAIN" in
     why="$(train_node_count_refusal "$TRAIN_NODES")" || die "$why"
     why="$(restart_zone_refusal "$TRAIN_AZ")" || die "$why"
     log "TRAIN_AZ: $why"
-    # The stage is named, never defaulted, because which cases are bought is the owner's decision, not this script's.
-    RESTART_STAGE="${RESTART_STAGE:-}"
     TRAIN_GPU_BUDGET="$(restart_gpu_budget 2>&1)" ||
-      die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget or corelimit: $TRAIN_GPU_BUDGET"
+      die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget, corelimit or realtrain: $TRAIN_GPU_BUDGET"
     # RESTART_OUT is set to this when the cases start, long after the purchase this refusal is for.
     why="$(restart_launch_refusal "$EXDIR/restart")" || die "$why"
     log "$why"
@@ -575,15 +604,28 @@ case "$TRAIN" in
     CREDENTIAL_PIN=yes
     why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
     log "$why"
+    why="$(restart_capacity_refusal)" || die "$why"
+    log "$why"
+    RESTART_CAPACITY="$(restart_capacity)"
+    RESTART_PRICE_CEILING="$TRAIN_MAX_PRICE"
     # Read before anything is built, and again at T4 and T5 before the nodes are bought: a cluster built for a session
     # that cannot buy its nodes is the session's cheapest way to waste money, not a free one.
-    why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
-    log "$why"
-    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || die "$why"
-    log "$why"
+    if [[ "$RESTART_CAPACITY" == SPOT ]]; then
+      RESTART_PRICE_CEILING="$RESTART_MAX_SPOT_PRICE"
+      why="$(train_spot_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
+      log "$why"
+      why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE" "$TRAIN_AZ")" || die "$why"
+      log "$why"
+    else
+      why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
+      log "$why"
+      why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || die "$why"
+      log "$why"
+    fi
     # Passed to every apply and destroy of the cluster root, the watchdog's included, so each plans the same resources.
     TF_TRAIN_VARS="-var=gpu_node_instance_type=$TRAIN_INSTANCE_TYPE -var=gpu_max_nodes=$TRAIN_NODES -var=gpu_availability_zone=$TRAIN_AZ -var=efs_enabled=true"
-    log "TRAIN=restart: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE in $TRAIN_AZ, price ceiling \$$TRAIN_MAX_PRICE, GPU budget ${TRAIN_GPU_BUDGET}s"
+    [[ "$RESTART_CAPACITY" != SPOT ]] || TF_TRAIN_VARS="$TF_TRAIN_VARS -var=gpu_capacity_type=SPOT"
+    log "TRAIN=restart: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE on $RESTART_CAPACITY in $TRAIN_AZ, price ceiling \$$RESTART_PRICE_CEILING, GPU budget ${TRAIN_GPU_BUDGET}s"
     # Logged, because the watchdog's destroy is built from them and is the one command no test can watch run.
     log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
     ;;
@@ -650,6 +692,9 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
 BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
 BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
+BOUNDARY_CONTRACT_BUDGET="${BOUNDARY_CONTRACT_BUDGET:-5400}"
+BOUNDARY_SUITES="${BOUNDARY_SUITES:-lab attacks}"
+BOUNDARY_GPU="${BOUNDARY_GPU:-}"
 # Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
 # derived from the same numbers that bound the run.
 # Clearing: the policies' delete (120 s), the ClusterQueues' and the flavor's (120 s each), the namespaces' wait (300 s),
@@ -668,9 +713,31 @@ case "$TENANT_BOUNDARY" in
   "") ;;
   yes)
     [[ "$STUDY" == e2e ]] || die "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e"
-    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET; do
+    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET BOUNDARY_CONTRACT_BUDGET; do
       [[ "${!b}" =~ ^[1-9][0-9]*$ ]] || die "$b must be a whole number of seconds; it is '${!b}'"
     done
+    # The attacks and the contract both install Kueue, the operator and the gateway and leave them for the cluster's
+    # destroy, and each refuses a cluster that already holds them, so one session runs one of the two.
+    case " $BOUNDARY_SUITES " in
+      " lab " | " attacks " | " contract " | " lab attacks " | " lab contract ") ;;
+      *) die "BOUNDARY_SUITES must be lab, then attacks or contract, each at most once; it is '$BOUNDARY_SUITES'" ;;
+    esac
+    case "$BOUNDARY_GPU" in
+      "") ;;
+      yes)
+        [[ " $BOUNDARY_SUITES " == *" contract "* ]] || die "BOUNDARY_GPU=yes is for the contract's real engine, and BOUNDARY_SUITES is '$BOUNDARY_SUITES'"
+        # The strict-mode apply may change only the vpc-cni add-on, so the card's type must be the root's default,
+        # which needs no variable that would also change gpu_single.
+        # gpu_up scales $NODEGROUP, and only gpu_single is the group the price gate's type describes.
+        [[ "$NODEGROUP" == gpu_single ]] || die "BOUNDARY_GPU=yes buys in gpu_single only; NODEGROUP is $NODEGROUP"
+        [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
+          die "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only, so the strict-mode apply changes nothing else; SERVE_INSTANCE_TYPE is $SERVE_INSTANCE_TYPE"
+        ;;
+      *) die "BOUNDARY_GPU must be yes or unset; it is '$BOUNDARY_GPU'" ;;
+    esac
+    # The EKS contract scorer requires the real engine, so a contract without its card could only fail.
+    [[ " $BOUNDARY_SUITES " != *" contract "* || "$BOUNDARY_GPU" == yes ]] ||
+      die "BOUNDARY_SUITES=$BOUNDARY_SUITES needs BOUNDARY_GPU=yes, because the EKS contract requires its real vLLM engine"
     for t in jq make docker kustomize; do
       command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
     done
@@ -708,7 +775,19 @@ case "$TENANT_BOUNDARY" in
   *) die "TENANT_BOUNDARY must be yes or unset; it is '$TENANT_BOUNDARY'" ;;
 esac
 BOUNDARY_TOTAL=0
-[[ "$TENANT_BOUNDARY" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_WAITS))
+# BOUNDARY_WAITS already holds the namespace waits and kill graces of two scripts, so a suite left out keeps its share of
+# them, which only lengthens the TTL, and the contract adds its own.
+if [[ "$TENANT_BOUNDARY" == yes ]]; then
+  BOUNDARY_TOTAL=$BOUNDARY_WAITS
+  [[ " $BOUNDARY_SUITES " != *" lab "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_LAB_BUDGET))
+  [[ " $BOUNDARY_SUITES " != *" attacks "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_ATTACK_BUDGET))
+  [[ " $BOUNDARY_SUITES " != *" contract "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_CONTRACT_BUDGET + BW_NS + BW_KILL))
+  # The card's own waits: its node, its plugin, its scale-down, and five minutes of calls around them.
+  [[ "$BOUNDARY_GPU" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + WAIT_GPU_NODE + WAIT_GPU_PLUGIN + WAIT_GPU_GONE + 300))
+fi
+# What gpu_up checks the card's deadline against: everything from its purchase to its verified scale-down, the wait
+# for the contract's namespaces included.
+BOUNDARY_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + BOUNDARY_CONTRACT_BUDGET + BW_KILL + BW_NS + WAIT_GPU_GONE + 300))
 
 # --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
 #
@@ -747,6 +826,42 @@ esac
 OTEL_TOTAL=0
 [[ "$OTEL_LOAD" != yes ]] || OTEL_TOTAL=$((OTEL_BUDGET + OTEL_WAITS))
 
+# --- GATEWAY_HA=yes: what must hold before anything is built -------------------------------------------------
+#
+# The study runs after the end-to-end harness, on the operator and CRDs the harness leaves installed, so it is an
+# addition to STUDY=e2e and refused alone.
+GATEWAY_HA="${GATEWAY_HA:-}"
+GATEWAY_HA_BUDGET="${GATEWAY_HA_BUDGET:-9000}"
+GATEWAY_HA_DIR="$EXDIR/gateway-ha"
+# The runner's grace between TERM and KILL, and the namespaces' deletion after it, so the TTL covers both.
+GATEWAY_HA_WAITS=600
+GATEWAY_HA_TOTAL=0
+case "$GATEWAY_HA" in
+  "") ;;
+  yes)
+    [[ "$STUDY" == e2e ]] || die "GATEWAY_HA=yes runs after the end-to-end harness, so it needs STUDY=e2e"
+    # Both would set the worker group, and the boundary's strict network mode would change what the study measures.
+    [[ "$TENANT_BOUNDARY" != yes ]] || die "GATEWAY_HA=yes does not combine with TENANT_BOUNDARY=yes; run them in separate sessions"
+    # The OTel run clears whatever the harness left installed and brings its own load, so it would cut into the study.
+    [[ "$OTEL_LOAD" != yes ]] || die "GATEWAY_HA=yes does not combine with OTEL_LOAD=yes; run them in separate sessions"
+    [[ "$GATEWAY_HA_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "GATEWAY_HA_BUDGET must be a whole number of seconds; it is '$GATEWAY_HA_BUDGET'"
+    for t in jq make docker go python3; do
+      command -v "$t" >/dev/null 2>&1 || die "GATEWAY_HA=yes needs $t"
+    done
+    # The runner refuses a non-empty output directory, so an occupied one is refused here, before the cluster bills.
+    if [[ -e "$GATEWAY_HA_DIR" ]] && [[ -n "$(ls -A "$GATEWAY_HA_DIR" 2>&1)" ]]; then
+      die "GATEWAY_HA=yes needs an empty $GATEWAY_HA_DIR; it holds an earlier run's records"
+    fi
+    # Three gateway replicas, two stubs, Redis and a client that requests a whole CPU do not fit beside the product on
+    # one t3.large, and a second node of the default type also gives the hostname spread two domains.
+    # The watchdog's destroy plans with the same values.
+    TF_TRAIN_VARS="-var=cpu_node_count=2"
+    log "GATEWAY_HA=yes: terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+    GATEWAY_HA_TOTAL=$((GATEWAY_HA_BUDGET + GATEWAY_HA_WAITS))
+    ;;
+  *) die "GATEWAY_HA must be yes or unset; it is '$GATEWAY_HA'" ;;
+esac
+
 # --- STUDY=e2e: what must hold before anything is built ----------------------------------------------------
 #
 # The harness pushes its four images to <registry>/gpu-platform-e2e/{controller,gateway,benchharness,control-api}
@@ -761,9 +876,9 @@ if [[ "$STUDY" == e2e ]]; then
   # About 25 minutes for the cluster, Argo CD and the baseline, then at most 15 for clearing it and 10 for releasing the
   # Postgres volume (e2e_clear_gitops and e2e_release_volumes).
   # TENANT_BOUNDARY=yes adds its suite and waits (BOUNDARY_TOTAL), so its refusal names the whole session's need.
-  # OTEL_LOAD=yes adds its run and waits (OTEL_TOTAL) the same way.
-  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000)); then
-    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+  # OTEL_LOAD=yes adds its run and waits (OTEL_TOTAL) the same way, and GATEWAY_HA=yes its study (GATEWAY_HA_TOTAL).
+  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + GATEWAY_HA_TOTAL + 3000)); then
+    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + GATEWAY_HA_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
   fi
   # shellcheck source=hack/lib/restart-session.sh
   . hack/lib/restart-session.sh
@@ -792,8 +907,8 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
     die "could not read the nightly destroy workflow's state ($destroy_state)"
   # The retarget registration requires the workflow disabled whatever the hour, because a run scheduled after the one
   # look below at the queue would not be seen (codex gpt-6-astra attack of the retarget registration).
-  if [[ "$TRAIN" == restart && ("${RESTART_STAGE:-}" == retarget || "${RESTART_STAGE:-}" == corelimit) && "$destroy_state" != disabled_manually ]]; then
-    die "RESTART_STAGE=${RESTART_STAGE} registers the nightly destroy disabled for the session, and its state is '$destroy_state'; gh workflow disable destroy.yml first"
+  if [[ "$TRAIN" == restart ]]; then
+    why="$(restart_destroy_refusal "$destroy_state")" || die "$why"
   fi
   if [[ "$destroy_state" == disabled_manually ]]; then
     log "the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced"
@@ -819,6 +934,10 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
   done
   [[ -n "$counts" ]] || die "GitHub listed no page of destroy runs, so none is shown to be finished"
   [[ "$destroy_runs" == 0 ]] || die "$destroy_runs destroy workflow run(s) are not completed; wait for them"
+  if [[ "$TRAIN" == restart ]]; then
+    why="$(restart_corpus_refusal)" || die "$why"
+    log "$why"
+  fi
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -837,7 +956,12 @@ if [[ -n "$CREDENTIAL_PIN" ]]; then
   restart_credential_pin $((TTL_MINUTES + KILL_DESTROY_MINUTES)) || die "the credential to pin: $RESTART_CREDENTIAL_WHY"
   log "$RESTART_CREDENTIAL_WHY"
 fi
-LAB_ACCOUNT=007635145730
+# The account, the state bucket and its key come from the environment or the lab file outside this public repository.
+# LAB_ACCOUNT is the expected value the caller's account is compared with, so it is never read from that caller.
+# Loading here also exports TF_VAR_allowed_account_ids, which the applies below and the kill switch armed after this need.
+# shellcheck source=hack/lib/lab-env.sh
+. hack/lib/lab-env.sh || die "could not source hack/lib/lab-env.sh"
+lab_env_load LAB_ACCOUNT STATE_BUCKET STATE_KMS || die "the lab's coordinates are not set"
 caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1)" ||
   die "could not read the caller's account: $caller_account"
 [[ "$caller_account" == "$LAB_ACCOUNT" ]] ||
@@ -1453,14 +1577,22 @@ train_run() {
   why="$(kc apply -f "$TRAIN_DIR/qualification.json" 2>&1)" || { bad "T3: the qualification job was refused: $why"; return 1; }
   why="$(train_qualification_held "$CLUSTER" "$TRAIN_NS" train-qualify "$WAIT_QUAL_HELD" "$TRAIN_QUAL_PODS")" || { bad "T3: $why"; return 1; }
   ok "T3: $why"
-  why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
+  if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
+    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE" "$TRAIN_AZ")" || { bad "T4: $why"; return 1; }
+  else
+    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
+  fi
   ok "T4: $why"
   printf '%s\n' "$why" >"$TRAIN_DIR/price.txt"
   local vcpu
   vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$TRAIN_INSTANCE_TYPE" \
     --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
   [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || { bad "T5: could not read $TRAIN_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"; return 1; }
-  why="$(train_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
+    why="$(train_spot_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  else
+    why="$(train_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  fi
   ok "T5: $why"
   # Z1: the zones of the subnets the group was created with, read from AWS before anything bills.
   why="$(train_group_subnet_zones "$CLUSTER" "$REGION" "$TRAIN_GROUP" "$TRAIN_AZ")" || { bad "Z1: $why"; return 1; }
@@ -1479,12 +1611,8 @@ train_run() {
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${TRAIN_GPU_BUDGET}s their steps may take; raise TTL_MINUTES"
     return 1
   fi
-  # Experiment C registers its GPU bound as the GPU budget itself, so its deadline is set there rather than at
-  # whatever the watchdog leaves: a setup that ran fast would otherwise leave the node a longer leash than the
-  # registration's bound (the registration's review, finding 4).
-  if [[ "$TRAIN" == allreduce ]]; then
-    gpu_min=$(((TRAIN_GPU_BUDGET + 59) / 60))
-  fi
+  # Experiment C and realtrain register the GPU budget as the bound, so a fast setup must not leave the nodes a longer leash than the registration.
+  gpu_min="$(train_gpu_deadline_minutes "$TRAIN" "${RESTART_STAGE:-}" "$TRAIN_GPU_BUDGET" "$gpu_min")"
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
@@ -1664,6 +1792,8 @@ restart_before_purchase() {
   ok "R2: $why"
   why="$(restart_reader)" || { bad "R3: $why"; return 1; }
   ok "R3: $why"
+  why="$(restart_seed_corpus)" || { bad "R3 corpus: $why"; return 1; }
+  ok "R3 corpus: $why"
   why="$(restart_enable_fault_path)" || { bad "R4: $why"; return 1; }
   ok "R4: $why"
   # R2 again: until R4 turned automated sync off, a promotion could sync a different operator after R2 read it, and R4
@@ -1672,7 +1802,7 @@ restart_before_purchase() {
   ok "R2 after R4: $why"
 }
 
-# train_run_restart IDS ZONES: the registered cases on the three qualified nodes, scored as they end and at the end.
+# train_run_restart IDS ZONES: the registered cases on the qualified nodes, scored as they end and at the end.
 train_run_restart() {
   local ids="$1" zones="$2" warmed="$EXDIR/restart/warmed.txt" out
   : >"$warmed"
@@ -1689,6 +1819,9 @@ train_run_restart() {
     echo "rendezvous_timeout=$RESTART_RENDEZVOUS_TIMEOUT"
     echo "case_budget=$RESTART_CASE_BUDGET"
     echo "stage=$RESTART_STAGE"
+    echo "group_size=$RESTART_GROUP_SIZE"
+    echo "workload_env=$RESTART_WORKLOAD_ENV"
+    echo "fault_window=$RESTART_FAULT_MIN_STEP-$RESTART_FAULT_MAX_STEP"
     echo "gpu_budget_s=$TRAIN_GPU_BUDGET"
     echo "efs=$RESTART_FS_ID"
     echo "train_az=$TRAIN_AZ"
@@ -2098,75 +2231,12 @@ parameters: {type: gp3, encrypted: "true"}
 EOF
 }
 
-# record_claim_volumes RAW SECONDS NS...: every EBS volume a claim in the namespaces has been bound to, appended to RAW
-# every 10 s, because a harness deletes its namespaces on exit and the volume ID would go with the PersistentVolume.
-# It stops by itself after SECONDS, so a session that dies meanwhile does not leave it polling.
-record_claim_volumes() {
-  local raw="$1" end=$(($(date +%s) + $2)) ns
-  shift 2
-  while (($(date +%s) < end)); do
-    for ns in "$@"; do
-      kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace==\"$ns\")]}{.spec.csi.volumeHandle}{\"\\n\"}{end}" \
-        >>"$raw" 2>/dev/null || true
-    done
-    sleep 10
-  done
-}
-
 e2e_record_volumes() { record_claim_volumes "$E2E_VOLUMES.raw" $((E2E_BUDGET + 300)) control-api; }
-
-# e2e_volume_state ID: the volume's state, or `deleted` once EC2 no longer knows it, or nothing if EC2 could not answer.
-e2e_volume_state() {
-  local out
-  if out="$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$1" --query 'Volumes[0].State' --output text 2>&1)"; then
-    echo "$out"
-  elif [[ "$out" == *InvalidVolume.NotFound* ]]; then
-    echo deleted
-  fi
-}
-
-# release_claim_volumes LABEL DIR SINCE NS...: waits until every volume recorded in DIR/volumes.txt.raw, or tagged
-# by the CSI driver for a claim in NS and created since SINCE, is deleted, and returns non-zero with a FAIL otherwise.
-# The volumes go before the cluster does, because one the CSI driver has not yet deleted when its node goes is left
-# detached, untagged by Terraform, and billing.
-# Every namespace NS must already be deleting; the caller deletes them, because only it knows which it created.
-release_claim_volumes() {
-  local label="$1" dir="$2" since="$3" v state end ns
-  shift 3
-  # The CSI driver tags each volume with its claim's namespace, which finds one the watcher's 10s polls missed.
-  # Only volumes created since the harness started count: the session refuses to start beside any other cluster, so
-  # those are this run's, and an older one left by another cluster is not waited on here.
-  for ns in "$@"; do
-    aws ec2 describe-volumes --region "$REGION" \
-      --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$ns" \
-      --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$dir/clear.log" |
-      awk -v since="$since" '($2 "") >= (since "") {print $1}' >>"$dir/volumes.txt.raw" || true
-  done
-  sort -u "$dir/volumes.txt.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$dir/volumes.txt" || true
-  if [[ ! -s "$dir/volumes.txt" ]]; then
-    bad "$label: no volume of the claim in $* was recorded, so none can be shown deleted"
-    return 1
-  fi
-  end=$(($(date +%s) + 300))
-  while read -r v; do
-    while :; do
-      state="$(e2e_volume_state "$v")"
-      [[ "$state" == deleted ]] && break
-      if (($(date +%s) >= end)); then
-        bad "$label: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
-        return 1
-      fi
-      sleep 10
-    done
-    printf '%s\tdeleted\t%s\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$dir/volumes-deleted.tsv"
-    ok "$label: volume $v of the claim in $* deleted"
-  done <"$dir/volumes.txt"
-}
 
 e2e_release_volumes() {
   kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
   e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
-  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" control-api || return 1
+  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" expected control-api || return 1
   kc delete storageclass "$E2E_SC" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || true
 }
 
@@ -2204,6 +2274,50 @@ e2e_run() {
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
   return 0
+}
+
+# --- GATEWAY_HA=yes: the gateway HA study on this cluster's CPU workers ---------------------------------------
+#
+# docs/superpowers/specs/2026-12-12-gateway-ha-registration.md registers what it may claim and when it is void.
+# The runner creates its own two namespaces and labelled policies and removes them; it refuses namespaces that exist.
+# gateway_ha_clear RUN_ID_FILE deletes the namespaces and cluster-scoped objects that carry the recorded run's label.
+# It deletes nothing when the file is missing or does not hold an id the runner writes.
+gateway_ha_clear() {
+  local id sel
+  id="$(cat "$1" 2>/dev/null)" || return 1
+  [[ "$id" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || return 1
+  sel="gwha.lkhun9311.github.io/run=$id"
+  kc delete namespace -l "$sel" --ignore-not-found --wait=false || true
+  kc delete gpuquotapolicies,clusterrole,clusterrolebinding -l "$sel" --ignore-not-found || true
+  e2e_wait 300 kc get namespace -l "$sel" -o name || log "gateway-ha: its namespaces are still deleting"
+}
+
+gateway_ha_run() {
+  local registry rc=0 status
+  mkdir -p "$GATEWAY_HA_DIR"
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  # The password goes from the CLI to docker on a pipe and is written nowhere in the record.
+  aws ecr get-login-password --region "$REGION" 2>>"$EXDIR/gateway-ha-login.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$EXDIR/gateway-ha-login.log" 2>&1 ||
+    { bad "gateway-ha: docker could not log in to $registry"; return 1; }
+  log "gateway-ha: study, at most ${GATEWAY_HA_BUDGET}s"
+  # KEEP is the runner's rehearsal switch, so it does not reach a scored session from the caller's environment.
+  env -u KEEP -u REPS TARGET=existing KUBE_CONTEXT="$CLUSTER" GWHA_CONFIRM_CONTEXT="$CLUSTER" \
+    IMAGE_PREFIX="$registry/gpu-platform-e2e" \
+    timeout --signal=TERM --kill-after=120 "$GATEWAY_HA_BUDGET" bash hack/gateway-ha/rehearse-kind.sh "$GATEWAY_HA_DIR" \
+    >"$EXDIR/gateway-ha.console" 2>&1 || rc=$?
+  # The scorer exits 0 only when every registered number was computed; a FAIL among them is still a 0.
+  # Each length is parenthesised, because a pipe binds looser than the comma and would read .inconclusive off a number.
+  status="$(jq -r '[(.refusals | length), (.inconclusive | length)] | @tsv' "$GATEWAY_HA_DIR/score.json" 2>/dev/null)"
+  if ((rc == 0)); then
+    ok "gateway-ha: every registered number computed; see $GATEWAY_HA_DIR/score.txt"
+  else
+    bad "gateway-ha: the runner exited $rc (refusals and inconclusive: ${status:-no score.json}); see $GATEWAY_HA_DIR/log.txt"
+  fi
+  # A runner cut at its budget may not have reached its own cleanup, so what it created is deleted here too.
+  # Only by the run id it recorded before creating anything: a namespace or policy it did not make carries no such label.
+  gateway_ha_clear "$GATEWAY_HA_DIR/run-id.txt" >>"$EXDIR/gateway-ha-login.log" 2>&1 || log "gateway-ha: nothing of its own to delete"
+  return "$rc"
 }
 
 # --- TENANT_BOUNDARY=yes: the tenant boundary suite on this cluster, in strict mode --------------------------
@@ -2350,8 +2464,41 @@ boundary_suite() {
   return "$rc"
 }
 
+# boundary_gpu_contract REGISTRY: the contract with B's real vLLM engine on one card bought for it.
+# The device plugin goes to kube-system, because the contract refuses a cluster that already holds its platform
+# namespace; the end-to-end handoff deleted the GitOps copy with the rest of Argo CD's applications.
+# The card is scaled down whatever the contract scored, and the EXIT trap covers a signal in between.
+boundary_gpu_contract() {
+  local registry=$1 rc=0
+  "$(command -v kustomize)" build config/nvidia-device-plugin 2>>"$BOUNDARY_DIR/clear.log" |
+    python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d:
+        d["metadata"]["namespace"] = "kube-system"
+        print("---\n" + yaml.safe_dump(d))' >"$BOUNDARY_DIR/device-plugin.yaml" ||
+    { bad "boundary: could not render the device plugin for kube-system; no card is bought"; return 1; }
+  kc apply -f "$BOUNDARY_DIR/device-plugin.yaml" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
+    { bad "boundary: the device plugin was not applied; no card is bought"; return 1; }
+  trap 'gpu_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if SERVE_BUDGET=$BOUNDARY_GPU_BUDGET gpu_up; then
+    boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=contract TB_REAL=vllm TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || rc=1
+  else
+    bad "boundary: no card, so the contract, which needs the real engine on EKS, is not run"
+    rc=1
+  fi
+  gpu_down
+  trap - EXIT INT TERM HUP
+  kc delete -f "$BOUNDARY_DIR/device-plugin.yaml" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
+  return "$rc"
+}
+
 boundary_run() {
-  local registry watcher started
+  local registry watcher started claim_expectation=not-expected
   mkdir -p "$BOUNDARY_DIR"
   if ! { : >"$BOUNDARY_DIR/volumes.txt.raw" && : >"$BOUNDARY_DIR/volumes.txt" && : >"$BOUNDARY_DIR/volumes-deleted.tsv"; }; then
     bad "boundary: could not empty the volume records in $BOUNDARY_DIR"
@@ -2368,18 +2515,27 @@ boundary_run() {
   aws ecr get-login-password --region "$REGION" 2>>"$BOUNDARY_DIR/clear.log" |
     docker login --username AWS --password-stdin "$registry" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
     { bad "boundary: docker could not log in to $registry"; return 1; }
-  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 900)) serve-a train-a &
+  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_CONTRACT_BUDGET + 900)) serve-a train-a &
   watcher=$!
   started="$(date -u +%Y-%m-%dT%H:%M:%S)"
   # The lab first: it needs no image, and a strict mode that cuts off DNS shows there in minutes, not after the builds.
-  boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
-  boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
-    TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  [[ " $BOUNDARY_SUITES " != *" lab "* ]] || boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
+  [[ " $BOUNDARY_SUITES " != *" attacks "* ]] ||
+    boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=attacks TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  # The contract is the attacks' setup followed by its own records, so it builds and pushes its own images too.
+  if [[ " $BOUNDARY_SUITES " == *" contract "* && "$BOUNDARY_GPU" == yes ]]; then
+    boundary_gpu_contract "$registry" || true
+  elif [[ " $BOUNDARY_SUITES " == *" contract "* ]]; then
+    boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=contract TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  fi
   local sel
   for sel in $(boundary_selectors "$BOUNDARY_DIR"/*/created-namespaces.txt); do
     e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces of $sel are still deleting"
   done
-  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" serve-a train-a || true
+  [[ " $BOUNDARY_SUITES " != *" lab "* && " $BOUNDARY_SUITES " != *" attacks "* ]] || claim_expectation=expected
+  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" "$claim_expectation" serve-a train-a || true
   kc delete storageclass "$BOUNDARY_SC" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
@@ -2493,6 +2649,12 @@ if [[ "$STUDY" == e2e ]]; then
       boundary_run || true
     elif [[ "$TENANT_BOUNDARY" == yes ]]; then
       bad "boundary: not run, because the handoff from the GitOps install to the harness did not complete"
+    fi
+    # The study installs nothing cluster-wide that the harness left, so it needs only that the handoff completed.
+    if [[ "$GATEWAY_HA" == yes ]] && ((e2e_handoff == 0)); then
+      gateway_ha_run || true
+    elif [[ "$GATEWAY_HA" == yes ]]; then
+      bad "gateway-ha: not run, because the handoff from the GitOps install to the harness did not complete"
     fi
     # The OTel run comes last, whatever the harness and the suite scored, because it clears and installs its own copies.
     # It needs the same handoff, since Argo CD would otherwise reconcile back what it clears.

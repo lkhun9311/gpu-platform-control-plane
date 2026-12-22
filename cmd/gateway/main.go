@@ -179,7 +179,21 @@ func main() {
 
 		// rateLimit selects where tenants' buckets live; memory, the default, is the store this gateway always had.
 		rateLimit rateLimitFlags
+		// inflight is the tenant in-flight cap, kept on whichever store rateLimit selects; empty caps nobody.
+		inflight inflightFlags
 	)
+	flag.StringVar(&inflight.caps, "tenant-max-inflight", "",
+		"the most requests a tenant may have being served at once, as tenant=N pairs separated by commas, with *=N for every "+
+			"tenant not named; empty, the default, caps nobody. Kept on the --rate-limit-store: memory counts in this process, "+
+			"redis keeps leased reservations every replica shares and needs --rate-limit-redis-failure-policy=closed, because it "+
+			"has no local fallback.")
+	flag.DurationVar(&inflight.leaseTTL, "tenant-inflight-lease-ttl", gateway.DefaultInflightLeaseTTL,
+		"redis store: how long an in-flight reservation outlives its holder's last renewal, which bounds how long a dead "+
+			"replica's reservations keep their slots and how long a Redis that lost its data refuses requests.")
+	flag.StringVar(&inflight.keyPrefix, "tenant-inflight-redis-key-prefix", gateway.DefaultInflightKeyPrefix,
+		"redis store: prefix of every in-flight key. Must differ from every other deployment's on the same Redis, and must be "+
+			"set whenever --rate-limit-redis-key-prefix is. The Redis must run with no persistence and maxmemory-policy "+
+			"noeviction, which the gateway checks at start.")
 	flag.StringVar(&rateLimit.store, "rate-limit-store", rateLimitStoreMemory,
 		"where each tenant's token bucket lives: memory (this process; run one replica) or redis (shared by every replica). "+
 			"redis refuses --admission-mode other than off, and answers 503 for HoldCap and PrefixAffinity backends, "+
@@ -416,6 +430,17 @@ func main() {
 	defer func() {
 		if err := closeRateLimiter(); err != nil {
 			log.Error(err, "close the rate limit store")
+		}
+	}()
+	closeInflight, err := installInflightLimiter(s, rateLimit, inflight)
+	if err != nil {
+		log.Error(err, "configure the tenant in-flight cap", "store", rateLimit.store)
+		os.Exit(1)
+	}
+	// Closed after serve returns for the same reason: a draining request still renews and releases its reservation.
+	defer func() {
+		if err := closeInflight(); err != nil {
+			log.Error(err, "close the in-flight store")
 		}
 	}()
 	// Install the admission-control implementation resolved from --admission-mode above.
@@ -669,6 +694,75 @@ func installRateLimiter(s *gateway.Server, f rateLimitFlags, mode gateway.Admiss
 		return s.InitSharedRateLimiter(cfg)
 	default:
 		return nil, fmt.Errorf("unknown --rate-limit-store %q: want memory or redis", f.store)
+	}
+}
+
+// inflightFlags is what --tenant-max-inflight and --tenant-inflight-lease-ttl parsed into.
+type inflightFlags struct {
+	caps      string
+	leaseTTL  time.Duration
+	keyPrefix string
+}
+
+// checkInflightKeyPrefix refuses in-flight keys that a second deployment, or the rate limit's own keys, could share.
+// A deployment that moved its rate limit keys to share a Redis with another has said it shares one, and left at the
+// default the in-flight keys of both would still be one set of slots.
+// A prefix that begins the other could make a tenant's key of one store read as a key of the other.
+func checkInflightKeyPrefix(rateLimitPrefix, inflightPrefix string) error {
+	if inflightPrefix == "" {
+		return errors.New("--tenant-inflight-redis-key-prefix must not be empty")
+	}
+	if rateLimitPrefix != gateway.DefaultRedisKeyPrefix && inflightPrefix == gateway.DefaultInflightKeyPrefix {
+		return fmt.Errorf("--rate-limit-redis-key-prefix is %q, so set --tenant-inflight-redis-key-prefix too: "+
+			"at its default every deployment on this Redis would share in-flight slots", rateLimitPrefix)
+	}
+	if strings.HasPrefix(rateLimitPrefix, inflightPrefix) || strings.HasPrefix(inflightPrefix, rateLimitPrefix) {
+		return fmt.Errorf("--tenant-inflight-redis-key-prefix %q and --rate-limit-redis-key-prefix %q overlap", inflightPrefix,
+			rateLimitPrefix)
+	}
+	return nil
+}
+
+// installInflightLimiter puts the tenant in-flight cap on the store --rate-limit-store names.
+//
+// On the redis store the cap is refused unless the failure policy is closed.
+// The local policy answers an outage from each replica's own bucket, and a cap counted that way would admit N times
+// itself across N replicas; a deployment that set both would be told one thing and run another.
+func installInflightLimiter(s *gateway.Server, rl rateLimitFlags, f inflightFlags) (func() error, error) {
+	limits, err := gateway.ParseInflightLimits(f.caps)
+	if err != nil {
+		return nil, fmt.Errorf("--tenant-max-inflight: %w", err)
+	}
+	if !limits.Enabled() {
+		return noopClose, nil
+	}
+	switch rl.store {
+	case rateLimitStoreMemory:
+		return s.InitInflightLimiter(limits, nil)
+	case rateLimitStoreRedis:
+		if rl.redis.FailurePolicy != gateway.RedisFailureClosed {
+			return nil, fmt.Errorf("--tenant-max-inflight on the redis store needs --rate-limit-redis-failure-policy=closed, not %q: "+
+				"the in-flight store has no local fallback", rl.redis.FailurePolicy)
+		}
+		if err := checkInflightKeyPrefix(rl.redis.KeyPrefix, f.keyPrefix); err != nil {
+			return nil, err
+		}
+		cfg := gateway.RedisInflightConfig{
+			Addr:      rl.redis.Addr,
+			KeyPrefix: f.keyPrefix,
+			Timeout:   rl.redis.Timeout,
+			LeaseTTL:  f.leaseTTL,
+		}
+		if rl.passwordFile != "" {
+			raw, err := os.ReadFile(rl.passwordFile)
+			if err != nil {
+				return nil, fmt.Errorf("read --rate-limit-redis-password-file: %w", err)
+			}
+			cfg.Password = strings.TrimSpace(string(raw))
+		}
+		return s.InitInflightLimiter(limits, &cfg)
+	default:
+		return nil, fmt.Errorf("unknown --rate-limit-store %q: want memory or redis", rl.store)
 	}
 }
 

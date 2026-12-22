@@ -1,0 +1,5 @@
+client connection mode: pooled (MaxIdleConnsPerHost=600, drain=true) for 232 rows at timeout 30s
+request priorities: none (requests carry no priority field)
+request ids: study-852-DedicatedContender-<index>
+recording complete: completed 232
+replayed 232 rows against http://gateway.gpu-platform-control-plane-system.svc:8080 (arm=Off) to raw-852-DedicatedContender.jsonl

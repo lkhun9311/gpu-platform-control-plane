@@ -2,7 +2,7 @@
     "Quota": {
         "ServiceCode": "ec2",
         "ServiceName": "Amazon Elastic Compute Cloud (Amazon EC2)",
-        "QuotaArn": "arn:aws:servicequotas:ap-northeast-2:007635145730:ec2/L-DB2E81BA",
+        "QuotaArn": "arn:aws:servicequotas:ap-northeast-2:<lab-account>:ec2/L-DB2E81BA",
         "QuotaCode": "L-DB2E81BA",
         "QuotaName": "Running On-Demand G and VT instances",
         "Value": 52.0,

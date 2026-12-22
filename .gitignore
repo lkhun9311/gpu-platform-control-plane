@@ -6,6 +6,8 @@ superpowers/
 docs/*
 !docs/0[0-7]*.md
 !docs/09*.md
+# The architecture drawings and their index are the picture a reader sees first.
+!docs/architecture/
 !docs/superpowers/
 docs/superpowers/*
 !docs/superpowers/specs/
@@ -20,6 +22,7 @@ docs/superpowers/*
 # and the interview notes are working material and stay local.
 *.md
 !/README.md
+!/docs/architecture/README.md
 # The results index and its per-result pages are the short, reader-facing summary of the records they link.
 !/results/**/*.md
 # GitHub reads the pull request template, and the process doc says how issues and labels are used.
@@ -62,6 +65,8 @@ docs/superpowers/*
 !/hack/distributed-restart-eks/*/README.md
 # The shared gateway rate limit's kind runs say what each arm measured and what the run does not show.
 !/hack/gateway-shared-ratelimit/*/README.md
+# The gateway HA study's kind runs say which harness commit ran, what was left out, and how to rescore the rows.
+!/hack/gateway-ha/runs/*/README.md
 # The DCGM diagnostic's records, free and paid, say what was read and what only a card can show.
 !/hack/dcgm-diag/*/README.md
 # The model release pipeline's kind rehearsals say which commit ran, what failed, and what the figures come from.

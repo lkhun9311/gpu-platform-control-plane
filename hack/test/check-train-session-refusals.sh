@@ -104,7 +104,12 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+# The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
+mkdir -p "$work/home/.config/gpuaas" &&
+  printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
+    STATE_KMS=arn:aws:kms:ap-northeast-2:111122223333:key/00000000-0000-0000-0000-000000000000 >"$work/home/.config/gpuaas/lab.env" &&
+  chmod 600 "$work/home/.config/gpuaas/lab.env" || exit 1
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 # STUDY=holdcap reads its repetition count from the study's runner library.
 mkdir -p "$repo/hack/eks-serve/holdcap-study"
@@ -172,8 +177,8 @@ session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "an existing cluster" "cluster gpu-platform already exists (ACTIVE)" STUB_CLUSTER_EXISTS=1
 # Without TRAIN, SERVE or STUDY the nightly-destroy check, where the stub gh stops the cases above, is skipped, so these
 # reach the account check that stands before the kill switch (gpt-6-astra's review of 116092ef, r5 finding 8).
-session "another account" "paid sessions run only in gpu-lab (007635145730)" TRAIN= STUB_ACCOUNT=123456789012
-session "keys in the environment" "AWS_ACCESS_KEY_ID is set in the environment" TRAIN= STUB_ACCOUNT=007635145730 AWS_ACCESS_KEY_ID=AKIASTUB
+session "another account" "paid sessions run only in gpu-lab (111122223333)" TRAIN= STUB_ACCOUNT=123456789012
+session "keys in the environment" "AWS_ACCESS_KEY_ID is set in the environment" TRAIN= STUB_ACCOUNT=111122223333 AWS_ACCESS_KEY_ID=AKIASTUB
 session "an unknown training mode" "not a training mode" TRAIN=fsdp
 session "a zone letter for TRAIN_AZ" "TRAIN_AZ '2a' is not a zone name" TRAIN_AZ=2a
 # A pin passes the refusals too, and says so; the line is how it is told from a session that never read TRAIN_AZ.
@@ -216,15 +221,24 @@ session "prefixroute: an existing cluster" "cluster gpu-platform already exists 
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
 # --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
-# 370 minutes is the node waits, the first start, four cells, the Triton and Open WebUI phases, the scale-down and an hour.
-session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 370" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=369
-# Only the selected phases count: Triton alone with three sweeps a round is 15,600 s of GPU budget, not the full case's.
-session "gpucase: Triton alone with three sweeps, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 320" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS=3 TTL_MINUTES=319
+# 637 minutes is the node waits, the first start, four cells, four Triton rounds of one sweep, Open WebUI, the
+# scale-down and an hour.
+session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 637" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=636
+# Only the selected phases count: Triton alone, four rounds of one sweep, is 25,600 s of GPU budget, so 487 minutes.
+session "gpucase: Triton alone, the registered four rounds, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 487" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=486
+# Two rounds of three sweeps is 30,600 s, so the rounds and the sweeps both reach the budget.
+session "gpucase: Triton alone, two rounds of three sweeps, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 570" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TRITON_SWEEPS=3 TTL_MINUTES=569
 for n in 0 6 -4 x "1 + 100"; do
   session "gpucase: TRITON_SWEEPS=$n" "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$n'" \
-    TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS="$n" TTL_MINUTES=400
+    TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS="$n" TTL_MINUTES=700
+done
+# An odd count leaves one node assignment with an extra round, so the node effect would not cancel.
+for n in 1 3 8 x; do
+  session "gpucase: TRITON_ROUNDS=$n" "STUDY=gpucase: TRITON_ROUNDS must be 2, 4 or 6, not '$n'" \
+    TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS="$n" TTL_MINUTES=700
 done
 session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno', which is not routing, routing2x2, owui or triton" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="triton tritno" TTL_MINUTES=400
@@ -239,31 +253,31 @@ session "gpucase: both routing studies side by side" "GPUCASE_PHASES names both 
 session "gpucase: both routing studies, the 2x2 first" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 routing" TTL_MINUTES=800
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
-  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=375
+  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=640
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.
 pin="$(grep -o "tritonserver@sha256:[0-9a-f]*" hack/eks-serve/gpu-case/triton.sh | head -1)"
 printf 'image: nvcr.io/nvidia/%s\nresult: PASS\n' "$pin" >"$work/triton-pass.txt"
 printf 'image: nvcr.io/nvidia/%s\nresult: FAIL\n' "$pin" >"$work/triton-fail.txt"
 printf 'image: nvcr.io/nvidia/tritonserver@sha256:%064d\nresult: PASS\n' 0 >"$work/triton-other.txt"
 session "gpucase: a credential that dies before the watchdog's destroy" "STUDY=gpucase: the credential expires in" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=375 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: no Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=375 TRITON_CHECK_FILE="$work/no-such-file"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/no-such-file"
 session "gpucase: a failed Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=375 TRITON_CHECK_FILE="$work/triton-fail.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-fail.txt"
 session "gpucase: a Triton check of another image" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=375 TRITON_CHECK_FILE="$work/triton-other.txt"
-session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=375 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-other.txt"
+session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
-  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=375 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=375 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The instance type is chosen from two one-A10G types; a four-card type would pass the price gate and fail qualification
 # only after the nodes were billing.
 session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=375 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=375 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=375 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
 # another.
 # Mutation that turns it red: drop -var=gpu_single_node_instance_type from the holdcap terraform variables.
@@ -347,7 +361,7 @@ session "release: an unknown study" "STUDY=releases is not a study this session 
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
-  STUB_ACCOUNT=007635145730 STUB_OTHER_CLUSTER=gpu-other TRAIN= TTL_MINUTES=300
+  STUB_ACCOUNT=111122223333 STUB_OTHER_CLUSTER=gpu-other TRAIN= TTL_MINUTES=300
 
 # --- TENANT_BOUNDARY=yes, the tenant boundary suite after STUDY=e2e ------------------------------------------------
 # It adds a second CPU node and a strict-mode switch to a session that buys no GPU, so what it must refuse is running
@@ -371,6 +385,34 @@ session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES
 session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 288" \
   "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=271
 session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=271
+# The attacks and the contract each install the platform and refuse a cluster that holds it, so one session runs one.
+# Mutations that turn these red: accept "attacks contract", or leave the contract's budget out of BOUNDARY_TOTAL.
+session "boundary: the attacks and the contract together" "BOUNDARY_SUITES must be lab, then attacks or contract" \
+  "${tb[@]}" BOUNDARY_SUITES="lab attacks contract" TTL_MINUTES=400
+session "boundary: an unknown suite" "BOUNDARY_SUITES must be lab, then attacks or contract" \
+  "${tb[@]}" BOUNDARY_SUITES="lab probes" TTL_MINUTES=400
+session "boundary: a contract budget that is not a number" "BOUNDARY_CONTRACT_BUDGET must be a whole number of seconds" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes BOUNDARY_CONTRACT_BUDGET=1h TTL_MINUTES=400
+# 2,100 s of harness, 1,200 of lab, 5,400 of contract with its own namespace wait of 300 and kill grace of 120, 3,000 of
+# the session's waits and the 5,740 of the suite's bounded phases: 17,860 s, 298 minutes.
+session "boundary: the contract without its card" "needs BOUNDARY_GPU=yes, because the EKS contract requires" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" TTL_MINUTES=400
+# 338 minutes with the default 5,400 s below, so 1,800 s less of contract is 30 minutes less.
+session "boundary: the contract's budget counts toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 308" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes BOUNDARY_CONTRACT_BUDGET=3600 TTL_MINUTES=307
+# The card is for the contract's real engine, and the strict-mode apply may change only the add-on, so only the default type.
+# Mutations that turn these red: drop the suite check, drop the type check, or leave the card's waits out of BOUNDARY_TOTAL.
+session "boundary: a card without the contract" "BOUNDARY_GPU=yes is for the contract's real engine" \
+  "${tb[@]}" BOUNDARY_SUITES="lab attacks" BOUNDARY_GPU=yes TTL_MINUTES=400
+session "boundary: a card of another type" "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes SERVE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=400
+session "boundary: a card in another group" "BOUNDARY_GPU=yes buys in gpu_single only" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes NODEGROUP=gpu TTL_MINUTES=400
+session "boundary: an unknown card setting" "BOUNDARY_GPU must be yes or unset" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=1 TTL_MINUTES=400
+# 298 minutes as above, and the card's 900 s node, 600 s plugin, 600 s scale-down and 300 s of calls: 20,260 s.
+session "boundary: the card's waits count toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 338" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes TTL_MINUTES=337
 # The price gate reads one worker type in Seoul, so the session buys nothing else: no other Region, and no Terraform
 # variable from the environment that could change the worker beside the pinned -var arguments.
 # Mutations that turn these red: drop the Region check or the TF_VAR_ check.
@@ -558,7 +600,7 @@ fi
 name="an armed kill switch"
 export STUB_CALLS="$work/$name.calls"
 : >"$STUB_CALLS"
-out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=007635145730 \
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 \
   EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" TTL_MINUTES=300 timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 pid="$(cat "$work/$name/ttl.pid" 2>/dev/null)"
 # Found by the pid it wrote, never by its paths: the program quotes them with %q, so a path with a space is not on its
@@ -595,7 +637,7 @@ fi
 # The TTL role read from the bootstrap root's state: its failure is one line in the session log and its error goes to
 # terraform.log, where all three paid restart runs printed terraform's whole error block into the session log, and a
 # second copy of the read sent it to /dev/null; an ARN that was read is returned as it is.
-for row in "fails|1|" "reads|0|arn:aws:iam::007635145730:role/gpu-platform-ttl-scaledown"; do
+for row in "fails|1|" "reads|0|arn:aws:iam::111122223333:role/gpu-platform-ttl-scaledown"; do
   IFS='|' read -r what rc arn <<<"$row"
   d="$work/ttl-role-$what"
   mkdir -p "$d/bin"
@@ -661,7 +703,7 @@ export STUB_CALLS="$work/$name.calls"
 # Read-only, so the new watchdog cannot overwrite it first and hide the read: the race decided whether the test saw
 # the defect, and a mutation removing the fix passed it.
 mkdir -p "$work/$name" && echo 999999999 >"$work/$name/ttl.pid" && chmod 444 "$work/$name/ttl.pid"
-out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=007635145730 \
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 \
   EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" TTL_MINUTES=300 timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 pid="$(cat "$work/$name/ttl.pid" 2>/dev/null)"
 stray=""
@@ -698,7 +740,7 @@ pinned_session() {
   : >"$STUB_CALLS"
   rm -f "$STUB_CALLS.cred"
   env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub \
-    STUB_ACCOUNT=007635145730 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
+    STUB_ACCOUNT=111122223333 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
     STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 "$@" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
   pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned" | head -1 >"$work/$name.watchdog"
 }

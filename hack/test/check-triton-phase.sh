@@ -53,7 +53,7 @@ done
 cat >"$WORK/env.sh" <<'EOF'
 NS=gpu-case-engines
 MODEL=Qwen/Qwen2.5-3B-Instruct
-VLLM_IMAGE=vllm/vllm-openai@sha256:0
+CLIENT_IMAGE=vllm/vllm-openai@sha256:0
 TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:0
 VLLM_ARGS='["--port=8000"]'
 POLL=1
@@ -153,7 +153,7 @@ fi
 
 say "both engines are removed before a round creates either, so the swap never lands on a card still held"
 # On 2026-12-08 round 2 created vllm on the node round 1's triton still held, and the kubelet failed it at admission.
-loop=$(grep -n '^for round in 1 2; do$' "$SRC" | cut -d: -f1)
+loop=$(grep -n '^for round in $(seq 1 "$ROUNDS"); do$' "$SRC" | cut -d: -f1)
 del=$(grep -n 'delete pod vllm triton --ignore-not-found --wait=true' "$SRC" | cut -d: -f1 | head -1)
 first=$(grep -n '^  engine vllm "\$vnode"' "$SRC" | cut -d: -f1)
 if [[ -n "$loop" && -n "$del" && -n "$first" ]] && ((loop < del && del < first)); then
@@ -175,9 +175,9 @@ if grep -q -- '--backend openai --base-url' "$SRC" && grep -q -- '--endpoint /v1
 else
 	bad "the client still sends a chat, or not on /v1/completions"
 fi
-if grep -q '\[\[ "\$done_n" == "\$PROMPTS" \]\] ||' "$SRC" &&
-	grep -A1 '\[\[ "\$done_n" == "\$PROMPTS" \]\] ||' "$SRC" | grep -q 'stop "round \$round: \$target at \$c completed'; then
-	ok "a result whose completed count is not the number sent stops the round"
+if grep -q 'score_triton_isolate.py" --cell "$OUT/$cell.json" "$prompts" "$input_len" "$output_len" "$c" 2>&1)" ||$' "$SRC" &&
+	grep -A1 'score_triton_isolate.py" --cell ' "$SRC" | grep -q 'stop "round $round: $cell: $why; see $cell.txt"'; then
+	ok "every result is checked as it is copied, and a short or miscounted one stops the round"
 else
 	bad "a result with failed requests is not a stop"
 fi
@@ -245,18 +245,49 @@ grep -q -- '--seed "$SEED" --temperature 0 ' "$SRC" && ok "the client asks both 
 	bad "the client does not send temperature 0"
 grep -q -- '--save-result --save-detailed ' "$SRC" && ok "each result keeps the generated texts" ||
 	bad "results do not keep the generated texts"
-grep -q 'score_triton.py" "$OUT" "$SWEEPS"' "$SRC" && ok "the scorer is told the number of sweeps" ||
-	bad "the scorer is not told the number of sweeps"
-# The order rule, copied from the runner, over two rounds of three sweeps: three each way, never the same twice running.
-rule="$(grep -E '^\s+if \(\(\(\(\(round - 1\) \* SWEEPS \+ sweep\) % 2\) == 1\)\); then order="vllm triton"; else order="triton vllm"; fi$' "$SRC")"
-if [[ -n "$rule" ]]; then
-	orders="$(SWEEPS=3 bash -c 'for round in 1 2; do for sweep in 1 2 3; do '"$rule"'; echo "${order%% *}"; done; done')"
-	[[ "$(tr '\n' ' ' <<<"$orders")" == "vllm triton vllm triton vllm triton " ]] &&
-		ok "over two rounds of three sweeps the first engine alternates, three times each" ||
-		bad "first engines over 2 x 3 sweeps: $(tr '\n' ' ' <<<"$orders")"
+grep -q 'score_triton_isolate.py" "$OUT" "$ROUNDS" "$SWEEPS"' "$SRC" && ok "the scorer is told the rounds and sweeps" ||
+	bad "the scorer is not told the rounds and sweeps"
+# The order rule, copied from the runner, over four rounds of one sweep: each node assignment with each engine first.
+rule="$(grep -E '^\s+if \(\(\(\(\(round - 1\) / 2 \* SWEEPS \+ sweep - 1\) % 2\) == 0\)\); then order="vllm triton"; else order="triton vllm"; fi$' "$SRC")"
+assign="$(grep -E '^\s+if \(\(round % 2 == 1\)\); then vnode=\$\{NODES\[0\]\}; tnode=\$\{NODES\[1\]\}; else vnode=\$\{NODES\[1\]\}; tnode=\$\{NODES\[0\]\}; fi$' "$SRC")"
+if [[ -n "$rule" && -n "$assign" ]]; then
+	got="$(SWEEPS=1 bash -c 'NODES=(a b); for round in 1 2 3 4; do for sweep in 1; do '"$assign"'; '"$rule"'; echo "$vnode-${order%% *}"; done; done')"
+	[[ "$(tr '\n' ' ' <<<"$got")" == "a-vllm b-vllm a-triton b-triton " ]] &&
+		ok "over four rounds vLLM sits on each node once with each engine first" ||
+		bad "node and first engine over 4 rounds: $(tr '\n' ' ' <<<"$got")"
+	# The scorer labels sweeps with the same rule, or its order split would describe another run.
+	py="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import score_triton_isolate as s; print(" ".join(f for _, _, f in s.sweeps_of(4, 1)))' "$(dirname "$SRC")")"
+	[[ "$py" == "vllm vllm triton triton" ]] && ok "the scorer's order is the runner's" || bad "the scorer's order: $py"
 else
-	bad "the order rule was not found in $SRC"
+	bad "the order or node rule was not found in $SRC"
 fi
+for v in 3 0 8; do
+	out="$(CONTEXT=none OUT="$WORK/rd-$v" DEADLINE=0 TRITON_ROUNDS=$v bash "$SRC" 2>&1)" && rc=0 || rc=$?
+	((rc != 0)) && grep -q "TRITON_ROUNDS must be 2, 4 or 6" <<<"$out" && ok "TRITON_ROUNDS=$v is refused before anything runs" ||
+		bad "TRITON_ROUNDS=$v: exit $rc, $out"
+done
+
+say "both arms run the pinned Triton image with the engine hook, and the client the stock vLLM image"
+grep -q '"image":"'"'"'"$TRITON_IMAGE"'"'"'","command":\["vllm","serve"\]' "$SRC" && ok "the vLLM arm is vllm serve from TRITON_IMAGE" ||
+	bad "the vLLM arm does not run TRITON_IMAGE"
+[[ "$(grep -c '"env":\[{"name":"PYTHONPATH","value":"/gpucase-hook"}\]' "$SRC")" == 2 ]] &&
+	[[ "$(grep -c '"name":"hook","mountPath":"/gpucase-hook"' "$SRC")" == 2 ]] &&
+	ok "both engines import the hook" || bad "the hook is not mounted and on PYTHONPATH in both engines"
+grep -q '^  local image=$CLIENT_IMAGE$' "$SRC" && ok "the client runs CLIENT_IMAGE" || bad "the client image"
+
+say "the budgets the session and run.sh plan with are the runner's"
+for f in hack/eks-serve/gpu-case/run.sh hack/eks-gitops-session.sh; do
+	if grep -q 'TRITON_ROUNDS' "$f" && grep -q 'triton_const WAIT_READY' "$f" && grep -q 'triton_const ROUND_SETUP' "$f" &&
+		grep -q 'triton_const SWEEP_BUDGET' "$f"; then
+		ok "$f reads WAIT_READY, ROUND_SETUP and SWEEP_BUDGET from the runner and counts TRITON_ROUNDS"
+	else
+		bad "$f does not plan with the runner's own budgets and TRITON_ROUNDS"
+	fi
+done
+# The run.sh line evaluated: four rounds of one sweep must come to 4 x (WAIT_READY + ROUND_SETUP + SWEEP_BUDGET).
+want=$((4 * ($(sed -nE 's/^WAIT_READY=([0-9]+)$/\1/p' "$SRC") + $(sed -nE 's/^ROUND_SETUP=([0-9]+)$/\1/p' "$SRC") + $(sed -nE 's/^SWEEP_BUDGET=([0-9]+)$/\1/p' "$SRC"))))
+got="$(HERE=hack/eks-serve/gpu-case TRITON_ROUNDS=4 TRITON_SWEEPS=1 bash -c "$(grep -E '^triton_const\(\)|^TRITON_BUDGET=' hack/eks-serve/gpu-case/run.sh); echo \$TRITON_BUDGET")"
+[[ "$got" == "$want" && "$want" -gt 0 ]] && ok "run.sh's Triton budget for four rounds is $got s" || bad "run.sh's Triton budget: $got, want $want"
 for v in 0 6 x; do
 	out="$(CONTEXT=none OUT="$WORK/sw-$v" DEADLINE=0 TRITON_SWEEPS=$v bash "$SRC" 2>&1)" && rc=0 || rc=$?
 	((rc != 0)) && grep -q "TRITON_SWEEPS must be 1 to 5" <<<"$out" && ok "TRITON_SWEEPS=$v is refused before anything runs" ||

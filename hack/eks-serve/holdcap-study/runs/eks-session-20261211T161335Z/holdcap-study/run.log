@@ -1,0 +1,105 @@
+2026-12-11T16:38:06.882Z  study gpu-hours-saved-2026-12-12, 1 repetition(s) of 9 cells, on gpu-platform; tooling at 55de3e6095314ddd803f656acbd050b04dff4928, dirty files 0
+2026-12-11T16:38:06.993Z  block 851 order: DedicatedContender DedicatedPremium Shared 
+2026-12-11T16:38:07.115Z  block 852 order: DedicatedContender DedicatedPremium Shared 
+2026-12-11T16:38:07.813Z  block 853 order: DedicatedPremium Shared DedicatedContender 
+2026-12-11T16:38:07.262Z  building the harness
+2026-12-11T16:38:09.673Z  tenants
+gpuquotapolicy.platform.lkhun9311.github.io/study-premium-1 created
+gpuquotapolicy.platform.lkhun9311.github.io/study-standard-noisy created
+secret/gateway-api-keys patched
+2026-12-11T16:38:11.871Z  collector
+namespace/holdcap-study created
+pod/collector created
+pod/collector condition met
+2026-12-11T16:40:40.925Z  gateway gateway-7c5d75857c-n7mtz at 10.0.75.148; replay target http://gateway.gpu-platform-control-plane-system.svc:8080
+2026-12-11T16:40:41.999Z  == cell 1: repetition 1 of 1, 851-DedicatedContender, to end by 17:00:41Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T16:43:35.841Z  cell 851-DedicatedContender: engine qwen25-3b-holdcap-5f6d48d74b-6jwc9 ready on node-a 174s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T16:51:21.941Z  cell 851-DedicatedContender complete: 186 rows, 85 samples
+2026-12-11T16:51:21.958Z  == cell 2: repetition 1 of 1, 851-DedicatedPremium, to end by 17:11:21Z
+pod "qwen25-3b-holdcap-5f6d48d74b-6jwc9" deleted from serve-a namespace
+2026-12-11T16:54:06.445Z  cell 851-DedicatedPremium: engine qwen25-3b-holdcap-5f6d48d74b-ms799 ready on node-a 165s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T17:02:02.908Z  cell 851-DedicatedPremium complete: 3833 rows, 87 samples
+2026-12-11T17:02:02.925Z  == cell 3: repetition 1 of 1, 851-Shared, to end by 17:22:02Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T17:04:51.360Z  cell 851-Shared: engine qwen25-3b-holdcap-746c4f5556-qrs7r ready on node-a 168s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T17:12:49.151Z  cell 851-Shared complete: 4019 rows, 87 samples
+2026-12-11T17:12:49.174Z  == cell 4: repetition 1 of 1, 852-DedicatedContender, to end by 17:32:49Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T17:15:32.347Z  cell 852-DedicatedContender: engine qwen25-3b-holdcap-5f6d48d74b-45jsh ready on node-a 162s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T17:23:19.972Z  cell 852-DedicatedContender complete: 232 rows, 85 samples
+2026-12-11T17:23:19.989Z  == cell 5: repetition 1 of 1, 852-DedicatedPremium, to end by 17:43:19Z
+pod "qwen25-3b-holdcap-5f6d48d74b-45jsh" deleted from serve-a namespace
+2026-12-11T17:26:03.104Z  cell 852-DedicatedPremium: engine qwen25-3b-holdcap-5f6d48d74b-jrmz5 ready on node-a 163s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T17:34:01.207Z  cell 852-DedicatedPremium complete: 3911 rows, 87 samples
+2026-12-11T17:34:01.224Z  == cell 6: repetition 1 of 1, 852-Shared, to end by 17:54:01Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T17:36:28.779Z  cell 852-Shared: engine qwen25-3b-holdcap-746c4f5556-2t776 ready on node-a 147s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T17:44:37.732Z  cell 852-Shared complete: 4143 rows, 89 samples
+2026-12-11T17:44:37.983Z  == cell 7: repetition 1 of 1, 853-DedicatedPremium, to end by 18:04:37Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T17:47:10.401Z  cell 853-DedicatedPremium: engine qwen25-3b-holdcap-5f6d48d74b-lc78t ready on node-a 152s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T17:55:07.724Z  cell 853-DedicatedPremium complete: 3917 rows, 87 samples
+2026-12-11T17:55:07.741Z  == cell 8: repetition 1 of 1, 853-Shared, to end by 18:15:07Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T17:57:35.501Z  cell 853-Shared: engine qwen25-3b-holdcap-746c4f5556-6z75z ready on node-a 148s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T18:05:32.829Z  cell 853-Shared complete: 4102 rows, 87 samples
+2026-12-11T18:05:32.846Z  == cell 9: repetition 1 of 1, 853-DedicatedContender, to end by 18:25:32Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-11T18:08:05.331Z  cell 853-DedicatedContender: engine qwen25-3b-holdcap-5f6d48d74b-75bck ready on node-a 152s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-11T18:16:01.513Z  cell 853-DedicatedContender complete: 185 rows, 87 samples
+2026-12-11T18:16:01.525Z  all 9 cells complete; scoring each repetition on its own
+verdict: consolidation held
+  GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2; consolidation saved 1 per hour on these three traces
+  block 851 ok  shared premium-1: TTFT p99 415.2 ms (limit 600), served 1.0000 (at least 0.995) of 3833
+  block 851 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 3955 ms, p95 16523 ms
+  block 851 ok  dedicated premium-1: TTFT p99 59.1 ms (limit 600), served 1.0000 (at least 0.995) of 3833
+  block 851 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 2309 ms, p95 6316 ms
+  block 851 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 851 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 851 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 ok  shared premium-1: TTFT p99 446.0 ms (limit 600), served 1.0000 (at least 0.995) of 3911
+  block 852 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 232; latency to last token p50 7024 ms, p95 15599 ms
+  block 852 ok  dedicated premium-1: TTFT p99 64.8 ms (limit 600), served 1.0000 (at least 0.995) of 3911
+  block 852 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 232; latency to last token p50 2428 ms, p95 4706 ms
+  block 852 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 ok  shared premium-1: TTFT p99 434.7 ms (limit 600), served 1.0000 (at least 0.995) of 3917
+  block 853 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 185; latency to last token p50 3960 ms, p95 9305 ms
+  block 853 ok  dedicated premium-1: TTFT p99 60.6 ms (limit 600), served 1.0000 (at least 0.995) of 3917
+  block 853 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 185; latency to last token p50 2343 ms, p95 5113 ms
+  block 853 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)

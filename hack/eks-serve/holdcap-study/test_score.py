@@ -166,6 +166,14 @@ class ScoreTest(unittest.TestCase):
         verdict, lines = self.r.score()
         self.assertEqual(verdict, "observed on these traces", lines)
 
+    def test_the_callback_lateness_is_reported_apart_and_refused_without_a_callback_time(self):
+        # These rows carry no replay clock, so the reported figure is refused in every cell and the verdict is unmoved.
+        want = self.r.score()
+        verdict, lines, report = score.score_and_report(self.r.run, self.r.traces)
+        self.assertEqual((verdict, lines), want)
+        self.assertEqual(len(report), 6, report)
+        self.assertTrue(all(line.endswith("refused, row 0 has no WroteRequest callback time") for line in report), report)
+
     # Completeness: each makes a block unscorable.
     def test_a_deleted_row(self):
         self.r.set_rows(851, "Off", self.r.rows(851, "Off")[:-1])

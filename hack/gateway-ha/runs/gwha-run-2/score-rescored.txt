@@ -1,0 +1,218 @@
+study gateway-ha-2026-12-12  run gwha-run-2  commit 488328d3344bf23933c477c07c710d730d686802  target kind  reps 3
+
+A. throughput ramp: max sustained RPS per repetition
+  asis    [3000, 3000, 3000]  median 3000  censored [False, False, False]
+  tobe    [6000, 8000, 6000]  median 6000  censored [False, False, False]
+  direct  [16000, 16000, 16000]  median 16000  censored [True, True, True]
+  comparison: tobe better (max sustained RPS: lowest to-be 6000 > highest as-is 3000, and lowest direct 16000 > it)
+  ramp-asis-r1  gateway restarts during the run: {"gwha-gateway-65cbbcc776-8dhtx": {"last_reason": "OOMKilled", "restarts": 2}}
+    process restart: gwha-gateway-65cbbcc776-8dhtx between 1797031909578 and 1797031914744 ms (CPU counter 83.26 -> 0.31 s)
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.838/21.354/21.471 lat p99=58.078 lag p99=1.058 slo=Y 8dhtx:0.032c/42.3Mi
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.918/21.343/21.437 lat p99=58.671 lag p99=1.056 slo=Y 8dhtx:0.05c/44.4Mi
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.77/21.16/21.289 lat p99=59.477 lag p99=1.044 slo=Y 8dhtx:0.077c/45.9Mi
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.88/21.219/21.297 lat p99=60.511 lag p99=1.022 slo=Y 8dhtx:0.131c/46.7Mi
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.744/21.214/21.289 lat p99=61.761 lag p99=0.994 slo=Y 8dhtx:0.229c/52.0Mi
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.736/21.254/21.353 lat p99=62.301 lag p99=1.018 slo=Y 8dhtx:0.341c/55.4Mi
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.684/21.266/21.408 lat p99=61.909 lag p99=0.998 slo=Y 8dhtx:0.433c/58.4Mi
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.918/32.335/39.178 lat p99=79.745 lag p99=1.019 slo=Y 8dhtx:0.498c/69.1Mi
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=31.037/62.125/71.786 lat p99=140.032 lag p99=1.026 slo=Y 8dhtx:0.498c/75.2Mi
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=53.732/83.141/89.207 lat p99=163.948 lag p99=1.035 slo=Y 8dhtx:Nonec/NoneMi
+     4000/s n=100000 err=0.56856 ttft p50/p95/p99=3973.081/5026.107/5178.569 lat p99=5182.053 lag p99=1.057 slo=N 8dhtx:Nonec/NoneMi
+  ramp-asis-r2  gateway restarts during the run: {"gwha-gateway-65cbbcc776-qkp2k": {"last_reason": "OOMKilled", "restarts": 2}}
+    process restart: gwha-gateway-65cbbcc776-qkp2k between 1797035633315 and 1797035638412 ms (CPU counter 80.08 -> 0.33 s)
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.835/21.334/23.447 lat p99=62.868 lag p99=1.078 slo=Y qkp2k:0.03c/27.1Mi
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.599/21.293/21.474 lat p99=59.389 lag p99=1.063 slo=Y qkp2k:0.049c/29.0Mi
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.767/21.26/21.376 lat p99=59.72 lag p99=1.052 slo=Y qkp2k:0.081c/28.9Mi
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.814/21.228/21.323 lat p99=60.855 lag p99=1.024 slo=Y qkp2k:0.133c/31.9Mi
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.67/21.202/21.294 lat p99=61.703 lag p99=0.986 slo=Y qkp2k:0.219c/34.6Mi
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.779/21.231/21.334 lat p99=62.242 lag p99=1.026 slo=Y qkp2k:0.309c/40.2Mi
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.679/21.231/21.344 lat p99=62.198 lag p99=1.023 slo=Y qkp2k:0.375c/42.3Mi
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.857/33.577/43.649 lat p99=90.558 lag p99=1.021 slo=Y qkp2k:0.485c/50.8Mi
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=33.56/66.667/75.995 lat p99=145.1 lag p99=1.025 slo=Y qkp2k:0.499c/60.6Mi
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=49.493/82.358/95.513 lat p99=157.371 lag p99=1.036 slo=Y qkp2k:Nonec/NoneMi
+     4000/s n=100000 err=0.66081 ttft p50/p95/p99=1433.428/2205.76/5308.459 lat p99=5308.475 lag p99=1.056 slo=N qkp2k:Nonec/NoneMi
+  ramp-asis-r3  gateway restarts during the run: {"gwha-gateway-65cbbcc776-2g4kh": {"last_reason": "OOMKilled", "restarts": 2}}
+    process restart: gwha-gateway-65cbbcc776-2g4kh between 1797037068714 and 1797037073772 ms (CPU counter 82.37 -> 0.12 s)
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.562/21.35/21.443 lat p99=58.266 lag p99=1.068 slo=Y 2g4kh:0.026c/41.2Mi
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.574/21.077/21.305 lat p99=58.981 lag p99=1.054 slo=Y 2g4kh:0.05c/42.4Mi
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.903/21.251/21.344 lat p99=59.87 lag p99=1.048 slo=Y 2g4kh:0.08c/43.0Mi
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.832/21.253/21.349 lat p99=60.867 lag p99=1.019 slo=Y 2g4kh:0.141c/46.0Mi
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.693/21.222/21.307 lat p99=61.593 lag p99=0.995 slo=Y 2g4kh:0.227c/49.4Mi
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.732/21.242/21.346 lat p99=62.322 lag p99=1.023 slo=Y 2g4kh:0.323c/52.7Mi
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.69/21.265/21.413 lat p99=61.978 lag p99=1.007 slo=Y 2g4kh:0.428c/58.0Mi
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.841/32.291/43.922 lat p99=88.417 lag p99=1.018 slo=Y 2g4kh:0.482c/64.9Mi
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=31.329/65.652/73.087 lat p99=146.944 lag p99=1.023 slo=Y 2g4kh:0.5c/74.7Mi
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=49.697/80.595/88.452 lat p99=158.693 lag p99=1.035 slo=Y 2g4kh:Nonec/NoneMi
+     4000/s n=100000 err=0.5613 ttft p50/p95/p99=4225.2/5153.368/5239.884 lat p99=5244.27 lag p99=1.057 slo=N 2g4kh:Nonec/NoneMi
+  ramp-tobe-r1  gateway restarts during the run: {"gwha-gateway-64b9d6b595-ddr7p": {"last_reason": null, "restarts": 0}, "gwha-gateway-64b9d6b595-djpw7": {"last_reason": null, "restarts": 0}, "gwha-gateway-64b9d6b595-xkfwd": {"last_reason": null, "restarts": 0}}
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.836/21.309/21.526 lat p99=58.226 lag p99=1.062 slo=Y ddr7p:0.0c/43.5Mi djpw7:0.025c/43.1Mi xkfwd:0.014c/43.6Mi
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.842/21.352/21.532 lat p99=58.979 lag p99=1.054 slo=Y ddr7p:0.025c/46.8Mi djpw7:0.03c/45.9Mi xkfwd:0.014c/44.6Mi
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.794/21.379/21.501 lat p99=60.779 lag p99=1.049 slo=Y ddr7p:0.05c/48.1Mi djpw7:0.051c/46.8Mi xkfwd:0.012c/43.5Mi
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.793/21.359/21.487 lat p99=61.339 lag p99=1.02 slo=Y ddr7p:0.075c/48.3Mi djpw7:0.065c/47.5Mi xkfwd:0.057c/47.5Mi
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.88/21.357/21.453 lat p99=61.618 lag p99=0.993 slo=Y ddr7p:0.152c/50.9Mi djpw7:0.145c/49.5Mi xkfwd:0.099c/46.7Mi
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.759/21.345/21.47 lat p99=61.579 lag p99=1.008 slo=Y ddr7p:0.209c/55.5Mi djpw7:0.184c/50.9Mi xkfwd:0.146c/48.9Mi
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.774/21.374/21.479 lat p99=61.024 lag p99=1.005 slo=Y ddr7p:0.288c/57.5Mi djpw7:0.272c/52.7Mi xkfwd:0.198c/49.9Mi
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.779/21.392/21.512 lat p99=61.025 lag p99=1.031 slo=Y ddr7p:0.344c/58.4Mi djpw7:0.313c/54.2Mi xkfwd:0.26c/52.3Mi
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=20.77/21.386/21.523 lat p99=61.213 lag p99=1.023 slo=Y ddr7p:0.414c/59.4Mi djpw7:0.353c/54.8Mi xkfwd:0.336c/55.1Mi
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=20.758/21.372/21.523 lat p99=61.187 lag p99=1.02 slo=Y ddr7p:0.417c/61.2Mi djpw7:0.424c/61.6Mi xkfwd:0.358c/58.6Mi
+     4000/s n=100000 err=0.0 ttft p50/p95/p99=20.812/27.443/35.841 lat p99=74.428 lag p99=1.019 slo=Y ddr7p:0.492c/67.1Mi djpw7:0.49c/64.5Mi xkfwd:0.489c/63.6Mi
+     5000/s n=125000 err=0.0 ttft p50/p95/p99=21.03/41.299/56.557 lat p99=101.17 lag p99=1.016 slo=Y ddr7p:0.499c/72.8Mi djpw7:0.491c/69.7Mi xkfwd:0.499c/70.8Mi
+     6000/s n=149999 err=0.0 ttft p50/p95/p99=22.592/55.997/64.163 lat p99=129.534 lag p99=1.012 slo=Y ddr7p:0.499c/78.4Mi djpw7:0.499c/74.9Mi xkfwd:0.499c/77.8Mi
+     8000/s n=200000 err=0.17274 ttft p50/p95/p99=103.505/253.178/275.469 lat p99=366.148 lag p99=1.046 slo=N ddr7p:0.475c/105.1Mi djpw7:0.468c/107.2Mi xkfwd:0.488c/102.4Mi
+  ramp-tobe-r2  gateway restarts during the run: {"gwha-gateway-64b9d6b595-9x5ng": {"last_reason": null, "restarts": 0}, "gwha-gateway-64b9d6b595-bswvq": {"last_reason": null, "restarts": 0}, "gwha-gateway-64b9d6b595-ss5mn": {"last_reason": null, "restarts": 0}}
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.811/21.239/21.565 lat p99=58.219 lag p99=1.062 slo=Y 9x5ng:0.016c/44.7Mi bswvq:0.026c/42.6Mi ss5mn:0.0c/42.1Mi
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.83/21.336/21.489 lat p99=58.994 lag p99=1.057 slo=Y 9x5ng:0.024c/44.1Mi bswvq:0.031c/44.2Mi ss5mn:0.013c/43.5Mi
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.857/21.355/21.471 lat p99=60.175 lag p99=1.049 slo=Y 9x5ng:0.028c/43.2Mi bswvq:0.047c/44.7Mi ss5mn:0.033c/44.9Mi
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.762/21.34/21.451 lat p99=61.521 lag p99=1.025 slo=Y 9x5ng:0.06c/45.7Mi bswvq:0.082c/47.4Mi ss5mn:0.057c/46.6Mi
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.876/21.351/21.444 lat p99=61.555 lag p99=0.988 slo=Y 9x5ng:0.133c/48.5Mi bswvq:0.145c/48.9Mi ss5mn:0.113c/47.9Mi
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.778/21.36/21.461 lat p99=61.506 lag p99=1.009 slo=Y 9x5ng:0.202c/51.3Mi bswvq:0.207c/51.6Mi ss5mn:0.159c/51.2Mi
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.78/21.378/21.487 lat p99=61.004 lag p99=1.007 slo=Y 9x5ng:0.248c/51.6Mi bswvq:0.269c/52.3Mi ss5mn:0.232c/52.8Mi
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.763/21.381/21.495 lat p99=61.001 lag p99=1.03 slo=Y 9x5ng:0.309c/53.5Mi bswvq:0.316c/54.0Mi ss5mn:0.279c/54.2Mi
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=20.77/21.385/21.508 lat p99=61.153 lag p99=1.023 slo=Y 9x5ng:0.323c/59.9Mi bswvq:0.38c/59.3Mi ss5mn:0.388c/60.4Mi
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=20.749/21.39/21.537 lat p99=61.188 lag p99=1.019 slo=Y 9x5ng:0.417c/60.9Mi bswvq:0.444c/61.9Mi ss5mn:0.405c/59.9Mi
+     4000/s n=100000 err=0.0 ttft p50/p95/p99=20.864/29.544/37.286 lat p99=75.02 lag p99=1.014 slo=Y 9x5ng:0.49c/63.0Mi bswvq:0.494c/62.7Mi ss5mn:0.496c/64.4Mi
+     5000/s n=125000 err=0.0 ttft p50/p95/p99=21.043/37.466/46.799 lat p99=87.097 lag p99=1.017 slo=Y 9x5ng:0.496c/67.3Mi bswvq:0.499c/67.3Mi ss5mn:0.498c/69.9Mi
+     6000/s n=149999 err=0.0 ttft p50/p95/p99=26.056/55.665/69.376 lat p99=125.294 lag p99=1.017 slo=Y 9x5ng:0.498c/76.4Mi bswvq:0.498c/70.6Mi ss5mn:0.498c/79.5Mi
+     8000/s n=200000 err=0.0 ttft p50/p95/p99=65.417/104.406/161.773 lat p99=176.904 lag p99=1.036 slo=Y 9x5ng:0.499c/96.4Mi bswvq:0.499c/91.2Mi ss5mn:0.5c/95.2Mi
+    10000/s n=250000 err=0.531252 ttft p50/p95/p99=39.23/192.89/259.736 lat p99=372.674 lag p99=1.046 slo=N 9x5ng:0.496c/124.3Mi bswvq:0.49c/86.0Mi ss5mn:0.372c/125.6Mi
+  ramp-tobe-r3  gateway restarts during the run: {"gwha-gateway-64b9d6b595-2g4ct": {"last_reason": null, "restarts": 0}, "gwha-gateway-64b9d6b595-5z5nc": {"last_reason": null, "restarts": 0}, "gwha-gateway-64b9d6b595-zn88c": {"last_reason": null, "restarts": 0}}
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.956/21.379/21.607 lat p99=58.75 lag p99=1.068 slo=Y 2g4ct:0.003c/42.6Mi 5z5nc:0.016c/42.0Mi zn88c:0.026c/41.1Mi
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.991/21.491/21.679 lat p99=59.067 lag p99=1.044 slo=Y 2g4ct:0.034c/41.5Mi 5z5nc:0.013c/43.4Mi zn88c:0.023c/42.5Mi
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.909/21.409/21.549 lat p99=60.446 lag p99=1.053 slo=Y 2g4ct:0.054c/43.6Mi 5z5nc:0.021c/44.6Mi zn88c:0.047c/44.2Mi
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.788/21.35/21.468 lat p99=61.591 lag p99=1.029 slo=Y 2g4ct:0.088c/46.0Mi 5z5nc:0.056c/44.7Mi zn88c:0.066c/44.8Mi
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.884/21.369/21.478 lat p99=61.606 lag p99=0.996 slo=Y 2g4ct:0.135c/47.0Mi 5z5nc:0.128c/46.9Mi zn88c:0.142c/46.7Mi
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.79/21.377/21.491 lat p99=61.448 lag p99=1.01 slo=Y 2g4ct:0.194c/50.1Mi 5z5nc:0.219c/49.1Mi zn88c:0.175c/49.0Mi
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.781/21.379/21.502 lat p99=61.063 lag p99=1.007 slo=Y 2g4ct:0.25c/52.3Mi 5z5nc:0.255c/50.2Mi zn88c:0.236c/48.2Mi
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.769/21.391/21.527 lat p99=61.019 lag p99=1.024 slo=Y 2g4ct:0.297c/28.1Mi 5z5nc:0.294c/49.6Mi zn88c:0.311c/50.7Mi
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=20.759/21.386/21.532 lat p99=61.182 lag p99=1.025 slo=Y 2g4ct:0.344c/34.8Mi 5z5nc:0.364c/53.3Mi zn88c:0.376c/54.4Mi
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=20.751/21.385/21.559 lat p99=61.252 lag p99=1.022 slo=Y 2g4ct:0.43c/38.2Mi 5z5nc:0.413c/55.3Mi zn88c:0.419c/56.1Mi
+     4000/s n=100000 err=0.0 ttft p50/p95/p99=20.903/33.057/38.757 lat p99=77.453 lag p99=1.014 slo=Y 2g4ct:0.496c/41.3Mi 5z5nc:0.493c/60.9Mi zn88c:0.493c/62.1Mi
+     5000/s n=125000 err=0.0 ttft p50/p95/p99=21.027/37.34/42.885 lat p99=85.092 lag p99=1.016 slo=Y 2g4ct:0.496c/47.2Mi 5z5nc:0.497c/64.9Mi zn88c:0.499c/65.5Mi
+     6000/s n=149999 err=0.0 ttft p50/p95/p99=24.637/55.402/71.385 lat p99=121.093 lag p99=1.011 slo=Y 2g4ct:0.499c/56.1Mi 5z5nc:0.499c/72.6Mi zn88c:0.499c/75.9Mi
+     8000/s n=200000 err=0.04923 ttft p50/p95/p99=92.474/193.13/267.353 lat p99=336.71 lag p99=1.044 slo=N 2g4ct:0.5c/93.4Mi 5z5nc:0.499c/121.6Mi zn88c:0.5c/115.6Mi
+  ramp-direct-r1  gateway restarts during the run: {}
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.691/21.012/21.14 lat p99=57.791 lag p99=1.067 slo=Y 
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.824/21.126/21.162 lat p99=58.237 lag p99=1.053 slo=Y 
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.313/21.103/21.159 lat p99=58.877 lag p99=1.039 slo=Y 
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.503/20.807/20.971 lat p99=59.062 lag p99=1.025 slo=Y 
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.869/21.108/21.15 lat p99=60.368 lag p99=1.013 slo=Y 
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.258/21.116/21.156 lat p99=60.584 lag p99=1.043 slo=Y 
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.339/20.984/21.127 lat p99=60.772 lag p99=1.048 slo=Y 
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.427/20.882/21.099 lat p99=60.918 lag p99=1.055 slo=Y 
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=20.582/20.961/21.117 lat p99=61.37 lag p99=1.059 slo=Y 
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=20.695/20.975/21.124 lat p99=61.528 lag p99=1.061 slo=Y 
+     4000/s n=100000 err=0.0 ttft p50/p95/p99=20.853/21.147/21.211 lat p99=62.383 lag p99=1.061 slo=Y 
+     5000/s n=125000 err=0.0 ttft p50/p95/p99=20.325/21.141/21.223 lat p99=62.616 lag p99=1.049 slo=Y 
+     6000/s n=149999 err=0.0 ttft p50/p95/p99=20.416/21.087/21.222 lat p99=62.548 lag p99=1.052 slo=Y 
+     8000/s n=200000 err=0.0 ttft p50/p95/p99=20.513/21.114/21.264 lat p99=62.298 lag p99=1.055 slo=Y 
+    10000/s n=250000 err=0.0 ttft p50/p95/p99=20.533/21.137/21.518 lat p99=60.443 lag p99=1.058 slo=Y 
+    12000/s n=299999 err=0.0 ttft p50/p95/p99=20.539/21.217/21.941 lat p99=60.156 lag p99=1.066 slo=Y 
+    16000/s n=400000 err=0.0 ttft p50/p95/p99=20.569/21.382/22.87 lat p99=61.804 lag p99=1.255 slo=Y 
+  ramp-direct-r2  gateway restarts during the run: {}
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.706/21.032/21.154 lat p99=57.797 lag p99=1.03 slo=Y 
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.985/21.14/21.185 lat p99=57.981 lag p99=1.037 slo=Y 
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.437/21.102/21.168 lat p99=59.014 lag p99=1.043 slo=Y 
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.5/20.84/21.006 lat p99=59.146 lag p99=1.029 slo=Y 
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.876/21.111/21.152 lat p99=60.335 lag p99=1.011 slo=Y 
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.272/21.114/21.159 lat p99=60.618 lag p99=1.045 slo=Y 
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.358/20.975/21.128 lat p99=60.838 lag p99=1.048 slo=Y 
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.454/20.88/21.096 lat p99=60.889 lag p99=1.052 slo=Y 
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=20.641/21.004/21.137 lat p99=61.48 lag p99=1.059 slo=Y 
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=20.752/21.016/21.134 lat p99=61.657 lag p99=1.063 slo=Y 
+     4000/s n=100000 err=0.0 ttft p50/p95/p99=20.803/21.157/21.218 lat p99=62.434 lag p99=1.057 slo=Y 
+     5000/s n=125000 err=0.0 ttft p50/p95/p99=20.337/21.135/21.218 lat p99=62.612 lag p99=1.044 slo=Y 
+     6000/s n=149999 err=0.0 ttft p50/p95/p99=20.413/21.123/21.227 lat p99=62.561 lag p99=1.052 slo=Y 
+     8000/s n=200000 err=0.0 ttft p50/p95/p99=20.506/21.136/21.296 lat p99=61.573 lag p99=1.057 slo=Y 
+    10000/s n=250000 err=0.0 ttft p50/p95/p99=20.568/21.151/21.466 lat p99=60.679 lag p99=1.06 slo=Y 
+    12000/s n=299999 err=0.0 ttft p50/p95/p99=20.468/21.212/21.891 lat p99=60.147 lag p99=1.068 slo=Y 
+    16000/s n=400000 err=0.0 ttft p50/p95/p99=20.519/21.293/22.549 lat p99=61.499 lag p99=1.115 slo=Y 
+  ramp-direct-r3  gateway restarts during the run: {}
+       50/s n=1250   err=0.0 ttft p50/p95/p99=20.671/20.965/21.073 lat p99=57.687 lag p99=1.056 slo=Y 
+      100/s n=2500   err=0.0 ttft p50/p95/p99=20.767/21.133/21.173 lat p99=58.208 lag p99=1.052 slo=Y 
+      200/s n=5000   err=0.0 ttft p50/p95/p99=20.419/21.074/21.139 lat p99=58.665 lag p99=1.044 slo=Y 
+      400/s n=10000  err=0.0 ttft p50/p95/p99=20.479/20.759/20.915 lat p99=58.907 lag p99=1.025 slo=Y 
+      800/s n=20000  err=0.0 ttft p50/p95/p99=20.838/21.088/21.139 lat p99=60.223 lag p99=1.012 slo=Y 
+     1200/s n=29999  err=0.0 ttft p50/p95/p99=20.285/21.117/21.154 lat p99=60.507 lag p99=1.044 slo=Y 
+     1600/s n=40000  err=0.0 ttft p50/p95/p99=20.307/21.013/21.131 lat p99=60.667 lag p99=1.051 slo=Y 
+     2000/s n=50000  err=0.0 ttft p50/p95/p99=20.395/20.887/21.101 lat p99=60.796 lag p99=1.055 slo=Y 
+     2500/s n=62500  err=0.0 ttft p50/p95/p99=20.571/20.955/21.112 lat p99=61.272 lag p99=1.058 slo=Y 
+     3000/s n=74999  err=0.0 ttft p50/p95/p99=20.675/20.959/21.116 lat p99=61.457 lag p99=1.056 slo=Y 
+     4000/s n=100000 err=0.0 ttft p50/p95/p99=20.876/21.14/21.204 lat p99=62.318 lag p99=1.058 slo=Y 
+     5000/s n=125000 err=0.0 ttft p50/p95/p99=20.318/21.139/21.219 lat p99=62.615 lag p99=1.043 slo=Y 
+     6000/s n=149999 err=0.0 ttft p50/p95/p99=20.41/21.108/21.227 lat p99=62.529 lag p99=1.051 slo=Y 
+     8000/s n=200000 err=0.0 ttft p50/p95/p99=20.523/21.128/21.271 lat p99=61.822 lag p99=1.055 slo=Y 
+    10000/s n=250000 err=0.0 ttft p50/p95/p99=20.534/21.139/21.542 lat p99=60.735 lag p99=1.058 slo=Y 
+    12000/s n=299999 err=0.0 ttft p50/p95/p99=20.563/21.202/21.976 lat p99=60.335 lag p99=1.064 slo=Y 
+    16000/s n=400000 err=0.0 ttft p50/p95/p99=20.552/21.355/22.79 lat p99=61.708 lag p99=1.197 slo=Y 
+
+B_podkill
+  podkill-asis-r1: {"after_n": 3989, "baseline_errors": 0, "baseline_n": 1511, "failed": 580, "failed_by": {"timeout": 554, "transport": 26}, "recovered_in_window": true, "recovery_s": 11.0}
+  podkill-asis-r2: {"after_n": 3989, "baseline_errors": 0, "baseline_n": 1511, "failed": 610, "failed_by": {"timeout": 577, "transport": 33}, "recovered_in_window": true, "recovery_s": 11.0}
+  podkill-asis-r3: {"after_n": 3989, "baseline_errors": 0, "baseline_n": 1511, "failed": 624, "failed_by": {"timeout": 595, "transport": 29}, "recovered_in_window": true, "recovery_s": 12.0}
+  podkill-tobe-r1: {"after_n": 3989, "baseline_errors": 0, "baseline_n": 1511, "failed": 0, "failed_by": {}, "recovered_in_window": true, "recovery_s": 0.0}
+  podkill-tobe-r2: {"after_n": 3989, "baseline_errors": 0, "baseline_n": 1511, "failed": 0, "failed_by": {}, "recovered_in_window": true, "recovery_s": 0.0}
+  podkill-tobe-r3: {"after_n": 3989, "baseline_errors": 0, "baseline_n": 1511, "failed": 0, "failed_by": {}, "recovered_in_window": true, "recovery_s": 0.0}
+  comparison: {"failed": {"verdict": "tobe better", "why": "pod kill failed: largest tobe 0 < smallest asis 580"}, "recovery_s": {"verdict": "tobe better", "why": "pod kill recovery_s: largest tobe 0.0 < smallest asis 11.0"}}
+  not_recovered_in_window: {"asis": 0, "tobe": 0}
+
+C_rolling
+  rolling-asis-r1: {"after_n": 7495, "baseline_errors": 0, "baseline_n": 1005, "errors_after_warmup": 600, "failed": 600, "failed_by": {"timeout": 573, "transport": 27}, "n_after_warmup": 8500, "recovered_in_window": true, "recovery_s": 11.0, "rollout_complete_s": 26.046}
+  rolling-asis-r2: {"after_n": 7495, "baseline_errors": 0, "baseline_n": 1005, "errors_after_warmup": 651, "failed": 651, "failed_by": {"timeout": 622, "transport": 29}, "n_after_warmup": 8500, "recovered_in_window": true, "recovery_s": 12.0, "rollout_complete_s": 26.522}
+  rolling-asis-r3: {"after_n": 7495, "baseline_errors": 0, "baseline_n": 1005, "errors_after_warmup": 608, "failed": 608, "failed_by": {"timeout": 582, "transport": 26}, "n_after_warmup": 8500, "recovered_in_window": true, "recovery_s": 10.0, "rollout_complete_s": 26.124}
+  rolling-tobe-r1: {"after_n": 7495, "baseline_errors": 0, "baseline_n": 1005, "errors_after_warmup": 0, "failed": 0, "failed_by": {}, "n_after_warmup": 8500, "recovered_in_window": true, "recovery_s": 0.0, "rollout_complete_s": 48.273}
+  rolling-tobe-r2: {"after_n": 7495, "baseline_errors": 0, "baseline_n": 1005, "errors_after_warmup": 1, "failed": 1, "failed_by": {"transport": 1}, "n_after_warmup": 8500, "recovered_in_window": true, "recovery_s": 17.0, "rollout_complete_s": 48.245}
+  rolling-tobe-r3: {"after_n": 7495, "baseline_errors": 0, "baseline_n": 1005, "errors_after_warmup": 0, "failed": 0, "failed_by": {}, "n_after_warmup": 8500, "recovered_in_window": true, "recovery_s": 0.0, "rollout_complete_s": 48.692}
+  verdict: {"asis": {"errors": [600, 651, 608], "zero_downtime": "no"}, "tobe": {"errors": [0, 1, 0], "zero_downtime": "no"}}
+
+D_rediskill
+  rediskill-tobe-r1: {"after_n": 6991, "availability": true, "baseline_errors": 0, "baseline_n": 1509, "completed_while_down": 0, "down": {"completed": 0, "n": 4, "refused_by_gate": 4}, "exposure": false, "failed": 202, "failed_by": {"http_5xx:rate_limit_unavailable": 202}, "inconclusive": "the fault was not exercised", "outage_s": 0.488, "pass": false, "recovered_in_window": true, "recovery_s": 3.0, "refusals": {"rate_limit_unavailable": 202}, "safety": true}
+  rediskill-tobe-r2: {"after_n": 6991, "availability": true, "baseline_errors": 0, "baseline_n": 1509, "completed_while_down": 0, "down": {"completed": 0, "n": 108, "refused_by_gate": 108}, "exposure": true, "failed": 303, "failed_by": {"http_5xx:rate_limit_unavailable": 303}, "outage_s": 1.583, "pass": true, "recovered_in_window": true, "recovery_s": 4.0, "refusals": {"rate_limit_unavailable": 303}, "safety": true}
+  rediskill-tobe-r3: {"after_n": 6991, "availability": true, "baseline_errors": 0, "baseline_n": 1509, "completed_while_down": 0, "down": {"completed": 0, "n": 4, "refused_by_gate": 4}, "exposure": false, "failed": 202, "failed_by": {"http_5xx:rate_limit_unavailable": 202}, "inconclusive": "the fault was not exercised", "outage_s": 0.485, "pass": false, "recovered_in_window": true, "recovery_s": 3.0, "refusals": {"rate_limit_unavailable": 202}, "safety": true}
+  rediskillcap-tobe-r1: {"after_n": 6996, "availability": true, "baseline_errors": 0, "baseline_n": 1504, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 4, "refused_by_gate": 4}, "exposure": false, "failed": 1223, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 222}, "hold": {"completed": 0, "n": 914, "refused_by_gate": 914}, "inconclusive": "the fault was not exercised", "outage_s": 0.488, "pass": false, "recovered_in_window": true, "recovery_s": 13.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 222}, "safety": true}
+  rediskillcap-tobe-r2: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 108, "refused_by_gate": 108}, "exposure": true, "failed": 1319, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 318}, "hold": {"completed": 0, "n": 913, "refused_by_gate": 913}, "outage_s": 1.583, "pass": true, "recovered_in_window": true, "recovery_s": 14.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 318}, "safety": true}
+  rediskillcap-tobe-r3: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 4, "refused_by_gate": 4}, "exposure": false, "failed": 1225, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 224}, "hold": {"completed": 0, "n": 914, "refused_by_gate": 914}, "inconclusive": "the fault was not exercised", "outage_s": 0.485, "pass": false, "recovered_in_window": true, "recovery_s": 13.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 224}, "safety": true}
+  verdict: "inconclusive"
+
+E_capkill
+  capkill-tobe-r1: {"availability": true, "cap": 20, "completed": 137, "exposure": true, "lease_lost_cuts": 0, "pass": true, "peak_in_flight": 20, "refusals": {"inflight_recovering": 385, "inflight_unavailable": 79}, "safety": true, "spanning_streams": 16, "stub_served": 137}
+  capkill-tobe-r2: {"availability": true, "cap": 20, "completed": 138, "exposure": true, "lease_lost_cuts": 0, "pass": true, "peak_in_flight": 20, "refusals": {"inflight_recovering": 384, "inflight_unavailable": 80}, "safety": true, "spanning_streams": 16, "stub_served": 138}
+  capkill-tobe-r3: {"availability": true, "cap": 20, "completed": 138, "exposure": true, "lease_lost_cuts": 0, "pass": true, "peak_in_flight": 20, "refusals": {"inflight_recovering": 392, "inflight_unavailable": 94}, "safety": true, "spanning_streams": 16, "stub_served": 138}
+  verdict: "pass"
+
+F_redisfreeze
+  redisfreeze-tobe-r1: {"after_n": 3992, "availability": true, "baseline_errors": 0, "baseline_n": 1508, "completed_while_frozen": 0, "exposure": true, "failed": 944, "failed_by": {"http_5xx:rate_limit_unavailable": 944}, "frozen": {"completed": 0, "n": 771, "refused_by_gate": 771}, "frozen_window_s": 7.714, "pass": true, "recovered_in_window": true, "recovery_s": 10.0, "refusals": {"rate_limit_unavailable": 944}, "safety": true}
+  redisfreeze-tobe-r2: {"after_n": 3991, "availability": true, "baseline_errors": 0, "baseline_n": 1509, "completed_while_frozen": 0, "exposure": true, "failed": 946, "failed_by": {"http_5xx:rate_limit_unavailable": 946}, "frozen": {"completed": 0, "n": 770, "refused_by_gate": 770}, "frozen_window_s": 7.704, "pass": true, "recovered_in_window": true, "recovery_s": 10.0, "refusals": {"rate_limit_unavailable": 946}, "safety": true}
+  redisfreeze-tobe-r3: {"after_n": 3990, "availability": true, "baseline_errors": 0, "baseline_n": 1510, "completed_while_frozen": 0, "exposure": true, "failed": 948, "failed_by": {"http_5xx:rate_limit_unavailable": 948}, "frozen": {"completed": 0, "n": 770, "refused_by_gate": 770}, "frozen_window_s": 7.7, "pass": true, "recovered_in_window": true, "recovery_s": 10.0, "refusals": {"rate_limit_unavailable": 948}, "safety": true}
+  redisfreezecap-tobe-r1: {"after_n": 3995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_while_frozen": 0, "exposure": true, "failed": 959, "failed_by": {"http_5xx:inflight_unavailable": 959}, "frozen": {"completed": 0, "n": 772, "refused_by_gate": 772}, "frozen_window_s": 7.714, "pass": true, "recovered_in_window": true, "recovery_s": 10.0, "refusals": {"inflight_unavailable": 959}, "safety": true}
+  redisfreezecap-tobe-r2: {"after_n": 3995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_while_frozen": 0, "exposure": true, "failed": 805, "failed_by": {"http_5xx:inflight_unavailable": 805}, "frozen": {"completed": 0, "n": 770, "refused_by_gate": 770}, "frozen_window_s": 7.704, "pass": true, "recovered_in_window": true, "recovery_s": 9.0, "refusals": {"inflight_unavailable": 805}, "safety": true}
+  redisfreezecap-tobe-r3: {"after_n": 3995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_while_frozen": 0, "exposure": true, "failed": 1010, "failed_by": {"http_5xx:inflight_unavailable": 1010}, "frozen": {"completed": 0, "n": 770, "refused_by_gate": 770}, "frozen_window_s": 7.7, "pass": true, "recovered_in_window": true, "recovery_s": 11.0, "refusals": {"inflight_unavailable": 1010}, "safety": true}
+  verdict: "pass"
+
+G_ratelimit
+  ratelimit-asis-r1: {"admitted": 609, "availability": true, "bound": 609.67, "client_completed": 609, "envelope": {"count": 0, "excess": 0.0, "from_ms": null}, "exposure": true, "pass": true, "ratio": 0.999, "refused_429": 1191, "replicas": {"ok": true, "per_pod": {"gwha-gateway-764cfb6d8b-47r56": 1800}}, "safety": true}
+  ratelimit-asis-r2: {"admitted": 609, "availability": true, "bound": 609.669, "client_completed": 609, "envelope": {"count": 0, "excess": 0.0, "from_ms": null}, "exposure": true, "pass": true, "ratio": 0.999, "refused_429": 1172, "replicas": {"ok": true, "per_pod": {"gwha-gateway-5d9bfd9d6b-bprbt": 1781}}, "safety": true}
+  ratelimit-asis-r3: {"admitted": 609, "availability": true, "bound": 609.669, "client_completed": 609, "envelope": {"count": 0, "excess": 0.0, "from_ms": null}, "exposure": true, "pass": true, "ratio": 0.999, "refused_429": 1191, "replicas": {"ok": true, "per_pod": {"gwha-gateway-689ff6787b-vw6rs": 1800}}, "safety": true}
+  ratelimit-tobe-r1: {"admitted": 609, "availability": true, "bound": 609.672, "client_completed": 609, "envelope": {"count": 0, "excess": 0.0, "from_ms": null}, "exposure": true, "pass": true, "ratio": 0.999, "refused_429": 1191, "replicas": {"ok": true, "per_pod": {"gwha-gateway-cf9656769-29hbs": 619, "gwha-gateway-cf9656769-j4w95": 589, "gwha-gateway-cf9656769-mdj4b": 592}}, "safety": true}
+  ratelimit-tobe-r2: {"admitted": 609, "availability": true, "bound": 609.67, "client_completed": 609, "envelope": {"count": 0, "excess": 0.0, "from_ms": null}, "exposure": true, "pass": true, "ratio": 0.999, "refused_429": 1191, "replicas": {"ok": true, "per_pod": {"gwha-gateway-6fdf747686-55qfd": 597, "gwha-gateway-6fdf747686-nvnhj": 592, "gwha-gateway-6fdf747686-pzdrz": 611}}, "safety": true}
+  ratelimit-tobe-r3: {"admitted": 609, "availability": true, "bound": 609.67, "client_completed": 609, "envelope": {"count": 0, "excess": 0.0, "from_ms": null}, "exposure": true, "pass": true, "ratio": 0.999, "refused_429": 1191, "replicas": {"ok": true, "per_pod": {"gwha-gateway-6d8c95f6b6-94qbz": 555, "gwha-gateway-6d8c95f6b6-b9h5s": 646, "gwha-gateway-6d8c95f6b6-j94zg": 599}}, "safety": true}
+  ratelimit-control-r1: {"admitted": 1748, "availability": true, "bound": 609.669, "client_completed": 1748, "envelope": {"count": 1748, "excess": 1137.107, "from_ms": 1797033481566.401}, "exposure": true, "pass": false, "ratio": 2.867, "refused_429": 52, "replicas": {"ok": true, "per_pod": {"gwha-gateway-65cbbcc776-8dszr": 585, "gwha-gateway-65cbbcc776-c8vlz": 601, "gwha-gateway-65cbbcc776-h5cqj": 614}}, "safety": false}
+  ratelimit-control-r2: {"admitted": 1743, "availability": true, "bound": 609.671, "client_completed": 1743, "envelope": {"count": 1743, "excess": 1132.111, "from_ms": 1797036084798.349}, "exposure": true, "pass": false, "ratio": 2.859, "refused_429": 57, "replicas": {"ok": true, "per_pod": {"gwha-gateway-65cbbcc776-2rvb9": 576, "gwha-gateway-65cbbcc776-mdx8c": 614, "gwha-gateway-65cbbcc776-sj464": 610}}, "safety": false}
+  ratelimit-control-r3: {"admitted": 1758, "availability": true, "bound": 609.67, "client_completed": 1758, "envelope": {"count": 1758, "excess": 1147.108, "from_ms": 1797038694172.848}, "exposure": true, "pass": false, "ratio": 2.884, "refused_429": 42, "replicas": {"ok": true, "per_pod": {"gwha-gateway-65cbbcc776-gmcbt": 607, "gwha-gateway-65cbbcc776-qn4j6": 583, "gwha-gateway-65cbbcc776-tjxwb": 610}}, "safety": false}
+  verdict: {"asis": "pass", "control": "fail", "tobe": "pass"}
+
+H_cap
+  cap-asis-r1: {"availability": true, "cap": 20, "completed": 1146, "exposure": true, "pass": true, "peak_in_flight": 20, "refused_429": 1254, "replicas": {"ok": true, "per_pod": {"gwha-gateway-764cfb6d8b-47r56": 2400}}, "safety": true, "stub_served": 1146}
+  cap-asis-r2: {"availability": true, "cap": 20, "completed": 1142, "exposure": true, "pass": true, "peak_in_flight": 20, "refused_429": 1258, "replicas": {"ok": true, "per_pod": {"gwha-gateway-5d9bfd9d6b-bprbt": 2400}}, "safety": true, "stub_served": 1142}
+  cap-asis-r3: {"availability": true, "cap": 20, "completed": 1146, "exposure": true, "pass": true, "peak_in_flight": 20, "refused_429": 1254, "replicas": {"ok": true, "per_pod": {"gwha-gateway-689ff6787b-vw6rs": 2400}}, "safety": true, "stub_served": 1146}
+  cap-tobe-r1: {"availability": true, "cap": 20, "completed": 1146, "exposure": true, "pass": true, "peak_in_flight": 20, "refused_429": 1254, "replicas": {"ok": true, "per_pod": {"gwha-gateway-cf9656769-29hbs": 795, "gwha-gateway-cf9656769-j4w95": 803, "gwha-gateway-cf9656769-mdj4b": 802}}, "safety": true, "stub_served": 1146}
+  cap-tobe-r2: {"availability": true, "cap": 20, "completed": 1146, "exposure": true, "pass": true, "peak_in_flight": 20, "refused_429": 1254, "replicas": {"ok": true, "per_pod": {"gwha-gateway-6fdf747686-55qfd": 811, "gwha-gateway-6fdf747686-nvnhj": 792, "gwha-gateway-6fdf747686-pzdrz": 797}}, "safety": true, "stub_served": 1146}
+  cap-tobe-r3: {"availability": true, "cap": 20, "completed": 1146, "exposure": true, "pass": true, "peak_in_flight": 20, "refused_429": 1254, "replicas": {"ok": true, "per_pod": {"gwha-gateway-6d8c95f6b6-94qbz": 808, "gwha-gateway-6d8c95f6b6-b9h5s": 781, "gwha-gateway-6d8c95f6b6-j94zg": 811}}, "safety": true, "stub_served": 1146}
+  cap-control-r1: {"availability": true, "cap": 20, "completed": 2375, "exposure": true, "pass": false, "peak_in_flight": 42, "refused_429": 25, "replicas": {"ok": true, "per_pod": {"gwha-gateway-65cbbcc776-8dszr": 846, "gwha-gateway-65cbbcc776-c8vlz": 745, "gwha-gateway-65cbbcc776-h5cqj": 809}}, "safety": false, "stub_served": 2375}
+  cap-control-r2: {"availability": true, "cap": 20, "completed": 2373, "exposure": true, "pass": false, "peak_in_flight": 42, "refused_429": 27, "replicas": {"ok": true, "per_pod": {"gwha-gateway-65cbbcc776-2rvb9": 788, "gwha-gateway-65cbbcc776-mdx8c": 798, "gwha-gateway-65cbbcc776-sj464": 814}}, "safety": false, "stub_served": 2373}
+  cap-control-r3: {"availability": true, "cap": 20, "completed": 2370, "exposure": true, "pass": false, "peak_in_flight": 42, "refused_429": 30, "replicas": {"ok": true, "per_pod": {"gwha-gateway-65cbbcc776-gmcbt": 792, "gwha-gateway-65cbbcc776-qn4j6": 835, "gwha-gateway-65cbbcc776-tjxwb": 773}}, "safety": false, "stub_served": 2370}
+  verdict: {"asis": "pass", "control": "fail", "tobe": "pass"}
+
+INCONCLUSIVE: rediskill-tobe-r1: the fault was not exercised
+INCONCLUSIVE: rediskill-tobe-r3: the fault was not exercised
+INCONCLUSIVE: rediskillcap-tobe-r1: the fault was not exercised
+INCONCLUSIVE: rediskillcap-tobe-r3: the fault was not exercised

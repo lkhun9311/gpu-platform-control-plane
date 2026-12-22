@@ -30,6 +30,7 @@ SCRIPTS=(
   hack/test/rehearse-train-session.sh hack/usage-ledger-kind.sh hack/gateway-alert-delivery.sh hack/gpu-alert-delivery.sh
   hack/tracing-kind.sh hack/kserve-backend-kind.sh hack/test/rehearse-four-gpu.sh hack/eks-serve/gpu-case/rehearse-triton-kind.sh
   hack/e2e-kind/run.sh hack/control-api-tracing-kind.sh hack/engine-weight-cache-kind.sh
+  hack/model-release/grpc-rehearse-kind.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.

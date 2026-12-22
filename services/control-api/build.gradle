@@ -117,3 +117,11 @@ tasks.named('test') {
         exceptionFormat 'full'
     }
 }
+
+// The kind rehearsal's ModelReleaseService client (hack/model-release/grpc-rehearse-kind.sh), from the test source set
+// so the service's image carries no client.
+tasks.register('releaseCli', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt'
+    standardInput = System.in
+}

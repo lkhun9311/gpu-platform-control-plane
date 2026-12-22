@@ -53,7 +53,7 @@ case "${1:-} ${2:-}" in
       exit 254
     }
     date +%s >"$state/killed/$id"
-    printf 'TERMINATINGINSTANCES\t%s\nCURRENTSTATE\t32\tshutting-down\nPREVIOUSSTATE\t16\trunning\n' "$id"
+    printf '{"TerminatingInstances":[{"InstanceId":"%s","CurrentState":{"Code":32,"Name":"shutting-down"},"PreviousState":{"Code":16,"Name":"running"}}]}\n' "$id"
     ;;
   "ec2 describe-instances")
     id="$(arg --instance-ids)" || {

@@ -57,7 +57,7 @@ Read from the bundled UCX source (v1.23.0, the version in `nixl_cu13` 1.5.2) and
 
 ## Result, 2026-12-08: the guard refused, so no P/D number is reported
 
-Seed 2 ran On-Demand on `i-079fc86296559adfb` in ap-northeast-2a, launched at 14:38:32Z and confirmed terminated at 14:49:28Z; evidence in [`../../hack/gpu-kit-runs/2026-12-08-pd-cudaipc-s2-od/`](../../hack/gpu-kit-runs/2026-12-08-pd-cudaipc-s2-od/).
+Seed 2 ran On-Demand on `<instance-id>` in ap-northeast-2a, launched at 14:38:32Z and confirmed terminated at 14:49:28Z; evidence in [`../../hack/gpu-kit-runs/2026-12-08-pd-cudaipc-s2-od/`](../../hack/gpu-kit-runs/2026-12-08-pd-cudaipc-s2-od/).
 
 - **Guard:** `NOT CUDA_IPC` for PD11, 108.2 s into the plan (`run/results/plan.log`).
   The consumer's UCX table for "remote memory read by ucp_get*(multi) into cuda/GPU0 from cuda" has one row, `0..inf`, software emulation over `tcp/lo` (`run/results/transport-guard-PD11.json`).
