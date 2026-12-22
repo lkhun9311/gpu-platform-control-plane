@@ -117,6 +117,10 @@ type doneLine struct {
 	// complete one (issue #571).
 	// Absent for a response that ran to its end.
 	CutShort string `json:"cutShort,omitempty"`
+	// The endpoint picker's choice, the Pod that answered and the picker's name for the question, as on the response; absent without a picker.
+	EndpointPicked string `json:"endpointPicked,omitempty"`
+	EndpointServed string `json:"endpointServed,omitempty"`
+	EndpointPickID string `json:"endpointPickId,omitempty"`
 }
 
 // nanos keeps an unreached stage at zero rather than at the zero Time's large negative Unix value.
@@ -336,6 +340,8 @@ func (tr *requestTrace) finish() {
 	l.ReleasedUnixNanos = nanos(tr.t.released)
 	l.FirstContentUnixNanos = nanos(tr.t.firstContent)
 	l.EndedUnixNanos = nanos(tr.t.ended)
+	h := tr.status.Header()
+	l.EndpointPicked, l.EndpointServed, l.EndpointPickID = h.Get(HeaderEndpointPicked), h.Get(HeaderEndpointServed), h.Get(HeaderEndpointPickID)
 	// A failed write cannot be answered to a client that has already been served; the analysis finds the
 	// missing line by its join and treats the arm as ineligible, which is the outcome a lost line must have.
 	if tr.rec != nil {

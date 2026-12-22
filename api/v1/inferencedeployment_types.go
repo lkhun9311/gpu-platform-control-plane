@@ -18,6 +18,7 @@ package v1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // EDIT THIS FILE!
@@ -135,10 +136,10 @@ type InferenceDeploymentSpec struct {
 	// endpointSelection names who chooses the engine Pod inside this deployment: Service or Delegated.
 	// Absent is Service, where the same-name Service spreads requests over the ready Pods.
 	// Delegated also renders a Gateway API inference extension InferencePool of this name, selecting exactly this deployment's serving Pods, and one llm-d endpoint picker for it, <name>-epp.
-	// The gateway does not send requests through that picker yet; it keeps using the Service, so turning this on or off moves no traffic.
+	// Once status.endpointSelection says Delegated, the gateway sends each request to the engine that picker names and refuses the request when it gets no answer; it does not go back to the Service.
 	// The DelegatedRoutingReady condition says whether the pool and its picker are in place, and Available keeps describing the engines alone.
 	// It is separate from routing.policy, which chooses among deployments rather than among one deployment's Pods.
-	// docs/superpowers/specs/2026-12-22-delegated-routing-design.md says what is rendered and what a tenant can change.
+	// docs/superpowers/specs/2026-12-22-delegated-routing-design.md says what is rendered and what a tenant can change, and 2026-12-22-delegated-traffic-design.md how requests use it.
 	// +kubebuilder:validation:Enum=Service;Delegated
 	// +optional
 	EndpointSelection string `json:"endpointSelection,omitempty"`
@@ -203,6 +204,13 @@ const ConditionAvailable = "Available"
 // It exists only while spec.endpointSelection is Delegated, or while what that rendered is still being removed.
 // It says nothing about the engines: a picker with no ready engine behind it is still ready.
 const ConditionDelegatedRoutingReady = "DelegatedRoutingReady"
+
+// ReasonDelegatedRoutingConflict is the DelegatedRoutingReady=False reason for an object of the picker's or the pool's name this InferenceDeployment does not own.
+// The gateway asks no picker of a deployment that reports this; before it is reported, status.endpointPickerServiceUID already keeps prompts from a Service made in the picker's place.
+const ReasonDelegatedRoutingConflict = "DelegatedRoutingConflict"
+
+// EndpointPickerSuffix names the endpoint picker's objects after the deployment, <name>-epp.
+const EndpointPickerSuffix = "-epp"
 
 // ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
@@ -478,6 +486,25 @@ type InferenceDeploymentStatus struct {
 	// admission is the admission in force for this deployment; absent when the spec asks for none.
 	// +optional
 	Admission *InferenceAdmissionStatus `json:"admission,omitempty"`
+
+	// endpointSelection is the selection in force, which is not always the one asked for.
+	// It becomes Delegated when the endpoint picker is first ready, so turning the mode on refuses nobody while the picker starts.
+	// It then stays Delegated until spec.endpointSelection turns the mode off, whatever becomes of the picker, so a picker that fails is never replaced by the Service.
+	// Absent is Service.
+	// +kubebuilder:validation:Enum=Service;Delegated
+	// +optional
+	EndpointSelection string `json:"endpointSelection,omitempty"`
+
+	// endpointPickerServiceUID is the UID of the endpoint picker's Service this controller owns.
+	// The gateway asks only a picker behind that very Service, so prompts do not follow the name to a Service made in its place.
+	// Absent while there is none.
+	// +optional
+	EndpointPickerServiceUID types.UID `json:"endpointPickerServiceUID,omitempty"`
+
+	// engineServiceUID is the UID of the serving Service this controller owns, recorded while endpointSelection is Delegated.
+	// The gateway takes a picked address for an engine of this deployment only when it is behind that very Service.
+	// +optional
+	EngineServiceUID types.UID `json:"engineServiceUID,omitempty"`
 
 	// url is the in-cluster address KServe reports for the predictor, set only on the KServe backend.
 	// The gateway does not read it: it routes to the same-name Service on both backends.

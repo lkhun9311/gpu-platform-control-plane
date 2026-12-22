@@ -49,9 +49,6 @@ var InferencePoolGVK = schema.GroupVersionKind{Group: "inference.networking.k8s.
 const DefaultEndpointPickerImage = "ghcr.io/llm-d/llm-d-router-endpoint-picker@sha256:66cac0fba6de24a582e3cc8b1bd5d4b803da8dbfcb78aec08fb1192faff60940"
 
 const (
-	// endpointPickerSuffix names the picker's objects after the deployment, <name>-epp, as llm-d's chart names them after its release.
-	endpointPickerSuffix = "-epp"
-
 	// endpointPickerClusterRole is config/rbac/endpoint_picker_role.yaml under the prefix every overlay gives it.
 	// The manager may bind this one role by name, so a picker's grant is fixed at install time and not written by the controller.
 	endpointPickerClusterRole = "gpu-platform-control-plane-endpoint-picker"
@@ -80,7 +77,7 @@ const (
 	reasonPickerRollingOut   = "PickerRollingOut"
 	reasonPickerNotReady     = "PickerNotReady"
 	reasonPoolCRDMissing     = "InferencePoolCRDMissing"
-	reasonDelegatedConflict  = "DelegatedRoutingConflict"
+	reasonDelegatedConflict  = platformv1.ReasonDelegatedRoutingConflict
 	reasonDelegatedSyncError = "SyncFailed"
 	reasonDelegatedRemoving  = "Removing"
 	reasonEnginesRollingOut  = "EnginesRollingOut"
@@ -123,10 +120,18 @@ func (c liveClient) Get(ctx context.Context, key client.ObjectKey, obj client.Ob
 }
 
 // delegatedConflictError is a name delegated routing needs and something else holds.
-type delegatedConflictError struct{ kind, name string }
+type delegatedConflictError struct {
+	kind, name string
+	// cleanup is why the pool that names it could not be deleted, when it could not.
+	cleanup error
+}
 
 func (e *delegatedConflictError) Error() string {
-	return fmt.Sprintf("%s %s exists and is not owned by this InferenceDeployment", e.kind, e.name)
+	msg := fmt.Sprintf("%s %s exists and is not owned by this InferenceDeployment", e.kind, e.name)
+	if e.cleanup != nil {
+		msg += "; its InferencePool could not be deleted: " + e.cleanup.Error()
+	}
+	return msg
 }
 
 // errPoolCRDMissing is a cluster that does not serve InferencePools.
@@ -176,39 +181,79 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		if !recorded {
 			return 0, nil
 		}
+		// Recorded before the first delete, so a mode turned on again waits for a new picker instead of asking one that is being removed.
+		if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+			st.EndpointSelection, st.EndpointPickerServiceUID, st.EngineServiceUID = "", "", ""
+		}); err != nil {
+			return 0, err
+		}
 		gone, err := r.removeDelegatedRouting(ctx, c, infd)
 		switch {
 		case err != nil:
-			return 0, errors.Join(err, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedSyncError, err.Error()))
+			return 0, errors.Join(err, r.delegatedNotReady(ctx, infd, reasonDelegatedSyncError, err.Error()))
 		case !gone:
-			return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedRemoving,
+			return delegatedRemovalPoll, r.delegatedNotReady(ctx, infd, reasonDelegatedRemoving,
 				"waiting for the InferencePool to go before its endpoint picker does")
 		}
 		return 0, r.clearDelegatedCondition(ctx, infd)
 	}
 
 	if !recorded {
-		if err := r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonPickerNotReady, "rendering the InferencePool and its endpoint picker"); err != nil {
+		if err := r.delegatedNotReady(ctx, infd, reasonPickerNotReady, "rendering the InferencePool and its endpoint picker"); err != nil {
 			return 0, err
 		}
+	}
+	// First, because the gateway refuses every pick while this is behind, and nothing below has to succeed for it to be right.
+	if err := r.recordEngineService(ctx, c, infd); err != nil {
+		return 0, err
 	}
 	picker, err := r.syncDelegatedRouting(ctx, c, infd)
 	var conflict *delegatedConflictError
 	var terminating *delegatedTerminatingError
 	switch {
 	case errors.As(err, &conflict):
-		return delegatedResync, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedConflict, conflict.Error())
+		// The reason stays the conflict whatever else went wrong, because on this reason and no other the gateway sends the picker no prompts.
+		if err := r.delegatedNotReady(ctx, infd, reasonDelegatedConflict, err.Error()); err != nil || conflict.cleanup == nil {
+			return delegatedResync, err
+		}
+		return 0, conflict.cleanup
 	case errors.Is(err, errPoolCRDMissing):
-		return delegatedResync, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonPoolCRDMissing, errPoolCRDMissing.Error())
+		return delegatedResync, r.delegatedNotReady(ctx, infd, reasonPoolCRDMissing, errPoolCRDMissing.Error())
 	case errors.Is(err, errEnginesOnOldPort):
-		return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonEnginesRollingOut, errEnginesOnOldPort.Error())
+		return delegatedRemovalPoll, r.delegatedNotReady(ctx, infd, reasonEnginesRollingOut, errEnginesOnOldPort.Error())
 	case errors.As(err, &terminating):
-		return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedRemoving, terminating.Error())
+		return delegatedRemovalPoll, r.delegatedNotReady(ctx, infd, reasonDelegatedRemoving, terminating.Error())
 	case err != nil:
-		return 0, errors.Join(err, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedSyncError, err.Error()))
+		return 0, errors.Join(err, r.delegatedNotReady(ctx, infd, reasonDelegatedSyncError, err.Error()))
 	}
 	status, reason, msg := pickerState(picker)
-	return delegatedResync, r.setDelegatedCondition(ctx, infd, status, reason, msg)
+	return delegatedResync, r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+		// Set once and not taken back here: a picker that fails later leaves requests refused, never handed to the Service.
+		if status == metav1.ConditionTrue {
+			st.EndpointSelection = platformv1.EndpointSelectionDelegated
+		}
+		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, status, reason, msg))
+	})
+}
+
+// recordEngineService records which serving Service is this deployment's own, or none while something else holds the name.
+func (r *InferenceDeploymentReconciler) recordEngineService(ctx context.Context, c client.Client, infd *platformv1.InferenceDeployment) error {
+	var svc corev1.Service
+	var uid types.UID
+	switch err := c.Get(ctx, client.ObjectKeyFromObject(infd), &svc); {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("get the serving service %s/%s: %w", infd.Namespace, infd.Name, err)
+	default:
+		owned, err := controlledBy(&svc, infd, r.Scheme)
+		if err != nil {
+			return err
+		}
+		if owned {
+			uid = svc.UID
+		}
+	}
+	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) { st.EngineServiceUID = uid })
 }
 
 // syncDelegatedRouting writes the picker's objects and then the pool that names them, and returns the picker Deployment.
@@ -231,7 +276,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 		if owned, err := controlledBy(pool, infd, r.Scheme); err != nil {
 			return nil, err
 		} else if !owned {
-			return nil, &delegatedConflictError{InferencePoolGVK.Kind, infd.Name}
+			return nil, &delegatedConflictError{kind: InferencePoolGVK.Kind, name: infd.Name}
 		}
 		if !pool.GetDeletionTimestamp().IsZero() {
 			return nil, &delegatedTerminatingError{InferencePoolGVK.Kind, infd.Name}
@@ -242,7 +287,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 	dep, err := r.syncPicker(ctx, c, infd)
 	if conflict, ok := errors.AsType[*delegatedConflictError](err); ok {
 		if _, delErr := deleteOwnedChild(ctx, c, r.Scheme, infd, poolKey, newInferencePool()); delErr != nil {
-			return nil, fmt.Errorf("remove the inferencepool of a picker that is not ours (%s): %w", conflict.Error(), delErr)
+			conflict.cleanup = delErr
 		}
 	}
 	if err != nil {
@@ -264,7 +309,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 	case err != nil:
 		return nil, fmt.Errorf("sync inferencepool %s: %w", poolKey, err)
 	case foreign:
-		return nil, &delegatedConflictError{InferencePoolGVK.Kind, infd.Name}
+		return nil, &delegatedConflictError{kind: InferencePoolGVK.Kind, name: infd.Name}
 	}
 	return dep, nil
 }
@@ -301,8 +346,13 @@ func (r *InferenceDeploymentReconciler) enginesOnPort(ctx context.Context, infd 
 //
 // The Service is first because the pool must go when someone else holds it, and an error on any object before it would hide that.
 func (r *InferenceDeploymentReconciler) syncPicker(ctx context.Context, c client.Client, infd *platformv1.InferenceDeployment) (*appsv1.Deployment, error) {
-	if _, err := syncPickerObject(ctx, r, c, infd, "Service", func() *corev1.Service { return &corev1.Service{} },
-		func(svc *corev1.Service) { mutatePickerService(infd, svc) }); err != nil {
+	svc, err := syncPickerObject(ctx, r, c, infd, "Service", func() *corev1.Service { return &corev1.Service{} },
+		func(svc *corev1.Service) { mutatePickerService(infd, svc) })
+	if err != nil {
+		return nil, err
+	}
+	// Recorded at once and not with the rest of the status, because a Service made again would otherwise be refused for as long as any later step fails.
+	if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) { st.EndpointPickerServiceUID = svc.UID }); err != nil {
 		return nil, err
 	}
 	if _, err := syncPickerObject(ctx, r, c, infd, "ServiceAccount", func() *corev1.ServiceAccount { return &corev1.ServiceAccount{} },
@@ -318,7 +368,13 @@ func (r *InferenceDeploymentReconciler) syncPicker(ctx context.Context, c client
 		image = DefaultEndpointPickerImage
 	}
 	return syncPickerObject(ctx, r, c, infd, "Deployment", func() *appsv1.Deployment { return &appsv1.Deployment{} },
-		func(d *appsv1.Deployment) { mutatePickerDeployment(infd, d, image) })
+		func(d *appsv1.Deployment) {
+			mutatePickerDeployment(infd, d, image)
+			if r.EndpointPickerVerbosity > 0 {
+				c := &d.Spec.Template.Spec.Containers[0]
+				c.Args = append(c.Args, fmt.Sprintf("--v=%d", r.EndpointPickerVerbosity))
+			}
+		})
 }
 
 // syncPickerObject syncs one <name>-epp object and names it when something else holds the name.
@@ -330,7 +386,7 @@ func syncPickerObject[T client.Object](ctx context.Context, r *InferenceDeployme
 		return obj, fmt.Errorf("sync endpoint picker %s %s: %w", kind, key, err)
 	}
 	if foreign {
-		return obj, &delegatedConflictError{kind, key.Name}
+		return obj, &delegatedConflictError{kind: kind, name: key.Name}
 	}
 	if !obj.GetDeletionTimestamp().IsZero() {
 		return obj, &delegatedTerminatingError{kind, key.Name}
@@ -365,24 +421,28 @@ func (r *InferenceDeploymentReconciler) removeDelegatedRouting(ctx context.Conte
 	return true, nil
 }
 
-// setDelegatedCondition records the condition, and writes the status only when it changed.
-func (r *InferenceDeploymentReconciler) setDelegatedCondition(ctx context.Context, infd *platformv1.InferenceDeployment, status metav1.ConditionStatus, reason, msg string) error {
-	return r.updateConditions(ctx, infd, func(conds *[]metav1.Condition) {
-		meta.SetStatusCondition(conds, metav1.Condition{Type: platformv1.ConditionDelegatedRoutingReady,
-			Status: status, Reason: reason, Message: msg, ObservedGeneration: infd.Generation})
+// delegatedNotReady records why the pool or its picker is not in place, and writes the status only when that changed.
+func (r *InferenceDeploymentReconciler) delegatedNotReady(ctx context.Context, infd *platformv1.InferenceDeployment, reason, msg string) error {
+	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, metav1.ConditionFalse, reason, msg))
 	})
+}
+
+func delegatedConditionFor(infd *platformv1.InferenceDeployment, status metav1.ConditionStatus, reason, msg string) metav1.Condition {
+	return metav1.Condition{Type: platformv1.ConditionDelegatedRoutingReady,
+		Status: status, Reason: reason, Message: msg, ObservedGeneration: infd.Generation}
 }
 
 // clearDelegatedCondition drops the condition once nothing it described is left.
 func (r *InferenceDeploymentReconciler) clearDelegatedCondition(ctx context.Context, infd *platformv1.InferenceDeployment) error {
-	return r.updateConditions(ctx, infd, func(conds *[]metav1.Condition) {
-		meta.RemoveStatusCondition(conds, platformv1.ConditionDelegatedRoutingReady)
+	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+		meta.RemoveStatusCondition(&st.Conditions, platformv1.ConditionDelegatedRoutingReady)
 	})
 }
 
-func (r *InferenceDeploymentReconciler) updateConditions(ctx context.Context, infd *platformv1.InferenceDeployment, edit func(*[]metav1.Condition)) error {
+func (r *InferenceDeploymentReconciler) updateStatus(ctx context.Context, infd *platformv1.InferenceDeployment, edit func(*platformv1.InferenceDeploymentStatus)) error {
 	desired := infd.Status.DeepCopy()
-	edit(&desired.Conditions)
+	edit(desired)
 	if equality.Semantic.DeepEqual(infd.Status, *desired) {
 		return nil
 	}
@@ -408,7 +468,7 @@ func pickerState(dep *appsv1.Deployment) (metav1.ConditionStatus, string, string
 
 // pickerKeyFor is the name every one of the picker's objects has.
 func pickerKeyFor(infd *platformv1.InferenceDeployment) types.NamespacedName {
-	return types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name + endpointPickerSuffix}
+	return types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name + platformv1.EndpointPickerSuffix}
 }
 
 // pickerSelector is the picker Deployment's immutable selector, and the picker Service's.
@@ -525,8 +585,10 @@ func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 				ResourceFieldRef: &corev1.ResourceFieldSelector{ContainerName: "epp", Resource: "limits.memory", Divisor: resource.MustParse("1")}}}},
 			// The requests of the 2026-12-05 kind runs, where one picker peaked at 44 MiB over 485 requests; the chart asks for 8 CPUs and 8 GiB.
 			Resources: corev1.ResourceRequirements{
-				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
-				Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("256Mi"),
+					// Its logs are all it writes; without a figure of its own it would take the tenant default, which is an engine's.
+					corev1.ResourceEphemeralStorage: resource.MustParse("128Mi")},
+				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("1Gi")},
 			},
 			SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: new(false), ReadOnlyRootFilesystem: new(true),
 				Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},

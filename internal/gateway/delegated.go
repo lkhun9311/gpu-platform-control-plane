@@ -1,0 +1,612 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptrace"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
+)
+
+// Delegated traffic: the engine of each request is the one the deployment's llm-d endpoint picker names, or none.
+// docs/superpowers/specs/2026-12-22-delegated-traffic-design.md says why the gateway asks the picker itself and what its evidence shows.
+
+const (
+	// HeaderEndpointSelection is who chose the engine Pod of a deployment that asks for Delegated: Delegated, or Service while no picker has been ready yet.
+	// A deployment that does not ask for it gets none of these headers.
+	HeaderEndpointSelection = "X-Endpoint-Selection"
+	// HeaderEndpointPicked is the Pod the picker named.
+	HeaderEndpointPicked = "X-Endpoint-Picked"
+	// HeaderEndpointServed is the Pod that owns the far end of the connection the response came over.
+	// It is absent when that address changed hands while the engine was answering, because then nobody can say.
+	HeaderEndpointServed = "X-Endpoint-Served"
+	// HeaderEndpointPickID names the question the picker answered, and the picker logs its choice under it.
+	HeaderEndpointPickID = "X-Endpoint-Pick-Id"
+)
+
+// endpointHeaders are the gateway's own statements about who served, which an engine must not be able to make.
+var endpointHeaders = []string{HeaderEndpointSelection, HeaderEndpointPicked, HeaderEndpointServed, HeaderEndpointPickID}
+
+const (
+	// pickBudget is how long one request keeps asking before it is refused.
+	// It is long enough for a picker's replacement to take over and short enough that a client is told while it still waits.
+	pickBudget = 2 * time.Second
+	// pickRetryDelay is the pause between two questions, during which an EndpointSlice or a new picker can arrive.
+	pickRetryDelay = 50 * time.Millisecond
+	// pickPatience is how long one picker is waited for while another is ready to be asked.
+	pickPatience = pickBudget / 4
+	// placeRounds is how often a request is placed again because its engine went or the mode changed while it waited for an in-flight slot.
+	placeRounds = 3
+)
+
+// The error codes of a request no engine served because of its picker.
+const (
+	codePickerUnavailable = "endpoint_picker_unavailable"
+	codePickerRefused     = "endpoint_picker_refused"
+	codePickerRejected    = "endpoint_picker_rejected_request"
+	codePickInvalid       = "endpoint_pick_invalid"
+)
+
+// The outcomes of endpointPicks.
+const (
+	pickOutcomePicked     = "picked"
+	pickOutcomeNotInForce = "not_in_force"
+)
+
+// endpointPicks counts requests to deployments that ask for Delegated, by how the engine was chosen or why none was.
+var endpointPicks = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "gpuaas_gateway_endpoint_picks_total",
+	Help: "Requests to deployments with endpointSelection Delegated, by outcome: picked, not_in_force (served through the Service before the first picker was ready), or the error code the request was refused with.",
+}, []string{"tenant", "model", "outcome"})
+
+func init() { metrics.Registry.MustRegister(endpointPicks) }
+
+// delegation is what an InferenceDeployment's spec and status say about who chooses its engine Pod.
+type delegation int
+
+const (
+	// delegationNone is a deployment that does not ask for a picker.
+	delegationNone delegation = iota
+	// delegationPending asks for one that has not been ready yet, so the Service still serves.
+	delegationPending
+	// delegationInForce sends requests where the picker says, or nowhere.
+	delegationInForce
+)
+
+// delegationOf reads the mode in force.
+//
+// The spec turns the mode off at once, and only the status turns it on, so nobody is refused while the first picker starts.
+// The DelegatedRoutingReady condition is not consulted for that: a picker that fails must leave requests refused and not hand them to the Service.
+func delegationOf(d *platformv1.InferenceDeployment) delegation {
+	switch {
+	case d.Spec.EndpointSelection != platformv1.EndpointSelectionDelegated:
+		return delegationNone
+	case d.Status.EndpointSelection != platformv1.EndpointSelectionDelegated:
+		return delegationPending
+	}
+	return delegationInForce
+}
+
+// pickerConflicted reports that something else holds the picker's name, as serviceConflicted does for the engine's Service.
+// The observed generation is not compared, for the reason given there.
+func pickerConflicted(d *platformv1.InferenceDeployment) bool {
+	c := meta.FindStatusCondition(d.Status.Conditions, platformv1.ConditionDelegatedRoutingReady)
+	return c != nil && c.Status == metav1.ConditionFalse && c.Reason == platformv1.ReasonDelegatedRoutingConflict
+}
+
+// delegatedTargets is the candidates a request may be sent to once a delegated deployment is among them, as holdCapTargets is for HoldCap.
+//
+// A delegated head is served only by its own picker's choice.
+// A delegated deployment in the tail is dropped, because the attempt loop would enter it by its Service.
+func delegatedTargets(targets []*BackendRef) []*BackendRef {
+	if len(targets) > 0 && targets[0].Delegation == delegationInForce {
+		return targets[:1]
+	}
+	kept := make([]*BackendRef, 0, len(targets))
+	for _, t := range targets {
+		if t.Delegation != delegationInForce {
+			kept = append(kept, t)
+		}
+	}
+	return kept
+}
+
+// refreshDelegation reads each candidate's mode again, because a request can wait in admission while a mode changes.
+func (s *Server) refreshDelegation(ctx context.Context, targets []*BackendRef) []*BackendRef {
+	out := make([]*BackendRef, 0, len(targets))
+	for _, t := range targets {
+		fresh := *t
+		fresh.Delegation = s.delegationNow(ctx, t)
+		out = append(out, &fresh)
+	}
+	return delegatedTargets(out)
+}
+
+// delegationNow is one candidate's mode as the cache has it at this moment.
+// A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
+func (s *Server) delegationNow(ctx context.Context, t *BackendRef) delegation {
+	var d platformv1.InferenceDeployment
+	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
+		return t.Delegation
+	}
+	return delegationOf(&d)
+}
+
+// endpoint is one Pod of a Service, as the EndpointSlices give it.
+type endpoint struct {
+	addr  netip.AddrPort
+	pod   string
+	uid   types.UID
+	ready bool
+	// service is the UID of the Service whose slice this is, or empty for a slice no Service controls.
+	service types.UID
+}
+
+// endpointsOf lists the Pods behind a Service.
+func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]endpoint, error) {
+	var list discoveryv1.EndpointSliceList
+	if err := s.Client.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{discoveryv1.LabelServiceName: service}); err != nil {
+		return nil, fmt.Errorf("list endpointslices of %s/%s: %w", namespace, service, err)
+	}
+	var out []endpoint
+	for i := range list.Items {
+		// Kubernetes makes the Service the controller of each slice it writes for it, by UID, so a slice of an earlier or later Service of the name is told apart.
+		var service types.UID
+		if ref := metav1.GetControllerOf(&list.Items[i]); ref != nil && ref.Kind == "Service" {
+			service = ref.UID
+		}
+		for _, e := range list.Items[i].Endpoints {
+			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" {
+				continue
+			}
+			for _, a := range e.Addresses {
+				ip, err := netip.ParseAddr(a)
+				if err != nil {
+					continue
+				}
+				for _, p := range list.Items[i].Ports {
+					if p.Port != nil {
+						// A nil Ready means ready, as the API defines it.
+						out = append(out, endpoint{addr: netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)), //nolint:gosec // the API bounds a port to 65535
+							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready, service: service})
+					}
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// behind keeps the endpoints of the Service with this UID, and none for an empty one.
+func behind(eps []endpoint, service types.UID) []endpoint {
+	return slices.DeleteFunc(eps, func(e endpoint) bool { return service == "" || e.service != service })
+}
+
+// endpointAt is the endpoint that owns addr, if any does.
+func endpointAt(eps []endpoint, addr netip.AddrPort) (endpoint, bool) {
+	for _, e := range eps {
+		if e.addr == addr {
+			return e, true
+		}
+	}
+	return endpoint{}, false
+}
+
+// pickError is a request no engine will serve, with what its client is told.
+type pickError struct {
+	status int
+	code   string
+	msg    string
+	// again says that asking once more may end differently.
+	again bool
+	cause error
+}
+
+func (e *pickError) Error() string {
+	if e.cause != nil {
+		return e.code + ": " + e.cause.Error()
+	}
+	return e.code + ": " + e.msg
+}
+
+func (e *pickError) Unwrap() error { return e.cause }
+
+func unavailable(picker, why string, cause error) *pickError {
+	return &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, again: true, cause: cause,
+		msg: "the endpoint picker " + picker + " " + why + ", and no engine is chosen without it"}
+}
+
+func invalidPick(picker, why string) *pickError {
+	return &pickError{status: http.StatusServiceUnavailable, code: codePickInvalid, again: true,
+		msg: "the endpoint picker " + picker + " " + why}
+}
+
+// pickEndpoint asks the deployment's picker which engine serves this request, and asks again within pickBudget while the answer cannot be used.
+//
+// Asking again is not a fallback: every answer is still the picker's.
+// A nil pick with a nil error means the deployment stopped being delegated meanwhile, and its Service serves.
+func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Request, body []byte) (_ *pick, err error) {
+	// Opened here, so a request no picker is asked about has the trace it always had.
+	ctx, span := s.tracer().Start(ctx, spanPick)
+	defer func() {
+		if err != nil {
+			tracing.MarkFailed(span, "no engine was picked", err)
+		}
+		span.End()
+	}()
+	budget, cancel := context.WithTimeout(ctx, pickBudget)
+	defer cancel()
+	var last *pickError
+	failed := map[netip.AddrPort]bool{}
+	for {
+		p, err := s.askPicker(ctx, budget, b, r, body, failed)
+		if err == nil {
+			return p, nil
+		}
+		pe, ok := errors.AsType[*pickError](err)
+		if !ok {
+			return nil, err
+		}
+		// A question the budget cut short says less than the answer before it.
+		if last == nil || budget.Err() == nil {
+			last = pe
+		}
+		if !pe.again {
+			return nil, pe
+		}
+		select {
+		case <-budget.Done():
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, last
+		case <-time.After(pickRetryDelay):
+		}
+	}
+}
+
+// askPicker asks once.
+// budget bounds the wait for the answer; the stream of an answered question outlives it.
+// failed is the pickers this request got no usable pick from, which are asked again only when no other is ready.
+func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
+	name := b.Name + platformv1.EndpointPickerSuffix
+	var d platformv1.InferenceDeployment
+	switch err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); {
+	case apierrors.IsNotFound(err):
+		return nil, &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the deployment of the endpoint picker " + name + " was deleted"}
+	case err != nil:
+		return nil, unavailable(name, "could not be looked up", err)
+	case delegationOf(&d) != delegationInForce:
+		return nil, nil
+	case pickerConflicted(&d):
+		e := unavailable(name, "is held by something else", nil)
+		e.again = false
+		return nil, e
+	}
+	pickers, err := s.endpointsOf(ctx, b.Namespace, name)
+	if err != nil {
+		return nil, unavailable(name, "could not be looked up", err)
+	}
+	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
+	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
+	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
+	at, others := choosePicker(behind(pickers, d.Status.EndpointPickerServiceUID), failed)
+	if !at.IsValid() {
+		return nil, unavailable(name, "has no ready Pod", nil)
+	}
+	if others {
+		var cancel context.CancelFunc
+		budget, cancel = context.WithTimeout(budget, pickPatience)
+		defer cancel()
+	}
+	p, err := s.pickers.ask(ctx, budget, at, name+"."+b.Namespace+".svc", name, r, body)
+	if err != nil {
+		failed[at] = true
+		return nil, err
+	}
+	addr, err := netip.ParseAddrPort(p.answer)
+	if err != nil {
+		failed[at] = true
+		p.abandon()
+		return nil, invalidPick(name, "did not name exactly one address")
+	}
+	p.addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
+	if err := s.confirmPick(ctx, b, p); err != nil {
+		failed[at] = true
+		p.abandon()
+		return nil, err
+	}
+	return p, nil
+}
+
+// choosePicker is the ready picker to ask, and whether another that has not failed this request is ready too.
+//
+// Two are ready while one replaces the other.
+// Every request prefers the same one, so that all of them meet the same prefix index, and turns to the other when that one gives no usable answer: a Pod that is gone stays listed for a while, and one that is going may know engines that are gone.
+func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.AddrPort, others bool) {
+	var ready []netip.AddrPort
+	for _, e := range pickers {
+		if e.ready {
+			ready = append(ready, e.addr)
+		}
+	}
+	if len(ready) == 0 {
+		return netip.AddrPort{}, false
+	}
+	slices.SortFunc(ready, netip.AddrPort.Compare)
+	fresh := slices.DeleteFunc(slices.Clone(ready), func(a netip.AddrPort) bool { return failed[a] })
+	if len(fresh) == 0 {
+		// Each has failed once, so they start over: the reason may have passed.
+		clear(failed)
+		fresh = ready
+	}
+	return fresh[0], len(fresh) > 1
+}
+
+// confirmPick checks that the picked address is a ready endpoint of this deployment, and records whose it is.
+//
+// Only a slice of the serving Service the operator recorded counts, for a Service made in its place could select another deployment's Pods.
+// Pod addresses are reused, so without this a late or wrong answer could take one tenant's prompt to another's engine.
+func (s *Server) confirmPick(ctx context.Context, b *BackendRef, p *pick) error {
+	name := b.Name + platformv1.EndpointPickerSuffix
+	var d platformv1.InferenceDeployment
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); err != nil {
+		return unavailable(name, "answered, and its answer could not be checked", err)
+	}
+	engines, err := s.endpointsOf(ctx, b.Namespace, b.Name)
+	if err != nil {
+		return unavailable(name, "answered, and its answer could not be checked", err)
+	}
+	e, ok := endpointAt(behind(engines, d.Status.EngineServiceUID), p.addr)
+	if !ok || !e.ready || (p.uid != "" && e.uid != p.uid) {
+		return invalidPick(name, "named an address that is not a ready engine of this deployment")
+	}
+	p.pod, p.uid = e.pod, e.uid
+	return nil
+}
+
+// refusePick answers a request its picker placed nowhere.
+func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, model, rid string, err error) {
+	pe, ok := errors.AsType[*pickError](err)
+	if !ok {
+		// The client left while the picker was being asked; nothing reads this answer.
+		pe = &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the request ended before an engine was chosen"}
+	}
+	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "tenant", tenant, "model", model, "request_id", rid, "code", pe.code)
+	endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()
+	requests.WithLabelValues(tenant, model, strconv.Itoa(pe.status)).Inc()
+	if pe.status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "1")
+	}
+	writeJSONErrorCode(w, pe.status, pe.code, pe.msg)
+}
+
+// placement is where a request goes once every refusal before the proxy is behind it: to a pick, or to the targets' Services when pick is nil.
+type placement struct {
+	targets []*BackendRef
+	pick    *pick
+	// pending is a deployment that asks for a picker and is still served through its Service.
+	pending bool
+}
+
+// place decides who chooses the engine of an admitted request, and has the picker choose when it is the picker.
+func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendRef) (placement, error) {
+	targets = s.refreshDelegation(ctx, targets)
+	if len(targets) == 0 {
+		return placement{}, unavailable("of this model's deployments", "took over while the request waited", nil)
+	}
+	head := targets[0]
+	if head.Delegation == delegationInForce {
+		body, err := bodyOf(r)
+		if err != nil {
+			return placement{}, err
+		}
+		p, err := s.pickEndpoint(ctx, head, r, body)
+		if err != nil {
+			return placement{}, err
+		}
+		if p != nil {
+			return placement{targets: targets, pick: p}, nil
+		}
+		// Turned off while the picker was being asked, so the response carries no claim about a picker at all.
+		return placement{targets: targets}, nil
+	}
+	return placement{targets: targets, pending: head.Delegation == delegationPending}, nil
+}
+
+// placeAndReserve settles where an admitted request goes and takes its in-flight slot, or answers it and returns false.
+//
+// The picker is asked before the slot is taken, because a slot stands for a request being served and this one may yet be refused.
+// So a slow picker costs a tenant none of its cap, whose reservation stays the last refusal.
+// The placement and the lease are always safe to give back.
+func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model, rid string) (placement, InflightLease, bool) {
+	for range placeRounds {
+		pl, err := s.place(rs.ctx, r, targets)
+		if err != nil {
+			s.refusePick(rs.ctx, w, tenant, model, rid, err)
+			return placement{}, noLease{}, false
+		}
+		lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, rid)
+		if !ok {
+			return pl, noLease{}, false
+		}
+		if s.stands(rs.ctx, &pl) {
+			pl.announce(w, tenant, model)
+			return pl, lease, true
+		}
+		// The slot goes back before the picker is asked again, for the reason it was not taken before the first time.
+		lease.Release()
+		pl.abandon()
+	}
+	s.refusePick(rs.ctx, w, tenant, model, rid, &pickError{status: http.StatusServiceUnavailable, code: codePickInvalid,
+		msg: "the engines of this deployment kept changing while the request was being placed"})
+	return placement{}, noLease{}, false
+}
+
+// stands reports whether the placement still holds after the wait for an in-flight slot: the mode is the one it was made under, and a picked engine is still there.
+func (s *Server) stands(ctx context.Context, pl *placement) bool {
+	now := s.refreshDelegation(ctx, pl.targets)
+	switch inForce := len(now) > 0 && now[0].Delegation == delegationInForce; {
+	case pl.pick != nil:
+		return inForce && s.confirmPick(ctx, now[0], pl.pick) == nil
+	case inForce || len(now) == 0:
+		return false
+	}
+	// A fallback that became delegated meanwhile is no longer one.
+	pl.targets, pl.pending = now, now[0].Delegation == delegationPending
+	return true
+}
+
+// announce says on the response who chose, before the engine is asked, so a response that fails afterwards still says it.
+func (pl placement) announce(w http.ResponseWriter, tenant, model string) {
+	if pl.pending {
+		endpointPicks.WithLabelValues(tenant, model, pickOutcomeNotInForce).Inc()
+		w.Header().Set(HeaderEndpointSelection, platformv1.EndpointSelectionService)
+	}
+	if pl.pick == nil {
+		return
+	}
+	endpointPicks.WithLabelValues(tenant, model, pickOutcomePicked).Inc()
+	w.Header().Set(HeaderEndpointSelection, platformv1.EndpointSelectionDelegated)
+	w.Header().Set(HeaderEndpointPicked, pl.pick.pod)
+	w.Header().Set(HeaderEndpointPickID, pl.pick.id)
+}
+
+// abandon drops an unfinished pick.
+func (pl placement) abandon() {
+	if pl.pick != nil {
+		pl.pick.abandon()
+	}
+}
+
+// urls are the addresses the attempt loop may dial: the picked Pod and nothing else, or each target's Service.
+func (pl placement) urls() []*url.URL {
+	if pl.pick != nil {
+		return []*url.URL{{Scheme: "http", Host: pl.pick.addr.String()}}
+	}
+	out := make([]*url.URL, 0, len(pl.targets))
+	for _, t := range pl.targets {
+		out = append(out, t.URL)
+	}
+	return out
+}
+
+// transportFor is the shared transport, or for a pick one that proves where the request went.
+func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl placement) http.RoundTripper {
+	if pl.pick == nil {
+		if len(pl.targets) < 2 {
+			return s.sharedTransport()
+		}
+		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, enter: func(host string) bool {
+			for _, t := range pl.targets[1:] {
+				if t.URL.Host == host {
+					return s.delegationNow(ctx, t) != delegationInForce
+				}
+			}
+			return true
+		}}
+	}
+	return pickedTransport{base: s.engineTransport(), want: pl.pick.addr, onServed: func() {
+		// Looked up again now that the engine has answered; a draining Pod is no longer ready and still the one that served.
+		engines, err := s.endpointsOf(ctx, pl.targets[0].Namespace, pl.targets[0].Name)
+		if err != nil {
+			return
+		}
+		if e, ok := endpointAt(engines, pl.pick.addr); ok && e.uid == pl.pick.uid {
+			w.Header().Set(HeaderEndpointServed, e.pod)
+		}
+	}}
+}
+
+// errFallbackDelegated is a fallback that became delegated after the attempts were listed, and is entered only by its picker's choice.
+var errFallbackDelegated = errors.New("the fallback deployment is delegated to its endpoint picker now")
+
+// fallbackTransport looks at a fallback's mode when it is entered, because dialling the head can take seconds.
+type fallbackTransport struct {
+	base  http.RoundTripper
+	head  string
+	enter func(host string) bool
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != t.head && !t.enter(req.URL.Host) {
+		return nil, errFallbackDelegated
+	}
+	return t.base.RoundTrip(req)
+}
+
+// engineTransport is the transport for picked addresses.
+// It has no proxy setting, because a proxy would be one more party deciding where the request goes.
+func (s *Server) engineTransport() http.RoundTripper {
+	s.pickedOnce.Do(func() {
+		t := newTransport(s.responseHeaderTimeout)
+		t.Proxy = nil
+		s.picked = t
+	})
+	return s.picked
+}
+
+// errServedElsewhere is a response that came over a connection to another address than the one picked.
+var errServedElsewhere = errors.New("the response came from another address than the picked one")
+
+// pickedTransport sends a request to the picked address and refuses an answer from any other.
+type pickedTransport struct {
+	base     http.RoundTripper
+	want     netip.AddrPort
+	onServed func()
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t pickedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var from netip.AddrPort
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
+		// Called again when a dead pooled connection is replaced, so the last one is the one that carried the request.
+		from = netip.AddrPort{}
+		if a, err := netip.ParseAddrPort(i.Conn.RemoteAddr().String()); err == nil {
+			from = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+		}
+	}})
+	out := req.Clone(ctx)
+	// The name the inference extension gives this header, so an engine's log can be joined to the choice; the caller's own was removed before this.
+	out.Header.Set(HeaderDestinationEndpoint, t.want.String())
+	resp, err := t.base.RoundTrip(out)
+	if err != nil {
+		return nil, err
+	}
+	if from != t.want {
+		_ = resp.Body.Close()
+		return nil, errServedElsewhere
+	}
+	t.onServed()
+	return resp, nil
+}
+
+// bodyOf reads the request's buffered body without consuming it.
+func bodyOf(r *http.Request) ([]byte, error) {
+	rc, err := r.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	return io.ReadAll(rc)
+}

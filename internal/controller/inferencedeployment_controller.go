@@ -82,6 +82,9 @@ type InferenceDeploymentReconciler struct {
 	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
 	EndpointPickerImage string
 
+	// EndpointPickerVerbosity is every picker's log level; zero keeps the picker's own.
+	EndpointPickerVerbosity int
+
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
 	Signals EngineSignalReader
 
@@ -471,6 +474,11 @@ func (r *InferenceDeploymentReconciler) mutateService(infd *platformv1.Inference
 	svc.Labels = infdLabels(infd)
 	svc.Spec.Type = corev1.ServiceTypeClusterIP
 	svc.Spec.Selector = map[string]string{instanceLabel: infd.Name}
+	if infd.Spec.EndpointSelection == platformv1.EndpointSelectionDelegated {
+		// The gateway takes this Service's endpoints for the pool's, so the two select by the same labels.
+		// Every serving Pod carries them all, so narrowing the selector removes no engine.
+		svc.Spec.Selector = infdLabels(infd)
+	}
 	svc.Spec.Ports = []corev1.ServicePort{{
 		Name:       "http",
 		Port:       port,

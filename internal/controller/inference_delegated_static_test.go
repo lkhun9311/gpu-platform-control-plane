@@ -239,6 +239,21 @@ func TestTheTenantBundleLetsThePickerWorkAndKeepsTheTenantOut(t *testing.T) {
 }
 
 var _ = Describe("the endpoint picker image override", func() {
+	It("gives a picker a log level only when asked", func() {
+		const ns = "delegated-verbosity"
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: ns})).To(Succeed())
+		infd := delegatedInfD(ns, "chat", delegatedMode)
+		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+		for _, v := range []int{0, 3, 0} {
+			r := &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), EndpointPickerVerbosity: v}
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)})
+			Expect(err).NotTo(HaveOccurred())
+			dep := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: "chat-epp"}, dep)).To(Succeed())
+			Expect(slices.Contains(dep.Spec.Template.Spec.Containers[0].Args, "--v=3")).To(Equal(v == 3))
+		}
+	})
+
 	It("reaches a running picker, and going back restores the default", func() {
 		const ns = "delegated-image"
 		Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: ns})).To(Succeed())
@@ -394,3 +409,19 @@ var _ = Describe("what delegated routing must not disturb", func() {
 		Expect(c.Message).To(ContainSubstring("exceeded quota"))
 	})
 })
+
+// The tenant bundle gives a container without its own 64Gi of ephemeral storage and caps the namespace at 800Gi, so a dozen Pods that name none leave no room for a picker's replacement.
+//
+// Mutation that turns this red: drop ephemeral-storage from the picker's resources.
+func TestAPickerNamesEveryResourceTheTenantQuotaCounts(t *testing.T) {
+	var d appsv1.Deployment
+	mutatePickerDeployment(delegatedFixture(), &d, "i")
+	res := d.Spec.Template.Spec.Containers[0].Resources
+	for name, list := range map[string]corev1.ResourceList{"requests": res.Requests, "limits": res.Limits} {
+		for _, r := range []corev1.ResourceName{corev1.ResourceMemory, corev1.ResourceEphemeralStorage} {
+			if q, ok := list[r]; !ok || q.Value() > 2<<30 {
+				t.Errorf("%s.%s is %s, so the namespace's default or more is counted for a picker", name, r, q.String())
+			}
+		}
+	}
+}
