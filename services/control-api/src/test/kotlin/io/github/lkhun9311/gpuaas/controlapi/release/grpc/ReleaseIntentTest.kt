@@ -340,7 +340,10 @@ class ReleaseIntentTest : PostgresTest() {
         create("m16", uid, cluster.generation(), "op-16")
         cluster.ready()
 
-        assertCode(statusOf { create("m0", uid, start, "op-0") }, Status.Code.ABORTED)
+        val refused = statusOf { create("m0", uid, start, "op-0") }
+        assertCode(refused, Status.Code.ABORTED)
+        // It was written once, so the caller must not read this as a release that never happened.
+        assertThat(refused.description).contains("op-0").contains("outcome is unknown")
         assertThat(cluster.serves()).isEqualTo("stub://chat/m16")
     }
 
@@ -953,6 +956,8 @@ class ReleaseIntentTest : PostgresTest() {
             val gen = cluster.generation(name)
             runBlocking { stub.send("r2", uid, gen, "op-1", name = name) }
             cluster.ready(name)
+            // A later release stores the answer, so from here on it is the record alone that is read.
+            runBlocking { stub.send("r3", "", 0, "", name = name) }
             cluster.edit(name) {
                 val a = it.metadata.annotations
                 val edited = edit(a[OPERATIONS_ANNOTATION]!!)
@@ -961,7 +966,7 @@ class ReleaseIntentTest : PostgresTest() {
             }
 
             assertCode(statusOf { runBlocking { stub.send("r2", uid, gen, "op-1", name = name) } }, Status.Code.ABORTED)
-            assertThat(cluster.generation(name)).isEqualTo(gen + 1)
+            assertThat(cluster.generation(name)).isEqualTo(gen + 2)
         }
     }
 
