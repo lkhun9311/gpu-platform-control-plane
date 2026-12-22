@@ -68,9 +68,10 @@ begin() {
 
 BASE="gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5"
 # image NAME PACKAGE BINARY ENTRYPOINT-JSON [TREE] puts the binary where the manifests' command looks for it.
+# TREE is another checkout, which has no repository to stamp a version from; the commit is in commit.txt and base-commit.txt.
 image() {
   mkdir -p "$WORK/bin/$1"
-  (cd "${5:-.}" && CGO_ENABLED=0 GOOS=linux go build -o "$WORK/bin/$1/$3" "$2") >>"$LOG" 2>&1 || die "build $1"
+  (cd "${5:-.}" && CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -o "$WORK/bin/$1/$3" "$2") >>"$LOG" 2>&1 || die "build $1"
   printf 'FROM %s\nCOPY %s /%s\nUSER 65532:65532\nENTRYPOINT %s\n' "$BASE" "$3" "$3" "$4" >"$WORK/bin/$1/Dockerfile"
   run docker build -t "$1:$TAG" "$WORK/bin/$1" || die "image $1"
 }
