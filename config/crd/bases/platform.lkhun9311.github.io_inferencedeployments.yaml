@@ -596,6 +596,11 @@ spec:
                 - Service
                 - Delegated
                 type: string
+              engineServiceUID:
+                description: |-
+                  engineServiceUID is the UID of the serving Service this controller owns, recorded while endpointSelection is Delegated.
+                  The gateway takes a picked address for an engine of this deployment only when it is behind that very Service.
+                type: string
               lastTransitionTime:
                 description: lastTransitionTime is the time the phase last changed.
                 format: date-time

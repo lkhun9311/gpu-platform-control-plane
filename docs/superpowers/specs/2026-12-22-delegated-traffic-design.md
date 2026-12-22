@@ -44,7 +44,7 @@ So the operator records `status.endpointSelection`: it becomes `Delegated` the f
 
 A picker that never starts therefore leaves the deployment served and visibly not delegated. An off and on the operator never saw deleted nothing, so the mode simply stays in force. If `DelegatedRoutingReady` reports a conflict, someone else holds the picker's name, and the gateway refuses without sending it a prompt.
 
-The condition comes after the fact, so the operator also records the UID of the picker Service it owns, in `status.endpointPickerServiceUID`. Kubernetes makes a Service the controller, by UID, of each EndpointSlice it writes for it, and the gateway asks only a picker in a slice of that Service. A Service made in the picker's place has another UID and gets no prompt, noticed or not. When the operator itself makes the Service again, requests wait within the 2 s for the new UID and are refused after that.
+The condition comes after the fact, so the operator also records the UID of the picker Service it owns, in `status.endpointPickerServiceUID`. Kubernetes makes a Service the controller, by UID, of each EndpointSlice it writes for it, and the gateway asks only a picker in a slice of that Service. A Service made in the picker's place has another UID and gets no prompt, noticed or not. The serving Service's UID is recorded the same way, in `status.engineServiceUID`, and step 3 counts only that Service's endpoints. When the operator itself makes either Service again, requests wait within the 2 s for the new UID and are refused after that.
 
 ## Telling a pick from a fallback
 

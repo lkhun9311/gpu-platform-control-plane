@@ -196,6 +196,11 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 	return out, nil
 }
 
+// behind keeps the endpoints of the Service with this UID, and none for an empty one.
+func behind(eps []endpoint, service types.UID) []endpoint {
+	return slices.DeleteFunc(eps, func(e endpoint) bool { return service == "" || e.service != service })
+}
+
 // endpointAt is the endpoint that owns addr, if any does.
 func endpointAt(eps []endpoint, addr netip.AddrPort) (endpoint, bool) {
 	for _, e := range eps {
@@ -304,10 +309,7 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
 	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
 	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
-	pickers = slices.DeleteFunc(pickers, func(e endpoint) bool {
-		return e.service == "" || e.service != d.Status.EndpointPickerServiceUID
-	})
-	at, others := choosePicker(pickers, failed)
+	at, others := choosePicker(behind(pickers, d.Status.EndpointPickerServiceUID), failed)
 	if !at.IsValid() {
 		return nil, unavailable(name, "has no ready Pod", nil)
 	}
@@ -362,14 +364,19 @@ func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.
 
 // confirmPick checks that the picked address is a ready endpoint of this deployment, and records whose it is.
 //
+// Only a slice of the serving Service the operator recorded counts, for a Service made in its place could select another deployment's Pods.
 // Pod addresses are reused, so without this a late or wrong answer could take one tenant's prompt to another's engine.
 func (s *Server) confirmPick(ctx context.Context, b *BackendRef, p *pick) error {
 	name := b.Name + platformv1.EndpointPickerSuffix
+	var d platformv1.InferenceDeployment
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); err != nil {
+		return unavailable(name, "answered, and its answer could not be checked", err)
+	}
 	engines, err := s.endpointsOf(ctx, b.Namespace, b.Name)
 	if err != nil {
 		return unavailable(name, "answered, and its answer could not be checked", err)
 	}
-	e, ok := endpointAt(engines, p.addr)
+	e, ok := endpointAt(behind(engines, d.Status.EngineServiceUID), p.addr)
 	if !ok || !e.ready || (p.uid != "" && e.uid != p.uid) {
 		return invalidPick(name, "named an address that is not a ready engine of this deployment")
 	}

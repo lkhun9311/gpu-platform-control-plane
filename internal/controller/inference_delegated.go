@@ -183,7 +183,7 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		}
 		// Recorded before the first delete, so a mode turned on again waits for a new picker instead of asking one that is being removed.
 		if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
-			st.EndpointSelection, st.EndpointPickerServiceUID = "", ""
+			st.EndpointSelection, st.EndpointPickerServiceUID, st.EngineServiceUID = "", "", ""
 		}); err != nil {
 			return 0, err
 		}
@@ -202,6 +202,10 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		if err := r.delegatedNotReady(ctx, infd, reasonPickerNotReady, "rendering the InferencePool and its endpoint picker"); err != nil {
 			return 0, err
 		}
+	}
+	// First, because the gateway refuses every pick while this is behind, and nothing below has to succeed for it to be right.
+	if err := r.recordEngineService(ctx, c, infd); err != nil {
+		return 0, err
 	}
 	picker, err := r.syncDelegatedRouting(ctx, c, infd)
 	var conflict *delegatedConflictError
@@ -230,6 +234,26 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		}
 		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, status, reason, msg))
 	})
+}
+
+// recordEngineService records which serving Service is this deployment's own, or none while something else holds the name.
+func (r *InferenceDeploymentReconciler) recordEngineService(ctx context.Context, c client.Client, infd *platformv1.InferenceDeployment) error {
+	var svc corev1.Service
+	var uid types.UID
+	switch err := c.Get(ctx, client.ObjectKeyFromObject(infd), &svc); {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("get the serving service %s/%s: %w", infd.Namespace, infd.Name, err)
+	default:
+		owned, err := controlledBy(&svc, infd, r.Scheme)
+		if err != nil {
+			return err
+		}
+		if owned {
+			uid = svc.UID
+		}
+	}
+	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) { st.EngineServiceUID = uid })
 }
 
 // syncDelegatedRouting writes the picker's objects and then the pool that names them, and returns the picker Deployment.

@@ -238,11 +238,21 @@ func sliceFor(ns, service, pod, addr string, ready bool) *discoveryv1.EndpointSl
 // pickerServiceUID is the picker Service the operator recorded for the deployment under test.
 const pickerServiceUID = "uid-chat-epp"
 
-// pickerSlice is a slice the endpointslice controller made for the picker Service with that UID.
-func pickerSlice(pod, addr string, service types.UID) *discoveryv1.EndpointSlice {
-	s := sliceFor(testTenantNS, "chat-epp", pod, addr, true)
-	s.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: "chat-epp", UID: service, Controller: new(true)}}
+// engineServiceUID is the serving Service recorded for it.
+const engineServiceUID = "uid-chat"
+
+// ownedSlice is a slice the endpointslice controller made for the Service with that UID.
+func ownedSlice(s *discoveryv1.EndpointSlice, service types.UID) *discoveryv1.EndpointSlice {
+	s.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: s.Labels[discoveryv1.LabelServiceName], UID: service, Controller: new(true)}}
 	return s
+}
+
+func pickerSlice(pod, addr string, service types.UID) *discoveryv1.EndpointSlice {
+	return ownedSlice(sliceFor(testTenantNS, "chat-epp", pod, addr, true), service)
+}
+
+func engineSlice(pod, addr string, ready bool) *discoveryv1.EndpointSlice {
+	return ownedSlice(sliceFor(testTenantNS, "chat", pod, addr, ready), engineServiceUID)
 }
 
 var _ = Describe("delegated traffic", func() {
@@ -257,7 +267,7 @@ var _ = Describe("delegated traffic", func() {
 		infd = newInfD(name, testTenantNS, testModel, 8090, time.Now())
 		infd.Spec.EndpointSelection = platformv1.EndpointSelectionDelegated
 		infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated
-		infd.Status.EndpointPickerServiceUID = pickerServiceUID
+		infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
 	})
 	// start builds a gateway whose cluster holds infd, the two engines behind it and, when given, the picker.
 	start := func(p *fakePicker, extra ...client.Object) {
@@ -267,7 +277,7 @@ var _ = Describe("delegated traffic", func() {
 			&corev1.Secret{Name: testSecret, Namespace: testGatewayNS, Data: map[string][]byte{testKey: []byte(testTenant)}},
 			&platformv1.GPUQuotaPolicy{Name: "p", Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS,
 				RateLimit: &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 60000, Burst: 1000}}},
-			infd, sliceFor(testTenantNS, name, "chat-a", a.addr, true), sliceFor(testTenantNS, name, "chat-b", b.addr, true),
+			infd, engineSlice("chat-a", a.addr, true), engineSlice("chat-b", b.addr, true),
 		}
 		if p != nil {
 			objs = append(objs, pickerSlice("chat-epp-0", p.addr, pickerServiceUID))
@@ -477,13 +487,33 @@ var _ = Describe("delegated traffic", func() {
 			Expect(other.hits()).To(BeEmpty())
 		})
 
+		// The replacement carries every label of the operator's Service and selects the neighbour's Pods.
+		// Mutation that turns this red: ignore whose Service an engine's slice belongs to.
+		It("is not dialled when another Service was made in the serving Service's place", func() {
+			other := startEngine("other-deployment")
+			p := startPicker(always(other.addr))
+			start(p, ownedSlice(sliceFor(testTenantNS, name, "other-0", other.addr, true), "uid-of-the-replacement"))
+			Expect(errorCodeOf(send())).To(Equal("endpoint_pick_invalid"))
+			Expect(other.hits()).To(BeEmpty())
+			nobodyServed()
+		})
+
+		It("is not dialled when the slice was made by hand, or no serving Service is recorded", func() {
+			infd.Status.EngineServiceUID = ""
+			other := startEngine("by-hand")
+			p := startPicker(always(other.addr))
+			start(p, sliceFor(testTenantNS, name, "by-hand", other.addr, true))
+			Expect(errorCodeOf(send())).To(Equal("endpoint_pick_invalid"))
+			Expect(other.hits()).To(BeEmpty())
+		})
+
 		It("is asked about again when the engine stopped being ready after the pick", func() {
 			p := startPicker(func(_ context.Context, n int, _ pickAsk) *extprocv3.ProcessingResponse {
 				if n > 1 {
 					return names(b.addr)
 				}
 				defer GinkgoRecover()
-				gone := sliceFor(testTenantNS, name, "chat-a", a.addr, false)
+				gone := engineSlice("chat-a", a.addr, false)
 				stored := &discoveryv1.EndpointSlice{}
 				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(gone), stored)).To(Succeed())
 				stored.Endpoints = gone.Endpoints
@@ -725,7 +755,7 @@ var _ = Describe("delegated traffic", func() {
 		// The first pick's engine goes while the slot is taken.
 		slots.first = func() {
 			stored := &discoveryv1.EndpointSlice{}
-			gone := sliceFor(testTenantNS, name, "chat-a", a.addr, false)
+			gone := engineSlice("chat-a", a.addr, false)
 			Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(gone), stored)).To(Succeed())
 			stored.Endpoints = gone.Endpoints
 			Expect(s.Client.Update(ctx, stored)).To(Succeed())

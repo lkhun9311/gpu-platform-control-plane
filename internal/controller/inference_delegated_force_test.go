@@ -85,6 +85,27 @@ var _ = Describe("the endpoint selection in force", func() {
 		Expect(k8sClient.Get(ctx, svcKey, svc)).To(Succeed())
 		first := svc.UID
 		Expect(recorded()).To(Equal(first))
+		engines := func() types.UID {
+			GinkgoHelper()
+			got := &platformv1.InferenceDeployment{}
+			Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+			return got.Status.EngineServiceUID
+		}
+		// The serving Service is followed the same way, and also in the reconcile that makes it again.
+		serving := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, key, serving)).To(Succeed())
+		Expect(engines()).To(Equal(serving.UID))
+		Expect(k8sClient.Delete(ctx, serving)).To(Succeed())
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		remade := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, key, remade)).To(Succeed())
+		Expect(remade.UID).NotTo(Equal(serving.UID))
+		Expect(engines()).To(Equal(remade.UID))
+		remade.OwnerReferences = nil
+		Expect(k8sClient.Update(ctx, remade)).To(Succeed())
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(engines()).To(BeEmpty(), "a serving Service that is not ours vouches for no engine")
+		Expect(k8sClient.Delete(ctx, remade)).To(Succeed())
 
 		Expect(k8sClient.Delete(ctx, svc)).To(Succeed())
 		// Recorded with the Service itself: a later step that keeps failing must not leave the gateway refusing the right picker.
@@ -114,6 +135,7 @@ var _ = Describe("the endpoint selection in force", func() {
 		setMode(nil)
 		Expect(reconcileWith(k8sClient)).To(Succeed())
 		Expect(recorded()).To(BeEmpty())
+		Expect(engines()).To(BeEmpty())
 	})
 
 	It("ends before the first delete when the mode is turned off", func() {

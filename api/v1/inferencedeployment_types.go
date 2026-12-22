@@ -501,6 +501,11 @@ type InferenceDeploymentStatus struct {
 	// +optional
 	EndpointPickerServiceUID types.UID `json:"endpointPickerServiceUID,omitempty"`
 
+	// engineServiceUID is the UID of the serving Service this controller owns, recorded while endpointSelection is Delegated.
+	// The gateway takes a picked address for an engine of this deployment only when it is behind that very Service.
+	// +optional
+	EngineServiceUID types.UID `json:"engineServiceUID,omitempty"`
+
 	// url is the in-cluster address KServe reports for the predictor, set only on the KServe backend.
 	// The gateway does not read it: it routes to the same-name Service on both backends.
 	// +optional
