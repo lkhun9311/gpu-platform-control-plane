@@ -297,6 +297,7 @@ replicas may all try to write it.
 **What the target in a record means.**
 On an intent it is the release that was decided on.
 On an `APPLIED` outcome it is the release as the apiserver stored it, because admission may have changed what was sent.
+For a release that changed nothing that is the one that was serving, under its own name.
 A record settled later takes it from the object, and names the generation it was seen at in `seenAtGeneration`, apart
 from the target's own `generation`: the object shows what a generation holds and not who made it.
 
@@ -370,7 +371,7 @@ are shown the same way.
 | the age of the intent is ignored | `anIntentWhoseWriteMayStillLandIsLeftOpen` |
 | one failure ends the pass, or a failed pass ends reconciliation | `anIntentThatFailsDoesNotHoldBackTheNext`, `theReconcilerRunsOnAThreadOfItsOwnAndSurvivesAFailedPass` |
 | outcomes are not unique | `twoReplicasReconcilingAtOnceLeaveOneRecord` and more |
-| the record keeps the release as sent | `anAppliedReleaseIsRecordedAsAdmitted` |
+| the record keeps the release as sent | `anAppliedReleaseIsRecordedAsAdmitted`, `aReleaseThatChangedNothingIsRecordedAsWhatStillServes` |
 | the answer waits for the record without a limit | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 
