@@ -33,6 +33,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.INFERENCE_DEPLOYMENTS
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
@@ -896,7 +897,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         }
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
-        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE) }
             .isInstanceOf(ReleaseDeniedException::class.java)
         assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
     }
@@ -953,7 +954,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         }
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
-        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE) }
             .isInstanceOf(ReleaseDeniedException::class.java)
         assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
     }
@@ -982,7 +983,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         }
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
-        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE) }
             .isInstanceOf(ReleaseDeniedException::class.java)
         // The relabel came with the last read, so every check before it passed and only that read refused.
         assertThat(calls).isEqualTo(finalCall)
@@ -1061,7 +1062,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
             val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
             val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
             assertThatThrownBy {
-                service.create(alice, "serving-a", "h-$change", ModelRelease("r2", "stub://chat/r2", "", ""))
+                service.create(alice, "serving-a", "h-$change", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)
             }.describedAs(change).isInstanceOf(ReleaseDeniedException::class.java)
             // The fixture's policies are put back for the next case.
             client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-c").delete()
@@ -1136,7 +1137,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         deployment("serving-c", "chat")
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
         val dave = Caller("dave", "", Role.TENANT_ADMIN, "team-d")
-        assertThatThrownBy { service.create(dave, "serving-c", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+        assertThatThrownBy { service.create(dave, "serving-c", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE) }
             .isInstanceOf(ReleaseDeniedException::class.java)
         assertThatThrownBy { service.status(dave, "serving-c", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
         assertThat(storageUri(obj(namespace = "serving-c"))).isEqualTo("stub://chat/r1")
@@ -1163,9 +1164,9 @@ class ModelReleaseGrpcTest : PostgresTest() {
         }
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), down)
         val viewer = Caller("victor", "", Role.VIEWER, "team-a")
-        assertThatThrownBy { service.create(viewer, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+        assertThatThrownBy { service.create(viewer, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE) }
             .isInstanceOf(ReleaseDeniedException::class.java)
-        assertThatThrownBy { service.rollback(viewer, "serving-a", "chat", "", 0) }.isInstanceOf(ReleaseDeniedException::class.java)
+        assertThatThrownBy { service.rollback(viewer, "serving-a", "chat", ReleaseIntent.NONE) }.isInstanceOf(ReleaseDeniedException::class.java)
     }
 
     /**

@@ -1,0 +1,43 @@
+package io.github.lkhun9311.gpuaas.controlapi.release;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+
+/**
+ * A finished operation as the object remembers it: which request it was, and what it answered.
+ *
+ * @param previous null when the operation kept no rollback target
+ */
+public record ReleaseOperation(Key key, long generation, ModelRelease current, ModelRelease previous) {
+
+    /**
+     * @param id the caller's operation ID
+     * @param request the hash of the request that used it, which tells a retry from another request under the same ID
+     */
+    public record Key(String id, String request) {
+
+        /**
+         * The caller's name is part of the request, so an ID two callers happen to share never gives one of them the
+         * other's result.
+         * Each part is hashed with its length in front, so no two different requests join into the same bytes.
+         */
+        static Key of(String kind, String caller, ReleaseIntent intent, ModelRelease requested) {
+            MessageDigest sha;
+            try {
+                sha = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+            for (String part : List.of(kind, caller, intent.expectedUid(), Long.toString(intent.expectedGeneration()),
+                    requested.id(), requested.storageUri(), requested.image(), requested.modelRevision())) {
+                byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
+                sha.update((bytes.length + ":").getBytes(StandardCharsets.UTF_8));
+                sha.update(bytes);
+            }
+            return new Key(intent.operationId(), HexFormat.of().formatHex(sha.digest()));
+        }
+    }
+}

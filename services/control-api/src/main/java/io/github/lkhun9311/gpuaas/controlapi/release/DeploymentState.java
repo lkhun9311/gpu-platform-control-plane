@@ -1,5 +1,8 @@
 package io.github.lkhun9311.gpuaas.controlapi.release;
 
+import java.util.List;
+import java.util.Optional;
+
 /**
  * One read of an InferenceDeployment: what its spec serves, what the release calls recorded on it, and its status.
  *
@@ -17,6 +20,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
  * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
+ * @param operations the last operations written to this object under an operation ID, oldest first
  * @param deleting whether the object's deletion has begun, which a finalizer can hold off while it stays readable
  */
 public record DeploymentState(
@@ -34,6 +38,7 @@ public record DeploymentState(
         String runtime,
         String recordedRuntime,
         long recordedGeneration,
+        List<ReleaseOperation> operations,
         boolean deleting,
         RolloutStatus status) {
 
@@ -45,6 +50,10 @@ public record DeploymentState(
      */
     public ModelRelease serving() {
         return recordedStillServes() ? recorded : spec.named("");
+    }
+
+    Optional<ReleaseOperation> operation(String id) {
+        return operations.stream().filter(o -> o.key().id().equals(id)).findFirst();
     }
 
     /**

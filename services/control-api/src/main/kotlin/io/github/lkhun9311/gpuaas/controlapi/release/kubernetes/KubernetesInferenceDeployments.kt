@@ -24,6 +24,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
@@ -40,6 +41,15 @@ const val RELEASE_ANNOTATION = "$PLATFORM_GROUP/release"
 
 /** The rollback target this API keeps, as JSON; absent when there is none. */
 const val PREVIOUS_RELEASE_ANNOTATION = "$PLATFORM_GROUP/previous-release"
+
+/** The last operations written under an operation ID, as a JSON array, oldest first. */
+const val OPERATIONS_ANNOTATION = "$PLATFORM_GROUP/release-operations"
+
+/** How many operations the object remembers; a setting, not a measurement. */
+private const val MAX_OPERATIONS = 16
+
+/** All annotations of an object share 256 KiB, so the operations take at most an eighth of it. */
+private const val MAX_OPERATIONS_BYTES = 32 * 1024
 
 /** The annotation Argo CD 3.x writes on every object it tracks. */
 const val ARGO_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
@@ -97,6 +107,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         read: DeploymentState,
         current: ModelRelease,
         previous: ModelRelease?,
+        operation: ReleaseOperation.Key?,
         beforeUpdate: Runnable,
     ): DeploymentState {
         val obj = kube { resource(read.namespace, read.name).get() }
@@ -127,14 +138,25 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         // So does the generation this update gives the object: the caller writes only a spec that differs, and the
         // apiserver raises the generation by one for each spec change.
         // A guess that turns out wrong reads as an outside edit, which refuses a rollback rather than allowing one.
+        val generation = (obj.metadata.generation ?: 0L) + 1
         annotations[RELEASE_ANNOTATION] =
             encode(
                 current,
                 (spec["model"] as? Map<*, *>)?.get("name") as? String,
                 runtimeConfig(spec),
                 obj.metadata.uid,
-                (obj.metadata.generation ?: 0L) + 1,
+                generation,
             )
+        // The list is always written from what was read as this object's own, also when this write adds nothing.
+        // The record above makes the annotations this object's, so a list copied from another object and left in place
+        // would be read as its history from here on.
+        val operations = read.operations +
+            listOfNotNull(operation?.let { ReleaseOperation(it, generation, current, previous) })
+        if (operations.isEmpty()) {
+            annotations.remove(OPERATIONS_ANNOTATION)
+        } else {
+            annotations[OPERATIONS_ANNOTATION] = encodeOperations(operations)
+        }
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
@@ -230,6 +252,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
+            decodeOperations(annotations[OPERATIONS_ANNOTATION]),
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
                 o.metadata.generation ?: 0,
@@ -276,6 +299,50 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         0L
     }
 
+    /** The newest operations that fit; the newest itself is always kept, because its caller may be about to retry. */
+    private fun encodeOperations(operations: List<ReleaseOperation>): String {
+        var kept = operations.takeLast(MAX_OPERATIONS)
+        while (true) {
+            val value = json.writeValueAsString(
+                kept.map {
+                    mapOf(
+                        "id" to it.key.id,
+                        "request" to it.key.request,
+                        "generation" to it.generation,
+                        "current" to fields(it.current),
+                        "previous" to it.previous?.let(::fields),
+                    )
+                },
+            )
+            if (kept.size == 1 || value.toByteArray().size <= MAX_OPERATIONS_BYTES) {
+                return value
+            }
+            kept = kept.drop(1)
+        }
+    }
+
+    /**
+     * A list with any part this API would not have written is read as no list at all.
+     * Forgetting an operation is safe, because its precondition refuses the retry; answering a retry from an edited
+     * record would report a release that never happened.
+     */
+    private fun decodeOperations(value: String?): List<ReleaseOperation> = try {
+        (value?.let { json.readValue(it, Any::class.java) } as? List<*>).orEmpty().map {
+            val m = it as Map<*, *>
+            ReleaseOperation(
+                ReleaseOperation.Key(m["id"] as String, m["request"] as String),
+                (m["generation"] as Number).toLong(),
+                release(m["current"] as Map<*, *>) ?: error("no current release"),
+                (m["previous"] as? Map<*, *>)?.let { p -> release(p) ?: error("a previous release that is not whole") },
+            )
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun fields(r: ModelRelease) =
+        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
+
     private fun encode(
         r: ModelRelease,
         modelName: String? = null,
@@ -283,7 +350,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         uid: String? = null,
         generation: Long? = null,
     ): String = json.writeValueAsString(
-        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
+        fields(r)
             .plus(
                 listOfNotNull(
                     modelName?.let { "modelName" to it },
@@ -348,6 +415,10 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         } catch (e: Exception) {
             null
         } ?: return null
+        return release(m)
+    }
+
+    private fun release(m: Map<*, *>): ModelRelease? {
         val id = m["id"] as? String
         val storageUri = m["storageUri"] as? String
         val image = m["image"] as? String
