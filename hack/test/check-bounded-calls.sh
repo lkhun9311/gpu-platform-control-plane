@@ -5,7 +5,8 @@
 # iterations instead of seconds spends the teardown reserve a slow API takes from it.
 # Fixed one call at a time, the same defect came back in the next call reviewed, so this checks the whole class.
 #
-# It reads the GPU case's runner, the two study runners it starts and their shared collector settings, and fails on:
+# It reads the GPU case's runner, every runner it starts (the two studies, Triton and Open WebUI) and their shared
+# collector settings, and fails on:
 #   - a k() wrapper that does not kill kubectl at a wall-clock bound tied to CALL_END
 #   - a kubectl, aws or curl call that does not go through k() and is not under timeout
 #   - a loop counted in iterations, such as `for _ in $(seq 1 60)` or `for try in 1 2 3`
@@ -23,6 +24,8 @@ FILES=(
 	hack/eks-serve/pool-study/run.sh
 	hack/eks-serve/prefix-route-study/run.sh
 	hack/eks-serve/prefix-route-study/collector.env
+	hack/eks-serve/gpu-case/triton.sh
+	hack/eks-serve/gpu-case/owui-eks.sh
 )
 
 # file<TAB>loop header, stripped<TAB>why it cannot stall the paid session.
@@ -31,6 +34,8 @@ ALLOW="$(
 hack/eks-serve/pool-study/run.sh	(while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &	the sampler runs beside the replay and every path out of a cell stops it with stop_sampler, and each tick's reads are k calls
 hack/eks-serve/prefix-route-study/run.sh	while [[ ! -f "$D/.stop-sampling" ]]; do	the sampler runs beside the replay and every path out of a cell touches .stop-sampling, and each tick's reads are k calls or timeout-bounded
 hack/eks-serve/prefix-route-study/run.sh	for try in 1 2 3; do	retry3 and collector_sha256 try a k call three times with 10 s pauses, and k refuses once CALL_END has passed
+hack/eks-serve/gpu-case/triton.sh	for round in $(seq 1 "$ROUNDS"); do	a round of work, not a wait: each round starts only when left() covers its whole budget, and every call in it ends by DEADLINE
+hack/eks-serve/gpu-case/triton.sh	for sweep in $(seq 1 "$SWEEPS"); do	a sweep of work inside a round that left() admitted, whose clients run under timeout of their cell's budget and whose calls end by DEADLINE
 EOF
 )"
 

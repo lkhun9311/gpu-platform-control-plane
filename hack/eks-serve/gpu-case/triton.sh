@@ -89,13 +89,29 @@ mkdir -p "$OUT"
 [[ "$SWEEPS" =~ ^[1-5]$ ]] || { echo "TRITON_SWEEPS must be 1 to 5, not '$SWEEPS'" | tee "$OUT/STOPPED" >&2; exit 1; }
 # An odd count would leave one node assignment with an extra round, so the node effect would not cancel in the mean.
 [[ "$ROUNDS" =~ ^[246]$ ]] || { echo "TRITON_ROUNDS must be 2, 4 or 6, not '$ROUNDS'" | tee "$OUT/STOPPED" >&2; exit 1; }
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# The phase's work ends by DEADLINE, and a stop's release of the cards may take one bounded deletion past it.
+CALL_END=$DEADLINE
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
 # A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.
 stop() {
   log "STOP: $*"
   printf '%s\n' "$*" >"$OUT/STOPPED"
-  k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
+  # The next phase needs the cards, so the release gets its own 330 s even when the phase's time is gone.
+  CALL_END=$(($(date +%s) + 330))
+  K_CAP=330 k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
   exit 1
 }
 left() { echo $((DEADLINE - $(date +%s))); }
@@ -336,7 +352,7 @@ for round in $(seq 1 "$ROUNDS"); do
   # The Pod names its node, so no scheduler waited for the card, and the kubelet failed it at admission
   # (UnexpectedAdmissionError, requested 1, available 0).
   # Both engines are gone before either is created again.
-  k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
+  K_CAP=330 k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
     stop "round $round: the previous round's engines were not removed"
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"

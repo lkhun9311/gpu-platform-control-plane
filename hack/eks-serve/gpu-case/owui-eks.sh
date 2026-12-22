@@ -24,7 +24,21 @@ GW_PORT=18080
 METRICS_PORT=18081
 OWUI_PORT=13000
 mkdir -p "$OUT"
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# The phase's calls end by DEADLINE; the prestart, which runs before any phase without one, gets 120 s.
+CALL_END=${DEADLINE:-$(($(date +%s) + 120))}
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/owui.log"; }
 stop() { log "STOP: $*"; printf '%s\n' "$*" >"$OUT/STOPPED"; exit 1; }
 # The keys live outside the evidence directory's committed files and are made once, at prestart.
@@ -79,7 +93,7 @@ done
 k -n "$SYS" patch deploy gateway --type json \
   -p '[{"op":"add","path":"/spec/template/spec/containers/0/args","value":["--diagnostics-requests=1000"]}]' >>"$OUT/owui.log" 2>&1 ||
   stop "could not add --diagnostics-requests to the gateway"
-k -n "$SYS" rollout status deploy/gateway --timeout=300s >>"$OUT/owui.log" 2>&1 || stop "gateway rollout"
+K_CAP=330 k -n "$SYS" rollout status deploy/gateway --timeout=300s >>"$OUT/owui.log" 2>&1 || stop "gateway rollout"
 k -n "$SYS" get deploy gateway -o jsonpath='{.spec.template.spec.containers[0].image} {.spec.template.spec.containers[0].args}' >"$OUT/gateway-deployed.txt"
 
 log "two tenants on the routing cells' engines"
@@ -124,7 +138,7 @@ done
 engines_ready() {
   local rest=$((wait_end - $(date +%s)))
   ((rest > 0)) || return 1
-  k -n "$NS" wait --for=condition=Ready pod -l "$ENGINES" --timeout="${rest}s" >>"$OUT/owui.log" 2>&1
+  K_CAP=$((rest + 30)) k -n "$NS" wait --for=condition=Ready pod -l "$ENGINES" --timeout="${rest}s" >>"$OUT/owui.log" 2>&1
 }
 if ! engines_ready; then
   # Each capture keeps its own error, and none may skip the stop.
@@ -133,11 +147,17 @@ if ! engines_ready; then
   k -n "$NS" get events -o json >"$OUT/engines-events.json" 2>&1 || true
   stop "the routing cells' engines are not Ready within ${wait_s}s"
 fi
-k -n "$UI_NS" wait --for=condition=Ready pod/open-webui --timeout="$(($(left) > 660 ? 300 : 60))s" >>"$OUT/owui.log" 2>&1 || stop "Open WebUI not Ready"
-k -n "$SYS" port-forward svc/gateway "$GW_PORT:8080" >>"$OUT/owui.log" 2>&1 & PF+=($!)
-k -n "$SYS" port-forward deploy/gateway "$METRICS_PORT:8081" >>"$OUT/owui.log" 2>&1 & PF+=($!)
-k -n "$UI_NS" port-forward pod/open-webui "$OWUI_PORT:8080" >>"$OUT/owui.log" 2>&1 & PF+=($!)
-for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$OWUI_PORT/health" && break; sleep 2; done
+K_CAP=330 k -n "$UI_NS" wait --for=condition=Ready pod/open-webui --timeout="$(($(left) > 660 ? 300 : 60))s" >>"$OUT/owui.log" 2>&1 || stop "Open WebUI not Ready"
+# The port-forwards serve the whole phase, so each may last until DEADLINE but not past it.
+K_CAP=$(left) k -n "$SYS" port-forward svc/gateway "$GW_PORT:8080" >>"$OUT/owui.log" 2>&1 & PF+=($!)
+K_CAP=$(left) k -n "$SYS" port-forward deploy/gateway "$METRICS_PORT:8081" >>"$OUT/owui.log" 2>&1 & PF+=($!)
+K_CAP=$(left) k -n "$UI_NS" port-forward pod/open-webui "$OWUI_PORT:8080" >>"$OUT/owui.log" 2>&1 & PF+=($!)
+# Open WebUI answers its health check within 120 s of its forward or not at all, and each check waits at most 5 s.
+health_end=$(($(date +%s) + 120))
+while (($(date +%s) < health_end)); do
+  timeout 6 curl -fs -m 5 -o /dev/null "http://127.0.0.1:$OWUI_PORT/health" && break
+  sleep 2
+done
 
 log "scenarios"
 # The killed engines are given what is left of the phase, less the hold and a minute, never more than 900 s.
