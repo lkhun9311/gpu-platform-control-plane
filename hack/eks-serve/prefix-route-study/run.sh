@@ -39,6 +39,8 @@ ENGINES=(qwen-a qwen-b)
 COLLECTOR_NS=prefix-route-collector
 # shellcheck source=hack/eks-serve/prefix-route-study/collector.env
 . "$HERE/collector.env"
+# shellcheck source=hack/eks-serve/harness-bin.sh
+. "$REPO/hack/eks-serve/harness-bin.sh"
 COLLECTOR_IMAGE="busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
 MODEL=Qwen/Qwen2.5-3B-Instruct
 # The registered blocks and, per block, the Latin-square arm order (design page, "Each cell"; score.py's ORDER).
@@ -453,8 +455,9 @@ import json, sys
 spec = json.load(sys.stdin)["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
 sys.exit(0 if "routing" in spec else 1)' || stop "the cluster's InferenceDeployment CRD has no spec.routing; the product under test predates the routing policies"
 
-log "building the harness"
-(cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/benchharness" ./cmd/benchharness) || stop "harness build"
+# The session built the harness before buying the cards; only a run without that build, a rehearsal, makes one here.
+why="$(harness_take "$REPO" "$OUT/benchharness" "$CALL_END")" || stop "the harness: $why"
+log "the harness: $why"
 sha256sum "$OUT/benchharness" | cut -d' ' -f1 >"$OUT/benchharness.sha256"
 
 log "traces"

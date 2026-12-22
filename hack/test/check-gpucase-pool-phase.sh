@@ -261,9 +261,31 @@ run_case() {
 	echo $(($(date +%s) + ${CASE_LEFT:-100000})) >"$d/deadline"
 	PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
 		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE="$(cat "$d/deadline")" TEARDOWN_RESERVE="${CASE_RESERVE:-0}" GPUCASE_PHASES="$phases" \
+		BENCHHARNESS_BIN="${CASE_BIN-$WORK/benchharness}" \
 		bash "$TREE/hack/eks-serve/gpu-case/run.sh" >"$d/out" 2>&1
 	echo $?
 }
+
+# The session's preflight build, which the stub runners never run.
+printf '#!/bin/sh\n' >"$WORK/benchharness" && chmod +x "$WORK/benchharness"
+
+say "a phase that replays with the harness does not start without the session's build of it"
+# Mutation that turns it red: drop run.sh's check of BENCHHARNESS_BIN, so a runner builds after the cards are billing.
+for phases in pool routing routing2x2; do
+	rc=$(CASE_BIN='' run_case "no-harness-$phases" "$phases")
+	if ((rc != 0)) && [[ ! -e "$WORK/no-harness-$phases/pool-saw.txt" && ! -e "$WORK/no-harness-$phases/routing-saw.txt" ]] &&
+		grep -q "BENCHHARNESS_BIN" "$WORK/no-harness-$phases/out"; then
+		ok "$phases: refused, $(grep -o "BENCHHARNESS_BIN.*" "$WORK/no-harness-$phases/out" | head -1 | cut -c1-110)"
+	else
+		bad "$phases: exit $rc without BENCHHARNESS_BIN: $(tail -2 "$WORK/no-harness-$phases/out")"
+	fi
+done
+rc=$(CASE_BIN="$WORK/no-such-harness" run_case no-harness-file pool)
+((rc != 0)) && [[ ! -e "$WORK/no-harness-file/pool-saw.txt" ]] && ok "a BENCHHARNESS_BIN that is not a file is refused too" ||
+	bad "the pool runner started with BENCHHARNESS_BIN naming nothing"
+CASE_BIN='' run_case no-harness-owui owui >/dev/null
+[[ -e "$WORK/no-harness-owui/owui-saw" ]] && ok "Open WebUI, which replays nothing, needs no harness" ||
+	bad "Open WebUI did not start without a harness: $(tail -2 "$WORK/no-harness-owui/out")"
 
 say "a tenant policy no phase created is left alone, and the pool runner does not start"
 rc=$(run_case foreign pool "team-x-premium=premium-1" "other=team-b")

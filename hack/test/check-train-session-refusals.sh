@@ -83,6 +83,11 @@ print(json.dumps({"PriceList": [json.dumps(p)]}))' ;;
     echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "gh "*) echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo "stub" ;;
+  # The harness build of STUDY=prefixroute and gpucase: it writes the file it is told to, or fails under STUB_GO_FAIL.
+  "go build"*)
+    [[ -z "${STUB_GO_FAIL:-}" ]] || { echo "stub go: the build failed" >&2; exit 1; }
+    while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+    printf '#!/bin/sh\n' >"$2" && chmod +x "$2" ;;
   # The environment terraform was run in, one file per call, so a check can see the credential and profile it was handed.
   "terraform "*)
     [[ -n "${STUB_TF_ENV:-}" ]] && env >"$STUB_TF_ENV.$(wc -l <"$STUB_CALLS")"
@@ -92,7 +97,7 @@ esac
 EOF
 chmod +x "$work/bin/stub"
 # kustomize, docker, jq and make are what TENANT_BOUNDARY=yes needs before anything is built.
-for t in aws terraform kubectl helm gh kustomize docker jq make; do ln -s stub "$work/bin/$t"; done
+for t in aws terraform kubectl helm gh kustomize docker jq make go; do ln -s stub "$work/bin/$t"; done
 sha="$(sha256sum experiments/cpu-ddp/train.py | cut -d' ' -f1)"
 
 # The session runs from a copy holding only what it reads before Terraform, because it puts its own repository's bin/
@@ -104,6 +109,8 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
+# STUDY=prefixroute and gpucase build the studies' harness through the runners' own helper before anything is bought.
+cp hack/eks-serve/harness-bin.sh "$repo/hack/eks-serve/"
 cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
 # The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
 mkdir -p "$work/home/.config/gpuaas" &&
@@ -298,6 +305,25 @@ session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The studies replay with benchharness, which their runners used to build after the nodes were billing, unbounded.
+# It is built here instead, before the nightly-destroy check and anything after it, and a failed build buys nothing.
+# Mutation that turns them red: build it in the runners again and not in the session.
+for study in prefixroute:440 gpucase:673; do
+  name="$study: the harness is built before anything is bought"
+  session "$name" "does not exist" TRAIN= STUDY="${study%:*}" TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
+  built="$(grep -n "^go build .*-o $work/$name/benchharness " "$work/$name.calls" | head -1 | cut -d: -f1)"
+  gh_at="$(grep -n '^gh ' "$work/$name.calls" | head -1 | cut -d: -f1)"
+  if [[ -n "$built" && -n "$gh_at" ]] && ((built < gh_at)) && [[ -x "$work/$name/benchharness" ]]; then
+    ok "$name: built at call $built, the destroy check at call $gh_at"
+  else
+    bad "$name: no build before the destroy check (build at '${built:-none}', gh at '${gh_at:-none}')"
+  fi
+  name="$study: a harness that does not build"
+  session "$name" "the harness did not build, and nothing is bought: stub go: the build failed" \
+    TRAIN= STUDY="${study%:*}" TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt" STUB_GO_FAIL=1
+  ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
+    bad "$name: the session went on to the destroy check after the build failed"
+done
 # The instance type is chosen from two one-A10G types; a four-card type would pass the price gate and fail qualification
 # only after the nodes were billing.
 session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \

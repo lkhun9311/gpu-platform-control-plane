@@ -11,6 +11,8 @@
 #   - a kubectl call outside k(), even under its own timeout, which neither stops at CALL_END nor kills a kubectl that
 #     ignores its TERM
 #   - an aws or curl call that is not under timeout
+#   - a build or download tool (go, pip, docker, uv, npm, apt-get, make) that is not under timeout, since the runners
+#     run after the cards are bought and the session builds what they need in its preflight
 #   - a followed log stream (logs -f or --follow), which k's --request-timeout cuts
 #   - a loop counted in iterations, such as `for _ in $(seq 1 60)` or `for try in 1 2 3`
 #   - a while or until loop that never reads the clock, so nothing but its condition ends it
@@ -32,6 +34,7 @@ FILES=(
 	hack/eks-serve/gpu-case/owui-eks.sh
 	hack/eks-serve/gpu-case/collector-lib.sh
 	hack/eks-serve/gpu-case/export-left.sh
+	hack/eks-serve/harness-bin.sh
 )
 # BOUNDED_CALLS_FILES replaces the list, for the self-test below that feeds the static rules a file that breaks them.
 [[ -n "${BOUNDED_CALLS_FILES:-}" ]] && read -r -a FILES <<<"$BOUNDED_CALLS_FILES"
@@ -113,6 +116,9 @@ for f in files:
         for tool in ("aws", "curl"):
             if re.search(r"(^|[\s;|&(`])" + tool + r"\s", s) and not re.search(r'timeout\s+("[^"]*"|\S+)\s+' + tool + r"\b", s):
                 failures.append(f"{f}:{i}: {tool} outside k() and not under timeout: {s}")
+        for tool in ("go", "pip", "pip3", "docker", "uv", "uvx", "npm", "apt-get", "make"):
+            if re.search(r"(^|[\s;|&(`])" + tool + r"\s", s) and not re.search(r'timeout\s+(-k\s+\S+\s+)?("[^"]*"|\S+)\s+' + tool + r"\b", s):
+                failures.append(f"{f}:{i}: {tool} not under timeout, a build or download the session's preflight should make: {s}")
         if is_count(s) and not allowed(f, s):
             failures.append(f"{f}:{i}: a loop counted in iterations: {s}")
         if loop.match(s):
@@ -216,9 +222,12 @@ if [[ -z "${BOUNDED_CALLS_FILES:-}" ]]; then
 k -n ns logs -f pod/engine
 k -n ns logs --follow pod/engine
 timeout 12 kubectl --context "$CONTEXT" get pods
+(cd "$REPO" && CGO_ENABLED=0 go build -o "$OUT/benchharness" ./cmd/benchharness)
+pip install requests
 EOF
 	out="$(BOUNDED_CALLS_FILES="$WORK/breaks.sh" bash "$0" 2>&1)"
-	for want in "breaks.sh:1: a followed log stream" "breaks.sh:2: a followed log stream" "breaks.sh:3: kubectl outside k()"; do
+	for want in "breaks.sh:1: a followed log stream" "breaks.sh:2: a followed log stream" "breaks.sh:3: kubectl outside k()" \
+		"breaks.sh:4: go not under timeout" "breaks.sh:5: pip not under timeout"; do
 		if grep -qF "$want" <<<"$out"; then
 			echo "   ok: the static rules refuse $want"
 		else

@@ -20,12 +20,27 @@
 #   CONTEXT, EXDIR, STUDY_DEADLINE   as for prefix-route-study/run.sh
 #   TEARDOWN_RESERVE                 seconds kept before STUDY_DEADLINE (default 2400; the session passes 600)
 #   GPUCASE_PHASES                   the phases to run, in order (default "routing owui triton")
+#   BENCHHARNESS_BIN                 the session's preflight build of benchharness, required by a routing or pool phase
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
 : "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
 PHASES="${GPUCASE_PHASES:-routing owui triton}"
+# The routing and pool studies replay with benchharness, and the session builds it before it buys the cards.
+# Without that build a study would compile it while the cards bill, so no phase runs instead.
+for phase in $PHASES; do
+  case "$phase" in
+    routing | routing2x2 | pool)
+      [[ -n "${BENCHHARNESS_BIN:-}" && -f "$BENCHHARNESS_BIN" && -x "$BENCHHARNESS_BIN" ]] || {
+        why="the $phase phase needs BENCHHARNESS_BIN, the session's preflight build of the harness, and has '${BENCHHARNESS_BIN:-}'"
+        mkdir -p "$EXDIR/gpu-case" && echo "$why" >"$EXDIR/gpu-case/STOPPED"
+        echo "gpu case: $why" >&2
+        exit 1
+      }
+      ;;
+  esac
+done
 # The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts these two, so they are kept free while the routing cells run.
 # Open WebUI: its scenarios, up to 900 s for the killed engines to come back, and owui-eks.sh's 180 s hold for screenshots.
 OWUI_BUDGET=1500
