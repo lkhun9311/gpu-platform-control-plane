@@ -717,7 +717,16 @@ for pod in $(k -n "$CNS" get pods -l app=control-api -o name); do
   PORT=$((PORT + 1))
 done
 [ "${#PFS[@]}" = 2 ] || { kill "${PFS[@]}"; die "expected two API Pods, got ${#PFS[@]}"; }
-sleep 3
+# Both must answer before the race starts, because a forward that is not up yet refuses its calls as UNAVAILABLE.
+for p in 0 1; do
+  up=""
+  for _ in $(seq 1 30); do
+    cli_at "$((GRPC_PORT + p))" "$READER" "$TENANT_PW" stream "$RNS" "$NAME" 0 > "$WORK/up.jsonl"
+    jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/up.jsonl" >/dev/null 2>&1 && { up=1; break; }
+    sleep 1
+  done
+  [ -n "$up" ] || { kill "${PFS[@]}"; die "the API Pod behind port $((GRPC_PORT + p)) does not answer"; }
+done
 CALLS=()
 for n in 1 2 3; do
   for p in 0 1; do
