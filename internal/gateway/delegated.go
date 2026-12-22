@@ -274,7 +274,7 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 
 // askPicker asks once.
 // budget bounds the wait for the answer; the stream of an answered question outlives it.
-// failed is the pickers this request got no pick from, which are asked again only when no other is ready.
+// failed is the pickers this request got no usable pick from, which are asked again only when no other is ready.
 func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
 	name := b.Name + platformv1.EndpointPickerSuffix
 	var d platformv1.InferenceDeployment
@@ -311,11 +311,13 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 	}
 	addr, err := netip.ParseAddrPort(p.answer)
 	if err != nil {
+		failed[at] = true
 		p.abandon()
 		return nil, invalidPick(name, "did not name exactly one address")
 	}
 	p.addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 	if err := s.confirmPick(ctx, b, p); err != nil {
+		failed[at] = true
 		p.abandon()
 		return nil, err
 	}
@@ -325,7 +327,7 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 // choosePicker is the ready picker to ask, and whether another that has not failed this request is ready too.
 //
 // Two are ready while one replaces the other.
-// Every request prefers the same one, so that all of them meet the same prefix index, and turns to the other when that one does not answer: a Pod that is gone stays listed for a while.
+// Every request prefers the same one, so that all of them meet the same prefix index, and turns to the other when that one gives no usable answer: a Pod that is gone stays listed for a while, and one that is going may know engines that are gone.
 func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.AddrPort, others bool) {
 	var ready []netip.AddrPort
 	for _, e := range pickers {

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"net/netip"
 	"net/textproto"
 	"path/filepath"
 	"strconv"
@@ -383,26 +384,24 @@ var _ = Describe("delegated traffic", func() {
 		Expect(rr.Body.String()).To(Equal("engine-a"))
 	})
 
-	DescribeTable("asks the other picker when the one it prefers is still listed and no longer answers", func(fail func(*fakePicker)) {
-		good := map[bool]func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse{
-			true: always(a.addr), false: func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return nil }}
-		// Which of two the gateway prefers is its own business, so each is the failing one once.
-		for _, first := range []bool{true, false} {
-			one, two := startPicker(good[first]), startPicker(good[!first])
-			bad := two
-			if !first {
-				bad = one
-			}
-			fail(bad)
-			infd.ResourceVersion = ""
-			start(one, sliceFor(testTenantNS, name+"-epp", "chat-epp-1", two.addr, true))
-			rr := send()
-			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
-			Expect(rr.Body.String()).To(Equal("engine-a"))
+	DescribeTable("asks the other picker when the one it prefers is still listed and gives no usable answer", func(answer *extprocv3.ProcessingResponse, fail func(*fakePicker)) {
+		// The gateway prefers the lower address, so that one is made to fail; the other way round no request would notice.
+		bad, good := startPicker(nil), startPicker(nil)
+		if netip.MustParseAddrPort(good.addr).Compare(netip.MustParseAddrPort(bad.addr)) < 0 {
+			bad, good = good, bad
 		}
+		good.decide = always(a.addr)
+		bad.decide = func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return answer }
+		fail(bad)
+		start(bad, sliceFor(testTenantNS, name+"-epp", "chat-epp-1", good.addr, true))
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		Expect(rr.Body.String()).To(Equal("engine-a"))
 	},
-		Entry("it refuses connections", func(p *fakePicker) { p.srv.Stop() }),
-		Entry("it takes the question and stays silent", func(*fakePicker) {}),
+		Entry("it refuses connections", nil, func(p *fakePicker) { p.srv.Stop() }),
+		Entry("it takes the question and stays silent", nil, func(*fakePicker) {}),
+		Entry("it names an engine that is long gone", names("192.0.2.9:8090"), func(*fakePicker) {}),
+		Entry("it names nothing", names(""), func(*fakePicker) {}),
 	)
 
 	It("does not enter a delegated deployment as another's fallback", func() {

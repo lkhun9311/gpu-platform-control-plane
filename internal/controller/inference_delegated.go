@@ -556,8 +556,10 @@ func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 				ResourceFieldRef: &corev1.ResourceFieldSelector{ContainerName: "epp", Resource: "limits.memory", Divisor: resource.MustParse("1")}}}},
 			// The requests of the 2026-12-05 kind runs, where one picker peaked at 44 MiB over 485 requests; the chart asks for 8 CPUs and 8 GiB.
 			Resources: corev1.ResourceRequirements{
-				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
-				Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("256Mi"),
+					// Its logs are all it writes; without a figure of its own it would take the tenant default, which is an engine's.
+					corev1.ResourceEphemeralStorage: resource.MustParse("128Mi")},
+				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("1Gi")},
 			},
 			SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: new(false), ReadOnlyRootFilesystem: new(true),
 				Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
