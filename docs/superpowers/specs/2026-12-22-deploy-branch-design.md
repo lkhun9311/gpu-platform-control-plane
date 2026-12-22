@@ -41,9 +41,14 @@ So re-running an old run cancels a newer one in progress, as it did before, and 
 
 Revert the change on `main` through a pull request; the next build deploys it, about an hour later.
 
-To be faster, `git revert -m 1` the last `deploy` commit and push it.
-Argo CD then deploys the build before it.
-The next `main` build refuses to write over that and fails, so the rollback holds until someone reverts the revert and re-runs the job.
+To be faster, run `hack/rollback-deployment.sh <deploy commit>`, naming an earlier deployment from `git log --first-parent` on the branch.
+It adds a commit with that deployment's tree, so its manifests and images come back together, and it needs no force push.
+It refuses a tree whose images are placeholders.
+That is what lies behind the first deployment when the branch was not seeded, so until there are two deployments, or one and a seed, only the revert on `main` works.
+`git revert` on the branch has no such check: on the first deployment it would deploy the placeholders, so do not use it to roll back.
+
+The next `main` build refuses to write over a rollback and fails, so the rollback holds.
+To end it, run the script again with the deployment that was rolled back, then re-run the refused job.
 
 ## No workflow run and no loop
 
@@ -98,7 +103,7 @@ Neither branch carries a digest that moves, so the step that offered the pin to 
 |---|---|---|
 | Argo CD on EKS | `main` | `deploy` |
 | `restart_operator_gate` in `hack/lib/restart-session.sh` | Takes the operator Application's revision and the digest at that revision. | The same, and the revision is a `deploy` commit. A registered stage's `RESTART_OPERATOR_REV` must name that commit. |
-| `hack/eks-gitops-runbook.sh apply` | Recorded the root's revision only. | Also records the operator's and the gateway's in `deployed-revisions.txt`, and warns when either's history does not include the root's `main` commit. |
+| `hack/eks-gitops-runbook.sh apply` | Recorded the root's revision only. | Reads the root's, the operator's and the gateway's after the wait, records them in `deployed-revisions.txt`, and warns about each that does not include `main` as origin has it then, or that is a rollback. |
 | `hack/eks-gitops-runbook.sh serve-sync` | Asked for revision `main` by name. | Names none, so the Application's own branch syncs. |
 | `hack/m5a-ephemeral-runbook.sh` | Applied this checkout's `config/operator` to EKS. | Reads `config/` from `deploy`, before it creates anything, and stops when it cannot. |
 | `hack/test/rehearse-kueue-gitops.sh`, `rehearse-train-session.sh` | Read the digests from the refs they rehearse. | Fill a ref's placeholders from `deploy`, and stop when there is no such branch. |
@@ -140,13 +145,16 @@ The recorder notices such a change at the next build, not before Argo CD deploys
 
 1. Promote with no cluster up.
    On a live cluster the operator and gateway Applications can read the placeholder from `main` before the root moves them to `deploy`, and the gateway is `Recreate`, so it would be down until they move.
-2. Optionally seed the branch before promoting, with `git push origin origin/main:refs/heads/deploy`.
+2. Optionally seed the branch before promoting, with `git push origin 13e9fdfb0bd0239c396452dc20751f3f6ecf5ed1:refs/heads/deploy`.
+   That is `main` before this change, with the images deployed until now; it is named by id because `main` after the promotion holds the placeholders.
+   It also gives the first deployment something to roll back to.
    Without it `deploy` does not exist until the first run finishes, and a cluster created in that time deploys none of the Applications that read it; the runbook reports them as not converged.
    The recorder accepts a seeded branch, because its tip is a `main` commit.
 3. The first `main` run creates or moves `deploy`.
 
 ## What was verified
 
-- `hack/test/check-record-deployment.sh`, in `make harness-check`, runs the script against scratch bare repositories holding this repository's real `config/`: every row of the case table, the rollback, the seeded branch, a shallow clone, and a server that refuses every push.
+- `hack/test/check-record-deployment.sh`, in `make harness-check`, runs the script against scratch bare repositories holding this repository's real `config/`: every row of the case table, `hack/rollback-deployment.sh`, the seeded branch, a shallow clone, and a server that refuses every push.
+- `hack/test/check-gitops-apply-revision.sh`, beside it, runs the runbook's `apply` against a stub cluster that is behind `main` as a whole or in one Application.
 - Not verified before the first run: the push from GitHub Actions, that it starts no workflow, and the ruleset command.
 - Not run: the two rehearsals and `hack/m5a-ephemeral-runbook.sh`, which need a cluster and AWS.

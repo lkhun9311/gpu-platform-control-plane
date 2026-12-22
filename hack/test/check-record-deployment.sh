@@ -184,30 +184,58 @@ for edit in "config/gateway/deployment.yaml 1i # changed by hand" "$DEPLOY_PIN_G
   holds "reverting it lets the build through" deploys "$M2" 2
 done
 
-# A rollback on the branch is a revert of its last commit, and it holds until someone reverts that.
+# rollback COMMIT: runs the rollback script from the clone.
+rollback() {
+  git -C "$clone" fetch -q origin deploy
+  out="$(cd "$clone" && "$REPO/hack/rollback-deployment.sh" "$1" 2>&1)"
+  rc=$?
+}
+
+# --- rolling back ------------------------------------------------------------------------------------------------
+# The first deployment's parent is a main commit, whose images are placeholders.
+scratch rollback-first
+record "$M1" 1
+before="$(tip)"
+rollback "$M1"
+holds "a rollback past the first deployment is refused" is "$rc $(tip)" "1 $before"
+holds "it says what to do instead" says "revert on main instead"
+
 scratch rollback
 record "$M1" 1
+first="$(tip)"
 record "$M2" 2
-git -C "$clone" fetch -q origin deploy
-git -C "$clone" checkout -q -B hand FETCH_HEAD
-git -C "$clone" revert --no-edit -m 1 HEAD >/dev/null
-git -C "$clone" push -q origin hand:deploy
-git -C "$clone" checkout -q main
-holds "reverting the last deployment brings back the one before" deploys "$M1" 1
-before="$(tip)"
+second="$(tip)"
+rollback "$first"
+holds "a rollback deploys the earlier manifests and images together" deploys "$M1" 1
+holds "it is a fast-forward" is "$(git -C "$bare" rev-parse "$(tip)^")" "$second"
+holds "it asks for no workflow run" is "$(git -C "$bare" log -1 --format=%s "$(tip)")" \
+  "chore: roll the deployment back to ${first:0:12} [skip ci]"
+held="$(tip)"
+out="$(cd "$clone" && deploy_pin_holds_main "$M2" "$held" 2>&1)"
+rc=$?
+holds "a cluster on a rollback is not reported as running main" is "$rc" 1
+rollback "$first"
+holds "rolling back to what is deployed is refused" is "$rc $(tip)" "1 $held"
+rollback "$M2"
+holds "a main commit that was never deployed as it is, is refused" is "$rc $(tip)" "1 $held"
 record "$M3" 3
-holds "the next build does not end a rollback silently" is "$rc $(tip)" "1 $before"
+holds "the next build does not end a rollback silently" is "$rc $(tip)" "1 $held"
+rollback "$second"
+holds "naming the deployment that was rolled back ends the rollback" deploys "$M2" 2
+ended="$(tip)"
+out="$(cd "$clone" && deploy_pin_holds_main "$M2" "$ended" 2>&1)"
+rc=$?
+holds "and a cluster on it is reported as running main again" is "$rc" 0
+record "$M3" 3
+holds "and the build that was refused then goes through" deploys "$M3" 3
 
 # Two builds of one main commit differ in their pins alone, so a rollback between them is visible nowhere else.
 scratch rollback-pins
 record "$M1" 1
+first="$(tip)"
 record "$M1" 2
-git -C "$clone" fetch -q origin deploy
-git -C "$clone" checkout -q -B hand FETCH_HEAD
-git -C "$clone" revert --no-edit HEAD >/dev/null
-git -C "$clone" push -q origin hand:deploy
-git -C "$clone" checkout -q main
-holds "a rebuild of one commit can be reverted" deploys "$M1" 1
+rollback "$first"
+holds "a rebuild of one commit can be rolled back" deploys "$M1" 1
 before="$(tip)"
 record "$M2" 3
 holds "the next build does not end a rollback of the pins alone" is "$rc $(tip)" "1 $before"

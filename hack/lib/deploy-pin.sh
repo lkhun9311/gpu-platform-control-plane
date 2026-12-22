@@ -9,6 +9,10 @@
 DEPLOY_PIN_OPERATOR_FILE=config/manager/kustomization.yaml
 # shellcheck disable=SC2034
 DEPLOY_PIN_GATEWAY_FILE=config/gateway/kustomization.yaml
+# How the two scripts that write the branch find each other's commits again.
+# shellcheck disable=SC2034
+DEPLOY_RECORD_SUBJECT="chore: pin operator and gateway images built from "
+DEPLOY_ROLLBACK_SUBJECT="chore: roll the deployment back to "
 
 # deploy_pin_valid REF: REF is <repository>@sha256:<64 hex> and is not the placeholder.
 deploy_pin_valid() {
@@ -64,15 +68,22 @@ deploy_pin_fill() {
 # deploy_pin_holds_main MAIN_REV DEPLOY_REV: whether the deployed revision's history includes MAIN_REV.
 # Images are recorded about an hour after a promotion, so a cluster can run the previous build and look converged.
 # Prints the answer either way and returns 0 only for yes; a history it could not read is not a yes.
-# It reads history alone, so a deployment someone reverted on the branch by hand still counts as included.
+# A rollback keeps the newer commit in its history while deploying the older tree, so it is a no of its own.
 # The fetch is bounded because a paid cluster is billing while this runs.
 deploy_pin_holds_main() {
-  local main="$1" deployed="$2" rc=0
+  local main="$1" deployed="$2" rc=0 subject
   timeout 60 git fetch -q origin "$main" "$deployed" || rc=$?
   if ((rc == 0)); then git merge-base --is-ancestor "$main" "$deployed" || rc=$?; else rc=128; fi
+  if ((rc == 0)); then
+    subject="$(git log -1 --format=%s "$deployed")"
+    if [[ "$subject" == "$DEPLOY_ROLLBACK_SUBJECT"* ]]; then
+      echo "it is a rollback, not main's $main: $subject"
+      return 1
+    fi
+  fi
   case "$rc" in
     0) echo "its history includes main's $main" ;;
-    1) echo "its history does NOT include main's $main: an earlier build runs, because CI has not recorded that commit's images or Argo CD has not read them yet" ;;
+    1) echo "its history does NOT include main's $main: an earlier revision runs, because CI has not recorded that commit's images or Argo CD has not read it yet" ;;
     *) echo "could not tell whether it includes main's $main: the history was not readable" ;;
   esac
   return "$rc"

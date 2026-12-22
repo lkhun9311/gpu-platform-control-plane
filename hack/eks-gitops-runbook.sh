@@ -166,11 +166,6 @@ apply() {
   fi
   ok "all $(printf '%s\n' "$expected" | wc -l) Applications this repository declares exist, $(printf '%s\n' "$new_apps" | grep -c . || true) of them created by this run"
 
-  # The root's `targetRevision: main` is a moving branch, so the evidence must say which commit was actually deployed.
-  k -n argocd get application gpu-platform-root -o jsonpath='{.status.sync.revision}' \
-    >"$EXDIR/resolved-revision.txt" 2>/dev/null || true
-  say "root resolved revision: $(cat "$EXDIR/resolved-revision.txt" 2>/dev/null || true) (targetRevision is the mutable branch main)"
-
   say "waiting for the automated Applications to reach Synced/Healthy"
   deadline=$((SECONDS + WAIT_SYNC))
   local table="" pending=-1
@@ -215,16 +210,25 @@ apply() {
     fi
   fi
 
-  # The operator and the gateway come from the deploy branch, which CI moves only once a main commit's images exist.
-  # So a cluster can be Synced and Healthy on the build before the one just promoted, and nothing above would say so.
-  # Each is read by itself, because Argo refreshes them separately and one can still be on the earlier build.
-  local app built held level
-  for app in gpu-platform-operator gpu-platform-gateway; do
+  # The root's `targetRevision: main` is a moving branch, so the evidence must say which commit was actually deployed.
+  # It is read after the wait, because on a cluster that already runs the root moves during it.
+  k -n argocd get application gpu-platform-root -o jsonpath='{.status.sync.revision}' \
+    >"$EXDIR/resolved-revision.txt" 2>/dev/null || true
+  say "root resolved revision: $(cat "$EXDIR/resolved-revision.txt" 2>/dev/null || true) (targetRevision is the mutable branch main)"
+
+  # Synced and Healthy is relative to the revision Argo last read, and CI moves deploy only once a main commit's images exist.
+  # So a cluster can converge on the build before the one just promoted, and nothing above would say so.
+  # The measure is main as origin has it now, because a root that has not refreshed is itself behind and agrees with the rest.
+  # Each Application is read by itself, because Argo refreshes them separately.
+  local promoted app built held level
+  promoted="$(cd "$REPO" && timeout 60 git ls-remote origin refs/heads/main | cut -f1)" || promoted=""
+  : >"$EXDIR/deployed-revisions.txt"
+  for app in gpu-platform-root gpu-platform-operator gpu-platform-gateway; do
     built="$(k -n argocd get application "$app" -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)"
     printf '%s %s\n' "$app" "$built" >>"$EXDIR/deployed-revisions.txt"
     level=""
-    held="$(cd "$REPO" && deploy_pin_holds_main "$(cat "$EXDIR/resolved-revision.txt" 2>/dev/null)" "$built" 2>&1)" || level="WARNING: "
-    say "$level$app deploys ${built:-an unknown revision} (branch deploy); $held"
+    held="$(cd "$REPO" && deploy_pin_holds_main "$promoted" "$built" 2>&1)" || level="WARNING: "
+    say "$level$app deploys ${built:-an unknown revision}; $held"
   done
 
   local manual

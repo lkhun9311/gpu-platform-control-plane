@@ -31,8 +31,6 @@ REMOTE="${REMOTE:-origin}"
 SOURCE_BRANCH="${SOURCE_BRANCH:-main}"
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-deploy}"
 ATTEMPTS=5
-# How this script finds its own commits again, so the subject below must start with it.
-SUBJECT="chore: pin operator and gateway images built from "
 
 [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]] || die "'$SOURCE' is not a full commit id"
 # An empty reference is what a failed build step hands over, and it must not become a commit.
@@ -99,7 +97,7 @@ renders_images() {
 # A branch seeded by hand has no commit of this script's yet, and its tree must then be DEPLOYED's own.
 untouched_since_recorded() {
   local recorded
-  recorded="$(git log --first-parent -1 --format=%H --grep="^$SUBJECT" "$1..$2")" || die "git could not read $DEPLOY_BRANCH's history"
+  recorded="$(git log --first-parent -1 --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$1..$2")" || die "git could not read $DEPLOY_BRANCH's history"
   [[ "$(git rev-parse "$2^{tree}")" == "$(git rev-parse "${recorded:-$3}^{tree}")" ]]
 }
 
@@ -138,7 +136,7 @@ try_once() {
     # A change made by hand on the branch is either a hold someone put there or an edit main never got.
     # Writing over it would end the first and lose the second, both without a word.
     untouched_since_recorded "$main" "$tip" "$deployed" ||
-      die "$DEPLOY_BRANCH at $tip holds a change made by hand. Put the change in $SOURCE_BRANCH if it should stay, git revert it on $DEPLOY_BRANCH, then re-run this job"
+      die "$DEPLOY_BRANCH at $tip holds a change made by hand. Put the change in $SOURCE_BRANCH if it should stay, git revert it on $DEPLOY_BRANCH, then re-run this job. If it is a rollback, end it with hack/rollback-deployment.sh"
     parents=(-p "$tip")
     [[ "$deployed" == "$SOURCE" ]] || parents+=(-p "$SOURCE")
   fi
@@ -154,7 +152,7 @@ try_once() {
   commit="$(GIT_AUTHOR_NAME=gpu-platform-ci GIT_AUTHOR_EMAIL=ci@users.noreply.github.com \
     GIT_COMMITTER_NAME=gpu-platform-ci GIT_COMMITTER_EMAIL=ci@users.noreply.github.com \
     git commit-tree "$tree" "${parents[@]}" \
-    -m "$SUBJECT${SOURCE:0:12} [skip ci]")" || die "could not write the commit"
+    -m "$DEPLOY_RECORD_SUBJECT${SOURCE:0:12} [skip ci]")" || die "could not write the commit"
   git push "$REMOTE" "$commit:refs/heads/$DEPLOY_BRANCH" || return 1
   echo "::notice::$DEPLOY_BRANCH now deploys ${SOURCE:0:12} (operator ${OPERATOR#*@}, gateway ${GATEWAY#*@})"
 }
