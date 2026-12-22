@@ -16,8 +16,9 @@
 #       since a CPU run must not satisfy the GPU criteria.
 #
 # Argo pulls from git, so the repository is served by `git daemon` on the kind network's gateway, and HEAD gets one
-# local commit that changes only repoURL and targetRevision in config/argocd, on local branch rehearse/train, never
-# pushed. It pulls the operator's ECR image with gpu-lab credentials, as an EKS node role does.
+# local commit that changes repoURL and targetRevision in config/argocd and fills the placeholder image pins with the
+# digests on origin/deploy, on local branch rehearse/train, never pushed.
+# It pulls the operator's ECR image with gpu-lab credentials, as an EKS node role does.
 # A rehearsal and not a gate: about thirty minutes. KEEP=1 leaves the cluster up.
 set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
@@ -59,6 +60,8 @@ trap cleanup EXIT
 . hack/lib/train-session.sh
 # shellcheck source=hack/lib/ddp-arms.sh
 . hack/lib/ddp-arms.sh
+# shellcheck source=hack/lib/deploy-pin.sh
+. hack/lib/deploy-pin.sh || exit 2
 TRAIN_POLL=5
 
 # --- the rehearsal ref ------------------------------------------------------------------------------------------
@@ -72,7 +75,11 @@ REPO_URL="git://$GW/$(basename "$REPO_DIR")"
 wt="$(mktemp -d)"
 git worktree add -q --detach "$wt" HEAD >>"$LOG" 2>&1 || die "worktree"
 sed -i -e "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
-  -e "s|targetRevision: main|targetRevision: rehearse/train|" "$wt"/config/argocd/*.yaml
+  -e "s#targetRevision: \(main\|deploy\)\$#targetRevision: rehearse/train#" "$wt"/config/argocd/*.yaml
+# This checkout holds a placeholder where the digest goes, so the images come from the deploy branch, as on EKS.
+# A HEAD with operator or gateway source that CI has not built is refused, since no image matches its manifests.
+git fetch -q origin +deploy:refs/remotes/origin/deploy >>"$LOG" 2>&1 || die "could not fetch the deploy branch, which holds the image digests"
+deploy_pin_fill "$wt" HEAD origin/deploy >>"$LOG" 2>&1 || die "could not fill in the image digests from the deploy branch; see log.txt"
 git -C "$wt" grep -n "github.com/lkhun9311" -- config/argocd >>"$LOG" && die "an Application still names GitHub after the redirect"
 git -C "$wt" -c core.hooksPath=/dev/null commit -q -am "chore: point the argo applications at the local rehearsal daemon" >>"$LOG" 2>&1 || die "redirect commit"
 git branch -f rehearse/train "$(git -C "$wt" rev-parse HEAD)" >>"$LOG" 2>&1 || die "branch"
@@ -118,11 +125,11 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG="$SIM_IMG" >>"$LOG" 2>&1 || di
 for img in "$TRAIN_IMG" "$SIM_IMG"; do kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"; done
 pw="$(AWS_PROFILE=gpu-lab aws ecr get-login-password --region ap-northeast-2 2>>"$LOG")" || die "ECR password (is the gpu-lab SSO session live?)"
 for kz in config/manager/kustomization.yaml config/gateway/kustomization.yaml; do
-  python3 -c '
+  git show "rehearse/train:$kz" | python3 -c '
 import re, sys
-for digest, repo in re.findall(r"digest: (sha256:[0-9a-f]{64})\s*\n\s*name: \S+\s*\n\s*newName: (\S+)", open(sys.argv[1]).read()):
+for digest, repo in re.findall(r"digest: (sha256:[0-9a-f]{64})\s*\n\s*name: \S+\s*\n\s*newName: (\S+)", sys.stdin.read()):
     print(f"{repo}@{digest}")
-' "$kz"
+'
 done | sort -u >"$OUT/ecr-images.txt"
 [[ $(wc -l <"$OUT/ecr-images.txt") -ge 2 ]] || die "found $(wc -l <"$OUT/ecr-images.txt") ECR image pins, want the operator's and the gateway's"
 for node in $(kind get nodes --name "$CLUSTER"); do

@@ -23,13 +23,16 @@ exit 1
 EOF
 chmod +x "$WORK/bin/aws"
 
+# The lab account comes from outside the repository, so a documented fake one is named and no lab file is read.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$WORK/no-lab.env"
+
 # fixture makes a clean repository holding the session script and what it sources, and prints its path.
 fixture() {
   local repo
   repo=$(mktemp -d "$WORK/repo.XXXXXX")
   mkdir -p "$repo/hack/lib"
   cp "$ROOT/hack/version-readiness-session.sh" "$repo/hack/"
-  cp "$ROOT/hack/lib/spot-run.sh" "$repo/hack/lib/"
+  cp "$ROOT/hack/lib/spot-run.sh" "$ROOT/hack/lib/lab-env.sh" "$repo/hack/lib/"
   cp "$ROOT/hack/m5c-gpu-session.sh" "$repo/hack/"
   git -C "$repo" init -q || return 1
   git -C "$repo" add -A || return 1
@@ -129,7 +132,8 @@ fi
 g() { go_value "$1"; }
 want_end=$(( $(script_value BRINGUP_S) + 2 * $(g ReadinessPullBound) + $(g ReadinessModelBound) +
   3 * (1 + warm) * (readiness + $(g ReadinessCaptureBound) + $(g ReadinessStopBound)) ))
-schedule=$(env -u SESSION_CONFIRM PATH="$WORK/bin:$PATH" AWS_CALLS="$WORK/aws-calls" bash "$ROOT/hack/version-readiness-session.sh" --print-schedule 2>&1)
+# The schedule needs no lab, so it is printed with no lab account set and no lab file to read.
+schedule=$(env -u SESSION_CONFIRM -u LAB_ACCOUNT PATH="$WORK/bin:$PATH" AWS_CALLS="$WORK/aws-calls" bash "$ROOT/hack/version-readiness-session.sh" --print-schedule 2>&1)
 if [[ "$schedule" != "harness_end_s=$want_end "* ]]; then
   echo "FAIL the script schedules '$schedule', but the harness's bounds end at $want_end s" >&2
   failures=$((failures + 1))

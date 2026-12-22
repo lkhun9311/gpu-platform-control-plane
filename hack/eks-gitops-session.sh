@@ -151,8 +151,6 @@ SESSION_SCALE_DOWN_EXTRA=90
 REGION="${REGION:-ap-northeast-2}"
 CLUSTER="${CLUSTER:-gpu-platform}"
 TTL_MINUTES="${TTL_MINUTES:-120}"
-STATE_BUCKET="${STATE_BUCKET:-gpu-platform-tfstate-007635145730}"
-STATE_KMS="${STATE_KMS:-arn:aws:kms:ap-northeast-2:007635145730:key/7402454f-937a-48fd-a192-89561efc1e0a}"
 CLUSTER_DIR=infra/aws/cluster
 ARGO_DIR=infra/aws/argo-bootstrap
 EXDIR="${EXDIR:-ex/eks-session-$(date -u +%Y%m%dT%H%M%SZ)}"
@@ -1002,7 +1000,12 @@ if [[ -n "$CREDENTIAL_PIN" ]]; then
   restart_credential_pin $((TTL_MINUTES + KILL_DESTROY_MINUTES)) || die "the credential to pin: $RESTART_CREDENTIAL_WHY"
   log "$RESTART_CREDENTIAL_WHY"
 fi
-LAB_ACCOUNT=007635145730
+# The account, the state bucket and its key come from the environment or the lab file outside this public repository.
+# LAB_ACCOUNT is the expected value the caller's account is compared with, so it is never read from that caller.
+# Loading here also exports TF_VAR_allowed_account_ids, which the applies below and the kill switch armed after this need.
+# shellcheck source=hack/lib/lab-env.sh
+. hack/lib/lab-env.sh || die "could not source hack/lib/lab-env.sh"
+lab_env_load LAB_ACCOUNT STATE_BUCKET STATE_KMS || die "the lab's coordinates are not set"
 caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1)" ||
   die "could not read the caller's account: $caller_account"
 [[ "$caller_account" == "$LAB_ACCOUNT" ]] ||
@@ -2109,7 +2112,7 @@ if [[ "$SERVE" == yes ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is served"
   elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
     # What a cluster with no GPU node can show -- the engine Pod admitted and charged, status Off -- is checked
-    # here, before the card, because the pins main carries can differ from what the kind rehearsal ran.
+    # here, before the card, because the pins the deploy branch carries can differ from what the kind rehearsal ran.
     bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
   elif [[ "$STUDY" == release ]] && ! release_step prepare; then
     # The GitOps engine would take the card and download its weights the moment the node joined, so it is removed,

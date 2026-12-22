@@ -17,7 +17,7 @@ This session asks four things of plain Slurm, as Ubuntu 24.04 packages it, on EC
 
 ## Apparatus
 
-Three EC2 Spot instances in one zone of `ap-northeast-2`, account `gpu-lab` (007635145730), in the default VPC's default subnet and a security group the session creates, which admits all traffic between its own members and nothing else inbound:
+Three EC2 Spot instances in one zone of `ap-northeast-2`, account `gpu-lab` (<lab-account>), in the default VPC's default subnet and a security group the session creates, which admits all traffic between its own members and nothing else inbound:
 
 | role | type | AMI | Slurm role |
 |---|---|---|---|

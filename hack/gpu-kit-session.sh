@@ -377,7 +377,9 @@ KIT_REL=$(realpath --relative-to="$KIT_TOP" "$KIT_ABS")
 [ -z "$(git -C "$KIT_TOP" status --porcelain --untracked-files=all -- "$KIT_REL")" ] ||
   fail "the kit has uncommitted or untracked files; it is shipped as its repository's commit"
 KIT_COMMIT=$(git -C "$KIT_TOP" rev-parse HEAD)
-ACCOUNT=$(spot_account 2>&1) || fail "the account check failed: $ACCOUNT"
+# Only stdout is the account: a lab file others can read loads with a warning on stderr, which must not reach the ARN checks.
+# OUT does not exist yet, so the reason on stderr goes to the operator's terminal and nothing is lost by not capturing it.
+ACCOUNT=$(spot_account) || fail "the account check failed; its reason is printed above"
 [ ! -e "$OUT" ] || fail "$OUT already exists; each session writes a new directory"
 mkdir -p "$OUT/in/kit" || fail "cannot create $OUT"
 git -C "$KIT_TOP" archive --format=tar "HEAD:$KIT_REL" | tar -x -C "$OUT/in/kit" || fail "could not export the kit from $KIT_COMMIT"

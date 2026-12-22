@@ -23,7 +23,7 @@ cat > "$work/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 echo "aws $*" >> "$CALLS"
 case "$1 $2" in
-  "sts get-caller-identity") echo 007635145730 ;;
+  "sts get-caller-identity") echo 111122223333 ;;
   "ssm get-parameter") echo ami-00000000000000000 ;;
   "ec2 describe-instance-type-offerings") echo ap-northeast-2a ;;
   "s3api head-bucket"|"iam get-instance-profile") exit 254 ;;
@@ -50,6 +50,8 @@ EOF
 chmod +x "$work/bin/aws" "$work/bin/git" "$work/bin/go"
 
 export CALLS="$work/calls"
+# The lab account comes from outside the repository, so the stub's documented fake account is named and no lab file is read.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$work/no-lab.env"
 : > "$CALLS"
 # The stub answers as the lab account, and environment credentials are dropped, because spot_account refuses any other
 # account and any key in the environment; a CI runner with OIDC credentials exported would otherwise fail this for that.

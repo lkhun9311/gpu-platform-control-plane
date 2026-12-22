@@ -104,7 +104,12 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+# The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
+mkdir -p "$work/home/.config/gpuaas" &&
+  printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
+    STATE_KMS=arn:aws:kms:ap-northeast-2:111122223333:key/00000000-0000-0000-0000-000000000000 >"$work/home/.config/gpuaas/lab.env" &&
+  chmod 600 "$work/home/.config/gpuaas/lab.env" || exit 1
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 # STUDY=holdcap reads its repetition count from the study's runner library.
 mkdir -p "$repo/hack/eks-serve/holdcap-study"
@@ -172,8 +177,8 @@ session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "an existing cluster" "cluster gpu-platform already exists (ACTIVE)" STUB_CLUSTER_EXISTS=1
 # Without TRAIN, SERVE or STUDY the nightly-destroy check, where the stub gh stops the cases above, is skipped, so these
 # reach the account check that stands before the kill switch (gpt-6-astra's review of 116092ef, r5 finding 8).
-session "another account" "paid sessions run only in gpu-lab (007635145730)" TRAIN= STUB_ACCOUNT=123456789012
-session "keys in the environment" "AWS_ACCESS_KEY_ID is set in the environment" TRAIN= STUB_ACCOUNT=007635145730 AWS_ACCESS_KEY_ID=AKIASTUB
+session "another account" "paid sessions run only in gpu-lab (111122223333)" TRAIN= STUB_ACCOUNT=123456789012
+session "keys in the environment" "AWS_ACCESS_KEY_ID is set in the environment" TRAIN= STUB_ACCOUNT=111122223333 AWS_ACCESS_KEY_ID=AKIASTUB
 session "an unknown training mode" "not a training mode" TRAIN=fsdp
 session "a zone letter for TRAIN_AZ" "TRAIN_AZ '2a' is not a zone name" TRAIN_AZ=2a
 # A pin passes the refusals too, and says so; the line is how it is told from a session that never read TRAIN_AZ.
@@ -406,7 +411,7 @@ session "release: an unknown study" "STUDY=releases is not a study this session 
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
-  STUB_ACCOUNT=007635145730 STUB_OTHER_CLUSTER=gpu-other TRAIN= TTL_MINUTES=300
+  STUB_ACCOUNT=111122223333 STUB_OTHER_CLUSTER=gpu-other TRAIN= TTL_MINUTES=300
 
 # --- TENANT_BOUNDARY=yes, the tenant boundary suite after STUDY=e2e ------------------------------------------------
 # It adds a second CPU node and a strict-mode switch to a session that buys no GPU, so what it must refuse is running
@@ -645,7 +650,7 @@ fi
 name="an armed kill switch"
 export STUB_CALLS="$work/$name.calls"
 : >"$STUB_CALLS"
-out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=007635145730 \
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 \
   EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" TTL_MINUTES=300 timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 pid="$(cat "$work/$name/ttl.pid" 2>/dev/null)"
 # Found by the pid it wrote, never by its paths: the program quotes them with %q, so a path with a space is not on its
@@ -682,7 +687,7 @@ fi
 # The TTL role read from the bootstrap root's state: its failure is one line in the session log and its error goes to
 # terraform.log, where all three paid restart runs printed terraform's whole error block into the session log, and a
 # second copy of the read sent it to /dev/null; an ARN that was read is returned as it is.
-for row in "fails|1|" "reads|0|arn:aws:iam::007635145730:role/gpu-platform-ttl-scaledown"; do
+for row in "fails|1|" "reads|0|arn:aws:iam::111122223333:role/gpu-platform-ttl-scaledown"; do
   IFS='|' read -r what rc arn <<<"$row"
   d="$work/ttl-role-$what"
   mkdir -p "$d/bin"
@@ -748,7 +753,7 @@ export STUB_CALLS="$work/$name.calls"
 # Read-only, so the new watchdog cannot overwrite it first and hide the read: the race decided whether the test saw
 # the defect, and a mutation removing the fix passed it.
 mkdir -p "$work/$name" && echo 999999999 >"$work/$name/ttl.pid" && chmod 444 "$work/$name/ttl.pid"
-out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=007635145730 \
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 \
   EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" TTL_MINUTES=300 timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 pid="$(cat "$work/$name/ttl.pid" 2>/dev/null)"
 stray=""
@@ -785,7 +790,7 @@ pinned_session() {
   : >"$STUB_CALLS"
   rm -f "$STUB_CALLS.cred"
   env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub \
-    STUB_ACCOUNT=007635145730 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
+    STUB_ACCOUNT=111122223333 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
     STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 "$@" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
   pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned" | head -1 >"$work/$name.watchdog"
 }

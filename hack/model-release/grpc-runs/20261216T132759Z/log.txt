@@ -1,0 +1,130 @@
+
+===== 0. preflight (13:27:59) =====
+commit=ab1ae93773eb73d92a213731db31e30e15bb44b1
+context=kind-platform
+operator=controller:latest
+release_namespace=grpc-release-rh
+r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
+r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
+
+===== 1. build and load the control API image (13:27:59) =====
+built control-api:grpc-release-rh-ab1ae93773eb
++ kind load docker-image --name platform control-api:grpc-release-rh-ab1ae93773eb
+Image: "control-api:grpc-release-rh-ab1ae93773eb" with ID "sha256:6c34a299376a079e98c839cdb32399565061e81e591bcd516ec6250fcc827a8d" not yet present on node "platform-worker", loading...
+Image: "control-api:grpc-release-rh-ab1ae93773eb" with ID "sha256:6c34a299376a079e98c839cdb32399565061e81e591bcd516ec6250fcc827a8d" not yet present on node "platform-worker2", loading...
+Image: "control-api:grpc-release-rh-ab1ae93773eb" with ID "sha256:6c34a299376a079e98c839cdb32399565061e81e591bcd516ec6250fcc827a8d" not yet present on node "platform-control-plane", loading...
+
+===== 2. deploy the control API with its RBAC (13:28:02) =====
+namespace/grpc-release-api created
+namespace/grpc-release-rh created
+serviceaccount/control-api created
+clusterrole.rbac.authorization.k8s.io/grpc-release-rh-control-api created
+clusterrolebinding.rbac.authorization.k8s.io/grpc-release-rh-control-api created
+secret/control-api-db created
+secret/control-api-config created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
++ k -n grpc-release-api rollout status deploy/postgres --timeout=180s
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
++ k -n grpc-release-api rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (13:28:07) =====
+inferencedeployment.platform.lkhun9311.github.io/chat-rh created
+r1 Ready at generation 1
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+
+===== 4. cross-tenant: tenant-a's admin outside tenant-a (13:28:11) =====
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  cross_tenant_refused: true
+
+===== 5. tenant-read: premium's viewer in serving (13:28:13) =====
+Handling connection for 39091
+  tenant_read_matches_controller: true
+
+===== 6. release r2 through the API and follow it (13:28:14) =====
+Handling connection for 39091
+  release_states: ["PROGRESSING","PROGRESSING","READY"]
+  release_ready_at_generation: 2
+
+===== 7. roll back through the API and follow it (13:28:17) =====
+Handling connection for 39091
+  rollback_states: ["PROGRESSING","PROGRESSING","READY"]
+  rollback_ready_at_generation: 3
+
+===== 8. the history is one deep (13:28:20) =====
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  second_rollback_refused: true
+
+===== 9. verdict and cleanup (13:28:21) =====
+{
+  "commit": "ab1ae93773eb73d92a213731db31e30e15bb44b1",
+  "cross_tenant_refused": true,
+  "tenant_read_matches_controller": true,
+  "release_states": ["PROGRESSING",
+  "PROGRESSING",
+  "READY"],
+  "release_ready_at_generation": 2,
+  "rollback_states": ["PROGRESSING",
+  "PROGRESSING",
+  "READY"],
+  "rollback_ready_at_generation": 3,
+  "second_rollback_refused": true
+}
++ k delete namespace grpc-release-rh grpc-release-api --ignore-not-found --wait=false
+namespace "grpc-release-rh" deleted
+namespace "grpc-release-api" deleted
++ k delete clusterrolebinding grpc-release-rh-control-api --ignore-not-found
+clusterrolebinding.rbac.authorization.k8s.io "grpc-release-rh-control-api" deleted
++ k delete clusterrole grpc-release-rh-control-api --ignore-not-found
+clusterrole.rbac.authorization.k8s.io "grpc-release-rh-control-api" deleted
+PASS: hack/model-release/grpc-runs/20261216T132759Z

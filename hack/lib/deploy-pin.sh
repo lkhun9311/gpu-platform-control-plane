@@ -1,0 +1,132 @@
+# shellcheck shell=bash
+# Reads and writes the image pin that CI records on the deploy branch.
+#
+# The design is docs/superpowers/specs/2026-12-22-deploy-branch-design.md.
+# hack/record-deployment.sh writes the pin; anything that needs the live digest reads it through this file.
+# main and dev hold a placeholder on a .invalid host, a name reserved never to resolve, so a pin read from there is refused here.
+
+# shellcheck disable=SC2034 # Both paths are read by the scripts that source this file.
+DEPLOY_PIN_OPERATOR_FILE=config/manager/kustomization.yaml
+# shellcheck disable=SC2034
+DEPLOY_PIN_GATEWAY_FILE=config/gateway/kustomization.yaml
+# How a build's commits are found again on the branch.
+DEPLOY_RECORD_SUBJECT="chore: pin operator and gateway images built from "
+
+# deploy_pin_valid REF: REF is <repository>@sha256:<64 hex> and is not the placeholder.
+deploy_pin_valid() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]] || {
+    echo "'$1' is not an image reference pinned by digest" >&2
+    return 1
+  }
+  [[ "$1" != *.invalid/* ]] || {
+    echo "'$1' is the placeholder main and dev carry; the live digest is on the deploy branch" >&2
+    return 1
+  }
+}
+
+# deploy_pin_rewrite REF: the kustomization on stdin with its one image pinned to REF, every other byte unchanged.
+#
+# The lines are edited here rather than by `kustomize edit`, which reformats the file in a way that follows its version.
+# A deployment must differ from its main commit in the pins alone, and a re-run must write the same bytes.
+# Anything but exactly one digest line and one newName line is refused, because the pin would then be a guess.
+deploy_pin_rewrite() {
+  awk -v name="${1%@*}" -v digest="${1#*@}" '
+    /^(- |  )digest: / { sub(/digest: .*/, "digest: " digest); digests++ }
+    /^(- |  )newName: / { sub(/newName: .*/, "newName: " name); names++ }
+    { print }
+    END { exit !(digests == 1 && names == 1) }'
+}
+
+# deploy_pin_read: the reference the kustomization on stdin pins, refused when it is a placeholder or is not one image.
+deploy_pin_read() {
+  local ref
+  ref="$(awk '
+    /^(- |  )digest: / { digest = $NF; digests++ }
+    /^(- |  )newName: / { name = $NF; names++ }
+    END { if (digests != 1 || names != 1) exit 1; print name "@" digest }')" || {
+    echo "the kustomization does not pin exactly one image" >&2
+    return 1
+  }
+  deploy_pin_valid "$ref" || return 1
+  printf '%s\n' "$ref"
+}
+
+# deploy_untouched MAIN TIP BASE: TIP's tree is the newest recorded build's, whoever committed TIP; 1 for no, 2 for unknown.
+# The whole tree is compared, pins included, because rolling back a rebuild of one main commit changes nothing but the pins.
+# Where no build is recorded yet, on a branch seeded by hand, the tree must be BASE's own.
+deploy_untouched() {
+  local recorded has want
+  recorded="$(git log --first-parent -1 --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$1..$2")" || return 2
+  has="$(git rev-parse --verify -q "$2^{tree}")" || return 2
+  want="$(git rev-parse --verify -q "${recorded:-$3}^{tree}")" || return 2
+  [[ "$has" == "$want" ]]
+}
+
+# deploy_line MAIN TIP: the commits that were the deploy branch's tip, newest first, for a branch now at TIP.
+# The first-parent line runs on into main below the first deployment, and nothing past that one commit was ever deployed.
+# That commit is the seed, or, on a branch CI created, the main commit with placeholders the first deployment came from.
+deploy_line() {
+  local own below
+  own="$(git rev-list --first-parent "$1..$2")" || return 1
+  below="$2"
+  if [[ -n "$own" ]]; then
+    printf '%s\n' "$own"
+    below="$(tail -1 <<<"$own")^1"
+  fi
+  git rev-parse --verify -q "$below^{commit}"
+}
+
+# What the two Dockerfiles build from: .dockerignore admits only these, and no test files.
+DEPLOY_IMAGE_INPUTS=(Dockerfile Dockerfile.gateway .dockerignore go.mod go.sum cmd api internal ':(exclude,glob)**/*_test.go')
+
+# deploy_pin_fill DIR REF TIP: DIR, a checkout of REF, with its placeholders replaced by the images built from REF's source.
+# The images come from the newest build on the deploy branch at TIP whose source equals REF's, not from the newest build,
+# because REF's manifests against another commit's binaries would test a pair that never ships.
+# A checkout of an older commit carries its own digests, and those are left as they are.
+deploy_pin_fill() {
+  local dir="$1" ref="$2" tip="$3" file image builds build rc match=""
+  grep -q '\.invalid/' "$dir/$DEPLOY_PIN_OPERATOR_FILE" "$dir/$DEPLOY_PIN_GATEWAY_FILE" || return 0
+  builds="$(git log --first-parent --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$tip")" || return 1
+  for build in $builds; do
+    rc=0
+    git diff --quiet "$build" "$ref" -- "${DEPLOY_IMAGE_INPUTS[@]}" || rc=$?
+    ((rc <= 1)) || return 1
+    if ((rc == 0)); then
+      match="$build"
+      break
+    fi
+  done
+  [[ -n "$match" ]] || {
+    echo "no recorded build on the deploy branch has the source of $ref, so there are no images to run it with" >&2
+    return 1
+  }
+  for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
+    image="$(git show "$match:$file" | deploy_pin_read)" || return 1
+    deploy_pin_rewrite "$image" <"$dir/$file" >"$dir/$file.pinned" || return 1
+    mv "$dir/$file.pinned" "$dir/$file" || return 1
+  done
+}
+
+# deploy_pin_holds_main MAIN_REV DEPLOY_REV: whether the deployed revision's history includes MAIN_REV.
+# Images are recorded about an hour after a promotion, so a cluster can run the previous build and look converged.
+# Prints the answer either way and returns 0 only for yes; a history it could not read is not a yes.
+# A rollback keeps the newer commit in its history while deploying the older tree, so it is a no of its own.
+# The fetch is bounded because a paid cluster is billing while this runs.
+deploy_pin_holds_main() {
+  local main="$1" deployed="$2" rc=0
+  timeout 60 git fetch -q origin "$main" "$deployed" || rc=$?
+  if ((rc == 0)); then git merge-base --is-ancestor "$main" "$deployed" || rc=$?; else rc=128; fi
+  if ((rc == 0)); then
+    deploy_untouched "$main" "$deployed" "$deployed" || rc=$?
+    if ((rc == 1)); then
+      echo "it does not deploy main's $main: the newest build was rolled back or changed by hand"
+      return 1
+    fi
+  fi
+  case "$rc" in
+    0) echo "its history includes main's $main" ;;
+    1) echo "its history does NOT include main's $main: an earlier revision runs, because CI has not recorded that commit's images or Argo CD has not read it yet" ;;
+    *) echo "could not tell whether it includes main's $main: the history was not readable" ;;
+  esac
+  return "$rc"
+}

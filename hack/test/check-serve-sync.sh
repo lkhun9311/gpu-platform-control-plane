@@ -64,6 +64,13 @@ else
   bad "the stub never saw the sync request, so the case did not exercise serve-sync: $(head -5 "$work/later/calls.log")"
 fi
 
+# Naming main would sync a bundle whose CRDs, which come from the deploy branch, may be a build behind.
+if grep -q '"sync":{}' "$work/later/calls.log"; then
+  ok "the request names no revision, so the Application's own branch is what syncs"
+else
+  bad "the sync request names a revision: $(grep 'patch application' "$work/later/calls.log")"
+fi
+
 run_case same 2026-10-22T00:00:00Z
 if [[ $rc -ne 0 ]] && grep -q 'did not sync within 1s (operation started 2026-10-22T00:00:00Z for a request at 2026-10-22T00:00:00Z' "$work/same/out.txt"; then
   ok "an operation stamped in the request's own second is not taken as its answer"

@@ -2,6 +2,8 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 
 import io.github.lkhun9311.gpuaas.controlapi.key.grpc.KeyGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ModelReleaseGrpcService
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
 import io.github.lkhun9311.gpuaas.controlapi.usage.grpc.UsageGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
@@ -48,6 +50,7 @@ class GrpcServerConfig {
     fun grpcServices(
         resolving: ResolveKeyUseCase,
         usage: TenantUsageQuery,
+        releases: ModelReleaseUseCase,
         access: Access,
         users: UserDetailsService,
         encoder: PasswordEncoder,
@@ -58,7 +61,22 @@ class GrpcServerConfig {
         // authentication manager.
         val provider = DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) }
         return GrpcServices(
-            listOf(KeyGrpcService(resolving, calls), UsageGrpcService(usage, access, calls, props.maxStreamDuration)),
+            listOfNotNull(
+                KeyGrpcService(resolving, calls),
+                UsageGrpcService(usage, access, calls, props.maxStreamDuration),
+                // Without its RBAC every release call would fail as a Kubernetes 403, so the service is not served at
+                // all unless the deployment that grants it turns it on.
+                if (props.releasesEnabled) {
+                    ModelReleaseGrpcService(
+                        releases,
+                        ClusterCalls(props.maxCallDuration),
+                        props.maxStreamDuration,
+                        props.rolloutPollInterval,
+                    )
+                } else {
+                    null
+                },
+            ),
             BasicAuthInterceptor(provider),
         )
     }
