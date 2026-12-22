@@ -36,7 +36,8 @@
 #   audit          every call above left one completed record, refusals and replays included
 #   lost-outcome   the API is killed after the write and before its outcome is recorded, so its caller gets no answer;
 #                  a retry answers, and the reconciler records the dead call as APPLIED from the object
-#   not-applied    an update the apiserver refused unexpectedly is recorded as NOT_APPLIED, by the generation
+#   forbidden      an update refused with 403 is INTERNAL to its caller and NOT_APPLIED in the log at once
+#   not-applied    an update the apiserver answered with a 500 is recorded as NOT_APPLIED, by the release record
 #   undecidable    the same, followed by an edit outside the API, is recorded as UNDECIDABLE and not guessed
 #   webhooks       (throwaway) the operator's webhook configuration is registered and admits a Pod in a guarded namespace
 set -uo pipefail
@@ -852,14 +853,48 @@ sed -e "s/name: $NAME,/name: chat-edited,/" "$WORK/infd.yaml" > "$WORK/infd-edit
 k apply -f "$WORK/infd-edited.yaml" >>"$LOG" 2>&1 || die "apply the second InferenceDeployment"
 run k -n "$RNS" label inferencedeployment chat-edited "$OWNER_LABEL=control-api" || die "label the second object"
 ready_at_generation "$RNS" chat-edited || die "chat-edited never became Ready"
-# Without its update right the API gets a 403 it does not expect, so it cannot tell its caller what became of the write.
+# Without its update right the API is refused with a 403, which is a fault to its caller and a definite answer to the log.
 run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get"]}]' || die "take the right"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" forbidden "$R2" > "$REC/forbidden.json"
+run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]' || die "give it back"
+expect_refused INTERNAL "$REC/forbidden.json"
+[ "$(sql "SELECT detail->>'effect', detail->>'settledBy' FROM audit_log WHERE action = 'release.outcome'
+          AND detail->'to'->>'releaseId' = 'forbidden'")" = "NOT_APPLIED|call" ] || die "the forbidden update was not recorded as refused"
+record forbidden_update_recorded_at_once true
+# A webhook nobody answers makes the apiserver fail the update with a 500, after which the API cannot know whether it
+# was written.
+cat > "$WORK/no-answer.yaml" <<EOF
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: no-answer}
+webhooks:
+  - name: no-answer.grpc-rehearse.lkhun9311.github.io
+    clientConfig: {service: {name: no-answer, namespace: $RNS, path: /, port: 443}}
+    rules: [{apiGroups: [platform.lkhun9311.github.io], apiVersions: [v1], operations: [UPDATE], resources: [inferencedeployments]}]
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    timeoutSeconds: 2
+EOF
+run k apply -f "$WORK/no-answer.yaml" || die "register the webhook nobody answers"
+# The apiserver learns of a webhook a little after it is stored, so an update must fail before the calls are made.
+failing=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" label --overwrite inferencedeployment "$NAME" probe=x --dry-run=server >>"$LOG" 2>&1 || { failing=1; break; }
+  sleep 1
+done
+[ -n "$failing" ] || die "the webhook nobody answers was never called"
 cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" refused "$R2" > "$REC/unsettled-refused.json"
 cli "$WRITER" "$WRITER_PW" create "$RNS" chat-edited edited "$R2" > "$REC/unsettled-edited.json"
-run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]' || die "give it back"
-expect_refused INTERNAL "$REC/unsettled-refused.json"
-expect_refused INTERNAL "$REC/unsettled-edited.json"
-run k -n "$RNS" patch inferencedeployment chat-edited --type=merge -p '{"spec":{"port":8091}}' || die "edit the second object"
+run k delete validatingwebhookconfiguration no-answer || die "remove the webhook"
+expect_refused UNAVAILABLE "$REC/unsettled-refused.json"
+expect_refused UNAVAILABLE "$REC/unsettled-edited.json"
+edited=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" patch inferencedeployment chat-edited --type=merge -p '{"spec":{"port":8091}}' >>"$LOG" 2>&1 && { edited=1; break; }
+  sleep 1
+done
+[ -n "$edited" ] || die "edit the second object"
 
 step "16. the reconciler completes the three open calls from the objects"
 settled lost > "$REC/settled-lost.json" || die "the killed call was never settled"
@@ -868,7 +903,7 @@ settled edited > "$REC/settled-edited.json" || die "the edited object's call was
 [ "$(jq -r '[.effect, .seenAtGeneration, .code] | @csv' "$REC/settled-lost.json")" = "\"APPLIED\",$((G6 + 1))," ] \
   || die "the killed call was settled as $(cat "$REC/settled-lost.json")"
 record killed_call_settled_as "$(jq .effect "$REC/settled-lost.json")"
-[ "$(jq -r '.effect + " " + .code' "$REC/settled-refused.json")" = "NOT_APPLIED INTERNAL" ] \
+[ "$(jq -r '.effect + " " + .code' "$REC/settled-refused.json")" = "NOT_APPLIED UNAVAILABLE" ] \
   || die "the refused update was settled as $(cat "$REC/settled-refused.json")"
 record refused_update_settled_as "$(jq .effect "$REC/settled-refused.json")"
 [ "$(jq -r .effect "$REC/settled-edited.json")" = UNDECIDABLE ] || die "the edited object's call was settled as $(cat "$REC/settled-edited.json")"
