@@ -1275,6 +1275,16 @@ class ReleaseIntentTest : PostgresTest() {
             assertThat(noChange.current.releaseId).describedAs(op).isEqualTo("r2")
         }
         assertThat(create("r3").previous.releaseId).isEqualTo("r2")
+
+        // An edit brings the same model back at a later generation, and nobody released it under that name.
+        cluster.editSpec {
+            @Suppress("UNCHECKED_CAST")
+            (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/r2"
+        }
+        cluster.ready()
+        val r4 = create("r4")
+        assertThat(r4.previous.storageUri).isEqualTo("stub://chat/r2")
+        assertThat(r4.previous.releaseId).isEmpty()
     }
 
     /**
