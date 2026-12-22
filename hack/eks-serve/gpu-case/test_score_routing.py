@@ -7,6 +7,7 @@ import contextlib
 import io
 import math
 import os
+import re
 import sys
 import unittest
 
@@ -393,6 +394,18 @@ class Routing2x2InvalidAndFailed(unittest.TestCase):
                          "failed requests set both  inf against inf ms")
         self.assertIn("block | shared-942 | 512 | undefined, both failed | different |", "\n".join(lines))
         self.assertFalse(any(l.startswith("H5 ") for l in lines))
+
+    def test_two_infinite_medians_and_warm_tails_print_no_nan_in_the_block_table(self):
+        # Over half the requests failed in both cells, so every quantile the block table subtracts is infinite in both.
+        # Mutation that turns this red: subtract p50 and the warm p99 without the infinity check.
+        inf = float("inf")
+        cells = grid(pp_p99=inf, pa_p99=inf)
+        for c in cells.values():
+            c["p50"] = c["warm_p99"] = inf
+        _, lines = run_2x2(cells)
+        row = line(lines, "block | shared-942 | 512 |")
+        self.assertIn("| undefined, both inf | undefined, both inf |", row)
+        self.assertIsNone(re.search(r"\bnan\b", "\n".join(lines)), lines)
 
     def test_one_failed_p99_still_has_a_direction(self):
         # Failed at both budgets, PendingPrefill's gains are both -inf, whose difference is NaN, not a number.

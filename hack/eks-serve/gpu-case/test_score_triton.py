@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -75,6 +76,19 @@ class Control(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         # Two rounds of two sweeps at concurrency 1 hold four pairs of 200 texts.
         self.assertRegex(out, r"(?m)^1 \| .* \| 800 of 800$")
+
+
+class AbsentFigures(unittest.TestCase):
+    def test_an_absent_quantile_prints_as_absent_not_nan(self):
+        # The table judges nothing, but a printed nan reads as a measured figure.
+        # Mutation that turns this red: format an absent figure from a NaN default again.
+        with tempfile.TemporaryDirectory() as d:
+            p = write_phase(d, texts=False)
+            edit(p[("1", "vllm", 4)], p50_ttft_ms=None)
+            _, out, err = score(d)
+        row = next(x for x in out.splitlines() if x.startswith("1 | vllm | 4 |"))
+        self.assertIsNone(re.search(r"\bnan\b", out), out + err)
+        self.assertEqual(row.split(" | ")[7], "-", row)
 
 
 class AbsentInputTotals(unittest.TestCase):

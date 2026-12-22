@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import sys
@@ -122,6 +123,15 @@ def build(root: str) -> dict[str, str]:
             write(os.path.join(d, "metrics-gateway-after.prom"),
                   f'gpuaas_gateway_routing_decisions_total{{policy="{arm}"}} {N}\n')
     return frozen
+
+
+class Formatting(unittest.TestCase):
+    def test_a_backend_with_no_rows_prints_none_not_nan(self):
+        # A treatment that sent nothing to one backend has no tail there; the line names that rather than print nan.
+        # Mutation that turns this red: print the NaN placeholder as "nan" again.
+        self.assertEqual(score.fmt(math.nan), "none, no rows")
+        self.assertEqual(score.fmt(math.inf), "inf")
+        self.assertEqual(score.fmt(12.34), "12.3")
 
 
 class ScorerTest(unittest.TestCase):

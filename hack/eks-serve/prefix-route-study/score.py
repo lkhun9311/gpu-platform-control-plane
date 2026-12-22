@@ -409,7 +409,8 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
 
 
 def fmt(x: float) -> str:
-    return "inf" if math.isinf(x) else ("nan" if math.isnan(x) else f"{x:.1f}")
+    # NaN stands only for a backend no row reached, which has no tail; printing it as "nan" would read as a figure.
+    return "inf" if math.isinf(x) else ("none, no rows" if math.isnan(x) else f"{x:.1f}")
 
 
 def shared_block_failures(cells: dict, block: str, bound: float) -> list[str]:
