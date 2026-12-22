@@ -299,7 +299,11 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         0L
     }
 
-    /** The newest operations that fit; the newest itself is always kept, because its caller may be about to retry. */
+    /**
+     * The newest operations that fit.
+     * One that does not fit alone is refused before anything is sent: dropped, its retry would not be recognised, and
+     * kept, it could take the object past what the apiserver allows.
+     */
     private fun encodeOperations(operations: List<ReleaseOperation>): String {
         var kept = operations.takeLast(MAX_OPERATIONS)
         while (true) {
@@ -314,8 +318,11 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                     )
                 },
             )
-            if (kept.size == 1 || value.toByteArray().size <= MAX_OPERATIONS_BYTES) {
+            if (value.toByteArray().size <= MAX_OPERATIONS_BYTES) {
                 return value
+            }
+            if (kept.size == 1) {
+                throw InvalidRequestException("the release's fields are too long to remember under an operation ID")
             }
             kept = kept.drop(1)
         }
@@ -333,11 +340,18 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 ReleaseOperation.Key(m["id"] as String, m["request"] as String),
                 (m["generation"] as Number).toLong(),
                 release(m["current"] as Map<*, *>) ?: error("no current release"),
-                (m["previous"] as? Map<*, *>)?.let { p -> release(p) ?: error("a previous release that is not whole") },
+                previous(m),
             )
         }
     } catch (e: Exception) {
         emptyList()
+    }
+
+    /** The kept rollback target, which an operation that kept none holds as an explicit null. */
+    private fun previous(m: Map<*, *>): ModelRelease? {
+        require(m.containsKey("previous")) { "no previous release" }
+        val p = m["previous"] ?: return null
+        return release(p as Map<*, *>) ?: error("a previous release that is not whole")
     }
 
     private fun fields(r: ModelRelease) =

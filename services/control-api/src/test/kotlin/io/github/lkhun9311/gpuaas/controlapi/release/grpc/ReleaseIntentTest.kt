@@ -330,20 +330,51 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(create(last!!.current.releaseId, uid, last.generation - 1, "op-8")).isEqualTo(last)
     }
 
-    /** A record edited by hand is not an answer; the precondition then refuses the retry. */
+    /**
+     * A single operation too long for the bound is refused by its own name.
+     * Sent on, it would be repeated beside the release annotation and could pass the 256 KiB the apiserver allows, and
+     * dropped, the caller would believe in a retry that nothing remembers.
+     */
+    @Test
+    fun anOperationTooLongToRememberIsRefusedBeforeAnythingIsWritten() {
+        val version = cluster.get().metadata.resourceVersion
+
+        val refused = statusOf { create("n".repeat(40_000), cluster.uid(), cluster.generation(), "op-1") }
+
+        assertCode(refused, Status.Code.INVALID_ARGUMENT)
+        assertThat(refused.description).contains("too long")
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+    }
+
+    /**
+     * A record edited by hand is not an answer; the precondition then refuses the retry.
+     * A rollback target that is missing or misshapen counts as an edit, because one the operation did not keep is
+     * written as null.
+     */
     @Test
     fun aRetryOnAnEditedRecordIsAborted() {
-        val uid = cluster.uid()
-        val gen = cluster.generation()
-        create("r2", uid, gen, "op-1")
-        cluster.ready()
-        cluster.edit {
-            val a = it.metadata.annotations
-            a[OPERATIONS_ANNOTATION] = a[OPERATIONS_ANNOTATION]!!.replace("\"image\":\"engine:v1\",", "")
-        }
+        val previous = Regex("\"previous\":\\{[^}]*}")
+        val edits = mapOf<String, (String) -> String>(
+            "no-image" to { it.replace("\"image\":\"engine:v1\",", "") },
+            "previous-is-a-string" to { it.replace(previous, "\"previous\":\"r1\"") },
+            "previous-is-gone" to { it.replace(previous, "\"other\":1") },
+        )
+        for ((name, edit) in edits) {
+            cluster.deployment(name)
+            val uid = cluster.uid(name)
+            val gen = cluster.generation(name)
+            runBlocking { stub.send("r2", uid, gen, "op-1", name = name) }
+            cluster.ready(name)
+            cluster.edit(name) {
+                val a = it.metadata.annotations
+                val edited = edit(a[OPERATIONS_ANNOTATION]!!)
+                assertThat(edited).describedAs(name).isNotEqualTo(a[OPERATIONS_ANNOTATION])
+                a[OPERATIONS_ANNOTATION] = edited
+            }
 
-        assertCode(statusOf { create("r2", uid, gen, "op-1") }, Status.Code.ABORTED)
-        assertThat(cluster.generation()).isEqualTo(gen + 1)
+            assertCode(statusOf { runBlocking { stub.send("r2", uid, gen, "op-1", name = name) } }, Status.Code.ABORTED)
+            assertThat(cluster.generation(name)).isEqualTo(gen + 1)
+        }
     }
 
     /** A copy of the object carries the annotation but is another object, so nothing on it was done by this operation. */

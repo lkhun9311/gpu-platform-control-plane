@@ -39,6 +39,7 @@ The other is refused with a conflict, reads the object once more, finds the oper
 
 **Retention.**
 The last 16 operations are kept, fewer when they would pass 32 KiB, because all annotations of an object share 256 KiB.
+One operation that does not fit in 32 KiB alone is `INVALID_ARGUMENT`, before anything is sent.
 There is no clock in it.
 Forgetting an ID must not allow a second write, so **an operation ID requires the expected release**: a retry whose ID
 was forgotten is then stale by its own precondition and ends `ABORTED`.
