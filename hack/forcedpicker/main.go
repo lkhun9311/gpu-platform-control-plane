@@ -100,6 +100,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The client's own limit of a few reads a second would make every request wait for its turn.
+	cfg.QPS = -1
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return err

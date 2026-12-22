@@ -119,3 +119,24 @@ func TestPickerCertificatesAreCheckedOnceACAIsGiven(t *testing.T) {
 		t.Error("a CA file without a certificate was accepted, and would refuse every picker")
 	}
 }
+
+// Admission asks every candidate and the attempt loop walks them, so a candidate no request may reach has to be gone before either looks.
+//
+// Mutation that turns this red: return every candidate behind a delegated head.
+func TestPickedDeploymentsStandAlone(t *testing.T) {
+	ref := func(name string, d delegation) *BackendRef { return &BackendRef{Name: name, Delegation: d} }
+	for want, targets := range map[string][]*BackendRef{
+		"d":   {ref("d", delegationInForce), ref("plain", delegationNone), ref("e", delegationInForce)},
+		"p q": {ref("p", delegationNone), ref("d", delegationInForce), ref("q", delegationPending)},
+		"w":   {ref("w", delegationPending)},
+		"":    nil,
+	} {
+		var got []string
+		for _, b := range delegatedTargets(targets) {
+			got = append(got, b.Name)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("kept %v, want %q", got, want)
+		}
+	}
+}
