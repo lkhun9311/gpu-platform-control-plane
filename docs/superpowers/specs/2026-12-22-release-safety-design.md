@@ -66,7 +66,7 @@ It drops whatever is not needed, and when admission added more than the 16 KiB a
 its annotations, it is sent once more with the IDs of the needed operations alone.
 That refusal is definite, so sending again cannot apply it twice.
 What stays, at most 16 IDs in less than 6 KiB, is refused by the apiserver only where other annotations already leave less
-than that, and there the earlier promise is kept over the new release.
+than that, and there the earlier promise is kept over the new release, which ends `FAILED_PRECONDITION`.
 
 **The one limit: a webhook that strips the record removes the guarantee.**
 If it also undid the spec change, the object is what it was before the call, and a retry is evaluated anew.

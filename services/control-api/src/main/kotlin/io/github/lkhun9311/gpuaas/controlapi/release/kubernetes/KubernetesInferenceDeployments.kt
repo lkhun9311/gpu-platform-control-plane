@@ -191,19 +191,33 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             // The refusal is definite, so sending again cannot apply the release twice, and what is left out this time is
             // only what a retry does not need.
             if (history == smallest) {
-                throw tooManyAnnotations(e, operation)
+                throw tooManyAnnotations(e, operation, smallest)
             }
             try {
                 send(read, obj, smallest, beforeUpdate)
             } catch (again: TooManyAnnotationsException) {
-                throw tooManyAnnotations(again, operation)
+                throw tooManyAnnotations(again, operation, smallest)
             }
         }
     }
 
-    /** With an operation ID it is the object that has no room for the record; without one it is the request itself. */
-    private fun tooManyAnnotations(e: TooManyAnnotationsException, operation: ReleaseOperation.Key?): RuntimeException =
-        if (operation == null) InvalidRequestException(e.message) else notRemembered("the apiserver refused it, ${e.message}")
+    /**
+     * What the caller is told when even the smallest history does not fit.
+     * Where a record is on the update it is the object that has no room for it; where none is, the annotations are too
+     * long by themselves.
+     */
+    private fun tooManyAnnotations(
+        e: TooManyAnnotationsException,
+        operation: ReleaseOperation.Key?,
+        smallest: String?,
+    ): RuntimeException = when {
+        operation != null -> notRemembered("the apiserver refused it, ${e.message}")
+        smallest != null -> ReleaseStateException(
+            "nothing was written: the object's annotations leave no room beside the operations it still has to remember " +
+                "(${e.message}); remove annotations first",
+        )
+        else -> InvalidRequestException(e.message)
+    }
 
     private fun notRemembered(why: String) = ReleaseStateException(
         "operation_id cannot be remembered on this object, and nothing was written: $why; release without an " +

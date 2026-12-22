@@ -169,7 +169,9 @@ message CreateReleaseRequest {
   // It needs the expected UID and generation: an operation is forgotten only once the object is past the generation it
   // was decided on, and the precondition then refuses its retry.
   // FAILED_PRECONDITION with nothing written when the object has no room to remember it, which holds until the
-  // generation moves or annotations are removed; a request without an operation ID is not refused for that.
+  // generation moves or annotations are removed.
+  // A request without an operation ID is refused for that only when other annotations leave less than the few KiB that
+  // the IDs of operations at the live generation take.
   // A webhook, or anyone else, that takes the record off the object takes this guarantee with it.
   string operation_id = 5;
 }

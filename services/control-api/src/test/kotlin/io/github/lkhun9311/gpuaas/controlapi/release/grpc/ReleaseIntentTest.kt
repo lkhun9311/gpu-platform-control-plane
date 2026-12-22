@@ -989,6 +989,49 @@ class ReleaseIntentTest : PostgresTest() {
     }
 
     /**
+     * Sent again without the history, the update still carries the IDs whose retry could be let through.
+     * Where not even those fit, it is the object that has no room, so a release without an ID is told that and not that
+     * its request is invalid; with nothing kept for others, the annotations are too long by themselves.
+     */
+    @Test
+    fun anUpdateSentAgainKeepsTheOperationsThatAreStillNeeded() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val added = AtomicInteger()
+        val updates = AtomicInteger()
+        val pinning = admitting {
+            updates.incrementAndGet()
+            annotate(pin("engine:v2")(it), "example.com/webhook", "w".repeat(added.get()))
+        }
+        for (i in 1..8) {
+            pinning.sendImage("engine:v2", uid, gen, "op-$i")
+        }
+        val history = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length
+        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + history - 40 * 1024 - 2 * 1024)
+        added.set(40 * 1024)
+        updates.set(0)
+
+        pinning.sendImage("engine:v2", "", 0, "")
+
+        assertThat(updates.get()).isEqualTo(2)
+        val version = cluster.get().metadata.resourceVersion
+        for (i in 1..8) {
+            assertCode(statusOf { stub.sendImage("engine:v2", uid, gen, "op-$i") }, Status.Code.ABORTED)
+        }
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+
+        // A hundred bytes past what is left beside the IDs, which take more than that themselves.
+        added.addAndGet(ANNOTATION_LIMIT - annotationBytes("chat") + 100)
+        assertCode(statusOf { pinning.sendImage("engine:v2", "", 0, "") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+        cluster.edit { it.metadata.annotations.remove(OPERATIONS_ANNOTATION) }
+        added.set(60 * 1024)
+        assertCode(statusOf { pinning.sendImage("engine:v2", "", 0, "") }, Status.Code.INVALID_ARGUMENT)
+    }
+
+    /**
      * The room was enough when it was measured, and a webhook then added more than the reserve.
      * The object is what refuses this, and the same request without its ID goes through, so it is not an invalid one.
      */
@@ -1127,10 +1170,16 @@ class ReleaseIntentTest : PostgresTest() {
                         }
                     7 -> {
                         cluster.edit("q") { it.metadata.annotations?.remove("example.com/other") }
-                        fill("q", listOf(1_000, 100_000, 215_000, 230_000, 236_000)[random.nextInt(5)])
+                        val others = listOf(1_000, 100_000, 210_000, 230_000, 236_000)[random.nextInt(5)]
+                        fill("q", others)
+                        // What the webhook adds still fits beside the others, so only the history can be too much.
+                        if (others > 210_000) added.set(minOf(added.get(), 9_000))
                     }
                     8 -> pinned.set(random.nextInt(3) != 0)
-                    9 -> added.set(if (annotationBytes("q") > 220_000 + 32_768) 0 else listOf(0, 2_000, 9_000)[random.nextInt(3)])
+                    9 -> {
+                        val others = cluster.get("q").metadata.annotations.orEmpty()["example.com/other"].orEmpty()
+                        added.set(listOf(0, 9_000, if (others.toByteArray().size > 210_000) 2_000 else 40_000)[random.nextInt(3)])
+                    }
                     11 -> stripping.set(random.nextInt(4) == 0)
                     10 -> if (random.nextInt(3) == 0) cluster.editSpec("q") { it["image"] = PINNED }
                     else -> written.keys.randomOrNull(random)?.let(::retry)
