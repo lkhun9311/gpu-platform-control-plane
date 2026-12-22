@@ -370,6 +370,68 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 		Expect(nobody.cleaning).To(BeFalse(), "Redis is down, and no call reached it")
 	})
 
+	// asUser is a store whose connections log in as an ACL user, which the config has no field for.
+	asUser := func(prefix string, rules ...any) *redisInflight {
+		user := "u" + strings.ReplaceAll(prefix, ":", "")
+		Expect(admin.Do(ctx, append([]any{"ACL", "SETUSER", user, "on", ">pw", "~*", "+@all"}, rules...)...).Err()).To(Succeed())
+		DeferCleanup(func() { Expect(admin.Do(ctx, "ACL", "DELUSER", user).Err()).To(Succeed()) })
+		r := store(redisAddr, prefix, 20*time.Second)
+		o := *r.client.Options()
+		o.Username, o.Password = user, "pw"
+		Expect(r.client.Close()).To(Succeed())
+		r.client = redis.NewClient(&o)
+		return r
+	}
+	configured := func(name, value string) {
+		orig, err := admin.ConfigGet(ctx, name).Result()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(admin.ConfigSet(ctx, name, value).Err()).To(Succeed())
+		DeferCleanup(func() { Expect(admin.ConfigSet(ctx, name, orig[name]).Err()).To(Succeed()) })
+	}
+
+	// Redis answers a burst of these at once, and looking for each would push out the reservations that were really lost.
+	// Mutations that turn this red: look for a reservation after every error Redis answers with, or after the refusal of a script's first write.
+	DescribeTable("looks for nothing after Redis refused the acquire", func(refuse func(prefix string) *redisInflight, want string) {
+		prefix := uniquePrefix()
+		r := refuse(prefix)
+		_, _, _, err := r.Acquire(ctx, "t", 1)
+		Expect(err).To(MatchError(ContainSubstring(want)))
+		Expect(held(prefix, "t")).To(BeZero(), "a refusal that leaves a reservation has to be cleaned up after")
+		r.lateMu.Lock()
+		defer r.lateMu.Unlock()
+		Expect(r.late).To(BeEmpty())
+		Expect(r.cleaning).To(BeFalse())
+	},
+		Entry("the command is not permitted", func(prefix string) *redisInflight { return asUser(prefix, "-evalsha", "-eval") }, "NOPERM"),
+		Entry("the login is wrong", func(prefix string) *redisInflight {
+			r := asUser(prefix)
+			o := *r.client.Options()
+			o.Password = "wrong"
+			Expect(r.client.Close()).To(Succeed())
+			r.client = redis.NewClient(&o)
+			return r
+		}, "WRONGPASS"),
+		Entry("it is out of memory at the script's first write", func(prefix string) *redisInflight {
+			configured("maxmemory", "1")
+			return store(redisAddr, prefix, 20*time.Second)
+		}, "OOM"),
+		Entry("it wants replicas for the script's first write", func(prefix string) *redisInflight {
+			configured("min-replicas-to-write", "1")
+			return store(redisAddr, prefix, 20*time.Second)
+		}, "NOREPLICAS"),
+	)
+
+	// Redis does not undo what a script wrote before it failed.
+	// Mutation that turns this red: take any error Redis answers with for proof that nothing was reserved.
+	It("takes back the slot of a script that failed after reserving it", func() {
+		prefix := uniquePrefix()
+		warm(prefix)
+		r := asUser(prefix, "-pexpireat")
+		_, _, _, err := r.Acquire(ctx, "t", 1)
+		Expect(err).To(MatchError(ContainSubstring("pexpireat")))
+		Eventually(func() int64 { return held(prefix, "t") }, 3*time.Second, 20*time.Millisecond).Should(BeZero())
+	})
+
 	// Mutation that turns this red: put every retry back however many have come since.
 	It("never looks for more than its bound at once, retries included", func() {
 		p := newSwitchProxy(redisAddr)

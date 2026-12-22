@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -436,11 +437,25 @@ func (r *redisInflight) Acquire(ctx context.Context, tenant string, limit int) (
 // It could not when no connection was had to send it on: a dial error, ErrPoolTimeout, or the context's error by itself, which is the end of the wait for a connection.
 // A deadline that ends a call already on the wire is a context error too, and carries the socket's own.
 // A handshake that timed out looks like that as well, and is looked for in vain.
+//
+// An error Redis answered with says that it refused the call, unless the script raised it.
+// Redis keeps what a script wrote before it failed, so that one may have reserved.
 func mayHaveReserved(err error) bool {
+	if refused, ok := errors.AsType[redis.Error](err); ok {
+		return strings.Contains(refused.Error(), "@user_script") && !refusesFirstWrite(refused)
+	}
 	if op, ok := errors.AsType[*net.OpError](err); ok {
 		return op.Op != "dial"
 	}
 	return !errors.Is(err, redis.ErrPoolTimeout) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// refusesFirstWrite reports whether err is one Redis gives a script only before it has written anything.
+// It lets a script that has written finish, whatever state the server is in by then.
+func refusesFirstWrite(err error) bool {
+	return slices.ContainsFunc([]string{"OOM", "READONLY", "NOREPLICAS", "MISCONF"}, func(code string) bool {
+		return redis.HasErrorPrefix(err, code)
+	})
 }
 
 const (
