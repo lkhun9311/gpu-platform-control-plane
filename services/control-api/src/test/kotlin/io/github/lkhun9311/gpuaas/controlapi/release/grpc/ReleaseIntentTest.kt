@@ -27,6 +27,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseResult
@@ -34,6 +35,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseUnchangedException
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
@@ -88,6 +90,8 @@ class ReleaseIntentTest : PostgresTest() {
 
     @Autowired lateinit var production: GrpcServices
 
+    @Autowired lateinit var journal: ReleaseJournal
+
     lateinit var client: KubernetesClient
 
     lateinit var mockServer: KubernetesMockServer
@@ -113,9 +117,9 @@ class ReleaseIntentTest : PostgresTest() {
         wrap: (InferenceDeployments) -> InferenceDeployments = { it },
     ): ModelReleaseServiceCoroutineStub {
         val own = KubernetesClientBuilder().withConfig(config).build()
-        val releases = ModelReleaseService(wrap(KubernetesInferenceDeployments(own)), KubernetesTenantNamespaces(own))
+        val releases = ModelReleaseService(wrap(KubernetesInferenceDeployments(own)), KubernetesTenantNamespaces(own), journal)
         val service = ModelReleaseGrpcService(
-            releases, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            releases, journal, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
         val server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         replicas += server
@@ -731,7 +735,7 @@ class ReleaseIntentTest : PostgresTest() {
         val answers = HashMap<String, Int>()
         for ((admission, mutate) in admissions) {
             val admitted = KubernetesClientBuilder().withConfig(admittingConfig(mutate)).build().also { replicas += it }
-            val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
+            val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent)
             for (image in listOf("engine:v1", PINNED)) {
                 for ((what, content) in sent) {
                     // A release may keep the image it finds, and then only its model is a change.
@@ -752,6 +756,13 @@ class ReleaseIntentTest : PostgresTest() {
         // Both answers must occur, or the rule could pass by never answering or the oracle by never being asked.
         assertThat(answers.keys).containsExactlyInAnyOrder("success at once", "unknown at once", "success", "unknown")
         assertThat(answers.values.sum()).isEqualTo(admissions.size * 2 * sent.size * sequences.size)
+    }
+
+    /** Thousands of calls would fill the shared audit log, and leave as many open intents for the reconciler's tests. */
+    private val silent by lazy {
+        object : ReleaseJournal by journal {
+            override fun intend(attempt: ReleaseAttempt) = Unit
+        }
     }
 
     private data class Content(val storageUri: String, val image: String)
@@ -786,7 +797,9 @@ class ReleaseIntentTest : PostgresTest() {
         )
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         val intent = ReleaseIntent(cluster.uid(name), from, "op-1")
-        fun send() = service.create(alice, "serving-a", name, ModelRelease("r2", asked.storageUri, asked.image, ""), intent)
+        fun send() = service.create(
+            ReleaseAttempt.create(alice, "serving-a", name, ModelRelease("r2", asked.storageUri, asked.image, ""), intent),
+        )
         val first = send()
         val landed = note()
         val left = landed.first
@@ -816,10 +829,8 @@ class ReleaseIntentTest : PostgresTest() {
                 Step.STATUS -> cluster.ready(name)
                 Step.LATER_RELEASE -> {
                     cluster.ready(name)
-                    service.create(
-                        alice, "serving-a", name,
-                        ModelRelease("later", "stub://chat/later-${held.size}", "", ""), ReleaseIntent.NONE,
-                    )
+                    val later = ModelRelease("later", "stub://chat/later-${held.size}", "", "")
+                    service.create(ReleaseAttempt.create(alice, "serving-a", name, later, ReleaseIntent.NONE))
                 }
             }
             now = note().second
@@ -1078,11 +1089,12 @@ class ReleaseIntentTest : PostgresTest() {
         repeat(16) { pinning.sendImage("engine:v2", uid, gen, "op-$it") }
         val reads = AtomicInteger()
         // The second read is the check after the service's own read of the object.
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), losingTheNamespaceAfter(2, reads))
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), losingTheNamespaceAfter(2, reads), journal)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
 
         assertThatThrownBy {
-            service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent(uid, gen, "op-16"))
+            val r2 = ModelRelease("r2", "stub://chat/r2", "", "")
+            service.create(ReleaseAttempt.create(alice, "serving-a", "chat", r2, ReleaseIntent(uid, gen, "op-16")))
         }.isInstanceOf(ReleaseDeniedException::class.java)
         assertThat(reads.get()).isEqualTo(3)
     }
@@ -1109,11 +1121,12 @@ class ReleaseIntentTest : PostgresTest() {
         ).build().also { replicas += it }
         val reads = AtomicInteger()
         // The third read is the check before the first update.
-        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), losingTheNamespaceAfter(3, reads))
+        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), losingTheNamespaceAfter(3, reads), journal)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
 
         assertThatThrownBy {
-            service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)
+            val r2 = ModelRelease("r2", "stub://chat/r2", "", "")
+            service.create(ReleaseAttempt.create(alice, "serving-a", "chat", r2, ReleaseIntent.NONE))
         }.isInstanceOf(ReleaseDeniedException::class.java)
 
         assertThat(updates.get()).isEqualTo(1)
@@ -1148,12 +1161,12 @@ class ReleaseIntentTest : PostgresTest() {
     fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite() {
         val seen = HashMap<String, Int>()
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
-        val clean = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
+        val clean = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), silent)
         val step = AtomicReference<(ObjectNode) -> Unit> { }
         val admitted = KubernetesClientBuilder().withConfig(
             admittingConfig { body -> MAPPER.writeValueAsString((MAPPER.readTree(body) as ObjectNode).also { step.get()(it) }) },
         ).build().also { replicas += it }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
+        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent)
         val treatments = Treatment.entries
         val specs = treatments - Treatment.MODELS_REWRITTEN
         for (release in treatments) for (previous in treatments) for (operations in treatments) for (spec in specs) {
@@ -1162,9 +1175,9 @@ class ReleaseIntentTest : PostgresTest() {
                     "${if (rollback) "rollback" else "create"}, ${if (named) "with" else "without"} an ID"
                 cluster.deployment("f")
                 val uid = cluster.uid("f")
-                clean.create(alice, "serving-a", "f", ModelRelease("r1", "stub://chat/m1", "", ""), ReleaseIntent.NONE)
+                clean.create(ReleaseAttempt.create(alice, "serving-a", "f", ModelRelease("r1", "stub://chat/m1", "", ""), ReleaseIntent.NONE))
                 cluster.ready("f")
-                clean.create(alice, "serving-a", "f", ModelRelease("r2", "stub://chat/m2", "", ""), ReleaseIntent.NONE)
+                clean.create(ReleaseAttempt.create(alice, "serving-a", "f", ModelRelease("r2", "stub://chat/m2", "", ""), ReleaseIntent.NONE))
                 cluster.ready("f")
                 val before = MAPPER.valueToTree<ObjectNode>(cluster.get("f").additionalProperties["spec"])
                 val from = cluster.generation("f")
@@ -1204,9 +1217,9 @@ class ReleaseIntentTest : PostgresTest() {
                 }
                 val intent = if (named) ReleaseIntent(uid, from, "op-1") else ReleaseIntent.NONE
                 fun send() = if (rollback) {
-                    service.rollback(alice, "serving-a", "f", intent)
+                    service.rollback(ReleaseAttempt.rollback(alice, "serving-a", "f", intent))
                 } else {
-                    service.create(alice, "serving-a", "f", ModelRelease("r3", "stub://chat/m3", "", ""), intent)
+                    service.create(ReleaseAttempt.create(alice, "serving-a", "f", ModelRelease("r3", "stub://chat/m3", "", ""), intent))
                 }
 
                 val first = send()
@@ -1230,7 +1243,7 @@ class ReleaseIntentTest : PostgresTest() {
                         }
                         // A later release stores what it saw, and the answer after it is held to the same.
                         cluster.ready("f")
-                        clean.create(alice, "serving-a", "f", ModelRelease("r9", "stub://chat/m9", "", ""), ReleaseIntent.NONE)
+                        clean.create(ReleaseAttempt.create(alice, "serving-a", "f", ModelRelease("r9", "stub://chat/m9", "", ""), ReleaseIntent.NONE))
                         val later = cluster.get("f").metadata.resourceVersion
                         val afterwards = runCatching { send() }
                         assertThat(cluster.get("f").metadata.resourceVersion).describedAs("$case: written later").isEqualTo(later)
@@ -1435,7 +1448,7 @@ class ReleaseIntentTest : PostgresTest() {
                 if (added.get() == 0) kept else annotate(kept, "example.com/webhook", "w".repeat(added.get()))
             },
         ).build().also { replicas += it }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
+        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         fun count(what: String) = seen.merge(what, 1, Int::plus)
         for (seed in 1..40) {
@@ -1449,7 +1462,7 @@ class ReleaseIntentTest : PostgresTest() {
             fun retry(op: String) {
                 val (release, intent) = written.getValue(op)
                 val before = version()
-                val again = runCatching { service.create(alice, "serving-a", "q", release, intent) }
+                val again = runCatching { service.create(ReleaseAttempt.create(alice, "serving-a", "q", release, intent)) }
                 assertThat(version()).describedAs("seed $seed: $op was written again").isEqualTo(before)
                 again.onFailure { assertThat(it).describedAs("seed $seed, $op").isInstanceOf(ConcurrentReleaseException::class.java) }
                 count(if (again.isSuccess) "retry answered" else "retry unknown")
@@ -1475,7 +1488,7 @@ class ReleaseIntentTest : PostgresTest() {
                 when (random.nextInt(13)) {
                     in 0..5 -> {
                         val intent = ReleaseIntent(live.metadata.uid, live.metadata.generation, "op-$step")
-                        runCatching { service.create(alice, "serving-a", "q", release, intent) }
+                        runCatching { service.create(ReleaseAttempt.create(alice, "serving-a", "q", release, intent)) }
                             .onSuccess {
                                 written["op-$step"] = release to intent
                                 forgetStripped()
@@ -1485,7 +1498,7 @@ class ReleaseIntentTest : PostgresTest() {
                                 count(if (it.message!!.contains("cannot be remembered")) "not started" else it.javaClass.simpleName)
                             }
                     }
-                    6 -> runCatching { service.create(alice, "serving-a", "q", release, ReleaseIntent.NONE) }
+                    6 -> runCatching { service.create(ReleaseAttempt.create(alice, "serving-a", "q", release, ReleaseIntent.NONE)) }
                         .onSuccess {
                             count("without an ID")
                             forgetStripped()
@@ -1555,7 +1568,7 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(runBlocking { stub.send("r2", "", 0, "", name = "short") }.current.releaseId).isEqualTo("r2")
     }
 
-    /** The oldest go first, and a release without an operation ID is not refused for the history of the others. */
+    /** The oldest go first, and no release is refused for the history, whether it names an operation or not. */
     @Test
     fun theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten() {
         val uid = cluster.uid()
@@ -1564,9 +1577,9 @@ class ReleaseIntentTest : PostgresTest() {
             create("m$i", uid, cluster.generation(), "op-$i")
             cluster.ready()
         }
-        // Room for about one operation and a half beside what the next release writes for itself.
+        // Room for about two and a half of the three writes, and the next release is remembered as one more.
         val history = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length
-        fill("chat", ANNOTATION_LIMIT - HEADROOM - annotationBytes("chat") + history / 2)
+        fill("chat", ANNOTATION_LIMIT - HEADROOM - annotationBytes("chat") + history / 6)
 
         create("plain")
         cluster.ready()

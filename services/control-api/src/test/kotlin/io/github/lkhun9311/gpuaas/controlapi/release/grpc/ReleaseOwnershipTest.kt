@@ -20,6 +20,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.grpc.Status
 import java.time.Duration
 import kotlinx.coroutines.flow.toList
@@ -41,6 +42,8 @@ class ReleaseOwnershipTest : PostgresTest() {
 
     @Autowired lateinit var production: GrpcServices
 
+    @Autowired lateinit var journal: ReleaseJournal
+
     lateinit var client: KubernetesClient
 
     private lateinit var cluster: ReleaseCluster
@@ -51,9 +54,9 @@ class ReleaseOwnershipTest : PostgresTest() {
     fun start() {
         cluster = ReleaseCluster(client)
         cluster.tenant()
-        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
+        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal)
         val service = ModelReleaseGrpcService(
-            releases, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            releases, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)

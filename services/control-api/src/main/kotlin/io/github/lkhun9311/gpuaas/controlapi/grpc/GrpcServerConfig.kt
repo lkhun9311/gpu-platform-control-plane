@@ -2,8 +2,11 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 
 import io.github.lkhun9311.gpuaas.controlapi.key.grpc.KeyGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseReconciler
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ModelReleaseGrpcService
+import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
 import io.github.lkhun9311.gpuaas.controlapi.usage.grpc.UsageGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
@@ -51,6 +54,7 @@ class GrpcServerConfig {
         resolving: ResolveKeyUseCase,
         usage: TenantUsageQuery,
         releases: ModelReleaseUseCase,
+        journal: ReleaseJournal,
         access: Access,
         users: UserDetailsService,
         encoder: PasswordEncoder,
@@ -69,6 +73,7 @@ class GrpcServerConfig {
                 if (props.releasesEnabled) {
                     ModelReleaseGrpcService(
                         releases,
+                        journal,
                         ClusterCalls(props.maxCallDuration),
                         props.maxStreamDuration,
                         props.rolloutPollInterval,
@@ -80,6 +85,15 @@ class GrpcServerConfig {
             BasicAuthInterceptor(provider),
         )
     }
+
+    /** Reads InferenceDeployments, so it runs only where the release service has its RBAC. */
+    @Bean
+    @ConditionalOnProperty(prefix = "control-api.grpc", name = ["releases-enabled"], havingValue = "true")
+    fun releaseReconciler(deployments: InferenceDeployments, journal: ReleaseJournal, props: GrpcProperties) =
+        ReleaseReconcilerLifecycle(
+            ReleaseReconciler(deployments, journal, props.releaseSettleAfter),
+            props.releaseReconcileInterval,
+        )
 
     @Bean
     @ConditionalOnProperty(prefix = "control-api.grpc", name = ["enabled"], havingValue = "true", matchIfMissing = true)

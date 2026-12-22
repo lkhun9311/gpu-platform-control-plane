@@ -16,21 +16,32 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rolloutCondition
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseResult
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutState
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.grpc.Status
 import io.grpc.StatusException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.LoggerFactory
 
 /**
  * The gRPC adapter for [ModelReleaseUseCase]; who may write where, and what a release writes, are the use case's.
@@ -42,25 +53,76 @@ import kotlinx.coroutines.withTimeout
  */
 class ModelReleaseGrpcService(
     private val releases: ModelReleaseUseCase,
+    private val journal: ReleaseJournal,
     private val calls: ClusterCalls,
     private val maxStream: Duration,
     private val pollInterval: Duration,
 ) : ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineImplBase() {
 
+    private val log = LoggerFactory.getLogger(ModelReleaseGrpcService::class.java)
+
+    // Apart from any call, so a record is written although its caller went away or was answered.
+    // One lost to a shutdown leaves its intent open, which the reconciler completes.
+    private val records = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override suspend fun createRelease(request: CreateReleaseRequest): Release {
-        val caller = caller()
         val ref = request.deployment
         val r = request.release
         val requested = ModelRelease(r.releaseId, r.storageUri, r.image, r.modelRevision)
         val intent = ReleaseIntent(request.expectedUid, request.expectedGeneration, request.operationId)
-        return calls.run { releases.create(caller, ref.namespace, ref.name, requested, intent) }.toProto()
+        val attempt = ReleaseAttempt.create(writer(), ref.namespace, ref.name, requested, intent)
+        return recorded(attempt) { releases.create(attempt) }
     }
 
     override suspend fun rollbackRelease(request: RollbackReleaseRequest): Release {
-        val caller = caller()
         val ref = request.deployment
         val intent = ReleaseIntent(request.uid, request.generation, request.operationId)
-        return calls.run { releases.rollback(caller, ref.namespace, ref.name, intent) }.toProto()
+        val attempt = ReleaseAttempt.rollback(writer(), ref.namespace, ref.name, intent)
+        return recorded(attempt) { releases.rollback(attempt) }
+    }
+
+    /** The interceptor lets no call through without a caller, and a write without one could not be recorded. */
+    private fun writer(): Caller = caller()
+        ?: throw StatusException(Status.PERMISSION_DENIED.withDescription("not permitted for this caller"))
+
+    /**
+     * Runs a write and records how it ended, whichever way that was.
+     * It is done here and not in the use case, because only here is the status code the caller gets known.
+     */
+    private suspend fun recorded(attempt: ReleaseAttempt, call: () -> ReleaseResult): Release {
+        val started = System.nanoTime()
+        var code = Status.Code.UNKNOWN
+        try {
+            val result = calls.run(block = call)
+            code = Status.Code.OK
+            return result.toProto()
+        } catch (e: StatusException) {
+            code = e.status.code
+            throw e
+        } catch (e: CancellationException) {
+            // The caller went away or its deadline passed, and what the call did until then is still recorded.
+            code = Status.Code.CANCELLED
+            throw e
+        } finally {
+            // The answer waits for the record only inside the call's own limit, and the record goes on without it.
+            val record = records.launch { complete(attempt, code) }
+            withContext(NonCancellable) { withTimeoutOrNull(calls.leftSince(started)) { record.join() } }
+        }
+    }
+
+    /**
+     * A record that cannot be written changes no answer: what the call did is done.
+     * An attempt that wrote has its intent in the journal, and the reconciler completes it from the object.
+     */
+    private fun complete(attempt: ReleaseAttempt, code: Status.Code) {
+        try {
+            journal.complete(attempt, code.name)
+        } catch (e: Exception) {
+            log.error(
+                "the outcome of release attempt {} on {}/{} by {} was not recorded: {} {}",
+                attempt.id(), attempt.namespace(), attempt.name(), attempt.caller().name, code, attempt.effect(), e,
+            )
+        }
     }
 
     override fun streamRollout(request: StreamRolloutRequest): Flow<WireStatus> {

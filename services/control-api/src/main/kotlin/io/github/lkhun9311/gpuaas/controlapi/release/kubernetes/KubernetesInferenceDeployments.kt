@@ -46,7 +46,7 @@ const val RELEASE_ANNOTATION = "$PLATFORM_GROUP/release"
 /** The rollback target this API keeps, as JSON; absent when there is none. */
 const val PREVIOUS_RELEASE_ANNOTATION = "$PLATFORM_GROUP/previous-release"
 
-/** The operations written under an operation ID that are remembered, oldest first, with the UID of the object, as JSON. */
+/** The last writes this API made, with their operation IDs and attempts, oldest first, and the UID of the object, as JSON. */
 const val OPERATIONS_ANNOTATION = "$PLATFORM_GROUP/release-operations"
 
 /** How many operations the object remembers; a setting, not a measurement. */
@@ -126,6 +126,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         current: ModelRelease,
         previous: ModelRelease?,
         operation: ReleaseOperation.Key?,
+        attempt: String,
         beforeUpdate: Runnable,
     ): DeploymentState {
         val obj = kube { resource(read.namespace, read.name).get() }
@@ -170,16 +171,15 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         } else {
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
         }
-        // The list is always written from what was read as this object's own, also when this write adds nothing, so one
-        // copied from another object does not stay.
+        // The list is always written from what was read as this object's own, so one copied from another object does not stay.
         // It takes only the room every other annotation leaves.
         // The operations read are written with the generation worked out from that read, which was the last chance to
         // see the object as the newest of them left it.
         annotations.remove(OPERATIONS_ANNOTATION)
-        val newest = operation?.let { newEntry(it, read, spec, current, previous) }
-        val smallest = smallestHistory(read, newest)
+        val newest = newEntry(operation, attempt, read, spec, current, previous)
+        val smallest = smallestHistory(read, newest.takeIf { operation != null })
         val history = try {
-            history(read, newest, roomForOperations(annotations))
+            history(read, newest, operation != null, roomForOperations(annotations))
         } catch (e: ReleaseStateException) {
             // It names the object's generation, which a tenant that lost the namespace during this read must not learn.
             beforeUpdate.run()
@@ -442,8 +442,10 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * A retry carries the generation the operation was decided on, so it is stale once the object is past that one.
      * At the live generation only the record stands between the retry and a second write, because admission can turn a
      * release into no change and let the same release through later.
+     * A write without an operation ID has no retry to refuse.
      */
-    private fun needed(o: ReleaseOperation, read: DeploymentState): Boolean = o.from == read.status.generation
+    private fun needed(o: ReleaseOperation, read: DeploymentState): Boolean =
+        o.key != null && o.from == read.status.generation
 
     /**
      * The history this write leaves on the object, in at most [room] bytes, or null when it is empty.
@@ -455,9 +457,11 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * most once and a write that is not remembered cannot give that.
      * A write without an operation ID asks for nothing of the kind: it is not refused here, and the needed IDs, a few KiB
      * at most, then take from the room left for admission.
+     * Its own entry is only the audit trail's evidence, and gives way before the result of any needed operation.
      */
-    private fun history(read: DeploymentState, newest: Map<String, Any?>?, room: Int): String? {
+    private fun history(read: DeploymentState, written: Map<String, Any?>, named: Boolean, room: Int): String? {
         val older = read.operations.toMutableList()
+        var newest: Map<String, Any?>? = written
         while (true) {
             val value = encodeHistory(read, older, newest)
             if (value == null || older.size + (if (newest == null) 0 else 1) <= MAX_OPERATIONS && value.toByteArray().size <= room) {
@@ -467,6 +471,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             val whole = older.indexOfFirst { it.current != null }
             when {
                 stale >= 0 -> older.removeAt(stale)
+                newest != null && !named -> newest = null
                 whole >= 0 -> older[whole] = older[whole].withoutResult()
                 newest == null -> return value
                 older.size >= MAX_OPERATIONS ->
@@ -476,7 +481,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         }
     }
 
-    /** The least a write may leave behind: the operations that are still needed, by their IDs, and the new one. */
+    /** The least a write may leave behind: the operations that are still needed, by their IDs, and a new one that has an ID. */
     private fun smallestHistory(read: DeploymentState, newest: Map<String, Any?>?): String? =
         encodeHistory(read, read.operations.filter { needed(it, read) }.map { it.withoutResult() }, newest)
 
@@ -485,8 +490,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             ?.let { json.writeValueAsString(mapOf("uid" to read.status.uid, "operations" to it)) }
 
     private fun entry(o: ReleaseOperation): Map<String, Any?> = mapOf(
-        "id" to o.key.id,
-        "request" to o.key.request,
+        "id" to o.key?.id,
+        "request" to o.key?.request,
+        "attempt" to o.attempt,
         "from" to o.from,
         "generation" to o.generation,
         "current" to o.current?.let(::fields),
@@ -501,13 +507,15 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * and [observed] reads the rest off the object as it is found.
      */
     private fun newEntry(
-        key: ReleaseOperation.Key,
+        key: ReleaseOperation.Key?,
+        attempt: String,
         read: DeploymentState,
         sentSpec: Map<*, *>,
         current: ModelRelease,
         previous: ModelRelease?,
-    ): Map<String, Any?> = entry(ReleaseOperation(key, read.status.generation, UNKNOWN_GENERATION, current, previous)) -
-        "generation" + mapOf("sent" to digest(sentSpec))
+    ): Map<String, Any?> = entry(
+        ReleaseOperation(key, attempt, read.status.generation, UNKNOWN_GENERATION, current, previous),
+    ) - "generation" + mapOf("sent" to digest(sentSpec))
 
     /** The spec as one string of 64 characters; keys are sorted, so two equal specs always give the same one. */
     private fun digest(spec: Map<*, *>): String = HexFormat.of()
@@ -569,7 +577,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 ?: observed(m, recorded ?: error("a new operation without its release"), live)
             require(current != null || generation == UNKNOWN_GENERATION) { "a known generation without its release" }
             ReleaseOperation(
-                ReleaseOperation.Key(m["id"] as String, m["request"] as String),
+                (m["id"] as String?)?.let { id -> ReleaseOperation.Key(id, m["request"] as String) },
+                m["attempt"] as String? ?: "",
                 (m["from"] as Number).toLong(),
                 generation,
                 current,

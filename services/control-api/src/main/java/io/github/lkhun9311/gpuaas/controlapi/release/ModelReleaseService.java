@@ -5,6 +5,7 @@ import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
 import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
@@ -40,25 +41,32 @@ public class ModelReleaseService implements ModelReleaseUseCase {
 
     private final InferenceDeployments deployments;
     private final TenantNamespaces namespaces;
+    private final ReleaseJournal journal;
 
-    public ModelReleaseService(InferenceDeployments deployments, TenantNamespaces namespaces) {
+    public ModelReleaseService(
+            InferenceDeployments deployments, TenantNamespaces namespaces, ReleaseJournal journal) {
         this.deployments = deployments;
         this.namespaces = namespaces;
+        this.journal = journal;
     }
 
     @Override
-    public ReleaseResult create(
-            Caller caller, String namespace, String name, ModelRelease requested, ReleaseIntent intent) {
-        requireRef(namespace, name);
-        authorize(caller, namespace, true);
+    public ReleaseResult create(ReleaseAttempt attempt) {
+        Caller caller = attempt.caller();
+        ModelRelease requested = attempt.requested();
+        ReleaseIntent intent = attempt.intent();
+        requireRef(attempt.namespace(), attempt.name());
+        attempt.inNamespaceOf(authorize(caller, attempt.namespace(), true));
         intent.requireUsable(false);
         if (requested.storageUri().isBlank()) {
             throw new InvalidRequestException("release.storage_uri is required");
         }
         ReleaseOperation.Key operation = operationOf("create", caller, intent, requested);
-        DeploymentState state = findOwned(caller, namespace, name, true);
+        DeploymentState state = findOwned(caller, attempt.namespace(), attempt.name(), true);
+        attempt.read(state);
         Optional<ReleaseResult> done = finished(state, operation, intent);
         if (done.isPresent()) {
+            attempt.replayed(done.get());
             return done.get();
         }
         requireExpected(state, intent);
@@ -82,18 +90,22 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (target.servesSameAs(state.spec())) {
             throw new ReleaseUnchangedException("the deployment already serves this release");
         }
-        return write(caller, state, target, state.serving(), operation, intent);
+        return write(attempt, state, target, state.serving(), operation);
     }
 
     @Override
-    public ReleaseResult rollback(Caller caller, String namespace, String name, ReleaseIntent intent) {
-        requireRef(namespace, name);
-        authorize(caller, namespace, true);
+    public ReleaseResult rollback(ReleaseAttempt attempt) {
+        Caller caller = attempt.caller();
+        ReleaseIntent intent = attempt.intent();
+        requireRef(attempt.namespace(), attempt.name());
+        attempt.inNamespaceOf(authorize(caller, attempt.namespace(), true));
         intent.requireUsable(true);
         ReleaseOperation.Key operation = operationOf("rollback", caller, intent, new ModelRelease("", "", "", ""));
-        DeploymentState state = findOwned(caller, namespace, name, true);
+        DeploymentState state = findOwned(caller, attempt.namespace(), attempt.name(), true);
+        attempt.read(state);
         Optional<ReleaseResult> done = finished(state, operation, intent);
         if (done.isPresent()) {
+            attempt.replayed(done.get());
             return done.get();
         }
         requireExpected(state, intent);
@@ -123,7 +135,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The rollback is allowed in any rollout state, because a release that never becomes Ready is what it is for.
         // The rolled-back release is not kept, so a second rollback cannot bounce between the two.
-        return write(caller, state, previous, null, operation, intent);
+        return write(attempt, state, previous, null, operation);
     }
 
     /** The key the object remembers this request under, or null when the caller named no operation. */
@@ -186,13 +198,22 @@ public class ModelReleaseService implements ModelReleaseUseCase {
                 : new ConcurrentReleaseException(now + "; read it again before deciding");
     }
 
-    private ReleaseResult write(Caller caller, DeploymentState state, ModelRelease target, ModelRelease previous,
-            ReleaseOperation.Key operation, ReleaseIntent intent) {
+    private ReleaseResult write(ReleaseAttempt attempt, DeploymentState state, ModelRelease target,
+            ModelRelease previous, ReleaseOperation.Key operation) {
+        Caller caller = attempt.caller();
+        ReleaseIntent intent = attempt.intent();
+        attempt.decided(target);
+        // The intent is durable before anything is sent, so a crash from here on leaves a record to settle.
+        // When it cannot be written the release is refused, because nothing could account for it afterwards.
+        journal.intend(attempt);
+        // From here the update may have been sent, so any end but the ones named below leaves the effect to the object.
+        attempt.sending();
         final DeploymentState written;
         try {
-            written = deployments.write(state, target, previous, operation,
+            written = deployments.write(state, target, previous, operation, attempt.id(),
                     () -> reauthorize(caller, state.namespace()));
         } catch (ConcurrentReleaseException e) {
+            attempt.refused();
             // The change that got in first may be this same operation, sent to another replica or still in flight when
             // its caller gave up, and then its result is the answer and not a conflict.
             if (operation == null) {
@@ -204,8 +225,14 @@ public class ModelReleaseService implements ModelReleaseUseCase {
                 requireExpected(now, intent);
                 throw e;
             }
+            attempt.replayed(first.get());
             return first.get();
+        } catch (NotFoundException | InvalidRequestException | ReleaseDeniedException | ReleaseStateException e) {
+            // Each of these is an answer: the apiserver refused the update, or a check before it did.
+            attempt.refused();
+            throw e;
         }
+        attempt.applied(written);
         ReleaseResult asRead = result(written);
         // The first answer is taken from the record a retry will be answered from, so the two cannot differ.
         // Without room for the record, or when admission changed what was sent, there is no replay to agree with: the
@@ -240,8 +267,10 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * It runs before the object is read, so a refusal is the same whether or not the deployment exists.
      * It also refuses a namespace being deleted, for an admin as well, from the same read of the namespace that names
      * its owner.
+     *
+     * @return the tenant that owns the namespace, or null when it has none
      */
-    private void authorize(Caller caller, String namespace, boolean write) {
+    private String authorize(Caller caller, String namespace, boolean write) {
         if (caller == null) {
             throw new ReleaseDeniedException();
         }
@@ -256,6 +285,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (ns.map(TenantNamespaces.Namespace::terminating).orElse(false)) {
             throw new ReleaseStateException("namespace " + namespace + " is being deleted");
         }
+        return ns.map(TenantNamespaces.Namespace::tenant).orElse(null);
     }
 
     /** The tenant rules of authorize; returns the namespace read that named the caller's tenant as its owner. */

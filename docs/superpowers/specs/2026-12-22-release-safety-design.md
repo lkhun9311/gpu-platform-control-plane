@@ -268,3 +268,121 @@ On kind (`hack/model-release/grpc-runs/20261222062413-26512-tenant/`) the tenant
 `kubectl label` moved no generation; and every release after it was the rehearsal's own.
 It ran at `2fc08951f`, a commit this branch was later rebased from, before the last review fix to the replay table;
 the owner check it exercised is unchanged.
+
+## The audit trail (#962)
+
+**Invariant.**
+Every `CreateRelease` and `RollbackRelease` that reaches the service ends as exactly one completed record, and no
+write is sent to Kubernetes that the log did not announce first.
+
+**Three rows in the existing append-only `audit_log`**, joined by an attempt ID the server makes for each call:
+
+- `release.intent`, committed before the update is sent: who, which object and UID, from which release at which
+  generation, to which release.
+- `release.outcome`, the completed record: all of that again, the status code the caller got, and the effect,
+  `APPLIED`, `NOT_APPLIED`, `REPLAYED` or `UNDECIDABLE`.
+  A call refused before any write has only this row.
+- `release.unsettled`, when the update was sent and its answer never came: the code the caller got, for the
+  reconciler to copy.
+
+A partial unique index on the attempt lets one `release.outcome` in, so the call and the reconcilers of any number of
+replicas may all try to write it.
+
+| Alternative | Why not |
+|---|---|
+| A table of attempts whose row is updated | a second history beside the audit log, and one that can be rewritten, which the log's triggers exist to prevent |
+| The outcome only, after the write | a crash between the two leaves no trace, which is the defect |
+| An outbox or a two-phase commit | Kubernetes takes no part in one; the object already says what was written |
+
+**What the target in a record means.**
+On an intent it is the release that was decided on.
+On an `APPLIED` outcome it is the release as the apiserver stored it, because admission may have changed what was sent.
+A record settled later takes it from the object, and names the generation it was seen at in `seenAtGeneration`, apart
+from the target's own `generation`: the object shows what a generation holds and not who made it.
+
+**When the log cannot be written.**
+An intent that cannot be committed refuses the release `UNAVAILABLE`, with nothing sent: a release nobody can account
+for is worse than one that waits, and `kubectl` remains for an emergency.
+An outcome that is slow to write does not hold the answer past the call's own limit; it is written after it.
+An outcome that cannot be written does not change the answer, because the write already happened; the intent stays open
+and the reconciler closes it.
+A refusal that cannot be written keeps its own code and is logged as an error; it is the one record that can be lost.
+
+**The evidence on the object.**
+Each write puts its attempt ID into the entry it adds to `release-operations`, so from here on every write adds one,
+with or without an operation ID, and the 16 kept entries count writes.
+An entry without an operation ID is evidence and no promise, so it is forgotten before any operation a retry could
+repeat, the newest one included; a lost outcome is then settled by the generation alone or is undecidable.
+The update is conditional on the version read, so a write decided at generation N lands as generation N+1, or changes no
+spec, or never lands.
+
+**The reconciler** runs on every replica, on a thread of its own because the usage pull and the key snapshot share
+Spring's one scheduling thread, and looks at intents with no outcome that are older than `settle-after`
+(2 minutes).
+That bound is what lets it say "never": a call lasts at most `max-call-duration`, the adapter sends nothing after it,
+and the apiserver drops a request after 60 seconds, so the setting may not be shorter than the two together.
+
+| What the object says | Effect recorded |
+|---|---|
+| it carries the attempt | `APPLIED` |
+| its generation is still N, and it does not carry the attempt | `NOT_APPLIED`: nothing changed its spec |
+| it carries another attempt, decided at N as well, whose release generation N+1 was seen to hold | `NOT_APPLIED` |
+| the generation moved and nothing on the object says who wrote N+1 | `UNDECIDABLE` |
+| it is gone, or has another UID | `UNDECIDABLE` |
+| the apiserver cannot be read | nothing; the next pass looks again |
+
+The two undecidable states are real ones.
+The write may have landed and its evidence been removed with the object, or by an edit that replaced the annotations, or
+by other annotations that left it no room; it may as well never have landed, and an outside edit made generation N+1.
+The record says so and gives the reason, instead of the likelier of the two.
+
+**Crash points.**
+
+| The process dies | What is left | Ends as |
+|---|---|---|
+| before the intent is committed | nothing, and nothing was written | no record: the caller got no answer and the object did not change |
+| between the intent and the update | an intent | `NOT_APPLIED`, by the generation |
+| after the update, before the outcome | an intent, and the attempt on the object | `APPLIED` |
+| while reconciling | the same intent | whatever the next pass finds |
+
+**What is recorded.**
+Strings are cut at 1024 characters and NUL is replaced, because the log is append-only and Postgres refuses NUL in
+JSON: a refused call could otherwise store megabytes, or go unrecorded by carrying one byte.
+The tenant is the caller's own, or for an admin the one the namespace belongs to.
+A call without valid credentials ends in the interceptor and is not recorded, because it has no caller.
+`StreamRollout` changes nothing and is not recorded.
+
+### Evidence for #962
+
+Against the branch without the journal, all 5 of the first `ReleaseAuditTest` cases failed on their assertions.
+The reconciler has no counterpart there, so its cases are shown by the mutations below; the cases added after the review
+are shown the same way.
+
+| Mutation | Red test |
+|---|---|
+| skip the outcome, or the intent | `eachWriteLeavesItsIntentAndOneCompletedRecord` and most of both classes |
+| the attempt is not put on the object | `aCrashAfterTheWriteIsSettledAsAppliedAndOnlyOnce` and more |
+| an end without an answer is called a refusal, or its code is dropped | `aWriteWhoseAnswerWasLostIsSettledFromTheObjectWithTheCodeTheCallerGot` |
+| settle by what serves and not by the attempt | `aCrashBeforeTheWriteIsNotCreditedWithAnothersEqualRelease` |
+| a release decided at the next generation counts as evidence | `aReleaseDecidedOnTheNextGenerationDoesNotSpeakAgainstTheOneThatMadeIt` |
+| a hidden generation is called not applied | `anOutsideWriteThatHidesWhoMadeTheGenerationIsUndecidable` |
+| a gone object is called not applied, or the UID is not compared | `aDeletedOrRecreatedObjectIsUndecidable` |
+| the age of the intent is ignored | `anIntentWhoseWriteMayStillLandIsLeftOpen` |
+| one failure ends the pass, or a failed pass ends reconciliation | `anIntentThatFailsDoesNotHoldBackTheNext`, `theReconcilerRunsOnAThreadOfItsOwnAndSurvivesAFailedPass` |
+| outcomes are not unique | `twoReplicasReconcilingAtOnceLeaveOneRecord` and more |
+| the record keeps the release as sent | `anAppliedReleaseIsRecordedAsAdmitted` |
+| the answer waits for the record without a limit | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit` |
+| NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
+
+On kind, `hack/model-release/grpc-runs/20261222085539-31272-tenant/` ran every step of #958 and #960 again, and then:
+
+- a trigger in Postgres held the outcome while the API's JVM was killed with SIGKILL, so the write was done, its caller
+  got `UNAVAILABLE`, and the log held the intent alone;
+- the same operation sent again returned the release at the generation the dead call had made, and wrote nothing;
+- the reconciler of the new process recorded the dead call as `APPLIED`, with no status code because none was given;
+- an update refused by the apiserver for a missing right was recorded as `NOT_APPLIED`, and the same refusal followed by
+  an edit outside the API as `UNDECIDABLE`;
+- `audit.jsonl` holds the rows: 23 calls, 23 completed records.
+
+The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
+No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
