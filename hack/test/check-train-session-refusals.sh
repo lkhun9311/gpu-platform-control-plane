@@ -255,6 +255,13 @@ session "gpucase: the pool study alone, one minute short" "STUDY=gpucase needs T
 # of GPU budget, so 422 minutes.
 session "gpucase: the pool study then routing, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 422" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing" TTL_MINUTES=421
+# A phase named twice buys a second study that refuses its own nonempty output after the first was paid for, and run.sh
+# finds each phase's later budget by name, so the second copy's deadline is the first's.
+# Mutation that turns them red: drop the repeated-phase refusal.
+session "gpucase: the pool study twice" "GPUCASE_PHASES names pool twice" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool pool" TTL_MINUTES=900
+session "gpucase: Triton twice, apart" "GPUCASE_PHASES names triton twice" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="triton routing triton" TTL_MINUTES=1400
 # With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
 session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800

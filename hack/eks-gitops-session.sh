@@ -322,6 +322,13 @@ case "$STUDY" in
         *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui, triton or pool" ;;
       esac
     done
+    # A phase named twice would buy a second study that refuses the first one's output directory, and run.sh finds a
+    # phase's deadline by its name, so both copies would get the first one's.
+    named=" "
+    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      [[ "$named" == *" $phase "* ]] && die "STUDY=gpucase: GPUCASE_PHASES names $phase twice; each phase runs once a session"
+      named="$named$phase "
+    done
     # gpu-case/run.sh runs one routing study per session and skips the 2x2 when both are named.
     # Refusing the pair here costs nothing; finding it out in run.sh costs the cards and the first study.
     # The words are compared one by one, because a pattern over the joined list missed the two side by side.
