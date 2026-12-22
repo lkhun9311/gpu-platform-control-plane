@@ -2058,7 +2058,7 @@ if [[ "$SERVE" == yes ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is served"
   elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
     # What a cluster with no GPU node can show -- the engine Pod admitted and charged, status Off -- is checked
-    # here, before the card, because the pins main carries can differ from what the kind rehearsal ran.
+    # here, before the card, because the pins the deploy branch carries can differ from what the kind rehearsal ran.
     bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
   elif [[ "$STUDY" == release ]] && ! release_step prepare; then
     # The GitOps engine would take the card and download its weights the moment the node joined, so it is removed,

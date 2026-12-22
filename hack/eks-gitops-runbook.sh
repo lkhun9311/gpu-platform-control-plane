@@ -39,6 +39,8 @@ if [[ ! -f "$REPO/config/argocd/root.yaml" ]]; then
   echo "REPO=$REPO does not contain config/argocd/root.yaml; set REPO to the repository root" >&2
   exit 1
 fi
+# shellcheck source=hack/lib/deploy-pin.sh
+. "$ROOT/hack/lib/deploy-pin.sh"
 
 # CONTEXT must be named. Inheriting the current one is how this runbook first pointed at kind-ckad.
 #
@@ -164,11 +166,6 @@ apply() {
   fi
   ok "all $(printf '%s\n' "$expected" | wc -l) Applications this repository declares exist, $(printf '%s\n' "$new_apps" | grep -c . || true) of them created by this run"
 
-  # `targetRevision: main` is a moving branch, so the evidence must say which commit was actually deployed.
-  k -n argocd get application gpu-platform-root -o jsonpath='{.status.sync.revision}' \
-    >"$EXDIR/resolved-revision.txt" 2>/dev/null || true
-  say "root resolved revision: $(cat "$EXDIR/resolved-revision.txt" 2>/dev/null || true) (targetRevision is the mutable branch main)"
-
   say "waiting for the automated Applications to reach Synced/Healthy"
   deadline=$((SECONDS + WAIT_SYNC))
   local table="" pending=-1
@@ -212,6 +209,34 @@ apply() {
       bad "$pending automated Application(s) never reached Synced/Healthy; see applications.txt"
     fi
   fi
+
+  # The root's `targetRevision: main` is a moving branch, so the evidence must say which commit was actually deployed.
+  # It is read after the wait, because on a cluster that already runs the root moves during it.
+  k -n argocd get application gpu-platform-root -o jsonpath='{.status.sync.revision}' \
+    >"$EXDIR/resolved-revision.txt" 2>/dev/null || true
+  say "root resolved revision: $(cat "$EXDIR/resolved-revision.txt" 2>/dev/null || true) (targetRevision is the mutable branch main)"
+
+  # Synced and Healthy is relative to the revision Argo last read, and CI moves deploy only once a main commit's images exist.
+  # So a cluster can converge on the build before the one just promoted, and nothing above would say so.
+  # The measure is main as origin has it now, because a root that has not refreshed is itself behind and agrees with the rest.
+  # Each Application is read by itself, because Argo refreshes them separately.
+  # sync.revision is the commit Argo compared with, so it is what runs only when the same read says Synced and Healthy.
+  local promoted app state sync health built held level
+  promoted="$(cd "$REPO" && timeout 60 git ls-remote origin refs/heads/main | cut -f1)" || promoted=""
+  : >"$EXDIR/deployed-revisions.txt"
+  for app in gpu-platform-root gpu-platform-operator gpu-platform-gateway; do
+    state="$(k -n argocd get application "$app" \
+      -o jsonpath='{.status.sync.status} {.status.health.status} {.status.sync.revision}' 2>/dev/null || true)"
+    read -r sync health built <<<"$state" || true
+    printf '%s %s %s %s\n' "$app" "${sync:--}" "${health:--}" "${built:--}" >>"$EXDIR/deployed-revisions.txt"
+    if [[ "$sync" != Synced || "$health" != Healthy ]]; then
+      say "WARNING: $app is ${sync:-unreadable}/${health:-unreadable} against ${built:-an unknown revision}, so which revision runs is not established"
+      continue
+    fi
+    level=""
+    held="$(cd "$REPO" && deploy_pin_holds_main "$promoted" "$built" 2>&1)" || level="WARNING: "
+    say "$level$app deploys ${built:-an unknown revision}; $held"
+  done
 
   local manual
   manual="$(printf '%s\n' "$table" | awk '$2 == "manual" {printf "%s ", $1}')"
@@ -523,6 +548,8 @@ serve_sync() {
   fi
 
   # A manual Application syncs when its operation is set; there is no argocd CLI on the path this runs from.
+  # It names no revision, so Argo syncs the Application's own targetRevision.
+  # Naming main here would deploy a bundle whose CRDs, which come from the deploy branch, may be a build behind.
   #
   # The whole operation is replaced (JSON patch add), not merged, so fields an earlier operation carried -- a
   # resource selection, a dry run -- cannot narrow this one. Its result is accepted only from an operation that
@@ -534,7 +561,7 @@ serve_sync() {
   requested="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   sleep 1
   if ! k -n argocd patch application "$SERVE_APP" --type json -p \
-    '[{"op":"add","path":"/operation","value":{"initiatedBy":{"username":"eks-gitops-runbook"},"sync":{"revision":"main"}}}]' \
+    '[{"op":"add","path":"/operation","value":{"initiatedBy":{"username":"eks-gitops-runbook"},"sync":{}}}]' \
     >>"$EXDIR/run.log" 2>&1; then
     bad "could not request a sync of $SERVE_APP; is it declared in config/argocd and created by the root?"
     return 0
