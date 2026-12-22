@@ -750,7 +750,7 @@ func TestThePaidArmsScriptRequiresItsOwnProvenance(t *testing.T) {
 //
 // The check is deliberately about the WIRING rather than the tag.
 // `gateway:latest` is fine as a placeholder once something replaces it: kustomize's image transform
-// rewrites it to a digest in the same PR as the operator's.
+// rewrites it to a digest in the same commit as the operator's, on the deploy branch.
 // What must not happen is the placeholder existing with no publisher.
 func TestCIPublishesEveryImageGitOpsDeploys(t *testing.T) {
 	ci := readRepoFile(t, ".github/workflows/ci.yml")
@@ -758,18 +758,18 @@ func TestCIPublishesEveryImageGitOpsDeploys(t *testing.T) {
 	for _, want := range []string{
 		"Dockerfile.gateway",
 		"ECR_GATEWAY_REPOSITORY",
-		"config/gateway",
+		"hack/record-deployment.sh \"$GITHUB_SHA\" \"$OPERATOR_REF\" \"$GATEWAY_REF\"",
 	} {
 		if !strings.Contains(ci, want) {
 			t.Errorf("ci.yml does not reference %s; the gateway manifests deploy an image CI never publishes", want)
 		}
 	}
 
-	// The digest pin must land in the same commit as the operator's.
-	// Two PRs would let the cluster run a gateway from one commit against an operator from another, with
-	// nothing recording which pair was live.
-	if !strings.Contains(ci, "config/manager/kustomization.yaml config/gateway/kustomization.yaml") {
-		t.Error("ci.yml does not stage both kustomizations in one commit; the operator and gateway digests could diverge")
+	// Neither digest may be written anywhere else in the workflow.
+	// hack/record-deployment.sh puts both in one commit, and a second writer would let the cluster run a gateway
+	// from one commit against an operator from another, with nothing recording which pair was live.
+	if strings.Contains(ci, "edit set image") || strings.Contains(ci, "git push") {
+		t.Error("ci.yml pins an image or pushes a branch by itself; hack/record-deployment.sh is what keeps the two digests together")
 	}
 
 	// And terraform must actually create the repository CI pushes to.
@@ -905,8 +905,8 @@ func TestTheDeadlineCeilingAdmitsTheShippedDesign(t *testing.T) {
 // config/manager/manager.yaml and config/gateway/deployment.yaml are read by two paths that need different
 // images.
 // `make deploy` runs `kustomize edit set image controller=${IMG}`, so the kind path builds locally,
-// side-loads, and overrides the pin; Argo CD builds the same directories untouched and must get the
-// published digest.
+// side-loads, and overrides the pin; Argo CD builds the same directories from the deploy branch, where CI has
+// filled in the published digest.
 //
 // Writing the ECR reference into the Deployment removed the name the transform matches on.
 // The override silently stopped applying, and every e2e run failed on a Pod that could not pull from a
@@ -936,10 +936,77 @@ func TestTheDigestIsInTheTransformNotTheDeployment(t *testing.T) {
 			t.Errorf("%s pins by tag rather than digest; a tag names whatever was pushed under it most recently",
 				tc.kustomization)
 		}
+		// A real reference here would look live and be old, because only the deploy branch is moved by a build.
+		if !strings.Contains(kust, "newName: pinned-on-deploy-branch.invalid/") {
+			t.Errorf("%s names a real registry; on this branch the pin is a placeholder and the live digest is on deploy",
+				tc.kustomization)
+		}
 		if !strings.Contains(kust, "name: "+tc.name) {
 			t.Errorf("%s does not transform the image named %q, so the pin would not apply to the Deployment",
 				tc.kustomization, tc.name)
 		}
+	}
+}
+
+// TestArgoReadsEachApplicationFromTheBranchThatFitsIt pins which Applications wait for a build.
+//
+// deploy moves only once a main commit's images exist.
+// What is written against this repository's own CRDs or images comes from there, so all of it is one commit's.
+// From main, the schemas would change about an hour before the controller that reads them.
+// The rest is third-party or knows neither, and must not wait for a build.
+func TestArgoReadsEachApplicationFromTheBranchThatFitsIt(t *testing.T) {
+	want := map[string]string{
+		"gpu-platform-crds":                 "deploy",
+		"gpu-platform-operator":             "deploy",
+		"gpu-platform-gateway":              "deploy",
+		"gpu-platform-samples":              "deploy",
+		"gpu-platform-serving":              "deploy",
+		"gpu-platform-training":             "deploy",
+		"gpu-platform-policy":               "deploy",
+		"gpu-platform-observability":        "deploy",
+		"gpu-platform-root":                 "main",
+		"gpu-platform-kueue":                "main",
+		"gpu-platform-storage":              "main",
+		"gpu-platform-device-plugin":        "main",
+		"gpu-platform-nvidia-device-plugin": "main",
+	}
+	files, err := filepath.Glob("../../config/argocd/*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, f := range files {
+		body := readRepoFile(t, "config/argocd/"+filepath.Base(f))
+		var app struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Source struct {
+					Chart          string `json:"chart"`
+					TargetRevision string `json:"targetRevision"`
+				} `json:"source"`
+			} `json:"spec"`
+		}
+		if err := yaml.Unmarshal([]byte(body), &app); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if app.Kind != "Application" || app.Spec.Source.Chart != "" {
+			continue
+		}
+		seen++
+		branch, known := want[app.Metadata.Name]
+		if !known {
+			t.Errorf("%s is not in this list; decide whether it depends on the images CI builds", app.Metadata.Name)
+			continue
+		}
+		if app.Spec.Source.TargetRevision != branch {
+			t.Errorf("%s reads %q, want %q", app.Metadata.Name, app.Spec.Source.TargetRevision, branch)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("found %d Applications that read this repository, want %d", seen, len(want))
 	}
 }
 

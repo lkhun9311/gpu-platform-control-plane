@@ -9,7 +9,6 @@
 # Almost every entry is a paid run's archive, kept as it was because hack/verify-published-evidence.sh pins its
 # checksums (owner's decision, 2026-12-17).
 # The rest are test fixtures of made-up addresses and node names, and these, left for a later change:
-#   config/{manager,gateway}/kustomization.yaml: the ECR registry, which ci.yml rewrites on every image build
 #   oss/vllm/*/*-session*.sh: the upstream-run scripts, kept with their archives
 #   hack/eks-cluster-cycle-20260918.md, hack/m5b-gateway-path-evidence.log, hack/m6-e2e-evidence-contaminated.log: run records
 #
@@ -19,8 +18,6 @@
 10	3a077b4cfbdabdb9	cmd/benchharness/stub_requestlog_test.go
 4	780168b0690f7efe	cmd/gateway/usageotel_test.go
 6	07c50595db364d32	cmd/queueload/metricsclient_test.go
-1	ce0ef931f687e550	config/gateway/kustomization.yaml
-1	ce0ef931f687e550	config/manager/kustomization.yaml
 1	707f5aa2aa7b1488	docs/captures/microtest-20260904-084537/numbers.md
 1	75f32c4c88db0d64	docs/captures/pop-20260907-233424/numbers.md
 1	9abf516b120e1400	docs/captures/pop-20260908-015929/numbers.md
