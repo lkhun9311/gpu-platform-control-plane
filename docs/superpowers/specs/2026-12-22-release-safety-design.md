@@ -259,5 +259,6 @@ the object now.
 | no conflict between the marker and Argo CD | `aMarkedObjectArgoCdTracksIsReadAndNotWritten` |
 | check the owner before the finished operation | `aFinishedOperationIsAnsweredAfterTheObjectChangedOwner` |
 
-On kind the tenant admin's release was `FAILED_PRECONDITION` and named the label while the same object could be streamed;
+On kind (`hack/model-release/grpc-runs/20261222062413-26512-tenant/`) the tenant admin's release was `FAILED_PRECONDITION` and named the label while the same object could be streamed;
 `kubectl label` moved no generation; and every release after it was the rehearsal's own.
+That run is at the last commit of this branch's code, so its operation ID steps also cover the review fixes to #958.
