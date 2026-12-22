@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 )
 
 // Delegated traffic: the engine of each request is the one the deployment's llm-d endpoint picker names, or none.
@@ -221,7 +222,15 @@ func invalidPick(picker, why string) *pickError {
 //
 // Asking again is not a fallback: every answer is still the picker's.
 // A nil pick with a nil error means the deployment stopped being delegated meanwhile, and its Service serves.
-func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Request, body []byte) (*pick, error) {
+func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Request, body []byte) (_ *pick, err error) {
+	// Opened here, so a request no picker is asked about has the trace it always had.
+	ctx, span := s.tracer().Start(ctx, spanPick)
+	defer func() {
+		if err != nil {
+			tracing.MarkFailed(span, "no engine was picked", err)
+		}
+		span.End()
+	}()
 	budget, cancel := context.WithTimeout(ctx, pickBudget)
 	defer cancel()
 	var last *pickError
@@ -373,9 +382,7 @@ func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendR
 // So a slow picker costs a tenant none of its cap, whose reservation stays the last refusal.
 // The placement and the lease are always safe to give back.
 func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model, rid string) (placement, InflightLease, bool) {
-	st := rs.child(spanPick, "pick")
-	pl, err := s.place(st.ctx, r, targets)
-	st.endWith(err)
+	pl, err := s.place(rs.ctx, r, targets)
 	if err != nil {
 		s.refusePick(rs.ctx, w, tenant, model, rid, err)
 		return placement{}, noLease{}, false
