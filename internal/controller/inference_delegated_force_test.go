@@ -71,6 +71,51 @@ var _ = Describe("the endpoint selection in force", func() {
 		Expect(inForce()).To(Equal(delegatedMode), "a picker that failed must not hand its requests back to the Service")
 	})
 
+	// The gateway asks only behind this Service, so the UID has to follow the one the operator owns and no other.
+	It("records the picker Service it owns, follows it when it is made again, and not to someone else's", func() {
+		recorded := func() types.UID {
+			GinkgoHelper()
+			got := &platformv1.InferenceDeployment{}
+			Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+			return got.Status.EndpointPickerServiceUID
+		}
+		svcKey := types.NamespacedName{Namespace: ns, Name: key.Name + pickerSuffix}
+		svc := &corev1.Service{}
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(k8sClient.Get(ctx, svcKey, svc)).To(Succeed())
+		first := svc.UID
+		Expect(recorded()).To(Equal(first))
+
+		Expect(k8sClient.Delete(ctx, svc)).To(Succeed())
+		// Recorded with the Service itself: a later step that keeps failing must not leave the gateway refusing the right picker.
+		Expect(k8sClient.Delete(ctx, &corev1.ServiceAccount{Name: svcKey.Name, Namespace: ns})).To(Succeed())
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		full := interceptor.NewClient(base, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*corev1.ServiceAccount); ok {
+					return errors.New("exceeded quota")
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+		Expect(reconcileWith(full)).To(Succeed())
+		again := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, svcKey, again)).To(Succeed())
+		Expect(again.UID).NotTo(Equal(first))
+		Expect(recorded()).To(Equal(again.UID))
+
+		Expect(k8sClient.Delete(ctx, again)).To(Succeed())
+		foreign := &corev1.Service{Name: svcKey.Name, Namespace: ns, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 9002}}}}
+		Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(recorded()).NotTo(Equal(foreign.UID))
+
+		setMode(nil)
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(recorded()).To(BeEmpty())
+	})
+
 	It("ends before the first delete when the mode is turned off", func() {
 		Expect(reconcileWith(k8sClient)).To(Succeed())
 		pickerReplicas(1)

@@ -18,6 +18,7 @@ package v1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // EDIT THIS FILE!
@@ -205,7 +206,7 @@ const ConditionAvailable = "Available"
 const ConditionDelegatedRoutingReady = "DelegatedRoutingReady"
 
 // ReasonDelegatedRoutingConflict is the DelegatedRoutingReady=False reason for an object of the picker's or the pool's name this InferenceDeployment does not own.
-// Whoever holds the picker's Service reads every prompt sent to it, so the gateway asks no picker of a deployment that reports this.
+// The gateway asks no picker of a deployment that reports this; before it is reported, status.endpointPickerServiceUID already keeps prompts from a Service made in the picker's place.
 const ReasonDelegatedRoutingConflict = "DelegatedRoutingConflict"
 
 // EndpointPickerSuffix names the endpoint picker's objects after the deployment, <name>-epp.
@@ -493,6 +494,12 @@ type InferenceDeploymentStatus struct {
 	// +kubebuilder:validation:Enum=Service;Delegated
 	// +optional
 	EndpointSelection string `json:"endpointSelection,omitempty"`
+
+	// endpointPickerServiceUID is the UID of the endpoint picker's Service this controller owns.
+	// The gateway asks only a picker behind that very Service, so prompts do not follow the name to a Service made in its place.
+	// Absent while there is none.
+	// +optional
+	EndpointPickerServiceUID types.UID `json:"endpointPickerServiceUID,omitempty"`
 
 	// url is the in-cluster address KServe reports for the predictor, set only on the KServe backend.
 	// The gateway does not read it: it routes to the same-name Service on both backends.

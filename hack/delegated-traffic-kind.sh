@@ -9,6 +9,7 @@
 #   foreign        a picker naming another tenant's engine: every request refused, and no engine logs one
 #   down           no picker: every request refused with a code naming it and no engine logs one, while the engines answer a direct probe and a deployment without the mode serves
 #   back           the picker returns: seconds to the first answer
+#   replaced       another Service under the picker's name, and then a slice made by hand: every request refused and none seen by the picker behind them, which does see requests once the recorded UID is changed to its Service's
 #   llm-d          llm-d's picker: every request served by the Pod its own log names for that question
 #   toggle         the mode goes off and on TOGGLES times under load, and no request fails
 #   upgrade        llm-d's picker is replaced under load, and no request fails or goes around it
@@ -239,6 +240,75 @@ r=fail
 [ "$s" -ge 0 ] && r=pass
 check back "$r" "$(jq -cn --argjson s "$s" '{seconds: $s}')"
 
+log "== another Service under the picker's name"
+run k -n "$SYS" scale "$OP" --replicas=0 || die "stop the operator again"
+run k -n "$SYS" wait --for=delete pod -l control-plane=controller-manager --timeout=120s || die "operator gone again"
+ours=$(k -n "$A" get service chat-epp -o jsonpath='{.metadata.uid}')
+recorded=$(k -n "$A" get inferencedeployment chat -o jsonpath='{.status.endpointPickerServiceUID}')
+ownslice=$(k -n "$A" get endpointslices -l kubernetes.io/service-name=chat-epp -o json | jq -c '[.items[].metadata.ownerReferences[]? | select(.controller) | .uid] | unique')
+run k -n "$A" delete service chat-epp || die "delete the picker's Service"
+# It copies every label, so nothing but whose it is tells it from the operator's; the forced picker behind it would answer with a real engine.
+cat <<YAML | k apply -f - >>"$LOG" 2>&1 || die "the impostor"
+apiVersion: v1
+kind: Pod
+metadata: {name: impostor, namespace: $A, labels: {app.kubernetes.io/name: endpoint-picker, impostor: "true"}}
+spec:
+  serviceAccountName: chat-epp
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: epp
+      image: forcedpicker:$TAG
+      args: ["--pool-name=chat", "--pool-namespace=$A", "--pool-group=inference.networking.k8s.io", "--grpc-health-port=9003"]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: chat-epp, namespace: $A, labels: {app.kubernetes.io/managed-by: gpu-platform-control-plane, app.kubernetes.io/name: endpoint-picker}}
+spec: {selector: {impostor: "true"}, ports: [{name: grpc-ext-proc, port: 9002, targetPort: 9002}]}
+YAML
+run k -n "$A" wait --for=condition=Ready pod/impostor --timeout=120s || die "impostor Ready"
+theirs=$(k -n "$A" get service chat-epp -o jsonpath='{.metadata.uid}')
+theirip=$(k -n "$A" get pod impostor -o jsonpath='{.status.podIP}')
+end=$(($(date +%s) + 60))
+until [ "$(k -n "$A" get endpointslices -l kubernetes.io/service-name=chat-epp -o json | jq --arg ip "$theirip" --arg uid "$theirs" 'any(.items[]; any(.metadata.ownerReferences[]?; .controller and .uid == $uid) and any(.endpoints[]?; .conditions.ready and (.addresses | index($ip))))')" = true ]; do
+  [ "$(date +%s)" -lt "$end" ] || die "the impostor's Service never got an endpoint"
+  sleep 1
+done
+asked() { k -n "$A" logs impostor | grep -c 'Request handled'; }
+load replaced 4 5 >"$OUT/results/replaced.jsonl" 2>>"$LOG"
+refused=$(asked)
+# The same requests with the replacement's UID recorded, which shows that it would have read them and that the UID is what stopped it.
+run k -n "$A" patch inferencedeployment chat --subresource=status --type=merge -p "{\"status\":{\"endpointPickerServiceUID\":\"$theirs\"}}" || die "record the replacement"
+sleep 2
+load replacedcontrol 1 5 >"$OUT/results/replacedcontrol.jsonl" 2>>"$LOG"
+control=$(asked)
+run k -n "$A" patch inferencedeployment chat --subresource=status --type=merge -p "{\"status\":{\"endpointPickerServiceUID\":\"$recorded\"}}" || die "record the operator's Service again"
+run k -n "$A" delete service chat-epp || die "delete the replacement"
+cat <<YAML | k apply -f - >>"$LOG" 2>&1 || die "the slice made by hand"
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata: {name: chat-epp-by-hand, namespace: $A, labels: {kubernetes.io/service-name: chat-epp, app.kubernetes.io/managed-by: gpu-platform-control-plane, endpointslice.kubernetes.io/managed-by: by-hand}}
+addressType: IPv4
+endpoints: [{addresses: ["$theirip"], conditions: {ready: true}, targetRef: {kind: Pod, name: impostor, namespace: $A}}]
+ports: [{name: grpc-ext-proc, port: 9002, protocol: TCP}]
+YAML
+sleep 2
+load handmade 4 5 >"$OUT/results/handmade.jsonl" 2>>"$LOG"
+byhand=$(($(asked) - control))
+run k -n "$A" delete endpointslice chat-epp-by-hand || die "delete the slice made by hand"
+run k -n "$A" delete pod impostor || die "delete the impostor"
+run k -n "$SYS" scale "$OP" --replicas=1 || die "start the operator again"
+s=$(wait_served remade 180)
+again=$(k -n "$A" get inferencedeployment chat -o jsonpath='{.status.endpointPickerServiceUID}')
+all_refused='.sent == 20 and .ok == 0 and (.bad | length) == 1 and .bad[0].code == "503" and .bad[0].error == "endpoint_picker_unavailable"'
+r=fail
+[ -n "$ours" ] && [ "$recorded" = "$ours" ] && [ "$ownslice" = "[\"$ours\"]" ] && [ "$theirs" != "$ours" ] &&
+  [ "$(tally replaced | jq "$all_refused")" = true ] && [ "$refused" = 0 ] &&
+  [ "$(tally replacedcontrol | jq '.ok == 5')" = true ] && [ "$control" -ge 5 ] &&
+  [ "$(tally handmade | jq "$all_refused")" = true ] && [ "$byhand" = 0 ] &&
+  [ "$s" -ge 0 ] && [ -n "$again" ] && [ "$again" != "$ours" ] && r=pass
+check replaced "$r" "$(jq -cn --argjson a "$(tally replaced)" --argjson an "$refused" --argjson c "$(tally replacedcontrol)" --argjson cn "$control" --argjson h "$(tally handmade)" --argjson hn "$byhand" --argjson s "$s" \
+  '{replacement: {requests: $a, askedOfIt: $an}, withItsUIDRecorded: {requests: $c, askedOfIt: $cn}, sliceMadeByHand: {requests: $h, askedOfIt: $hn}, secondsUntilTheOperatorsOwnServesAgain: $s}')"
+
 log "== llm-d's own picker"
 picker_image ""
 end=$(($(date +%s) + 300))
@@ -319,6 +389,6 @@ check engines "$r" "$(jq -cn --argjson on "$on" --argjson off "$off" '{withPicke
 k -n "$SYS" logs deploy/gateway >"$OUT/gateway.log" 2>&1
 k -n "$SYS" logs "$OP" >"$OUT/operator.log" 2>&1
 jq -s --arg commit "$(cat "$OUT/commit.txt")" --arg cluster "$CLUSTER" --arg base "$(cat "$OUT/base-commit.txt" 2>/dev/null)" \
-  '{commit: $commit, base: $base, cluster: $cluster, checks: ., verdict: (if any(.result != "pass") then "fail" elif length == 9 then "pass" else "partial" end)}' "$OUT/checks.jsonl" >"$OUT/summary.json"
+  '{commit: $commit, base: $base, cluster: $cluster, checks: ., verdict: (if any(.result != "pass") then "fail" elif length == 10 then "pass" else "partial" end)}' "$OUT/checks.jsonl" >"$OUT/summary.json"
 log "verdict $(jq -r .verdict "$OUT/summary.json")"
 [ "$(jq -r .verdict "$OUT/summary.json")" = pass ] || exit 1

@@ -235,6 +235,16 @@ func sliceFor(ns, service, pod, addr string, ready bool) *discoveryv1.EndpointSl
 	}
 }
 
+// pickerServiceUID is the picker Service the operator recorded for the deployment under test.
+const pickerServiceUID = "uid-chat-epp"
+
+// pickerSlice is a slice the endpointslice controller made for the picker Service with that UID.
+func pickerSlice(pod, addr string, service types.UID) *discoveryv1.EndpointSlice {
+	s := sliceFor(testTenantNS, "chat-epp", pod, addr, true)
+	s.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: "chat-epp", UID: service, Controller: new(true)}}
+	return s
+}
+
 var _ = Describe("delegated traffic", func() {
 	const name = "chat"
 	ctx := context.Background()
@@ -247,6 +257,7 @@ var _ = Describe("delegated traffic", func() {
 		infd = newInfD(name, testTenantNS, testModel, 8090, time.Now())
 		infd.Spec.EndpointSelection = platformv1.EndpointSelectionDelegated
 		infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated
+		infd.Status.EndpointPickerServiceUID = pickerServiceUID
 	})
 	// start builds a gateway whose cluster holds infd, the two engines behind it and, when given, the picker.
 	start := func(p *fakePicker, extra ...client.Object) {
@@ -259,7 +270,7 @@ var _ = Describe("delegated traffic", func() {
 			infd, sliceFor(testTenantNS, name, "chat-a", a.addr, true), sliceFor(testTenantNS, name, "chat-b", b.addr, true),
 		}
 		if p != nil {
-			objs = append(objs, sliceFor(testTenantNS, name+"-epp", "chat-epp-0", p.addr, true))
+			objs = append(objs, pickerSlice("chat-epp-0", p.addr, pickerServiceUID))
 		}
 		s.Client = newRouterClient(append(objs, extra...)...)
 		// Every Service name of the cluster leads to one server, so a request that went around the picker is seen and not lost to DNS.
@@ -377,7 +388,7 @@ var _ = Describe("delegated traffic", func() {
 		start(nil)
 		time.AfterFunc(400*time.Millisecond, func() {
 			defer GinkgoRecover()
-			Expect(s.Client.Create(ctx, sliceFor(testTenantNS, name+"-epp", "chat-epp-0", p.addr, true))).To(Succeed())
+			Expect(s.Client.Create(ctx, pickerSlice("chat-epp-0", p.addr, pickerServiceUID))).To(Succeed())
 		})
 		rr := send()
 		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
@@ -393,7 +404,7 @@ var _ = Describe("delegated traffic", func() {
 		good.decide = always(a.addr)
 		bad.decide = func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return answer }
 		fail(bad)
-		start(bad, sliceFor(testTenantNS, name+"-epp", "chat-epp-1", good.addr, true))
+		start(bad, pickerSlice("chat-epp-1", good.addr, pickerServiceUID))
 		rr := send()
 		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
 		Expect(rr.Body.String()).To(Equal("engine-a"))
@@ -623,6 +634,51 @@ var _ = Describe("delegated traffic", func() {
 			Expect(errorCodeOf(rr)).To(Equal("endpoint_picker_unavailable"))
 			Expect(p.asked()).To(BeEmpty())
 			nobodyServed()
+		})
+
+		// Mutation that turns this red: ignore whose Service a slice belongs to.
+		DescribeTable("sends no prompt to a picker behind another Service of the same name", func(recorded types.UID, slice func(addr string) *discoveryv1.EndpointSlice) {
+			infd.Status.EndpointPickerServiceUID = recorded
+			impostor := startPicker(always(a.addr))
+			start(nil, slice(impostor.addr))
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
+			Expect(errorCodeOf(rr)).To(Equal("endpoint_picker_unavailable"))
+			Expect(impostor.asked()).To(BeEmpty(), "the prompt was sent before anyone looked whose picker this is")
+			nobodyServed()
+		},
+			Entry("one made in its place", types.UID(pickerServiceUID), func(addr string) *discoveryv1.EndpointSlice {
+				return pickerSlice("impostor", addr, "uid-of-the-replacement")
+			}),
+			Entry("a slice made by hand, which no Service owns", types.UID(pickerServiceUID), func(addr string) *discoveryv1.EndpointSlice {
+				return sliceFor(testTenantNS, name+"-epp", "impostor", addr, true)
+			}),
+			Entry("a slice that names the Service and not as its controller", types.UID(pickerServiceUID), func(addr string) *discoveryv1.EndpointSlice {
+				s := pickerSlice("impostor", addr, pickerServiceUID)
+				s.OwnerReferences[0].Controller = nil
+				return s
+			}),
+			Entry("any, before the operator has recorded one", types.UID(""), func(addr string) *discoveryv1.EndpointSlice {
+				return sliceFor(testTenantNS, name+"-epp", "impostor", addr, true)
+			}),
+		)
+
+		It("asks the picker of a Service made again once the operator has recorded it", func() {
+			p := startPicker(always(a.addr))
+			start(nil, pickerSlice("chat-epp-0", p.addr, "uid-made-again"))
+			recorded := make(chan struct{})
+			// Waited for, so a gateway that asks too early fails this spec and not the next one.
+			DeferCleanup(func() { <-recorded })
+			time.AfterFunc(300*time.Millisecond, func() {
+				defer close(recorded)
+				defer GinkgoRecover()
+				got := &platformv1.InferenceDeployment{}
+				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got)).To(Succeed())
+				Expect(p.asked()).To(BeEmpty())
+				got.Status.EndpointPickerServiceUID = "uid-made-again"
+				Expect(s.Client.Update(ctx, got)).To(Succeed())
+			})
+			Expect(send().Body.String()).To(Equal("engine-a"))
 		})
 
 		It("stops asking when the mode is turned off meanwhile", func() {

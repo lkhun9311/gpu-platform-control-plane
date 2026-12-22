@@ -44,6 +44,8 @@ So the operator records `status.endpointSelection`: it becomes `Delegated` the f
 
 A picker that never starts therefore leaves the deployment served and visibly not delegated. An off and on the operator never saw deleted nothing, so the mode simply stays in force. If `DelegatedRoutingReady` reports a conflict, someone else holds the picker's name, and the gateway refuses without sending it a prompt.
 
+The condition comes after the fact, so the operator also records the UID of the picker Service it owns, in `status.endpointPickerServiceUID`. Kubernetes makes a Service the controller, by UID, of each EndpointSlice it writes for it, and the gateway asks only a picker in a slice of that Service. A Service made in the picker's place has another UID and gets no prompt, noticed or not. When the operator itself makes the Service again, requests wait within the 2 s for the new UID and are refused after that.
+
 ## Telling a pick from a fallback
 
 | Evidence | Written by | Shows |
@@ -60,13 +62,14 @@ An engine's own copies of the response headers are dropped. The kind run joins t
 
 The gateway gains get, list and watch on EndpointSlices, cluster-wide. A RoleBinding in each tenant's namespace would be narrower, but the gateway's cache is built once at start: following tenants would take an informer started and stopped per namespace, and one missing binding would keep the whole gateway from becoming ready. What the wider grant exposes to a compromised gateway is the addresses, Pod names and node names behind every Service; no Secret, no Pod spec, nothing it can change. The gateway caches only the slices of Services the operator renders. The role has to reach the cluster no later than the gateway, or the new gateway never becomes ready and the old one keeps serving.
 
-**Who can impersonate a picker today.** Its certificate is self-signed, so the gateway cannot check it. It connects to a ready endpoint of the Service `<name>-epp` in the deployment's namespace, so the ways in are, in that namespace:
+**Who can impersonate a picker today.** Its certificate is self-signed, so the gateway cannot check it. It connects to a ready endpoint in a slice of the one Service the operator recorded, so replacing that Service leads nowhere. The ways in that are left are, in the deployment's namespace:
 
-- `create` or `update` on `endpointslices`: point the picker's Service at any address;
-- `update` or `patch` on `services`: change that Service's selector;
-- `create` or `update` on `pods`, or `create` on `deployments` or another workload, with the picker's labels.
+- `create` or `update` on `endpointslices`: a slice that names the recorded UID as its controller;
+- `update` or `patch` on `services`: another selector on the same Service, until the operator puts it back;
+- `create` or `update` on `pods`, or `create` on `deployments` or another workload, with the picker's labels;
+- `update` or `patch` on `inferencedeployments/status`: another UID.
 
-The tenant Role grants none of these. Cluster administrators and the GitOps controller hold them; the operator holds those on Services and Deployments. What an impostor gains is every prompt sent to that deployment while it holds the place. It does not gain the API key, which is never sent, and it cannot move a request out of the deployment: it can only pick among its ready engines, or refuse service.
+The tenant Role grants none of these. Cluster administrators and the GitOps controller hold them; the operator holds those on Services, Deployments and the status. What an impostor gains is every prompt sent to that deployment while it holds the place. It does not gain the API key, which is never sent, and it cannot move a request out of the deployment: it can only pick among its ready engines, or refuse service.
 
 The way out is #992, which plans cert-manager certificates between gateway and engine. The picker fits it: llm-d v1.1.0 loads a mounted `tls.crt` and `tls.key` with `--cert-path`, reloads them with `--enable-cert-reload`, and checks the client's certificate with `--client-ca-file`. The operator would create a Certificate and mount its Secret, so it still writes no Secret. The gateway's half is in place: given `--endpoint-picker-ca-file` it accepts only a certificate for `<name>-epp.<namespace>.svc` from that CA.
 

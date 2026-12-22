@@ -580,6 +580,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              endpointPickerServiceUID:
+                description: |-
+                  endpointPickerServiceUID is the UID of the endpoint picker's Service this controller owns.
+                  The gateway asks only a picker behind that very Service, so prompts do not follow the name to a Service made in its place.
+                  Absent while there is none.
+                type: string
               endpointSelection:
                 description: |-
                   endpointSelection is the selection in force, which is not always the one asked for.

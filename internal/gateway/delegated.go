@@ -157,6 +157,8 @@ type endpoint struct {
 	pod   string
 	uid   types.UID
 	ready bool
+	// service is the UID of the Service whose slice this is, or empty for a slice no Service controls.
+	service types.UID
 }
 
 // endpointsOf lists the Pods behind a Service.
@@ -167,6 +169,11 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 	}
 	var out []endpoint
 	for i := range list.Items {
+		// Kubernetes makes the Service the controller of each slice it writes for it, by UID, so a slice of an earlier or later Service of the name is told apart.
+		var service types.UID
+		if ref := metav1.GetControllerOf(&list.Items[i]); ref != nil && ref.Kind == "Service" {
+			service = ref.UID
+		}
 		for _, e := range list.Items[i].Endpoints {
 			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" {
 				continue
@@ -180,7 +187,7 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 					if p.Port != nil {
 						// A nil Ready means ready, as the API defines it.
 						out = append(out, endpoint{addr: netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)), //nolint:gosec // the API bounds a port to 65535
-							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready})
+							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready, service: service})
 					}
 				}
 			}
@@ -295,6 +302,11 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 		return nil, unavailable(name, "could not be looked up", err)
 	}
 	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
+	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
+	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
+	pickers = slices.DeleteFunc(pickers, func(e endpoint) bool {
+		return e.service == "" || e.service != d.Status.EndpointPickerServiceUID
+	})
 	at, others := choosePicker(pickers, failed)
 	if !at.IsValid() {
 		return nil, unavailable(name, "has no ready Pod", nil)

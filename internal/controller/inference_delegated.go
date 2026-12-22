@@ -182,10 +182,10 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 			return 0, nil
 		}
 		// Recorded before the first delete, so a mode turned on again waits for a new picker instead of asking one that is being removed.
-		if infd.Status.EndpointSelection != "" {
-			if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) { st.EndpointSelection = "" }); err != nil {
-				return 0, err
-			}
+		if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+			st.EndpointSelection, st.EndpointPickerServiceUID = "", ""
+		}); err != nil {
+			return 0, err
 		}
 		gone, err := r.removeDelegatedRouting(ctx, c, infd)
 		switch {
@@ -322,8 +322,13 @@ func (r *InferenceDeploymentReconciler) enginesOnPort(ctx context.Context, infd 
 //
 // The Service is first because the pool must go when someone else holds it, and an error on any object before it would hide that.
 func (r *InferenceDeploymentReconciler) syncPicker(ctx context.Context, c client.Client, infd *platformv1.InferenceDeployment) (*appsv1.Deployment, error) {
-	if _, err := syncPickerObject(ctx, r, c, infd, "Service", func() *corev1.Service { return &corev1.Service{} },
-		func(svc *corev1.Service) { mutatePickerService(infd, svc) }); err != nil {
+	svc, err := syncPickerObject(ctx, r, c, infd, "Service", func() *corev1.Service { return &corev1.Service{} },
+		func(svc *corev1.Service) { mutatePickerService(infd, svc) })
+	if err != nil {
+		return nil, err
+	}
+	// Recorded at once and not with the rest of the status, because a Service made again would otherwise be refused for as long as any later step fails.
+	if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) { st.EndpointPickerServiceUID = svc.UID }); err != nil {
 		return nil, err
 	}
 	if _, err := syncPickerObject(ctx, r, c, infd, "ServiceAccount", func() *corev1.ServiceAccount { return &corev1.ServiceAccount{} },
