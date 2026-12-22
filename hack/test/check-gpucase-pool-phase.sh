@@ -29,6 +29,10 @@
 #   - a pool study that stopped before creating its engines holding back the next phase although no pool Pod is left
 #   - a routing phase that starts after the pool phase found premium-1 held by a policy no phase created, or could not
 #     read the policies
+#   - a study runner given a deadline past its phase's own, so a late stop spends the later phases' time
+#   - a session plan that differs from what run.sh spends on a phase
+#   - a partial export that stays final after its replay was confirmed stopped
+#   - a phase that starts while a Pod of an earlier phase, Triton's included, may still hold a card
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -72,12 +76,17 @@ print(json.dumps({"items": items}))' "$STATE" ;;
   "-n "*"-collector delete pod collector"*)
     if [[ -n "${FAIL_COLLECTOR_DELETE:-}" ]]; then exit 1; fi ;;
   # The routing collector holds a stopped cell's rows: its live rows, the final rows' sidecars and the replay's log.
-  "-n prefix-route-collector get pod collector "*) echo "pod/collector" ;;
+  # COLLECTOR_GONE: the case already deleted it.
+  "-n prefix-route-collector get pod collector "*) [[ -n "${COLLECTOR_GONE:-}" ]] || echo "pod/collector" ;;
   # Its replay runs until a pkill reaches it, which ROUTING_REPLAY_STUCK says never happens.
   "-n prefix-route-collector exec collector -- "*pgrep*)
     if [[ -e "$WORK_CASE/routing-replay-killed" ]]; then echo stopped; else echo running; fi ;;
+  # REPLAY_KILL_AFTER: the replay ends only at that many signals, as one that outlives a first export's 95 s would.
   "-n prefix-route-collector exec collector -- pkill "*)
-    if [[ -z "${ROUTING_REPLAY_STUCK:-}" ]]; then touch "$WORK_CASE/routing-replay-killed"; fi ;;
+    echo x >>"$WORK_CASE/pkills"
+    if [[ -n "${REPLAY_KILL_AFTER:-}" ]]; then
+      (($(wc -l <"$WORK_CASE/pkills") >= REPLAY_KILL_AFTER)) && touch "$WORK_CASE/routing-replay-killed"
+    elif [[ -z "${ROUTING_REPLAY_STUCK:-}" ]]; then touch "$WORK_CASE/routing-replay-killed"; fi ;;
   "-n prefix-route-collector exec collector -- "*)
     if [[ -n "${ROUTING_DONE_CELL:-}" ]]; then printf 'raw-c0.jsonl\nraw-c0.jsonl.status.json\nreplay-c0.log\n'; fi
     printf 'live-raw-c1.jsonl\nraw-c1.jsonl.status.json\nreplay-c1.log\n' ;;
@@ -88,7 +97,8 @@ print(json.dumps({"items": items}))' "$STATE" ;;
       touch "$WORK_CASE/cp-failed-once"
       exit 1
     fi
-    echo "{}" >"${*: -1}" ;;
+    # A copy records whether the replay had ended when it was made.
+    if [[ -e "$WORK_CASE/routing-replay-killed" ]]; then echo '{"replay": "ended"}' >"${*: -1}"; else echo '{"replay": "running"}' >"${*: -1}"; fi ;;
   "delete gpuquotapolicy "*)
     [[ -n "${FAIL_POOL_DELETE:-}" && "$*" == *pool-premium-1* ]] && exit 1
     # SLOW_POLICY_DELETE: the routing study's policy takes that many seconds of the fake clock to delete.
@@ -120,6 +130,9 @@ print(json.dumps({"items": items}))' "$STATE" ;;
   # SLOW_ROUTING_DELETE: the deletion takes that many seconds of the fake clock.
   "-n prefix-route delete inferencedeployment "*)
     if [[ -n "${SLOW_ROUTING_DELETE:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_ROUTING_DELETE)) >"$FAKE_CLOCK"; fi ;;
+  # TRITON_PODS_LEFT: the Triton phase's Pods never leave.
+  "-n gpu-case-engines get pod "*)
+    if [[ -n "${TRITON_PODS_LEFT:-}" ]]; then echo "pod/triton"; fi ;;
   # ROUTING_PODS_STUCK: the routing engines' Pods never leave.
   "-n prefix-route get pod "*)
     if [[ -n "${ROUTING_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-1"; fi ;;
@@ -152,7 +165,7 @@ done
 cat >"$TREE/hack/eks-serve/pool-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/pool-saw.txt"
-echo "$TEARDOWN_RESERVE" >"$WORK_CASE/pool-reserve.txt"
+echo "$TEARDOWN_RESERVE $STUDY_DEADLINE" >"$WORK_CASE/pool-reserve.txt"
 grep -c -- "-n prefix-route-collector delete pod collector" "$CALLS" >"$WORK_CASE/pool-saw-collector.txt"
 printf 'pool-premium-1=premium-1\npool-standard-noisy=standard-noisy\n' >>"$STATE"
 mkdir -p "$EXDIR/pool-study"
@@ -162,7 +175,7 @@ EOF
 cat >"$TREE/hack/eks-serve/prefix-route-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/routing-saw.txt"
-echo "$TEARDOWN_RESERVE" >"$WORK_CASE/routing-reserve.txt"
+echo "$TEARDOWN_RESERVE $STUDY_DEADLINE" >"$WORK_CASE/routing-reserve.txt"
 grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/routing-saw-collector.txt"
 echo "prefix-study-premium=premium-1" >>"$STATE"
 mkdir -p "$EXDIR/prefix-route-study"
@@ -186,8 +199,9 @@ run_case() {
 	local d="$WORK/$name"
 	mkdir -p "$d/ex"
 	printf '%s\n' "$@" >"$d/state"
+	echo $(($(date +%s) + ${CASE_LEFT:-100000})) >"$d/deadline"
 	PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
-		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE=$(($(date +%s) + ${CASE_LEFT:-100000})) TEARDOWN_RESERVE=0 GPUCASE_PHASES="$phases" \
+		CONTEXT=stub EXDIR="$d/ex" STUDY_DEADLINE="$(cat "$d/deadline")" TEARDOWN_RESERVE=0 GPUCASE_PHASES="$phases" \
 		bash "$TREE/hack/eks-serve/gpu-case/run.sh" >"$d/out" 2>&1
 	echo $?
 }
@@ -267,16 +281,41 @@ FAIL_COLLECTOR_DELETE=1 run_case collector-stuck "routing pool" >/dev/null
 	ok "a collector that could not be released stops the next study before it starts" ||
 	bad "the pool runner started although the routing collector could not be released"
 
-say "the pool runner keeps back what a routing study after it needs"
-# Routing is its first start and four cells of 1,500 s, the 2x2 its first start and eight, and either needs the pool's
-# cards released first.
-for c in "routing:7800" "routing2x2:13800"; do
-	run_case "reserve-${c%%:*}" "pool ${c%%:*}" >/dev/null
-	got="$(cat "$WORK/reserve-${c%%:*}/pool-reserve.txt" 2>/dev/null)"
-	[[ "$got" == "${c#*:}" ]] && ok "pool then ${c%%:*}: the pool runner keeps ${got} s" ||
-		bad "pool then ${c%%:*}: the pool runner keeps '${got}' s, not ${c#*:}"
+say "a study runner's hard deadline keeps back what the phases after it need, so a late stop cannot spend it"
+# A runner gets the session's reserve for its own stop and a STUDY_DEADLINE that is its phase's hard deadline less
+# run.sh's work after it.
+# Pool then routing: routing's first start, four cells of 1,500 s and its collector's 150 s, then the pool's handoff of
+# 300 s and its collector's 150 s; the 2x2 has eight cells.
+# Routing then pool: the pool's handoff in, its first start and six cells of 1,200 s, its handoff out and its 150 s,
+# then routing's own 150 s.
+for c in "pool routing:pool:8100" "pool routing2x2:pool:14100" "routing pool:routing:9600"; do
+	phases=${c%%:*} rest=${c#*:}
+	who=${rest%%:*} want=${rest#*:}
+	name="hard-${phases// /-}"
+	run_case "$name" "$phases" >/dev/null
+	read -r reserve sd <"$WORK/$name/$who-reserve.txt" 2>/dev/null
+	kept=$(($(cat "$WORK/$name/deadline") - ${sd:-0}))
+	[[ "$reserve" == 0 && "$kept" == "$want" ]] && ok "$phases: the $who runner ends $kept s before the case's deadline" ||
+		bad "$phases: the $who runner got reserve '${reserve:-}' and ends $kept s before the case's deadline, not $want"
 done
-if grep -q '^      end=\$((STUDY_DEADLINE - TEARDOWN_RESERVE - \$(budget_after triton)))$' hack/eks-serve/gpu-case/run.sh; then
+
+say "the session plans each phase for what run.sh spends on it"
+# The session's gpucase block, evaluated with its node waits at zero, leaves only the phases and its fixed 1,200 s.
+session_block=$(awk '/^  gpucase\)$/ { inside = 1; next } inside && /^    ;;$/ { exit } inside { print }' hack/eks-gitops-session.sh)
+run_block="$(grep -E '^(triton_const\(\) |TRITON_BUDGET=|RELEASE_BUDGET=|POOL_BUDGET=|ROUTING_BUDGET=|ROUTING2X2_BUDGET=|OWUI_BUDGET=|RELEASE_TAIL=)' \
+	hack/eks-serve/gpu-case/run.sh hack/eks-serve/gpu-case/collector-lib.sh | cut -d: -f2-)
+$(awk '/^phase_post\(\) \{/,/^\}/' hack/eks-serve/gpu-case/run.sh)
+$(awk '/^phase_cost\(\) \{/,/^\}/' hack/eks-serve/gpu-case/run.sh)"
+for phases in "routing owui triton" "pool routing" "routing pool" "pool routing2x2" "routing triton pool"; do
+	s_plan=$(WAIT_GPU_NODE=0 WAIT_GPU_PLUGIN=0 WAIT_GPU_GONE=0 GPUCASE_PHASES="$phases" bash -c 'die() { echo "die: $*"; exit 1; }
+		'"$session_block"'
+		echo $((PREFIX_GPU_BUDGET - 1200))' 2>&1)
+	r_plan=$(HERE=hack/eks-serve/gpu-case bash -c "$run_block"'
+		t=0; for p in '"$phases"'; do t=$((t + $(phase_cost "$p"))); done; echo "$t"' 2>&1)
+	[[ "$s_plan" =~ ^[0-9]+$ && "$s_plan" == "$r_plan" ]] && ok "$phases: the session and run.sh both plan $s_plan s" ||
+		bad "$phases: the session plans '$s_plan' and run.sh '$r_plan'"
+done
+if grep -q '^      end=\$((\$(runner_end triton) - TEARDOWN_RESERVE))$' hack/eks-serve/gpu-case/run.sh; then
 	ok "the Triton phase's start check keeps back the phases after it"
 else
 	bad "the Triton phase starts on time a later phase was counted on"
@@ -380,14 +419,16 @@ POOL_MISSING=1 POOL_STOPS=1 run_case pool-missing "pool routing" >/dev/null
 ! grep -q -- "-n pool-premium patch inferencedeployment" "$WORK/pool-missing/calls" &&
 	ok "no patch was sent to an engine that does not exist" || bad "a missing engine was patched"
 
-say "a phase before the pool study keeps back the pool's release of the cards when another phase follows it"
-# The pool is its own release, first start and cells (9,000 s), and 300 s more to hand the cards on when a phase follows.
-for c in "routing pool:9000" "routing pool routing2x2:22800"; do
+say "a phase before the pool study keeps back the pool's release of the cards on both sides and its collector's deletion"
+# The pool is its release in, first start and cells (9,000 s), its release out (300 s) and its collector's 150 s; the
+# routing study before it keeps its own 150 s, and a 2x2 after the pool its 13,650 s.
+for c in "routing pool:9600" "routing pool routing2x2:23250"; do
 	name="before-pool-$(tr ' ' - <<<"${c%%:*}")"
 	run_case "$name" "${c%%:*}" >/dev/null
-	got="$(cat "$WORK/$name/routing-reserve.txt" 2>/dev/null)"
-	[[ "$got" == "${c#*:}" ]] && ok "${c%%:*}: the routing runner keeps $got s" ||
-		bad "${c%%:*}: the routing runner keeps '$got' s, not ${c#*:}"
+	read -r reserve sd <"$WORK/$name/routing-reserve.txt" 2>/dev/null
+	kept=$(($(cat "$WORK/$name/deadline") - ${sd:-0}))
+	[[ "$reserve" == 0 && "$kept" == "${c#*:}" ]] && ok "${c%%:*}: the routing runner ends $kept s before the case's deadline" ||
+		bad "${c%%:*}: the routing runner got reserve '${reserve:-}' and ends $kept s before the deadline, not ${c#*:}"
 done
 
 say "the cards' handoff after the pool ends by its wall-clock bound, however slow each read is"
@@ -451,6 +492,50 @@ if grep -qE 'timeout -k [0-9]+ [0-9]+ env .*export-left\.sh' <<<"$td" && grep -q
 else
 	bad "train_down does not run export-left.sh under a timeout with || true"
 fi
+
+say "a partial export is copied again once its replay is confirmed stopped, and only then loses PARTIAL"
+# The first export's 95 s of signals do not end the replay, so its copy is PARTIAL, and a failed copy makes it try again.
+# The replay ends during the second try, so every file must be copied again from the stopped replay.
+REPLAY_KILL_AFTER=25 FAIL_CP_ONCE=replay-c1.log ROUTING_STOPS=1 run_case partial-refresh routing >/dev/null
+x="$WORK/partial-refresh/ex/prefix-route-study/collector-export"
+if [[ ! -e "$x/PARTIAL" ]] && grep -q '"ended"' "$x/live-raw-c1.jsonl" 2>/dev/null &&
+	grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/partial-refresh/calls"; then
+	ok "the live rows were copied after the replay ended, PARTIAL was removed and the collector released"
+else
+	bad "PARTIAL $([[ -e "$x/PARTIAL" ]] && echo kept || echo removed), live rows: $(cat "$x/live-raw-c1.jsonl" 2>/dev/null)"
+fi
+# A replay still running on the second try keeps the export PARTIAL and the collector.
+REPLAY_KILL_AFTER=1000 FAIL_CP_ONCE=replay-c1.log ROUTING_STOPS=1 run_case partial-kept routing >/dev/null
+x="$WORK/partial-kept/ex/prefix-route-study/collector-export"
+[[ -e "$x/PARTIAL" ]] && ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/partial-kept/calls" &&
+	ok "a replay never confirmed stopped leaves the export PARTIAL and the collector kept" ||
+	bad "a replay never confirmed stopped: PARTIAL $([[ -e "$x/PARTIAL" ]] && echo kept || echo removed)"
+
+say "export-left.sh says when the collector is already gone"
+d="$WORK/export-kept"
+COLLECTOR_GONE=1 PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls-gone" STATE="$d/state" WORK_CASE="$d" \
+	CONTEXT_NAME=stub CONTEXT=stub EXDIR="$d/ex" EXPORT_LEFT_S=60 bash "$TREE/hack/eks-serve/gpu-case/export-left.sh" \
+	>"$d/gone.out" 2>&1
+rc=$?
+if [[ $rc == 0 ]] && grep -q "no collector is left" "$d/gone.out" && ! grep -q "every file the collector" "$d/gone.out"; then
+	ok "it logs that no collector is left"
+else
+	bad "with the collector gone it exited $rc and logged: $(cat "$d/gone.out")"
+fi
+
+say "no phase starts while a Pod of an earlier phase may still hold a card"
+for next in routing pool; do
+	TRITON_PODS_LEFT=1 run_case "triton-left-$next" "triton $next" >/dev/null
+	if [[ ! -e "$WORK/triton-left-$next/$next-saw.txt" ]] &&
+		grep -q "$next: not started" "$WORK/triton-left-$next/ex/gpu-case/verdict.txt"; then
+		ok "Triton's Pods left: $next was not started"
+	else
+		bad "Triton's Pods left: $next started: $(head -1 "$WORK/triton-left-$next/ex/gpu-case/verdict.txt" 2>/dev/null)"
+	fi
+done
+run_case triton-gone-routing "triton routing" >/dev/null
+[[ -e "$WORK/triton-gone-routing/routing-saw.txt" ]] && ok "with Triton's Pods gone, routing starts" ||
+	bad "routing did not start after Triton's Pods were gone: $(head -1 "$WORK/triton-gone-routing/ex/gpu-case/verdict.txt")"
 
 echo
 if ((failures)); then

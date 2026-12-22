@@ -106,13 +106,27 @@ k() {
   timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
+# RELEASE_S is the release's own window, which may run past DEADLINE: the next phase needs the cards.
+RELEASE_S=330
+# release_cards deletes every Pod of the phase and succeeds only once a read finds none left, all within RELEASE_S.
+# A deletion that fails or times out says nothing about the cards, so only the read that finds no Pod counts.
+release_cards() {
+  local pods
+  CALL_END=$(($(date +%s) + RELEASE_S))
+  K_CAP=$RELEASE_S k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
+  while :; do
+    if pods="$(K_CAP=30 k -n "$NS" get pod -o name 2>>"$OUT/triton.log")" && [[ -z "$pods" ]]; then
+      return 0
+    fi
+    (($(date +%s) + 5 < CALL_END)) || return 1
+    sleep 5
+  done
+}
 # A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.
 stop() {
   log "STOP: $*"
   printf '%s\n' "$*" >"$OUT/STOPPED"
-  # The next phase needs the cards, so the release gets its own 330 s even when the phase's time is gone.
-  CALL_END=$(($(date +%s) + 330))
-  K_CAP=330 k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
+  release_cards || printf '%s\n' "and the phase's Pods were still there after ${RELEASE_S} s" >>"$OUT/STOPPED"
   exit 1
 }
 left() { echo $((DEADLINE - $(date +%s))); }
@@ -466,7 +480,13 @@ print(snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir="/tmp/token
     k -n "$NS" logs "$p" >"$OUT/round$round-$p.log" 2>&1
   done
 done
-k -n "$NS" delete pod vllm triton "client-${NODES[0]}" "client-${NODES[1]}" --wait=true >>"$OUT/triton.log" 2>&1
+# The next phase may start only on cards Triton no longer holds, so a release that cannot be confirmed is a stop.
+# It does not go through stop(), whose own release would add a second RELEASE_S past DEADLINE.
+if ! release_cards; then
+  log "STOP: the phase's Pods were still there ${RELEASE_S} s after their deletion"
+  printf '%s\n' "the phase's Pods were still there ${RELEASE_S} s after their deletion" >"$OUT/STOPPED"
+  exit 1
+fi
 # The scorer's exit status is its verdict on the gates, so a refusal is a stop that names it, after the table is kept.
 python3 -I "$(dirname "$0")/score_triton_isolate.py" "$OUT" "$ROUNDS" "$SWEEPS" >"$OUT/triton-table.txt" 2>"$OUT/score-triton.err" ||
   stop "score_triton_isolate.py exited $?: $(tail -1 "$OUT/score-triton.err")"

@@ -216,10 +216,10 @@ session "prefixroute: an existing cluster" "cluster gpu-platform already exists 
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
 # --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
-# 637 minutes is the node waits, the first start, four cells, four Triton rounds of one sweep, Open WebUI, the
-# scale-down and an hour.
-session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 637" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=636
+# 640 minutes is the node waits, the first start, four cells, the routing collector's 150 s deletion, four Triton rounds
+# of one sweep, Open WebUI, the scale-down and an hour.
+session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 640" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=639
 # Only the selected phases count: Triton alone, four rounds of one sweep, is 25,600 s of GPU budget, so 487 minutes.
 session "gpucase: Triton alone, the registered four rounds, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 487" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=486
@@ -237,17 +237,18 @@ for n in 1 3 8 x; do
 done
 session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno', which is not routing, routing2x2, owui, triton or pool" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="triton tritno" TTL_MINUTES=400
-# The routing 2x2 alone is the node waits, the first start and eight cells: 16,800 s of GPU budget, so 340 minutes.
-session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 340" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=339
-# The pool study alone is the node waits, the cards' release, its first start and six cells of 1,200 s: 12,300 s of GPU
-# budget, so 265 minutes with the hour.
-session "gpucase: the pool study alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 265" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=264
-# The pool study then the routing study adds the wait for the pool's engines to leave the cards, 300 s, and the routing
-# study's 7,500 s: 20,100 s of GPU budget, so 395 minutes.
-session "gpucase: the pool study then routing, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 395" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing" TTL_MINUTES=394
+# The routing 2x2 alone is the node waits, the first start, eight cells and its collector's 150 s deletion: 16,950 s of
+# GPU budget, so 343 minutes.
+session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 343" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=342
+# The pool study alone is the node waits, the cards' release, its first start, six cells of 1,200 s, the cards' release
+# after it and its collector's 150 s deletion: 12,750 s of GPU budget, so 273 minutes with the hour.
+session "gpucase: the pool study alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 273" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=272
+# The pool study then the routing study adds the routing study's 7,500 s and its collector's 150 s: 20,400 s of GPU
+# budget, so 400 minutes.
+session "gpucase: the pool study then routing, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 400" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing" TTL_MINUTES=399
 # With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
 session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800

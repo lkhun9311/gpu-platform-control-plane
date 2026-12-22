@@ -48,6 +48,13 @@ while read -r ns dir; do
     0) log "export-left: every file the collector in $ns held is now in $dir/collector-export" ;;
     2) log "export-left: $ns: copied, but the replay could not be confirmed stopped, so the export stays PARTIAL" ;;
     3) log "export-left: $ns: the time ran out before every file was copied" ;;
+    4)
+      if [[ -s "$dir/collector-export/PARTIAL" ]]; then
+        log "export-left: $ns: no collector is left, so the PARTIAL export in $dir/collector-export stays partial"
+      else
+        log "export-left: $ns: no collector is left, so nothing was copied; $dir holds what the case exported before"
+      fi
+      ;;
     *) log "export-left: $ns: a call failed, and the files it could not copy are lost with the cluster" ;;
   esac
 done <<<"$targets"

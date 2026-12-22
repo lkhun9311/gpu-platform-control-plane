@@ -302,20 +302,19 @@ case "$STUDY" in
     TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
     ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
-    after_pool=""
+    # Each phase costs what run.sh's phase_cost counts for it, and check-gpucase-pool-phase.sh compares the two.
     for phase in ${GPUCASE_PHASES:-routing owui triton}; do
-      # A phase after the pool study first waits, up to 300 s, for the pool's engines to leave the cards, as run.sh does.
-      [[ -n "$after_pool" ]] && PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300)) && after_pool=""
-      [[ "$phase" == pool ]] && after_pool=1
       case "$phase" in
-        routing) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 4 * 1500)) ;;
-        # The routing 2x2: the same first start and eight cells of the same 1,500 s.
-        routing2x2) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 8 * 1500)) ;;
+        # Four cells after the engines' first start, then 150 s for the collector's deletion.
+        routing) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 4 * 1500 + 150)) ;;
+        # The routing 2x2: the same first start, eight cells of the same 1,500 s and the same deletion.
+        routing2x2) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 8 * 1500 + 150)) ;;
         owui) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500)) ;;
         # The cards' release, then TRITON_ROUNDS rounds, as run.sh's TRITON_BUDGET counts them.
         triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + TRITON_ROUNDS * TRITON_ROUND)) ;;
-        # The pooled-against-dedicated study: the cards' release, its engines' first start and six cells of 1,200 s.
-        pool) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 1500 + 6 * 1200)) ;;
+        # The pooled-against-dedicated study: the cards' release, its engines' first start, six cells of 1,200 s, the
+        # cards' release after it and the collector's deletion.
+        pool) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 1500 + 6 * 1200 + 300 + 150)) ;;
         *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui, triton or pool" ;;
       esac
     done

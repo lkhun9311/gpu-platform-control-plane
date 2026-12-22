@@ -113,7 +113,8 @@ release_study_collector() {
       sleep 5
     done
   fi
-  ((rc == 0)) && { release_collector "$1"; return; }
+  # A study that never created a collector (4) has nothing to export, and the deletion below finds nothing either.
+  ((rc == 0 || rc == 4)) && { release_collector "$1"; return; }
   case "$rc" in
     2) why="the replay could not be confirmed stopped, so the collector was kept with it" ;;
     3) why="the reserve ran out before the rows were copied out, so the collector was kept" ;;
@@ -151,27 +152,59 @@ collector_guard() {
   return 1
 }
 
+# phase_post PHASE: the seconds this script's own work after the phase's runner may take, inside the phase's time.
+# A study's collector deletion keeps RELEASE_TAIL, and the pool also hands the cards on, up to RELEASE_BUDGET, first.
+phase_post() {
+  case "$1" in
+    routing | routing2x2) echo "$RELEASE_TAIL" ;;
+    pool) echo $((RELEASE_BUDGET + RELEASE_TAIL)) ;;
+    *) echo 0 ;;
+  esac
+}
+# phase_cost PHASE: the seconds a phase takes in the plan: the cards' release before it, its runner's budget, and
+# phase_post.
+# The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts the same terms, and check-gpucase-pool-phase.sh compares them.
+phase_cost() {
+  case "$1" in
+    routing) echo $((ROUTING_BUDGET + $(phase_post routing))) ;;
+    routing2x2) echo $((ROUTING2X2_BUDGET + $(phase_post routing2x2))) ;;
+    owui) echo "$OWUI_BUDGET" ;;
+    triton) echo $((RELEASE_BUDGET + TRITON_BUDGET)) ;;
+    pool) echo $((RELEASE_BUDGET + POOL_BUDGET + $(phase_post pool))) ;;
+    *) echo 0 ;;
+  esac
+}
 # budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
-# A pool followed by any phase also hands the cards on, up to RELEASE_BUDGET, so an earlier phase keeps that back too.
 budget_after() {
-  local seen="" p total=0 after_pool=""
+  local seen="" p total=0
   for p in $PHASES; do
-    if [[ -n "$seen" ]]; then
-      [[ -n "$after_pool" ]] && total=$((total + RELEASE_BUDGET))
-      after_pool=""
-      [[ "$p" == pool ]] && after_pool=1
-      case "$p" in
-        routing) total=$((total + ROUTING_BUDGET)) ;;
-        routing2x2) total=$((total + ROUTING2X2_BUDGET)) ;;
-        owui) total=$((total + OWUI_BUDGET)) ;;
-        triton) total=$((total + RELEASE_BUDGET + TRITON_BUDGET)) ;;
-        pool) total=$((total + RELEASE_BUDGET + POOL_BUDGET)) ;;
-      esac
-    fi
+    [[ -n "$seen" ]] && total=$((total + $(phase_cost "$p")))
     [[ "$p" == "$1" ]] && seen=1
   done
   echo "$total"
 }
+# phase_end PHASE: the phase's hard deadline, the second by which everything it does, a stop included, has ended.
+# A runner given the session's STUDY_DEADLINE instead would stop on the later phases' time when it fails late.
+phase_end() { echo $((STUDY_DEADLINE - $(budget_after "$1"))); }
+# runner_end PHASE: the STUDY_DEADLINE a phase's runner gets: its hard deadline less this script's work after it.
+# The runner keeps the session's TEARDOWN_RESERVE before it for its own stop, as it would before the session's end.
+runner_end() { echo $(($(phase_end "$1") - $(phase_post "$1"))); }
+# cards_guard PHASE END: no Pod is left in a namespace of a phase that ran before, which would hold a card PHASE needs.
+# The routing engines are left out: the Open WebUI phase runs on them, and Triton and the pool delete them first.
+# Each phase records its namespaces in ran_ns once its runner has started, whatever its outcome.
+ran_ns=""
+cards_guard() {
+  local ns="" n
+  for n in $ran_ns; do [[ "$n" == prefix-route ]] || ns+=" $n"; done
+  [[ -z "$ns" ]] && return 0
+  # shellcheck disable=SC2086  # one argument per namespace
+  pods_gone "$2" "" $ns && return 0
+  summary+=("$1: not started, a Pod of an earlier phase may still hold a card in:$ns")
+  failed=1
+  return 1
+}
+# CARDS_GUARD_S bounds the guard when no handoff came before it, since the phase that ran confirmed its release already.
+CARDS_GUARD_S=60
 
 if [[ " $PHASES " == *" owui "* ]]; then
   CONTEXT="$CONTEXT" OUT="$OUT/owui" bash "$HERE/owui-eks.sh" prestart >>"$OUT/run.log" 2>&1 ||
@@ -197,9 +230,11 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
+      cards_guard routing "$(($(date +%s) + CARDS_GUARD_S))" || continue
       log "routing: $CELLS"
-      if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
-        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
+      ran_ns+=" prefix-route"
+      if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$(runner_end routing)" \
+        TEARDOWN_RESERVE="$TEARDOWN_RESERVE" "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
         log "routing: the four cells ran"
       else
@@ -235,9 +270,11 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
+      cards_guard routing2x2 "$(($(date +%s) + CARDS_GUARD_S))" || continue
       log "routing2x2: eight cells of the routing 2x2"
-      if ROUTING_STUDY=2x2 CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
-        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing2x2))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
+      ran_ns+=" prefix-route"
+      if ROUTING_STUDY=2x2 CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$(runner_end routing2x2)" \
+        TEARDOWN_RESERVE="$TEARDOWN_RESERVE" "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
         log "routing2x2: the eight cells ran"
       else
@@ -250,7 +287,8 @@ for phase in $PHASES; do
       release_routing_collector "$(budget_after routing2x2)"
       ;;
     owui)
-      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))
+      cards_guard owui "$(($(date +%s) + CARDS_GUARD_S))" || continue
+      end=$(($(runner_end owui) - TEARDOWN_RESERVE))
       if (($(date +%s) + OWUI_BUDGET > end)); then
         summary+=("owui: not started, its ${OWUI_BUDGET}s budget no longer fits before the deadline")
         failed=1
@@ -269,7 +307,10 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
-      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after triton)))
+      cards_guard triton "$(($(date +%s) + CARDS_GUARD_S))" || continue
+      # triton.sh ends its work by DEADLINE, and its stop's release may take 330 s more, inside the reserve before the
+      # phase's hard deadline.
+      end=$(($(runner_end triton) - TEARDOWN_RESERVE))
       if (($(date +%s) + RELEASE_BUDGET + TRITON_BUDGET > end)); then
         summary+=("triton: not started, its ${TRITON_BUDGET}s budget and the cards' release no longer fit before the deadline")
         failed=1
@@ -295,6 +336,7 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
+      ran_ns+=" gpu-case-engines"
       if CONTEXT="$CONTEXT" OUT="$OUT/triton" DEADLINE="$end" bash "$HERE/triton.sh" >>"$OUT/run.log" 2>&1; then
         summary+=("triton: both rounds ran")
       else
@@ -304,10 +346,11 @@ for phase in $PHASES; do
       ;;
     pool)
       collector_guard pool || continue
-      # A phase after the pool waits for the pool's engines to leave the cards, up to RELEASE_BUDGET, so that is kept too.
-      pool_after=$(budget_after pool)
-      ((pool_after > 0)) && pool_after=$((pool_after + RELEASE_BUDGET))
-      if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > STUDY_DEADLINE - TEARDOWN_RESERVE - pool_after)); then
+      cards_guard pool "$(($(date +%s) + CARDS_GUARD_S))" || continue
+      # The runner's own work ends TEARDOWN_RESERVE before its end, which leaves the cards' handoff after it and the
+      # collector's deletion inside the phase's hard deadline.
+      pool_line=$(($(runner_end pool) - TEARDOWN_RESERVE))
+      if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > pool_line)); then
         summary+=("pool: not started, its ${POOL_BUDGET}s budget and the cards' release no longer fit before the deadline")
         failed=1
         continue
@@ -351,14 +394,15 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
         continue
       fi
-      if (($(date +%s) + POOL_BUDGET > STUDY_DEADLINE - TEARDOWN_RESERVE - pool_after)); then
+      if (($(date +%s) + POOL_BUDGET > pool_line)); then
         summary+=("pool: not started, the cards' release ran past its ${RELEASE_BUDGET} s and the study no longer fits")
         failed=1
         continue
       fi
       log "pool: six cells of the pooled-against-dedicated study"
-      if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
-        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + pool_after)) "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
+      ran_ns+=" pool-premium pool-contender pool-shared"
+      if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$(runner_end pool)" TEARDOWN_RESERVE="$TEARDOWN_RESERVE" \
+        "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
         log "pool: the six cells ran"
       else
         log "pool stopped: $(cat "$EXDIR/pool-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
@@ -366,9 +410,10 @@ for p in json.load(sys.stdin)["items"]:
       fi
       # A stopped study leaves its engines up, and a later phase needs the cards.
       # A study that stopped before creating an engine has none to scale, and the Pod wait below still guards the cards.
-      # The scale-down, the wait and the policy cleanup share the one RELEASE_BUDGET pool_after kept for them.
+      # The scale-down, the wait and the policy cleanup share the one RELEASE_BUDGET phase_post kept for them, and end
+      # RELEASE_TAIL before the phase's hard deadline, so the collector's deletion still fits.
       hand_end=$(($(date +%s) + RELEASE_BUDGET))
-      ((hand_end > STUDY_DEADLINE)) && hand_end=$STUDY_DEADLINE
+      ((hand_end > $(phase_end pool) - RELEASE_TAIL)) && hand_end=$(($(phase_end pool) - RELEASE_TAIL))
       for e in pool-premium/qwen-premium pool-contender/qwen-contender pool-shared/qwen-a pool-shared/qwen-b; do
         if ! there="$(CALL_END=$hand_end k -n "${e%%/*}" get inferencedeployment "${e##*/}" --ignore-not-found -o name 2>>"$OUT/run.log")"; then
           pool_cards_held="the pool engine $e could not be read"
@@ -380,7 +425,7 @@ for p in json.load(sys.stdin)["items"]:
       # A later phase binds its Pods to the nodes, so it waits until the study namespaces, which hold only the pool's
       # engines, have no Pod left.
       # The last phase leaves this to the session's scale-down, which waits for the GPU Pods itself.
-      if [[ -z "$pool_cards_held" ]] && ((pool_after > 0)); then
+      if [[ -z "$pool_cards_held" ]] && (($(budget_after pool) > 0)); then
         pods_gone "$hand_end" "" pool-premium pool-contender pool-shared ||
           pool_cards_held="the pool's engine Pods were still there after ${RELEASE_BUDGET} s"
       fi
@@ -396,7 +441,6 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
       fi
       summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
-      # The cards' handoff that pool_after also kept time for is over, so the export may use that time.
       release_study_collector pool-study-collector "$EXDIR/pool-study" "$(budget_after pool)"
       ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;

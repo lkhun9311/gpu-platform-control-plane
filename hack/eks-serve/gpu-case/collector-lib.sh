@@ -64,16 +64,20 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("outcome") == "complete" else 1)'
 # A routing study that stops mid-cell exports nothing itself, and its completed requests are then only in the
 # collector's live rows, which the collector's deletion would take with it.
 # The live rows go first and a complete cell's files are skipped, so a short window copies what exists nowhere else.
-# It succeeds without copying when the study never created a collector.
+# It returns 4 without copying when there is no collector, which the caller tells apart from an export.
 # A replay that could not be confirmed stopped still has its rows copied, since the session destroys the cluster and
 # the collector with it, but the export is marked PARTIAL and the call returns 2, so no cell built on it is complete.
+# A later export that confirms the replay stopped copies every file again, since the earlier copies may end mid-write
+# and miss rows written after them, and only then removes PARTIAL.
 # It returns 3 when END came first, and 1 when a call failed.
 export_collector() {
-  local n files f b partial=""
+  local n files f b partial="" refresh=""
   b="$(bound "$4" 30)" || return 3
   n="$(within "$b" -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
-  [[ -n "$n" ]] || return 0
-  if ! stop_replay "$1" "$4"; then
+  [[ -n "$n" ]] || return 4
+  if stop_replay "$1" "$4"; then
+    [[ -e "$2/PARTIAL" ]] && refresh=1
+  else
     left "$4" >/dev/null || return 3
     partial=1
     mkdir -p "$2"
@@ -90,10 +94,12 @@ export_collector() {
     saved "$3" "$f" && continue
     # A file already exported is whole, since each copy lands under a temporary name and is renamed only once complete,
     # so a second export copies only what the first could not.
-    [[ -s "$2/$f" ]] && continue
+    [[ -z "$refresh" && -s "$2/$f" ]] && continue
     b="$(bound "$4" 60)" || return 3
     within "$b" -n "$1" cp "collector:/study/$f" "$2/.$f.part" >>"$OUT/run.log" 2>&1 || { rm -f "$2/.$f.part"; return 1; }
     mv "$2/.$f.part" "$2/$f"
   done
   [[ -z "$partial" ]] || return 2
+  # Every file was copied after the replay was confirmed stopped, so the export is whole.
+  [[ -z "$refresh" ]] || rm -f "$2/PARTIAL"
 }
