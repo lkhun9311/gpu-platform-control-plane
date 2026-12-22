@@ -464,6 +464,28 @@ else
 	bad "a stalled copy took $((SECONDS - t0)) s and failed the cell with '$(cat "$WORK/copies/failed" 2>/dev/null)'"
 fi
 
+say "a live-rows copy whose rename fails is reported as not saved"
+# save_live_rows as the runner has it, against a kubectl whose copy succeeds and an mv that fails, as on a full disk.
+awk '/^save_live_rows\(\) \{/ { inside = 1 } inside { print } inside && /^\}$/ { exit }' "$SRC" >"$WORK/save.sh"
+mkdir -p "$WORK/save/bin" "$WORK/save/cell"
+printf '#!/bin/sh\nfor a; do last=$a; done\necho row >"$last"\n' >"$WORK/save/bin/kubectl"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/save/bin/mv"
+chmod +x "$WORK/save/bin/kubectl" "$WORK/save/bin/mv"
+PATH="$WORK/save/bin:$PATH" OUT="$WORK/save" D="$WORK/save/cell" timeout 30 bash -c '
+	REPLAY_NAME=c1
+	COLLECTOR_NS=stub
+	within() { shift; kubectl "$@"; }
+	log() { echo "$*" >>"$OUT/log"; }
+	. "$1"
+	save_live_rows
+' _ "$WORK/save.sh" >/dev/null 2>&1
+rc=$?
+if ((rc != 0)) && [[ ! -e "$WORK/save/cell/live-raw.partial.jsonl" && ! -e "$WORK/save/cell/.live-raw.copy" ]]; then
+	ok "the copy that could not be renamed failed the save and left no stray file"
+else
+	bad "a failed rename returned $rc; the cell holds: $(ls -A "$WORK/save/cell" | tr '\n' ' ')"
+fi
+
 echo
 if ((failures)); then
 	echo "check-pool-runner: $failures failure(s)" >&2

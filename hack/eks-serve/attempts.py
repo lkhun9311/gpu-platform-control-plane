@@ -8,8 +8,11 @@ gpuaas_gateway_backend_fallbacks_total cannot exclude that on its own: it rises 
 Two counters together do, and each is read before and after the replay:
 - gpuaas_gateway_upstream_errors_total rises on every failed attempt, and the gateway tries another backend only after
   an attempt failed (tryBackendsObserved), so a cell where it did not move had no second attempt at all.
-- vLLM's http_requests_total for the chat handler counts every request that reached the engine, whatever it answered,
-  and the gateway falls back only from an attempt that provably reached no backend (neverReachedBackend).
+- vLLM's http_requests_total for the chat handler counts every request that reached the engine, whatever it answered.
+  That includes a request whose client went away, measured on the library vLLM mounts for the counter, not on vLLM
+  0.27.1 itself: prometheus-fastapi-instrumentator 8.1.1 (vLLM requires 8.0.0 or later) under fastapi 0.168.4 counted
+  three complete streams, two cut mid-stream and one whose client left before the headers as six.
+  The gateway falls back only from an attempt that provably reached no backend (neverReachedBackend).
   A fallback therefore leaves its first-choice engine one request short of the rows routed to it.
   Only another request reaching that engine without being routed to it can hide the shortfall: a second fallback,
   which costs a second failed attempt, or a row whose response never arrived and so names no backend.

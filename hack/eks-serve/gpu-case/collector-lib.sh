@@ -85,16 +85,16 @@ export_collector() {
   else
     left "$4" >/dev/null || return 3
     partial=1
-    mkdir -p "$2"
-    echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
-      >"$2/PARTIAL"
+    # Without the marker the copies below would read as whole, so a marker that cannot be written is a failed export.
+    mkdir -p "$2" && echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
+      >"$2/PARTIAL" || return 1
   fi
   b="$(bound "$4" 60)" || return 3
   # shellcheck disable=SC2016
   files="$(within "$b" -n "$1" exec collector -- sh -c \
     'cd /study && for f in live-raw-*.jsonl raw-*.jsonl* replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
     2>>"$OUT/run.log")" || return 1
-  mkdir -p "$2"
+  mkdir -p "$2" || return 1
   for f in $files; do
     saved "$3" "$f" && continue
     # A file already exported is whole, since each copy lands under a temporary name and is renamed only once complete,
@@ -102,7 +102,8 @@ export_collector() {
     [[ -z "$refresh" && -s "$2/$f" ]] && continue
     b="$(bound "$4" 60)" || return 3
     within "$b" -n "$1" cp "collector:/study/$f" "$2/.$f.part" >>"$OUT/run.log" 2>&1 || { rm -f "$2/.$f.part"; return 1; }
-    mv "$2/.$f.part" "$2/$f"
+    # A copy that is not renamed is not exported, and the caller deletes the collector only after a whole export.
+    mv "$2/.$f.part" "$2/$f" || { rm -f "$2/.$f.part"; return 1; }
   done
   [[ -z "$partial" ]] || return 2
   # Every file was copied after the replay was confirmed stopped, so the export is whole.

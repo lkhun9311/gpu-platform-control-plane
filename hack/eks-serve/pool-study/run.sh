@@ -110,7 +110,11 @@ save_live_rows() {
   [[ -n "${REPLAY_NAME:-}" ]] || return 0
   if within 60 -n "$COLLECTOR_NS" cp "collector:/study/live-raw-$REPLAY_NAME.jsonl" "$D/.live-raw.copy" >>"$OUT/run.log" 2>&1 &&
     [[ -s "$D/.live-raw.copy" ]]; then
-    mv "$D/.live-raw.copy" "$D/live-raw.partial.jsonl"
+    # A copy that is not renamed is not saved, so it fails like one that never arrived.
+    mv "$D/.live-raw.copy" "$D/live-raw.partial.jsonl" && return 0
+    rm -f "$D/.live-raw.copy"
+    log "could not rename the copy of live-raw-$REPLAY_NAME.jsonl"
+    return 1
   else
     rm -f "$D/.live-raw.copy"
     log "could not copy live-raw-$REPLAY_NAME.jsonl out of the collector"

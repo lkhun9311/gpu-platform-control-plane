@@ -75,13 +75,15 @@ pool_cards_held=""
 # Set when the pool phase found premium-1 held by a policy no phase created, or could not read the policies to know.
 premium_held=""
 
-# release_collector NS deletes a study's collector Pod once its evidence is exported and scored.
+# release_collector NS END deletes a study's collector Pod once its evidence is exported and scored, all before END.
+# END is the phase's hard deadline, since the session's deadline would let the deletion run into the phases after it.
 # The session's purchase gate checks CPU room for one collector, so a second study's collector could not schedule
 # beside the first one's.
 # A collector that cannot be released sets collector_left, and every later study refuses to start.
 collector_left=""
 release_collector() {
-  if within "$RELEASE_TAIL" -n "$1" delete pod collector --ignore-not-found --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
+  if CALL_END=$2 within "$RELEASE_TAIL" -n "$1" delete pod collector --ignore-not-found --wait=true --timeout=120s \
+    >>"$OUT/run.log" 2>&1; then
     return 0
   fi
   log "the collector in $1 could not be released"
@@ -126,7 +128,7 @@ release_study_collector() {
     done
   fi
   # A study that never created a collector (4) has nothing to export, and the deletion below finds nothing either.
-  ((rc == 0 || rc == 4)) && { release_collector "$1"; return; }
+  ((rc == 0 || rc == 4)) && { release_collector "$1" "$((STUDY_DEADLINE - $3))"; return; }
   case "$rc" in
     2) why="the replay could not be confirmed stopped, so the collector was kept with it" ;;
     3) why="the reserve ran out before the rows were copied out, so the collector was kept" ;;
@@ -263,11 +265,13 @@ admit() {
 # Each phase records its namespaces in ran_ns once its runner has started, whatever its outcome.
 ran_ns=""
 cards_guard() {
-  local ns="" n
+  local ns="" n end=$2
+  # Admission counted the guard inside the phase's cost, and this keeps it there whatever END the caller passed.
+  ((end > $(phase_end "$1"))) && end=$(phase_end "$1")
   for n in $ran_ns; do [[ "$n" == prefix-route ]] || ns+=" $n"; done
   [[ -z "$ns" ]] && return 0
   # shellcheck disable=SC2086  # one argument per namespace
-  owners_idle "$2" $ns && pods_gone "$2" "" $ns && return 0
+  owners_idle "$end" $ns && pods_gone "$end" "" $ns && return 0
   summary+=("$1: not started, a Deployment or Pod of an earlier phase may still hold a card in:$ns")
   failed=1
   return 1
@@ -387,6 +391,7 @@ for phase in $PHASES; do
       # A card still held by an engine would leave Triton unschedulable for its whole readiness wait, so this is checked.
       # The deletion and the wait share the one RELEASE_BUDGET the start check kept, so neither can spend the other's.
       hand_end=$(($(date +%s) + RELEASE_BUDGET))
+      ((hand_end > $(phase_end triton))) && hand_end=$(phase_end triton)
       if ! CALL_END=$hand_end k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true \
         >>"$OUT/run.log" 2>&1; then
         summary+=("triton: not started, the routing engines could not be deleted")
@@ -422,6 +427,7 @@ for phase in $PHASES; do
       # A routing phase before this one leaves its engines on both cards, and the pool's engines could not schedule.
       # The deletion, the wait for the Pods and the policy cleanup below share the one RELEASE_BUDGET the start check kept.
       hand_end=$(($(date +%s) + RELEASE_BUDGET))
+      ((hand_end > $(phase_end pool))) && hand_end=$(phase_end pool)
       CALL_END=$hand_end k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true \
         >>"$OUT/run.log" 2>&1 || true
       if ! owners_gone "$hand_end" prefix-route qwen-a qwen-b ||

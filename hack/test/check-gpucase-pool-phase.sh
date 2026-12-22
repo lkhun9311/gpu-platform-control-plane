@@ -166,6 +166,19 @@ if [ "$*" = "+%s" ]; then echo $(($(/usr/bin/date +%s) + $(cat "$FAKE_CLOCK" 2>/
 EOF
 chmod +x "$WORK/bin/date"
 chmod +x "$WORK/bin/sleep"
+# The bound each kubectl call was given, so a test can read the window a call had and not only that it was made.
+cat >"$WORK/bin/timeout" <<'EOF2'
+#!/usr/bin/env bash
+[[ -n "${WORK_CASE:-}" && "$1 $2 $3" == "--foreground -k 3" ]] && echo "$4 ${*:5}" >>"$WORK_CASE/bounds"
+exec /usr/bin/timeout "$@"
+EOF2
+# FAIL_MV_TO: a rename onto a file of that name fails, as on a full or read-only disk, after its copy succeeded.
+cat >"$WORK/bin/mv" <<'EOF2'
+#!/usr/bin/env bash
+[[ -n "${FAIL_MV_TO:-}" && "${*: -1}" == */"$FAIL_MV_TO" ]] && exit 1
+exec /usr/bin/mv "$@"
+EOF2
+chmod +x "$WORK/bin/timeout" "$WORK/bin/mv"
 
 # A copy of the tree run.sh reads, with each study runner replaced by one that records the policies it found.
 TREE="$WORK/tree"
@@ -440,6 +453,24 @@ if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-f
 else
 	bad "the collector was deleted, or the pool study started, after the copy failed"
 fi
+
+say "a copy whose rename fails is a failed export, so the collector is kept"
+FAIL_MV_TO=live-raw-c1.jsonl ROUTING_STOPS=1 run_case export-mv-failed routing >/dev/null
+if ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-mv-failed/calls" &&
+	grep -q "prefix-route-collector" "$WORK/export-mv-failed/ex/gpu-case/collectors-left.txt" 2>/dev/null &&
+	[[ ! -e "$WORK/export-mv-failed/ex/prefix-route-study/collector-export/live-raw-c1.jsonl" ]]; then
+	ok "the live rows never landed, and the collector holding them was kept and listed for export-left.sh"
+else
+	bad "after a failed rename: $(grep -c "delete pod collector" "$WORK/export-mv-failed/calls") deletes, left: $(cat "$WORK/export-mv-failed/ex/gpu-case/collectors-left.txt" 2>/dev/null)"
+fi
+
+say "the collector's deletion ends by its phase's hard deadline, not a fresh RELEASE_TAIL past it"
+# The routing study ran to 60 s before its phase's hard deadline, and the pool phase after it keeps its own time,
+# so the deletion may have 60 s and no more.
+CASE_LEFT=100000 ROUTING_RUNS_LEFT=60 run_case release-late "routing pool" >/dev/null
+b=$(grep -- "-n prefix-route-collector delete pod collector" "$WORK/release-late/bounds" 2>/dev/null | head -1 | cut -d' ' -f1)
+[[ -n "$b" ]] && ((b <= 60)) && ok "the deletion was given $b s, inside the 60 s left in its phase" ||
+	bad "the deletion was given '${b}' s with 60 s left in its phase"
 
 say "a stopped pool study's collector is kept when its rows cannot be copied out"
 POOL_STOPS=1 run_case pool-stopped pool >/dev/null
