@@ -288,6 +288,17 @@ session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xl
 session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
   TRAIN= STUDY=gpucase TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The pool study registered two g5.xlarge at a Spot gate of at most $0.80 (its registration, section 8, gate 6), so the
+# case's wider type and price settings are refused when the pool phase is named, before anything is bought.
+# Mutation that turns them red: drop the pool's own check of the type or of the price.
+session "gpucase: the pool study on g5.2xlarge" "the pool study registered g5.xlarge" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the pool study over its Spot gate" "the pool study registered a Spot gate of at most 0.80" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool" TTL_MINUTES=600 GPUCASE_MAX_SPOT=0.81 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the pool study at its registered limits" "does not exist" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.80 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: a cheaper Spot gate for the pool study" "does not exist" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.65 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
 # another.
 # Mutation that turns it red: drop -var=gpu_single_node_instance_type from the holdcap terraform variables.

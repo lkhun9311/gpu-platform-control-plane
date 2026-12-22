@@ -705,6 +705,15 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
 fi
 # The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
 GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
+# The pool study registered its own purchase: two g5.xlarge at a Spot gate of at most $0.80
+# (docs/superpowers/specs/2026-12-12-pooled-vs-dedicated-registration.md, section 8, gate 6).
+# The case allows a wider type and any price, so a session naming the pool is held to the registration before any purchase.
+if [[ "$STUDY" == gpucase && " ${GPUCASE_PHASES:-routing owui triton} " == *" pool "* ]]; then
+  [[ "$TRAIN_INSTANCE_TYPE" == g5.xlarge ]] ||
+    die "STUDY=gpucase: the pool study registered g5.xlarge, not $TRAIN_INSTANCE_TYPE"
+  awk -v p="$GPUCASE_MAX_SPOT" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= 0.80) }' ||
+    die "STUDY=gpucase: the pool study registered a Spot gate of at most 0.80, not $GPUCASE_MAX_SPOT"
+fi
 
 # --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------
 #
