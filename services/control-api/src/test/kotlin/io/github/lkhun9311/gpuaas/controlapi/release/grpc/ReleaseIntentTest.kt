@@ -429,12 +429,18 @@ class ReleaseIntentTest : PostgresTest() {
         val uid = cluster.uid()
         val gen = cluster.generation()
         val pinning = admitting(pin("engine:v2"))
-        pinning.sendImage("engine:v2", uid, gen, "op-1")
+        // It has no name, so what stands later under no name is not told apart from it by that.
+        pinning.sendImage("engine:v2", uid, gen, "op-1", id = "")
         cluster.editSpec { it["image"] = "engine:edited" }
         assertThat(cluster.generation()).isEqualTo(gen + 1)
 
-        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1", id = "") }, Status.Code.ABORTED)
         assertThat(cluster.generation()).isEqualTo(gen + 1)
+
+        // Exactly what was sent, two generations on: the one this release could have made held something else.
+        cluster.editSpec { it["image"] = "engine:v2" }
+        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1", id = "") }, Status.Code.ABORTED)
+        assertThat(cluster.generation()).isEqualTo(gen + 2)
     }
 
     /**
