@@ -313,6 +313,31 @@ for c in "fail:1" "left:1" "gone:0"; do
 	fi
 done
 
+say "a scorer refusal after a confirmed release does not release the cards a second time"
+# stop() releases the cards, and a second release would open another RELEASE_S window past DEADLINE for nothing.
+extract stop >"$WORK/stop.sh"
+grep -q "^stop() {" "$WORK/stop.sh" || bad "stop was not extracted from $SRC"
+mkdir -p "$WORK/rel-score"
+OUT="$WORK/rel-score" timeout 60 bash -c '
+	. "$1"
+	. "$2"
+	NS=gpu-case-engines
+	NODES=(n0 n1)
+	RELEASE_S=4
+	CALL_END=0
+	k() { echo "$*" >>"$OUT/calls"; }
+	log() { echo "$*" >>"$OUT/log"; }
+	python3() { echo "refused: a gate failed" >&2; return 3; }
+	eval "$(cat "$3")"
+' _ "$WORK/release.sh" "$WORK/stop.sh" "$WORK/tail.sh" >/dev/null 2>&1
+rc=$?
+deletes="$(grep -c " delete pod " "$WORK/rel-score/calls" 2>/dev/null)"
+if ((rc != 0)) && grep -q "score_triton_isolate.py exited" "$WORK/rel-score/STOPPED" 2>/dev/null && [[ "$deletes" == 1 ]]; then
+	ok "the refusal stops the phase with the cards released once: $(head -1 "$WORK/rel-score/STOPPED")"
+else
+	bad "after a confirmed release the scorer's refusal ended $rc with $deletes deletion(s): $(cat "$WORK/rel-score/calls" 2>/dev/null)"
+fi
+
 say "the budgets the session and run.sh plan with are the runner's"
 for f in hack/eks-serve/gpu-case/run.sh hack/eks-gitops-session.sh; do
 	if grep -q 'TRITON_ROUNDS' "$f" && grep -q 'triton_const WAIT_READY' "$f" && grep -q 'triton_const ROUND_SETUP' "$f" &&

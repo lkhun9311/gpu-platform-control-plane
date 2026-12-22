@@ -25,6 +25,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOLDCAP = os.path.join(HERE, "..", "holdcap-study")
 sys.path.insert(0, HOLDCAP)
+sys.path.insert(0, os.path.join(HERE, ".."))
+import attempts  # noqa: E402
 import score  # noqa: E402
 import score_saved as saved  # noqa: E402
 from score import CONTENDER, DISPATCH_MAX_NS, PREMIUM, SAMPLE_GAP_NS, Unscorable, scheduled  # noqa: E402
@@ -130,6 +132,16 @@ class Cell:
         if require_complete and meta.get("outcome") != "complete":
             raise Unscorable(f"the runner recorded outcome {meta.get('outcome')!r}")
         check_rows(rows, trace, checksum, arm)
+        # The rows name the first backend chosen, so a request a second attempt carried elsewhere would be misattributed.
+        names = (meta.get("engine1"), meta.get("engine2"))
+        if not all(isinstance(n, str) and n for n in names) or names[0] == names[1]:
+            raise Unscorable(f"cell.json names engines {names}, not two distinct ones")
+        engines = {n: (os.path.join(d, f"metrics-engine-{k}-before.prom"), os.path.join(d, f"metrics-engine-{k}-after.prom"))
+                   for k, n in enumerate(names, 1)}
+        why = attempts.why_not_single_attempt(rows, engines, (os.path.join(d, "metrics-gateway-before.prom"),
+                                                              os.path.join(d, "metrics-gateway-after.prom")))
+        if why:
+            raise Unscorable(why)
         check_samples(score.read_jsonl(os.path.join(d, "samples.jsonl")), rows, meta)
         self.premium = saved.Tenant(rows, PREMIUM)
         self.contender = saved.Tenant(rows, CONTENDER)

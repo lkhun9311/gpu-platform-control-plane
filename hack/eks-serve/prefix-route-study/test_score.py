@@ -56,8 +56,12 @@ def hit_ratio(arm: str, block: str) -> float:
     return 0.8 if arm == "PrefixAffinity" else 0.5
 
 
-def prom_engine(success: int, queries: int, hits: int, capacity: int = 393232, caching: str = "True") -> str:
-    return (f'vllm:prefix_cache_queries_total{{engine="0",model_name="m"}} {queries}\n'
+def prom_engine(success: int, queries: int, hits: int, capacity: int = 393232, caching: str = "True",
+                requests: int | None = None) -> str:
+    """requests is the engine's chat requests in every status, which default to the ones that succeeded."""
+    return (f'http_requests_total{{handler="/v1/chat/completions",method="POST",status="2xx"}} '
+            f'{success if requests is None else requests}\n'
+            f'vllm:prefix_cache_queries_total{{engine="0",model_name="m"}} {queries}\n'
             f'vllm:prefix_cache_hits_total{{engine="0",model_name="m"}} {hits}\n'
             f'vllm:request_success_total{{engine="0",finished_reason="length",model_name="m"}} {success}\n'
             f'vllm:cache_config_info{{block_size="16",enable_prefix_caching="{caching}",engine="0",'
@@ -114,7 +118,7 @@ def build(root: str) -> dict[str, str]:
                       prom_engine(2 + served, 100 + served * 1000, int(served * 1000 * h)))
                 write(os.path.join(d, f"engine-{f}-args.txt"), REAL_ARGS_LINE)
                 write(os.path.join(d, f"engine-{f}.log"), REAL_VERSION_LINE + REAL_ARGS_LINE)
-            write(os.path.join(d, "metrics-gateway-before.prom"), "")
+            write(os.path.join(d, "metrics-gateway-before.prom"), "gpuaas_gateway_ratelimit_redis_errors_total 0\n")
             write(os.path.join(d, "metrics-gateway-after.prom"),
                   f'gpuaas_gateway_routing_decisions_total{{policy="{arm}"}} {N}\n')
     return frozen
@@ -257,6 +261,53 @@ class ScorerTest(unittest.TestCase):
               'gpuaas_gateway_routing_decisions_total{policy="PrefixAffinity"} 200\n'
               'gpuaas_gateway_backend_fallbacks_total{tenant="premium-1",model="m"} 1\n')
         self.expect("fallback")
+
+    def put_counts(self, reached_a: int, reached_b: int, failed: int):
+        """The engines' requests and the gateway's failed attempts during the replay, the rows left as they are."""
+        d = self.cell()
+        rows = self.rows()
+        for f, b, n in (("a", A, reached_a), ("b", B, reached_b)):
+            served = sum(1 for r in rows if r.get("httpStatus") == 200 and r.get("routedBackend") == b)
+            write(os.path.join(d, f"metrics-engine-{f}-after.prom"),
+                  prom_engine(2 + served, 100 + served * 1000, int(served * 800), requests=2 + n))
+        write(os.path.join(d, "metrics-gateway-after.prom"),
+              f'gpuaas_gateway_routing_decisions_total{{policy="PrefixAffinity"}} {N}\n'
+              + (f'gpuaas_gateway_upstream_errors_total{{tenant="premium-1",model="m"}} {failed}\n' if failed else ""))
+
+    def routed(self, backend: str) -> int:
+        return sum(1 for r in self.rows() if r.get("routedBackend") == backend)
+
+    def test_a_fallback_whose_second_attempt_failed(self):
+        # The fallback counter rises only when the later backend answers 2xx or 3xx, so it stays flat here.
+        rows = self.rows()
+        moved = next(r for r in rows if r["routedBackend"] == A)
+        moved["httpStatus"] = 500
+        self.put_rows(rows)
+        self.put_counts(self.routed(A) - 1, self.routed(B) + 1, 1)
+        self.expect(f"{A} saw fewer requests than were routed to it")
+
+    def test_two_crossing_fallbacks_that_balance_the_engines(self):
+        rows = self.rows()
+        for b in (A, B):
+            next(r for r in rows if r["routedBackend"] == b and r["httpStatus"] == 200)["httpStatus"] = 500
+        self.put_rows(rows)
+        self.put_counts(self.routed(A), self.routed(B), 2)
+        self.expect("2 failed attempt(s) with 0 rows naming no backend")
+
+    def test_one_failed_attempt_the_engine_counts_account_for(self):
+        rows = self.rows()
+        next(r for r in rows if r["routedBackend"] == B)["httpStatus"] = 502
+        self.put_rows(rows)
+        self.put_counts(self.routed(A), self.routed(B), 1)
+        rc, out = self.run_scorer()
+        self.assertNotIn("attempt", out.splitlines()[0], out)
+
+    def test_an_engine_request_counter_that_cannot_be_read(self):
+        path = os.path.join(self.cell(), "metrics-engine-b-before.prom")
+        with open(path) as handle:
+            text = handle.read()
+        write(path, "\n".join(l for l in text.splitlines() if not l.startswith("http_requests_total")) + "\n")
+        self.expect("the attempt counters cannot be read")
 
     def test_caching_off_in_args(self):
         write(os.path.join(self.cell(), "engine-b-args.txt"),

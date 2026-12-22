@@ -126,10 +126,13 @@ release_cards() {
   done
 }
 # A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.
+# A release already confirmed is not repeated, since it would open a second RELEASE_S window past DEADLINE for nothing.
+CARDS_RELEASED=""
 stop() {
   log "STOP: $*"
   printf '%s\n' "$*" >"$OUT/STOPPED"
-  release_cards || printf '%s\n' "and the phase's Pods were still there after ${RELEASE_S} s" >>"$OUT/STOPPED"
+  [[ -n "$CARDS_RELEASED" ]] || release_cards ||
+    printf '%s\n' "and the phase's Pods were still there after ${RELEASE_S} s" >>"$OUT/STOPPED"
   exit 1
 }
 left() { echo $((DEADLINE - $(date +%s))); }
@@ -492,6 +495,7 @@ if ! release_cards; then
   printf '%s\n' "the phase's Pods were still there ${RELEASE_S} s after their deletion" >"$OUT/STOPPED"
   exit 1
 fi
+CARDS_RELEASED=1
 # The scorer's exit status is its verdict on the gates, so a refusal is a stop that names it, after the table is kept.
 python3 -I "$(dirname "$0")/score_triton_isolate.py" "$OUT" "$ROUNDS" "$SWEEPS" >"$OUT/triton-table.txt" 2>"$OUT/score-triton.err" ||
   stop "score_triton_isolate.py exited $?: $(tail -1 "$OUT/score-triton.err")"
