@@ -215,6 +215,11 @@ session "prefixroute: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=prefixrou
 session "prefixroute: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
+# The prefix study registered an On-Demand ceiling of $1.40 an hour, so a higher setting is refused before any purchase.
+# Mutation that turns it red: drop the ceiling's check.
+session "prefixroute: a price ceiling above the registration" "STUDY=prefixroute registered an On-Demand ceiling of at most 1.40" \
+  TRAIN= STUDY=prefixroute TTL_MINUTES=440 PREFIX_MAX_PRICE=1.60
+session "prefixroute: a lower price ceiling" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440 PREFIX_MAX_PRICE=1.30
 # --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
 # Every phase also keeps run.sh's 60 s guard of the cards and its own 600 s reserve for a stop, 660 s each.
 # 673 minutes is the node waits, the first start, four cells, the routing collector's 150 s deletion, four Triton rounds

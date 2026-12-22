@@ -87,7 +87,7 @@
 #                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
 #                     and adds (OTEL_BUDGET + 1900) / 60 to the TTL_MINUTES STUDY=e2e needs
 #   OTEL_BUDGET       with OTEL_LOAD, the seconds the run may take (default 1800)
-#   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
+#   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40, and at most 1.40 for prefixroute, its registered ceiling)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
 #   TRAIN             set to `ddp` to buy two g5.xlarge in the `gpu` group and run the multi-Pod DDP arms on them with
@@ -654,6 +654,12 @@ esac
 
 # --- STUDY=prefixroute: what must hold before anything is built -------------------------------------------
 PREFIX_MAX_PRICE="${PREFIX_MAX_PRICE:-1.40}"
+# The prefix study registered this ceiling (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md), so a higher
+# one is refused before any purchase.
+if [[ "$STUDY" == prefixroute ]]; then
+  awk -v p="$PREFIX_MAX_PRICE" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= 1.40) }' ||
+    die "STUDY=prefixroute registered an On-Demand ceiling of at most 1.40, not $PREFIX_MAX_PRICE"
+fi
 PREFIX_NODES=2
 if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   [[ -z "$SERVE$TRAIN" ]] || die "STUDY=$STUDY with SERVE or TRAIN would buy GPUs in two groups under one deadline; run one"
