@@ -1,6 +1,7 @@
 // Command forcedpicker is an endpoint picker that sends every request to the one address written on its InferencePool.
 //
-// hack/delegated-traffic-kind.sh runs it in the place of llm-d's picker, under the operator's own rendering, to know beforehand which engine every request must reach.
+// hack/delegated-traffic-kind.sh runs it in the place of llm-d's picker, under the operator's own rendering,
+// to know beforehand which engine every request must reach.
 // It is a test instrument: it scores nothing, and it answers with an engine of another tenant when told to.
 package main
 
@@ -63,9 +64,14 @@ func (p *picker) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	// The line names what was chosen before anything was sent there, in the keys llm-d's own log uses.
 	line, _ := json.Marshal(map[string]string{"msg": "Request handled", "x-request-id": id, "endpoint": to})
 	fmt.Println(string(line))
-	if err := stream.Send(&extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{
-		Response: &extprocv3.CommonResponse{HeaderMutation: &extprocv3.HeaderMutation{SetHeaders: []*corev3.HeaderValueOption{
-			{Header: &corev3.HeaderValue{Key: "x-gateway-destination-endpoint", RawValue: []byte(to)}}}}}}}}); err != nil {
+	pick := &extprocv3.HeadersResponse{Response: &extprocv3.CommonResponse{HeaderMutation: &extprocv3.HeaderMutation{
+		SetHeaders: []*corev3.HeaderValueOption{
+			{Header: &corev3.HeaderValue{Key: "x-gateway-destination-endpoint", RawValue: []byte(to)}},
+		},
+	}}}
+	if err := stream.Send(&extprocv3.ProcessingResponse{
+		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: pick},
+	}); err != nil {
 		return err
 	}
 	for {
@@ -75,7 +81,8 @@ func (p *picker) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	}
 }
 
-// flagValue reads --name=value from the arguments the operator renders for llm-d's picker, whose other flags mean nothing here.
+// flagValue reads --name=value from the arguments the operator renders for llm-d's picker.
+// The other flags mean nothing here.
 func flagValue(name string) string {
 	for _, a := range os.Args[1:] {
 		if v, ok := strings.CutPrefix(a, "--"+name+"="); ok {
@@ -90,7 +97,11 @@ func selfSigned() (tls.Certificate, error) {
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	t := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}
+	t := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+	}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, &key.PublicKey, key)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, err
 }
@@ -106,7 +117,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	pools := dyn.Resource(schema.GroupVersionResource{Group: flagValue("pool-group"), Version: "v1", Resource: "inferencepools"}).Namespace(flagValue("pool-namespace"))
+	gvr := schema.GroupVersionResource{Group: flagValue("pool-group"), Version: "v1", Resource: "inferencepools"}
+	pools := dyn.Resource(gvr).Namespace(flagValue("pool-namespace"))
 	p := &picker{target: func(ctx context.Context) (string, error) {
 		// Read for every request, so a change on the pool holds from the next one.
 		pool, err := pools.Get(ctx, flagValue("pool-name"), metav1.GetOptions{})
@@ -130,7 +142,11 @@ func run() error {
 		return err
 	}
 	go func() { log.Fatal(hsrv.Serve(hl)) }()
-	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}, MinVersion: tls.VersionTLS12})))
+	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{"h2"},
+		MinVersion:   tls.VersionTLS12,
+	})))
 	extprocv3.RegisterExternalProcessorServer(srv, p)
 	l, err := net.Listen("tcp", ":9002")
 	if err != nil {
