@@ -100,6 +100,19 @@ class FullP99Comparability(unittest.TestCase):
         code, lines = run(cells)
         self.assertIn(": not lower  2500.0 against 2000.0 ms", p5(lines, "shared-942"))
 
+    def test_p2_with_both_warm_tails_infinite_says_so_beside_its_registered_fail(self):
+        # "Not below" is P2's registered refutation, so the verdict stays; the line says no difference was measured.
+        # Mutation that turns this red: drop the sentence for two infinite tails.
+        cells = passing()
+        for a in ("LeastQueue", "PrefixAffinity"):
+            cells[("shared-941", a)]["warm_p99"] = float("inf")
+        _, lines = run(cells)
+        p2 = next(x for x in lines if x.startswith("P2 p99 without compulsory misses shared-941"))
+        self.assertTrue(p2.startswith("P2 p99 without compulsory misses shared-941: FAIL  inf against inf ms"), p2)
+        self.assertIn("both tails were infinite, so neither is below the other and no difference was measured", p2)
+        other = next(x for x in lines if x.startswith("P2 p99 without compulsory misses shared-942"))
+        self.assertNotIn("infinite", other)
+
     def test_the_tail_rows_are_printed_per_cell(self):
         code, lines = run(passing())
         rows = [l for l in lines if l.startswith("tail | ")]

@@ -490,7 +490,12 @@ def main(argv):
             lines.append(f"P1-P5 {b}: MISSING")
             continue
         judge("P1 hit ratio", b, pa["H"] - lq["H"] >= H_GAIN_MIN, f"H {pa['H']:.4f} against {lq['H']:.4f}")
-        judge("P2 p99 without compulsory misses", b, pa["warm_p99"] < lq["warm_p99"], f"{pa['warm_p99']:.1f} against {lq['warm_p99']:.1f} ms")
+        # "Not below" is P2's registered refutation and stays the verdict; with both tails infinite the line says that
+        # nothing was measured between them, so a reader does not take the FAIL for a measured difference.
+        seen = f"{pa['warm_p99']:.1f} against {lq['warm_p99']:.1f} ms"
+        if math.isinf(pa["warm_p99"]) and math.isinf(lq["warm_p99"]):
+            seen += "; both tails were infinite, so neither is below the other and no difference was measured"
+        judge("P2 p99 without compulsory misses", b, pa["warm_p99"] < lq["warm_p99"], seen)
         if b == "shared-942":
             # A tie at the boundary can leave the count of qualifying rows undecided.
             # That is a refusal, not a PASS or a FAIL, because which rows form the five is not in the evidence.
