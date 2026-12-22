@@ -119,7 +119,7 @@ DEP=$(kubectl -n gpu-platform-control-plane-system get deploy -o name | grep con
 kubectl -n gpu-platform-control-plane-system rollout status "$DEP" --timeout=180s || die "operator rollout"
 
 log "smoke: apply a sample CR and confirm the operator reconciles it"
-kubectl apply -f config/samples/platform_v1_nodehealth.yaml || true
+kubectl apply -f "$DEPLOYED/config/samples/platform_v1_nodehealth.yaml" || true
 sleep 10
 
 # --- Capture evidence -----------------------------------------------------------------------------

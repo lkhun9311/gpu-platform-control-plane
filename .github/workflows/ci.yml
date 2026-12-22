@@ -83,9 +83,11 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # Digests alone, because GitHub drops a job output that contains a masked secret.
+    # The registry host contains the account ID, so a whole reference would reach the next job empty.
     outputs:
-      operator_ref: ${{ steps.build.outputs.digest_ref }}
-      gateway_ref: ${{ steps.build_gateway.outputs.digest_ref }}
+      operator_digest: ${{ steps.build.outputs.digest }}
+      gateway_digest: ${{ steps.build_gateway.outputs.digest }}
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,6 +109,18 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
+      # The next job names this registry from the secret, so a secret for another account must stop the run here,
+      # before it deploys references to images that were pushed somewhere else.
+      - name: Check that the account secret names this registry
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          EXPECTED: ${{ secrets.LAB_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+        run: |
+          if [ "$REGISTRY" != "$EXPECTED" ]; then
+            echo "::error::LAB_ACCOUNT_ID is missing or is not the account this job pushes images to"
+            exit 1
+          fi
+
       # Reuse the image when this commit was already built, rather than pushing the same tag twice.
       #
       # Both ECR repositories are IMMUTABLE and the tag is $GITHUB_SHA, so a re-run of this job for a commit
@@ -127,14 +141,15 @@ jobs:
             --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
           if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
             echo "::notice::$ECR_REPOSITORY already holds $GITHUB_SHA ($EXISTING); reusing it instead of pushing the immutable tag again."
-            DIGEST_REF="$REGISTRY/$ECR_REPOSITORY@$EXISTING"
+            DIGEST="$EXISTING"
           else
             make docker-build IMG="$IMG"
             make docker-push IMG="$IMG"
-            # Capture the pushed image's digest reference so the next step can pin it exactly.
+            # Capture the pushed image's digest so the next job can pin it exactly.
             DIGEST_REF=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG")
+            DIGEST="${DIGEST_REF#*@}"
           fi
-          echo "digest_ref=$DIGEST_REF" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       # The gateway image, which CI did not build.
       #
@@ -157,13 +172,14 @@ jobs:
             --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
           if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
             echo "::notice::$ECR_GATEWAY_REPOSITORY already holds $GITHUB_SHA ($EXISTING); reusing it instead of pushing the immutable tag again."
-            DIGEST_REF="$REGISTRY/$ECR_GATEWAY_REPOSITORY@$EXISTING"
+            DIGEST="$EXISTING"
           else
             docker build -f Dockerfile.gateway -t "$IMG" .
             docker push "$IMG"
             DIGEST_REF=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG")
+            DIGEST="${DIGEST_REF#*@}"
           fi
-          echo "digest_ref=$DIGEST_REF" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
   # Record on the deploy branch that this commit's images exist, which is what makes Argo CD deploy it.
   #
@@ -202,9 +218,11 @@ jobs:
       - name: Record both digests on the deploy branch
         env:
           GH_TOKEN: ${{ github.token }}
-          OPERATOR_REF: ${{ needs.build-push.outputs.operator_ref }}
-          GATEWAY_REF: ${{ needs.build-push.outputs.gateway_ref }}
+          REGISTRY: ${{ secrets.LAB_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          OPERATOR_DIGEST: ${{ needs.build-push.outputs.operator_digest }}
+          GATEWAY_DIGEST: ${{ needs.build-push.outputs.gateway_digest }}
         run: |
           # The token goes into the remote URL because persist-credentials is false above.
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          hack/record-deployment.sh "$GITHUB_SHA" "$OPERATOR_REF" "$GATEWAY_REF"
+          hack/record-deployment.sh "$GITHUB_SHA" \
+            "$REGISTRY/$ECR_REPOSITORY@$OPERATOR_DIGEST" "$REGISTRY/$ECR_GATEWAY_REPOSITORY@$GATEWAY_DIGEST"

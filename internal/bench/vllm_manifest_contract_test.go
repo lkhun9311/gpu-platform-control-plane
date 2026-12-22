@@ -758,7 +758,8 @@ func TestCIPublishesEveryImageGitOpsDeploys(t *testing.T) {
 	for _, want := range []string{
 		"Dockerfile.gateway",
 		"ECR_GATEWAY_REPOSITORY",
-		"hack/record-deployment.sh \"$GITHUB_SHA\" \"$OPERATOR_REF\" \"$GATEWAY_REF\"",
+		"hack/record-deployment.sh \"$GITHUB_SHA\"",
+		"\"$REGISTRY/$ECR_REPOSITORY@$OPERATOR_DIGEST\" \"$REGISTRY/$ECR_GATEWAY_REPOSITORY@$GATEWAY_DIGEST\"",
 	} {
 		if !strings.Contains(ci, want) {
 			t.Errorf("ci.yml does not reference %s; the gateway manifests deploy an image CI never publishes", want)
@@ -770,6 +771,18 @@ func TestCIPublishesEveryImageGitOpsDeploys(t *testing.T) {
 	// from one commit against an operator from another, with nothing recording which pair was live.
 	if strings.Contains(ci, "edit set image") || strings.Contains(ci, "git push") {
 		t.Error("ci.yml pins an image or pushes a branch by itself; hack/record-deployment.sh is what keeps the two digests together")
+	}
+
+	// GitHub drops a job output that contains a masked secret, and the ECR host contains the account ID, which is one.
+	// So the images cross between the jobs as digests, and the host is put back from the secret on the other side.
+	for _, want := range []string{
+		"operator_digest: ${{ steps.build.outputs.digest }}",
+		"gateway_digest: ${{ steps.build_gateway.outputs.digest }}",
+		"REGISTRY: ${{ secrets.LAB_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com",
+	} {
+		if !strings.Contains(ci, want) {
+			t.Errorf("ci.yml does not hold %q; the job that records the deployment could receive empty image references", want)
+		}
 	}
 
 	// And terraform must actually create the repository CI pushes to.

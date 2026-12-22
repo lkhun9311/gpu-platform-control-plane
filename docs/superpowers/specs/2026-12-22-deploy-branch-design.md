@@ -127,6 +127,9 @@ The work is split into two jobs, and neither has more than the old one had.
 | `record-deployment` | write | none |
 
 The job that runs the image builds can no longer write to the repository, and the one that writes has no AWS identity.
+The digests cross between the jobs without the registry host, because GitHub drops a job output that contains a masked secret and the host contains the account ID.
+`record-deployment` puts the host back from the `LAB_ACCOUNT_ID` secret, and `build-push` stops before building when that secret is not the account it pushes to.
+
 `contents: write` still covers every branch, since GitHub has no narrower scope; the rulesets are what keep it off `main`.
 
 ## Protecting `deploy`
