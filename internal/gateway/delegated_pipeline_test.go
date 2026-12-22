@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -455,6 +457,18 @@ var _ = Describe("delegated traffic", func() {
 		)
 	})
 
+	It("refuses a picker that names two engines in two headers", func() {
+		p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {
+			resp := names(a.addr)
+			m := resp.GetRequestHeaders().GetResponse().GetHeaderMutation()
+			m.SetHeaders = append(m.SetHeaders, names(b.addr).GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders()...)
+			return resp
+		})
+		start(p)
+		Expect(errorCodeOf(send())).To(Equal("endpoint_pick_invalid"))
+		nobodyServed()
+	})
+
 	DescribeTable("a picker that answers without a pick", func(resp *extprocv3.ProcessingResponse, status int, code string, atOnce bool) {
 		p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return resp })
 		start(p)
@@ -597,6 +611,38 @@ var _ = Describe("delegated traffic", func() {
 		})
 	})
 
+	Describe("the mode changing while the in-flight slot is waited for", func() {
+		change := func(edit func(*platformv1.InferenceDeployment)) {
+			s.inflightLimits = InflightLimits{Default: 5}
+			s.inflight = slotAfter(func() {
+				got := &platformv1.InferenceDeployment{}
+				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got)).To(Succeed())
+				edit(got)
+				Expect(s.Client.Update(ctx, got)).To(Succeed())
+			})
+		}
+
+		It("is followed when the mode comes on", func() {
+			infd.Status.EndpointSelection = ""
+			start(startPicker(always(a.addr)))
+			change(func(d *platformv1.InferenceDeployment) {
+				d.Status.EndpointSelection = platformv1.EndpointSelectionDelegated
+			})
+			rr := send()
+			Expect(rr.Body.String()).To(Equal("engine-a"))
+			Expect(rr.Header().Values(hdrSelection)).To(Equal([]string{"Delegated"}))
+			Expect(service.hits()).To(BeEmpty())
+		})
+
+		It("is followed when the mode goes off", func() {
+			start(startPicker(always(a.addr)))
+			change(func(d *platformv1.InferenceDeployment) { d.Spec.EndpointSelection = "" })
+			rr := send()
+			Expect(rr.Body.String()).To(Equal("the-service"))
+			Expect(rr.Header()).NotTo(HaveKey(hdrPicked))
+		})
+	})
+
 	It("finishes a response whose picker died after answering", func() {
 		p := startPicker(always(a.addr))
 		half := make(chan struct{})
@@ -633,6 +679,48 @@ var _ = Describe("delegated traffic", func() {
 		p := startPicker(always(a.addr))
 		start(p)
 		Expect(send().Header().Values(hdrPicked)).To(Equal([]string{"chat-a"}))
+
+		// The same claim in the two other places a response has headers: before the answer and after the body.
+		for _, declared := range []bool{true, false} {
+			a.answer = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set(hdrServed, "forged")
+				w.Header().Set("Link", "</kept>")
+				w.WriteHeader(http.StatusEarlyHints)
+				w.Header().Del(hdrServed)
+				name := http.TrailerPrefix + hdrServed
+				if declared {
+					name = hdrServed
+					w.Header().Set("Trailer", hdrServed+", X-Kept")
+				}
+				_, _ = io.WriteString(w, "body")
+				w.Header().Set(name, "forged")
+				if declared {
+					w.Header().Set("X-Kept", "yes")
+				}
+			}
+			gw := httptest.NewServer(s.Handler())
+			early := http.Header{}
+			req := authedRequest(body)
+			out, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{Got1xxResponse: func(_ int, h textproto.MIMEHeader) error {
+				early = http.Header(h).Clone()
+				return nil
+			}}), http.MethodPost, gw.URL+"/v1/chat/completions", req.Body)
+			Expect(err).NotTo(HaveOccurred())
+			out.Header = req.Header
+			resp, err := http.DefaultClient.Do(out)
+			Expect(err).NotTo(HaveOccurred())
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			gw.Close()
+			Expect(early.Get("Link")).To(Equal("</kept>"), "the engine's own early hints still pass")
+			Expect(early.Values(hdrServed)).NotTo(ContainElement("forged"))
+			Expect(resp.Header.Values(hdrServed)).To(Equal([]string{"chat-a"}))
+			Expect(resp.Trailer.Values(hdrServed)).To(BeEmpty())
+			if declared {
+				Expect(resp.Trailer.Get("X-Kept")).To(Equal("yes"), "the engine's other trailers still pass")
+			}
+		}
+		a.answer = forge
 		infd.Spec.EndpointSelection, infd.Status.EndpointSelection = "", ""
 		infd.ResourceVersion = ""
 		start(nil)
@@ -646,4 +734,12 @@ type admitAfter func()
 func (f admitAfter) Admit(context.Context, RequestMeta, *BackendRef, string, string) (bool, string) {
 	f()
 	return true, ""
+}
+
+// slotAfter is an in-flight store that always has room, once it has run what happens while it is asked.
+type slotAfter func()
+
+func (f slotAfter) Acquire(context.Context, string, int) (InflightLease, inflightOutcome, time.Duration, error) {
+	f()
+	return noLease{}, inflightAdmitted, 0, nil
 }

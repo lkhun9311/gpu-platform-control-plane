@@ -131,7 +131,7 @@ stop_load() {
 # tally NAME: what came back, by status and error code, and by who the gateway says chose.
 tally() {
   jq -cs '{sent: length, ok: (map(select(.code == "200" and .done)) | length),
-    chosenBy: (map(select(.code == "200")) | group_by(.headers.selection) | map({(.[0].headers.selection // "nothing said"): length}) | add),
+    chosenBy: (map(select(.code == "200" and .done)) | group_by(.headers.selection) | map({(.[0].headers.selection // "nothing said"): length}) | add),
     pickedIsServed: (map(select(.code == "200" and .headers.selection == "Delegated")) | all(.headers.picked == .headers.served)),
     bad: (map(select((.code == "200" and .done) | not)) | group_by([.code, .error]) | map({code: .[0].code, error: .[0].error, n: length}))}' "$OUT/results/$1.jsonl"
 }
@@ -313,7 +313,7 @@ roll enginesoff 10
 on=$(tally engineson)
 off=$(tally enginesoff)
 r=fail
-[ "$(jq '.sent >= 100 and .pickedIsServed and .chosenBy == {Delegated: (.sent - ([.bad[].n] | add // 0))}' <<<"$on")" = true ] && r=pass
+[ "$(jq '.sent >= 100 and .pickedIsServed and .chosenBy == {Delegated: .ok}' <<<"$on")" = true ] && r=pass
 check engines "$r" "$(jq -cn --argjson on "$on" --argjson off "$off" '{withPicker: $on, throughService: $off}')"
 
 k -n "$SYS" logs deploy/gateway >"$OUT/gateway.log" 2>&1

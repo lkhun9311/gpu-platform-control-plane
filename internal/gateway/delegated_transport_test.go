@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,5 +139,42 @@ func TestPickedDeploymentsStandAlone(t *testing.T) {
 		if strings.Join(got, " ") != want {
 			t.Errorf("kept %v, want %q", got, want)
 		}
+	}
+}
+
+// The picker is asked at its Pod's address, which no NO_PROXY entry for cluster names covers.
+//
+// net/http reads the proxy settings once per process, so the question is asked in a process that starts with one.
+// Mutation that turns this red: drop grpc.WithNoProxy.
+func TestPickedPickersAreReachedWithoutAProxy(t *testing.T) {
+	const child = "GATEWAY_TEST_ASK_THROUGH_PROXY"
+	if os.Getenv(child) != "" {
+		budget, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		var c endpointPickers
+		_, _ = c.ask(t.Context(), budget, netip.MustParseAddrPort("192.0.2.1:9002"), "chat-epp.a.svc", "chat-epp", httptest.NewRequest(http.MethodPost, "/", nil), nil)
+		return
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	asked := make(chan struct{}, 1)
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			_ = c.Close()
+			asked <- struct{}{}
+		}
+	}()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // this test's own binary
+	cmd.Env = append(os.Environ(), child+"=1", "HTTPS_PROXY=http://"+l.Addr().String(), "NO_PROXY=.svc,.cluster.local")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	select {
+	case <-asked:
+		t.Fatal("the prompt's way to the picker leads through the environment's proxy")
+	default:
 	}
 }

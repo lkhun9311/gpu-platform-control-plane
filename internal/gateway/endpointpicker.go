@@ -93,6 +93,8 @@ func (c *endpointPickers) acquire(key pickerConnKey) (*pickerConn, error) {
 	if pc == nil {
 		// The default backoff grows to two minutes, for which a picker that came back would still be refused.
 		cc, err := grpc.NewClient("passthrough:///"+key.addr.String(),
+			// A Pod's address is inside the cluster, and a proxy from the environment would read the prompt or fail to reach it.
+			grpc.WithNoProxy(),
 			grpc.WithTransportCredentials(credentials.NewTLS(c.tlsFor(key.name))),
 			grpc.WithConnectParams(grpc.ConnectParams{MinConnectTimeout: pickBudget,
 				Backoff: backoff.Config{BaseDelay: pickRetryDelay, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second}}),
@@ -164,14 +166,18 @@ func (c *endpointPickers) ask(ctx, budget context.Context, addr netip.AddrPort, 
 		// The budget ended as the answer arrived and has already cancelled the stream.
 		return fail(unavailable(picker, "did not answer in time", budget.Err()))
 	}
+	var named []string
 	for _, h := range resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
 		if strings.EqualFold(h.GetHeader().GetKey(), HeaderDestinationEndpoint) {
-			p.answer = string(h.GetHeader().GetRawValue())
-			if p.answer == "" {
-				p.answer = h.GetHeader().GetValue()
+			v := string(h.GetHeader().GetRawValue())
+			if v == "" {
+				v = h.GetHeader().GetValue()
 			}
+			named = append(named, v)
 		}
 	}
+	// Two names stay two, so the check for exactly one address refuses them.
+	p.answer = strings.Join(named, ",")
 	// The picker also sends the body back and acknowledges the end; read and dropped, or it would block on a full window.
 	go func() {
 		defer close(p.drained)

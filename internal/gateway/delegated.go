@@ -338,10 +338,12 @@ func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, 
 type placement struct {
 	targets []*BackendRef
 	pick    *pick
+	// pending is a deployment that asks for a picker and is still served through its Service.
+	pending bool
 }
 
 // place decides who chooses the engine of an admitted request, and has the picker choose when it is the picker.
-func (s *Server) place(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model string) (placement, error) {
+func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendRef) (placement, error) {
 	targets = s.refreshDelegation(ctx, targets)
 	if len(targets) == 0 {
 		return placement{}, unavailable("of this model's deployments", "took over while the request waited", nil)
@@ -362,11 +364,7 @@ func (s *Server) place(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		// Turned off while the picker was being asked, so the response carries no claim about a picker at all.
 		return placement{targets: targets}, nil
 	}
-	if head.Delegation == delegationPending {
-		endpointPicks.WithLabelValues(tenant, model, pickOutcomeNotInForce).Inc()
-		w.Header().Set(HeaderEndpointSelection, platformv1.EndpointSelectionService)
-	}
-	return placement{targets: targets}, nil
+	return placement{targets: targets, pending: head.Delegation == delegationPending}, nil
 }
 
 // placeAndReserve settles where an admitted request goes and takes its in-flight slot, or answers it and returns false.
@@ -376,7 +374,7 @@ func (s *Server) place(ctx context.Context, w http.ResponseWriter, r *http.Reque
 // The placement and the lease are always safe to give back.
 func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model, rid string) (placement, InflightLease, bool) {
 	st := rs.child(spanPick, "pick")
-	pl, err := s.place(st.ctx, w, r, targets, tenant, model)
+	pl, err := s.place(st.ctx, r, targets)
 	st.endWith(err)
 	if err != nil {
 		s.refusePick(rs.ctx, w, tenant, model, rid, err)
@@ -386,7 +384,8 @@ func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http
 	if !ok {
 		return pl, noLease{}, false
 	}
-	if err := s.repick(rs.ctx, r, &pl); err != nil {
+	pl, err = s.settle(rs.ctx, r, pl)
+	if err != nil {
 		s.refusePick(rs.ctx, w, tenant, model, rid, err)
 		return pl, lease, false
 	}
@@ -394,24 +393,23 @@ func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http
 	return pl, lease, true
 }
 
-// repick confirms the pick once more after the steps between it and the proxy, and asks again if its engine has gone.
-func (s *Server) repick(ctx context.Context, r *http.Request, pl *placement) error {
-	if pl.pick == nil || s.confirmPick(ctx, pl.targets[0], pl.pick) == nil {
-		return nil
+// settle looks at the placement once more after the wait for an in-flight slot, and places the request again when the mode changed or its engine has gone.
+func (s *Server) settle(ctx context.Context, r *http.Request, pl placement) (placement, error) {
+	now := s.refreshDelegation(ctx, pl.targets)
+	inForce := len(now) > 0 && now[0].Delegation == delegationInForce
+	if inForce && pl.pick != nil && s.confirmPick(ctx, now[0], pl.pick) == nil {
+		return pl, nil
 	}
-	pl.pick.abandon()
-	pl.pick = nil
-	body, err := bodyOf(r)
-	if err != nil {
-		return err
-	}
-	p, err := s.pickEndpoint(ctx, pl.targets[0], r, body)
-	pl.pick = p
-	return err
+	pl.abandon()
+	return s.place(ctx, r, pl.targets)
 }
 
-// announce puts the pick on the response, before the engine is asked, so a response that fails afterwards still says who was chosen.
+// announce says on the response who chose, before the engine is asked, so a response that fails afterwards still says it.
 func (pl placement) announce(w http.ResponseWriter, tenant, model string) {
+	if pl.pending {
+		endpointPicks.WithLabelValues(tenant, model, pickOutcomeNotInForce).Inc()
+		w.Header().Set(HeaderEndpointSelection, platformv1.EndpointSelectionService)
+	}
 	if pl.pick == nil {
 		return
 	}
