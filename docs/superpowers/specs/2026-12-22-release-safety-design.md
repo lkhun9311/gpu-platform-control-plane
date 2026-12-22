@@ -56,3 +56,32 @@ Requiring the fields would break every existing caller on a field it does not kn
 calls carried a precondition.
 A server that predates the fields ignores them, so `Release` echoes `operation_id`: an empty echo tells a caller that
 its precondition was not looked at.
+
+### Evidence for #958
+
+The tests ran first against a server that has the new wire fields and ignores them, which is what the base branch does
+with a field it does not know: 9 of the 12 `ReleaseIntentTest` cases failed on their assertions.
+The three that passed pin what already held: a rollback naming a stale UID and generation is `ABORTED` on the base too,
+a release on the expected generation is written, and an operation on a copied object is not replayed.
+So the delayed rollback of the issue is an existing behaviour here, shown by its mutation, and the delayed release is
+the defect.
+
+| Mutation | Red test |
+|---|---|
+| `create` skips the expected release | `aDelayedReleaseAfterANewerOneIsAborted` and three more |
+| `rollback` skips it | `aDelayedRollbackAfterANewerReleaseIsAborted` |
+| the operation is never looked up, or not written with the release | `aRetryAfterARestartWritesOnceAndReturnsTheFirstResult` and more |
+| no lookup after a conflict | `theSameOperationOnTwoReplicasAtOnceWritesOnce` |
+| a different request under the ID is replayed, or the caller is left out of the hash | `theSameOperationIdWithADifferentRequestIsRefused` |
+| an operation ID needs no precondition | `anIncompleteIntentIsInvalid` |
+| a copied list is left in place | `anOperationCopiedFromAnotherObjectIsNotReplayed` |
+| 15 operations kept | `aRetryWhoseIdWasForgottenIsAbortedAndNotAppliedAgain` |
+| no byte bound | `theRememberedOperationsStayBoundedInBytes`, `anOperationTooLongToRememberIsRefusedBeforeAnythingIsWritten` |
+| a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |
+
+On kind, `hack/model-release/grpc-runs/20261222052636-28273-tenant/`: a release naming a generation the object had left was `ABORTED`; an
+operation retried after the API's JVM was killed with SIGKILL returned the first answer byte for byte at the same
+generation; the same ID with another storage URI was `INVALID_ARGUMENT`; and one operation sent six times at once to two
+API Pods gave six equal answers and one new generation.
+In the step that kills the API as soon as the write is seen, the caller had already been answered
+(`killed_call_had_been_answered`), so that run does not show a lost answer.
