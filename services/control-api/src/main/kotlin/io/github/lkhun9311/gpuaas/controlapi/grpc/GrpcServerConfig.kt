@@ -15,6 +15,7 @@ import io.grpc.Server
 import io.grpc.ServerBuilder
 import io.grpc.ServerInterceptors
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -27,6 +28,13 @@ import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+
+/** A service with work left over from calls it has already answered. */
+interface DrainsOnStop {
+
+    /** Returns when that work is done, or after [atMost]. */
+    fun drain(atMost: Duration)
+}
 
 /**
  * The services and the interceptor every gRPC server here carries, production's and the tests' alike.
@@ -129,6 +137,8 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
         if (!s.awaitTermination(props.maxCallDuration.toMillis(), TimeUnit.MILLISECONDS)) {
             s.shutdownNow()
         }
+        // Spring closes the database after this, so what an answered call still has to write is waited for here.
+        services.services.filterIsInstance<DrainsOnStop>().forEach { it.drain(props.maxCallDuration) }
         server = null
     }
 

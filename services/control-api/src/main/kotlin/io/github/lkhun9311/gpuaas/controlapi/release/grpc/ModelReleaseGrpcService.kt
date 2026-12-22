@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
 import io.github.lkhun9311.gpuaas.controlapi.grpc.CALLER
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
+import io.github.lkhun9311.gpuaas.controlapi.grpc.DrainsOnStop
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.CreateReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
@@ -37,7 +38,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,7 +60,7 @@ class ModelReleaseGrpcService(
     private val calls: ClusterCalls,
     private val maxStream: Duration,
     private val pollInterval: Duration,
-) : ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineImplBase() {
+) : ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineImplBase(), DrainsOnStop {
 
     private val log = LoggerFactory.getLogger(ModelReleaseGrpcService::class.java)
 
@@ -79,6 +82,14 @@ class ModelReleaseGrpcService(
         val intent = ReleaseIntent(request.uid, request.generation, request.operationId)
         val attempt = ReleaseAttempt.rollback(writer(), ref.namespace, ref.name, intent)
         return recorded(attempt) { releases.rollback(attempt) }
+    }
+
+    /** Waits for the records of calls already answered, while the database they go to is still open. */
+    override fun drain(atMost: Duration) {
+        runBlocking {
+            withTimeoutOrNull(atMost.toMillis()) { records.coroutineContext.job.children.forEach { it.join() } }
+                ?: log.warn("release records were still being written after {} at shutdown", atMost)
+        }
     }
 
     /** The interceptor lets no call through without a caller, and a write without one could not be recorded. */

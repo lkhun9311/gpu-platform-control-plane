@@ -9,6 +9,8 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerLifecycle
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
@@ -30,6 +32,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenant
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.grpc.Status
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -271,6 +274,37 @@ class ReleaseAuditTest : PostgresTest() {
         awaitOutcome()
         assertThat(outcomes().map { "${it.text("code")} ${it.text("effect")}" }).containsExactly("OK APPLIED")
         assertThat(records.get()).isEqualTo(1)
+    }
+
+    /**
+     * A refusal is answered while its record still waits, and the server is told to stop.
+     * A refused call has no intent, so nothing could complete the record after the process, and its database, are gone.
+     */
+    @Test
+    fun aRecordStillWaitingIsWrittenBeforeTheServerStops() {
+        val slow = object : ReleaseJournal by journal {
+            override fun complete(attempt: ReleaseAttempt, code: String) {
+                Thread.sleep(2_500)
+                journal.complete(attempt, code)
+            }
+        }
+        val service = ModelReleaseGrpcService(
+            ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal),
+            slow, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
+        )
+        val lifecycle = GrpcServerLifecycle(GrpcServices(listOf(service), production.auth), GrpcProperties(port = 0))
+        lifecycle.start()
+        val channel = NettyChannelBuilder.forAddress("127.0.0.1", lifecycle.port).usePlaintext().build()
+        try {
+            stub = ModelReleaseServiceCoroutineStub(channel)
+            assertCode(statusOf { create("r2", user = "victor") }, Status.Code.PERMISSION_DENIED)
+            assertThat(outcomes()).isEmpty()
+        } finally {
+            channel.shutdownNow()
+            lifecycle.stop()
+        }
+
+        assertThat(outcomes().map { it.text("code") }).containsExactly("PERMISSION_DENIED")
     }
 
     /** With a journal that answers, the record is there when the caller is, however little time the call had. */
