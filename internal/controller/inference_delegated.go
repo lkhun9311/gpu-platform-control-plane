@@ -182,16 +182,16 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		gone, err := r.removeDelegatedRouting(ctx, c, infd)
 		switch {
 		case err != nil:
-			return 0, errors.Join(err, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedSyncError, err.Error()))
+			return 0, errors.Join(err, r.delegatedNotReady(ctx, infd, reasonDelegatedSyncError, err.Error()))
 		case !gone:
-			return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedRemoving,
+			return delegatedRemovalPoll, r.delegatedNotReady(ctx, infd, reasonDelegatedRemoving,
 				"waiting for the InferencePool to go before its endpoint picker does")
 		}
 		return 0, r.clearDelegatedCondition(ctx, infd)
 	}
 
 	if !recorded {
-		if err := r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonPickerNotReady, "rendering the InferencePool and its endpoint picker"); err != nil {
+		if err := r.delegatedNotReady(ctx, infd, reasonPickerNotReady, "rendering the InferencePool and its endpoint picker"); err != nil {
 			return 0, err
 		}
 	}
@@ -200,15 +200,15 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 	var terminating *delegatedTerminatingError
 	switch {
 	case errors.As(err, &conflict):
-		return delegatedResync, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedConflict, conflict.Error())
+		return delegatedResync, r.delegatedNotReady(ctx, infd, reasonDelegatedConflict, conflict.Error())
 	case errors.Is(err, errPoolCRDMissing):
-		return delegatedResync, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonPoolCRDMissing, errPoolCRDMissing.Error())
+		return delegatedResync, r.delegatedNotReady(ctx, infd, reasonPoolCRDMissing, errPoolCRDMissing.Error())
 	case errors.Is(err, errEnginesOnOldPort):
-		return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonEnginesRollingOut, errEnginesOnOldPort.Error())
+		return delegatedRemovalPoll, r.delegatedNotReady(ctx, infd, reasonEnginesRollingOut, errEnginesOnOldPort.Error())
 	case errors.As(err, &terminating):
-		return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedRemoving, terminating.Error())
+		return delegatedRemovalPoll, r.delegatedNotReady(ctx, infd, reasonDelegatedRemoving, terminating.Error())
 	case err != nil:
-		return 0, errors.Join(err, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedSyncError, err.Error()))
+		return 0, errors.Join(err, r.delegatedNotReady(ctx, infd, reasonDelegatedSyncError, err.Error()))
 	}
 	status, reason, msg := pickerState(picker)
 	return delegatedResync, r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
@@ -374,10 +374,10 @@ func (r *InferenceDeploymentReconciler) removeDelegatedRouting(ctx context.Conte
 	return true, nil
 }
 
-// setDelegatedCondition records the condition, and writes the status only when it changed.
-func (r *InferenceDeploymentReconciler) setDelegatedCondition(ctx context.Context, infd *platformv1.InferenceDeployment, status metav1.ConditionStatus, reason, msg string) error {
+// delegatedNotReady records why the pool or its picker is not in place, and writes the status only when that changed.
+func (r *InferenceDeploymentReconciler) delegatedNotReady(ctx context.Context, infd *platformv1.InferenceDeployment, reason, msg string) error {
 	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
-		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, status, reason, msg))
+		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, metav1.ConditionFalse, reason, msg))
 	})
 }
 

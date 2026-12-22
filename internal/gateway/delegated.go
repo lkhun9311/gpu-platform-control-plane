@@ -369,6 +369,31 @@ func (s *Server) place(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	return placement{targets: targets}, nil
 }
 
+// placeAndReserve settles where an admitted request goes and takes its in-flight slot, or answers it and returns false.
+//
+// The picker is asked before the slot is taken, because a slot stands for a request being served and this one may yet be refused.
+// So a slow picker costs a tenant none of its cap, whose reservation stays the last refusal.
+// The placement and the lease are always safe to give back.
+func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model, rid string) (placement, InflightLease, bool) {
+	st := rs.child(spanPick, "pick")
+	pl, err := s.place(st.ctx, w, r, targets, tenant, model)
+	st.endWith(err)
+	if err != nil {
+		s.refusePick(rs.ctx, w, tenant, model, rid, err)
+		return placement{}, noLease{}, false
+	}
+	lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, rid)
+	if !ok {
+		return pl, noLease{}, false
+	}
+	if err := s.repick(rs.ctx, r, &pl); err != nil {
+		s.refusePick(rs.ctx, w, tenant, model, rid, err)
+		return pl, lease, false
+	}
+	pl.announce(w, tenant, model)
+	return pl, lease, true
+}
+
 // repick confirms the pick once more after the steps between it and the proxy, and asks again if its engine has gone.
 func (s *Server) repick(ctx context.Context, r *http.Request, pl *placement) error {
 	if pl.pick == nil || s.confirmPick(ctx, pl.targets[0], pl.pick) == nil {

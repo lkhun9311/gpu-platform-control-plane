@@ -224,7 +224,7 @@ func sliceFor(ns, service, pod, addr string, ready bool) *discoveryv1.EndpointSl
 	n, err := strconv.Atoi(port)
 	Expect(err).NotTo(HaveOccurred())
 	return &discoveryv1.EndpointSlice{
-		ObjectMeta:  metav1.ObjectMeta{Namespace: ns, Name: service + "-" + pod, Labels: map[string]string{discoveryv1.LabelServiceName: service}},
+		Namespace: ns, Name: service + "-" + pod, Labels: map[string]string{discoveryv1.LabelServiceName: service},
 		AddressType: discoveryv1.AddressTypeIPv4,
 		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{host}, Conditions: discoveryv1.EndpointConditions{Ready: new(ready)},
 			TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: pod, UID: types.UID("uid-" + pod)}}},
@@ -250,8 +250,8 @@ var _ = Describe("delegated traffic", func() {
 		GinkgoHelper()
 		s = newAdmissionServer("", tierStandard, AdmissionOff, nil)
 		objs := []client.Object{
-			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: testSecret, Namespace: testGatewayNS}, Data: map[string][]byte{testKey: []byte(testTenant)}},
-			&platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS,
+			&corev1.Secret{Name: testSecret, Namespace: testGatewayNS, Data: map[string][]byte{testKey: []byte(testTenant)}},
+			&platformv1.GPUQuotaPolicy{Name: "p", Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS,
 				RateLimit: &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 60000, Burst: 1000}}},
 			infd, sliceFor(testTenantNS, name, "chat-a", a.addr, true), sliceFor(testTenantNS, name, "chat-b", b.addr, true),
 		}
@@ -422,8 +422,7 @@ var _ = Describe("delegated traffic", func() {
 		})
 
 		It("is asked about again when the engine stopped being ready after the pick", func() {
-			var p *fakePicker
-			p = startPicker(func(_ context.Context, n int, _ pickAsk) *extprocv3.ProcessingResponse {
+			p := startPicker(func(_ context.Context, n int, _ pickAsk) *extprocv3.ProcessingResponse {
 				if n > 1 {
 					return names(b.addr)
 				}

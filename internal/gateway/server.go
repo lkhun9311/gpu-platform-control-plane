@@ -930,29 +930,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.refuseAdmission(w, tenant, meta.Model, reason)
 		return
 	}
-	// The endpoint picker is asked before the in-flight slot is taken, because a slot stands for a request being served and this one may yet be refused.
-	pk := rs.child(spanPick, "pick")
-	pl, err := s.place(pk.ctx, w, r, targets, tenant, meta.Model)
-	pk.endWith(err)
-	// Read at the end, because the pick may be replaced below; a pick that was finished is left as it is.
-	defer func() { pl.abandon() }()
-	if err != nil {
-		s.refusePick(ctx, w, tenant, meta.Model, rid, err)
-		return
-	}
-	targets = pl.targets
-	// The in-flight reservation is the last refusal, so a request any earlier stage refused never held one.
-	// Released on every way out, after the watch below stops, because defers run in reverse.
-	lease, ok := s.acquireInflight(ctx, w, tenant, meta.Model, rid)
+	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
+	pl, lease, ok := s.placeAndReserve(rs, w, r, targets, tenant, meta.Model, rid)
+	// Both run on every way out, the pick last: one that was finished below is left as it is.
+	defer pl.abandon()
+	defer lease.Release()
 	if !ok {
 		return
 	}
-	defer lease.Release()
-	if err := s.repick(ctx, r, &pl); err != nil {
-		s.refusePick(ctx, w, tenant, meta.Model, rid, err)
-		return
-	}
-	pl.announce(w, tenant, meta.Model)
+	targets = pl.targets
 
 	// Bound only after admission, so a refused request is never rewritten, and before the handoff, so every attempt on
 	// every backend carries the same priority.

@@ -10,7 +10,6 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,7 +25,7 @@ var _ = Describe("the endpoint selection in force", func() {
 	BeforeEach(func() {
 		n++
 		if n == 1 {
-			Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+			Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: ns})).To(Succeed())
 		}
 		key = types.NamespacedName{Namespace: ns, Name: "chat" + strings.Repeat("x", n)}
 		Expect(k8sClient.Create(ctx, delegatedInfD(ns, key.Name, delegatedMode))).To(Succeed())
