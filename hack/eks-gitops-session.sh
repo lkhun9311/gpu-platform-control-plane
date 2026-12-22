@@ -2029,7 +2029,10 @@ print(f"the collector requests {need}m: {report}")
   log "study: $STUDY, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
   # The GPU case buys exactly what the prefix study buys and differs only in what runs on the two nodes.
   if [[ "$STUDY" == gpucase ]]; then
-    if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE="$GPUCASE_RESERVE" \
+    # The case ends a scale-down before GPU_DEADLINE, so train_down releases the cards before the watchdog removes them.
+    # PREFIX_GPU_BUDGET counted WAIT_GPU_GONE and the scale-down's requests once, and this is where they are kept.
+    GPUCASE_DEADLINE=$((GPU_DEADLINE - WAIT_GPU_GONE - SESSION_SCALE_DOWN_EXTRA))
+    if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPUCASE_DEADLINE" TEARDOWN_RESERVE="$GPUCASE_RESERVE" \
       bash hack/eks-serve/gpu-case/run.sh >>"$EXDIR/session.log" 2>&1; then
       ok "gpu case: $(head -1 "$EXDIR/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict file')"
     else

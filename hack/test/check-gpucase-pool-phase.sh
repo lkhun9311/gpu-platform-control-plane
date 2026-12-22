@@ -678,6 +678,16 @@ for runner in hack/eks-serve/pool-study/run.sh hack/eks-serve/prefix-route-study
 done
 
 say "a phase that spends its whole allowance leaves every later phase its own, in every order of the phases"
+# The whole chain in one place: the watchdog's GPU deadline, the session's scale-down before it, the case's deadline the
+# session passes, each phase's hard deadline inside that, and each phase's runner, handoffs and calls inside its own.
+# Every term is read from the session and run.sh, so a link that moves in either file is checked here.
+session=hack/eks-gitops-session.sh
+session_waits="$(grep -E '^(WAIT_GPU_NODE|WAIT_GPU_PLUGIN|WAIT_GPU_GONE)=|^SESSION_SCALE_DOWN_EXTRA=' "$session")"
+gpu_min_line="$(grep -m1 -E '^ +gpu_min=\$\(\(\(PREFIX_GPU_BUDGET' "$session" | sed 's/^ *//')"
+case_deadline_lines="$(grep -E '^ +GPUCASE_DEADLINE=' "$session" | sed 's/^ *//')"
+case_deadline_expr="$(grep -B1 'bash hack/eks-serve/gpu-case/run.sh' "$session" | sed -nE 's/.*STUDY_DEADLINE="([^"]+)".*/\1/p')"
+[[ -n "$session_waits" && -n "$gpu_min_line" && -n "$case_deadline_expr" ]] ||
+	bad "the session's waits, GPU deadline or case deadline were not found in $session"
 # Every order the session admits: routing and routing2x2 never together, and owui never after pool or Triton.
 orders=()
 perm() {
@@ -693,9 +703,32 @@ for o in "${orders[@]}"; do
 	admitted=$((admitted + 1))
 	# Each phase starts the second the one before reaches its hard deadline, the case starting as late as the session
 	# allows, and spends every term of its allowance; the internal deadlines must nest inside it.
-	why=$(HERE=hack/eks-serve/gpu-case PHASES="$o" bash -c "$run_block"'
-		D=1000000000
+	why=$(HERE=hack/eks-serve/gpu-case PHASES="$o" GPUCASE_PHASES="$o" bash -c "$session_waits"'
+		die() { echo "die: $*"; exit 1; }
+		'"$session_block"'
+		'"$run_block"'
 		total=0; for p in $PHASES; do total=$((total + $(phase_cost "$p"))); done
+		# The watchdog removes the nodes at GPU_DEADLINE, armed gpu_min minutes before it, just before the purchase.
+		GPU_DEADLINE=1000000000
+		'"$gpu_min_line"'
+		armed=$((GPU_DEADLINE - gpu_min * 60))
+		'"$case_deadline_lines"'
+		D='"$case_deadline_expr"'
+		# The scale-down the session runs after the case must end before the watchdog takes the nodes.
+		((D + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA <= GPU_DEADLINE)) ||
+			{ echo "the case may run to $((D + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA - GPU_DEADLINE)) s into the scale-down the watchdog cuts"; exit 1; }
+		# Exactly once on each side: the case gives up one scale-down, and the budget bought one, no more and no less.
+		((GPU_DEADLINE - D == WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA)) ||
+			{ echo "the case deadline keeps $((GPU_DEADLINE - D)) s for the scale-down, not $((WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))"; exit 1; }
+		bought=$PREFIX_GPU_BUDGET gone=$WAIT_GPU_GONE
+		WAIT_GPU_GONE=0
+		'"$session_block"'
+		((bought - PREFIX_GPU_BUDGET == gone)) ||
+			{ echo "the budget counts $((bought - PREFIX_GPU_BUDGET)) s of scale-down, not WAIT_GPU_GONE once"; exit 1; }
+		WAIT_GPU_GONE=$gone PREFIX_GPU_BUDGET=$bought
+		# The case starts once the nodes have joined and qualified, at worst, and still fits every phase it was bought for.
+		((armed + WAIT_GPU_NODE + WAIT_GPU_PLUGIN + total <= D)) ||
+			{ echo "the phases do not fit between the nodes qualifying and the case deadline"; exit 1; }
 		STUDY_DEADLINE=$D
 		now=$((D - total))
 		for p in $PHASES; do
