@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -262,7 +263,15 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 	It("admits exactly the cap across three stores racing for it", func() {
 		prefix := uniquePrefix()
 		warm(prefix)
-		stores := []*redisInflight{store(redisAddr, prefix, 5*time.Second), store(redisAddr, prefix, 5*time.Second), store(redisAddr, prefix, 5*time.Second)}
+		// The property is the count, not the speed, so every call may take as long as a loaded machine makes it.
+		// At the other specs' 100 ms, 150 calls that all dial at once ran out of time on a CI runner under the race detector, and each that did was refused, never admitted.
+		var stores []*redisInflight
+		for range 3 {
+			s, err := newRedisInflight(RedisInflightConfig{Addr: redisAddr, KeyPrefix: prefix, Timeout: 15 * time.Second, LeaseTTL: 90 * time.Second})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(s.Close)
+			stores = append(stores, s)
+		}
 		var admitted, failed atomic.Int64
 		var mu sync.Mutex
 		var leases []InflightLease
@@ -295,6 +304,112 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 			l.Release()
 		}
 		Expect(held(prefix, "t")).To(BeZero(), "a release left its reservation behind")
+	})
+
+	// The caller of a failed acquire serves nothing under the reservation Redis made, and nobody else knows its id.
+	// Left alone it counts against the tenant for a whole TTL, and requests under the cap are refused with 429.
+	// Mutations that turn this red: do not take it back, or try only once.
+	DescribeTable("takes back a slot whose reply came too late", func(cut time.Duration) {
+		prefix := uniquePrefix()
+		warm(prefix)
+		p := newSwitchProxy(redisAddr)
+		slow := store(p.addr(), prefix, 20*time.Second)
+		// Loaded and connected beforehand, so the late reply is the reservation's own.
+		Expect(acquireScript.Load(ctx, admin).Err()).To(Succeed())
+		Expect(slow.client.Ping(ctx).Err()).To(Succeed())
+		p.delay.Store(int64(300 * time.Millisecond))
+		if cut > 0 {
+			// Redis has the reservation by then and its reply is still held, so the first attempts to take it back find no Redis.
+			time.AfterFunc(50*time.Millisecond, func() { p.cut.Store(true) })
+			time.AfterFunc(cut, func() { p.cut.Store(false) })
+		}
+		_, _, _, err := slow.Acquire(ctx, "t", 1)
+		Expect(err).To(HaveOccurred())
+		// The slowness passes; while it lasts, no new connection gets through its handshake either.
+		p.delay.Store(0)
+		// Only the acquire script writes this record, so Redis did run it although its caller was told otherwise.
+		Expect(admin.Exists(ctx, prefix+"ttl").Val()).To(Equal(int64(1)))
+		Eventually(func() int64 { return held(prefix, "t") }, 3*time.Second, 20*time.Millisecond).Should(BeZero(),
+			"a slot nobody serves under is held until its lease expires")
+		l, out, _, err := store(redisAddr, prefix, 20*time.Second).Acquire(ctx, "t", 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(inflightAdmitted))
+		l.Release()
+	},
+		Entry("at the first attempt", time.Duration(0)),
+		Entry("once Redis can be reached again", 250*time.Millisecond),
+	)
+
+	// Looking for reservations that cannot exist would crowd out those that do.
+	// Mutation that turns this red: take back after every failed acquire.
+	It("looks for nothing after an acquire that was never sent", func() {
+		prefix := uniquePrefix()
+		warm(prefix)
+		p := newSwitchProxy(redisAddr)
+		r := store(p.addr(), prefix, 20*time.Second)
+		idle := func() bool {
+			r.lateMu.Lock()
+			defer r.lateMu.Unlock()
+			return len(r.late) == 0 && !r.cleaning
+		}
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, _, err := r.Acquire(gone, "t", 1)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(idle()).To(BeTrue(), "the client had left before a connection was had")
+		late, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		defer cancel()
+		_, _, _, err = r.Acquire(late, "t", 1)
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(idle()).To(BeTrue(), "the wait for a connection had run out")
+		nobody := store("127.0.0.1:1", prefix, 20*time.Second)
+		_, _, _, err = nobody.Acquire(ctx, "t", 1)
+		Expect(err).To(HaveOccurred())
+		nobody.lateMu.Lock()
+		defer nobody.lateMu.Unlock()
+		Expect(nobody.cleaning).To(BeFalse(), "Redis is down, and no call reached it")
+	})
+
+	// Mutation that turns this red: put every retry back however many have come since.
+	It("never looks for more than its bound at once, retries included", func() {
+		p := newSwitchProxy(redisAddr)
+		p.cut.Store(true)
+		r := store(p.addr(), uniquePrefix(), 20*time.Second)
+		// As many acquires fail during each round trip as there is room for.
+		watch := &removals{during: func() {
+			for i := range takeBackPending {
+				r.takeBack("k", strconv.Itoa(i))
+			}
+		}}
+		r.client.AddHook(watch)
+		r.takeBack("k", "first")
+		Eventually(watch.calls.Load, 3*time.Second).Should(BeNumerically(">=", 3))
+		Expect(watch.largest.Load()).To(BeNumerically("<=", takeBackPending))
+	})
+
+	// Every acquire during a slow spell fails, and what cleans up after them must leave the connections to the renewals.
+	// Mutation that turns this red: start one cleanup for each failed acquire.
+	It("cleans up after many failed acquires one round trip at a time", func() {
+		prefix := uniquePrefix()
+		warm(prefix)
+		p := newSwitchProxy(redisAddr)
+		r, err := newRedisInflight(RedisInflightConfig{Addr: p.addr(), KeyPrefix: prefix, Timeout: 100 * time.Millisecond, LeaseTTL: 20 * time.Second})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(r.Close)
+		watch := &removals{}
+		r.client.AddHook(watch)
+		for i := range 60 {
+			key := prefix + "t:t"
+			Expect(admin.ZAdd(ctx, key, redis.Z{Score: float64(time.Now().Add(20 * time.Second).UnixMicro()), Member: i}).Err()).To(Succeed())
+			r.takeBack(key, strconv.Itoa(i))
+		}
+		Eventually(func() int64 { return held(prefix, "t") }, 3*time.Second, 20*time.Millisecond).Should(BeZero())
+		Expect(watch.most.Load()).To(Equal(int32(1)))
+		Eventually(func() bool {
+			r.lateMu.Lock()
+			defer r.lateMu.Unlock()
+			return r.cleaning
+		}, 3*time.Second).Should(BeFalse(), "the cleanup goroutine outlived its work")
 	})
 
 	// A fresh or wiped Redis refuses for one TTL, so a request admitted before the wipe is not double-counted out.
@@ -479,3 +594,43 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 		Expect(err).To(HaveOccurred())
 	})
 })
+
+// removals counts the calls removing reservations that are under way at once; a new connection's own handshake is not one.
+type removals struct {
+	now, most, calls, largest atomic.Int32
+	// during runs inside the first few calls, when set.
+	during func()
+}
+
+func (c *removals) around(first redis.Cmder, call func() error) error {
+	if first.Name() != "zrem" {
+		return call()
+	}
+	n := c.now.Add(1)
+	defer c.now.Add(-1)
+	for m := c.most.Load(); n > m && !c.most.CompareAndSwap(m, n); m = c.most.Load() {
+	}
+	return call()
+}
+
+func (c *removals) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (c *removals) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		return c.around(cmd, func() error { return next(ctx, cmd) })
+	}
+}
+
+func (c *removals) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		return c.around(cmds[0], func() error {
+			if c.calls.Add(1) <= 4 && c.during != nil {
+				c.during()
+			}
+			if n := int32(len(cmds)); n > c.largest.Load() { //nolint:gosec // a pipeline of this test
+				c.largest.Store(n)
+			}
+			return next(ctx, cmds)
+		})
+	}
+}
