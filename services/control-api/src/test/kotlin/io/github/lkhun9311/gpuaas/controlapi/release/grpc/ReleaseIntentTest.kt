@@ -1315,19 +1315,57 @@ class ReleaseIntentTest : PostgresTest() {
             cluster.deployment(name)
             runBlocking { stub.send("r2", "", 0, "", name = name) }
             cluster.ready(name)
-            val annotations = cluster.get(name).metadata.annotations
             // The two records of a release named as this one is, without anything kept beside them.
-            val plain = annotations.entries.sumOf { (key, value) ->
-                val record = MAPPER.readTree(value) as ObjectNode
-                record.remove("standing")
-                key.length + MAPPER.writeValueAsString(record).length
-            }
+            val plain = annotationBytes(name) - noteBytes(name)
             val key = "example.com/webhook"
             fill(name, ANNOTATION_LIMIT - plain - (if (webhook == 0) 0 else webhook + key.length) - 8)
-            val adding = admitting { if (webhook == 0) it else annotate(it, key, "w".repeat(webhook)) }
+            val updates = AtomicInteger()
+            val adding = admitting {
+                updates.incrementAndGet()
+                if (webhook == 0) it else annotate(it, key, "w".repeat(webhook))
+            }
 
             assertThat(runBlocking { adding.send("r3", "", 0, "", name = name) }.current.releaseId).describedAs(name).isEqualTo("r3")
+            // Without the webhook the room is known, so the note is left out at once and nothing is refused first.
+            assertThat(updates.get()).describedAs("$name: updates sent").isEqualTo(if (webhook == 0) 1 else 2)
         }
+    }
+
+    /** The room is counted in bytes, and a name outside ASCII takes more of them than it has characters. */
+    @Test
+    fun aNameOutsideAsciiIsMeasuredInBytes() {
+        stub.sendImage("", "", 0, "", storage = "stub://chat/r2", id = "\u00e9".repeat(4_000))
+        cluster.ready()
+        // After the rollback one short record is left, and beside it room for the name in characters and not in bytes.
+        fill("chat", ANNOTATION_LIMIT - HEADROOM - 6_000 - 1_000)
+        val updates = AtomicInteger()
+        val adding = admitting {
+            updates.incrementAndGet()
+            annotate(it, "example.com/webhook", "w".repeat(HEADROOM - 1_000))
+        }
+
+        runBlocking {
+            adding.rollbackRelease(
+                rollbackReleaseRequest {
+                    deployment = deploymentRef {
+                        namespace = "serving-a"
+                        name = "chat"
+                    }
+                },
+                basic("alice"),
+            )
+        }
+
+        assertThat(updates.get()).isEqualTo(1)
+        assertThat(cluster.serves()).isEqualTo("stub://chat/r1")
+    }
+
+    /** What the note of the release that served takes inside the release annotation. */
+    private fun noteBytes(name: String): Int {
+        val value = cluster.get(name).metadata.annotations.getValue(RELEASE_ANNOTATION)
+        val record = MAPPER.readTree(value) as ObjectNode
+        record.remove("standing")
+        return value.toByteArray().size - MAPPER.writeValueAsBytes(record).size
     }
 
     /**
@@ -1484,7 +1522,8 @@ class ReleaseIntentTest : PostgresTest() {
     fun anOperationIsWrittenOnlyWhereItsRecordFitsBesideOtherAnnotations() {
         cluster.deployment("plain")
         runBlocking { stub.send("r2", cluster.uid("plain"), cluster.generation("plain"), "op-1", name = "plain") }
-        val room = ANNOTATION_LIMIT - HEADROOM - annotationBytes("plain")
+        // The note of what served is for answers alone, so the record of an operation does not wait for its room.
+        val room = ANNOTATION_LIMIT - HEADROOM - annotationBytes("plain") + noteBytes("plain")
 
         cluster.deployment("fits")
         fill("fits", room)

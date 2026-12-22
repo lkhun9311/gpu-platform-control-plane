@@ -107,7 +107,8 @@ A release that changed nothing did not rename what serves, so a model goes on un
 For that the `release` annotation also notes the generation the call found and a digest of the release that served
 there, and repeats its name only where the rollback target does not hold it already.
 A name is used only when the digest matches it and the live spec, and the model is never read from an annotation.
-The note is about a hundred bytes and is for the answers alone: it is left out where a release needs the room.
+The note is about a hundred bytes and is for the answers alone, so it is left out where a release or the history needs
+the room.
 The first answer is taken from the same table, applied to the object the apiserver returned.
 When that says unknown, the caller still gets the returned object, which is certain, with an empty `operation_id`
 because a retry will not be answered.
@@ -187,7 +188,7 @@ the defect.
 | a rollback target that admission dropped is reported | `aRollbackTargetAdmissionDroppedIsNotReported` |
 | the history is read only beside the `release` annotation, or without its own UID | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`, `anOperationRestoredOntoASuccessorIsAborted` |
 | a release that changed nothing is named as it was sent, or the object's own name for it is not compared | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
-| the note of what served repeats a name, or is kept where there is no room | `aReleaseWithoutAnIdFitsWhereItsTwoRecordsFit`, `whatThisApiAddsForItselfNeverRefusesARelease` |
+| the note of what served repeats a name, or is kept where there is no room | `aReleaseWithoutAnIdFitsWhereItsTwoRecordsFit`, `whatThisApiAddsForItselfNeverRefusesARelease`, `aNameOutsideAsciiIsMeasuredInBytes` |
 | the note is trusted without its digest | `aModelIsNeverTakenFromTheAnnotation`, `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
 | an unknown outcome is left to the precondition | `aRetryOfAnUnknownOutcomeAtTheExpectedGenerationWritesNothing` |
 | a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |

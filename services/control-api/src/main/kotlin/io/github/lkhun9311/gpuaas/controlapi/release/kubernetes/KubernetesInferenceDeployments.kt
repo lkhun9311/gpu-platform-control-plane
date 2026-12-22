@@ -169,15 +169,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         } else {
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
         }
-        // Admission can turn this write into no change, and what serves is then still what was read, under its name.
-        // That name is for this API's own answers, so it is kept only where it takes no room a release needs.
-        val withStanding = withStanding(plain, read, previous)
-        if (withStanding.length - plain.length <= roomFor(annotations)) {
-            annotations[RELEASE_ANNOTATION] = withStanding
-        }
         // The list is always written from what was read as this object's own, also when this write adds nothing, so one
         // copied from another object does not stay.
-        // It is written last, because it takes only the room every other annotation leaves.
+        // It takes only the room every other annotation leaves.
         // The operations read are written with the generation worked out from that read, which was the last chance to
         // see the object as the newest of them left it.
         annotations.remove(OPERATIONS_ANNOTATION)
@@ -189,6 +183,13 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             // It names the object's generation, which a tenant that lost the namespace during this read must not learn.
             beforeUpdate.run()
             throw e
+        }
+        // Admission can turn this write into no change, and what serves is then still what was read, under its name.
+        // That name is for this API's own answers, so it takes only the room that the release and the history leave.
+        val withStanding = withStanding(plain, read, previous)
+        val left = roomFor(annotations) - (history?.let { OPERATIONS_ANNOTATION.length + it.toByteArray().size } ?: 0)
+        if (withStanding.toByteArray().size - plain.toByteArray().size <= left) {
+            annotations[RELEASE_ANNOTATION] = withStanding
         }
         return try {
             send(read, obj, history, beforeUpdate)
