@@ -337,18 +337,17 @@ r=fail
 check picked "$r" "$facts"
 
 log "== who may reach the picker"
-# curl leaves with 7 or 28 when the connection is refused or dropped; any other code means it connected.
+# The picker's gRPC server answers a plain HTTP/2 GET with a status, so a status is proof of reaching it and curl's exit 7 or 28 is a refused or dropped connection.
+# Anything else, a failed exec or lookup among them, decides neither and fails the check.
 reach() {
-  k -n "$1" exec "$2" -- curl -sk -o /dev/null --http2 --max-time 5 "https://chat-epp.$A.svc:9002/" >/dev/null 2>&1
-  echo $?
+  k -n "$1" exec "$2" -- curl -sk -o /dev/null -w '{"status":"%{http_code}","curlExit":%{exitcode}}' --http2 --max-time 5 "https://chat-epp.$A.svc:9002/" 2>>"$LOG"
 }
 trainer=$(reach "$A" trainer)
 gatewaypod=$(reach "$EDGE" client)
 r=fail
-if [ "$trainer" = 28 ] || [ "$trainer" = 7 ]; then
-  [ "$gatewaypod" != 28 ] && [ "$gatewaypod" != 7 ] && r=pass
-fi
-check network "$r" "$(jq -cn --argjson t "$trainer" --argjson g "$gatewaypod" '{trainerCurlExit: $t, gatewayCurlExit: $g}')"
+if [ "$(jq '.status == "000" and (.curlExit == 7 or .curlExit == 28)' <<<"${trainer:-null}")" = true ] &&
+  [ "$(jq '.status != "000" and .curlExit == 0' <<<"${gatewaypod:-null}")" = true ]; then r=pass; fi
+check network "$r" "$(jq -cn --argjson t "${trainer:-null}" --argjson g "${gatewaypod:-null}" '{trainer: $t, gateway: $g}')"
 
 mode() { run k -n "$A" patch inferencedeployment chat --type=merge -p "{\"spec\":{\"endpointSelection\":\"$1\"}}" || die "set $1"; }
 # wait_off SECONDS prints how many of the five are left.
