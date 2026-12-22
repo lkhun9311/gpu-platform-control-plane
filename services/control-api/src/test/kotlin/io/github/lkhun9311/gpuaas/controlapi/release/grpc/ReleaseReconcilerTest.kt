@@ -27,6 +27,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseReconciler
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal.OpenIntent
@@ -204,6 +205,9 @@ class ReleaseReconcilerTest : PostgresTest() {
         assertThat(effectOf(a)).isEqualTo("APPLIED")
         assertThat(outcomesOf(a).single().text("seenAtGeneration")).isNull()
         assertThat(outcomesOf(a).single().text("evidence")).contains("hides its generation")
+        // Admission may have changed what was asked for, so what was asked for is not presented as what was applied.
+        assertThat(outcomesOf(a).single().detail["to"].isNull).isTrue()
+        assertThat(outcomesOf(a).single().detail["requested"]["releaseId"].asText()).isEqualTo("r2")
     }
 
     /**
@@ -252,6 +256,25 @@ class ReleaseReconcilerTest : PostgresTest() {
 
             assertThat(effectOf(a)).describedAs("$before before it").isEqualTo("UNDECIDABLE")
         }
+    }
+
+    /** The entry found no room and the release record did, and that names the attempt as well. */
+    @Test
+    fun anAttemptTheReleaseRecordNamesIsAppliedWithoutAnEntry() {
+        // The same write on another object shows what the release record and its rollback target take.
+        cluster.deployment("$name-probe")
+        service().create(ReleaseAttempt.create(alice, "serving-a", "$name-probe", attempt("r2").requested(), ReleaseIntent.NONE))
+        val records = (cluster.get("$name-probe").metadata.annotations - OPERATIONS_ANNOTATION).entries.sumOf { it.key.length + it.value.length }
+        val key = "example.com/other"
+        cluster.edit(name) { it.metadata.annotations = mutableMapOf(key to "x".repeat(240 * 1024 - records - key.length)) }
+        val a = crashAfterTheWrite("r2")
+        val annotations = cluster.get(name).metadata.annotations
+        assertThat(annotations).doesNotContainKey(OPERATIONS_ANNOTATION)
+        assertThat(annotations[RELEASE_ANNOTATION]).contains(a.id())
+
+        reconciler().reconcile()
+
+        assertThat(effectOf(a)).isEqualTo("APPLIED")
     }
 
     /**

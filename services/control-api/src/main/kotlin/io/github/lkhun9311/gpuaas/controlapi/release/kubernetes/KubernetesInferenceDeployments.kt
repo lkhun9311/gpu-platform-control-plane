@@ -357,6 +357,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
             standingName(annotations[RELEASE_ANNOTATION], specRelease, previous, generation),
             recordMark(all[RELEASE_ANNOTATION], generation),
+            recordedAttempt(annotations[RELEASE_ANNOTATION]).orEmpty(),
             operations,
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
@@ -441,12 +442,18 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         if (record == null) {
             return "none"
         }
-        val attempt = try {
-            ((json.readValue(record, Any::class.java) as? Map<*, *>)?.get("standing") as? Map<*, *>)?.get("attempt")
-        } catch (e: Exception) {
-            null
+        return if (recordedAttempt(record) == null && recordedGeneration(record) > now) {
+            ""
+        } else {
+            digest(mapOf("record" to record)).take(MARK_LENGTH)
         }
-        return if (attempt == null && recordedGeneration(record) > now) "" else digest(mapOf("record" to record)).take(MARK_LENGTH)
+    }
+
+    private fun recordedAttempt(record: String?): String? = try {
+        val m = record?.let { json.readValue(it, Any::class.java) } as? Map<*, *>
+        (m?.get("standing") as? Map<*, *>)?.get("attempt") as? String
+    } catch (e: Exception) {
+        null
     }
 
     private fun recordedGeneration(value: String?): Long = try {

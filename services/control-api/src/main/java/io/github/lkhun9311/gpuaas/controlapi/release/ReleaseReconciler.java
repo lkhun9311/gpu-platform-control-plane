@@ -91,6 +91,10 @@ public class ReleaseReconciler {
                         : new Finding(Effect.APPLIED, o.current(), o.generation(), "the object carries this attempt");
             }
         }
+        if (now.lastAttempt().equals(intent.attempt())) {
+            return new Finding(Effect.APPLIED, null, 0,
+                    "the release record names this attempt, and the object had no room for more about it");
+        }
         // This trusts the release record, as every answer about a release does.
         // A webhook that puts the spec back and also takes the record off, or anybody who restores an old one, leaves the
         // object as it was read, and the accepted write is then called refused.

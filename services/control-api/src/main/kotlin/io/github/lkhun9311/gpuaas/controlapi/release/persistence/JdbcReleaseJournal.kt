@@ -139,14 +139,19 @@ class JdbcReleaseJournal(
                 "settledBy" to "reconciler",
                 "evidence" to evidence,
                 "seenAtGeneration" to generation.takeIf { it != 0L },
-            ) + (observed?.let { mapOf("to" to release(it, 0)) } ?: emptyMap()),
+            ) + when {
+                observed != null -> mapOf("to" to release(observed, 0))
+                // Something was applied and nothing shows what, so the target asked for is kept apart from it.
+                effect == ReleaseAttempt.Effect.APPLIED -> mapOf("to" to null)
+                else -> emptyMap()
+            },
         )
         tx.executeWithoutResult {
             jdbc.sql(
                 """
                 INSERT INTO audit_log (actor, actor_role, action, tenant_id, target_type, target_id, detail)
                 SELECT i.actor, i.actor_role, 'release.outcome', i.tenant_id, i.target_type, i.target_id,
-                       i.detail || CAST(:found AS jsonb)
+                       i.detail || jsonb_build_object('requested', i.detail->'to') || CAST(:found AS jsonb)
                        || jsonb_build_object('code', (SELECT u.detail->>'code' FROM audit_log u
                               WHERE u.action = 'release.unsettled' AND u.detail->>'attempt' = i.detail->>'attempt'
                               ORDER BY u.id LIMIT 1))

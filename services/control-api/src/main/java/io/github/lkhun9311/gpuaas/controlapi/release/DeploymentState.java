@@ -25,6 +25,7 @@ import java.util.Optional;
  *     serving; empty when it did change it, or when the object no longer proves the name
  * @param recordMark changes with every release call the object accepted, whatever became of its spec; "none" before the
  *     first, and empty when the object cannot tell
+ * @param lastAttempt the attempt whose write the object accepted last, or empty when its record does not say
  * @param operations the last writes this API made to this object, oldest first
  * @param deleting whether the object's deletion has begun, which a finalizer can hold off while it stays readable
  */
@@ -46,6 +47,7 @@ public record DeploymentState(
         long recordedGeneration,
         String standingName,
         String recordMark,
+        String lastAttempt,
         List<ReleaseOperation> operations,
         boolean deleting,
         RolloutStatus status) {

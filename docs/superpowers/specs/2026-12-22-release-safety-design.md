@@ -300,6 +300,8 @@ On an `APPLIED` outcome it is the release as the apiserver stored it, because ad
 For a release that changed nothing that is the one that was serving, under its own name.
 A record settled later takes it from the object, and names the generation it was seen at in `seenAtGeneration`, apart
 from the target's own `generation`: the object shows what a generation holds and not who made it.
+Where the object no longer shows the release that was applied, the target is null; `requested` always holds what was
+decided on.
 
 **When the log cannot be written.**
 An intent is given what is left of the call, enforced by Postgres, because the driver ignores an interrupt.
@@ -326,7 +328,7 @@ and the apiserver drops a request after 60 seconds, so the setting may not be sh
 
 | What the object says | Effect recorded |
 |---|---|
-| it carries the attempt | `APPLIED` |
+| its history or its release record carries the attempt | `APPLIED` |
 | it is still at N, with the release record the call read | `NOT_APPLIED` |
 | it carries another attempt decided on that same record | `NOT_APPLIED` |
 | it is still at N, and its release record is another one | `UNDECIDABLE` |
@@ -392,6 +394,7 @@ are shown the same way.
 | outcomes are not unique | `twoReplicasReconcilingAtOnceLeaveOneRecord` and more |
 | the record keeps the release as sent | `anAppliedReleaseIsRecordedAsAdmitted`, `aReleaseThatChangedNothingIsRecordedAsWhatStillServes` |
 | the answer waits for the record without a limit | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit` |
+| the attempt in the release record is not read, or an unseen target is taken from the request | `anAttemptTheReleaseRecordNamesIsAppliedWithoutAnEntry`, `aCrashedWriteFollowedByAnEditIsAppliedAtAnUnknownGeneration` |
 | the intent is not bounded by the call | `aStalledIntentEndsWithTheCall` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 
@@ -408,4 +411,4 @@ On kind, `hack/model-release/grpc-runs/20261222124206-10754-tenant/` ran every s
 
 The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
 No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
-It ran at `1cc6b1c86`, before the bound on a stalled intent, which a unit test covers.
+It ran at `1cc6b1c86`, before the last review fixes to the audit trail, which the unit tests cover.
