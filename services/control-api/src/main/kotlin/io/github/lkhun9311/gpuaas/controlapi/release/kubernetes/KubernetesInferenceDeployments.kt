@@ -1,0 +1,443 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
+
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializationFeature
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource
+import io.fabric8.kubernetes.client.Config
+import io.fabric8.kubernetes.client.ConfigBuilder
+import io.fabric8.kubernetes.client.KubernetesClient
+import io.fabric8.kubernetes.client.KubernetesClientBuilder
+import io.fabric8.kubernetes.client.KubernetesClientException
+import io.fabric8.kubernetes.client.RequestConfigBuilder
+import io.fabric8.kubernetes.client.http.HttpClient
+import io.fabric8.kubernetes.client.http.HttpResponse
+import io.fabric8.kubernetes.client.utils.HttpClientUtils
+import io.fabric8.kubernetes.client.utils.TokenRefreshInterceptor
+import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext
+import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException
+import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException
+import io.github.lkhun9311.gpuaas.controlapi.release.AvailableCondition
+import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
+import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
+import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
+import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
+import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
+import jakarta.annotation.PreDestroy
+import java.time.Instant
+import java.util.Optional
+import org.springframework.stereotype.Component
+
+/** The API group of api/v1 (groupversion_info.go). */
+const val PLATFORM_GROUP = "platform.lkhun9311.github.io"
+
+/** The release this API last wrote into the spec, as JSON. */
+const val RELEASE_ANNOTATION = "$PLATFORM_GROUP/release"
+
+/** The rollback target this API keeps, as JSON; absent when there is none. */
+const val PREVIOUS_RELEASE_ANNOTATION = "$PLATFORM_GROUP/previous-release"
+
+/** The annotation Argo CD 3.x writes on every object it tracks. */
+const val ARGO_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
+
+/** The label Argo CD 2.x writes on every object it tracks, its default tracking method. */
+const val ARGO_INSTANCE_LABEL = "app.kubernetes.io/instance"
+
+/** The port the controller serves on when spec.port is unset (servingPort in inferencedeployment_controller.go). */
+private const val DEFAULT_SERVING_PORT = 8080
+
+/** The label the tenant bundle (config/tenant/bundle.yaml.tmpl) puts on the namespace it makes for a tenant. */
+const val TENANT_LABEL = "$PLATFORM_GROUP/tenant"
+
+val INFERENCE_DEPLOYMENTS: ResourceDefinitionContext = ResourceDefinitionContext.Builder()
+    .withGroup(PLATFORM_GROUP).withVersion("v1").withKind("InferenceDeployment").withPlural("inferencedeployments")
+    .withNamespaced(true).build()
+
+val GPU_QUOTA_POLICIES: ResourceDefinitionContext = ResourceDefinitionContext.Builder()
+    .withGroup(PLATFORM_GROUP).withVersion("v1").withKind("GPUQuotaPolicy").withPlural("gpuquotapolicies")
+    .withNamespaced(false).build()
+
+/**
+ * InferenceDeployments read and written as untyped objects.
+ * The Go types are the schema's only definition, so no Java model is generated beside them to drift; the fields read
+ * here are the few a release touches and the status the controller writes.
+ */
+@Component
+class KubernetesInferenceDeployments(private val client: KubernetesClient) : InferenceDeployments {
+
+    // Trailing content after the first value is an error, so two records run together are not read as the first one.
+    // A field given twice is an error too, so the record is not read as whichever value came last.
+    private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+
+    private val canonical = ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+
+    // Writes go through a client that does not retry.
+    // Fabric8 schedules a 429 or 5xx retry on its own executor, and interrupting the caller at the RPC deadline does
+    // not cancel it, so a retried update could land after the caller was told the release did not happen.
+    // Its token interceptor resends a request answered 401 once it has a new token, outside those retries, with the
+    // same effect, so the writer's own HTTP client carries a token interceptor that never resends.
+    // That interceptor still refreshes the token before a request is sent, so a rotated token does not fail every write.
+    // Reads keep the shared client's retries and resends, because a late read changes nothing.
+    private val writer: KubernetesClient = writerFor(client)
+
+    @PreDestroy
+    fun close() {
+        writer.close()
+    }
+
+    override fun find(namespace: String, name: String): Optional<DeploymentState> =
+        Optional.ofNullable(kube { resource(namespace, name).get() }?.let { toState(it) })
+
+    override fun write(
+        read: DeploymentState,
+        current: ModelRelease,
+        previous: ModelRelease?,
+        beforeUpdate: Runnable,
+    ): DeploymentState {
+        val obj = kube { resource(read.namespace, read.name).get() }
+        // A change since the deciding read is refused here, before the spec is touched, because the spec may no longer
+        // hold what the decision assumed, such as the engine a revision is written into.
+        // The update below still carries the version read, which covers a change after this point.
+        if (obj == null || obj.metadata.resourceVersion != read.version) {
+            // The caller's namespace check runs first, so a tenant that lost the namespace during this read is refused
+            // the same way whether the object was deleted or changed, and learns neither.
+            beforeUpdate.run()
+            if (obj == null) {
+                throw NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
+            }
+            throw ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
+        }
+        // The write carries the version that was read, not the one just fetched, so a change in between is refused by
+        // the apiserver rather than overwritten.
+        obj.metadata.resourceVersion = read.version
+        val spec = obj.map("spec")
+        spec.map("model")["storageUri"] = current.storageUri
+        spec["image"] = current.image
+        if (current.modelRevision.isNotEmpty()) {
+            spec.map("engine").map("vllm")["modelRevision"] = current.modelRevision
+        }
+        val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
+        // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
+        // The object's UID goes beside it too, so a copy of these annotations on another object is not read as history.
+        // So does the generation this update gives the object: the caller writes only a spec that differs, and the
+        // apiserver raises the generation by one for each spec change.
+        // A guess that turns out wrong reads as an outside edit, which refuses a rollback rather than allowing one.
+        annotations[RELEASE_ANNOTATION] =
+            encode(
+                current,
+                (spec["model"] as? Map<*, *>)?.get("name") as? String,
+                runtimeConfig(spec),
+                obj.metadata.uid,
+                (obj.metadata.generation ?: 0L) + 1,
+            )
+        if (previous == null) {
+            annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
+        } else {
+            annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
+        }
+        beforeUpdate.run()
+        // Fabric8 sends the update before it waits on anything that notices an interrupt, so a cancellation that
+        // arrived while the update was prepared is checked here, the last point at which nothing has been sent.
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedException("the call was cancelled before the update was sent")
+        }
+        val sender = boundedWriter()
+        val written = try {
+            kube { sender.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }
+        } catch (e: KubernetesClientException) {
+            throw when (e.code) {
+                409 -> ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
+                404 -> NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
+                // The CRD's own validation, such as the pattern on modelRevision, refused the spec the caller asked for.
+                400, 422 -> InvalidRequestException(e.status?.message ?: "the apiserver refused the release")
+                else -> e
+            }
+        }
+        return toState(written)
+    }
+
+    /**
+     * The writer with what is left of the call's deadline as the update's own HTTP timeout.
+     * Fabric8 waits for the update with a plain future.get(), and an interrupt there only stops the wait: the future is
+     * not cancelled, and Vert.x goes on acquiring a connection and sending the request.
+     * The request's timeout is what Vert.x itself enforces, both on getting a connection and on waiting for an answer,
+     * so a request not sent by the deadline is never sent.
+     * A request already sent may still be applied after the caller gave up, which no client can take back, and that
+     * is what DEADLINE_EXCEEDED tells a caller of a call that changes state: read the object to learn the outcome.
+     */
+    private fun boundedWriter(): KubernetesClient {
+        val remaining = CallDeadline.remainingMillis()
+        if (remaining.isEmpty) {
+            return writer
+        }
+        if (remaining.asLong == 0L) {
+            throw InterruptedException("the call's deadline passed before the update was sent")
+        }
+        val config = writer.configuration.requestConfig
+        val timeout = minOf(remaining.asLong, config.requestTimeout.toLong().takeIf { it > 0 } ?: Long.MAX_VALUE)
+        return writer.newClient(
+            RequestConfigBuilder(config).withRequestRetryBackoffLimit(0).withRequestTimeout(timeout.toInt()).build(),
+        ).adapt(KubernetesClient::class.java)
+    }
+
+    private fun resource(namespace: String, name: String) =
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).withName(name)
+
+    private fun toState(o: GenericKubernetesResource): DeploymentState {
+        val spec: Map<*, *> = o.mapOrNull("spec") ?: emptyMap<String, Any?>()
+        val engine = (spec["engine"] as? Map<*, *>)
+        val revision = ((engine?.get("vllm") as? Map<*, *>)?.get("modelRevision") as? String).orEmpty()
+        val specRelease = ModelRelease(
+            "",
+            ((spec["model"] as? Map<*, *>)?.get("storageUri") as? String).orEmpty(),
+            (spec["image"] as? String).orEmpty(),
+            revision,
+        )
+        // A manifest exported from another object and applied again keeps its annotations, but not its UID.
+        // History recorded on that object did not precede anything on this one, so it is read as absent, and a record
+        // written before the UID was recorded is read the same way, because it cannot show whose it was.
+        val all = o.metadata.annotations.orEmpty()
+        val uid = o.metadata.uid.orEmpty()
+        val annotations = if (uid.isNotEmpty() && recordedUid(all[RELEASE_ANNOTATION]) == uid) all else emptyMap()
+        val status: Map<*, *> = o.mapOrNull("status") ?: emptyMap<String, Any?>()
+        val available = (status["conditions"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+            .firstOrNull { it["type"] == "Available" }
+            ?.let {
+                AvailableCondition(
+                    it["status"] as? String ?: "",
+                    it["reason"] as? String ?: "",
+                    it["message"] as? String ?: "",
+                    (it["observedGeneration"] as? Number)?.toLong() ?: 0,
+                )
+            }
+        return DeploymentState(
+            o.metadata.namespace,
+            o.metadata.name,
+            o.metadata.resourceVersion,
+            specRelease,
+            decode(annotations[RELEASE_ANNOTATION]),
+            decode(annotations[PREVIOUS_RELEASE_ANNOTATION]),
+            engine != null,
+            argoMarker(o),
+            fixedZero(spec),
+            ((spec["model"] as? Map<*, *>)?.get("name") as? String).orEmpty(),
+            recordedModelName(annotations[RELEASE_ANNOTATION]),
+            runtimeConfig(spec),
+            recordedRuntime(annotations[RELEASE_ANNOTATION]),
+            recordedGeneration(annotations[RELEASE_ANNOTATION]),
+            o.metadata.deletionTimestamp != null,
+            RolloutStatus(
+                o.metadata.generation ?: 0,
+                (status["observedGeneration"] as? Number)?.toLong() ?: 0,
+                status["phase"] as? String ?: "",
+                (status["readyReplicas"] as? Number)?.toInt() ?: 0,
+                available,
+                o.metadata.uid.orEmpty(),
+            ),
+        )
+    }
+
+    /**
+     * Argo CD 2.x, which the bootstrap installs (chart 7.7.0), tracks by the app.kubernetes.io/instance label, and 3.x
+     * by the tracking-id annotation.
+     * The label is also written by other tools that sync from a source, and they revert an edit too, so it refuses as
+     * well.
+     */
+    private fun argoMarker(o: GenericKubernetesResource): String? {
+        o.metadata.annotations?.get(ARGO_TRACKING_ANNOTATION)?.let { return "annotation $ARGO_TRACKING_ANNOTATION" }
+        o.metadata.labels?.get(ARGO_INSTANCE_LABEL)?.let { return "label $ARGO_INSTANCE_LABEL=$it" }
+        return null
+    }
+
+    /** The controller's replicaTarget reads spec.replicas only when no autoscaler and no external owner sets it. */
+    private fun fixedZero(spec: Map<*, *>): Boolean =
+        spec["autoscaling"] == null && spec["replicasOwner"] != "External" && (spec["replicas"] as? Number)?.toInt() == 0
+
+    private fun recordedModelName(value: String?): String? = try {
+        (value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("modelName") as? String
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun recordedUid(value: String?): String? = try {
+        (value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("uid") as? String
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun recordedGeneration(value: String?): Long = try {
+        ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("generation") as? Number)?.toLong() ?: 0L
+    } catch (e: Exception) {
+        0L
+    }
+
+    private fun encode(
+        r: ModelRelease,
+        modelName: String? = null,
+        runtime: String? = null,
+        uid: String? = null,
+        generation: Long? = null,
+    ): String = json.writeValueAsString(
+        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
+            .plus(
+                listOfNotNull(
+                    modelName?.let { "modelName" to it },
+                    runtime?.let { "runtime" to it },
+                    uid?.let { "uid" to it },
+                    generation?.let { "generation" to it },
+                ),
+            ),
+    )
+
+    // A record written before the runtime was recorded, or by a deployment with neither field, holds none.
+    // That reads as none, so such a record still serves a deployment with neither and never one that sets either.
+    private fun recordedRuntime(value: String?): String = try {
+        ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("runtime") as? String).orEmpty()
+    } catch (e: Exception) {
+        ""
+    }
+
+    /**
+     * The spec fields besides the release's own that shape how the release runs: spec.engine without the model
+     * revision, which the release fields compare on their own, and spec.admission, whose HoldCap mode adds the cap, as
+     * vllmArgs in internal/controller/inference_engine.go reads them; and the serving port and GPU count, which set the
+     * Pods' probes and devices.
+     * A port the controller reads as 8080 and a GPU count of 0 are left out, so a record written before they were
+     * recorded still matches a spec that kept them there.
+     * They are written with sorted keys, so the same configuration always gives the same string.
+     */
+    private fun runtimeConfig(spec: Map<*, *>): String {
+        val runtime = mutableMapOf<String, Any?>()
+        (spec["engine"] as? Map<*, *>)?.let { engine ->
+            val copy = canonical.convertValue(engine, Map::class.java).toMutableMap()
+            (copy["vllm"] as? Map<*, *>)?.let { copy["vllm"] = it.toMutableMap().apply { remove("modelRevision") } }
+            runtime["engine"] = copy
+        }
+        spec["admission"]?.let { runtime["admission"] = it }
+        // servingPort in the controller reads 0 or an absent port as 8080.
+        val port = (spec["port"] as? Number)?.toInt()?.takeIf { it != 0 } ?: DEFAULT_SERVING_PORT
+        if (port != DEFAULT_SERVING_PORT) {
+            runtime["port"] = port
+        }
+        val gpus = (spec["gpuCount"] as? Number)?.toLong() ?: 0L
+        if (gpus != 0L) {
+            runtime["gpuCount"] = gpus
+        }
+        return if (runtime.isEmpty()) "" else canonical.writeValueAsString(runtime)
+    }
+
+    /**
+     * A record is used only when it is whole: all four fields present as strings, and an image that is not empty.
+     * The storage URI may be empty, because the CRD lets a deployment without an engine serve none, and a release from
+     * such a deployment keeps that state as its rollback target.
+     * Anything else was edited by hand and is treated as absent.
+     * Absent costs a name in the answer or refuses a rollback; filling a gap with an empty string would roll back to a
+     * spec nobody kept, such as one with no image.
+     */
+    private fun decode(value: String?): ModelRelease? {
+        if (value.isNullOrBlank()) {
+            return null
+        }
+        val m = try {
+            json.readValue(value, Any::class.java) as? Map<*, *>
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val id = m["id"] as? String
+        val storageUri = m["storageUri"] as? String
+        val image = m["image"] as? String
+        val revision = m["modelRevision"] as? String
+        if (id == null || storageUri == null || image.isNullOrEmpty() || revision == null) {
+            return null
+        }
+        return ModelRelease(id, storageUri, image, revision)
+    }
+}
+
+private fun writerFor(client: KubernetesClient): KubernetesClient {
+    val config = ConfigBuilder(client.configuration).withRequestRetryBackoffLimit(0).build()
+    val factory = HttpClientUtils.getHttpClientFactory()
+    return KubernetesClientBuilder().withConfig(config).withHttpClientFactory(factory)
+        .withHttpClientBuilderConsumer { it.addOrReplaceInterceptor(TokenRefreshInterceptor.NAME, NoResend(config, factory)) }
+        .build()
+}
+
+/**
+ * Fabric8's token interceptor with its resend after a failure turned off.
+ * shouldFail is the hook the class gives for that choice: true makes afterFailure answer that the request is not to be
+ * sent again, so the 401 reaches the caller as the answer to the one request that was sent.
+ */
+private class NoResend(config: Config, factory: HttpClient.Factory) :
+    TokenRefreshInterceptor(config, factory, Instant.now()) {
+    override fun shouldFail(response: HttpResponse<*>): Boolean = true
+}
+
+/**
+ * A tenant's namespace by the gateway's rule (internal/gateway/ratelimit.go, policyForTenant): the oldest
+ * GPUQuotaPolicy naming the tenant, ties broken by the lower name, and its targetNamespace.
+ * Using the gateway's rule means a tenant can release only into the namespace its own requests are routed to.
+ */
+@Component
+class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantNamespaces {
+
+    override fun read(): TenantNamespaces.Policies =
+        Policies(kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items })
+
+    // The phase lags the deletion timestamp, so either one is enough.
+    override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
+        Optional.ofNullable(kube { client.namespaces().withName(namespace).get() }).map {
+            TenantNamespaces.Namespace(
+                it.metadata?.labels?.get(TENANT_LABEL),
+                it.metadata?.deletionTimestamp != null || it.status?.phase == "Terminating",
+            )
+        }
+}
+
+private class Policies(private val policies: List<GenericKubernetesResource>) : TenantNamespaces.Policies {
+
+    override fun namespaceOf(tenant: String): Optional<String> {
+        val oldest = policies
+            .filter { (it.mapOrNull("spec")?.get("tenant") as? String) == tenant }
+            // RFC 3339 times in UTC with a fixed format, as the apiserver writes them, sort as strings.
+            .minWithOrNull(compareBy<GenericKubernetesResource>({ it.metadata.creationTimestamp ?: "" }, { it.metadata.name }))
+        val ns = oldest?.mapOrNull("spec")?.get("targetNamespace") as? String
+        // An empty namespace would match no request, but it is refused here too rather than relied on.
+        return Optional.ofNullable(ns?.takeIf { it.isNotEmpty() })
+    }
+
+    override fun tenantsTargeting(namespace: String): Set<String> = policies
+        .filter { (it.mapOrNull("spec")?.get("targetNamespace") as? String) == namespace }
+        .mapNotNull { it.mapOrNull("spec")?.get("tenant") as? String }
+        .toSet()
+}
+
+/**
+ * Runs a Kubernetes call and turns an apiserver that cannot answer into a refusal a caller may retry.
+ * Fabric8 reports a request that got no HTTP response, a refused connection for one, as code -1 (0 in older paths).
+ * A 403 from the apiserver is left alone: it means this service's own RBAC is wrong, which is a fault, not an outage.
+ * An interrupt at the call's deadline also arrives as code -1; ClusterCalls recognises it by its cause first.
+ * A 429 that outlasted the client's own retries is throttling, which a caller should back off from and retry as well.
+ */
+private fun <T> kube(block: () -> T): T = try {
+    block()
+} catch (e: KubernetesClientException) {
+    if (e.code <= 0 || e.code == 429 || e.code >= 500) {
+        throw ClusterUnavailableException("the Kubernetes API is unavailable", e)
+    }
+    throw e
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun GenericKubernetesResource.map(key: String): MutableMap<String, Any?> =
+    additionalProperties[key] as? MutableMap<String, Any?> ?: error("InferenceDeployment has no $key")
+
+@Suppress("UNCHECKED_CAST")
+private fun MutableMap<String, Any?>.map(key: String): MutableMap<String, Any?> =
+    this[key] as? MutableMap<String, Any?> ?: error("InferenceDeployment spec has no $key")
+
+private fun GenericKubernetesResource.mapOrNull(key: String): Map<*, *>? = additionalProperties[key] as? Map<*, *>
