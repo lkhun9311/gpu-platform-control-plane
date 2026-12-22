@@ -53,11 +53,13 @@ def upstream_errors(path: str) -> float:
     return sum(v for _, v in _series(path, UPSTREAM_ERRORS))
 
 
-def why_not_single_attempt(rows: list[dict], engines: dict[str, tuple[str, str]], gateway: tuple[str, str]) -> str | None:
+def why_not_single_attempt(rows: list[dict], engines: dict[str, tuple[str, str]], gateway: tuple[str, str],
+                           one_candidate: bool = False) -> str | None:
     """None when the counters exclude every second attempt, else the reason they do not.
 
     engines maps each backend, as rows name it, to its engine's (before, after) metrics files; gateway is the gateway's.
     A file that cannot be read, or lacks its series, is a reason too.
+    one_candidate says every row's tenant could reach only the backend it names, so no second attempt was possible.
     """
     try:
         failed = upstream_errors(gateway[1]) - upstream_errors(gateway[0])
@@ -70,14 +72,20 @@ def why_not_single_attempt(rows: list[dict], engines: dict[str, tuple[str, str]]
     # A fallback leaves its first choice short, and so does a first attempt that reached no engine and was not retried.
     # Either way some routed row was not served where it says, so the cell is refused without telling the two apart.
     short = sorted(b for b in engines if reached[b] < routed[b])
+    if one_candidate:
+        # With one candidate the shortfall can only be attempts that reached no engine, and each is a row that failed.
+        # Those rows are scored as not served, so only a shortfall larger than the failed rows routed there is refused.
+        unanswered = {b: sum(1 for r in rows if r.get("routedBackend") == b and r.get("httpStatus") != 200)
+                      for b in engines}
+        short = [b for b in short if routed[b] - reached[b] > unanswered[b]]
     if short:
         return f"{', '.join(short)} saw fewer requests than were routed to it ({counts}), so one went elsewhere or nowhere"
     # A row with no backend reached at most one engine, so more extra requests than such rows came from elsewhere.
-    extra = sum(reached[b] - routed[b] for b in engines)
+    extra = sum(max(reached[b] - routed[b], 0) for b in engines)
     if extra > unnamed:
         return f"the engines saw {extra:g} requests beyond the routed rows and only {unnamed} rows name no backend ({counts})"
     # The gateway tries another backend only after an attempt failed, so no failed attempt means no second one.
-    if failed == 0:
+    if failed == 0 or one_candidate:
         return None
     # A fallback the engine counts balance needs a compensating request that no row routed to its first choice.
     # With one failed attempt there is no second fallback to be that request, and with no unnamed row nothing else is.

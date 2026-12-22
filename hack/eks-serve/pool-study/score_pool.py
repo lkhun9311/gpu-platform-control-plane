@@ -138,8 +138,11 @@ class Cell:
             raise Unscorable(f"cell.json names engines {names}, not two distinct ones")
         engines = {n: (os.path.join(d, f"metrics-engine-{k}-before.prom"), os.path.join(d, f"metrics-engine-{k}-after.prom"))
                    for k, n in enumerate(names, 1)}
+        # Dedicated2 gives each tenant one backend, so a request that reached none was not retried and is scored as not
+        # served, which is how the registration counts a failed request.
+        one = all(len(b) == 1 for b in BACKENDS[arm].values())
         why = attempts.why_not_single_attempt(rows, engines, (os.path.join(d, "metrics-gateway-before.prom"),
-                                                              os.path.join(d, "metrics-gateway-after.prom")))
+                                                              os.path.join(d, "metrics-gateway-after.prom")), one)
         if why:
             raise Unscorable(why)
         check_samples(score.read_jsonl(os.path.join(d, "samples.jsonl")), rows, meta)

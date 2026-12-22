@@ -172,6 +172,43 @@ class ScorePoolTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn(f"851-Pooled2: {first} saw fewer requests than were routed to it", lines[0])
 
+    def test_a_dedicated_request_that_never_reached_its_only_engine_is_infinitely_slow(self):
+        # One candidate per tenant leaves no second attempt to hide, so the failed row is scored, not the cell refused.
+        self.write_all()
+        rows = rows_for(851, sp.DEDICATED)
+        lost = next(r for r in rows if r["tenant"] == sp.PREMIUM)
+        lost["httpStatus"] = 502
+        b = lost["routedBackend"]
+        routed = sum(1 for r in rows if r["routedBackend"] == b)
+        self.write(851, sp.DEDICATED, rows, reached={b: routed - 1}, failed_attempts=1)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 0, lines)
+        cell = sp.Cell(self.run, 851, sp.DEDICATED, sp.DEFAULT_DIAGNOSTIC)
+        self.assertLess(cell.premium.served, 1.0)
+
+    def test_a_dedicated_engine_short_of_its_answered_rows_is_refused(self):
+        # A 200 the engine never saw is not a dial failure, so only failed rows may account for a shortfall.
+        self.write_all()
+        rows = rows_for(852, sp.DEDICATED)
+        b = ENGINES[sp.DEDICATED][0]
+        self.write(852, sp.DEDICATED, rows, reached={b: sum(1 for r in rows if r["routedBackend"] == b) - 1},
+                   failed_attempts=1)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn(f"852-Dedicated2: {b} saw fewer requests than were routed to it", lines[0])
+
+    def test_a_pooled_request_that_never_reached_its_engine_is_still_refused(self):
+        # With two candidates the same shortfall may be a fallback, so the pooled arm stays strict.
+        self.write_all()
+        rows = rows_for(853, sp.POOLED)
+        rows[0]["httpStatus"] = 502
+        b = rows[0]["routedBackend"]
+        self.write(853, sp.POOLED, rows, reached={b: sum(1 for r in rows if r["routedBackend"] == b) - 1},
+                   failed_attempts=1)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn(f"853-Pooled2: {b} saw fewer requests than were routed to it", lines[0])
+
     def test_two_crossing_fallbacks_that_balance_the_engines_are_refused(self):
         # Each engine loses one routed request and gains the other's, so only the two failed attempts show them.
         self.write_all()
