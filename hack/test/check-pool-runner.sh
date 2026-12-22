@@ -486,6 +486,23 @@ else
 	bad "a failed rename returned $rc; the cell holds: $(ls -A "$WORK/save/cell" | tr '\n' ' ')"
 fi
 
+say "the product's identity is checked before each replay, not only after it"
+# Registration section 5: the Argo revisions, images and gateway arguments equal the first cell's, checked per cell before
+# and after the replay, so a change between cells stops the study before the next replay's card time is spent.
+# Mutation that turns it red: drop the check before the replay, or move it after the replay's launch.
+loop_at=$(grep -n '^for seed in "${SEEDS\[@\]}"; do$' "$SRC" | head -1 | cut -d: -f1)
+at() { awk -v from="$loop_at" -v pat="$1" 'NR > from && index($0, pat) { print NR; exit }' "$SRC"; }
+fresh_at=$(at 'fresh="$(wait_fresh')
+read_at=$(at 'K_CAP=30 identity >"$D/identity-before.json"')
+cmp_at=$(at 'cmp -s "$D/identity-before.json" "$OUT/identity-start.json" || stop ')
+launch_at=$(at 'nohup ./benchharness replay')
+if [[ -n "$loop_at" && -n "$fresh_at" && -n "$read_at" && -n "$cmp_at" && -n "$launch_at" ]] &&
+	((fresh_at < read_at && read_at < cmp_at && cmp_at < launch_at)); then
+	ok "fresh engines (line $fresh_at), identity read with each call under 30 s ($read_at), compared ($cmp_at), then the replay ($launch_at)"
+else
+	bad "the identity check before the replay is missing or out of order: fresh '$fresh_at', read '$read_at', compare '$cmp_at', replay '$launch_at'"
+fi
+
 echo
 if ((failures)); then
 	echo "check-pool-runner: $failures failure(s)" >&2

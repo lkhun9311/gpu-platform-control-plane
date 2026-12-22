@@ -643,6 +643,11 @@ for seed in "${SEEDS[@]}"; do
     RESTARTS_BEFORE="$(engine_restarts "$arm")" || fail_cell "could not read the engines' restart counts before the replay"
     GATEWAY_BEFORE="$(gateway_state)" || fail_cell "could not read the gateway's Pod before the replay"
     [[ "$GATEWAY_BEFORE" == "$GU "* ]] || fail_cell "the gateway's Pod is no longer the cell's $GU"
+    # The registration checks the product's identity before the replay as well as after it, so a change between cells
+    # stops the study before this replay's card time is spent.
+    # Its two reads are held to 30 s each, inside the cell's budget, which the measured cells left more than 500 s of.
+    K_CAP=30 identity >"$D/identity-before.json" || fail_cell "could not read the product's identity before the replay"
+    cmp -s "$D/identity-before.json" "$OUT/identity-start.json" || stop "the product's identity changed before cell $name's replay"
     : >"$D/samples.jsonl"
     (while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &
     SAMPLER=$!
