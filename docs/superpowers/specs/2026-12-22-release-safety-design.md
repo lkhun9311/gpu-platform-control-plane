@@ -307,10 +307,12 @@ decided on.
 An intent is given what is left of the call, enforced by Postgres, because the driver ignores an interrupt.
 An intent that cannot be committed refuses the release `UNAVAILABLE`, or `DEADLINE_EXCEEDED` when time ran out, with
 nothing sent: a release nobody can account for is worse than one that waits, and `kubectl` remains for an emergency.
-An outcome that is slow to write does not hold the answer past the call's own limit; it is written after it.
+An outcome is normally written before the answer, which waits for it at most a second and at most half of the time the
+call has left; a slower one is written after the answer.
 An outcome that cannot be written does not change the answer, because the write already happened; the intent stays open
 and the reconciler closes it.
-A refusal that cannot be written keeps its own code and is logged as an error; it is the one record that can be lost.
+A refusal that cannot be written keeps its own code and is logged as an error, and one whose process dies while its record
+is still waiting is not recorded: it has no intent for the reconciler to find.
 
 **The evidence on the object.**
 Each write puts its attempt ID into the entry it adds to `release-operations`, so from here on every write adds one,
@@ -393,7 +395,7 @@ are shown the same way.
 | one failure ends the pass, or a failed pass ends reconciliation | `anIntentThatFailsDoesNotHoldBackTheNext`, `theReconcilerRunsOnAThreadOfItsOwnAndSurvivesAFailedPass` |
 | outcomes are not unique | `twoReplicasReconcilingAtOnceLeaveOneRecord` and more |
 | the record keeps the release as sent | `anAppliedReleaseIsRecordedAsAdmitted`, `aReleaseThatChangedNothingIsRecordedAsWhatStillServes` |
-| the answer waits for the record without a limit | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit` |
+| the answer waits for the record without a limit, for all the time that is left, or not at all | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit`, `aSlowOutcomeLeavesTheClientTimeForItsAnswer`, `aPromptOutcomeIsRecordedBeforeTheAnswer` |
 | the attempt in the release record is not read, or an unseen target is taken from the request | `anAttemptTheReleaseRecordNamesIsAppliedWithoutAnEntry`, `aCrashedWriteFollowedByAnEditIsAppliedAtAnUnknownGeneration` |
 | the intent is not bounded by the call | `aStalledIntentEndsWithTheCall` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |

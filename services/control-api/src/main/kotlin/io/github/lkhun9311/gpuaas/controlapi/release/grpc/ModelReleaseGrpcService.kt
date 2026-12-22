@@ -104,9 +104,13 @@ class ModelReleaseGrpcService(
             code = Status.Code.CANCELLED
             throw e
         } finally {
-            // The answer waits for the record only inside the call's own limit, and the record goes on without it.
+            // A record is normally there before its answer, so a caller that looks for it finds it.
+            // The wait takes at most half of what is left, because an answer that arrives after the deadline tells the
+            // caller that a release logged as OK had failed.
+            // The record goes on without the answer, and if the process dies first the reconciler completes it.
             val record = records.launch { complete(attempt, code) }
-            withContext(NonCancellable) { withTimeoutOrNull(calls.leftSince(started)) { record.join() } }
+            val wait = minOf(calls.leftSince(started) / 2, MAX_RECORD_WAIT_MILLIS)
+            withContext(NonCancellable) { withTimeoutOrNull(wait) { record.join() } }
         }
     }
 
@@ -213,6 +217,9 @@ class ModelReleaseGrpcService(
 
     private fun caller(): Caller? = CALLER.get()?.principal as? Caller
 }
+
+/** The longest an answer waits for its audit record; an insert takes milliseconds, and this is a setting, not a measurement. */
+private const val MAX_RECORD_WAIT_MILLIS = 1_000L
 
 private fun streamCapReached() = StatusException(
     Status.DEADLINE_EXCEEDED.withDescription("the server's stream limit was reached; open the stream again to keep following"),

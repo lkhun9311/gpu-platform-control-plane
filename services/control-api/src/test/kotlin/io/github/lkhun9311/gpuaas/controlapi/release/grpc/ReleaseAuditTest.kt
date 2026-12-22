@@ -39,6 +39,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -242,6 +243,50 @@ class ReleaseAuditTest : PostgresTest() {
         assertThat(jdbc.releaseRows(name).first().detail["to"]["image"].asText()).isEqualTo("engine:v1")
         assertThat(outcomes().single().detail["to"]["image"].asText()).isEqualTo("engine@sha256:pinned")
         assertThat(outcomes().single().detail["to"]["releaseId"].asText()).isEqualTo("r2")
+    }
+
+    /**
+     * The release is done, and its outcome waits in the database past the client's own deadline.
+     * Waiting that long for the record would tell the client that a release logged as OK had timed out.
+     */
+    @Test
+    fun aSlowOutcomeLeavesTheClientTimeForItsAnswer() {
+        val done = CountDownLatch(1)
+        val records = AtomicInteger()
+        val slow = object : ReleaseJournal by journal {
+            override fun complete(attempt: ReleaseAttempt, code: String) {
+                records.incrementAndGet()
+                done.await(20, TimeUnit.SECONDS)
+                journal.complete(attempt, code)
+            }
+        }
+        serve(KubernetesInferenceDeployments(client), slow, Duration.ofSeconds(10))
+        stub = stub.withDeadlineAfter(2, TimeUnit.SECONDS)
+
+        val answer = runCatching { create("r2") }
+
+        assertThat(answer.exceptionOrNull()).isNull()
+        assertThat(outcomes()).isEmpty()
+        done.countDown()
+        awaitOutcome()
+        assertThat(outcomes().map { "${it.text("code")} ${it.text("effect")}" }).containsExactly("OK APPLIED")
+        assertThat(records.get()).isEqualTo(1)
+    }
+
+    /** With a journal that answers, the record is there when the caller is, however little time the call had. */
+    @Test
+    fun aPromptOutcomeIsRecordedBeforeTheAnswer() {
+        val prompt = object : ReleaseJournal by journal {
+            override fun complete(attempt: ReleaseAttempt, code: String) {
+                Thread.sleep(100)
+                journal.complete(attempt, code)
+            }
+        }
+        serve(KubernetesInferenceDeployments(client), prompt, Duration.ofSeconds(10))
+
+        create("r2")
+
+        assertThat(outcomes().map { it.text("code") }).containsExactly("OK")
     }
 
     /** Admission put the spec back, so what stands is the release from before, and the record names that one. */
