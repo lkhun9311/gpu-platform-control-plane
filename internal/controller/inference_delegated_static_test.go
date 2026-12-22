@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,9 +19,11 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -258,7 +261,7 @@ var _ = Describe("a picker Service lost to someone else", func() {
 	// Mutation that turns this red: sync the ServiceAccount before the Service.
 	It("takes the pool away even while the picker's identity cannot be written", func() {
 		const ns = "delegated-lost-service"
-		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: ns})).To(Succeed())
 		infd := delegatedInfD(ns, "chat", delegatedMode)
 		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
 		req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}
@@ -270,7 +273,7 @@ var _ = Describe("a picker Service lost to someone else", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: "chat-epp"}, svc)).To(Succeed())
 		svc.OwnerReferences = nil
 		Expect(k8sClient.Update(ctx, svc)).To(Succeed())
-		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "chat-epp"}}
+		sa := &corev1.ServiceAccount{Namespace: ns, Name: "chat-epp"}
 		Expect(k8sClient.Delete(ctx, sa)).To(Succeed())
 		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
@@ -286,5 +289,41 @@ var _ = Describe("a picker Service lost to someone else", func() {
 		_, _ = (&InferenceDeploymentReconciler{Client: full, Scheme: k8sClient.Scheme()}).Reconcile(ctx, req)
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, req.NamespacedName, delegatedPool()))).To(BeTrue(),
 			"the pool still sends its requests to a Service this deployment does not own")
+	})
+})
+
+var _ = Describe("a mode turned on while engines change port", func() {
+	// Mutation that turns this red: write the pool without looking at the engines' ports.
+	It("publishes no pool until every engine serves the pool's port", func() {
+		const ns = "delegated-port"
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: ns})).To(Succeed())
+		infd := delegatedInfD(ns, "chat", "")
+		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+		req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}
+		r := &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, dep)).To(Succeed())
+		old := &corev1.Pod{Name: "chat-old", Namespace: ns, Labels: dep.Spec.Template.Labels, Spec: *dep.Spec.Template.Spec.DeepCopy()}
+		Expect(k8sClient.Create(ctx, old)).To(Succeed())
+
+		// One update does both, which the port rule allows because the mode was off before it.
+		body := []byte(`{"spec":{"endpointSelection":"Delegated","port":8091}}`)
+		Expect(k8sClient.Patch(ctx, delegatedInfD(ns, "chat", ""), client.RawPatch(types.MergePatchType, body))).To(Succeed())
+		res, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, req.NamespacedName, delegatedPool()))).To(BeTrue(), "the picker would send requests to a port the old engine does not serve")
+		Expect(res.RequeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 10*time.Second)))
+		got := &platformv1.InferenceDeployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, got)).To(Succeed())
+		c := meta.FindStatusCondition(got.Status.Conditions, platformv1.ConditionDelegatedRoutingReady)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Reason).To(Equal("EnginesRollingOut"))
+
+		Expect(k8sClient.Delete(ctx, old, client.GracePeriodSeconds(0))).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, delegatedPool())).To(Succeed())
 	})
 })
