@@ -13,11 +13,11 @@ Protocol: Envoy ext-proc v3 as llm-d router v1.1.0 (`16d145f3`) serves it.
 
 ## One request
 
-The pick is the last step before the proxy: authentication, limits, routing among deployments, admission and priority have already run, so a refused request never reaches the picker. The deployment is read again at that point, because a request can wait in admission while the mode changes.
+The pick is the last step before the proxy: authentication, limits, routing among deployments, admission and priority have already run, so a refused request never reaches the picker. The tenant's in-flight slot is taken after the pick: a slot stands for a request being served, and a slow picker must not spend it. An engine's admission turn, where a mode has one, is held for the 2 s below at most. A request refused for its picker is metered as refused, like any other. The deployment is read again before the pick, because a request can wait in admission while the mode changes.
 
-1. The gateway opens an ext-proc stream to `<name>-epp:9002` and sends the method, path, content type and a pick ID it makes itself, then the body it is about to forward, marked as ended. The picker answers only after the whole body. No caller header is passed on: llm-d reads several that steer or pin the choice, and the API key stops here.
+1. The gateway opens an ext-proc stream to `<name>-epp:9002` and sends the method, path, content type and a pick ID it makes itself, then the request's body, marked as ended. The picker answers only after the whole body. No caller header is passed on: llm-d reads several that steer or pin the choice, and the API key stops here.
 2. It takes one thing from the answer, `x-gateway-destination-endpoint`. Every other change the picker offers is read and dropped, because the body's model, priority and usage options are the gateway's, set from the tenant's policy.
-3. The value must be exactly one `address:port`, and a ready endpoint of this deployment's Service in the EndpointSlices the gateway watches. While the mode is on, that Service selects by the pool's four labels and not the instance label alone, so the two sets are the same.
+3. The value must be exactly one `address:port`, and a ready endpoint of this deployment's Service in the EndpointSlices the gateway watches. It is checked again after the in-flight slot, and an engine that stopped being ready meanwhile is asked about again. While the mode is on, that Service selects by the pool's four labels and not the instance label alone, so the two sets are the same.
 4. The gateway dials that address, through a transport with no proxy setting, and checks the connection's remote address against the pick before any response byte is passed on.
 5. The stream stays open while the engine answers. At the end the gateway sends the status and an empty, ended response body, so the picker counts the request as completed; a cut response cancels the stream instead. Once the picker has answered, losing it cannot cut a response.
 
@@ -58,12 +58,19 @@ An engine's own copies of the response headers are dropped. The kind run joins t
 
 ## Permissions and exposure
 
-The gateway gains get, list and watch on EndpointSlices, cluster-wide because tenants' namespaces are not known in advance, and caches only those of the operator's serving Services. The role has to reach the cluster no later than the gateway, or the new gateway never becomes ready and the old one keeps serving. It gains nothing on Pods or Services.
+The gateway gains get, list and watch on EndpointSlices, cluster-wide. A RoleBinding in each tenant's namespace would be narrower, but the gateway's cache is built once at start: following tenants would take an informer started and stopped per namespace, and one missing binding would keep the whole gateway from becoming ready. What the wider grant exposes to a compromised gateway is the addresses, Pod names and node names behind every Service; no Secret, no Pod spec, nothing it can change. The gateway caches only the slices of Services the operator renders. The role has to reach the cluster no later than the gateway, or the new gateway never becomes ready and the old one keeps serving.
 
-Two limits stay:
+**Who can impersonate a picker today.** Its certificate is self-signed, so the gateway cannot check it. It connects to a ready endpoint of the Service `<name>-epp` in the deployment's namespace, so the ways in are, in that namespace:
 
-- **The picker is not authenticated.** Its certificate is self-signed. Replacing its Service takes write access to Services in the tenant's namespace, which tenants do not have; an administrator who does it reads prompts until the operator reports the conflict. Closing this means a certificate per picker, and so an operator that writes Secrets in every namespace, which is the larger exposure today.
-- **A Pod is known by its address.** If an engine's address is given to another Pod before the EndpointSlices say so, the request goes there, as it does through a Service. Closing it takes workload identity on the engines.
+- `create` or `update` on `endpointslices`: point the picker's Service at any address;
+- `update` or `patch` on `services`: change that Service's selector;
+- `create` on `pods`, `deployments` or another workload, with the picker's labels.
+
+The tenant Role grants none of these; cluster administrators, the operator and the GitOps controller hold them. What an impostor gains is every prompt sent to that deployment while it holds the place. It does not gain the API key, which is never sent, and it cannot move a request out of the deployment: it can only pick among its ready engines, or refuse service.
+
+The way out is #992, which plans cert-manager certificates between gateway and engine. The picker fits it: llm-d v1.1.0 loads a mounted `tls.crt` and `tls.key` with `--cert-path`, reloads them with `--enable-cert-reload`, and checks the client's certificate with `--client-ca-file`. The operator would create a Certificate and mount its Secret, so it still writes no Secret. The gateway's half is in place: given `--endpoint-picker-ca-file` it accepts only a certificate for `<name>-epp.<namespace>.svc` from that CA.
+
+**A Pod is known by its address.** If an engine's address is given to another Pod before the EndpointSlices say so, the request goes there, as it does through a Service. Workload identity on the engines, #992 again, closes it.
 
 ## Not here
 
