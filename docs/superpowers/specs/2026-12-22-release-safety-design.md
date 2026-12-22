@@ -326,23 +326,36 @@ and the apiserver drops a request after 60 seconds, so the setting may not be sh
 | What the object says | Effect recorded |
 |---|---|
 | it carries the attempt | `APPLIED` |
-| its generation is still N, and it does not carry the attempt | `NOT_APPLIED`: nothing changed its spec |
-| it carries another attempt, decided at N as well, whose release generation N+1 was seen to hold | `NOT_APPLIED` |
+| it is still at N, with the release record the call read | `NOT_APPLIED` |
+| it carries another attempt decided on that same record | `NOT_APPLIED` |
+| it is still at N, and its release record is another one | `UNDECIDABLE` |
 | the generation moved and nothing on the object says who wrote N+1 | `UNDECIDABLE` |
 | it is gone, or has another UID | `UNDECIDABLE` |
 | the apiserver cannot be read | nothing; the next pass looks again |
 
-The two undecidable states are real ones.
-The write may have landed and its evidence been removed with the object, or by an edit that replaced the annotations, or
-by other annotations that left it no room; it may as well never have landed, and an outside edit made generation N+1.
+**The generation alone proves no refusal.**
+Admission can put the spec back, and the write is then accepted at N; where the object had no room for its entry, it
+looks as if nothing had happened.
+Every accepted write replaces the `release` annotation, though, so the intent keeps a short digest of the one it read,
+the record mark, and each entry keeps the mark its write was decided on.
+Two writes decided on one mark cannot both be accepted.
+
+The undecidable states are real ones.
+The write may have landed and its evidence been removed with the object, by an edit that replaced the annotations, or
+for lack of room; it may as well never have landed, and an outside edit made generation N+1.
 The record says so and gives the reason, instead of the likelier of the two.
+
+**A refusal the caller sees as a fault is still a refusal.**
+When the apiserver answers the update with a 4xx this API has no name for, such as a right it lacks or a webhook's
+denial, the caller gets `INTERNAL` and the outcome is `NOT_APPLIED` at once.
+A 408, a 429 and every 5xx leave the call open for the reconciler, because the request may have been worked on.
 
 **Crash points.**
 
 | The process dies | What is left | Ends as |
 |---|---|---|
 | before the intent is committed | nothing, and nothing was written | no record: the caller got no answer and the object did not change |
-| between the intent and the update | an intent | `NOT_APPLIED`, by the generation |
+| between the intent and the update | an intent | `NOT_APPLIED`, by the release record |
 | after the update, before the outcome | an intent, and the attempt on the object | `APPLIED` |
 | while reconciling | the same intent | whatever the next pass finds |
 
@@ -365,6 +378,8 @@ are shown the same way.
 | the attempt is not put on the object | `aCrashAfterTheWriteIsSettledAsAppliedAndOnlyOnce` and more |
 | an end without an answer is called a refusal, or its code is dropped | `aWriteWhoseAnswerWasLostIsSettledFromTheObjectWithTheCodeTheCallerGot` |
 | settle by what serves and not by the attempt | `aCrashBeforeTheWriteIsNotCreditedWithAnothersEqualRelease` |
+| an accepted write without an entry is called refused, or another write from the same generation speaks for it | `anAcceptedWriteThatLeftNoEntryIsNotCalledRefused`, `aWriteFromTheSameGenerationSpeaksOnlyForWhatItRead` |
+| a definite refusal is left open | `anUpdateTheApiserverRefusedIsRecordedAsNotApplied` |
 | a release decided at the next generation counts as evidence | `aReleaseDecidedOnTheNextGenerationDoesNotSpeakAgainstTheOneThatMadeIt` |
 | a hidden generation is called not applied | `anOutsideWriteThatHidesWhoMadeTheGenerationIsUndecidable` |
 | a gone object is called not applied, or the UID is not compared | `aDeletedOrRecreatedObjectIsUndecidable` |

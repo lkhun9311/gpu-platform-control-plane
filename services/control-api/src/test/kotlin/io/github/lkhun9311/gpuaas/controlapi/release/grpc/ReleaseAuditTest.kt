@@ -2,7 +2,10 @@ package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sun.net.httpserver.HttpServer
+import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
+import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
@@ -27,6 +30,11 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenant
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.grpc.Status
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -60,7 +68,7 @@ fun JdbcClient.releaseRows(name: String): List<AuditRow> = sql(
  * Mutations that turn this red: skip the outcome in ModelReleaseGrpcService.recorded; skip the intent in
  * ModelReleaseService.write.
  */
-@EnableKubernetesMockClient(crud = true)
+@EnableKubernetesMockClient(crud = true, https = false)
 class ReleaseAuditTest : PostgresTest() {
 
     @Autowired lateinit var production: GrpcServices
@@ -291,6 +299,45 @@ class ReleaseAuditTest : PostgresTest() {
             Thread.sleep(50)
         }
         assertThat(outcomes().map { it.text("code") }).containsExactly("OK")
+    }
+
+    /**
+     * The apiserver answers the update with a refusal this API has no name for, such as a right it was not given or a
+     * webhook that denies it.
+     * The caller gets the same INTERNAL as before, and the log knows that nothing was written.
+     */
+    @Test
+    fun anUpdateTheApiserverRefusedIsRecordedAsNotApplied() {
+        val upstream = client.configuration.masterUrl.trimEnd('/')
+        val http = HttpClient.newHttpClient()
+        val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        proxy.createContext("/") { x ->
+            val refusal = """{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"no"}"""
+            val (code, body) = if (x.requestMethod == "PUT") {
+                403 to refusal.toByteArray()
+            } else {
+                val answer = http.send(HttpRequest.newBuilder(URI(upstream + x.requestURI)).build(), HttpResponse.BodyHandlers.ofByteArray())
+                answer.statusCode() to answer.body()
+            }
+            x.responseHeaders.add("Content-Type", "application/json")
+            x.sendResponseHeaders(code, body.size.toLong())
+            x.responseBody.use { it.write(body) }
+        }
+        proxy.start()
+        val config = ConfigBuilder(client.configuration).withMasterUrl("http://127.0.0.1:${proxy.address.port}").build()
+        try {
+            KubernetesClientBuilder().withConfig(config).build().use { behind ->
+                serve(KubernetesInferenceDeployments(behind), journal)
+                assertCode(statusOf { create("r2") }, Status.Code.INTERNAL)
+            }
+        } finally {
+            proxy.stop(0)
+        }
+
+        assertThat(jdbc.releaseRows(name).map { it.action }).containsExactly("release.intent", "release.outcome")
+        assertThat(outcomes().single().text("effect")).isEqualTo("NOT_APPLIED")
+        assertThat(outcomes().single().text("code")).isEqualTo("INTERNAL")
+        assertThat(cluster.serves(name)).isEqualTo("stub://chat/r1")
     }
 
     /** A refused call chooses its own strings, so it can neither escape its record nor fill the log with one. */

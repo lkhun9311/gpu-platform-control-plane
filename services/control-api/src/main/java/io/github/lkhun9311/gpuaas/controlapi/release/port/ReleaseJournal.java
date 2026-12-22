@@ -45,6 +45,8 @@ public interface ReleaseJournal {
     /**
      * @param uid the object the write was decided on
      * @param fromGeneration the generation it was decided at, so the write made fromGeneration + 1 or changed no spec
+     * @param recordMark the mark of the object it was decided on, or empty when it had none
      */
-    record OpenIntent(long id, String attempt, String namespace, String name, String uid, long fromGeneration) {}
+    record OpenIntent(long id, String attempt, String namespace, String name, String uid, long fromGeneration,
+            String recordMark) {}
 }

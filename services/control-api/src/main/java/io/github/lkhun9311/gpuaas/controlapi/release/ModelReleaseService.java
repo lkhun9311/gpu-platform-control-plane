@@ -227,7 +227,8 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             }
             attempt.replayed(first.get());
             return first.get();
-        } catch (NotFoundException | InvalidRequestException | ReleaseDeniedException | ReleaseStateException e) {
+        } catch (NotFoundException | InvalidRequestException | ReleaseDeniedException | ReleaseStateException
+                | UpdateRefusedException e) {
             // Each of these is an answer: the apiserver refused the update, or a check before it did.
             attempt.refused();
             throw e;

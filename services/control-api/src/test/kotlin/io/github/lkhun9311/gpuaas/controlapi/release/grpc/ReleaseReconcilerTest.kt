@@ -230,6 +230,47 @@ class ReleaseReconcilerTest : PostgresTest() {
         assertThat(ReleaseReconciler::class.java.declaredMethods.flatMap { it.annotations.toList() }).isEmpty()
     }
 
+    /**
+     * Admission put the spec back, and the object had no room for the entry of a write without an operation ID.
+     * The write was accepted, and the generation looks as it would had it been refused.
+     * An identical one before it leaves the very same record, so that record does not tell them apart either.
+     */
+    @Test
+    fun anAcceptedWriteThatLeftNoEntryIsNotCalledRefused() {
+        val putBack = writing { read, _ ->
+            real.write(read, read.spec.named("r2"), read.serving(), null, "", {})
+        }
+        for (before in listOf(0, 1)) {
+            cluster.edit(name) {
+                it.metadata.annotations = mutableMapOf("example.com/other" to "x".repeat(256 * 1024 - 2_000))
+            }
+            repeat(before) { service(putBack).create(attempt("r2").also { a -> journal.complete(a, "UNAVAILABLE") }) }
+            val a = attempt("r2").also { service(putBack).create(it) }
+            assertThat(cluster.get(name).metadata.annotations).doesNotContainKey(OPERATIONS_ANNOTATION)
+
+            reconciler().reconcile()
+
+            assertThat(effectOf(a)).describedAs("$before before it").isEqualTo("UNDECIDABLE")
+        }
+    }
+
+    /**
+     * An accepted write that changed nothing left no entry, and the next call made the next generation from the same one.
+     * That call read what the first had written, so it does not show that the first was never written.
+     */
+    @Test
+    fun aWriteFromTheSameGenerationSpeaksOnlyForWhatItRead() {
+        cluster.edit(name) { it.metadata.annotations = mutableMapOf("example.com/other" to "x".repeat(256 * 1024 - 2_000)) }
+        val a = attempt("r2").also { service(writing { read, _ -> real.write(read, read.spec.named("r2"), read.serving(), null, "", {}) }).create(it) }
+        cluster.edit(name) { it.metadata.annotations.remove("example.com/other") }
+        val b = crashAfterTheWrite("r3")
+
+        reconciler().reconcile()
+
+        assertThat(effectOf(a)).isEqualTo("UNDECIDABLE")
+        assertThat(effectOf(b)).isEqualTo("APPLIED")
+    }
+
     // --- not decidable -----------------------------------------------------------------------------------------------
 
     /** The same object is left by an edit after a call that wrote nothing, and by an edit that erased the evidence. */

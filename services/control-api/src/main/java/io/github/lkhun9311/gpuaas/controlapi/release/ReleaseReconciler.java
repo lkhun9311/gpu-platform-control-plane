@@ -70,7 +70,8 @@ public class ReleaseReconciler {
     /**
      * Decides from the object alone what became of a write.
      * The write was conditional on the version read at fromGeneration, so it made generation fromGeneration + 1 or
-     * changed no spec, and it left its attempt on the object in the same update.
+     * changed no spec.
+     * In the same update it replaced the release record, and left its attempt where there was room for it.
      */
     private static Finding find(OpenIntent intent, Optional<DeploymentState> found) {
         if (found.isEmpty()) {
@@ -90,17 +91,23 @@ public class ReleaseReconciler {
                         : new Finding(Effect.APPLIED, o.current(), o.generation(), "the object carries this attempt");
             }
         }
-        if (now.status().generation() == intent.fromGeneration()) {
-            return new Finding(Effect.NOT_APPLIED, null, 0,
-                    "the object is still at generation " + intent.fromGeneration() + ", so nothing changed its spec");
+        boolean marked = !intent.recordMark().isEmpty();
+        if (marked && now.status().generation() == intent.fromGeneration()
+                && now.recordMark().equals(intent.recordMark())) {
+            return new Finding(Effect.NOT_APPLIED, null, 0, "the object is still at generation "
+                    + intent.fromGeneration() + " with the release record it was read with, and any accepted write replaces that");
         }
         for (ReleaseOperation o : now.operations()) {
-            // Decided on the same generation and seen to have made the next one, so that one was not this write's.
-            // The generation alone would not do: a write decided on the next one can have left the object there.
-            if (o.from() == intent.fromGeneration() && o.generation() == wouldBe) {
+            // Two writes decided on the same record cannot both be accepted, because the first one replaces it.
+            // Having started from the same generation is not enough: a write that changed no spec leaves it to the next.
+            if (marked && o.from() == intent.fromGeneration() && o.after().equals(intent.recordMark())) {
                 return new Finding(Effect.NOT_APPLIED, null, 0,
-                        "generation " + wouldBe + " was written by attempt " + o.attempt());
+                        "attempt " + o.attempt() + " was accepted on the same record, which only one write can be");
             }
+        }
+        if (now.status().generation() == intent.fromGeneration()) {
+            return new Finding(Effect.UNDECIDABLE, null, 0, "the object is still at generation " + intent.fromGeneration()
+                    + ", and a write that admission turned into no change would leave it there without a trace");
         }
         // Either an edit outside this API made that generation, or this write did and its evidence was removed or
         // pushed out since; the object reads the same in both cases.

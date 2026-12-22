@@ -1064,7 +1064,9 @@ class ReleaseIntentTest : PostgresTest() {
         val uid = cluster.uid()
         val gen = cluster.generation()
         val version = cluster.get().metadata.resourceVersion
-        val adding = admitting { annotate(it, "example.com/webhook", "w".repeat(HEADROOM + 100)) }
+        // More than leaving out the note of what served would give back.
+        val added = HEADROOM + noteBytes("plain") + 100
+        val adding = admitting { annotate(it, "example.com/webhook", "w".repeat(added)) }
 
         val refused = statusOf { runBlocking { adding.send("r2", uid, gen, "op-1") } }
 

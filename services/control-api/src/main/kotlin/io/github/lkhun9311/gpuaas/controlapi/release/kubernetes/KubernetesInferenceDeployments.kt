@@ -28,6 +28,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseStateException
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.release.UpdateRefusedException
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import jakarta.annotation.PreDestroy
@@ -48,6 +49,9 @@ const val PREVIOUS_RELEASE_ANNOTATION = "$PLATFORM_GROUP/previous-release"
 
 /** The last writes this API made, with their operation IDs and attempts, oldest first, and the UID of the object, as JSON. */
 const val OPERATIONS_ANNOTATION = "$PLATFORM_GROUP/release-operations"
+
+/** Hexadecimal digits of a record's digest that tell the writes to one object apart. */
+private const val MARK_LENGTH = 16
 
 /** How many operations the object remembers; a setting, not a measurement. */
 private const val MAX_OPERATIONS = 16
@@ -187,7 +191,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         }
         // Admission can turn this write into no change, and what serves is then still what was read, under its name.
         // That name is for this API's own answers, so it takes only the room that the release and the history leave.
-        val withStanding = withStanding(plain, read, previous)
+        val withStanding = withStanding(plain, read, previous, attempt)
         val left = roomFor(annotations) - (history?.let { OPERATIONS_ANNOTATION.length + it.toByteArray().size } ?: 0)
         if (withStanding.toByteArray().size - plain.toByteArray().size <= left) {
             annotations[RELEASE_ANNOTATION] = withStanding
@@ -263,6 +267,10 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                     TooManyAnnotationsException(e.status?.message ?: "the object's annotations are too long")
                 // The CRD's own validation, such as the pattern on modelRevision, refused the spec the caller asked for.
                 e.code == 400 || e.code == 422 -> InvalidRequestException(e.status?.message ?: "the apiserver refused the release")
+                // A right this service lacks, or a webhook that denies the update: a fault to its caller, and a refusal all
+                // the same.
+                // A timeout or throttling is not, because the request may still be worked on or was never judged.
+                e.code in 401..499 && e.code != 408 && e.code != 429 -> UpdateRefusedException(e)
                 else -> e
             }
         }
@@ -348,6 +356,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
             standingName(annotations[RELEASE_ANNOTATION], specRelease, previous, generation),
+            recordMark(all[RELEASE_ANNOTATION], generation),
             operations,
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
@@ -397,10 +406,11 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * with its name.
      * The name itself is not repeated where the rollback target already holds it, because release names have no bound
      * and two of them can take most of what the apiserver allows.
+     * The attempt makes the record of each write its own, which is what [recordMark] tells writes apart by.
      */
-    private fun withStanding(record: String, read: DeploymentState, previous: ModelRelease?): String {
+    private fun withStanding(record: String, read: DeploymentState, previous: ModelRelease?, attempt: String): String {
         val serving = read.serving()
-        val note = mapOf("generation" to read.status.generation, "digest" to digest(fields(serving))) +
+        val note = mapOf("generation" to read.status.generation, "digest" to digest(fields(serving)), "attempt" to attempt) +
             if (previous?.id == serving.id) emptyMap() else mapOf("id" to serving.id)
         return json.writeValueAsString(json.readValue(record, Map::class.java) + ("standing" to note))
     }
@@ -418,6 +428,25 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         }.orEmpty()
     } catch (e: Exception) {
         ""
+    }
+
+    /**
+     * What a write leaves behind even where it had no room for its entry: a short digest of the release annotation,
+     * which every accepted write replaces.
+     * An object with the mark that a call read has accepted no release call since then.
+     * It is empty where that does not hold: a record without its attempt that already names the next generation would be
+     * written again byte for byte by the same release.
+     */
+    private fun recordMark(record: String?, now: Long): String {
+        if (record == null) {
+            return "none"
+        }
+        val attempt = try {
+            ((json.readValue(record, Any::class.java) as? Map<*, *>)?.get("standing") as? Map<*, *>)?.get("attempt")
+        } catch (e: Exception) {
+            null
+        }
+        return if (attempt == null && recordedGeneration(record) > now) "" else digest(mapOf("record" to record)).take(MARK_LENGTH)
     }
 
     private fun recordedGeneration(value: String?): Long = try {
@@ -493,6 +522,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         "id" to o.key?.id,
         "request" to o.key?.request,
         "attempt" to o.attempt,
+        "after" to o.after,
         "from" to o.from,
         "generation" to o.generation,
         "current" to o.current?.let(::fields),
@@ -514,7 +544,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         current: ModelRelease,
         previous: ModelRelease?,
     ): Map<String, Any?> = entry(
-        ReleaseOperation(key, attempt, read.status.generation, UNKNOWN_GENERATION, current, previous),
+        ReleaseOperation(key, attempt, read.recordMark, read.status.generation, UNKNOWN_GENERATION, current, previous),
     ) - "generation" + mapOf("sent" to digest(sentSpec))
 
     /** The spec as one string of 64 characters; keys are sorted, so two equal specs always give the same one. */
@@ -579,6 +609,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             ReleaseOperation(
                 (m["id"] as String?)?.let { id -> ReleaseOperation.Key(id, m["request"] as String) },
                 m["attempt"] as String? ?: "",
+                m["after"] as String? ?: "",
                 (m["from"] as Number).toLong(),
                 generation,
                 current,

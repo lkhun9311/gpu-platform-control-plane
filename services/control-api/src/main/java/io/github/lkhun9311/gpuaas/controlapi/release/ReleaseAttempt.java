@@ -39,6 +39,7 @@ public final class ReleaseAttempt {
     private String uid;
     private ModelRelease from;
     private long fromGeneration;
+    private String recordMark;
     private ModelRelease to;
     private long toGeneration;
     private Effect effect = Effect.NOT_APPLIED;
@@ -76,6 +77,7 @@ public final class ReleaseAttempt {
         uid = state.status().uid();
         from = state.serving();
         fromGeneration = state.status().generation();
+        recordMark = state.recordMark();
     }
 
     void decided(ModelRelease target) {
@@ -151,6 +153,11 @@ public final class ReleaseAttempt {
 
     public long fromGeneration() {
         return fromGeneration;
+    }
+
+    /** The mark of the object that was read, or null before that; see {@link DeploymentState#recordMark()}. */
+    public String recordMark() {
+        return recordMark;
     }
 
     /** What was asked for, then what was decided, then what was written; null for a rollback that ended before its target was known. */

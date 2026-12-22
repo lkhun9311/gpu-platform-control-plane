@@ -60,6 +60,7 @@ class JdbcReleaseJournal(
             "namespace" to clean(a.namespace()),
             "name" to clean(a.name()),
             "uid" to a.uid(),
+            "recordMark" to a.recordMark(),
             "from" to a.from()?.let { release(it, a.fromGeneration()) },
             "to" to a.to()?.let { release(it, a.toGeneration()) },
         ) + more
@@ -92,7 +93,7 @@ class JdbcReleaseJournal(
     override fun open(olderThan: Duration, afterId: Long, limit: Int): List<OpenIntent> = jdbc.sql(
         """
         SELECT i.id, i.detail->>'attempt', i.detail->>'namespace', i.detail->>'name', i.detail->>'uid',
-               (i.detail->'from'->>'generation')::bigint
+               (i.detail->'from'->>'generation')::bigint, COALESCE(i.detail->>'recordMark', '')
         FROM audit_log i
         WHERE i.action = 'release.intent' AND i.id > :after AND i.at <= now() - make_interval(secs => :seconds)
           AND NOT EXISTS (SELECT 1 FROM audit_log o
@@ -104,7 +105,7 @@ class JdbcReleaseJournal(
         .param("seconds", olderThan.toMillis() / 1000.0)
         .param("limit", limit)
         .query { rs, _ ->
-            OpenIntent(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getLong(6))
+            OpenIntent(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getLong(6), rs.getString(7))
         }
         .list()
 
