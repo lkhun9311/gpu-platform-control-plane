@@ -177,7 +177,13 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         annotations.remove(OPERATIONS_ANNOTATION)
         val newest = operation?.let { newEntry(it, read, spec, current, previous) }
         val smallest = smallestHistory(read, newest)
-        val history = history(read, newest, roomForOperations(annotations))
+        val history = try {
+            history(read, newest, roomForOperations(annotations))
+        } catch (e: ReleaseStateException) {
+            // It names the object's generation, which a tenant that lost the namespace during this read must not learn.
+            beforeUpdate.run()
+            throw e
+        }
         return try {
             send(read, obj, history, beforeUpdate)
         } catch (e: TooManyAnnotationsException) {
@@ -185,15 +191,24 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             // The refusal is definite, so sending again cannot apply the release twice, and what is left out this time is
             // only what a retry does not need.
             if (history == smallest) {
-                throw InvalidRequestException(e.message)
+                throw tooManyAnnotations(e, operation)
             }
             try {
                 send(read, obj, smallest, beforeUpdate)
             } catch (again: TooManyAnnotationsException) {
-                throw InvalidRequestException(again.message)
+                throw tooManyAnnotations(again, operation)
             }
         }
     }
+
+    /** With an operation ID it is the object that has no room for the record; without one it is the request itself. */
+    private fun tooManyAnnotations(e: TooManyAnnotationsException, operation: ReleaseOperation.Key?): RuntimeException =
+        if (operation == null) InvalidRequestException(e.message) else notRemembered("the apiserver refused it, ${e.message}")
+
+    private fun notRemembered(why: String) = ReleaseStateException(
+        "operation_id cannot be remembered on this object, and nothing was written: $why; release without an " +
+            "operation_id, or make room first",
+    )
 
     /** Sends the update once with this history on it; the checks before it are made again for every update sent. */
     private fun send(
@@ -398,14 +413,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 stale >= 0 -> older.removeAt(stale)
                 whole >= 0 -> older[whole] = older[whole].withoutResult()
                 newest == null -> return value
-                else -> throw ReleaseStateException(
-                    "operation_id cannot be remembered on this object, and nothing was written: " +
-                        if (older.size >= MAX_OPERATIONS) {
-                            "generation ${read.status.generation} already holds $MAX_OPERATIONS operations"
-                        } else {
-                            "its annotations leave no room for the record"
-                        } + "; release without an operation_id, or make room first",
-                )
+                older.size >= MAX_OPERATIONS ->
+                    throw notRemembered("generation ${read.status.generation} already holds $MAX_OPERATIONS operations")
+                else -> throw notRemembered("its annotations leave no room for the record")
             }
         }
     }

@@ -27,13 +27,16 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseUnchangedException
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
+import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.grpc.Status
 import io.grpc.StatusException
@@ -54,6 +57,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -982,6 +986,62 @@ class ReleaseIntentTest : PostgresTest() {
             assertThat(cluster.serves(name)).isEqualTo("stub://chat/last")
             assertThat(puts.get()).describedAs("$name: updates sent").isEqualTo(if (name == "small") 1 else 2)
         }
+    }
+
+    /**
+     * The room was enough when it was measured, and a webhook then added more than the reserve.
+     * The object is what refuses this, and the same request without its ID goes through, so it is not an invalid one.
+     */
+    @Test
+    fun anOperationForWhichAdmissionLeavesNoRoomIsRefusedAsAStateOfTheObject() {
+        cluster.deployment("plain")
+        runBlocking { stub.send("r2", cluster.uid("plain"), cluster.generation("plain"), "op-1", name = "plain") }
+        fill("chat", ANNOTATION_LIMIT - HEADROOM - annotationBytes("plain"))
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val version = cluster.get().metadata.resourceVersion
+        val adding = admitting { annotate(it, "example.com/webhook", "w".repeat(HEADROOM + 100)) }
+
+        val refused = statusOf { runBlocking { adding.send("r2", uid, gen, "op-1") } }
+
+        assertCode(refused, Status.Code.FAILED_PRECONDITION)
+        assertThat(refused.description).contains("cannot be remembered").contains("nothing was written")
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+        assertThat(runBlocking { adding.send("r2", uid, gen, "") }.generation).isEqualTo(gen + 1)
+    }
+
+    /**
+     * The namespace is handed to another tenant while the write reads the object.
+     * How many operations the object holds and its generation are the new tenant's then, so the refusal that names them
+     * must not reach the old one.
+     */
+    @Test
+    fun aFullHistoryIsNotShownToATenantThatLostTheNamespace() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        repeat(16) { pinning.sendImage("engine:v2", uid, gen, "op-$it") }
+        val live = KubernetesTenantNamespaces(client)
+        val reads = AtomicInteger()
+        val racing = object : TenantNamespaces by live {
+            override fun read(): TenantNamespaces.Policies {
+                val snapshot = live.read()
+                // The second read is the check after the service's own read of the object.
+                if (reads.incrementAndGet() == 2) {
+                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                }
+                return snapshot
+            }
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+
+        assertThatThrownBy {
+            service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent(uid, gen, "op-16"))
+        }.isInstanceOf(ReleaseDeniedException::class.java)
+        assertThat(reads.get()).isEqualTo(3)
     }
 
     /**

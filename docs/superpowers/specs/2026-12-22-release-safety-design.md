@@ -54,7 +54,8 @@ apiserver allows them together, less 16 KiB kept free for what admission adds af
 When the needed ones do not fit, they keep their ID and lose their result, so a retry ends `ABORTED` as unknown.
 There is no clock in it.
 
-**A request whose operation cannot be remembered is refused before the write**, `FAILED_PRECONDITION`.
+**A request whose operation cannot be remembered is refused with nothing written**, `FAILED_PRECONDITION`: before the
+update is sent, or by the apiserver when admission then added more than the 16 KiB.
 It is not `RESOURCE_EXHAUSTED`, which clients retry after a pause: waiting frees nothing here, and only a state change
 does, a generation that moves or annotations that are removed.
 Sixteen operations that admission all turned into no change bring an object there; a release without an ID, or any edit
