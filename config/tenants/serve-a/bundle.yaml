@@ -98,6 +98,7 @@ spec:
 ---
 # Ranks rendezvous and talk to each other; what a tenant does inside its own namespace is its own.
 # Engines are left out on both ends, so a tenant's own trainer cannot call an engine around the gateway either.
+# Endpoint pickers are left out too: whoever may query one learns every engine's address and load, and teaches it false prefixes.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -106,18 +107,18 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/name, operator: NotIn, values: [inferencedeployment]}
+      - {key: app.kubernetes.io/name, operator: NotIn, values: [inferencedeployment, endpoint-picker]}
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/name, operator: NotIn, values: [inferencedeployment]}
+              - {key: app.kubernetes.io/name, operator: NotIn, values: [inferencedeployment, endpoint-picker]}
   egress:
     - to:
         - podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/name, operator: NotIn, values: [inferencedeployment]}
+              - {key: app.kubernetes.io/name, operator: NotIn, values: [inferencedeployment, endpoint-picker]}
 ---
 # The gateway is the only way in to an engine, so its authentication, limits and priority binding cannot be skipped.
 apiVersion: networking.k8s.io/v1
@@ -177,6 +178,74 @@ spec:
             matchLabels:
               platform.lkhun9311.github.io/role: monitoring
 ---
+# An endpoint picker (spec.endpointSelection Delegated) reads the engines' own /metrics to choose between them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-picker-to-engines
+  namespace: "serve-a"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inferencedeployment
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: endpoint-picker
+      ports:
+        - {protocol: TCP, port: http}
+---
+# Only the platform's gateway asks a picker where to send a request.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-to-pickers
+  namespace: "serve-a"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: endpoint-picker
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              platform.lkhun9311.github.io/role: platform
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+      ports:
+        - {protocol: TCP, port: 9002}
+---
+# A picker watches its pool and the namespace's Pods through the API server, whose address no label names, so its ports are what is allowed.
+# It is the one tenant Pod that talks to the API server; the operator renders it, and its ServiceAccount reads this namespace only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-picker-egress
+  namespace: "serve-a"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: endpoint-picker
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inferencedeployment
+      ports:
+        - {protocol: TCP, port: http}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ["169.254.0.0/16"] # gates:allow-sensitive link-local range, blocks the node metadata service
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
+---
 # Model downloads; in production this narrows to a model mirror or an egress proxy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -232,7 +301,8 @@ spec:
     requests.ephemeral-storage: 400Gi
     limits.ephemeral-storage: 800Gi
     count/services: "40"
-    count/deployments.apps: "20"
+    # One engine and one endpoint picker for each of the 20 InferenceDeployments.
+    count/deployments.apps: "40"
     count/replicasets.apps: "300"
     count/jobs.batch: "100"
     count/workloads.kueue.x-k8s.io: "100"
