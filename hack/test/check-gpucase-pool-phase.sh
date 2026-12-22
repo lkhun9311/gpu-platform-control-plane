@@ -93,8 +93,9 @@ print(json.dumps({"items": items}))' "$STATE" ;;
       (($(wc -l <"$WORK_CASE/pkills") >= REPLAY_KILL_AFTER)) && touch "$WORK_CASE/routing-replay-killed"
     elif [[ -z "${ROUTING_REPLAY_STUCK:-}" ]]; then touch "$WORK_CASE/routing-replay-killed"; fi ;;
   "-n prefix-route-collector exec collector -- "*)
-    if [[ -n "${ROUTING_DONE_CELL:-}" ]]; then printf 'raw-c0.jsonl\nraw-c0.jsonl.status.json\nreplay-c0.log\n'; fi
-    printf 'live-raw-c1.jsonl\nraw-c1.jsonl.status.json\nreplay-c1.log\n' ;;
+    if [[ -n "${ROUTING_DONE_CELL:-}" ]]; then printf 'raw-c0.jsonl 0\nraw-c0.jsonl.status.json 0\nreplay-c0.log 0\n'; fi
+    # Each file is listed with its size, as the export's listing prints it; 0 lets any copy of it pass.
+    printf 'live-raw-c1.jsonl 0\nraw-c1.jsonl.status.json 0\nreplay-c1.log 0\n' ;;
   "-n prefix-route-collector cp collector:/study/"*)
     if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
     # FAIL_CP_ONCE: the copy of that one file fails the first time it is asked for, as a dropped connection would.
@@ -120,7 +121,7 @@ print(json.dumps({"items": items}))' "$STATE" ;;
   "-n pool-study-collector get pod collector "*) echo "pod/collector" ;;
   # The pool runner has already cancelled its replay.
   "-n pool-study-collector exec collector -- "*pgrep*) echo stopped ;;
-  "-n pool-study-collector exec collector -- "*) printf 'live-raw-851-Dedicated2.jsonl\nreplay-851-Dedicated2.log\n' ;;
+  "-n pool-study-collector exec collector -- "*) printf 'live-raw-851-Dedicated2.jsonl 0\nreplay-851-Dedicated2.log 0\n' ;;
   "-n pool-study-collector cp collector:/study/"*)
     if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
     echo "{}" >"${*: -1}" ;;

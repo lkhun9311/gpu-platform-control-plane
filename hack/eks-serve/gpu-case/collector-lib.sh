@@ -69,17 +69,31 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("outcome") == "complete" else 1)'
 # A routing study that stops mid-cell exports nothing itself, and its completed requests are then only in the
 # collector's live rows, which the collector's deletion would take with it.
 # The live rows go first and a complete cell's files are skipped, so a short window copies what exists nowhere else.
-# It returns 4 without copying when there is no collector, which the caller tells apart from an export.
-# A replay that could not be confirmed stopped still has its rows copied, since the session destroys the cluster and
-# the collector with it, but the export is marked PARTIAL and the call returns 2, so no cell built on it is complete.
-# A later export that confirms the replay stopped copies every file again, since the earlier copies may end mid-write
-# and miss rows written after them, and only then removes PARTIAL.
-# It returns 3 when END came first, and 1 when a call failed.
+#
+# What it guarantees about each file of DEST, a file the runner saved as part of a complete cell aside:
+#   - A file is replaced only by a copy that ended with success, holds at least the bytes the collector's file had when
+#     it was listed, and is no shorter than the copy already held, since the rows only grow.
+#     Any other copy is discarded and the held copy stays, so an export never leaves fewer rows than it found.
+#   - PARTIAL is written before anything is copied when the replay cannot be confirmed stopped, and removed only by an
+#     export that confirmed the stop and then copied every file again with success.
+#     So a DEST without PARTIAL holds only copies made after the replay ended, and each of them is whole.
+#   - While the replay is not confirmed stopped, or PARTIAL is there from an earlier export, every file is copied again,
+#     because rows appended since the earlier copy exist only in the collector.
+#     After a confirmed stop with no PARTIAL, a file already held is whole and is not copied again.
+#   - A copy that fails does not stop the others, so one dropped connection does not cost the files after it.
+#   - A file not yet copied when END comes is absent, not partial, since copies land under a temporary name.
+# Its status, in order of precedence:
+#   4 there is no collector, and nothing was copied, which the caller tells apart from an export;
+#   3 END came before every file was copied;
+#   1 a call failed or a copy was discarded, so at least one file is older than the collector's or absent;
+#   2 every file was copied, but the replay was not confirmed stopped, so PARTIAL stays and no cell built on it is complete;
+#   0 every file is whole.
 # The stop ends COPY_RESERVE_S before END, so a replay that will not stop still leaves the listing and the live rows' copy
 # their time: a stop that spent the whole window would end the session's last export with nothing copied.
+# hack/test/check-collector-export.sh runs every combination of stop, earlier copy, copy result and time against this.
 COPY_RESERVE_S=80
 export_collector() {
-  local n files f b partial="" refresh=""
+  local n files f size b got held partial="" refresh="" failed=""
   b="$(bound "$4" 30)" || return 3
   n="$(within "$b" -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
   [[ -n "$n" ]] || return 4
@@ -87,35 +101,48 @@ export_collector() {
     [[ -e "$2/PARTIAL" ]] && refresh=1
   else
     partial=1
-    # Rows appended since an earlier partial export exist only in the collector, so every partial export copies again.
     refresh=1
     # Without the marker the copies below would read as whole, so a marker that cannot be written is a failed export.
     mkdir -p "$2" && echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
       >"$2/PARTIAL" || return 1
   fi
   # The listing keeps to 20 s, so the reserve still holds one full copy, the live rows', after it.
+  # It gives each file's size, so a copy that ends short but reports success is told apart from a whole one.
   b="$(bound "$4" 20)" || return 3
   # shellcheck disable=SC2016
   files="$(within "$b" -n "$1" exec collector -- sh -c \
-    'cd /study && for f in live-raw-*.jsonl raw-*.jsonl* replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
+    'cd /study && for f in live-raw-*.jsonl raw-*.jsonl* replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f $(wc -c <"$f")"; done; true' \
     2>>"$OUT/run.log")" || return 1
   mkdir -p "$2" || return 1
-  for f in $files; do
+  # The list is read on its own descriptor, because a kubectl in the loop would otherwise read the rest of it as input.
+  while read -r f size <&3; do
+    [[ -n "$f" ]] || continue
     saved "$3" "$f" && continue
-    # A file exported after a confirmed stop is whole, since each copy lands under a temporary name and is renamed only
-    # once complete, so such an export copies only what the earlier one could not.
     [[ -z "$refresh" && -s "$2/$f" ]] && continue
     b="$(bound "$4" 60)" || return 3
-    within "$b" -n "$1" cp "collector:/study/$f" "$2/.$f.part" >>"$OUT/run.log" 2>&1 || { rm -f "$2/.$f.part"; return 1; }
-    # The rows only grow, so a copy shorter than the one held lost rows on the way, and the held copy is kept.
-    if [[ -s "$2/$f" ]] && (($(wc -c <"$2/.$f.part") < $(wc -c <"$2/$f"))); then
-      echo "export: the copy of $f is shorter than the one already held, so the held copy is kept" >>"$OUT/run.log"
+    if [[ ! "$size" =~ ^[0-9]+$ ]]; then
+      echo "export: the collector listed $f without a size, so a copy of it could not be checked" >>"$OUT/run.log"
+      failed=1
+      continue
+    fi
+    if ! within "$b" -n "$1" cp "collector:/study/$f" "$2/.$f.part" >>"$OUT/run.log" 2>&1; then
       rm -f "$2/.$f.part"
-      return 1
+      failed=1
+      continue
+    fi
+    got=$(wc -c <"$2/.$f.part")
+    held=0
+    [[ -e "$2/$f" ]] && held=$(wc -c <"$2/$f")
+    if ((got < size || got < held)); then
+      echo "export: the copy of $f holds $got bytes, the collector listed $size and $held are held, so it is discarded" >>"$OUT/run.log"
+      rm -f "$2/.$f.part"
+      failed=1
+      continue
     fi
     # A copy that is not renamed is not exported, and the caller deletes the collector only after a whole export.
-    mv "$2/.$f.part" "$2/$f" || { rm -f "$2/.$f.part"; return 1; }
-  done
+    mv "$2/.$f.part" "$2/$f" || { rm -f "$2/.$f.part"; failed=1; }
+  done 3<<<"$files"
+  [[ -z "$failed" ]] || return 1
   [[ -z "$partial" ]] || return 2
   # Every file was copied after the replay was confirmed stopped, so the export is whole.
   [[ -z "$refresh" ]] || rm -f "$2/PARTIAL"
