@@ -386,3 +386,4 @@ On kind, `hack/model-release/grpc-runs/20261222085539-31272-tenant/` ran every s
 
 The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
 No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
+It ran at `f98e3094f`, before the rule that no needed operation is forgotten, which the unit tests cover.
