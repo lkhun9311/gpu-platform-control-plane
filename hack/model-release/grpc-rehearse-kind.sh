@@ -70,7 +70,8 @@ KIND_CLUSTER=grpc-release-$RUN
 KCTX=kind-$KIND_CLUSTER
 STUB_IMAGE=benchharness:$TAG
 RNS=relrh-serving
-REC=hack/model-release/grpc-runs/$(date -u +%Y%m%dT%H%M%SZ)-tenant
+# The run's own suffix is in the name, so two runs started in one second do not write over each other's evidence.
+REC=hack/model-release/grpc-runs/$RUN-tenant
 OWN_CLUSTER=0
 OWNED=()
 CREATE_TRIED=0
@@ -562,6 +563,10 @@ k apply -f "$WORK/control-api.yaml" >>"$LOG" 2>&1 || die "apply control API"
 run k -n "$CNS" rollout status deploy/postgres --timeout=300s || die "postgres not ready"
 run k -n "$CNS" rollout status deploy/control-api --timeout=300s || die "control API not ready"
 
+# What actually runs, by content: the tag names a commit, and the image ID is what the kubelet started.
+k get pods -A -o json | jq --arg api "$CNS" --arg op "$OPNS" '[.items[] | select(.metadata.namespace == $api or .metadata.namespace == $op)
+  | .status.containerStatuses[]? | {name, image, imageID}] | unique' > "$REC/images.json" || die "read the running images"
+
 step "3. the deployment to release, serving r1 (set up with kubectl, not through the API)"
 cat > "$WORK/infd.yaml" <<EOF
 apiVersion: platform.lkhun9311.github.io/v1
@@ -678,9 +683,12 @@ BEFORE=$(restarts)
 PID=$(api_pid) || die "find the API's process"
 cli_at "$GRPC_PORT" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-first.json" &
 CALL=$!
+SEEN=""
 for _ in $(seq 1 200); do
-  [ "$(generation)" -gt "$G4" ] && break
+  [ "$(generation)" -gt "$G4" ] && { SEEN=1; break; }
 done
+# Without this, a call that never arrived would leave the retry to make the first write and pass every check below.
+[ -n "$SEEN" ] || die "op-2 was never written: $(cat "$REC/op2-first.json")"
 crash "$PID" || die "kill the API"
 wait "$CALL"
 back_after "$BEFORE" || die "the API did not come back"
