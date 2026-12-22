@@ -834,7 +834,13 @@ for _ in $(seq 1 200); do
   [ "$(generation)" -gt "$G6" ] && { SEEN=1; break; }
 done
 [ -n "$SEEN" ] || die "op-4 was never written: $(cat "$REC/op4-first.json")"
-crash "$PID" || die "kill the API"
+# The API answers a second after the write whether or not its record is there, so the answer is held on its way: the
+# forwarder is stopped at once, and what it still carries is lost with the process behind it.
+kill -STOP "$PF" || die "hold the answer"
+crash "$PID"
+CRASHED=$?
+kill -CONT "$PF"
+[ "$CRASHED" = 0 ] || die "kill the API"
 wait "$CALL"
 sql "DROP TRIGGER hold_outcome ON audit_log; DROP FUNCTION hold_outcome()" || die "release the outcome"
 expect_refused UNAVAILABLE "$REC/op4-first.json"
