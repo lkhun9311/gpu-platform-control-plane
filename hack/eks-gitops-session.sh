@@ -739,6 +739,13 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     die "STUDY=$STUDY: the harness did not build, and nothing is bought: $(tail -c 300 <<<"$why")"
   export BENCHHARNESS_BIN="$EXDIR/benchharness"
   log "STUDY=$STUDY: the harness is built before anything is bought: $BENCHHARNESS_BIN"
+  # Argo CD runs the operator, the gateway and the CRDs from origin's deploy branch, not from this checkout.
+  # A branch that is missing, behind main or built from other source would have these cards measure another build,
+  # and the runners' own check of the CRD reads the cluster only after the cards are billing.
+  # shellcheck source=hack/lib/deploy-pin.sh
+  . hack/lib/deploy-pin.sh
+  why="$(deploy_launch_gate HEAD)" || die "STUDY=$STUDY: $why; nothing is bought"
+  log "STUDY=$STUDY: $why"
 fi
 
 # --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------

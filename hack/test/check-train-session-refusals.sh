@@ -111,7 +111,7 @@ mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
 # STUDY=prefixroute and gpucase build the studies' harness through the runners' own helper before anything is bought.
 cp hack/eks-serve/harness-bin.sh "$repo/hack/eks-serve/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+cp hack/lib/deploy-pin.sh hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
 # The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
 mkdir -p "$work/home/.config/gpuaas" &&
   printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
@@ -131,6 +131,16 @@ bench_sha="$(sha256sum experiments/multi-gpu-throughput/allreduce_bench.py | cut
 step_sha="$(sha256sum experiments/multi-gpu-throughput/ddp_step_bench.py | cut -d' ' -f1)"
 image="registry.example/nccl-tests@sha256:$(printf '%064d' 1)"
 [[ ! -e "$repo/bin" ]] || bad "the session's copy has a bin/"
+# STUDY=prefixroute and gpucase read origin's deploy branch before they buy anything, so the copy is a repository whose
+# origin holds main and a deploy branch with one recorded build of it, the CRD the gate reads included.
+mkdir -p "$repo/config/crd/bases"
+cp config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml "$repo/config/crd/bases/"
+gt() { git -c user.name=t -c user.email=t@example.test -c init.defaultBranch=main "$@"; }
+gt -C "$repo" init -q && gt -C "$repo" add -A && gt -C "$repo" commit -qm copy &&
+  gt clone -q --bare "$repo" "$work/origin.git" && gt -C "$repo" remote add origin "$work/origin.git" &&
+  gt -C "$repo" checkout -q -b deploy &&
+  gt -C "$repo" commit -q --allow-empty -m "chore: pin operator and gateway images built from $(git -C "$repo" rev-parse main)" &&
+  gt -C "$repo" push -q origin deploy && gt -C "$repo" checkout -q main || exit 1
 
 # session NAME WANT_LINE [VAR=VALUE...]: runs the session with TRAIN=ddp and the given environment, and checks that it
 # exited non-zero, printed WANT_LINE, never called Terraform and never armed the kill switch.
@@ -324,6 +334,18 @@ for study in prefixroute:440 gpucase:673; do
   ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
     bad "$name: the session went on to the destroy check after the build failed"
 done
+# Argo CD deploys the operator, gateway and CRDs from origin's deploy branch, so without one the cluster would run
+# nothing this checkout holds; the gate's other refusals are check-deploy-launch-gate.sh's.
+# Mutation that turns them red: drop the session's call of deploy_launch_gate.
+git -C "$work/origin.git" update-ref -d refs/heads/deploy || exit 1
+for study in prefixroute:440 gpucase:673; do
+  name="$study: no deploy branch"
+  session "$name" "origin has no deploy branch" \
+    TRAIN= STUDY="${study%:*}" TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
+  ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
+    bad "$name: the session went on to the destroy check without a deploy branch"
+done
+git -C "$repo" push -q origin deploy || exit 1
 # The instance type is chosen from two one-A10G types; a four-card type would pass the price gate and fail qualification
 # only after the nodes were billing.
 session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
@@ -526,12 +548,12 @@ chmod +x "$work/noyaml/python3"
 session "boundary: no PyYAML" "TENANT_BOUNDARY=yes needs PyYAML for python3: ModuleNotFoundError" \
   "${tb[@]}" PATH="$work/noyaml:$work/bin:/usr/bin:/bin" TTL_MINUTES=271
 # At 271 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
-# with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
+# with before e2e's ECR check stops it, because the stub account holds none of the e2e repositories.
 session "boundary: every refusal passed" \
   "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=node_instance_type=t3.large -var=network_policy_enabled=true -var=network_policy_strict=false" \
   "${tb[@]}" TTL_MINUTES=271
-if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
-  ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
+if grep -q "STUDY=e2e: ECR repository gpu-platform-e2e/controller is missing" "$work/boundary: every refusal passed/session.log"; then
+  ok "boundary: past its refusals, the session stopped at e2e's ECR check, before anything is built"
 else
   bad "boundary: past its refusals, the session stopped elsewhere: $(grep FATAL "$work/boundary: every refusal passed/session.log" | head -1)"
 fi
