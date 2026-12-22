@@ -12,6 +12,7 @@ import java.util.Optional;
  * @param previous the rollback target the last release call kept, or null
  * @param hasEngine whether spec.engine is set, which is where spec.engine.vllm.modelRevision lives
  * @param trackedBy the Argo CD marker found on the object, or null when Argo CD does not track it
+ * @param releaseOwner who the object's owner label hands its releases to, or null when it carries none
  * @param fixedZero whether spec.replicas is the replica target and is zero, which no autoscaler or external owner
  *     overrides
  * @param modelName spec.model.name, the name the gateway routes by
@@ -34,6 +35,7 @@ public record DeploymentState(
         ModelRelease previous,
         boolean hasEngine,
         String trackedBy,
+        String releaseOwner,
         boolean fixedZero,
         String modelName,
         String recordedModelName,

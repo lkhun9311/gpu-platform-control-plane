@@ -30,6 +30,14 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     /** A namespace name: a DNS-1123 label. */
     private static final Pattern NAMESPACE = Pattern.compile("[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
 
+    /**
+     * The label by which an object's owner hands its releases to this API, and the value that names it.
+     * The API never sets it, because an API that marked what it was asked to write would own whatever it is called on.
+     */
+    public static final String OWNER_LABEL = "platform.lkhun9311.github.io/release-owner";
+
+    public static final String OWNER = "control-api";
+
     private final InferenceDeployments deployments;
     private final TenantNamespaces namespaces;
 
@@ -297,14 +305,28 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     /**
      * Refuses a write this API cannot stand behind.
      * Argo CD puts a tracked object back to Git on its next sync, so a release there would be undone.
+     * An object that does not name this API as its release owner belongs to whatever applied it, which would undo a
+     * release the same way, and nothing on the object has to say what that is.
      * A deployment the controller calls Ready with no ready replica is scaled to zero: a release there has no rollout
      * to follow, and its stream would report READY while nothing serves the new revision.
      */
     private static void requireWritable(DeploymentState state) {
         requireNotDeleting(state);
+        boolean owned = OWNER.equals(state.releaseOwner());
+        // Tracking is checked first, so a tracked object without the label is not told to add one.
+        if (state.trackedBy() != null && owned) {
+            throw new ReleaseStateException("this InferenceDeployment has two owners: the label " + OWNER_LABEL + "=" + OWNER
+                    + " and Argo CD (" + state.trackedBy() + "); remove the label or take it out of the Application");
+        }
         if (state.trackedBy() != null) {
             throw new ReleaseStateException("Argo CD tracks this InferenceDeployment (" + state.trackedBy()
                     + "); release it through its Git source, or take it out of the Application first");
+        }
+        if (!owned) {
+            throw new ReleaseStateException("this API does not own the InferenceDeployment's releases ("
+                    + (state.releaseOwner() == null ? "it carries no release owner label"
+                            : "its release owner is \"" + state.releaseOwner() + "\"")
+                    + "); its owner hands them over with the label " + OWNER_LABEL + "=" + OWNER);
         }
         // A fixed target of zero is refused as soon as the spec says so, before the controller has drained and
         // reported it; under an autoscaler or an external owner only the reported state can tell.
