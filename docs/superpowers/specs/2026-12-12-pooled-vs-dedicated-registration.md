@@ -4,7 +4,7 @@ Registered 2026-12-12, before any card for it is bought.
 Study ID `pooled-vs-dedicated-2026-12-12` (`internal/bench/study.go`, `StudyPooledDedicated`).
 Scorer `hack/eks-serve/pool-study/score_pool.py`, tested by `test_score_pool.py` and `test_manifest.py` beside it.
 Status: registered, not approved, not run.
-The runner and the GPU case phase are built, and the kind rehearsal has run on an unpublished build; section 8 records them as gates 1 to 3.
+The runner and the GPU case phase are built, and the kind rehearsal has run on a commit of this branch; section 8 records them as gates 1 to 3.
 
 ## 1. Why this study
 
@@ -128,7 +128,7 @@ It cannot say:
 
 1. **Built:** `hack/eks-serve/pool-study/run.sh` with its engines in `hack/eks-serve/pool-study/study.yaml`: the cell loop of section 2, the runner's checks of section 5, and the scorer's row checks run after each cell so a failing cell stops before the next is paid for.
 2. **Built:** the `pool` phase in `hack/eks-serve/gpu-case/run.sh` and its GPU budget in `hack/eks-gitops-session.sh`; `hack/test/check-train-session-refusals.sh` pins the phase name and the 284-minute minimum for the phase alone (section 6).
-3. **Run:** a kind rehearsal of the runner against stub engines from the clean tree at 807ea632, a local build that was not published; this branch carries the same change as 52c88b2db, rebased onto a `dev` that had moved beneath it, including in `hack/eks-gitops-session.sh` and `hack/eks-serve/gpu-case/run.sh`, so the rehearsal has not run on a published tree: six cells complete, each tenant on its own engine under `Dedicated2` and both tenants on both engines under `Pooled2`, the scorer's verdict produced; the vLLM argument checks and Argo identity run only on EKS.
+3. **Run:** a kind rehearsal of the runner against stub engines from a clean detached worktree at 6898f8b6a, a commit of this branch, on 2026-12-23 (earlier ones ran at 807ea632, an unpublished build, and at c53dfecd8, stopped in its fourth cell): six cells complete with 4,019 to 4,143 rows and 84 samples each, each tenant on its own engine under `Dedicated2` and both tenants on both engines under `Pooled2`, the harness built and checked from 6898f8b6a, the scorer's verdict produced; the vLLM argument checks and Argo identity run only on EKS.
 4. The owner approves this registration and the spend.
 5. `go test ./internal/bench/` and `bash hack/python-ci.sh` pass at the commit that runs.
 6. The Spot gate reads at most $0.80 and two g5.xlarge can be bought.
@@ -144,4 +144,5 @@ The session builds `benchharness` before it buys anything and the runner replays
 
 Before the launch, the operator and gateway the cluster runs must be the ones this study needs.
 Since #1003, Argo deploys both from the `deploy` branch, where CI records the image digests of each `main` commit it built, and `main` and `dev` carry placeholders on a `.invalid` host that nothing can pull.
-So the first `main` CI run after the promotion that carries this study must have recorded a deployment on `deploy`; the runner's own check that the cluster's CRD has `spec.routing` runs only after the cards are bought.
+So the first `main` CI run after the promotion that carries this study must have recorded a deployment on `deploy`.
+The session refuses before any purchase when `deploy` is missing, behind `main`, rolled back, built from other source than the launching checkout, or carries an InferenceDeployment CRD without `spec.routing` (`deploy_launch_gate` in `hack/lib/deploy-pin.sh`).
