@@ -371,7 +371,10 @@ A 408, a 429 and every 5xx leave the call open for the reconciler, because the r
 **What is recorded.**
 Strings are cut at 1024 characters and NUL is replaced, because the log is append-only and Postgres refuses NUL in
 JSON: a refused call could otherwise store megabytes, or go unrecorded by carrying one byte.
-The tenant is the caller's own, or for an admin the one the namespace belongs to.
+The tenant is the caller's own, or for an admin the one the namespace belongs to when the call begins.
+The owner must still be that one after the object is read and before every update is sent, or the call ends `ABORTED`
+with nothing written, so no release stands in another tenant's history.
+What remains is the time between that check and the update, as for the namespace rule itself.
 A call without valid credentials ends in the interceptor and is not recorded, because it has no caller.
 `StreamRollout` changes nothing and is not recorded.
 
@@ -399,6 +402,7 @@ are shown the same way.
 | the answer waits for the record without a limit, for all the time that is left, or not at all | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit`, `aSlowOutcomeLeavesTheClientTimeForItsAnswer`, `aPromptOutcomeIsRecordedBeforeTheAnswer` |
 | the attempt in the release record is not read, or an unseen target is taken from the request | `anAttemptTheReleaseRecordNamesIsAppliedWithoutAnEntry`, `aCrashedWriteFollowedByAnEditIsAppliedAtAnUnknownGeneration` |
 | a stopping server does not wait for records | `aRecordStillWaitingIsWrittenBeforeTheServerStops` |
+| an admin's write goes on after the namespace changed its owner | `anAdminsWriteIsAbortedWhenTheNamespaceChangesOwner`, `anAdminsUpdateIsNotSentAgainAfterTheNamespaceChangedOwner` |
 | the intent is not bounded by the call | `aStalledIntentEndsWithTheCall` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 
@@ -415,4 +419,4 @@ On kind, `hack/model-release/grpc-runs/20261222211217-27828-tenant/` ran every s
 
 The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
 No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
-It ran at the last commit of this branch that changes code or the rehearsal.
+It ran at `2e58a47e7`, before the check of the namespace owner, which the unit tests cover.

@@ -1135,6 +1135,40 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
     }
 
+    /** The same for an admin, who may write for the new owner as well, but not under the record made for the old one. */
+    @Test
+    fun anAdminsUpdateIsNotSentAgainAfterTheNamespaceChangedOwner() {
+        for (i in 1..12) {
+            create("m$i" + "n".repeat(900), cluster.uid(), cluster.generation(), "op-$i")
+            cluster.ready()
+        }
+        val history = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length
+        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + history - 44 * 1024)
+        val version = cluster.get().metadata.resourceVersion
+        val updates = AtomicInteger()
+        val adding = KubernetesClientBuilder().withConfig(
+            admittingConfig {
+                updates.incrementAndGet()
+                annotate(it, "example.com/webhook", "w".repeat(40 * 1024))
+            },
+        ).build().also { replicas += it }
+        val live = KubernetesTenantNamespaces(client)
+        val changing = object : TenantNamespaces by live {
+            override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
+                if (updates.get() > 0) Optional.of(TenantNamespaces.Namespace("team-b", false)) else live.namespace(namespace)
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), changing, silent)
+        val root = Caller("root", "", Role.ADMIN, null)
+
+        assertThatThrownBy {
+            val r2 = ModelRelease("r2", "stub://chat/r2", "", "")
+            service.create(ReleaseAttempt.create(root, "serving-a", "chat", r2, ReleaseIntent.NONE))
+        }.isInstanceOf(ConcurrentReleaseException::class.java).hasMessageContaining("owner")
+
+        assertThat(updates.get()).isEqualTo(1)
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+    }
+
     /** The tenant's policies, whose policy for team-a is gone after the read with this number. */
     private fun losingTheNamespaceAfter(read: Int, reads: AtomicInteger): TenantNamespaces {
         val live = KubernetesTenantNamespaces(client)

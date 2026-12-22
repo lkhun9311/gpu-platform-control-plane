@@ -9,6 +9,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
 import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -62,7 +63,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             throw new InvalidRequestException("release.storage_uri is required");
         }
         ReleaseOperation.Key operation = operationOf("create", caller, intent, requested);
-        DeploymentState state = findOwned(caller, attempt.namespace(), attempt.name(), true);
+        DeploymentState state = findOwned(attempt);
         attempt.read(state);
         Optional<ReleaseResult> done = finished(state, operation, intent);
         if (done.isPresent()) {
@@ -101,7 +102,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         attempt.inNamespaceOf(authorize(caller, attempt.namespace(), true));
         intent.requireUsable(true);
         ReleaseOperation.Key operation = operationOf("rollback", caller, intent, new ModelRelease("", "", "", ""));
-        DeploymentState state = findOwned(caller, attempt.namespace(), attempt.name(), true);
+        DeploymentState state = findOwned(attempt);
         attempt.read(state);
         Optional<ReleaseResult> done = finished(state, operation, intent);
         if (done.isPresent()) {
@@ -200,7 +201,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
 
     private ReleaseResult write(ReleaseAttempt attempt, DeploymentState state, ModelRelease target,
             ModelRelease previous, ReleaseOperation.Key operation) {
-        Caller caller = attempt.caller();
         ReleaseIntent intent = attempt.intent();
         attempt.decided(target);
         // The intent is durable before anything is sent, so a crash from here on leaves a record to settle.
@@ -211,7 +211,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         final DeploymentState written;
         try {
             written = deployments.write(state, target, previous, operation, attempt.id(),
-                    () -> reauthorize(caller, state.namespace()));
+                    () -> reauthorize(attempt));
         } catch (ConcurrentReleaseException e) {
             attempt.refused();
             // The change that got in first may be this same operation, sent to another replica or still in flight when
@@ -219,7 +219,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             if (operation == null) {
                 throw e;
             }
-            DeploymentState now = findOwned(caller, state.namespace(), state.name(), true);
+            DeploymentState now = findOwned(attempt);
             Optional<ReleaseResult> first = finished(now, operation, intent);
             if (first.isEmpty()) {
                 requireExpected(now, intent);
@@ -254,7 +254,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         authorize(caller, namespace, false);
         // The namespace may have passed to another tenant while the object was read, and the status carries that
         // tenant's UID and condition message, so the check is made again before anything is returned.
-        DeploymentState state = findOwned(caller, namespace, name, false);
+        Optional<DeploymentState> found = deployments.find(namespace, name);
+        authorize(caller, namespace, false);
+        DeploymentState state = present(found, namespace, name);
         // A finalizer can hold a deleted object readable with its Ready status while its replicas go away.
         // The stream ends on READY, so a reading from such an object is refused instead of reported.
         requireNotDeleting(state);
@@ -329,8 +331,20 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * What is left is the time between this read of the policies and the update, which the apiserver gives no way to
      * close across two objects.
      */
-    private void reauthorize(Caller caller, String namespace) {
-        authorize(caller, namespace, true);
+    private void reauthorize(ReleaseAttempt attempt) {
+        requireSameOwner(attempt, authorize(attempt.caller(), attempt.namespace(), true));
+    }
+
+    /**
+     * The audit trail files the call under the tenant that owned the namespace when it began.
+     * A tenant's own call ends with the namespace, but an admin may write for the next owner as well, and that write
+     * would stand in the history of the one before and be missing from the one it was made for.
+     */
+    private static void requireSameOwner(ReleaseAttempt attempt, String owner) {
+        if (!Objects.equals(attempt.tenant(), owner)) {
+            throw new ConcurrentReleaseException("the namespace changed its owner during this call, and nothing was written;"
+                    + " check whose deployment it is before deciding again");
+        }
     }
 
     /**
@@ -376,9 +390,13 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * Reads the object, then checks the namespace rule again before saying whether it exists.
      * A missing name answered before that check would tell the tenant that just lost the namespace which names exist.
      */
-    private DeploymentState findOwned(Caller caller, String namespace, String name, boolean write) {
-        Optional<DeploymentState> state = deployments.find(namespace, name);
-        authorize(caller, namespace, write);
+    private DeploymentState findOwned(ReleaseAttempt attempt) {
+        Optional<DeploymentState> state = deployments.find(attempt.namespace(), attempt.name());
+        reauthorize(attempt);
+        return present(state, attempt.namespace(), attempt.name());
+    }
+
+    private static DeploymentState present(Optional<DeploymentState> state, String namespace, String name) {
         return state.orElseThrow(
                 () -> new NotFoundException("InferenceDeployment " + namespace + "/" + name + " not found"));
     }

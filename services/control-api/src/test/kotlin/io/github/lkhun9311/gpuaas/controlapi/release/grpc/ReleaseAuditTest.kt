@@ -31,6 +31,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInfere
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
+import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import io.grpc.Status
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
 import java.net.InetSocketAddress
@@ -39,6 +40,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.Optional
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -99,11 +101,16 @@ class ReleaseAuditTest : PostgresTest() {
         serve(KubernetesInferenceDeployments(client), journal)
     }
 
-    private fun serve(deployments: InferenceDeployments, journal: ReleaseJournal, cap: Duration = Duration.ofSeconds(5)) {
+    private fun serve(
+        deployments: InferenceDeployments,
+        journal: ReleaseJournal,
+        cap: Duration = Duration.ofSeconds(5),
+        namespaces: TenantNamespaces = KubernetesTenantNamespaces(client),
+    ) {
         if (::server.isInitialized) {
             server.close()
         }
-        val releases = ModelReleaseService(deployments, KubernetesTenantNamespaces(client), journal)
+        val releases = ModelReleaseService(deployments, namespaces, journal)
         val service = ModelReleaseGrpcService(releases, journal, ClusterCalls(cap), Duration.ofSeconds(20), Duration.ofMillis(20))
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)
@@ -447,6 +454,49 @@ class ReleaseAuditTest : PostgresTest() {
         val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
         while (outcomes().isEmpty() && System.nanoTime() < until) {
             Thread.sleep(50)
+        }
+    }
+
+    /**
+     * The namespace passes to another tenant while an admin's call runs, and an admin may act for either.
+     * The record names the tenant the call began under, so a write made for the new one would be missing from its
+     * history and stand in the other's.
+     * Handed over before the object is read, the record does not hold anything of an object that is the new tenant's.
+     */
+    @Test
+    fun anAdminsWriteIsAbortedWhenTheNamespaceChangesOwner() {
+        create("r2")
+        cluster.ready(name)
+        val before = cluster.get(name).metadata.resourceVersion
+        for (rollback in listOf(false, true)) {
+            for (handedOverAfter in listOf(1, 2)) {
+                val case = "${if (rollback) "rollback" else "create"}, handed over after read $handedOverAfter"
+                val rows = jdbc.releaseRows(name).size
+                val live = KubernetesTenantNamespaces(client)
+                val reads = AtomicInteger()
+                val changing = object : TenantNamespaces by live {
+                    override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
+                        if (reads.incrementAndGet() > handedOverAfter) {
+                            Optional.of(TenantNamespaces.Namespace("team-b", false))
+                        } else {
+                            live.namespace(namespace)
+                        }
+                }
+                serve(KubernetesInferenceDeployments(client), journal, namespaces = changing)
+
+                val refused = statusOf { if (rollback) rollback("root") else create("r3", user = "root") }
+
+                assertThat(cluster.get(name).metadata.resourceVersion).describedAs("$case: written").isEqualTo(before)
+                assertCode(refused, Status.Code.ABORTED)
+                assertThat(refused.description).describedAs(case).contains("owner").contains("nothing was written")
+                val added = jdbc.releaseRows(name).drop(rows)
+                assertThat(added.map { it.action }).describedAs(case)
+                    .containsExactlyElementsOf(if (handedOverAfter == 1) listOf("release.outcome") else listOf("release.intent", "release.outcome"))
+                assertThat(added.last().text("effect")).describedAs(case).isEqualTo("NOT_APPLIED")
+                assertThat(added.last().text("code")).describedAs(case).isEqualTo("ABORTED")
+                assertThat(added.map { it.tenant }).describedAs(case).containsOnly("team-a")
+                assertThat(added.last().text("uid") == null).describedAs("$case: object read").isEqualTo(handedOverAfter == 1)
+            }
         }
     }
 
