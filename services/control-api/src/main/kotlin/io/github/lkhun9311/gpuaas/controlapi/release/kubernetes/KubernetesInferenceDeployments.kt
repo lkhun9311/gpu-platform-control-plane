@@ -155,20 +155,25 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         // So does the generation this update gives the object: the caller writes only a spec that differs, and the
         // apiserver raises the generation by one for each spec change.
         // A guess that turns out wrong reads as an outside edit, which refuses a rollback rather than allowing one.
-        annotations[RELEASE_ANNOTATION] =
+        val plain =
             encode(
                 current,
                 (spec["model"] as? Map<*, *>)?.get("name") as? String,
                 runtimeConfig(spec),
                 obj.metadata.uid,
                 (obj.metadata.generation ?: 0L) + 1,
-                // Admission can turn this write into no change, and what serves is then still this, under this name.
-                read.serving(),
             )
+        annotations[RELEASE_ANNOTATION] = plain
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
+        }
+        // Admission can turn this write into no change, and what serves is then still what was read, under its name.
+        // That name is for this API's own answers, so it is kept only where it takes no room a release needs.
+        val withStanding = withStanding(plain, read, previous)
+        if (withStanding.length - plain.length <= roomFor(annotations)) {
+            annotations[RELEASE_ANNOTATION] = withStanding
         }
         // The list is always written from what was read as this object's own, also when this write adds nothing, so one
         // copied from another object does not stay.
@@ -190,10 +195,11 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         } catch (e: TooManyAnnotationsException) {
             // Admission added more than the room that was left for it.
             // The refusal is definite, so sending again cannot apply the release twice, and what is left out this time is
-            // only what a retry does not need.
-            if (history == smallest) {
+            // only what neither a retry nor a release needs.
+            if (history == smallest && annotations[RELEASE_ANNOTATION] == plain) {
                 throw tooManyAnnotations(e, operation, smallest)
             }
+            annotations[RELEASE_ANNOTATION] = plain
             try {
                 send(read, obj, smallest, beforeUpdate)
             } catch (again: TooManyAnnotationsException) {
@@ -311,7 +317,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val uid = o.metadata.uid.orEmpty()
         val annotations = if (uid.isNotEmpty() && recordedUid(all[RELEASE_ANNOTATION]) == uid) all else emptyMap()
         val generation = o.metadata.generation ?: 0
-        val standing = standing(annotations[RELEASE_ANNOTATION])
+        val previous = decode(annotations[PREVIOUS_RELEASE_ANNOTATION])
         val status: Map<*, *> = o.mapOrNull("status") ?: emptyMap<String, Any?>()
         val available = (status["conditions"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             .firstOrNull { it["type"] == "Available" }
@@ -329,7 +335,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             o.metadata.resourceVersion,
             specRelease,
             decode(annotations[RELEASE_ANNOTATION]),
-            decode(annotations[PREVIOUS_RELEASE_ANNOTATION]),
+            previous,
             engine != null,
             argoMarker(o),
             fixedZero(spec),
@@ -338,8 +344,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
-            standing?.first,
-            standing?.second ?: 0,
+            standingName(annotations[RELEASE_ANNOTATION], specRelease, previous, generation),
             operations,
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
@@ -384,12 +389,32 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         null
     }
 
-    /** The release and the generation the last release call found, before it wrote its own. */
-    private fun standing(value: String?): Pair<ModelRelease, Long>? = try {
-        val m = (value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("standing") as? Map<*, *>
-        m?.let { release(it) }?.let { it to (m["generation"] as Number).toLong() }
+    /**
+     * The release record with a note of what was serving when it was written: the generation, and a digest of the release
+     * with its name.
+     * The name itself is not repeated where the rollback target already holds it, because release names have no bound
+     * and two of them can take most of what the apiserver allows.
+     */
+    private fun withStanding(record: String, read: DeploymentState, previous: ModelRelease?): String {
+        val serving = read.serving()
+        val note = mapOf("generation" to read.status.generation, "digest" to digest(fields(serving))) +
+            if (previous?.id == serving.id) emptyMap() else mapOf("id" to serving.id)
+        return json.writeValueAsString(json.readValue(record, Map::class.java) + ("standing" to note))
+    }
+
+    /**
+     * The name of the release that serves, when the last release call left the generation where it found it.
+     * It is used only when the digest shows that it is the name this very model had, so a name or a model that somebody
+     * changed in an annotation gives no name rather than a wrong one.
+     */
+    private fun standingName(record: String?, serves: ModelRelease, previous: ModelRelease?, now: Long): String = try {
+        val note = (record?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("standing") as? Map<*, *>
+        val name = note?.get("id") as? String ?: previous?.id
+        name?.takeIf {
+            (note?.get("generation") as? Number)?.toLong() == now && note["digest"] == digest(fields(serves.named(it)))
+        }.orEmpty()
     } catch (e: Exception) {
-        null
+        ""
     }
 
     private fun recordedGeneration(value: String?): Long = try {
@@ -402,11 +427,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * The bytes the operations may take beside the other annotations, counted as the apiserver counts them.
      * Admission may add annotations after this is measured, so [ADMISSION_ROOM] is left free for it.
      */
-    private fun roomForOperations(others: Map<String, String>): Int {
-        val taken = others.entries.sumOf { it.key.toByteArray().size.toLong() + it.value.toByteArray().size }
-        val left = MAX_ANNOTATION_BYTES - ADMISSION_ROOM - taken - OPERATIONS_ANNOTATION.length
-        return left.coerceIn(0, MAX_OPERATIONS_BYTES.toLong()).toInt()
-    }
+    private fun roomForOperations(others: Map<String, String>): Int =
+        (roomFor(others) - OPERATIONS_ANNOTATION.length).coerceIn(0, MAX_OPERATIONS_BYTES.toLong()).toInt()
+
+    /** What the annotations leave of the apiserver's limit and of the room kept for admission; negative when nothing. */
+    private fun roomFor(annotations: Map<String, String>): Long = MAX_ANNOTATION_BYTES - ADMISSION_ROOM -
+        annotations.entries.sumOf { it.key.toByteArray().size.toLong() + it.value.toByteArray().size }
 
     /**
      * Whether forgetting the operation could let its retry through.
@@ -567,7 +593,6 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         runtime: String? = null,
         uid: String? = null,
         generation: Long? = null,
-        standing: ModelRelease? = null,
     ): String = json.writeValueAsString(
         fields(r)
             .plus(
@@ -576,7 +601,6 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                     runtime?.let { "runtime" to it },
                     uid?.let { "uid" to it },
                     generation?.let { "generation" to it },
-                    standing?.let { "standing" to fields(it) + ("generation" to generation!! - 1) },
                 ),
             ),
     )

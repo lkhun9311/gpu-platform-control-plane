@@ -20,8 +20,8 @@ import java.util.Optional;
  *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
  * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
- * @param standing the release that served when the last release call read the object, under the name it had then, or null
- * @param standingGeneration the generation it was read at, or 0
+ * @param standingName the name of the release that serves, when the last release call changed no spec and so left it
+ *     serving; empty when it did change it, or when the object no longer proves the name
  * @param operations the last operations written to this object under an operation ID, oldest first
  * @param deleting whether the object's deletion has begun, which a finalizer can hold off while it stays readable
  */
@@ -40,8 +40,7 @@ public record DeploymentState(
         String runtime,
         String recordedRuntime,
         long recordedGeneration,
-        ModelRelease standing,
-        long standingGeneration,
+        String standingName,
         List<ReleaseOperation> operations,
         boolean deleting,
         RolloutStatus status) {
@@ -52,13 +51,11 @@ public record DeploymentState(
      * for, so an edit made outside this API, a renamed route included, is reported, and kept as a rollback target,
      * under no name rather than under the name of what it replaced.
      * A release call that admission turned into no change left the generation where it was, and with it the release that
-     * was serving, whose name the call recorded beside its own.
+     * was serving, whose name the call kept.
+     * The model itself is always taken from the spec, never from an annotation somebody may have changed.
      */
     public ModelRelease serving() {
-        if (recordedStillServes()) {
-            return recorded;
-        }
-        return standing != null && standingGeneration == status.generation() ? standing : spec.named("");
+        return recordedStillServes() ? recorded : spec.named(standingName);
     }
 
     Optional<ReleaseOperation> operation(String id) {

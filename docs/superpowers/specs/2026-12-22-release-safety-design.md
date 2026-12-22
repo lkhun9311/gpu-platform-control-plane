@@ -103,8 +103,11 @@ spec it sent.
 | any, and a later write by this API stored the answer | any | the stored answer | that write took it from this table, and a generation's content does not change |
 
 The release in the answer is read from the live object, not from the record.
-A release that changed nothing did not rename what serves: the `release` annotation also keeps the release the call found
-and its generation, so a model goes on under the name it was released by.
+A release that changed nothing did not rename what serves, so a model goes on under the name it was released by.
+For that the `release` annotation also notes the generation the call found and a digest of the release that served
+there, and repeats its name only where the rollback target does not hold it already.
+A name is used only when the digest matches it and the live spec, and the model is never read from an annotation.
+The note is about a hundred bytes and is for the answers alone: it is left out where a release needs the room.
 The first answer is taken from the same table, applied to the object the apiserver returned.
 When that says unknown, the caller still gets the returned object, which is certain, with an empty `operation_id`
 because a retry will not be answered.
@@ -145,7 +148,7 @@ A server that predates the fields ignores them and echoes nothing either, so an 
 not be recognised", and on a server not known to have the fields also "the expected release was not looked at".
 
 **What a webhook can do to one write** is enumerated once, in `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`:
-each of the three annotations kept, dropped or rewritten, with the spec kept, put back or changed, for a release and a
+each of the three annotations kept, dropped, or rewritten in its name or its models, with the spec kept, put back or changed, for a release and a
 rollback, with and without an ID.
 Every answer names the release, model and generation the object holds, and no operation is written twice unless its own
 record was dropped or rewritten.
@@ -184,6 +187,8 @@ the defect.
 | a rollback target that admission dropped is reported | `aRollbackTargetAdmissionDroppedIsNotReported` |
 | the history is read only beside the `release` annotation, or without its own UID | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`, `anOperationRestoredOntoASuccessorIsAborted` |
 | a release that changed nothing is named as it was sent, or the object's own name for it is not compared | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
+| the note of what served repeats a name, or is kept where there is no room | `aReleaseWithoutAnIdFitsWhereItsTwoRecordsFit`, `whatThisApiAddsForItselfNeverRefusesARelease` |
+| the note is trusted without its digest | `aModelIsNeverTakenFromTheAnnotation`, `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
 | an unknown outcome is left to the precondition | `aRetryOfAnUnknownOutcomeAtTheExpectedGenerationWritesNothing` |
 | a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |
 | a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |

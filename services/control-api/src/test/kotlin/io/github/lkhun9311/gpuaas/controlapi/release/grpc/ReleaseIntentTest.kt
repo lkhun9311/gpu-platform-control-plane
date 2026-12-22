@@ -1135,8 +1135,9 @@ class ReleaseIntentTest : PostgresTest() {
     }
 
     /**
-     * Every way admission can treat one write: each of this API's three annotations kept, dropped or rewritten, with the
-     * spec kept, put back or changed, for a release and a rollback, with and without an operation ID.
+     * Every way admission can treat one write: each of this API's three annotations kept, dropped, or rewritten in its
+     * name or in its models, with the spec kept, put back or changed, for a release and a rollback, with and without an
+     * operation ID.
      *
      * The oracle is the object as it is stored after each step, and the name each generation was given when it was
      * made.
@@ -1154,7 +1155,8 @@ class ReleaseIntentTest : PostgresTest() {
         ).build().also { replicas += it }
         val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
         val treatments = Treatment.entries
-        for (release in treatments) for (previous in treatments) for (operations in treatments) for (spec in treatments) {
+        val specs = treatments - Treatment.MODELS_REWRITTEN
+        for (release in treatments) for (previous in treatments) for (operations in treatments) for (spec in specs) {
             for (rollback in listOf(false, true)) for (named in listOf(true, false)) {
                 val case = "release $release, previous $previous, operations $operations, spec $spec, " +
                     "${if (rollback) "rollback" else "create"}, ${if (named) "with" else "without"} an ID"
@@ -1171,7 +1173,7 @@ class ReleaseIntentTest : PostgresTest() {
                     when (spec) {
                         Treatment.KEPT -> {}
                         Treatment.DROPPED -> o.set<ObjectNode>("spec", before)
-                        Treatment.REWRITTEN -> (o["spec"]["model"] as ObjectNode).put("storageUri", "stub://changed/m")
+                        else -> (o["spec"]["model"] as ObjectNode).put("storageUri", "stub://changed/m")
                     }
                     val annotations = o["metadata"]["annotations"] as ObjectNode
                     for ((key, treatment) in listOf(
@@ -1183,12 +1185,16 @@ class ReleaseIntentTest : PostgresTest() {
                             Treatment.DROPPED -> annotations.remove(key)
                             Treatment.REWRITTEN ->
                                 annotations.put(key, value.replaceFirst(Regex("\"id\":\"[^\"]*\""), "\"id\":\"forged\""))
+                            Treatment.MODELS_REWRITTEN -> annotations.put(key, value.replace("stub://chat/", "stub://forged/"))
                         }
                     }
                 }
-                val names = mutableMapOf(from to if (release == Treatment.DROPPED) "" else "r2")
+                // The name of what served is held by the release annotation, and for a release by the rollback target.
+                val lost = release == Treatment.DROPPED ||
+                    !rollback && (previous == Treatment.DROPPED || previous == Treatment.REWRITTEN)
+                val names = mutableMapOf(from to if (lost) "" else "r2")
                 names[from + 1] = when {
-                    release == Treatment.DROPPED || spec == Treatment.REWRITTEN -> ""
+                    release == Treatment.DROPPED || release == Treatment.MODELS_REWRITTEN || spec == Treatment.REWRITTEN -> ""
                     release == Treatment.REWRITTEN -> "forged"
                     else -> asked
                 }
@@ -1213,7 +1219,7 @@ class ReleaseIntentTest : PostgresTest() {
                     // Admission lets everything through by now, so whatever is sent again would be applied.
                     step.set { }
                     val again = runCatching { send() }
-                    if (operations == Treatment.KEPT) {
+                    if (operations == Treatment.KEPT || operations == Treatment.MODELS_REWRITTEN) {
                         assertThat(cluster.get("f").metadata.resourceVersion).describedAs("$case: written again").isEqualTo(version)
                         again.onSuccess {
                             describes(it, held, "retry")
@@ -1243,11 +1249,14 @@ class ReleaseIntentTest : PostgresTest() {
             }
         }
         assertThat(seen.keys).containsExactlyInAnyOrder("answered", "unknown", "record gone")
-        assertThat(seen.values.sum()).isEqualTo(3 * 3 * 3 * 3 * 2)
+        assertThat(seen.values.sum()).isEqualTo(4 * 4 * 4 * 3 * 2)
     }
 
-    /** What admission does with one annotation, or with the spec, where dropped means put back as it was. */
-    private enum class Treatment { KEPT, DROPPED, REWRITTEN }
+    /**
+     * What admission does with one annotation, or with the spec, where dropped means put back as it was.
+     * An annotation is rewritten in the first name it holds, or in every model.
+     */
+    private enum class Treatment { KEPT, DROPPED, REWRITTEN, MODELS_REWRITTEN }
 
     /** Two releases that admission turns into no change leave the model that serves under the name it was released by. */
     @Test
@@ -1266,6 +1275,85 @@ class ReleaseIntentTest : PostgresTest() {
             assertThat(noChange.current.releaseId).describedAs(op).isEqualTo("r2")
         }
         assertThat(create("r3").previous.releaseId).isEqualTo("r2")
+    }
+
+    /**
+     * A caller that uses nothing new gets no new refusal: what fitted beside each other before still does, to the byte.
+     * Release names have no bound of their own, so two long ones take most of what the apiserver allows.
+     */
+    @Test
+    fun aReleaseWithoutAnIdFitsWhereItsTwoRecordsFit() {
+        val limited = admitting { it }
+        val a = "a".repeat(100_000)
+        val b = "b".repeat(100_000)
+        limited.sendImage("", "", 0, "", storage = "stub://chat/r2", id = a)
+        cluster.ready()
+
+        assertThat(limited.sendImage("", "", 0, "", storage = "stub://chat/r3", id = b).previous.releaseId).isEqualTo(a)
+        val back = runBlocking {
+            limited.rollbackRelease(
+                rollbackReleaseRequest {
+                    deployment = deploymentRef {
+                        namespace = "serving-a"
+                        name = "chat"
+                    }
+                },
+                basic("alice"),
+            )
+        }
+        assertThat(back.current.releaseId).isEqualTo(a)
+    }
+
+    /**
+     * Another tool's annotation leaves exactly the bytes the release and its rollback target take.
+     * What this API adds for its own answers must then stay out, also where a webhook takes the room after it was
+     * measured.
+     */
+    @Test
+    fun whatThisApiAddsForItselfNeverRefusesARelease() {
+        for ((name, webhook) in listOf("full" to 0, "webhook" to 20 * 1024)) {
+            cluster.deployment(name)
+            runBlocking { stub.send("r2", "", 0, "", name = name) }
+            cluster.ready(name)
+            val annotations = cluster.get(name).metadata.annotations
+            // The two records of a release named as this one is, without anything kept beside them.
+            val plain = annotations.entries.sumOf { (key, value) ->
+                val record = MAPPER.readTree(value) as ObjectNode
+                record.remove("standing")
+                key.length + MAPPER.writeValueAsString(record).length
+            }
+            val key = "example.com/webhook"
+            fill(name, ANNOTATION_LIMIT - plain - (if (webhook == 0) 0 else webhook + key.length) - 8)
+            val adding = admitting { if (webhook == 0) it else annotate(it, key, "w".repeat(webhook)) }
+
+            assertThat(runBlocking { adding.send("r3", "", 0, "", name = name) }.current.releaseId).describedAs(name).isEqualTo("r3")
+        }
+    }
+
+    /**
+     * Admission put the spec back and rewrote the model wherever our annotation names it.
+     * What serves is in the spec, so no answer and no later rollback target may take a model from the annotation.
+     */
+    @Test
+    fun aModelIsNeverTakenFromTheAnnotation() {
+        create("r2")
+        cluster.ready()
+        val before = MAPPER.writeValueAsString(cluster.get().additionalProperties["spec"])
+        val forging = admitting { body ->
+            val o = MAPPER.readTree(body) as ObjectNode
+            o.set<ObjectNode>("spec", MAPPER.readTree(before))
+            val annotations = o["metadata"]["annotations"] as ObjectNode
+            for (key in listOf(RELEASE_ANNOTATION, PREVIOUS_RELEASE_ANNOTATION)) {
+                annotations.put(key, annotations[key].asText().replace("stub://chat/r2", "stub://forged/r2"))
+            }
+            MAPPER.writeValueAsString(o)
+        }
+
+        val first = runBlocking { forging.send("r3", "", 0, "") }
+
+        assertThat(first.generation).isEqualTo(cluster.generation())
+        assertThat(first.current.storageUri).isEqualTo("stub://chat/r2")
+        assertThat(create("r4").previous.storageUri).isEqualTo("stub://chat/r2")
     }
 
     /** A negative generation names no release, and a rollback answered that with ABORTED before it had an operation ID. */
