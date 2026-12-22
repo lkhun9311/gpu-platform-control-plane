@@ -64,6 +64,18 @@ jobs:
           role-to-assume: ${{ secrets.CI_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
+      # allowed_account_ids has no default in this public repository; hack/ci-lab-env.sh says where each value comes from.
+      #
+      # A missing LAB_ACCOUNT_ID fails this step by name, so the nightly run goes red and its failure notice fires.
+      # The account is never taken from the assumed role, which would make the account check agree with any role.
+      # A missing TF_STATE_KMS_KEY fails it too, since the state bucket refuses the lock file's write without the key.
+      - name: Set the lab's coordinates
+        env:
+          LAB_ACCOUNT_ID: ${{ secrets.LAB_ACCOUNT_ID }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          TF_STATE_KMS_KEY: ${{ secrets.TF_STATE_KMS_KEY }}
+        run: hack/ci-lab-env.sh
+
       # A re-run after the cluster is gone should no-op, not fail into break-glass.
       #
       # This sets an output the Argo and argo-bootstrap steps condition on.
@@ -168,8 +180,8 @@ jobs:
           ENDPOINT=$(aws eks describe-cluster --name "$CLUSTER_NAME" --query 'cluster.endpoint' --output text)
           CA=$(aws eks describe-cluster --name "$CLUSTER_NAME" --query 'cluster.certificateAuthority.data' --output text)
           terraform init -input=false \
-            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
-            -backend-config="kms_key_id=${{ secrets.TF_STATE_KMS_KEY }}"
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="kms_key_id=$TF_STATE_KMS_KEY"
           terraform destroy -input=false -auto-approve \
             -var "cluster_endpoint=$ENDPOINT" \
             -var "cluster_ca=$CA"
@@ -190,8 +202,8 @@ jobs:
         working-directory: infra/aws/cluster
         run: |
           terraform init -input=false \
-            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
-            -backend-config="kms_key_id=${{ secrets.TF_STATE_KMS_KEY }}"
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="kms_key_id=$TF_STATE_KMS_KEY"
           terraform destroy -input=false -auto-approve
 
       # Inventory what commonly lingers, so a failed destroy is visible rather than silent.

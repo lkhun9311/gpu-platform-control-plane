@@ -42,9 +42,9 @@ set -uo pipefail
 # One thing to know about this destination: it is also where hack/../.claude/hooks/mirror-to-storage.sh
 # copies edited project files. That hook only writes paths that exist in the project, and the project has no
 # `defects/`, so nothing collides today. If one is ever added there, these records are in its way.
-LOG_DIR="/home/lkhun9311/workspace/storage/gpu-platform-control-plane/defects/hook-log"
+LOG_DIR="$HOME/workspace/storage/gpu-platform-control-plane/defects/hook-log"
 LOG="$LOG_DIR/$(date -u +%Y-%m).jsonl"
-SELF_LOG="/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/hooks/record-defect.log"
+SELF_LOG="$HOME/workspace/gpu-platform-control-plane/.claude/hooks/record-defect.log"
 
 # A one-off measurement of the payload shape, armed by creating CAPTURE_FLAG and disarmed by deleting it.
 #
@@ -54,8 +54,8 @@ SELF_LOG="/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/hooks/rec
 #
 # Both paths are under `.claude/`, which is gitignored: a raw payload carries command text and output, and
 # that belongs in a local diagnosis file, not in a records tree that gets committed.
-CAPTURE_FLAG="/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/hooks/record-defect-capture.on"
-CAPTURE_LOG="/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/hooks/record-defect-payloads.jsonl"
+CAPTURE_FLAG="$HOME/workspace/gpu-platform-control-plane/.claude/hooks/record-defect-capture.on"
+CAPTURE_LOG="$HOME/workspace/gpu-platform-control-plane/.claude/hooks/record-defect-payloads.jsonl"
 
 # No 2>/dev/null and no `|| true` at the end: a recorder that discards its own errors cannot be told apart
 # from one that never ran, which is this repository's most common defect class.
@@ -147,6 +147,6 @@ printf '%s\n' "$(jq -nc \
   --arg rc "$rc" \
   --arg cmd "$cmd" \
   --arg err "$err" \
-  --arg repo "${CLAUDE_PROJECT_DIR:-/home/lkhun9311/workspace/gpu-platform-control-plane}" \
+  --arg repo "${CLAUDE_PROJECT_DIR:-$HOME/workspace/gpu-platform-control-plane}" \
   '{at:$at, tool:$tool, rc:$rc, repo:$repo, cmd:$cmd, stderr:$err}')" >>"$LOG" \
   || echo "$(date -u +%FT%TZ) record-defect: append to $LOG failed" >&2
