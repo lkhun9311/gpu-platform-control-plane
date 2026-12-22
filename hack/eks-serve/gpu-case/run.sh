@@ -58,6 +58,9 @@ k() {
     return 124
   fi
   # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  # --request-timeout, measured with kubectl v1.36.3 on kind at 5 s: it does not cut an exec, busy or silent, or a
+  # port-forward, and wait --for=condition and --for=delete keep their own --timeout, but logs -f is cut at it.
+  # So nothing follows logs through k, and check-bounded-calls.sh refuses a call that would.
   timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/run.log"; }
@@ -106,6 +109,12 @@ release_study_collector() {
   end=$(($(date +%s) + EXPORT_S))
   ((end > STUDY_DEADLINE - $3 - RELEASE_TAIL)) && end=$((STUDY_DEADLINE - $3 - RELEASE_TAIL))
   [[ -e "$2/STOPPED" || "${4:-1}" != 0 ]] && stopped=1
+  # The runner touches replay-launched before it launches a replay, so without it the collector holds no rows, and one
+  # that never started (Pending, or its image never pulled) is released rather than kept to block the next study.
+  if [[ -n "$stopped" && ! -e "$2/replay-launched" ]]; then
+    log "the stopped study in $1 never launched a replay, so its collector holds no rows and is released"
+    stopped=""
+  fi
   if [[ -n "$stopped" ]]; then
     # A failed call is tried again while the export's time lasts, and each try copies only the files still missing.
     while :; do
@@ -198,18 +207,31 @@ phase_post() {
     *) echo 0 ;;
   esac
 }
-# phase_cost PHASE: the seconds a phase takes in the plan: the cards' release before it, its runner's budget, and
-# phase_post.
-# The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts the same terms, and check-gpucase-pool-phase.sh compares them.
-phase_cost() {
+# phase_entry PHASE: the seconds the cards' handoff before the phase may take; Triton and the pool delete the routing
+# engines first.
+phase_entry() {
   case "$1" in
-    routing) echo $((ROUTING_BUDGET + $(phase_post routing))) ;;
-    routing2x2) echo $((ROUTING2X2_BUDGET + $(phase_post routing2x2))) ;;
-    owui) echo "$OWUI_BUDGET" ;;
-    triton) echo $((RELEASE_BUDGET + TRITON_BUDGET)) ;;
-    pool) echo $((RELEASE_BUDGET + POOL_BUDGET + $(phase_post pool))) ;;
+    triton | pool) echo "$RELEASE_BUDGET" ;;
     *) echo 0 ;;
   esac
+}
+# phase_budget PHASE: the seconds its runner's own work may take.
+phase_budget() {
+  case "$1" in
+    routing) echo "$ROUTING_BUDGET" ;;
+    routing2x2) echo "$ROUTING2X2_BUDGET" ;;
+    owui) echo "$OWUI_BUDGET" ;;
+    triton) echo "$TRITON_BUDGET" ;;
+    pool) echo "$POOL_BUDGET" ;;
+    *) echo 0 ;;
+  esac
+}
+# phase_cost PHASE: a phase's whole allowance, in the order it is spent: the cards' guard, the handoff, the runner's
+# work, the runner's stop in TEARDOWN_RESERVE, and phase_post.
+# Each term is counted once here and nowhere else, so a phase that spends all of it leaves the next phase exactly its
+# own; check-gpucase-pool-phase.sh proves that over every order of the phases, and compares the session's plan with it.
+phase_cost() {
+  echo $((CARDS_GUARD_S + $(phase_entry "$1") + $(phase_budget "$1") + TEARDOWN_RESERVE + $(phase_post "$1")))
 }
 # budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
 budget_after() {
@@ -226,6 +248,16 @@ phase_end() { echo $((STUDY_DEADLINE - $(budget_after "$1"))); }
 # runner_end PHASE: the STUDY_DEADLINE a phase's runner gets: its hard deadline less this script's work after it.
 # The runner keeps the session's TEARDOWN_RESERVE before it for its own stop, as it would before the session's end.
 runner_end() { echo $(($(phase_end "$1") - $(phase_post "$1"))); }
+# phase_admits PHASE NOW succeeds when the phase's whole allowance, started at NOW, ends by its hard deadline.
+# It is the one start check every phase makes, before anything else it does.
+phase_admits() { (($2 + $(phase_cost "$1") <= $(phase_end "$1"))); }
+# admit PHASE refuses PHASE, with the reason in the summary, when phase_admits does.
+admit() {
+  phase_admits "$1" "$(date +%s)" && return 0
+  summary+=("$1: not started, its $(phase_cost "$1") s allowance no longer fits before its hard deadline")
+  failed=1
+  return 1
+}
 # cards_guard PHASE END: no Pod is left in a namespace of a phase that ran before, which would hold a card PHASE needs.
 # The routing engines are left out: the Open WebUI phase runs on them, and Triton and the pool delete them first.
 # Each phase records its namespaces in ran_ns once its runner has started, whatever its outcome.
@@ -251,6 +283,7 @@ fi
 for phase in $PHASES; do
   case "$phase" in
     routing)
+      admit routing || continue
       if [[ -n "$pool_cards_held" ]]; then
         summary+=("routing: not started, $pool_cards_held")
         failed=1
@@ -286,6 +319,7 @@ for phase in $PHASES; do
       release_routing_collector "$(budget_after routing)" "$study_rc"
       ;;
     routing2x2)
+      admit routing2x2 || continue
       if [[ -n "$pool_cards_held" ]]; then
         summary+=("routing2x2: not started, $pool_cards_held")
         failed=1
@@ -328,13 +362,9 @@ for phase in $PHASES; do
       release_routing_collector "$(budget_after routing2x2)" "$study_rc"
       ;;
     owui)
+      admit owui || continue
       cards_guard owui "$(($(date +%s) + CARDS_GUARD_S))" || continue
       end=$(($(runner_end owui) - TEARDOWN_RESERVE))
-      if (($(date +%s) + OWUI_BUDGET > end)); then
-        summary+=("owui: not started, its ${OWUI_BUDGET}s budget no longer fits before the deadline")
-        failed=1
-        continue
-      fi
       if CONTEXT="$CONTEXT" OUT="$OUT/owui" DEADLINE="$end" EXDIR="$EXDIR" bash "$HERE/owui-eks.sh" >>"$OUT/run.log" 2>&1; then
         summary+=("owui: every scenario check passed")
       else
@@ -343,6 +373,7 @@ for phase in $PHASES; do
       fi
       ;;
     triton)
+      admit triton || continue
       if [[ -n "$pool_cards_held" ]]; then
         summary+=("triton: not started, $pool_cards_held")
         failed=1
@@ -352,11 +383,6 @@ for phase in $PHASES; do
       # triton.sh ends its work by DEADLINE, and its stop's release may take 330 s more, inside the reserve before the
       # phase's hard deadline.
       end=$(($(runner_end triton) - TEARDOWN_RESERVE))
-      if (($(date +%s) + RELEASE_BUDGET + TRITON_BUDGET > end)); then
-        summary+=("triton: not started, its ${TRITON_BUDGET}s budget and the cards' release no longer fit before the deadline")
-        failed=1
-        continue
-      fi
       # The routing engines hold both cards until here.
       # A card still held by an engine would leave Triton unschedulable for its whole readiness wait, so this is checked.
       # The deletion and the wait share the one RELEASE_BUDGET the start check kept, so neither can spend the other's.
@@ -387,16 +413,12 @@ for phase in $PHASES; do
       fi
       ;;
     pool)
+      admit pool || continue
       collector_guard pool || continue
       cards_guard pool "$(($(date +%s) + CARDS_GUARD_S))" || continue
       # The runner's own work ends TEARDOWN_RESERVE before its end, which leaves the cards' handoff after it and the
       # collector's deletion inside the phase's hard deadline.
       pool_line=$(($(runner_end pool) - TEARDOWN_RESERVE))
-      if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > pool_line)); then
-        summary+=("pool: not started, its ${POOL_BUDGET}s budget and the cards' release no longer fit before the deadline")
-        failed=1
-        continue
-      fi
       # A routing phase before this one leaves its engines on both cards, and the pool's engines could not schedule.
       # The deletion, the wait for the Pods and the policy cleanup below share the one RELEASE_BUDGET the start check kept.
       hand_end=$(($(date +%s) + RELEASE_BUDGET))

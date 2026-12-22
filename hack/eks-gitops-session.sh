@@ -299,11 +299,15 @@ case "$STUDY" in
     export TRITON_SWEEPS TRITON_ROUNDS
     # triton.sh's own waits, read from it, so the card budget cannot drift from what the runner waits for.
     triton_const() { sed -nE "s/^$1=([0-9]+)$/\1/p" hack/eks-serve/gpu-case/triton.sh; }
+    # The reserve each phase of run.sh keeps for its runner's stop, passed to it as TEARDOWN_RESERVE.
+    GPUCASE_RESERVE=600
     TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
     ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
-    # Each phase costs what run.sh's phase_cost counts for it, and check-gpucase-pool-phase.sh compares the two.
+    # Each phase costs what run.sh's phase_cost counts for it, and check-gpucase-pool-phase.sh compares the two: every
+    # phase also keeps run.sh's 60 s guard of the cards and its own GPUCASE_RESERVE for a stop, counted once each here.
     for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 60 + GPUCASE_RESERVE))
       case "$phase" in
         # Four cells after the engines' first start, then 150 s for the collector's deletion.
         routing) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 4 * 1500 + 150)) ;;
@@ -2025,7 +2029,7 @@ print(f"the collector requests {need}m: {report}")
   log "study: $STUDY, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
   # The GPU case buys exactly what the prefix study buys and differs only in what runs on the two nodes.
   if [[ "$STUDY" == gpucase ]]; then
-    if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
+    if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE="$GPUCASE_RESERVE" \
       bash hack/eks-serve/gpu-case/run.sh >>"$EXDIR/session.log" 2>&1; then
       ok "gpu case: $(head -1 "$EXDIR/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict file')"
     else

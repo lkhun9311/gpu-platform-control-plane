@@ -113,6 +113,9 @@ k() {
     return 124
   fi
   # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  # --request-timeout, measured with kubectl v1.36.3 on kind at 5 s: it does not cut an exec, busy or silent, or a
+  # port-forward, and wait --for=condition and --for=delete keep their own --timeout, but logs -f is cut at it.
+  # So nothing follows logs through k, and check-bounded-calls.sh refuses a call that would.
   timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
@@ -718,6 +721,9 @@ for block in "${BLOCKS[@]}"; do
         engineAUID=sys.argv[3], engineARestarts=sys.argv[4], engineBUID=sys.argv[5], engineBRestarts=sys.argv[6],
         gatewayUID=sys.argv[7], gatewayRestarts=sys.argv[8]), open(sys.argv[9], "w"), indent=1, sort_keys=True)' \
       "$name" "$(date +%s%N)" "$A_UID" "$A_RS" "$B_UID" "$B_RS" "$G_UID" "$G_RS" "$D/cell.json"
+    # Written before the launch, so the GPU case can tell a collector that never ran a replay, and so holds no rows,
+    # from one whose launch stalled or whose runner was killed.
+    touch "$OUT/replay-launched"
     in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.yaml \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||

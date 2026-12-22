@@ -38,6 +38,9 @@ k() {
     return 124
   fi
   # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  # --request-timeout, measured with kubectl v1.36.3 on kind at 5 s: it does not cut an exec, busy or silent, or a
+  # port-forward, and wait --for=condition and --for=delete keep their own --timeout, but logs -f is cut at it.
+  # So nothing follows logs through k, and check-bounded-calls.sh refuses a call that would.
   timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/owui.log"; }

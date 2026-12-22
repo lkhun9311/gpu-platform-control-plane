@@ -11,6 +11,7 @@
 #   - a kubectl call outside k(), even under its own timeout, which neither stops at CALL_END nor kills a kubectl that
 #     ignores its TERM
 #   - an aws or curl call that is not under timeout
+#   - a followed log stream (logs -f or --follow), which k's --request-timeout cuts
 #   - a loop counted in iterations, such as `for _ in $(seq 1 60)` or `for try in 1 2 3`
 #   - a while or until loop that never reads the clock, so nothing but its condition ends it
 #   - a timeout around a shell that runs k, which kills the shell and leaves kubectl running under k's own timeout
@@ -32,6 +33,8 @@ FILES=(
 	hack/eks-serve/gpu-case/collector-lib.sh
 	hack/eks-serve/gpu-case/export-left.sh
 )
+# BOUNDED_CALLS_FILES replaces the list, for the self-test below that feeds the static rules a file that breaks them.
+[[ -n "${BOUNDED_CALLS_FILES:-}" ]] && read -r -a FILES <<<"$BOUNDED_CALLS_FILES"
 
 # file<TAB>loop header, stripped<TAB>why it cannot stall the paid session.
 ALLOW="$(
@@ -102,6 +105,9 @@ for f in files:
         # A second timeout around k kills the shell, not the kubectl k's own timeout started in another process group.
         if re.search(r"\btimeout\b[^|;&]*\b(bash|sh)\s+-c\b", s) or re.search(r"\bexport\s+-f\b[^#]*\bk\b", s):
             failures.append(f"{f}:{i}: a timeout around a shell that runs k, or k exported to one: {s}")
+        # k's --request-timeout cuts a followed log stream, measured with kubectl v1.36.3, so no call may follow one.
+        if re.search(r"\blogs\b", s) and re.search(r"(\s-f\b|--follow\b)", s):
+            failures.append(f"{f}:{i}: a followed log stream, which k's --request-timeout cuts: {s}")
         if re.search(r"(^|[\s;|&(`])kubectl\s", s):
             failures.append(f"{f}:{i}: kubectl outside k(), so no wall-clock bound or kill owns it: {s}")
         for tool in ("aws", "curl"):
@@ -202,9 +208,29 @@ for f in "${FILES[@]}"; do
 	done
 done
 
+# The static rules are shown to fire on a file that breaks them, so a rule that matches nothing cannot pass for one that
+# holds.
+selftest=0
+if [[ -z "${BOUNDED_CALLS_FILES:-}" ]]; then
+	cat >"$WORK/breaks.sh" <<'EOF'
+k -n ns logs -f pod/engine
+k -n ns logs --follow pod/engine
+timeout 12 kubectl --context "$CONTEXT" get pods
+EOF
+	out="$(BOUNDED_CALLS_FILES="$WORK/breaks.sh" bash "$0" 2>&1)"
+	for want in "breaks.sh:1: a followed log stream" "breaks.sh:2: a followed log stream" "breaks.sh:3: kubectl outside k()"; do
+		if grep -qF "$want" <<<"$out"; then
+			echo "   ok: the static rules refuse $want"
+		else
+			echo "   FAIL: the static rules do not refuse $want"
+			selftest=$((selftest + 1))
+		fi
+	done
+fi
+
 echo
-if ((static || live)); then
-	echo "check-bounded-calls: $live live failure(s), static check exit $static"
+if ((static || live || selftest)); then
+	echo "check-bounded-calls: $live live failure(s), $selftest self-test failure(s), static check exit $static"
 	exit 1
 fi
 echo "check-bounded-calls: every check passed"
