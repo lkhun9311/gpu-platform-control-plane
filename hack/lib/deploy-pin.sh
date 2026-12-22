@@ -158,6 +158,15 @@ deploy_launch_gate() {
     echo "origin has no deploy branch, so Argo CD has no images to run; promote to main and let CI record a deployment first"
     return 1
   }
+  # A deploy branch seeded at main holds main and matches its source, yet pins the .invalid placeholders.
+  # Argo CD would then pull no image at all, so the branch's own two pins must be digests.
+  local file
+  for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
+    why="$(git show "$deploy:$file" 2>&1 | deploy_pin_read 2>&1)" || {
+      echo "the deploy branch at $deploy pins no deployable image in $file: ${why:0:200}"
+      return 1
+    }
+  done
   why="$(deploy_pin_holds_main "$main" "$deploy" 2>&1)" || {
     echo "the deploy branch at $deploy: $why"
     return 1

@@ -13,7 +13,8 @@
 #
 # WHAT IT REFUSES
 #
-#   - origin with no deploy branch
+#   - origin with no deploy branch, or one whose operator or gateway pin is not a real digest, such as a branch seeded at
+#     main with its placeholders
 #   - a deploy branch whose history does not hold main's tip, or whose newest recorded build was rolled back
 #   - a deploy branch whose images and CRDs come from other source than the launching checkout's
 #   - a deployed InferenceDeployment CRD without spec.routing
@@ -99,6 +100,19 @@ expect() {
 say "no deploy branch"
 g -C "$R" push -q origin main
 expect "origin has no deploy branch" 1 "origin has no deploy branch" main
+
+say "a deploy branch seeded at main, before CI recorded any build"
+# Its tree is main's, so its history holds main and its sources match, but both images are the .invalid placeholders.
+# Mutation that turns it red: drop the gate's read of the deploy branch's two pins.
+g -C "$R" push -q origin main:refs/heads/deploy
+expect "a seeded branch with placeholder pins" 1 "the placeholder main and dev carry" main
+g -C "$R" push -q origin :refs/heads/deploy
+# Only the gateway left as the placeholder, so a gate that reads the operator pin alone stays green here.
+g -C "$R" checkout -q -b half main &&
+	printf 'images:\n- digest: sha256:%064d\n  name: x\n  newName: registry.example/gpu-platform-operator\n' 9 >"$R/config/manager/kustomization.yaml" &&
+	g -C "$R" commit -qam "operator only" && g -C "$R" push -q origin half:refs/heads/deploy && g -C "$R" checkout -q main
+expect "a gateway pin still the placeholder" 1 "pins no deployable image in config/gateway/kustomization.yaml" main
+g -C "$R" push -q origin :refs/heads/deploy && g -C "$R" branch -q -D half
 
 say "a deploy branch that records main's tip"
 record main

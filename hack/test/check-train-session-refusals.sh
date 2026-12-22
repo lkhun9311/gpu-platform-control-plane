@@ -132,14 +132,19 @@ step_sha="$(sha256sum experiments/multi-gpu-throughput/ddp_step_bench.py | cut -
 image="registry.example/nccl-tests@sha256:$(printf '%064d' 1)"
 [[ ! -e "$repo/bin" ]] || bad "the session's copy has a bin/"
 # STUDY=prefixroute and gpucase read origin's deploy branch before they buy anything, so the copy is a repository whose
-# origin holds main and a deploy branch with one recorded build of it, the CRD the gate reads included.
+# origin holds main and a deploy branch with one recorded build of it, its two pins and the CRD the gate reads included.
 mkdir -p "$repo/config/crd/bases"
 cp config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml "$repo/config/crd/bases/"
 gt() { git -c user.name=t -c user.email=t@example.test -c init.defaultBranch=main "$@"; }
 gt -C "$repo" init -q && gt -C "$repo" add -A && gt -C "$repo" commit -qm copy &&
   gt clone -q --bare "$repo" "$work/origin.git" && gt -C "$repo" remote add origin "$work/origin.git" &&
   gt -C "$repo" checkout -q -b deploy &&
-  gt -C "$repo" commit -q --allow-empty -m "chore: pin operator and gateway images built from $(git -C "$repo" rev-parse main)" &&
+  mkdir -p "$repo/config/manager" "$repo/config/gateway" &&
+  for c in manager:operator gateway:gateway; do
+    printf 'images:\n- digest: sha256:%064d\n  name: x\n  newName: registry.example/gpu-platform-%s\n' 1 "${c#*:}" \
+      >"$repo/config/${c%%:*}/kustomization.yaml"
+  done &&
+  gt -C "$repo" add -A && gt -C "$repo" commit -qm "chore: pin operator and gateway images built from $(git -C "$repo" rev-parse main)" &&
   gt -C "$repo" push -q origin deploy && gt -C "$repo" checkout -q main || exit 1
 
 # session NAME WANT_LINE [VAR=VALUE...]: runs the session with TRAIN=ddp and the given environment, and checks that it
