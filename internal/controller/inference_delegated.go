@@ -327,7 +327,13 @@ func (r *InferenceDeploymentReconciler) syncPicker(ctx context.Context, c client
 		image = DefaultEndpointPickerImage
 	}
 	return syncPickerObject(ctx, r, c, infd, "Deployment", func() *appsv1.Deployment { return &appsv1.Deployment{} },
-		func(d *appsv1.Deployment) { mutatePickerDeployment(infd, d, image) })
+		func(d *appsv1.Deployment) {
+			mutatePickerDeployment(infd, d, image)
+			if r.EndpointPickerVerbosity > 0 {
+				c := &d.Spec.Template.Spec.Containers[0]
+				c.Args = append(c.Args, fmt.Sprintf("--v=%d", r.EndpointPickerVerbosity))
+			}
+		})
 }
 
 // syncPickerObject syncs one <name>-epp object and names it when something else holds the name.
@@ -522,8 +528,6 @@ func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 				"--config-text=" + pickerConfig,
 				fmt.Sprintf("--grpc-health-port=%d", pickerHealthPort),
 				"--zap-encoder=json",
-				// At 3 the picker logs the endpoint it chose for each request, which is the one account of the choice the gateway does not write.
-				"--v=3",
 				"--tracing=false",
 				"--enable-pprof=false",
 			},

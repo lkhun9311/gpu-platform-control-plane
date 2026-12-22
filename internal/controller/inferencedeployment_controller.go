@@ -82,6 +82,9 @@ type InferenceDeploymentReconciler struct {
 	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
 	EndpointPickerImage string
 
+	// EndpointPickerVerbosity is every picker's log level; zero keeps the picker's own.
+	EndpointPickerVerbosity int
+
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
 	Signals EngineSignalReader
 

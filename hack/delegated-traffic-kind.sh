@@ -56,7 +56,9 @@ run k wait --for=condition=Established crd/inferencepools.inference.networking.k
 # picker_image IMAGE has the operator render that picker everywhere; an empty one is the operator's own default.
 OPERATOR_ARGS=$(k -n "$SYS" get "$OP" -o json | jq -c '.spec.template.spec.containers[0].args')
 picker_image() {
-  local args=$OPERATOR_ARGS
+  local args
+  # At 3 llm-d's picker logs which engine it chose, which is the account the gateway cannot write for it.
+  args=$(jq -c '. + ["--endpoint-picker-verbosity=3"]' <<<"$OPERATOR_ARGS")
   [ -z "$1" ] || args=$(jq -c --arg a "--endpoint-picker-image=$1" '. + [$a]' <<<"$args")
   run k -n "$SYS" patch "$OP" --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/args\",\"value\":$args}]" || die "picker image $1"
   run k -n "$SYS" rollout status "$OP" --timeout=180s || die "operator rollout for picker image $1"

@@ -81,7 +81,8 @@ var _ = Describe("the endpoint selection in force", func() {
 		stuck := interceptor.NewClient(base, interceptor.Funcs{
 			Delete: func(context.Context, client.WithWatch, client.Object, ...client.DeleteOption) error { return refused },
 		})
-		Expect(reconcileWith(stuck)).To(MatchError(refused))
+		Expect(reconcileWith(stuck)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, delegatedPool())).To(Succeed(), "nothing was deleted yet")
 		Expect(inForce()).To(BeEmpty(), "turned on again, the gateway would ask a picker that is being removed")
 	})
 

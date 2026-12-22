@@ -50,7 +50,7 @@ A picker that never starts therefore leaves the deployment served and visibly no
 |---|---|---|
 | `X-Endpoint-Selection: Delegated` or `Service` | gateway | which path this request took |
 | `X-Endpoint-Picked`, `X-Endpoint-Served` | gateway: the Pod owning the picked address, and the Pod owning the connection's remote address, looked up again when the engine answers | the two are the same Pod; no `Served` when the address changed hands meanwhile. Names, not addresses, because the client reads them |
-| `X-Endpoint-Pick-Id`, and the picker's log | gateway, picker | what the picker says it chose for this very question. The picker logs its choice at verbosity 3, so it is rendered with that |
+| `X-Endpoint-Pick-Id`, and the picker's log | gateway, picker | what the picker says it chose for this very question. The picker logs its choice at verbosity 3, about 20 lines a request, so the operator's `--endpoint-picker-verbosity` turns it on where that account is wanted and leaves it off otherwise |
 | `x-gateway-destination-endpoint` on the engine's request | gateway, only from a pick | the engine's own log joins to the choice |
 | `gateway_endpoint_picks_total{outcome}` | gateway | picked, unavailable, refused, rejected, invalid, not in force |
 
