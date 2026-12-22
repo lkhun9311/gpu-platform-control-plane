@@ -408,4 +408,4 @@ On kind, `hack/model-release/grpc-runs/20261222124206-10754-tenant/` ran every s
 
 The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
 No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
-It ran at the last commit of this branch that changes code.
+It ran at `1cc6b1c86`, before the bound on a stalled intent, which a unit test covers.
