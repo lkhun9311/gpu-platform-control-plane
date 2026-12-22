@@ -15,8 +15,9 @@
 #   - fifteen minutes of Application status, for an OutOfSync caused by Kueue's certificate writes.
 #
 # Argo pulls from git, and both refs must be pulled as they are, so the repository is served from this machine by
-# `git daemon` on the kind network's gateway, and each ref gets one local commit that changes only repoURL and
-# targetRevision in config/argocd. Those commits live on local branches rehearse/kueue-old and rehearse/kueue-new,
+# `git daemon` on the kind network's gateway, and each ref gets one local commit that changes repoURL and
+# targetRevision in config/argocd, and fills a placeholder image pin with the digest on origin/deploy.
+# Those commits live on local branches rehearse/kueue-old and rehearse/kueue-new,
 # are recorded in provenance.txt, and are never pushed.
 #
 # A rehearsal and not a gate: it builds a cluster, pulls the ECR images with gpu-lab credentials, and takes about
@@ -26,6 +27,8 @@ set -uo pipefail
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
+# shellcheck source=hack/lib/deploy-pin.sh
+. hack/lib/deploy-pin.sh || exit 2
 
 CLUSTER=kueue-gitops
 CTX=kind-$CLUSTER
@@ -68,13 +71,17 @@ GW="$(docker network inspect kind --format '{{range .IPAM.Config}}{{.Gateway}} {
 [[ -n "$GW" ]] || die "no IPv4 gateway on the docker network kind; create any kind cluster once so the network exists"
 REPO_URL="git://$GW/$(basename "$REPO_DIR")"
 
+# main and dev hold a placeholder where the digest goes, so the images come from the deploy branch, as on EKS.
+git fetch -q origin +deploy:refs/remotes/origin/deploy >>"$LOG" 2>&1 || die "could not fetch the deploy branch, which holds the image digests"
+
 # point REF BRANCH: one commit on REF that redirects config/argocd to the daemon and to BRANCH, kept on BRANCH.
 point() {
   local ref="$1" branch="$2" wt
   wt="$(mktemp -d)"
   git worktree add -q --detach "$wt" "$ref" >>"$LOG" 2>&1 || return 1
   sed -i -e "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
-    -e "s|targetRevision: main|targetRevision: $branch|" "$wt"/config/argocd/*.yaml
+    -e "s#targetRevision: \(main\|deploy\)\$#targetRevision: $branch#" "$wt"/config/argocd/*.yaml
+  deploy_pin_fill "$wt" origin/deploy || return 1
   if git -C "$wt" grep -n "github.com/lkhun9311" -- config/argocd >>"$LOG"; then
     echo "an Application in $ref still names GitHub after the redirect"
     return 1
@@ -127,7 +134,7 @@ for img in "$TRAIN_IMG" "$SIM_IMG"; do kind load docker-image "$img" --name "$CL
 # The operator and gateway are pinned to ECR digests; a node pull with gpu-lab's ECR password is what an EKS node
 # role does, and no manifest is changed to arrange it.
 pw="$(AWS_PROFILE=gpu-lab aws ecr get-login-password --region ap-northeast-2 2>>"$LOG")" || die "ECR password (is the gpu-lab SSO session live?)"
-for ref in "$OLD_REF" "$NEW_REF"; do
+for ref in rehearse/kueue-old rehearse/kueue-new; do
   for kz in config/manager/kustomization.yaml config/gateway/kustomization.yaml; do
     # Each pin is written "- digest: ...", "  name: ...", "  newName: <ECR repository>", in that order.
     git show "$ref:$kz" | python3 -c '

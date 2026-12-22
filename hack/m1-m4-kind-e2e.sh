@@ -184,8 +184,9 @@ DEP=$(k -n "$NS" get deploy -o name | grep controller-manager | head -1)
 [ -n "$DEP" ] || die "no controller-manager deployment after apply"
 log "operator deployment: $DEP"
 
-# config/manager pins the operator image to an ECR digest that ci.yml rewrites on every publish, and this
-# cluster has no credentials for that registry. The pin's own comment says the kind path is meant to override
+# config/manager carries a placeholder image, which the deploy branch replaces with an ECR digest, and this
+# cluster can pull neither.
+# The pin's own comment says the kind path is meant to override
 # it -- `make deploy` does so by rewriting the committed kustomization, which this run must not do, since the
 # tree it installs from is the thing being evidenced. Overriding the live Deployment instead leaves the
 # repository untouched and puts the substitution in this log where a reader can see it.

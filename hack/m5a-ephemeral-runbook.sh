@@ -62,6 +62,17 @@ lab_env_load LAB_ACCOUNT || die "the lab account is needed for allowed_account_i
 command -v aws >/dev/null 2>&1 || die "missing tool: aws (install the AWS CLI to apply)"
 aws sts get-caller-identity --query Arn --output text >/dev/null 2>&1 || die "AWS credentials not usable (set AWS_PROFILE / env creds)"
 
+# The manifests come from the deploy branch, because this checkout holds a placeholder where the image digest goes.
+# Read before anything is bought: without it the operator Pod could not pull, and the run would pay to find that out.
+DEPLOYED="$(mktemp -d)"
+# shellcheck source=hack/lib/deploy-pin.sh
+. hack/lib/deploy-pin.sh || die "could not source hack/lib/deploy-pin.sh"
+git fetch -q origin deploy || die "could not fetch the deploy branch, which holds the operator image digest"
+DEPLOYED_REV="$(git rev-parse FETCH_HEAD)"
+git archive "$DEPLOYED_REV" config | tar -x -C "$DEPLOYED" || die "could not read config/ from $DEPLOYED_REV"
+OPERATOR_IMAGE="$(deploy_pin_read <"$DEPLOYED/$DEPLOY_PIN_OPERATOR_FILE")" || die "the deploy branch pins no operator image"
+log "preflight: deploying $DEPLOYED_REV, operator ${OPERATOR_IMAGE#*@}"
+
 # --- Independent TTL kill switch ------------------------------------------------------------------
 #
 # A detached watchdog destroys the stack after TTL_MINUTES no matter what happens to this script.
@@ -100,8 +111,10 @@ aws eks update-kubeconfig --name "$CLUSTER" --region "$REGION" || die "update-ku
 kubectl wait --for=condition=Ready nodes --all --timeout=300s || die "nodes not Ready"
 
 log "smoke: deploy operator (CRDs + manager)"
-make install || die "install CRDs"
-kustomize build config/operator | kubectl apply --server-side -f - || die "deploy operator"
+# Not make install, which regenerates the CRDs of this checkout; these must be the ones the pinned operator was built with.
+# kubectl renders them, because the preflight has already found it and nothing here installs kustomize.
+kubectl kustomize "$DEPLOYED/config/crd" | kubectl apply --server-side -f - || die "install CRDs"
+kubectl kustomize "$DEPLOYED/config/operator" | kubectl apply --server-side -f - || die "deploy operator"
 DEP=$(kubectl -n gpu-platform-control-plane-system get deploy -o name | grep controller-manager | head -1)
 kubectl -n gpu-platform-control-plane-system rollout status "$DEP" --timeout=180s || die "operator rollout"
 
@@ -116,6 +129,7 @@ log "capture: evidence -> $EVIDENCE_DIR"
   echo "region: $REGION"
   echo "cluster: $CLUSTER"
   echo "apply_seconds: $apply_secs"
+  echo "deployed_revision: $DEPLOYED_REV"
   echo "captured_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$EVIDENCE_DIR/summary.txt"
 kubectl get nodes -o wide > "$EVIDENCE_DIR/nodes.txt" 2>&1 || true
