@@ -87,6 +87,8 @@ export_collector() {
     [[ -e "$2/PARTIAL" ]] && refresh=1
   else
     partial=1
+    # Rows appended since an earlier partial export exist only in the collector, so every partial export copies again.
+    refresh=1
     # Without the marker the copies below would read as whole, so a marker that cannot be written is a failed export.
     mkdir -p "$2" && echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
       >"$2/PARTIAL" || return 1
@@ -100,11 +102,17 @@ export_collector() {
   mkdir -p "$2" || return 1
   for f in $files; do
     saved "$3" "$f" && continue
-    # A file already exported is whole, since each copy lands under a temporary name and is renamed only once complete,
-    # so a second export copies only what the first could not.
+    # A file exported after a confirmed stop is whole, since each copy lands under a temporary name and is renamed only
+    # once complete, so such an export copies only what the earlier one could not.
     [[ -z "$refresh" && -s "$2/$f" ]] && continue
     b="$(bound "$4" 60)" || return 3
     within "$b" -n "$1" cp "collector:/study/$f" "$2/.$f.part" >>"$OUT/run.log" 2>&1 || { rm -f "$2/.$f.part"; return 1; }
+    # The rows only grow, so a copy shorter than the one held lost rows on the way, and the held copy is kept.
+    if [[ -s "$2/$f" ]] && (($(wc -c <"$2/.$f.part") < $(wc -c <"$2/$f"))); then
+      echo "export: the copy of $f is shorter than the one already held, so the held copy is kept" >>"$OUT/run.log"
+      rm -f "$2/.$f.part"
+      return 1
+    fi
     # A copy that is not renamed is not exported, and the caller deletes the collector only after a whole export.
     mv "$2/.$f.part" "$2/$f" || { rm -f "$2/.$f.part"; return 1; }
   done

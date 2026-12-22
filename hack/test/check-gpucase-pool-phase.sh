@@ -102,8 +102,9 @@ print(json.dumps({"items": items}))' "$STATE" ;;
       touch "$WORK_CASE/cp-failed-once"
       exit 1
     fi
-    # A copy records whether the replay had ended when it was made.
-    if [[ -e "$WORK_CASE/routing-replay-killed" ]]; then echo '{"replay": "ended"}' >"${*: -1}"; else echo '{"replay": "running"}' >"${*: -1}"; fi ;;
+    # A copy records whether the replay had ended when it was made, and one made after the end is the longer, as rows
+    # only grow.
+    if [[ -e "$WORK_CASE/routing-replay-killed" ]]; then echo '{"replay": "ended", "rows": "all"}' >"${*: -1}"; else echo '{"replay": "running"}' >"${*: -1}"; fi ;;
   "delete gpuquotapolicy "*)
     [[ -n "${FAIL_POOL_DELETE:-}" && "$*" == *pool-premium-1* ]] && exit 1
     # SLOW_POLICY_DELETE: the routing study's policy takes that many seconds of the fake clock to delete.
