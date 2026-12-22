@@ -19,8 +19,10 @@ stale, and the call ends `ABORTED` with nothing written.
 has `uid` and `generation`, which keep their numbers and their meaning.
 
 **The operation record is an annotation in the same Kubernetes write.**
-`platform.lkhun9311.github.io/release-operations` holds the last operations written to the object: the ID, a SHA-256
-of the request and its caller, and the result.
+`platform.lkhun9311.github.io/release-operations` holds the operations written to the object: the ID, a SHA-256 of the
+request and its caller, and the result.
+It carries the object's UID itself, so a copied object does not replay the original's operations, and a webhook that
+takes one of the other annotations away does not take the memory with it.
 
 | Alternative | Why not |
 |---|---|
@@ -93,14 +95,16 @@ spec it sent.
 
 | The live generation | The live spec | Answer | Why |
 |---|---|---|---|
-| N | any | success at N | the update was accepted and changed no spec, and nothing changed it since, or the generation would have moved |
-| N+1 | the whole spec that was sent | success at N+1 | the generation holds what the operation asked for, whoever stored it |
+| N | any | success at N, naming the release that was serving before | the update was accepted and changed no spec, and nothing changed it since, or the generation would have moved |
+| N+1 | the whole spec that was sent, and the object records it under the name that was sent | success at N+1 | the generation holds what the operation asked for, whoever stored it |
 | N+1 | anything else | outcome unknown, `ABORTED` | admission or a later edit made the difference, and the object does not say which |
 | past N+1 | any | outcome unknown, `ABORTED` | the generation this write could have made is gone |
 | N or N+1, and another rollback target is kept than the one written | any | outcome unknown, `ABORTED` | the answer would name a rollback that is refused |
 | any, and a later write by this API stored the answer | any | the stored answer | that write took it from this table, and a generation's content does not change |
 
-The release in the answer is read from the live spec, not from the record.
+The release in the answer is read from the live object, not from the record.
+A release that changed nothing did not rename what serves: the `release` annotation also keeps the release the call found
+and its generation, so a model goes on under the name it was released by.
 The first answer is taken from the same table, applied to the object the apiserver returned.
 When that says unknown, the caller still gets the returned object, which is certain, with an empty `operation_id`
 because a retry will not be answered.
@@ -140,6 +144,12 @@ calls carried a precondition.
 A server that predates the fields ignores them and echoes nothing either, so an empty echo always means "a retry will
 not be recognised", and on a server not known to have the fields also "the expected release was not looked at".
 
+**What a webhook can do to one write** is enumerated once, in `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`:
+each of the three annotations kept, dropped or rewritten, with the spec kept, put back or changed, for a release and a
+rollback, with and without an ID.
+Every answer names the release, model and generation the object holds, and no operation is written twice unless its own
+record was dropped or rewritten.
+
 ### Evidence for #958
 
 The tests ran first against a server that has the new wire fields and ignores them, which is what the base branch does
@@ -172,6 +182,8 @@ the defect.
 | N+1 is answered whatever it holds, or for the release fields alone, or a generation past N+1 is | `noRetryEverReportsAReleaseTheObjectDidNotHold`, `aRetryDoesNotReportAnEditThatAlsoChangedAnotherField` |
 | the release is answered from the record and not from the spec | `noRetryEverReportsAReleaseTheObjectDidNotHold` |
 | a rollback target that admission dropped is reported | `aRollbackTargetAdmissionDroppedIsNotReported` |
+| the history is read only beside the `release` annotation, or without its own UID | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`, `anOperationRestoredOntoASuccessorIsAborted` |
+| a release that changed nothing is named as it was sent, or the object's own name for it is not compared | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
 | an unknown outcome is left to the precondition | `aRetryOfAnUnknownOutcomeAtTheExpectedGenerationWritesNothing` |
 | a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |
 | a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |

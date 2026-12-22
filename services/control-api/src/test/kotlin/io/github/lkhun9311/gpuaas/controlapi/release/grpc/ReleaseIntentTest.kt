@@ -29,12 +29,14 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseResult
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseUnchangedException
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
@@ -51,6 +53,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -667,6 +670,7 @@ class ReleaseIntentTest : PostgresTest() {
         operation: String,
         storage: String = "stub://chat/r1",
         name: String = "chat",
+        id: String = "r2",
     ): Release = runBlocking {
         createRelease(
             createReleaseRequest {
@@ -675,7 +679,7 @@ class ReleaseIntentTest : PostgresTest() {
                     this.name = name
                 }
                 release = releaseSpec {
-                    releaseId = "r2"
+                    releaseId = id
                     storageUri = storage
                     image = requestedImage
                 }
@@ -1122,6 +1126,148 @@ class ReleaseIntentTest : PostgresTest() {
                 return snapshot
             }
         }
+    }
+
+    /**
+     * Every way admission can treat one write: each of this API's three annotations kept, dropped or rewritten, with the
+     * spec kept, put back or changed, for a release and a rollback, with and without an operation ID.
+     *
+     * The oracle is the object as it is stored after each step, and the name each generation was given when it was
+     * made.
+     * No answer, first or retried, may name another release, model or generation than that.
+     * No operation is written twice unless admission took or changed its record.
+     */
+    @Test
+    fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite() {
+        val seen = HashMap<String, Int>()
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        val clean = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
+        val step = AtomicReference<(ObjectNode) -> Unit> { }
+        val admitted = KubernetesClientBuilder().withConfig(
+            admittingConfig { body -> MAPPER.writeValueAsString((MAPPER.readTree(body) as ObjectNode).also { step.get()(it) }) },
+        ).build().also { replicas += it }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted))
+        val treatments = Treatment.entries
+        for (release in treatments) for (previous in treatments) for (operations in treatments) for (spec in treatments) {
+            for (rollback in listOf(false, true)) for (named in listOf(true, false)) {
+                val case = "release $release, previous $previous, operations $operations, spec $spec, " +
+                    "${if (rollback) "rollback" else "create"}, ${if (named) "with" else "without"} an ID"
+                cluster.deployment("f")
+                val uid = cluster.uid("f")
+                clean.create(alice, "serving-a", "f", ModelRelease("r1", "stub://chat/m1", "", ""), ReleaseIntent.NONE)
+                cluster.ready("f")
+                clean.create(alice, "serving-a", "f", ModelRelease("r2", "stub://chat/m2", "", ""), ReleaseIntent.NONE)
+                cluster.ready("f")
+                val before = MAPPER.valueToTree<ObjectNode>(cluster.get("f").additionalProperties["spec"])
+                val from = cluster.generation("f")
+                val asked = if (rollback) "r1" else "r3"
+                step.set { o ->
+                    when (spec) {
+                        Treatment.KEPT -> {}
+                        Treatment.DROPPED -> o.set<ObjectNode>("spec", before)
+                        Treatment.REWRITTEN -> (o["spec"]["model"] as ObjectNode).put("storageUri", "stub://changed/m")
+                    }
+                    val annotations = o["metadata"]["annotations"] as ObjectNode
+                    for ((key, treatment) in listOf(
+                        RELEASE_ANNOTATION to release, PREVIOUS_RELEASE_ANNOTATION to previous, OPERATIONS_ANNOTATION to operations,
+                    )) {
+                        val value = annotations[key]?.asText() ?: continue
+                        when (treatment) {
+                            Treatment.KEPT -> {}
+                            Treatment.DROPPED -> annotations.remove(key)
+                            Treatment.REWRITTEN ->
+                                annotations.put(key, value.replaceFirst(Regex("\"id\":\"[^\"]*\""), "\"id\":\"forged\""))
+                        }
+                    }
+                }
+                val names = mutableMapOf(from to if (release == Treatment.DROPPED) "" else "r2")
+                names[from + 1] = when {
+                    release == Treatment.DROPPED || spec == Treatment.REWRITTEN -> ""
+                    release == Treatment.REWRITTEN -> "forged"
+                    else -> asked
+                }
+                fun describes(answer: ReleaseResult, held: Map<Long, String>, what: String) {
+                    assertThat(answer.current.storageUri).describedAs("$case: $what, model").isEqualTo(held[answer.generation])
+                    assertThat(answer.current.id).describedAs("$case: $what, name").isEqualTo(names[answer.generation])
+                }
+                val intent = if (named) ReleaseIntent(uid, from, "op-1") else ReleaseIntent.NONE
+                fun send() = if (rollback) {
+                    service.rollback(alice, "serving-a", "f", intent)
+                } else {
+                    service.create(alice, "serving-a", "f", ModelRelease("r3", "stub://chat/m3", "", ""), intent)
+                }
+
+                val first = send()
+
+                val held = mutableMapOf(cluster.generation("f") to cluster.serves("f"))
+                assertThat(first.generation).describedAs("$case: first").isEqualTo(cluster.generation("f"))
+                describes(first, held, "first")
+                if (named) {
+                    val version = cluster.get("f").metadata.resourceVersion
+                    // Admission lets everything through by now, so whatever is sent again would be applied.
+                    step.set { }
+                    val again = runCatching { send() }
+                    if (operations == Treatment.KEPT) {
+                        assertThat(cluster.get("f").metadata.resourceVersion).describedAs("$case: written again").isEqualTo(version)
+                        again.onSuccess {
+                            describes(it, held, "retry")
+                            assertThat(first.operationId).describedAs("$case: echo").isEqualTo("op-1")
+                        }.onFailure {
+                            assertThat(it).describedAs(case).isInstanceOf(ConcurrentReleaseException::class.java)
+                            assertThat(first.operationId).describedAs("$case: echo").isEmpty()
+                        }
+                        // A later release stores what it saw, and the answer after it is held to the same.
+                        cluster.ready("f")
+                        clean.create(alice, "serving-a", "f", ModelRelease("r9", "stub://chat/m9", "", ""), ReleaseIntent.NONE)
+                        val later = cluster.get("f").metadata.resourceVersion
+                        val afterwards = runCatching { send() }
+                        assertThat(cluster.get("f").metadata.resourceVersion).describedAs("$case: written later").isEqualTo(later)
+                        assertThat(afterwards.isSuccess).describedAs("$case: answered later").isEqualTo(again.isSuccess)
+                        afterwards.onSuccess { assertThat(it).describedAs(case).isEqualTo(again.getOrThrow()) }
+                        seen.merge(if (again.isSuccess) "answered" else "unknown", 1, Int::plus)
+                    } else {
+                        // Its record is gone or another's, and what is written now is an operation of its own.
+                        seen.merge("record gone", 1, Int::plus)
+                    }
+                }
+                cluster.delete("f")
+                while (mockServer.takeRequest(0, TimeUnit.MILLISECONDS) != null) {
+                    // Nothing here reads them.
+                }
+            }
+        }
+        assertThat(seen.keys).containsExactlyInAnyOrder("answered", "unknown", "record gone")
+        assertThat(seen.values.sum()).isEqualTo(3 * 3 * 3 * 3 * 2)
+    }
+
+    /** What admission does with one annotation, or with the spec, where dropped means put back as it was. */
+    private enum class Treatment { KEPT, DROPPED, REWRITTEN }
+
+    /** Two releases that admission turns into no change leave the model that serves under the name it was released by. */
+    @Test
+    fun aModelKeepsItsNameThroughReleasesThatChangeNothing() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        create("r2")
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+
+        for (op in listOf("op-1", "op-2", "")) {
+            val noChange = pinning.sendImage("engine:v2", if (op == "") "" else uid, if (op == "") 0 else gen, op, storage = "stub://chat/r2", id = "x")
+            assertThat(noChange.generation).isEqualTo(gen)
+            assertThat(noChange.current.releaseId).describedAs(op).isEqualTo("r2")
+        }
+        assertThat(create("r3").previous.releaseId).isEqualTo("r2")
+    }
+
+    /** A negative generation names no release, and a rollback answered that with ABORTED before it had an operation ID. */
+    @Test
+    fun aRollbackExpectingANegativeGenerationIsAbortedAsItWas() {
+        create("r2")
+        assertCode(statusOf { rollback(generation = -1) }, Status.Code.ABORTED)
+        assertCode(statusOf { rollback(uid = cluster.uid(), generation = -1, operation = "op-1") }, Status.Code.INVALID_ARGUMENT)
     }
 
     /**

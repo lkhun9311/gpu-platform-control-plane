@@ -35,7 +35,8 @@ public record ReleaseIntent(String expectedUid, long expectedGeneration, String 
      * @param partialAllowed whether half a precondition without an operation ID is accepted, as rollbacks always did
      */
     void requireUsable(boolean partialAllowed) {
-        if (expectedGeneration < 0) {
+        // A rollback without an ID has always been compared with whatever it was sent, and a negative one matches nothing.
+        if (expectedGeneration < 0 && (namesOperation() || !partialAllowed)) {
             throw new InvalidRequestException("the expected generation must not be negative");
         }
         if (namesOperation() && !OPERATION_ID.matcher(operationId).matches()) {

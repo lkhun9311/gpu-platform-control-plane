@@ -20,6 +20,8 @@ import java.util.Optional;
  *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
  * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
+ * @param standing the release that served when the last release call read the object, under the name it had then, or null
+ * @param standingGeneration the generation it was read at, or 0
  * @param operations the last operations written to this object under an operation ID, oldest first
  * @param deleting whether the object's deletion has begun, which a finalizer can hold off while it stays readable
  */
@@ -38,6 +40,8 @@ public record DeploymentState(
         String runtime,
         String recordedRuntime,
         long recordedGeneration,
+        ModelRelease standing,
+        long standingGeneration,
         List<ReleaseOperation> operations,
         boolean deleting,
         RolloutStatus status) {
@@ -47,9 +51,14 @@ public record DeploymentState(
      * The recorded name is kept only while the spec still serves what it named, under the model name it was released
      * for, so an edit made outside this API, a renamed route included, is reported, and kept as a rollback target,
      * under no name rather than under the name of what it replaced.
+     * A release call that admission turned into no change left the generation where it was, and with it the release that
+     * was serving, whose name the call recorded beside its own.
      */
     public ModelRelease serving() {
-        return recordedStillServes() ? recorded : spec.named("");
+        if (recordedStillServes()) {
+            return recorded;
+        }
+        return standing != null && standingGeneration == status.generation() ? standing : spec.named("");
     }
 
     Optional<ReleaseOperation> operation(String id) {
