@@ -261,4 +261,5 @@ the object now.
 
 On kind (`hack/model-release/grpc-runs/20261222062413-26512-tenant/`) the tenant admin's release was `FAILED_PRECONDITION` and named the label while the same object could be streamed;
 `kubectl label` moved no generation; and every release after it was the rehearsal's own.
-That run is at the last commit of this branch's code, so its operation ID steps also cover the review fixes to #958.
+It ran at `2fc08951f`, a commit this branch was later rebased from, before the last review fix to the replay table;
+the owner check it exercised is unchanged.
