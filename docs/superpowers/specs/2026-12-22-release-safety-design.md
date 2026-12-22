@@ -202,3 +202,44 @@ In the step that kills the API as soon as the write is seen, the caller had alre
 (`killed_call_had_been_answered`), so that run does not show a lost answer.
 It ran at commit `cbb2adaa4`, before the later review fixes to the replay rules, the annotation budget and the
 generation, which the unit tests cover.
+
+## Ownership of the object (#960)
+
+**Invariant.**
+The API writes only an object whose owner has said, on the object itself, that the release API owns its releases.
+
+**The marker is the label `platform.lkhun9311.github.io/release-owner: control-api`.**
+It names an owner and not a yes or no, so an object handed to something else can say to what, and the refusal repeats
+it.
+
+| Alternative | Why not |
+|---|---|
+| Keep inferring it: refuse what carries another tool's marker | each new tool is one more marker to know, and an object applied by hand carries none |
+| Take the API's own `release` annotation as the marker | it says that the API wrote once, not that it may write now, and a manifest exported from such an object carries it into another pipeline |
+| An annotation | a label can be selected, so `kubectl get inferencedeployments -A -l platform.lkhun9311.github.io/release-owner=control-api` lists what the API may write |
+| A spec field | it needs a CRD change, and a spec write raises the generation, which starts a rollout check for a change that serves nothing |
+
+**Who may set it.**
+Whoever may update the object in Kubernetes: the tenant's own admins through the tenant bundle's role, or a platform
+operator.
+The API never sets it, and its refusal says how to.
+An API that marked what it was asked to write would turn the opt-in into a side effect of the first call.
+The label is not copied to the Deployment or its Pods, so setting it starts no rollout and moves no generation.
+
+**An object made before the marker existed** is unmarked and therefore refused, also when this API released it before.
+Its kept rollback target stays on it, and works again once the object is marked.
+Accepting the old objects by their `release` annotation would keep the inference this issue removes, for exactly the
+objects nobody has looked at.
+The cost is one `kubectl label` per object before the upgrade, and a rollback refused until then on an object that was
+missed; the refusal carries the command's label.
+
+**Two owners.**
+A marked object that Argo CD tracks is refused as a conflict that names both, because Argo CD puts it back at its next
+sync whatever the label says.
+The Argo CD check runs first, so a tracked object without the marker is not told to add one.
+
+**Where it is checked.**
+After the expected release, on the read the write is conditional on, so a marker removed in between ends the call
+`ABORTED`.
+A retry of a finished operation is answered without it, because it writes nothing.
+Reads and streams do not look at it.
