@@ -25,7 +25,7 @@ Step 3 is what keeps a wrong, stale or hostile answer inside the tenant.
 
 ## No fallback path
 
-- A delegated deployment is never followed by another in the attempt list, and never entered as another's fallback, as HoldCap already is not.
+- A delegated deployment is never followed by another in the attempt list, and never entered as another's fallback, as HoldCap already is not. A fallback's mode is read once more when it is entered, because dialling the head can take seconds.
 - The same-name Service URL is not in the list handed to the proxy, so nothing can reach for it.
 - **Asking again is not falling back.** For up to 2 s the gateway repeats the question when the picker is unreachable, has no candidate, or names an address the EndpointSlices do not hold yet. This covers a picker or engine being replaced, and each answer is still the picker's. The deployment is read again each time, so a mode turned off meanwhile ends the asking.
 - After that the client gets 503 `endpoint_picker_unavailable` or `endpoint_pick_invalid`. A picker that sheds the request gives 503 `endpoint_picker_refused` at once, and one that finds the request malformed gives 400 `endpoint_picker_rejected_request`. Each message names the picker, and no engine has seen the request.
@@ -52,7 +52,7 @@ A picker that never starts therefore leaves the deployment served and visibly no
 | `X-Endpoint-Picked`, `X-Endpoint-Served` | gateway: the Pod owning the picked address, and the Pod owning the connection's remote address, looked up again when the engine answers | the two are the same Pod; no `Served` when the address changed hands meanwhile. Names, not addresses, because the client reads them |
 | `X-Endpoint-Pick-Id`, and the picker's log | gateway, picker | what the picker says it chose for this very question. The picker logs its choice at verbosity 3, about 20 lines a request, so the operator's `--endpoint-picker-verbosity` turns it on where that account is wanted and leaves it off otherwise |
 | `x-gateway-destination-endpoint` on the engine's request | gateway, only from a pick | the engine's own log joins to the choice |
-| `gateway_endpoint_picks_total{outcome}` | gateway | picked, unavailable, refused, rejected, invalid, not in force |
+| `gpuaas_gateway_endpoint_picks_total{outcome}` | gateway | picked, unavailable, refused, rejected, invalid, not in force |
 
 An engine's own copies of the response headers are dropped. The kind run joins the picker's, the gateway's and the engine's records, which three processes write separately.
 
@@ -64,9 +64,9 @@ The gateway gains get, list and watch on EndpointSlices, cluster-wide. A RoleBin
 
 - `create` or `update` on `endpointslices`: point the picker's Service at any address;
 - `update` or `patch` on `services`: change that Service's selector;
-- `create` on `pods`, `deployments` or another workload, with the picker's labels.
+- `create` or `update` on `pods`, or `create` on `deployments` or another workload, with the picker's labels.
 
-The tenant Role grants none of these; cluster administrators, the operator and the GitOps controller hold them. What an impostor gains is every prompt sent to that deployment while it holds the place. It does not gain the API key, which is never sent, and it cannot move a request out of the deployment: it can only pick among its ready engines, or refuse service.
+The tenant Role grants none of these. Cluster administrators and the GitOps controller hold them; the operator holds those on Services and Deployments. What an impostor gains is every prompt sent to that deployment while it holds the place. It does not gain the API key, which is never sent, and it cannot move a request out of the deployment: it can only pick among its ready engines, or refuse service.
 
 The way out is #992, which plans cert-manager certificates between gateway and engine. The picker fits it: llm-d v1.1.0 loads a mounted `tls.crt` and `tls.key` with `--cert-path`, reloads them with `--enable-cert-reload`, and checks the client's certificate with `--client-ca-file`. The operator would create a Certificate and mount its Secret, so it still writes no Secret. The gateway's half is in place: given `--endpoint-picker-ca-file` it accepts only a certificate for `<name>-epp.<namespace>.svc` from that CA.
 

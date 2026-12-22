@@ -402,6 +402,28 @@ var _ = Describe("delegated traffic", func() {
 		nobodyServed()
 	})
 
+	It("does not enter a fallback that became delegated while the head was being dialled", func() {
+		infd.Status.EndpointSelection = ""
+		start(startPicker(always(a.addr)), newInfD("plain", testTenantNS, testModel, 8090, time.Now().Add(-time.Hour)))
+		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if !strings.HasPrefix(addr, "plain.") {
+				return (&net.Dialer{}).DialContext(ctx, network, service.addr)
+			}
+			got := &platformv1.InferenceDeployment{}
+			if err := s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got); err != nil {
+				return nil, err
+			}
+			got.Status.EndpointSelection = platformv1.EndpointSelectionDelegated
+			if err := s.Client.Update(ctx, got); err != nil {
+				return nil, err
+			}
+			return nil, &net.OpError{Op: "dial", Err: fmt.Errorf("refused")}
+		}
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusBadGateway), rr.Body.String())
+		nobodyServed()
+	})
+
 	Describe("a pick that is not a ready endpoint of this deployment", func() {
 		It("is not dialled when it is another tenant's engine", func() {
 			theirs := startEngine("another-tenant")

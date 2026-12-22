@@ -126,19 +126,24 @@ func delegatedTargets(targets []*BackendRef) []*BackendRef {
 }
 
 // refreshDelegation reads each candidate's mode again, because a request can wait in admission while a mode changes.
-// A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
 func (s *Server) refreshDelegation(ctx context.Context, targets []*BackendRef) []*BackendRef {
 	out := make([]*BackendRef, 0, len(targets))
 	for _, t := range targets {
-		var d platformv1.InferenceDeployment
-		if t.Name != "" && s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) == nil {
-			fresh := *t
-			fresh.Delegation = delegationOf(&d)
-			t = &fresh
-		}
-		out = append(out, t)
+		fresh := *t
+		fresh.Delegation = s.delegationNow(ctx, t)
+		out = append(out, &fresh)
 	}
 	return delegatedTargets(out)
+}
+
+// delegationNow is one candidate's mode as the cache has it at this moment.
+// A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
+func (s *Server) delegationNow(ctx context.Context, t *BackendRef) delegation {
+	var d platformv1.InferenceDeployment
+	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
+		return t.Delegation
+	}
+	return delegationOf(&d)
 }
 
 // endpoint is one Pod of a Service, as the EndpointSlices give it.
@@ -448,7 +453,17 @@ func (pl placement) urls() []*url.URL {
 // transportFor is the shared transport, or for a pick one that proves where the request went.
 func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl placement) http.RoundTripper {
 	if pl.pick == nil {
-		return s.sharedTransport()
+		if len(pl.targets) < 2 {
+			return s.sharedTransport()
+		}
+		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, enter: func(host string) bool {
+			for _, t := range pl.targets[1:] {
+				if t.URL.Host == host {
+					return s.delegationNow(ctx, t) != delegationInForce
+				}
+			}
+			return true
+		}}
 	}
 	return pickedTransport{base: s.engineTransport(), want: pl.pick.addr, onServed: func() {
 		// Looked up again now that the engine has answered; a draining Pod is no longer ready and still the one that served.
@@ -460,6 +475,24 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 			w.Header().Set(HeaderEndpointServed, e.pod)
 		}
 	}}
+}
+
+// errFallbackDelegated is a fallback that became delegated after the attempts were listed, and is entered only by its picker's choice.
+var errFallbackDelegated = errors.New("the fallback deployment is delegated to its endpoint picker now")
+
+// fallbackTransport looks at a fallback's mode when it is entered, because dialling the head can take seconds.
+type fallbackTransport struct {
+	base  http.RoundTripper
+	head  string
+	enter func(host string) bool
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != t.head && !t.enter(req.URL.Host) {
+		return nil, errFallbackDelegated
+	}
+	return t.base.RoundTrip(req)
 }
 
 // engineTransport is the transport for picked addresses.
