@@ -1,0 +1,102 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+)
+
+// status.endpointSelection is read as the gateway's contract: once Delegated, requests go to the picker or nowhere.
+var _ = Describe("the endpoint selection in force", func() {
+	const ns = "delegated-force"
+	var key types.NamespacedName
+	n := 0
+	BeforeEach(func() {
+		n++
+		if n == 1 {
+			Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+		}
+		key = types.NamespacedName{Namespace: ns, Name: "chat" + strings.Repeat("x", n)}
+		Expect(k8sClient.Create(ctx, delegatedInfD(ns, key.Name, delegatedMode))).To(Succeed())
+	})
+	reconcileWith := func(c client.Client) error {
+		_, err := (&InferenceDeploymentReconciler{Client: c, Scheme: k8sClient.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		return err
+	}
+	inForce := func() string {
+		GinkgoHelper()
+		u := delegatedInfD(ns, key.Name, "")
+		Expect(k8sClient.Get(ctx, key, u)).To(Succeed())
+		got, _, err := unstructured.NestedString(u.Object, "status", "endpointSelection")
+		Expect(err).NotTo(HaveOccurred())
+		return got
+	}
+	pickerReplicas := func(ready int32) {
+		GinkgoHelper()
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: key.Name + pickerSuffix}, dep)).To(Succeed())
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: ready, AvailableReplicas: ready, UnavailableReplicas: 1 - ready}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+	}
+	setMode := func(selection any) {
+		GinkgoHelper()
+		body, err := json.Marshal(map[string]any{"spec": map[string]any{"endpointSelection": selection}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Patch(ctx, delegatedInfD(ns, key.Name, ""), client.RawPatch(types.MergePatchType, body))).To(Succeed())
+	}
+
+	It("waits for the first ready picker, and outlives that picker", func() {
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(inForce()).To(BeEmpty(), "requests would be refused while the first picker starts")
+		pickerReplicas(1)
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(inForce()).To(Equal(delegatedMode))
+		// Mutation that turns this red: derive the field from the picker's current readiness.
+		pickerReplicas(0)
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(inForce()).To(Equal(delegatedMode), "a picker that failed must not hand its requests back to the Service")
+	})
+
+	It("ends before the first delete when the mode is turned off", func() {
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		pickerReplicas(1)
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(inForce()).To(Equal(delegatedMode))
+		setMode(nil)
+		// The first delete fails, as an API server going away would make it, so what was recorded before it is what is left.
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		refused := errors.New("no deletes today")
+		stuck := interceptor.NewClient(base, interceptor.Funcs{
+			Delete: func(context.Context, client.WithWatch, client.Object, ...client.DeleteOption) error { return refused },
+		})
+		Expect(reconcileWith(stuck)).To(MatchError(refused))
+		Expect(inForce()).To(BeEmpty(), "turned on again, the gateway would ask a picker that is being removed")
+	})
+
+	It("narrows the serving Service to the pool's Pods while the mode is on, and only then", func() {
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		pool := delegatedPool()
+		Expect(k8sClient.Get(ctx, key, pool)).To(Succeed())
+		want, _, _ := unstructured.NestedStringMap(pool.Object, "spec", "selector", "matchLabels")
+		svc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, key, svc)).To(Succeed())
+		Expect(svc.Spec.Selector).To(Equal(want), "a Pod outside the pool would pass for one of its endpoints")
+		setMode(nil)
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, svc)).To(Succeed())
+		Expect(svc.Spec.Selector).To(Equal(map[string]string{"app.kubernetes.io/instance": key.Name}))
+	})
+})

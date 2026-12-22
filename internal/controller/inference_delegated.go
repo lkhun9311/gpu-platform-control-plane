@@ -49,9 +49,6 @@ var InferencePoolGVK = schema.GroupVersionKind{Group: "inference.networking.k8s.
 const DefaultEndpointPickerImage = "ghcr.io/llm-d/llm-d-router-endpoint-picker@sha256:66cac0fba6de24a582e3cc8b1bd5d4b803da8dbfcb78aec08fb1192faff60940"
 
 const (
-	// endpointPickerSuffix names the picker's objects after the deployment, <name>-epp, as llm-d's chart names them after its release.
-	endpointPickerSuffix = "-epp"
-
 	// endpointPickerClusterRole is config/rbac/endpoint_picker_role.yaml under the prefix every overlay gives it.
 	// The manager may bind this one role by name, so a picker's grant is fixed at install time and not written by the controller.
 	endpointPickerClusterRole = "gpu-platform-control-plane-endpoint-picker"
@@ -80,7 +77,7 @@ const (
 	reasonPickerRollingOut   = "PickerRollingOut"
 	reasonPickerNotReady     = "PickerNotReady"
 	reasonPoolCRDMissing     = "InferencePoolCRDMissing"
-	reasonDelegatedConflict  = "DelegatedRoutingConflict"
+	reasonDelegatedConflict  = platformv1.ReasonDelegatedRoutingConflict
 	reasonDelegatedSyncError = "SyncFailed"
 	reasonDelegatedRemoving  = "Removing"
 	reasonEnginesRollingOut  = "EnginesRollingOut"
@@ -176,6 +173,12 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		if !recorded {
 			return 0, nil
 		}
+		// Recorded before the first delete, so a mode turned on again waits for a new picker instead of asking one that is being removed.
+		if infd.Status.EndpointSelection != "" {
+			if err := r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) { st.EndpointSelection = "" }); err != nil {
+				return 0, err
+			}
+		}
 		gone, err := r.removeDelegatedRouting(ctx, c, infd)
 		switch {
 		case err != nil:
@@ -208,7 +211,13 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 		return 0, errors.Join(err, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedSyncError, err.Error()))
 	}
 	status, reason, msg := pickerState(picker)
-	return delegatedResync, r.setDelegatedCondition(ctx, infd, status, reason, msg)
+	return delegatedResync, r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+		// Set once and not taken back here: a picker that fails later leaves requests refused, never handed to the Service.
+		if status == metav1.ConditionTrue {
+			st.EndpointSelection = platformv1.EndpointSelectionDelegated
+		}
+		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, status, reason, msg))
+	})
 }
 
 // syncDelegatedRouting writes the picker's objects and then the pool that names them, and returns the picker Deployment.
@@ -367,22 +376,26 @@ func (r *InferenceDeploymentReconciler) removeDelegatedRouting(ctx context.Conte
 
 // setDelegatedCondition records the condition, and writes the status only when it changed.
 func (r *InferenceDeploymentReconciler) setDelegatedCondition(ctx context.Context, infd *platformv1.InferenceDeployment, status metav1.ConditionStatus, reason, msg string) error {
-	return r.updateConditions(ctx, infd, func(conds *[]metav1.Condition) {
-		meta.SetStatusCondition(conds, metav1.Condition{Type: platformv1.ConditionDelegatedRoutingReady,
-			Status: status, Reason: reason, Message: msg, ObservedGeneration: infd.Generation})
+	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+		meta.SetStatusCondition(&st.Conditions, delegatedConditionFor(infd, status, reason, msg))
 	})
+}
+
+func delegatedConditionFor(infd *platformv1.InferenceDeployment, status metav1.ConditionStatus, reason, msg string) metav1.Condition {
+	return metav1.Condition{Type: platformv1.ConditionDelegatedRoutingReady,
+		Status: status, Reason: reason, Message: msg, ObservedGeneration: infd.Generation}
 }
 
 // clearDelegatedCondition drops the condition once nothing it described is left.
 func (r *InferenceDeploymentReconciler) clearDelegatedCondition(ctx context.Context, infd *platformv1.InferenceDeployment) error {
-	return r.updateConditions(ctx, infd, func(conds *[]metav1.Condition) {
-		meta.RemoveStatusCondition(conds, platformv1.ConditionDelegatedRoutingReady)
+	return r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+		meta.RemoveStatusCondition(&st.Conditions, platformv1.ConditionDelegatedRoutingReady)
 	})
 }
 
-func (r *InferenceDeploymentReconciler) updateConditions(ctx context.Context, infd *platformv1.InferenceDeployment, edit func(*[]metav1.Condition)) error {
+func (r *InferenceDeploymentReconciler) updateStatus(ctx context.Context, infd *platformv1.InferenceDeployment, edit func(*platformv1.InferenceDeploymentStatus)) error {
 	desired := infd.Status.DeepCopy()
-	edit(&desired.Conditions)
+	edit(desired)
 	if equality.Semantic.DeepEqual(infd.Status, *desired) {
 		return nil
 	}
@@ -408,7 +421,7 @@ func pickerState(dep *appsv1.Deployment) (metav1.ConditionStatus, string, string
 
 // pickerKeyFor is the name every one of the picker's objects has.
 func pickerKeyFor(infd *platformv1.InferenceDeployment) types.NamespacedName {
-	return types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name + endpointPickerSuffix}
+	return types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name + platformv1.EndpointPickerSuffix}
 }
 
 // pickerSelector is the picker Deployment's immutable selector, and the picker Service's.
@@ -509,6 +522,8 @@ func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 				"--config-text=" + pickerConfig,
 				fmt.Sprintf("--grpc-health-port=%d", pickerHealthPort),
 				"--zap-encoder=json",
+				// At 3 the picker logs the endpoint it chose for each request, which is the one account of the choice the gateway does not write.
+				"--v=3",
 				"--tracing=false",
 				"--enable-pprof=false",
 			},
