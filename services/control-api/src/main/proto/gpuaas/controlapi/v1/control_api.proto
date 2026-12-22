@@ -164,8 +164,8 @@ message CreateReleaseRequest {
   // Names this one operation, up to 128 letters, digits, dots, underscores, colons and hyphens, on this deployment.
   // The same request sent again with the same ID returns the first result and writes nothing, also after a restart.
   // The same ID with a different request, or from another caller, is INVALID_ARGUMENT.
-  // It needs the expected UID and generation: the last 16 operations are remembered, and the precondition is what
-  // refuses a retry that comes after its ID was forgotten.
+  // It needs the expected UID and generation: at most the last 16 operations are remembered, fewer when the object's
+  // annotations are nearly full, and the precondition is what refuses a retry whose ID was forgotten.
   string operation_id = 5;
 }
 
@@ -189,9 +189,10 @@ message Release {
   ReleaseSpec previous = 4;
   // The object's UID, which StreamRollout takes so a deployment deleted and created again is not followed as this one.
   string uid = 5;
-  // The request's operation ID.
-  // Empty although one was sent, it means the server predates the field and looked at neither the ID nor the expected
-  // release of a CreateRelease.
+  // The request's operation ID, when the object remembers the operation and a retry will return this result.
+  // Empty although one was sent, the release was written and a retry will not be recognised: either the object's other
+  // annotations left no room to remember it, and a retry ends ABORTED, or the server predates the field and looked at
+  // neither the ID nor the expected release of a CreateRelease.
   string operation_id = 6;
 }
 

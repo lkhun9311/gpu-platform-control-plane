@@ -48,7 +48,10 @@ const val OPERATIONS_ANNOTATION = "$PLATFORM_GROUP/release-operations"
 /** How many operations the object remembers; a setting, not a measurement. */
 private const val MAX_OPERATIONS = 16
 
-/** All annotations of an object share 256 KiB, so the operations take at most an eighth of it. */
+/** What the apiserver allows all keys and values of an object's annotations together (TotalAnnotationSizeLimitB). */
+private const val MAX_ANNOTATION_BYTES = 256L * 1024
+
+/** The operations take at most an eighth of that, so they do not crowd out what other tools write later. */
 private const val MAX_OPERATIONS_BYTES = 32 * 1024
 
 /** The annotation Argo CD 3.x writes on every object it tracks. */
@@ -147,21 +150,19 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 obj.metadata.uid,
                 generation,
             )
-        // The list is always written from what was read as this object's own, also when this write adds nothing.
-        // The record above makes the annotations this object's, so a list copied from another object and left in place
-        // would be read as its history from here on.
-        val operations = read.operations +
-            listOfNotNull(operation?.let { ReleaseOperation(it, generation, current, previous) })
-        if (operations.isEmpty()) {
-            annotations.remove(OPERATIONS_ANNOTATION)
-        } else {
-            annotations[OPERATIONS_ANNOTATION] = encodeOperations(operations)
-        }
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
         }
+        // The list is always written from what was read as this object's own, also when this write adds nothing.
+        // The record above makes the annotations this object's, so a list copied from another object and left in place
+        // would be read as its history from here on.
+        // It is written last, because it takes only the room every other annotation leaves.
+        annotations.remove(OPERATIONS_ANNOTATION)
+        val operations = read.operations +
+            listOfNotNull(operation?.let { ReleaseOperation(it, generation, current, previous) })
+        encodeOperations(operations, roomForOperations(annotations))?.let { annotations[OPERATIONS_ANNOTATION] = it }
         beforeUpdate.run()
         // Fabric8 sends the update before it waits on anything that notices an interrupt, so a cancellation that
         // arrived while the update was prepared is checked here, the last point at which nothing has been sent.
@@ -299,14 +300,21 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         0L
     }
 
+    /** The bytes the operations may take beside the other annotations, counted as the apiserver counts them. */
+    private fun roomForOperations(others: Map<String, String>): Int {
+        val taken = others.entries.sumOf { it.key.toByteArray().size.toLong() + it.value.toByteArray().size }
+        val left = MAX_ANNOTATION_BYTES - taken - OPERATIONS_ANNOTATION.length
+        return left.coerceIn(0, MAX_OPERATIONS_BYTES.toLong()).toInt()
+    }
+
     /**
-     * The newest operations that fit.
-     * One that does not fit alone is refused before anything is sent: dropped, its retry would not be recognised, and
-     * kept, it could take the object past what the apiserver allows.
+     * The newest operations that fit into [room] bytes, or null when none does.
+     * A release is never refused for the sake of the history, because forgetting an operation is safe: its retry is
+     * stale by its own precondition.
      */
-    private fun encodeOperations(operations: List<ReleaseOperation>): String {
+    private fun encodeOperations(operations: List<ReleaseOperation>, room: Int): String? {
         var kept = operations.takeLast(MAX_OPERATIONS)
-        while (true) {
+        while (kept.isNotEmpty()) {
             val value = json.writeValueAsString(
                 kept.map {
                     mapOf(
@@ -318,14 +326,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                     )
                 },
             )
-            if (value.toByteArray().size <= MAX_OPERATIONS_BYTES) {
+            if (value.toByteArray().size <= room) {
                 return value
-            }
-            if (kept.size == 1) {
-                throw InvalidRequestException("the release's fields are too long to remember under an operation ID")
             }
             kept = kept.drop(1)
         }
+        return null
     }
 
     /**

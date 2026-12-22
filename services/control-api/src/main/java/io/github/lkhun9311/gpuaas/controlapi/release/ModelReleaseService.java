@@ -141,7 +141,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
                 throw new InvalidRequestException("operation_id was already used for a different request");
             }
             return new ReleaseResult(state.namespace(), state.name(), first.generation(), first.current(),
-                    first.previous(), state.status().uid());
+                    first.previous(), state.status().uid(), operation.id());
         });
     }
 
@@ -175,6 +175,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         ReleaseResult asRead = result(written);
         // The first answer is taken from the record a retry will be answered from, so an admission webhook that rewrites
         // the spec, such as one that pins an image, does not make the two differ.
+        // Without room for the record there is no replay to agree with, and the result says that it is not remembered.
         return finished(written, operation, intent).orElse(asRead);
     }
 
@@ -328,6 +329,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // apiserver that answered the update with a deletion it did not refuse; it is checked rather than assumed.
         requireNotDeleting(w);
         return new ReleaseResult(
-                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid());
+                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid(), "");
     }
 }

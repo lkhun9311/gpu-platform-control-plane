@@ -25,6 +25,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenant
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.grpc.Status
+import io.grpc.StatusException
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CyclicBarrier
@@ -39,6 +40,9 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+
+/** The apiserver's own limit on one object's annotations. */
+private const val ANNOTATION_LIMIT = 256 * 1024
 
 /**
  * The caller's intent across calls: the release a write was decided on, and the operation ID that ties a retry to its
@@ -385,19 +389,98 @@ class ReleaseIntentTest : PostgresTest() {
     }
 
     /**
-     * A single operation too long for the bound is refused by its own name.
-     * Sent on, it would be repeated beside the release annotation and could pass the 256 KiB the apiserver allows, and
-     * dropped, the caller would believe in a retry that nothing remembers.
+     * A single operation past the bound does not stop the release it belongs to.
+     * The empty echo tells the caller that it is not remembered, and its retry is then refused as stale.
      */
     @Test
-    fun anOperationTooLongToRememberIsRefusedBeforeAnythingIsWritten() {
-        val version = cluster.get().metadata.resourceVersion
+    fun anOperationTooLongToRememberIsWrittenAndItsRetryIsAborted() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val id = "n".repeat(40_000)
 
-        val refused = statusOf { create("n".repeat(40_000), cluster.uid(), cluster.generation(), "op-1") }
+        val written = create(id, uid, gen, "op-1")
 
-        assertCode(refused, Status.Code.INVALID_ARGUMENT)
-        assertThat(refused.description).contains("too long")
-        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+        assertThat(written.current.releaseId).isEqualTo(id)
+        assertThat(written.operationId).isEmpty()
+        assertThat(cluster.get().metadata.annotations).doesNotContainKey(OPERATIONS_ANNOTATION)
+        assertCode(statusOf { create(id, uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+    }
+
+    /**
+     * Other tools' annotations share the 256 KiB the apiserver allows an object, counted in bytes of keys and values.
+     * The history takes only what they leave, to the byte: where it just fits it is kept, and with one byte less room
+     * the release is still written and only the history gives way.
+     */
+    @Test
+    fun theHistoryGivesWayToOtherAnnotationsAtTheApiserversLimit() {
+        cluster.deployment("plain")
+        runBlocking { stub.send("r2", cluster.uid("plain"), cluster.generation("plain"), "op-1", name = "plain") }
+        val room = ANNOTATION_LIMIT - annotationBytes("plain")
+
+        for ((name, spare) in listOf("fits" to 0, "short" to 1)) {
+            cluster.deployment(name)
+            fill(name, room + spare)
+            val uid = cluster.uid(name)
+            val gen = cluster.generation(name)
+
+            val written = runBlocking { stub.send("r2", uid, gen, "op-1", name = name) }
+
+            assertThat(cluster.serves(name)).isEqualTo("stub://chat/r2")
+            assertThat(annotationBytes(name)).describedAs(name).isLessThanOrEqualTo(ANNOTATION_LIMIT)
+            val retry = runCatching { runBlocking { stub.send("r2", uid, gen, "op-1", name = name) } }
+            if (spare == 0) {
+                assertThat(annotationBytes(name)).isEqualTo(ANNOTATION_LIMIT)
+                assertThat(written.operationId).isEqualTo("op-1")
+                assertThat(retry.getOrThrow()).isEqualTo(written)
+            } else {
+                assertThat(written.operationId).isEmpty()
+                assertCode((retry.exceptionOrNull() as StatusException).status, Status.Code.ABORTED)
+            }
+            assertThat(cluster.generation(name)).isEqualTo(gen + 1)
+        }
+    }
+
+    /** The oldest go first, and a release without an operation ID is not refused for the history of the others. */
+    @Test
+    fun theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten() {
+        val uid = cluster.uid()
+        val start = cluster.generation()
+        for (i in 1..3) {
+            create("m$i", uid, cluster.generation(), "op-$i")
+            cluster.ready()
+        }
+        // Room for about one operation and a half beside what the next release writes for itself.
+        val history = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length
+        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + history / 2)
+
+        create("plain")
+        cluster.ready()
+
+        assertThat(cluster.serves()).isEqualTo("stub://chat/plain")
+        assertThat(annotationBytes("chat")).isLessThanOrEqualTo(ANNOTATION_LIMIT)
+        assertThat(create("m3", uid, start + 2, "op-3").current.releaseId).isEqualTo("m3")
+        assertCode(statusOf { create("m1", uid, start, "op-1") }, Status.Code.ABORTED)
+
+        // With no room for any of them the list goes as a whole.
+        cluster.edit { it.metadata.annotations.remove("example.com/other") }
+        fill("chat", ANNOTATION_LIMIT - annotationBytes("chat") + cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!.length)
+        create("last")
+        assertThat(cluster.serves()).isEqualTo("stub://chat/last")
+        assertThat(cluster.get().metadata.annotations).doesNotContainKey(OPERATIONS_ANNOTATION)
+        assertCode(statusOf { create("m3", uid, start + 2, "op-3") }, Status.Code.ABORTED)
+    }
+
+    /** What the apiserver adds up (TotalAnnotationSizeLimitB): the UTF-8 bytes of every key and value. */
+    private fun annotationBytes(name: String): Int =
+        cluster.get(name).metadata.annotations.orEmpty().entries.sumOf { it.key.toByteArray().size + it.value.toByteArray().size }
+
+    /** Adds another tool's annotation of [bytes] bytes, key included, half of it in two-byte characters. */
+    private fun fill(name: String, bytes: Int) = cluster.edit(name) {
+        val key = "example.com/other"
+        val wide = bytes / 4
+        val value = "\u00e9".repeat(wide) + "x".repeat(bytes - key.length - 2 * wide)
+        it.metadata.annotations = (it.metadata.annotations ?: mutableMapOf()).also { a -> a[key] = value }
     }
 
     /**

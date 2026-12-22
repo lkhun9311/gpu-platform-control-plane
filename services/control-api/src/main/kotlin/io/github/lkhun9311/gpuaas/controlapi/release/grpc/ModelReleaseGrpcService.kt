@@ -53,14 +53,14 @@ class ModelReleaseGrpcService(
         val r = request.release
         val requested = ModelRelease(r.releaseId, r.storageUri, r.image, r.modelRevision)
         val intent = ReleaseIntent(request.expectedUid, request.expectedGeneration, request.operationId)
-        return calls.run { releases.create(caller, ref.namespace, ref.name, requested, intent) }.toProto(intent)
+        return calls.run { releases.create(caller, ref.namespace, ref.name, requested, intent) }.toProto()
     }
 
     override suspend fun rollbackRelease(request: RollbackReleaseRequest): Release {
         val caller = caller()
         val ref = request.deployment
         val intent = ReleaseIntent(request.uid, request.generation, request.operationId)
-        return calls.run { releases.rollback(caller, ref.namespace, ref.name, intent) }.toProto(intent)
+        return calls.run { releases.rollback(caller, ref.namespace, ref.name, intent) }.toProto()
     }
 
     override fun streamRollout(request: StreamRolloutRequest): Flow<WireStatus> {
@@ -166,7 +166,7 @@ private fun ModelRelease.toProto(): ReleaseSpec {
     }
 }
 
-private fun ReleaseResult.toProto(intent: ReleaseIntent): Release {
+private fun ReleaseResult.toProto(): Release {
     val r = this
     return release {
         deployment = deploymentRef {
@@ -177,7 +177,7 @@ private fun ReleaseResult.toProto(intent: ReleaseIntent): Release {
         uid = r.uid()
         current = r.current().toProto()
         r.previous()?.let { previous = it.toProto() }
-        operationId = intent.operationId
+        operationId = r.operationId()
     }
 }
 

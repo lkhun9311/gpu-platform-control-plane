@@ -38,11 +38,15 @@ Both read the object, both send an update conditional on the version read, and t
 The other is refused with a conflict, reads the object once more, finds the operation, and returns the first result.
 
 **Retention.**
-The last 16 operations are kept, fewer when they would pass 32 KiB, because all annotations of an object share 256 KiB.
-One operation that does not fit in 32 KiB alone is `INVALID_ARGUMENT`, before anything is sent.
+The last 16 operations are kept, in at most 32 KiB, and in no more than the object's other annotations leave of the
+256 KiB the apiserver allows them together.
+What does not fit is dropped oldest first, down to nothing: the history is there for the release and never a reason to
+refuse one, with an operation ID or without.
 There is no clock in it.
 Forgetting an ID must not allow a second write, so **an operation ID requires the expected release**: a retry whose ID
 was forgotten is then stale by its own precondition and ends `ABORTED`.
+The caller learns nothing false from that `ABORTED`: it reads the object, as it would after any lost answer.
+When the operation just written is itself dropped, `Release` answers with an empty `operation_id`.
 A deleted object takes its record with it, and the UID in the precondition refuses the retry on its successor.
 
 **The same ID with a different request** is `INVALID_ARGUMENT`.
@@ -58,8 +62,9 @@ and both answers say what was asked for; built from the object, the first would 
 against one before it.
 Requiring the fields would break every existing caller on a field it does not know; the audit record of #962 says which
 calls carried a precondition.
-A server that predates the fields ignores them, so `Release` echoes `operation_id`: an empty echo tells a caller that
-its precondition was not looked at.
+`Release` echoes `operation_id` when the operation is remembered.
+A server that predates the fields ignores them and echoes nothing either, so an empty echo always means "a retry will
+not be recognised", and on a server not known to have the fields also "the expected release was not looked at".
 
 ### Evidence for #958
 
@@ -80,7 +85,11 @@ the defect.
 | an operation ID needs no precondition | `anIncompleteIntentIsInvalid` |
 | a copied list is left in place | `anOperationCopiedFromAnotherObjectIsNotReplayed` |
 | 15 operations kept | `aRetryWhoseIdWasForgottenIsAbortedAndNotAppliedAgain` |
-| no byte bound | `theRememberedOperationsStayBoundedInBytes`, `anOperationTooLongToRememberIsRefusedBeforeAnythingIsWritten` |
+| no byte bound | `theRememberedOperationsStayBoundedInBytes`, `anOperationTooLongToRememberIsWrittenAndItsRetryIsAborted` |
+| the other annotations are not counted, or counted in characters, or one byte too many is allowed | `theHistoryGivesWayToOtherAnnotationsAtTheApiserversLimit` |
+| the newest operation is dropped first | `theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten` |
+| an operation of another object is replayed | `anOperationRestoredOntoASuccessorIsAborted` |
+| the first answer is built from the object | `aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheRelease` |
 | a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |
 
 On kind, `hack/model-release/grpc-runs/20261222052636-28273-tenant/`: a release naming a generation the object had left was `ABORTED`; an
@@ -89,3 +98,5 @@ generation; the same ID with another storage URI was `INVALID_ARGUMENT`; and one
 API Pods gave six equal answers and one new generation.
 In the step that kills the API as soon as the write is seen, the caller had already been answered
 (`killed_call_had_been_answered`), so that run does not show a lost answer.
+It ran at commit `cbb2adaa4`, before the later review fixes to the replay rules and to the annotation budget, which the
+unit tests cover.
