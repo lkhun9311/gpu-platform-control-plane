@@ -71,6 +71,8 @@ const (
 	// Nothing watches InferencePools, ServiceAccounts or RoleBindings, because a watch needs a cluster-wide list of each and stalls the manager where the InferencePool kind is absent.
 	// So this bounds how long an edit to one of them, or a newly installed InferencePool CRD, goes unnoticed.
 	delegatedResync = time.Minute
+	// delegatedRetry is how soon a failed write is tried again.
+	delegatedRetry = 10 * time.Second
 	// delegatedRemovalPoll is how soon a pool that is still terminating is read again.
 	delegatedRemovalPoll = 5 * time.Second
 
@@ -141,7 +143,7 @@ func (e *delegatedTerminatingError) Error() string {
 
 // errEnginesOnOldPort is a deployment turned to Delegated while some of its engines still serve another port than spec.port.
 // The Service finds each engine's port by name, but a pool names one number, and the picker would send requests to engines that do not serve it.
-var errEnginesOnOldPort = errors.New("some engines still serve the port of an earlier spec; the InferencePool is written once they are gone")
+var errEnginesOnOldPort = errors.New("some engines still serve the port of an earlier spec; the InferencePool names the new port once they are gone")
 
 // newInferencePool is an empty InferencePool the client can read into.
 // It is unstructured so the controller does not import the extension's Go module, whose Kubernetes pins would then decide ours.
@@ -216,12 +218,13 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context, c client.Client, infd *platformv1.InferenceDeployment) (*appsv1.Deployment, error) {
 	poolKey := client.ObjectKeyFromObject(infd)
 	// Read first, so a cluster without the kind is left with no picker, which could only restart there.
-	pool, absent := newInferencePool(), false
+	// moves is a pool that does not name the port of the current spec yet.
+	pool, moves := newInferencePool(), false
 	switch err := c.Get(ctx, poolKey, pool); {
 	case noSuchKind(err):
 		return nil, errPoolCRDMissing
 	case apierrors.IsNotFound(err):
-		absent = true
+		moves = true
 	case err != nil:
 		return nil, fmt.Errorf("get inferencepool %s: %w", poolKey, err)
 	default:
@@ -233,6 +236,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 		if !pool.GetDeletionTimestamp().IsZero() {
 			return nil, &delegatedTerminatingError{InferencePoolGVK.Kind, infd.Name}
 		}
+		moves = !poolNamesPort(pool, servingPort(infd))
 	}
 
 	dep, err := r.syncPicker(ctx, c, infd)
@@ -245,8 +249,8 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 		return nil, err
 	}
 
-	// Only before the first write: spec.port cannot change while the mode stays on.
-	if absent {
+	// spec.port cannot change while the mode stays on, but the mode can go off and on again before this controller looks.
+	if moves {
 		if err := r.enginesOnPort(ctx, infd); err != nil {
 			return nil, err
 		}
@@ -263,6 +267,12 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 		return nil, &delegatedConflictError{InferencePoolGVK.Kind, infd.Name}
 	}
 	return dep, nil
+}
+
+// poolNamesPort reports whether port is the one the stored pool sends requests to.
+func poolNamesPort(pool *unstructured.Unstructured, port int32) bool {
+	ports, _, _ := unstructured.NestedSlice(pool.Object, "spec", "targetPorts")
+	return equality.Semantic.DeepEqual(ports, []any{map[string]any{"number": int64(port)}})
 }
 
 // enginesOnPort returns errEnginesOnOldPort while a Pod the pool would select declares another port than the pool's.

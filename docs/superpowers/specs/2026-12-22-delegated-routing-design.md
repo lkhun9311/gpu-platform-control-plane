@@ -42,8 +42,8 @@ Whoever holds the `<name>-epp` Service chooses addresses for the pool's traffic,
 | Picker not available | `False/PickerNotReady` |
 | Picker available | `True/PickerReady`, or `True/PickerRollingOut` while a new one starts beside it. It says nothing about engines; `Available` does |
 | One of our own objects is still being deleted | `False/Removing`, read again every 5 s |
-| Engines still on the port of an earlier spec | `False/EnginesRollingOut`; the pool waits for them to go |
-| Any other error, a quota refusal for instance | `False/SyncFailed` with the API server's message, retried with backoff |
+| Engines still on the port of an earlier spec | `False/EnginesRollingOut`; the pool is not written, or keeps the old port, until they go |
+| Any other error, a quota refusal for instance | `False/SyncFailed` with the API server's message, retried every 10 s; the engines' own schedule, autoscaling among it, is not touched |
 
 InferencePools, ServiceAccounts and RoleBindings are not watched: that needs a cluster-wide list of each, and an informer for an absent kind stalls the manager.
 A delegated deployment is read again every minute instead, which bounds drift repair.

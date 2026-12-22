@@ -327,3 +327,70 @@ var _ = Describe("a mode turned on while engines change port", func() {
 		Expect(k8sClient.Get(ctx, req.NamespacedName, delegatedPool())).To(Succeed())
 	})
 })
+
+var _ = Describe("what delegated routing must not disturb", func() {
+	start := func(ns string) (reconcile.Request, *InferenceDeploymentReconciler) {
+		GinkgoHelper()
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: ns})).To(Succeed())
+		infd := delegatedInfD(ns, "chat", delegatedMode)
+		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+		r := &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		return req, r
+	}
+	poolPort := func(key types.NamespacedName) int64 {
+		GinkgoHelper()
+		pool := delegatedPool()
+		Expect(k8sClient.Get(ctx, key, pool)).To(Succeed())
+		ports, _, _ := unstructured.NestedSlice(pool.Object, "spec", "targetPorts")
+		Expect(ports).To(HaveLen(1))
+		return ports[0].(map[string]any)["number"].(int64)
+	}
+
+	// Mutation that turns this red: look at the engines' ports only when there is no pool yet.
+	It("keeps a pool's port while engines serve it, though the mode went off and on unseen", func() {
+		req, r := start("delegated-unseen-off")
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, dep)).To(Succeed())
+		old := &corev1.Pod{Name: "chat-old", Namespace: req.Namespace, Labels: dep.Spec.Template.Labels, Spec: *dep.Spec.Template.Spec.DeepCopy()}
+		Expect(k8sClient.Create(ctx, old)).To(Succeed())
+		for _, body := range []string{`{"spec":{"endpointSelection":"Service","port":8091}}`, `{"spec":{"endpointSelection":"Delegated"}}`} {
+			Expect(k8sClient.Patch(ctx, delegatedInfD(req.Namespace, req.Name, ""), client.RawPatch(types.MergePatchType, []byte(body)))).To(Succeed())
+		}
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(poolPort(req.NamespacedName)).To(Equal(int64(8090)), "the only engine there is serves the old port")
+		Expect(k8sClient.Delete(ctx, old, client.GracePeriodSeconds(0))).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(poolPort(req.NamespacedName)).To(Equal(int64(8091)))
+	})
+
+	// Mutation that turns this red: return the picker's error from Reconcile, which puts the whole deployment on the error backoff.
+	It("keeps the engines' own schedule when the picker cannot be written", func() {
+		req, _ := start("delegated-schedule")
+		Expect(k8sClient.Delete(ctx, &corev1.ServiceAccount{Name: "chat-epp", Namespace: req.Namespace})).To(Succeed())
+		body := []byte(`{"spec":{"autoscaling":{"maxReplicas":2}}}`)
+		Expect(k8sClient.Patch(ctx, delegatedInfD(req.Namespace, req.Name, ""), client.RawPatch(types.MergePatchType, body))).To(Succeed())
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		full := interceptor.NewClient(base, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*corev1.ServiceAccount); ok {
+					return errors.New("exceeded quota: tenant-baseline")
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+		res, err := (&InferenceDeploymentReconciler{Client: full, Scheme: k8sClient.Scheme()}).Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred(), "an error puts the next autoscaling reading on an exponential backoff")
+		Expect(res.RequeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", autoscaleInterval)))
+		got := &platformv1.InferenceDeployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, got)).To(Succeed())
+		c := meta.FindStatusCondition(got.Status.Conditions, platformv1.ConditionDelegatedRoutingReady)
+		Expect(c.Reason).To(Equal("SyncFailed"))
+		Expect(c.Message).To(ContainSubstring("exceeded quota"))
+	})
+})

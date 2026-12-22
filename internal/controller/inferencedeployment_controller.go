@@ -130,8 +130,13 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// The two halves share nothing but the object: a refused engine must not keep a pool that was turned off, and a missing pool kind must not stop an engine.
 	res, err := r.reconcileServing(ctx, &infd, req)
 	again, delegatedErr := r.reconcileDelegatedRouting(ctx, &infd)
-	if err := errors.Join(err, delegatedErr); err != nil {
-		return ctrl.Result{}, err
+	if err != nil {
+		return ctrl.Result{}, errors.Join(err, delegatedErr)
+	}
+	// Retried on a schedule and not returned: an error would put the engines' own next look, an autoscaling reading among them, on an exponential backoff.
+	if delegatedErr != nil {
+		logf.FromContext(ctx).Error(delegatedErr, "Delegated routing is not in place", "name", infd.Name)
+		again = delegatedRetry
 	}
 	if again > 0 && (res.RequeueAfter == 0 || again < res.RequeueAfter) {
 		res.RequeueAfter = again
