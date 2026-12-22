@@ -194,8 +194,8 @@ message Release {
   string uid = 5;
   // The request's operation ID, when the object remembers the operation and a retry will return this result.
   // Empty although one was sent, the release was written and a retry will not be recognised: the object's other
-  // annotations left no room to remember it, or an admission webhook rewrote all of it; or the server predates the
-  // field and looked at neither the ID nor the expected release of a CreateRelease.
+  // annotations left no room to remember it, or an admission webhook changed what was sent, such as an image tag it
+  // pinned; or the server predates the field and looked at neither the ID nor the expected release of a CreateRelease.
   string operation_id = 6;
 }
 

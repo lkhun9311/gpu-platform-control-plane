@@ -29,7 +29,9 @@ import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import jakarta.annotation.PreDestroy
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.HexFormat
 import java.util.Optional
 import org.springframework.stereotype.Component
 
@@ -165,7 +167,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         // see the object as the newest of them left it.
         annotations.remove(OPERATIONS_ANNOTATION)
         val entries = read.operations.map(::entry) +
-            listOfNotNull(operation?.let { newEntry(it, read, current, previous) })
+            listOfNotNull(operation?.let { newEntry(it, read, spec, current, previous) })
         encodeOperations(entries, roomForOperations(annotations))?.let { annotations[OPERATIONS_ANNOTATION] = it }
         beforeUpdate.run()
         // Fabric8 sends the update before it waits on anything that notices an interrupt, so a cancellation that
@@ -257,7 +259,10 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
-            decodeOperations(annotations[OPERATIONS_ANNOTATION], specRelease, o.metadata.generation ?: 0),
+            decodeOperations(
+                annotations[OPERATIONS_ANNOTATION],
+                Live(o.metadata.generation ?: 0, spec, specRelease, decode(annotations[PREVIOUS_RELEASE_ANNOTATION])),
+            ),
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
                 o.metadata.generation ?: 0,
@@ -340,35 +345,52 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * The entry of the write that carries it, which cannot name the generation that write makes.
      * The apiserver raises the generation only when the spec that admission lets through differs from the stored one,
      * and that is known after the entry is written.
-     * So it holds what is certain, the generation the write is conditional on and the fields it changes, and
-     * [observed] reads the rest off the object as it is found.
+     * So it holds what is certain, the generation the write is conditional on and a digest of the whole spec it sends,
+     * and [observed] reads the rest off the object as it is found.
      */
     private fun newEntry(
         key: ReleaseOperation.Key,
         read: DeploymentState,
+        sentSpec: Map<*, *>,
         current: ModelRelease,
         previous: ModelRelease?,
-    ): Map<String, Any?> {
-        val before = fields(read.spec)
-        val changed = fields(current).filter { (name, value) -> name != "id" && value != before[name] }.keys.toList()
-        return entry(ReleaseOperation(key, UNKNOWN_GENERATION, current, previous)) - "generation" +
-            mapOf("from" to read.status.generation, "changed" to changed)
-    }
+    ): Map<String, Any?> = entry(ReleaseOperation(key, UNKNOWN_GENERATION, current, previous)) - "generation" +
+        mapOf("from" to read.status.generation, "sent" to digest(sentSpec))
+
+    /** The spec as one string of 64 characters; keys are sorted, so two equal specs always give the same one. */
+    private fun digest(spec: Map<*, *>): String = HexFormat.of()
+        .formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.writeValueAsBytes(spec)))
 
     /**
-     * What the newest operation left on the object, which is known only while the object is seen to hold it.
-     * At the generation the write started from, no spec was changed, so what stands is what admission made of it.
-     * At the next one, with every field the write changed holding the value it sent, what stands is the release.
-     * Anything else is unknown, and stays so: the operation may have been rewritten, replaced or followed by an edit,
-     * and those look alike.
-     * The release is read from the spec and not from the record, so a known answer is always what that generation holds.
+     * What one read of the object shows of the write that last changed it.
+     *
+     * @param kept the rollback target the object holds now
      */
-    private fun observed(m: Map<*, *>, sent: ModelRelease, spec: ModelRelease, now: Long): Pair<Long, ModelRelease> {
+    private class Live(val generation: Long, val spec: Map<*, *>, val release: ModelRelease, val kept: ModelRelease?)
+
+    /**
+     * What the newest operation left on the object, answered only where the object proves it.
+     *
+     * At the generation the write started from, the write was accepted and changed no spec, and nothing has since: any
+     * spec change would have raised the generation.
+     * At the next one, the live spec must be the whole spec that was sent.
+     * A part of it proves nothing, because an edit can contain that part and change something else.
+     * So a release that admission rewrote is unknown as well, since the object does not say whether admission or a later
+     * edit made the difference.
+     *
+     * One case passes that this write did not make: admission turned it into no change, and an edit then stored exactly
+     * the spec it had sent, every field of it.
+     * That is harmless, and nothing on the object could tell it apart.
+     * The generation in the answer holds precisely the deployment this operation asked for, so a caller that follows it
+     * follows the rollout of its own request, and nothing it did not ask for is reported as its release.
+     */
+    private fun observed(m: Map<*, *>, sent: ModelRelease, live: Live): Pair<Long, ModelRelease> {
         val from = (m["from"] as Number).toLong()
-        val changed = m["changed"] as List<*>
-        val standsAsSent = changed.isNotEmpty() && changed.all { fields(spec)[it] == fields(sent).getValue(it as String) }
         return when {
-            now == from || now == from + 1 && standsAsSent -> now to spec.named(sent.id)
+            // The rollback target is part of the answer, and only this API writes it, so another one is not this write's.
+            previous(m) != live.kept -> UNKNOWN_GENERATION to sent
+            live.generation == from -> from to live.release.named(sent.id)
+            live.generation == from + 1 && m["sent"] == digest(live.spec) -> from + 1 to live.release.named(sent.id)
             else -> UNKNOWN_GENERATION to sent
         }
     }
@@ -378,13 +400,13 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * Forgetting an operation is safe, because its precondition refuses the retry; answering a retry from an edited
      * record would report a release that never happened.
      */
-    private fun decodeOperations(value: String?, spec: ModelRelease, now: Long): List<ReleaseOperation> = try {
+    private fun decodeOperations(value: String?, live: Live): List<ReleaseOperation> = try {
         (value?.let { json.readValue(it, Any::class.java) } as? List<*>).orEmpty().map {
             val m = it as Map<*, *>
             val recorded = release(m["current"] as Map<*, *>) ?: error("no current release")
             // A later write by this API stored what it observed, and that generation's content cannot change any more.
             val (generation, current) = (m["generation"] as Number?)?.let { g -> g.toLong() to recorded }
-                ?: observed(m, recorded, spec, now)
+                ?: observed(m, recorded, live)
             ReleaseOperation(
                 ReleaseOperation.Key(m["id"] as String, m["request"] as String),
                 generation,

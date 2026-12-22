@@ -1,11 +1,13 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.sun.net.httpserver.HttpServer
 import io.fabric8.kubernetes.client.Config
 import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
@@ -28,6 +30,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.grpc.Status
@@ -70,6 +73,8 @@ class ReleaseIntentTest : PostgresTest() {
     @Autowired lateinit var production: GrpcServices
 
     lateinit var client: KubernetesClient
+
+    lateinit var mockServer: KubernetesMockServer
 
     private lateinit var cluster: ReleaseCluster
     private val replicas = ArrayList<AutoCloseable>()
@@ -413,6 +418,64 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(cluster.generation()).isEqualTo(gen + 1)
     }
 
+    /**
+     * Admission turned an image-only release into no change, and one later edit sets that image and another model.
+     * The image alone matches what was sent, and the generation holds a release nobody asked this API for.
+     */
+    @Test
+    fun aRetryDoesNotReportAnEditThatOnlyContainsWhatWasSent() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        assertThat(pinning.sendImage("engine:v2", uid, gen, "op-1").generation).isEqualTo(gen)
+        cluster.editSpec {
+            it["image"] = "engine:v2"
+            @Suppress("UNCHECKED_CAST")
+            (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/edited"
+        }
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
+
+        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertThat(cluster.serves()).isEqualTo("stub://chat/edited")
+    }
+
+    /** The same with a field no release carries: the replicas are not this operation's, so the generation is not either. */
+    @Test
+    fun aRetryDoesNotReportAnEditThatAlsoChangedAnotherField() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val pinning = admitting(pin("engine:v2"))
+        pinning.sendImage("engine:v2", uid, gen, "op-1")
+        cluster.editSpec {
+            it["image"] = "engine:v2"
+            it["replicas"] = 3
+        }
+
+        assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1") }, Status.Code.ABORTED)
+    }
+
+    /**
+     * Admission drops the kept rollback target and leaves the rest, so the object has nothing to roll back to.
+     * An answer that named one would promise a rollback that is then refused, on the first call or on its retry.
+     */
+    @Test
+    fun aRollbackTargetAdmissionDroppedIsNotReported() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val dropping = admitting { it.replace("$PREVIOUS_RELEASE_ANNOTATION\"", "example.com/dropped\"") }
+
+        val first = dropping.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")
+
+        assertThat(first.generation).isEqualTo(gen + 1)
+        assertThat(first.hasPrevious()).isFalse()
+        assertThat(first.operationId).isEmpty()
+        assertCode(statusOf { dropping.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2") }, Status.Code.ABORTED)
+    }
+
     /** What a later release finds is settled for good, so the operation keeps its generation while others follow it. */
     @Test
     fun aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases() {
@@ -431,12 +494,13 @@ class ReleaseIntentTest : PostgresTest() {
     }
 
     /**
-     * Admission pins the image of a release that also names a new model.
-     * The model it asked for is what the next generation holds, so that generation is its own, and both answers say
-     * what that generation holds.
+     * Admission pins the image of a release that also names a new model, so the generation holds another spec than the
+     * one that was sent.
+     * Whether admission or a later edit made the difference cannot be told from the object, so only the first answer,
+     * which the apiserver gave, is a success, and it says that a retry will not be recognised.
      */
     @Test
-    fun aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheImage() {
+    fun aReleaseAdmissionRewroteInPartIsAnsweredOnceAndItsRetryIsAborted() {
         val uid = cluster.uid()
         val gen = cluster.generation()
         val pinning = admitting(pin("engine:v1"))
@@ -444,12 +508,13 @@ class ReleaseIntentTest : PostgresTest() {
         val first = pinning.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")
 
         assertThat(cluster.generation()).isEqualTo(gen + 1)
-        assertThat(cluster.image()).isEqualTo(PINNED)
         assertThat(first.generation).isEqualTo(gen + 1)
-        assertThat(first.current.releaseId).isEqualTo("r2")
+        assertThat(first.current.storageUri).isEqualTo("stub://chat/r2")
         // What the generation holds, not the tag that was kept in the request.
         assertThat(first.current.image).isEqualTo(PINNED)
-        assertThat(pinning.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2")).isEqualTo(first)
+        assertThat(first.operationId).isEmpty()
+        assertCode(statusOf { pinning.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2") }, Status.Code.ABORTED)
+        assertThat(cluster.generation()).isEqualTo(gen + 1)
     }
 
     /**
@@ -470,6 +535,24 @@ class ReleaseIntentTest : PostgresTest() {
         assertThat(first.operationId).isEmpty()
         assertCode(statusOf { pinning.sendImage("engine:v2", uid, gen, "op-1") }, Status.Code.ABORTED)
         assertThat(cluster.generation()).isEqualTo(gen + 1)
+    }
+
+    /** JSON keys have no order, and the object can come back with another one than it was sent in. */
+    @Test
+    fun aSpecReturnedInAnotherKeyOrderIsTheSameSpec() {
+        fun reversed(v: Any?): Any? = when (v) {
+            is Map<*, *> -> v.entries.reversed().associate { it.key to reversed(it.value) }
+            else -> v
+        }
+        val json = ObjectMapper()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val reordering = admitting { json.writeValueAsString(reversed(json.readValue(it, Map::class.java))) }
+
+        val first = reordering.sendImage("engine:v2", uid, gen, "op-1", storage = "stub://chat/r2")
+
+        assertThat(first.operationId).isEqualTo("op-1")
+        assertThat(reordering.sendImage("engine:v2", uid, gen, "op-1", storage = "stub://chat/r2")).isEqualTo(first)
     }
 
     /** An admission policy that drops annotations it does not know takes the memory with it, and the answer says so. */
@@ -547,9 +630,9 @@ class ReleaseIntentTest : PostgresTest() {
     /**
      * Every release, under every admission behaviour, followed by every sequence of up to two changes, and then retried.
      *
-     * The oracle is the content the object held at each generation, noted as it went, which no rule under test sees.
-     * A retry may answer success only for a generation that held exactly the release it reports, and only the one the
-     * write itself left or one that holds what was asked for.
+     * The oracle is the whole spec the object held at each generation, noted as it went, which no rule under test sees.
+     * A retry may answer success only for the generation the write itself left, or for one that holds the whole spec
+     * that was sent, field for field, and it must report the release that generation held.
      * It never writes, and every other answer says that the outcome is unknown.
      */
     @Test
@@ -587,6 +670,10 @@ class ReleaseIntentTest : PostgresTest() {
                         val outcome = retryAfter(service, "p", image, asked, steps, "$admission, $image, $what, $steps")
                         // The mock apiserver looks through every object it holds, so thousands of them would slow it down.
                         cluster.delete("p")
+                        // It also keeps every request it was sent until one is taken, which would fill the test's heap.
+                        while (mockServer.takeRequest(0, TimeUnit.MILLISECONDS) != null) {
+                            // Nothing here reads them.
+                        }
                         answers.merge(if (steps.isEmpty()) "$outcome at once" else outcome, 1, Int::plus)
                     }
                 }
@@ -601,7 +688,8 @@ class ReleaseIntentTest : PostgresTest() {
 
     private enum class Step {
         MODEL_EDITED, IMAGE_EDITED, BOTH_EDITED, MODEL_REVERTED, IMAGE_REVERTED, BOTH_REVERTED, MODEL_AS_SENT,
-        IMAGE_AS_SENT, BOTH_AS_SENT, REPLICAS, STATUS, LATER_RELEASE,
+        IMAGE_AS_SENT, BOTH_AS_SENT, IMAGE_AS_SENT_MODEL_EDITED, MODEL_AS_SENT_IMAGE_EDITED, BOTH_AS_SENT_AND_REPLICAS,
+        REPLICAS, STATUS, LATER_RELEASE,
     }
 
     private fun retryAfter(
@@ -613,12 +701,19 @@ class ReleaseIntentTest : PostgresTest() {
         case: String,
     ): String {
         cluster.deployment(name, image = image)
-        val held = HashMap<Long, Content>()
+        val held = HashMap<Long, Map<String, Any?>>()
         fun note(): Pair<Long, Content> {
             val o = cluster.get(name)
-            return (o.metadata.generation to Content(cluster.serves(o), cluster.image(o))).also { held += it }
+            @Suppress("UNCHECKED_CAST")
+            held[o.metadata.generation] = o.additionalProperties["spec"] as Map<String, Any?>
+            return o.metadata.generation to Content(cluster.serves(o), cluster.image(o))
         }
         val (from, before) = note()
+        @Suppress("UNCHECKED_CAST")
+        val sent = held.getValue(from) + mapOf(
+            "model" to held.getValue(from)["model"] as Map<String, Any?> + ("storageUri" to asked.storageUri),
+            "image" to asked.image,
+        )
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         val intent = ReleaseIntent(cluster.uid(name), from, "op-1")
         fun send() = service.create(alice, "serving-a", name, ModelRelease("r2", asked.storageUri, asked.image, ""), intent)
@@ -628,7 +723,8 @@ class ReleaseIntentTest : PostgresTest() {
         var now = landed.second
         assertThat(first.generation).describedAs(case).isEqualTo(left)
         for (step in steps) {
-            fun edit(content: Content) = cluster.editSpec(name) {
+            fun edit(content: Content, moreReplicas: Int = 0) = cluster.editSpec(name) {
+                it["replicas"] = (it["replicas"] as Number).toInt() + moreReplicas
                 @Suppress("UNCHECKED_CAST")
                 (it["model"] as MutableMap<String, Any?>)["storageUri"] = content.storageUri
                 it["image"] = content.image
@@ -643,7 +739,10 @@ class ReleaseIntentTest : PostgresTest() {
                 Step.MODEL_AS_SENT -> edit(now.copy(storageUri = asked.storageUri))
                 Step.IMAGE_AS_SENT -> edit(now.copy(image = asked.image))
                 Step.BOTH_AS_SENT -> edit(asked)
-                Step.REPLICAS -> cluster.editSpec(name) { it["replicas"] = (it["replicas"] as Number).toInt() + 1 }
+                Step.IMAGE_AS_SENT_MODEL_EDITED -> edit(Content("stub://chat/edited", asked.image))
+                Step.MODEL_AS_SENT_IMAGE_EDITED -> edit(Content(asked.storageUri, "engine:edited"))
+                Step.BOTH_AS_SENT_AND_REPLICAS -> edit(asked, moreReplicas = 1)
+                Step.REPLICAS -> edit(now, moreReplicas = 1)
                 Step.STATUS -> cluster.ready(name)
                 Step.LATER_RELEASE -> {
                     cluster.ready(name)
@@ -664,9 +763,11 @@ class ReleaseIntentTest : PostgresTest() {
             assertThat(it).describedAs(case).isInstanceOf(ConcurrentReleaseException::class.java)
             return if (it.message!!.contains("outcome is unknown")) "unknown" else "refused as if nothing was written"
         }
-        val reported = Content(answer.current.storageUri, answer.current.image)
-        assertThat(held[answer.generation]).describedAs(case).isEqualTo(reported)
-        assertThat(answer.generation == left || reported == asked).describedAs("$case: generation ${answer.generation}, left at $left").isTrue()
+        val at = held.getValue(answer.generation)
+        assertThat(answer.generation == left || at == sent)
+            .describedAs("$case: generation ${answer.generation}, left at $left, holds $at").isTrue()
+        assertThat(mapOf("storageUri" to answer.current.storageUri, "image" to answer.current.image)).describedAs(case)
+            .isEqualTo(mapOf("storageUri" to (at["model"] as Map<*, *>)["storageUri"], "image" to at["image"]))
         return "success"
     }
 

@@ -188,10 +188,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             return first.get();
         }
         ReleaseResult asRead = result(written);
-        // The first answer is taken from the record a retry will be answered from, so an admission webhook that rewrites
-        // the spec, such as one that pins an image, does not make the two differ.
-        // Without room for the record, or when admission left nothing on the object that ties its generation to this
-        // write, there is no replay to agree with: the answer is the apiserver's, and it says that it is not remembered.
+        // The first answer is taken from the record a retry will be answered from, so the two cannot differ.
+        // Without room for the record, or when admission changed what was sent, there is no replay to agree with: the
+        // answer is then the object the apiserver returned, and it says that a retry will not be recognised.
         return finished(written, operation, intent).orElse(asRead);
     }
 
