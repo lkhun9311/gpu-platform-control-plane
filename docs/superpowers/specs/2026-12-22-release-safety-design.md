@@ -390,16 +390,17 @@ are shown the same way.
 | the answer waits for the record without a limit | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 
-On kind, `hack/model-release/grpc-runs/20261222085539-31272-tenant/` ran every step of #958 and #960 again, and then:
+On kind, `hack/model-release/grpc-runs/20261222124206-10754-tenant/` ran every step of #958 and #960 again, and then:
 
 - a trigger in Postgres held the outcome while the API's JVM was killed with SIGKILL, so the write was done, its caller
   got `UNAVAILABLE`, and the log held the intent alone;
 - the same operation sent again returned the release at the generation the dead call had made, and wrote nothing;
 - the reconciler of the new process recorded the dead call as `APPLIED`, with no status code because none was given;
-- an update refused by the apiserver for a missing right was recorded as `NOT_APPLIED`, and the same refusal followed by
-  an edit outside the API as `UNDECIDABLE`;
-- `audit.jsonl` holds the rows: 23 calls, 23 completed records.
+- an update refused for a missing right was recorded as `NOT_APPLIED` by the call itself;
+- an update the apiserver answered with a 500, because a webhook did not answer it, was settled as `NOT_APPLIED` by the
+  release record, and the same followed by an edit outside the API as `UNDECIDABLE`;
+- `audit.jsonl` holds the rows: 24 calls, 24 completed records.
 
 The retries in it were answered from a real apiserver, so the digest of the sent spec matched the one read back.
 No admission webhook there rewrites an InferenceDeployment; the unit tests cover that.
-It ran at `f98e3094f`, before the rule that no needed operation is forgotten, which the unit tests cover.
+It ran at the last commit of this branch that changes code.

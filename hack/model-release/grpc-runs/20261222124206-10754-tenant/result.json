@@ -1,13 +1,12 @@
 {
   "target": "throwaway",
-  "commit": "f98e3094feca385ecc759d332d311bdd3b33e13f",
+  "commit": "1cc6b1c862e7f600b968f4e5ea12b0b927bda00c",
   "webhooks_answer": true,
   "refused_writes_left_the_object_unchanged": true,
   "unowned_object_read_and_not_written": true,
   "owner_label_moved_no_generation": true,
   "tenant_read_matches_controller": true,
   "release_states": [
-    "PROGRESSING",
     "PROGRESSING",
     "READY"
   ],
@@ -28,6 +27,7 @@
   "every_call_recorded_once": true,
   "killed_call_left_only_its_intent": true,
   "retry_after_a_lost_answer_wrote_once": true,
+  "forbidden_update_recorded_at_once": true,
   "killed_call_settled_as": "APPLIED",
   "refused_update_settled_as": "NOT_APPLIED",
   "edited_object_settled_as": "UNDECIDABLE",
