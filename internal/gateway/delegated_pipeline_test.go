@@ -576,6 +576,53 @@ var _ = Describe("delegated traffic", func() {
 	Describe("a picker that never answers", func() {
 		silent := func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return nil }
 
+		// afterwards runs change while the request is still waiting for the silent picker.
+		afterwards := func(change func()) {
+			done := make(chan struct{})
+			DeferCleanup(func() { <-done })
+			time.AfterFunc(700*time.Millisecond, func() {
+				defer close(done)
+				defer GinkgoRecover()
+				change()
+			})
+		}
+
+		// Mutation that turns these two red: wait for the only picker to the end of the budget.
+		It("is left for one that becomes ready meanwhile", func() {
+			start(startPicker(silent))
+			good := startPicker(always(a.addr))
+			afterwards(func() {
+				Expect(s.Client.Create(ctx, pickerSlice("chat-epp-1", good.addr, pickerServiceUID))).To(Succeed())
+			})
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("engine-a"))
+		})
+
+		It("is left when the mode is turned off meanwhile", func() {
+			start(startPicker(silent))
+			afterwards(func() {
+				got := &platformv1.InferenceDeployment{}
+				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got)).To(Succeed())
+				got.Spec.EndpointSelection = ""
+				Expect(s.Client.Update(ctx, got)).To(Succeed())
+			})
+			Expect(send().Body.String()).To(Equal("the-service"))
+		})
+
+		// Mutation that turns this red: give the only picker no more time than one of two gets.
+		It("is told from one that is slow, which is asked once and waited for", func() {
+			p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {
+				time.Sleep(1200 * time.Millisecond)
+				return names(a.addr)
+			})
+			start(p)
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("engine-a"))
+			Expect(p.asked()).To(HaveLen(1))
+		})
+
 		It("holds no in-flight slot while it is waited for, and the wait ends", func() {
 			p := startPicker(silent)
 			start(p)
