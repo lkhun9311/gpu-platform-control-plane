@@ -9,6 +9,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -51,6 +52,10 @@ const (
 	pickBudget = 2 * time.Second
 	// pickRetryDelay is the pause between two questions, during which an EndpointSlice or a new picker can arrive.
 	pickRetryDelay = 50 * time.Millisecond
+	// pickPatience is how long one picker is waited for while another is ready to be asked.
+	pickPatience = pickBudget / 4
+	// placeRounds is how often a request is placed again because its engine went or the mode changed while it waited for an in-flight slot.
+	placeRounds = 3
 )
 
 // The error codes of a request no engine served because of its picker.
@@ -156,13 +161,13 @@ type endpoint struct {
 
 // endpointsOf lists the Pods behind a Service.
 func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]endpoint, error) {
-	var slices discoveryv1.EndpointSliceList
-	if err := s.Client.List(ctx, &slices, client.InNamespace(namespace), client.MatchingLabels{discoveryv1.LabelServiceName: service}); err != nil {
+	var list discoveryv1.EndpointSliceList
+	if err := s.Client.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{discoveryv1.LabelServiceName: service}); err != nil {
 		return nil, fmt.Errorf("list endpointslices of %s/%s: %w", namespace, service, err)
 	}
 	var out []endpoint
-	for i := range slices.Items {
-		for _, e := range slices.Items[i].Endpoints {
+	for i := range list.Items {
+		for _, e := range list.Items[i].Endpoints {
 			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" {
 				continue
 			}
@@ -171,7 +176,7 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 				if err != nil {
 					continue
 				}
-				for _, p := range slices.Items[i].Ports {
+				for _, p := range list.Items[i].Ports {
 					if p.Port != nil {
 						// A nil Ready means ready, as the API defines it.
 						out = append(out, endpoint{addr: netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)), //nolint:gosec // the API bounds a port to 65535
@@ -239,8 +244,9 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 	budget, cancel := context.WithTimeout(ctx, pickBudget)
 	defer cancel()
 	var last *pickError
+	failed := map[netip.AddrPort]bool{}
 	for {
-		p, err := s.askPicker(ctx, budget, b, r, body)
+		p, err := s.askPicker(ctx, budget, b, r, body, failed)
 		if err == nil {
 			return p, nil
 		}
@@ -268,7 +274,8 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 
 // askPicker asks once.
 // budget bounds the wait for the answer; the stream of an answered question outlives it.
-func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte) (*pick, error) {
+// failed is the pickers this request got no pick from, which are asked again only when no other is ready.
+func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
 	name := b.Name + platformv1.EndpointPickerSuffix
 	var d platformv1.InferenceDeployment
 	switch err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); {
@@ -288,18 +295,18 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 		return nil, unavailable(name, "could not be looked up", err)
 	}
 	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
-	var at netip.AddrPort
-	for _, e := range pickers {
-		// Two are ready while one replaces the other, and every request should meet the same prefix index.
-		if e.ready && (!at.IsValid() || e.addr.Compare(at) < 0) {
-			at = e.addr
-		}
-	}
+	at, others := choosePicker(pickers, failed)
 	if !at.IsValid() {
 		return nil, unavailable(name, "has no ready Pod", nil)
 	}
+	if others {
+		var cancel context.CancelFunc
+		budget, cancel = context.WithTimeout(budget, pickPatience)
+		defer cancel()
+	}
 	p, err := s.pickers.ask(ctx, budget, at, name+"."+b.Namespace+".svc", name, r, body)
 	if err != nil {
+		failed[at] = true
 		return nil, err
 	}
 	addr, err := netip.ParseAddrPort(p.answer)
@@ -313,6 +320,30 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 		return nil, err
 	}
 	return p, nil
+}
+
+// choosePicker is the ready picker to ask, and whether another that has not failed this request is ready too.
+//
+// Two are ready while one replaces the other.
+// Every request prefers the same one, so that all of them meet the same prefix index, and turns to the other when that one does not answer: a Pod that is gone stays listed for a while.
+func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.AddrPort, others bool) {
+	var ready []netip.AddrPort
+	for _, e := range pickers {
+		if e.ready {
+			ready = append(ready, e.addr)
+		}
+	}
+	if len(ready) == 0 {
+		return netip.AddrPort{}, false
+	}
+	slices.SortFunc(ready, netip.AddrPort.Compare)
+	fresh := slices.DeleteFunc(slices.Clone(ready), func(a netip.AddrPort) bool { return failed[a] })
+	if len(fresh) == 0 {
+		// Each has failed once, so they start over: the reason may have passed.
+		clear(failed)
+		fresh = ready
+	}
+	return fresh[0], len(fresh) > 1
 }
 
 // confirmPick checks that the picked address is a ready endpoint of this deployment, and records whose it is.
@@ -387,33 +418,41 @@ func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendR
 // So a slow picker costs a tenant none of its cap, whose reservation stays the last refusal.
 // The placement and the lease are always safe to give back.
 func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model, rid string) (placement, InflightLease, bool) {
-	pl, err := s.place(rs.ctx, r, targets)
-	if err != nil {
-		s.refusePick(rs.ctx, w, tenant, model, rid, err)
-		return placement{}, noLease{}, false
+	for range placeRounds {
+		pl, err := s.place(rs.ctx, r, targets)
+		if err != nil {
+			s.refusePick(rs.ctx, w, tenant, model, rid, err)
+			return placement{}, noLease{}, false
+		}
+		lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, rid)
+		if !ok {
+			return pl, noLease{}, false
+		}
+		if s.stands(rs.ctx, &pl) {
+			pl.announce(w, tenant, model)
+			return pl, lease, true
+		}
+		// The slot goes back before the picker is asked again, for the reason it was not taken before the first time.
+		lease.Release()
+		pl.abandon()
 	}
-	lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, rid)
-	if !ok {
-		return pl, noLease{}, false
-	}
-	pl, err = s.settle(rs.ctx, r, pl)
-	if err != nil {
-		s.refusePick(rs.ctx, w, tenant, model, rid, err)
-		return pl, lease, false
-	}
-	pl.announce(w, tenant, model)
-	return pl, lease, true
+	s.refusePick(rs.ctx, w, tenant, model, rid, &pickError{status: http.StatusServiceUnavailable, code: codePickInvalid,
+		msg: "the engines of this deployment kept changing while the request was being placed"})
+	return placement{}, noLease{}, false
 }
 
-// settle looks at the placement once more after the wait for an in-flight slot, and places the request again when the mode changed or its engine has gone.
-func (s *Server) settle(ctx context.Context, r *http.Request, pl placement) (placement, error) {
+// stands reports whether the placement still holds after the wait for an in-flight slot: the mode is the one it was made under, and a picked engine is still there.
+func (s *Server) stands(ctx context.Context, pl *placement) bool {
 	now := s.refreshDelegation(ctx, pl.targets)
-	inForce := len(now) > 0 && now[0].Delegation == delegationInForce
-	if inForce && pl.pick != nil && s.confirmPick(ctx, now[0], pl.pick) == nil {
-		return pl, nil
+	switch inForce := len(now) > 0 && now[0].Delegation == delegationInForce; {
+	case pl.pick != nil:
+		return inForce && s.confirmPick(ctx, now[0], pl.pick) == nil
+	case inForce || len(now) == 0:
+		return false
 	}
-	pl.abandon()
-	return s.place(ctx, r, pl.targets)
+	// A fallback that became delegated meanwhile is no longer one.
+	pl.targets, pl.pending = now, now[0].Delegation == delegationPending
+	return true
 }
 
 // announce says on the response who chose, before the engine is asked, so a response that fails afterwards still says it.

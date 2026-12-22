@@ -383,6 +383,28 @@ var _ = Describe("delegated traffic", func() {
 		Expect(rr.Body.String()).To(Equal("engine-a"))
 	})
 
+	DescribeTable("asks the other picker when the one it prefers is still listed and no longer answers", func(fail func(*fakePicker)) {
+		good := map[bool]func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse{
+			true: always(a.addr), false: func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return nil }}
+		// Which of two the gateway prefers is its own business, so each is the failing one once.
+		for _, first := range []bool{true, false} {
+			one, two := startPicker(good[first]), startPicker(good[!first])
+			bad := two
+			if !first {
+				bad = one
+			}
+			fail(bad)
+			infd.ResourceVersion = ""
+			start(one, sliceFor(testTenantNS, name+"-epp", "chat-epp-1", two.addr, true))
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("engine-a"))
+		}
+	},
+		Entry("it refuses connections", func(p *fakePicker) { p.srv.Stop() }),
+		Entry("it takes the question and stays silent", func(*fakePicker) {}),
+	)
+
 	It("does not enter a delegated deployment as another's fallback", func() {
 		head := newInfD("plain", testTenantNS, testModel, 8090, time.Now().Add(-time.Hour))
 		p := startPicker(always(a.addr))
@@ -633,6 +655,33 @@ var _ = Describe("delegated traffic", func() {
 		})
 	})
 
+	It("gives the in-flight slot back before it asks a second time", func() {
+		slots := &countingSlots{}
+		var heldWhileAsked atomic.Int32
+		p := startPicker(func(_ context.Context, n int, _ pickAsk) *extprocv3.ProcessingResponse {
+			heldWhileAsked.Add(slots.held.Load())
+			if n == 1 {
+				return names(a.addr)
+			}
+			return names(b.addr)
+		})
+		start(p)
+		s.inflightLimits, s.inflight = InflightLimits{Default: 5}, slots
+		// The first pick's engine goes while the slot is taken.
+		slots.first = func() {
+			stored := &discoveryv1.EndpointSlice{}
+			gone := sliceFor(testTenantNS, name, "chat-a", a.addr, false)
+			Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(gone), stored)).To(Succeed())
+			stored.Endpoints = gone.Endpoints
+			Expect(s.Client.Update(ctx, stored)).To(Succeed())
+		}
+		rr := send()
+		Expect(rr.Body.String()).To(Equal("engine-b"))
+		Expect(p.asked()).To(HaveLen(2))
+		Expect(heldWhileAsked.Load()).To(BeZero(), "a slot was held by a request no engine was serving")
+		Expect(slots.held.Load()).To(BeZero())
+	})
+
 	Describe("the mode changing while the in-flight slot is waited for", func() {
 		change := func(edit func(*platformv1.InferenceDeployment)) {
 			s.inflightLimits = InflightLimits{Default: 5}
@@ -765,3 +814,24 @@ func (f slotAfter) Acquire(context.Context, string, int) (InflightLease, infligh
 	f()
 	return noLease{}, inflightAdmitted, 0, nil
 }
+
+// countingSlots is an in-flight store that always has room and counts the slots held.
+type countingSlots struct {
+	held  atomic.Int32
+	once  sync.Once
+	first func()
+}
+
+func (c *countingSlots) Acquire(context.Context, string, int) (InflightLease, inflightOutcome, time.Duration, error) {
+	c.once.Do(c.first)
+	c.held.Add(1)
+	return &countedSlot{c: c}, inflightAdmitted, 0, nil
+}
+
+type countedSlot struct {
+	c    *countingSlots
+	once sync.Once
+}
+
+func (l *countedSlot) Release()              { l.once.Do(func() { l.c.held.Add(-1) }) }
+func (l *countedSlot) Lost() <-chan struct{} { return nil }

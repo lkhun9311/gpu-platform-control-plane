@@ -10,11 +10,14 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
 // status.endpointSelection is read as the gateway's contract: once Delegated, requests go to the picker or nowhere.
@@ -84,6 +87,29 @@ var _ = Describe("the endpoint selection in force", func() {
 		Expect(reconcileWith(stuck)).To(Succeed())
 		Expect(k8sClient.Get(ctx, key, delegatedPool())).To(Succeed(), "nothing was deleted yet")
 		Expect(inForce()).To(BeEmpty(), "turned on again, the gateway would ask a picker that is being removed")
+	})
+
+	// The gateway stops sending prompts to the picker on this reason and on no other.
+	It("reports a picker Service lost to someone else even while the pool cannot be deleted", func() {
+		Expect(reconcileWith(k8sClient)).To(Succeed())
+		svc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: key.Name + pickerSuffix}, svc)).To(Succeed())
+		svc.OwnerReferences = nil
+		Expect(k8sClient.Update(ctx, svc)).To(Succeed())
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		stuck := interceptor.NewClient(base, interceptor.Funcs{
+			Delete: func(context.Context, client.WithWatch, client.Object, ...client.DeleteOption) error {
+				return errors.New("no deletes today")
+			},
+		})
+		Expect(reconcileWith(stuck)).To(Succeed())
+		got := &platformv1.InferenceDeployment{}
+		Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+		c := meta.FindStatusCondition(got.Status.Conditions, platformv1.ConditionDelegatedRoutingReady)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Reason).To(Equal(platformv1.ReasonDelegatedRoutingConflict))
+		Expect(c.Message).To(ContainSubstring("no deletes today"))
 	})
 
 	It("narrows the serving Service to the pool's Pods while the mode is on, and only then", func() {

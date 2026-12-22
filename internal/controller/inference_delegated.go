@@ -120,10 +120,18 @@ func (c liveClient) Get(ctx context.Context, key client.ObjectKey, obj client.Ob
 }
 
 // delegatedConflictError is a name delegated routing needs and something else holds.
-type delegatedConflictError struct{ kind, name string }
+type delegatedConflictError struct {
+	kind, name string
+	// cleanup is why the pool that names it could not be deleted, when it could not.
+	cleanup error
+}
 
 func (e *delegatedConflictError) Error() string {
-	return fmt.Sprintf("%s %s exists and is not owned by this InferenceDeployment", e.kind, e.name)
+	msg := fmt.Sprintf("%s %s exists and is not owned by this InferenceDeployment", e.kind, e.name)
+	if e.cleanup != nil {
+		msg += "; its InferencePool could not be deleted: " + e.cleanup.Error()
+	}
+	return msg
 }
 
 // errPoolCRDMissing is a cluster that does not serve InferencePools.
@@ -200,7 +208,11 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 	var terminating *delegatedTerminatingError
 	switch {
 	case errors.As(err, &conflict):
-		return delegatedResync, r.delegatedNotReady(ctx, infd, reasonDelegatedConflict, conflict.Error())
+		// The reason stays the conflict whatever else went wrong, because on this reason and no other the gateway sends the picker no prompts.
+		if err := r.delegatedNotReady(ctx, infd, reasonDelegatedConflict, err.Error()); err != nil || conflict.cleanup == nil {
+			return delegatedResync, err
+		}
+		return 0, conflict.cleanup
 	case errors.Is(err, errPoolCRDMissing):
 		return delegatedResync, r.delegatedNotReady(ctx, infd, reasonPoolCRDMissing, errPoolCRDMissing.Error())
 	case errors.Is(err, errEnginesOnOldPort):
@@ -240,7 +252,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 		if owned, err := controlledBy(pool, infd, r.Scheme); err != nil {
 			return nil, err
 		} else if !owned {
-			return nil, &delegatedConflictError{InferencePoolGVK.Kind, infd.Name}
+			return nil, &delegatedConflictError{kind: InferencePoolGVK.Kind, name: infd.Name}
 		}
 		if !pool.GetDeletionTimestamp().IsZero() {
 			return nil, &delegatedTerminatingError{InferencePoolGVK.Kind, infd.Name}
@@ -251,7 +263,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 	dep, err := r.syncPicker(ctx, c, infd)
 	if conflict, ok := errors.AsType[*delegatedConflictError](err); ok {
 		if _, delErr := deleteOwnedChild(ctx, c, r.Scheme, infd, poolKey, newInferencePool()); delErr != nil {
-			return nil, fmt.Errorf("remove the inferencepool of a picker that is not ours (%s): %w", conflict.Error(), delErr)
+			conflict.cleanup = delErr
 		}
 	}
 	if err != nil {
@@ -273,7 +285,7 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 	case err != nil:
 		return nil, fmt.Errorf("sync inferencepool %s: %w", poolKey, err)
 	case foreign:
-		return nil, &delegatedConflictError{InferencePoolGVK.Kind, infd.Name}
+		return nil, &delegatedConflictError{kind: InferencePoolGVK.Kind, name: infd.Name}
 	}
 	return dep, nil
 }
@@ -345,7 +357,7 @@ func syncPickerObject[T client.Object](ctx context.Context, r *InferenceDeployme
 		return obj, fmt.Errorf("sync endpoint picker %s %s: %w", kind, key, err)
 	}
 	if foreign {
-		return obj, &delegatedConflictError{kind, key.Name}
+		return obj, &delegatedConflictError{kind: kind, name: key.Name}
 	}
 	if !obj.GetDeletionTimestamp().IsZero() {
 		return obj, &delegatedTerminatingError{kind, key.Name}
