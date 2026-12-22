@@ -714,6 +714,14 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 
 	p.Transport = transport
 
+	// Only the gateway says who chose and who served; an engine that sends these names itself is not believed.
+	p.ModifyResponse = func(resp *http.Response) error {
+		for _, h := range endpointHeaders {
+			resp.Header.Del(h)
+		}
+		return nil
+	}
+
 	// ErrorHandler runs when the upstream could not be reached.
 	//
 	// Design rationale (design spec Error codes section): the default handler always writes 502, collapsing "connection refused" and "no response in time" into one code.
