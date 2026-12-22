@@ -50,6 +50,10 @@ It is not `ALREADY_EXISTS`, which this API answers when the spec already serves 
 read as success.
 The caller's account is part of the request's hash, so one caller is never given another's result.
 
+**The answer to an operation is the operation as it was sent**, the first time as well as on a retry.
+Where an admission webhook rewrites a field, such as an image tag pinned to a digest, the object says what was admitted
+and both answers say what was asked for; built from the object, the first would differ from every later one.
+
 **A caller that omits both** gets what it got before: the write is guarded against a change during the call and not
 against one before it.
 Requiring the fields would break every existing caller on a field it does not know; the audit record of #962 says which

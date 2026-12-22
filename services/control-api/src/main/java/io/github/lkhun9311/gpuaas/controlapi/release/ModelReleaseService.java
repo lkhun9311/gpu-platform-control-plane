@@ -49,7 +49,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         ReleaseOperation.Key operation = operationOf("create", caller, intent, requested);
         DeploymentState state = findOwned(caller, namespace, name, true);
-        Optional<ReleaseResult> done = finished(state, operation);
+        Optional<ReleaseResult> done = finished(state, operation, intent);
         if (done.isPresent()) {
             return done.get();
         }
@@ -74,7 +74,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (target.servesSameAs(state.spec())) {
             throw new ReleaseUnchangedException("the deployment already serves this release");
         }
-        return write(caller, state, target, state.serving(), operation);
+        return write(caller, state, target, state.serving(), operation, intent);
     }
 
     @Override
@@ -84,7 +84,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         intent.requireUsable(true);
         ReleaseOperation.Key operation = operationOf("rollback", caller, intent, new ModelRelease("", "", "", ""));
         DeploymentState state = findOwned(caller, namespace, name, true);
-        Optional<ReleaseResult> done = finished(state, operation);
+        Optional<ReleaseResult> done = finished(state, operation, intent);
         if (done.isPresent()) {
             return done.get();
         }
@@ -115,7 +115,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The rollback is allowed in any rollout state, because a release that never becomes Ready is what it is for.
         // The rolled-back release is not kept, so a second rollback cannot bounce between the two.
-        return write(caller, state, previous, null, operation);
+        return write(caller, state, previous, null, operation, intent);
     }
 
     /** The key the object remembers this request under, or null when the caller named no operation. */
@@ -128,9 +128,12 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * The first result of an operation the object remembers, whatever happened to the object since.
      * It is looked up before any rule about the object's state, because the write those rules guard is already done and
      * its own effect, such as a rollout still running, would refuse the retry.
+     * Only the object the caller expects can have done it, so an operation found on another one, as a restored backup
+     * can leave it, is not an answer.
      */
-    private static Optional<ReleaseResult> finished(DeploymentState state, ReleaseOperation.Key operation) {
-        if (operation == null) {
+    private static Optional<ReleaseResult> finished(
+            DeploymentState state, ReleaseOperation.Key operation, ReleaseIntent intent) {
+        if (operation == null || !intent.expectedUid().equals(state.status().uid())) {
             return Optional.empty();
         }
         return state.operation(operation.id()).map(first -> {
@@ -155,7 +158,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     }
 
     private ReleaseResult write(Caller caller, DeploymentState state, ModelRelease target, ModelRelease previous,
-            ReleaseOperation.Key operation) {
+            ReleaseOperation.Key operation, ReleaseIntent intent) {
         DeploymentState written;
         try {
             written = deployments.write(state, target, previous, operation,
@@ -166,9 +169,13 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             if (operation == null) {
                 throw e;
             }
-            return finished(findOwned(caller, state.namespace(), state.name(), true), operation).orElseThrow(() -> e);
+            return finished(findOwned(caller, state.namespace(), state.name(), true), operation, intent)
+                    .orElseThrow(() -> e);
         }
-        return result(written);
+        ReleaseResult asRead = result(written);
+        // The first answer is taken from the record a retry will be answered from, so an admission webhook that rewrites
+        // the spec, such as one that pins an image, does not make the two differ.
+        return finished(written, operation, intent).orElse(asRead);
     }
 
     @Override

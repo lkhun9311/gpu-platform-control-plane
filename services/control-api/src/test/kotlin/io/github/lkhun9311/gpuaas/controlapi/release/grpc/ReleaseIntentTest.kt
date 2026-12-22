@@ -17,7 +17,9 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
@@ -315,6 +317,58 @@ class ReleaseIntentTest : PostgresTest() {
 
         assertCode(statusOf { create("m0", uid, start, "op-0") }, Status.Code.ABORTED)
         assertThat(cluster.serves()).isEqualTo("stub://chat/m16")
+    }
+
+    /**
+     * A restore can put the old object's operations beside a record its successor wrote for itself, and only the UID the
+     * caller expects then says that the operation never ran here.
+     */
+    @Test
+    fun anOperationRestoredOntoASuccessorIsAborted() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        create("r2", uid, gen, "op-1")
+        val operations = cluster.get().metadata.annotations[OPERATIONS_ANNOTATION]!!
+        cluster.delete()
+        cluster.deployment()
+        create("own")
+        cluster.edit { it.metadata.annotations[OPERATIONS_ANNOTATION] = operations }
+
+        assertCode(statusOf { create("r2", uid, gen, "op-1") }, Status.Code.ABORTED)
+        assertThat(cluster.serves()).isEqualTo("stub://chat/own")
+    }
+
+    /**
+     * A mutating admission webhook changes the image on its way in, such as one that pins a tag to a digest.
+     * Both answers name the operation as it was sent, so a caller comparing them does not see two releases.
+     */
+    @Test
+    fun aRetryAnswersAsTheFirstCallDidWhenAdmissionRewroteTheRelease() {
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val rewriting = replica { real ->
+            object : InferenceDeployments by real {
+                override fun write(
+                    read: DeploymentState,
+                    current: ModelRelease,
+                    previous: ModelRelease?,
+                    operation: ReleaseOperation.Key?,
+                    beforeUpdate: Runnable,
+                ): DeploymentState {
+                    val w = real.write(read, current, previous, operation, beforeUpdate)
+                    // The mock apiserver runs no webhook, so its answer is changed here to the one an admitted write gets.
+                    return DeploymentState(
+                        w.namespace, w.name, w.version, ModelRelease("", w.spec.storageUri, "engine@sha256:pinned", ""),
+                        w.recorded, w.previous, w.hasEngine, w.trackedBy, w.fixedZero, w.modelName, w.recordedModelName,
+                        w.runtime, w.recordedRuntime, w.recordedGeneration, w.operations, w.deleting, w.status,
+                    )
+                }
+            }
+        }
+        val first = create("r2", uid, gen, "op-1", on = rewriting)
+
+        assertThat(first.current.releaseId).isEqualTo("r2")
+        assertThat(create("r2", uid, gen, "op-1")).isEqualTo(first)
     }
 
     /** Long release names would otherwise fill the 256 KiB an object's annotations share, and refuse every later write. */
