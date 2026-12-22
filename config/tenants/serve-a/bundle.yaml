@@ -303,7 +303,7 @@ spec:
     count/services: "40"
     # One engine and one endpoint picker for each of the 20 InferenceDeployments.
     count/deployments.apps: "40"
-    # A picker's identity is written before its Service, so without a count of its own it would keep growing where the Service count refuses.
+    # A picker's identity is counted like its Service and Deployment, because an orphaning delete leaves all of them behind.
     # InferencePools are not counted: one is written only after all of these, and a quota on a kind the cluster may lack is never settled.
     count/serviceaccounts: "40"
     count/rolebindings.rbac.authorization.k8s.io: "40"

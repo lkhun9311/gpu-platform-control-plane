@@ -250,18 +250,20 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 	return dep, nil
 }
 
-// syncPicker writes the picker's identity, its Service and its Deployment.
+// syncPicker writes the picker's Service, its identity and its Deployment.
+//
+// The Service is first because the pool must go when someone else holds it, and an error on any object before it would hide that.
 func (r *InferenceDeploymentReconciler) syncPicker(ctx context.Context, c client.Client, infd *platformv1.InferenceDeployment) (*appsv1.Deployment, error) {
+	if _, err := syncPickerObject(ctx, r, c, infd, "Service", func() *corev1.Service { return &corev1.Service{} },
+		func(svc *corev1.Service) { mutatePickerService(infd, svc) }); err != nil {
+		return nil, err
+	}
 	if _, err := syncPickerObject(ctx, r, c, infd, "ServiceAccount", func() *corev1.ServiceAccount { return &corev1.ServiceAccount{} },
 		func(sa *corev1.ServiceAccount) { sa.Labels = pickerLabels(infd) }); err != nil {
 		return nil, err
 	}
 	if _, err := syncPickerObject(ctx, r, c, infd, "RoleBinding", func() *rbacv1.RoleBinding { return &rbacv1.RoleBinding{} },
 		func(rb *rbacv1.RoleBinding) { mutatePickerRoleBinding(infd, rb) }); err != nil {
-		return nil, err
-	}
-	if _, err := syncPickerObject(ctx, r, c, infd, "Service", func() *corev1.Service { return &corev1.Service{} },
-		func(svc *corev1.Service) { mutatePickerService(infd, svc) }); err != nil {
 		return nil, err
 	}
 	image := r.EndpointPickerImage

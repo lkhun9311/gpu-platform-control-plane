@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +17,12 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/yaml"
 
@@ -247,5 +251,40 @@ var _ = Describe("the endpoint picker image override", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: "chat-epp"}, dep)).To(Succeed())
 			Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal(tc.want))
 		}
+	})
+})
+
+var _ = Describe("a picker Service lost to someone else", func() {
+	// Mutation that turns this red: sync the ServiceAccount before the Service.
+	It("takes the pool away even while the picker's identity cannot be written", func() {
+		const ns = "delegated-lost-service"
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+		infd := delegatedInfD(ns, "chat", delegatedMode)
+		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+		req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}
+		_, err := (&InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}).Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, delegatedPool())).To(Succeed())
+
+		svc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: "chat-epp"}, svc)).To(Succeed())
+		svc.OwnerReferences = nil
+		Expect(k8sClient.Update(ctx, svc)).To(Succeed())
+		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "chat-epp"}}
+		Expect(k8sClient.Delete(ctx, sa)).To(Succeed())
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		// The namespace's ServiceAccount quota is full, and stays full.
+		full := interceptor.NewClient(base, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*corev1.ServiceAccount); ok {
+					return errors.New("exceeded quota: tenant-baseline")
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+		_, _ = (&InferenceDeploymentReconciler{Client: full, Scheme: k8sClient.Scheme()}).Reconcile(ctx, req)
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, req.NamespacedName, delegatedPool()))).To(BeTrue(),
+			"the pool still sends its requests to a Service this deployment does not own")
 	})
 })
