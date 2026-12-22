@@ -157,7 +157,12 @@ record was dropped or rewritten.
 ### Evidence for #958
 
 The tests ran first against a server that has the new wire fields and ignores them, which is what the base branch does
-with a field it does not know: 9 of the 12 `ReleaseIntentTest` cases failed on their assertions.
+with a field it does not know.
+That run held 14 tests, the 12 `ReleaseIntentTest` cases of that time and 2 contract tests, and 9 failed, all of them
+`ReleaseIntentTest` cases.
+Six got a success or a result that the test does not accept.
+In the other three (a retry after a restart, a retried rollback, and one operation on two replicas) the server refused a
+call with a status, and the test failed because it expects that call to succeed.
 The three that passed pin what already held: a rollback naming a stale UID and generation is `ABORTED` on the base too,
 a release on the expected generation is written, and an operation on a copied object is not replayed.
 So the delayed rollback of the issue is an existing behaviour here, shown by its mutation, and the delayed release is
