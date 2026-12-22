@@ -28,6 +28,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -302,6 +303,34 @@ var _ = Describe("delegated routing", func() {
 		Expect(condition(key)).To(BeNil())
 	})
 
+	It("does not call a terminating pool ready when the mode comes back on", func() {
+		key := mustCreate(newNS(), "chat", delegatedMode)
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, pickerKey(key), dep)).To(Succeed())
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		pool := delegatedPool()
+		Expect(k8sClient.Get(ctx, key, pool)).To(Succeed())
+		held := pool.GetUID()
+		pool.SetFinalizers([]string{"example.com/hold"})
+		Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+		setMode(key, nil)
+		reconcileOnce(key)
+		setMode(key, delegatedMode)
+		Expect(reconcileOnce(key).RequeueAfter).To(BeNumerically("<=", 10*time.Second), "the pool goes when its finalizer does, and nothing watches it")
+		c := condition(key)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Status).To(Equal(metav1.ConditionFalse), "the pool is scheduled for deletion whatever the picker says")
+
+		Expect(k8sClient.Get(ctx, key, pool)).To(Succeed())
+		pool.SetFinalizers(nil)
+		Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+		reconcileOnce(key)
+		Expect(condition(key).Status).To(Equal(metav1.ConditionTrue))
+		Expect(k8sClient.Get(ctx, key, pool)).To(Succeed())
+		Expect(pool.GetUID()).NotTo(Equal(held))
+	})
+
 	It("writes nothing for a deployment without the mode", func() {
 		for _, selection := range []string{"", "Service"} {
 			key := mustCreate(newNS(), "chat", selection)
@@ -358,7 +387,21 @@ var _ = Describe("delegated routing", func() {
 			return got
 		}
 		settled := versions()
-		reconcileOnce(key)
+		// The API server drops an update that changes nothing, so the requests are counted as well as their effect.
+		var sent []string
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		counting := interceptor.NewClient(base, interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if strings.HasSuffix(obj.GetName(), pickerSuffix) || obj.GetObjectKind().GroupVersionKind().Kind == "InferencePool" {
+					sent = append(sent, fmt.Sprintf("%T %s", obj, obj.GetName()))
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+		})
+		_, err = (&InferenceDeploymentReconciler{Client: counting, Scheme: k8sClient.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sent).To(BeEmpty(), "a settled deployment is looked at every minute")
 		Expect(versions()).To(Equal(settled))
 	})
 

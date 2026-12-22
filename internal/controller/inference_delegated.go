@@ -129,6 +129,14 @@ func (e *delegatedConflictError) Error() string {
 var errPoolCRDMissing = errors.New("the cluster does not serve InferencePool " + InferencePoolGVK.GroupVersion().String() +
 	"; install the Gateway API inference extension's CRD, and this is retried every minute")
 
+// delegatedTerminatingError is one of our own objects that is still being deleted, as when the mode comes back on before a finalizer let the old pool go.
+// Updating it would not keep it, so it is neither ready nor replaceable until it is gone.
+type delegatedTerminatingError struct{ kind, name string }
+
+func (e *delegatedTerminatingError) Error() string {
+	return fmt.Sprintf("%s %s is still being deleted, and is made again once it is gone", e.kind, e.name)
+}
+
 // newInferencePool is an empty InferencePool the client can read into.
 // It is unstructured so the controller does not import the extension's Go module, whose Kubernetes pins would then decide ours.
 func newInferencePool() *unstructured.Unstructured {
@@ -178,11 +186,14 @@ func (r *InferenceDeploymentReconciler) reconcileDelegatedRouting(ctx context.Co
 	}
 	picker, err := r.syncDelegatedRouting(ctx, c, infd)
 	var conflict *delegatedConflictError
+	var terminating *delegatedTerminatingError
 	switch {
 	case errors.As(err, &conflict):
 		return delegatedResync, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedConflict, conflict.Error())
 	case errors.Is(err, errPoolCRDMissing):
 		return delegatedResync, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonPoolCRDMissing, errPoolCRDMissing.Error())
+	case errors.As(err, &terminating):
+		return delegatedRemovalPoll, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedRemoving, terminating.Error())
 	case err != nil:
 		return 0, errors.Join(err, r.setDelegatedCondition(ctx, infd, metav1.ConditionFalse, reasonDelegatedSyncError, err.Error()))
 	}
@@ -209,6 +220,9 @@ func (r *InferenceDeploymentReconciler) syncDelegatedRouting(ctx context.Context
 			return nil, err
 		} else if !owned {
 			return nil, &delegatedConflictError{InferencePoolGVK.Kind, infd.Name}
+		}
+		if !pool.GetDeletionTimestamp().IsZero() {
+			return nil, &delegatedTerminatingError{InferencePoolGVK.Kind, infd.Name}
 		}
 	}
 
@@ -268,6 +282,9 @@ func syncPickerObject[T client.Object](ctx context.Context, r *InferenceDeployme
 	}
 	if foreign {
 		return obj, &delegatedConflictError{kind, key.Name}
+	}
+	if !obj.GetDeletionTimestamp().IsZero() {
+		return obj, &delegatedTerminatingError{kind, key.Name}
 	}
 	return obj, nil
 }
@@ -402,6 +419,8 @@ func mutatePickerService(infd *platformv1.InferenceDeployment, svc *corev1.Servi
 }
 
 // mutatePickerDeployment renders one llm-d v1.1.0 endpoint picker bound to this deployment's pool.
+//
+// The Pod is written whole, so an edit to any field is undone, and with the values Kubernetes would default, so a settled picker compares equal and is not updated every minute.
 func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, image string) {
 	dep.Labels = pickerLabels(infd)
 	dep.Spec.Replicas = new(int32(1))
@@ -416,17 +435,24 @@ func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	dep.Spec.Template.Labels = pickerLabels(infd)
 	probe := func(service string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{GRPC: &corev1.GRPCAction{Port: pickerHealthPort, Service: new(service)},
-			PeriodSeconds: period, FailureThreshold: failures, TimeoutSeconds: 5}
+			PeriodSeconds: period, FailureThreshold: failures, SuccessThreshold: 1, TimeoutSeconds: 5}
 	}
 	dep.Spec.Template.Spec = corev1.PodSpec{
-		ServiceAccountName: pickerKeyFor(infd).Name,
+		ServiceAccountName:       pickerKeyFor(infd).Name,
+		DeprecatedServiceAccount: pickerKeyFor(infd).Name,
+		RestartPolicy:            corev1.RestartPolicyAlways,
+		DNSPolicy:                corev1.DNSClusterFirst,
+		SchedulerName:            corev1.DefaultSchedulerName,
 		// A streamed response passes through the picker, so it may outlive the 30 s drain by as long as an engine's own shutdown allows a stream.
 		TerminationGracePeriodSeconds: new(int64(130)),
 		SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: new(true),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 		Containers: []corev1.Container{{
-			Name:  "epp",
-			Image: image,
+			Name:                     "epp",
+			Image:                    image,
+			ImagePullPolicy:          corev1.PullIfNotPresent,
+			TerminationMessagePath:   corev1.TerminationMessagePathDefault,
+			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 			Args: []string{
 				"--pool-name=" + infd.Name,
 				"--pool-namespace=" + infd.Namespace,
@@ -437,8 +463,9 @@ func mutatePickerDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 				"--tracing=false",
 				"--enable-pprof=false",
 			},
-			Ports: []corev1.ContainerPort{{Name: "grpc", ContainerPort: pickerExtProcPort}, {Name: "grpc-health", ContainerPort: pickerHealthPort},
-				{Name: "metrics", ContainerPort: pickerMetricsPort}},
+			Ports: []corev1.ContainerPort{{Name: "grpc", ContainerPort: pickerExtProcPort, Protocol: corev1.ProtocolTCP},
+				{Name: "grpc-health", ContainerPort: pickerHealthPort, Protocol: corev1.ProtocolTCP},
+				{Name: "metrics", ContainerPort: pickerMetricsPort, Protocol: corev1.ProtocolTCP}},
 			StartupProbe:   probe("liveness", 5, 60),
 			LivenessProbe:  probe("liveness", 10, 3),
 			ReadinessProbe: probe("readiness", 2, 3),
