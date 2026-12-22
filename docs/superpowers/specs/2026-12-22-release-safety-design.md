@@ -85,6 +85,8 @@ It is undecidable, because the two histories leave the same object, and it is ha
 the deployment that was asked for, so a caller that follows it follows its own request.
 The first answer said N and the retry says N+1, and each was true when it was given.
 
+An unknown outcome is refused by the record itself and not only by the precondition, which at generation N still matches
+and would let the operation be written a second time.
 The `ABORTED` message says that the outcome is unknown and names the command that reads the object.
 **The rule is strict on purpose:** an outside edit of an unrelated field, such as a replica count, makes the retry
 unknown, although the release is still there.
@@ -141,6 +143,7 @@ the defect.
 | N+1 is answered whatever it holds, or for the release fields alone, or a generation past N+1 is | `noRetryEverReportsAReleaseTheObjectDidNotHold`, `aRetryDoesNotReportAnEditThatAlsoChangedAnotherField` |
 | the release is answered from the record and not from the spec | `noRetryEverReportsAReleaseTheObjectDidNotHold` |
 | a rollback target that admission dropped is reported | `aRollbackTargetAdmissionDroppedIsNotReported` |
+| an unknown outcome is left to the precondition | `aRetryOfAnUnknownOutcomeAtTheExpectedGenerationWritesNothing` |
 | a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |
 | a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |
 

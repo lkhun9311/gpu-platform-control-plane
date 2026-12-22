@@ -476,6 +476,30 @@ class ReleaseIntentTest : PostgresTest() {
         assertCode(statusOf { dropping.sendImage("", uid, gen, "op-1", storage = "stub://chat/r2") }, Status.Code.ABORTED)
     }
 
+    /**
+     * Admission turned the release into no change and dropped the kept rollback target as well.
+     * The outcome is unknown while the expected generation still matches, so the precondition alone would let the retry
+     * write a second time.
+     */
+    @Test
+    fun aRetryOfAnUnknownOutcomeAtTheExpectedGenerationWritesNothing() {
+        cluster.editSpec { it["image"] = PINNED }
+        cluster.ready()
+        val uid = cluster.uid()
+        val gen = cluster.generation()
+        val both = admitting { pin("engine:v2")(it).replace("$PREVIOUS_RELEASE_ANNOTATION\"", "example.com/dropped\"") }
+        val first = both.sendImage("engine:v2", uid, gen, "op-1")
+        assertThat(first.generation).isEqualTo(gen)
+        assertThat(first.operationId).isEmpty()
+        val version = cluster.get().metadata.resourceVersion
+
+        val refused = runCatching { both.sendImage("engine:v2", uid, gen, "op-1") }.exceptionOrNull()
+
+        assertThat(cluster.get().metadata.resourceVersion).isEqualTo(version)
+        assertCode((refused as StatusException).status, Status.Code.ABORTED)
+        assertThat(refused.status.description).contains("outcome is unknown")
+    }
+
     /** What a later release finds is settled for good, so the operation keeps its generation while others follow it. */
     @Test
     fun aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases() {

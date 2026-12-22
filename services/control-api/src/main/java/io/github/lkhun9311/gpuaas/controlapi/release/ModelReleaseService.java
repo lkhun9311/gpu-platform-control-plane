@@ -136,14 +136,30 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (operation == null || !intent.expectedUid().equals(state.status().uid())) {
             return Optional.empty();
         }
-        return state.operation(operation.id()).flatMap(first -> {
+        return state.operation(operation.id()).map(first -> {
             if (!first.key().equals(operation)) {
                 throw new InvalidRequestException("operation_id was already used for a different request");
             }
-            // The answer is given only when the object was seen to hold it; the expected release refuses the rest.
-            return first.generation() == 0 ? Optional.empty() : Optional.of(new ReleaseResult(state.namespace(), state.name(), first.generation(), first.current(),
-                    first.previous(), state.status().uid(), operation.id()));
+            // The operation was written, so it must not be written again, also where the generation still is the
+            // expected one and the precondition would let it through.
+            if (first.generation() == 0) {
+                throw unknownOutcome(state, intent, "");
+            }
+            return answer(state, first);
         });
+    }
+
+    private static ReleaseResult answer(DeploymentState state, ReleaseOperation o) {
+        return new ReleaseResult(state.namespace(), state.name(), o.generation(), o.current(), o.previous(),
+                state.status().uid(), o.key().id());
+    }
+
+    /** The first call may have been written, and the caller is told exactly that and not that its release was refused. */
+    private static ConcurrentReleaseException unknownOutcome(DeploymentState state, ReleaseIntent intent, String why) {
+        return new ConcurrentReleaseException(why + "the InferenceDeployment does not show what became of operation "
+                + intent.operationId() + "; if this repeats an earlier call, that call's outcome is unknown: read the"
+                + " object's spec and generation (kubectl get inferencedeployment " + state.name() + " -n "
+                + state.namespace() + " -o yaml) before deciding again");
     }
 
     /**
@@ -157,19 +173,14 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         String now = "the InferenceDeployment is no longer at the release this call expects (now generation "
                 + state.status().generation() + ")";
-        // The first call under this ID may have been written, and nothing here can say, so the caller is told exactly
-        // that and not that its release was refused.
-        throw new ConcurrentReleaseException(intent.namesOperation()
-                ? now + ", and it does not show what became of operation " + intent.operationId() + "; if this repeats an"
-                        + " earlier call, that call's outcome is unknown: read the object's spec and generation"
-                        + " (kubectl get inferencedeployment " + state.name() + " -n " + state.namespace()
-                        + " -o yaml) before deciding again"
-                : now + "; read it again before deciding");
+        throw intent.namesOperation()
+                ? unknownOutcome(state, intent, now + "; ")
+                : new ConcurrentReleaseException(now + "; read it again before deciding");
     }
 
     private ReleaseResult write(Caller caller, DeploymentState state, ModelRelease target, ModelRelease previous,
             ReleaseOperation.Key operation, ReleaseIntent intent) {
-        DeploymentState written;
+        final DeploymentState written;
         try {
             written = deployments.write(state, target, previous, operation,
                     () -> reauthorize(caller, state.namespace()));
@@ -191,7 +202,10 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // The first answer is taken from the record a retry will be answered from, so the two cannot differ.
         // Without room for the record, or when admission changed what was sent, there is no replay to agree with: the
         // answer is then the object the apiserver returned, and it says that a retry will not be recognised.
-        return finished(written, operation, intent).orElse(asRead);
+        return Optional.ofNullable(operation).flatMap(o -> written.operation(o.id()))
+                .filter(o -> o.key().equals(operation) && o.generation() != 0)
+                .map(o -> answer(written, o))
+                .orElse(asRead);
     }
 
     @Override
