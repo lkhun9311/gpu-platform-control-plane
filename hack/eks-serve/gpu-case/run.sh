@@ -94,16 +94,19 @@ RELEASE_TAIL=150
 # cluster.
 # shellcheck source=hack/eks-serve/gpu-case/collector-lib.sh
 . "$HERE/collector-lib.sh"
-# release_study_collector NS STUDY_DIR LATER releases a study's collector, after exporting what it holds if the study
+# release_study_collector NS STUDY_DIR LATER RC releases a study's collector, after exporting what it holds if the study
 # stopped, leaving LATER seconds before STUDY_DEADLINE for the phases after it.
+# RC is the runner's exit status: a runner killed outright, by the kernel's OOM killer for one, runs no trap and writes
+# no STOPPED, so a non-zero status alone also means the collector may hold the only copy of its live rows.
 # An export that cannot finish keeps the collector, so the evidence stays there for the session's own capture, and
 # fails the cell it was running.
 # The pool runner copies its own live rows when it stops, but only logs a copy that fails, so it is exported here too.
 release_study_collector() {
-  local rc=0 end why
+  local rc=0 end why stopped=""
   end=$(($(date +%s) + EXPORT_S))
   ((end > STUDY_DEADLINE - $3 - RELEASE_TAIL)) && end=$((STUDY_DEADLINE - $3 - RELEASE_TAIL))
-  if [[ -e "$2/STOPPED" ]]; then
+  [[ -e "$2/STOPPED" || "${4:-1}" != 0 ]] && stopped=1
+  if [[ -n "$stopped" ]]; then
     # A failed call is tried again while the export's time lasts, and each try copies only the files still missing.
     while :; do
       rc=0
@@ -125,7 +128,7 @@ release_study_collector() {
   collector_left="$1"
   failed=1
   # The session runs export-left.sh on this list once more before it destroys the cluster, with the collector in it.
-  [[ -e "$2/STOPPED" ]] && printf '%s %s\n' "$1" "$2" >>"$OUT/collectors-left.txt"
+  [[ -n "$stopped" ]] && printf '%s %s\n' "$1" "$2" >>"$OUT/collectors-left.txt"
 }
 # pods_gone END SELECTOR NS... succeeds once a read of every NS that succeeded found no Pod, and fails at END.
 # SELECTOR, when not empty, narrows each read to those Pods.
@@ -144,7 +147,41 @@ pods_gone() {
   done
   return 1
 }
-release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study" "$1"; }
+# owners_gone END NS NAMES... succeeds once a read finds no InferenceDeployment and no Deployment of NAMES in NS.
+# A deletion that failed leaves its owner to make the Pods again, so an empty Pod list read between two of them proves
+# nothing; a read that fails counts as the owners still there, and each read ends by END.
+owners_gone() {
+  local end=$1 ns=$2 seen
+  shift 2
+  ((end > CALL_END)) && end=$CALL_END
+  while left "$end" >/dev/null; do
+    seen="$(CALL_END=$end k -n "$ns" get inferencedeployment,deployment "$@" --ignore-not-found -o name 2>>"$OUT/run.log" ||
+      echo unreadable)"
+    [[ -z "$seen" ]] && return 0
+    sleep 5
+  done
+  return 1
+}
+# owners_idle END NS... succeeds once a read of every NS finds each Deployment there scaled to zero.
+# The pool's engines are scaled to zero rather than deleted, so their Deployments stay, and one still asking for a
+# replica would start a Pod on a card the next phase takes.
+owners_idle() {
+  local end=$1 ns seen
+  shift
+  ((end > CALL_END)) && end=$CALL_END
+  while left "$end" >/dev/null; do
+    seen=""
+    for ns in "$@"; do
+      seen+="$(CALL_END=$end k -n "$ns" get deployment \
+        -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>>"$OUT/run.log" | grep -v '=0$'
+        ((PIPESTATUS[0] == 0)) || echo unreadable)"
+    done
+    [[ -z "$seen" ]] && return 0
+    sleep 5
+  done
+  return 1
+}
+release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study" "$1" "$2"; }
 collector_guard() {
   [[ -z "$collector_left" ]] && return 0
   summary+=("$1: not started, the collector in $collector_left could not be released, and the gate sized room for one")
@@ -198,8 +235,8 @@ cards_guard() {
   for n in $ran_ns; do [[ "$n" == prefix-route ]] || ns+=" $n"; done
   [[ -z "$ns" ]] && return 0
   # shellcheck disable=SC2086  # one argument per namespace
-  pods_gone "$2" "" $ns && return 0
-  summary+=("$1: not started, a Pod of an earlier phase may still hold a card in:$ns")
+  owners_idle "$2" $ns && pods_gone "$2" "" $ns && return 0
+  summary+=("$1: not started, a Deployment or Pod of an earlier phase may still hold a card in:$ns")
   failed=1
   return 1
 }
@@ -236,15 +273,17 @@ for phase in $PHASES; do
       if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$(runner_end routing)" \
         TEARDOWN_RESERVE="$TEARDOWN_RESERVE" "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
+        study_rc=0
         log "routing: the four cells ran"
       else
-        log "routing stopped: $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+        study_rc=$?
+        log "routing stopped ($study_rc): $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
         failed=1
       fi
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_routing_collector "$(budget_after routing)"
+      release_routing_collector "$(budget_after routing)" "$study_rc"
       ;;
     routing2x2)
       if [[ -n "$pool_cards_held" ]]; then
@@ -276,15 +315,17 @@ for phase in $PHASES; do
       if ROUTING_STUDY=2x2 CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$(runner_end routing2x2)" \
         TEARDOWN_RESERVE="$TEARDOWN_RESERVE" "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
+        study_rc=0
         log "routing2x2: the eight cells ran"
       else
-        log "routing2x2 stopped: $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+        study_rc=$?
+        log "routing2x2 stopped ($study_rc): $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
         failed=1
       fi
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing2x2: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_routing_collector "$(budget_after routing2x2)"
+      release_routing_collector "$(budget_after routing2x2)" "$study_rc"
       ;;
     owui)
       cards_guard owui "$(($(date +%s) + CARDS_GUARD_S))" || continue
@@ -326,8 +367,9 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
-      if ! pods_gone "$hand_end" 'app.kubernetes.io/instance in (qwen-a,qwen-b)' prefix-route; then
-        summary+=("triton: not started, the routing engines' Pods were still there after ${RELEASE_BUDGET} s")
+      if ! owners_gone "$hand_end" prefix-route qwen-a qwen-b ||
+        ! pods_gone "$hand_end" 'app.kubernetes.io/instance in (qwen-a,qwen-b)' prefix-route; then
+        summary+=("triton: not started, the routing engines or their Pods were still there after ${RELEASE_BUDGET} s")
         failed=1
         continue
       fi
@@ -360,8 +402,9 @@ for phase in $PHASES; do
       hand_end=$(($(date +%s) + RELEASE_BUDGET))
       CALL_END=$hand_end k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true \
         >>"$OUT/run.log" 2>&1 || true
-      if ! pods_gone "$hand_end" 'app.kubernetes.io/instance in (qwen-a,qwen-b)' prefix-route; then
-        summary+=("pool: not started, the routing engines' Pods were still there after ${RELEASE_BUDGET} s")
+      if ! owners_gone "$hand_end" prefix-route qwen-a qwen-b ||
+        ! pods_gone "$hand_end" 'app.kubernetes.io/instance in (qwen-a,qwen-b)' prefix-route; then
+        summary+=("pool: not started, the routing engines or their Pods were still there after ${RELEASE_BUDGET} s")
         failed=1
         continue
       fi
@@ -403,9 +446,11 @@ for p in json.load(sys.stdin)["items"]:
       ran_ns+=" pool-premium pool-contender pool-shared"
       if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$(runner_end pool)" TEARDOWN_RESERVE="$TEARDOWN_RESERVE" \
         "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
+        study_rc=0
         log "pool: the six cells ran"
       else
-        log "pool stopped: $(cat "$EXDIR/pool-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+        study_rc=$?
+        log "pool stopped ($study_rc): $(cat "$EXDIR/pool-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
         failed=1
       fi
       # A stopped study leaves its engines up, and a later phase needs the cards.
@@ -426,8 +471,9 @@ for p in json.load(sys.stdin)["items"]:
       # engines, have no Pod left.
       # The last phase leaves this to the session's scale-down, which waits for the GPU Pods itself.
       if [[ -z "$pool_cards_held" ]] && (($(budget_after pool) > 0)); then
-        pods_gone "$hand_end" "" pool-premium pool-contender pool-shared ||
-          pool_cards_held="the pool's engine Pods were still there after ${RELEASE_BUDGET} s"
+        { owners_idle "$hand_end" pool-premium pool-contender pool-shared &&
+          pods_gone "$hand_end" "" pool-premium pool-contender pool-shared; } ||
+          pool_cards_held="the pool's engine Deployments or Pods were still there after ${RELEASE_BUDGET} s"
       fi
       [[ -z "$pool_cards_held" ]] || { log "pool: $pool_cards_held"; failed=1; }
       # The gateway resolves a tenant to its oldest policy, so pool-premium-1 left behind would send a later routing phase's
@@ -441,7 +487,7 @@ for p in json.load(sys.stdin)["items"]:
         failed=1
       fi
       summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
-      release_study_collector pool-study-collector "$EXDIR/pool-study" "$(budget_after pool)"
+      release_study_collector pool-study-collector "$EXDIR/pool-study" "$(budget_after pool)" "$study_rc"
       ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;
   esac

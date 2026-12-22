@@ -33,6 +33,8 @@
 #   - a session plan that differs from what run.sh spends on a phase
 #   - a partial export that stays final after its replay was confirmed stopped
 #   - a phase that starts while a Pod of an earlier phase, Triton's included, may still hold a card
+#   - a collector deleted after its runner was killed without writing STOPPED, before its rows were copied out
+#   - a handoff that passes on an empty Pod list while the engines' InferenceDeployments or Deployments are still there
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -127,9 +129,16 @@ print(json.dumps({"items": items}))' "$STATE" ;;
     # SLOW_POOL_READ: each read takes that many seconds of the fake clock, as one that waits on a slow API would.
     if [[ -n "${SLOW_POOL_READ:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_POOL_READ)) >"$FAKE_CLOCK"; fi
     if [[ -n "${POOL_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-0"; fi ;;
-  # SLOW_ROUTING_DELETE: the deletion takes that many seconds of the fake clock.
+  # SLOW_ROUTING_DELETE: the deletion takes that many seconds of the fake clock; FAIL_ROUTING_DELETE: it fails.
   "-n prefix-route delete inferencedeployment "*)
-    if [[ -n "${SLOW_ROUTING_DELETE:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_ROUTING_DELETE)) >"$FAKE_CLOCK"; fi ;;
+    if [[ -n "${SLOW_ROUTING_DELETE:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_ROUTING_DELETE)) >"$FAKE_CLOCK"; fi
+    [[ -z "${FAIL_ROUTING_DELETE:-}" ]] || exit 1 ;;
+  # ROUTING_OWNERS_LEFT: the routing engines' InferenceDeployment is still there, though its Pods are not at this read.
+  "-n prefix-route get inferencedeployment,deployment "*)
+    if [[ -n "${ROUTING_OWNERS_LEFT:-}" ]]; then echo "inferencedeployment.serving/qwen-a"; fi ;;
+  # POOL_DEPLOY_UP: a pool engine's Deployment still asks for a replica, though no Pod is there at this read.
+  "-n pool-premium get deployment -o jsonpath="*)
+    if [[ -n "${POOL_DEPLOY_UP:-}" ]]; then echo "qwen-premium=1"; else echo "qwen-premium=0"; fi ;;
   # TRITON_PODS_LEFT: the Triton phase's Pods never leave.
   "-n gpu-case-engines get pod "*)
     if [[ -n "${TRITON_PODS_LEFT:-}" ]]; then echo "pod/triton"; fi ;;
@@ -170,6 +179,8 @@ grep -c -- "-n prefix-route-collector delete pod collector" "$CALLS" >"$WORK_CAS
 printf 'pool-premium-1=premium-1\npool-standard-noisy=standard-noisy\n' >>"$STATE"
 mkdir -p "$EXDIR/pool-study"
 if [[ -n "${POOL_STOPS:-}" ]]; then echo "stub stop" >"$EXDIR/pool-study/STOPPED"; exit 1; fi
+# POOL_KILLED: killed outright, as the OOM killer would, so no trap writes STOPPED.
+[[ -z "${POOL_KILLED:-}" ]] || exit 137
 echo "verdict: stub" >"$EXDIR/pool-study/verdict.txt"
 EOF
 cat >"$TREE/hack/eks-serve/prefix-route-study/run.sh" <<'EOF'
@@ -179,6 +190,12 @@ echo "$TEARDOWN_RESERVE $STUDY_DEADLINE" >"$WORK_CASE/routing-reserve.txt"
 grep -c -- "-n pool-study-collector delete pod collector" "$CALLS" >"$WORK_CASE/routing-saw-collector.txt"
 echo "prefix-study-premium=premium-1" >>"$STATE"
 mkdir -p "$EXDIR/prefix-route-study"
+# ROUTING_KILLED: killed outright mid-cell, so no trap writes STOPPED and the cell is still recorded running.
+if [[ -n "${ROUTING_KILLED:-}" ]]; then
+  mkdir -p "$EXDIR/prefix-route-study/cells/c1"
+  echo '{"cell": "c1", "outcome": "running"}' >"$EXDIR/prefix-route-study/cells/c1/cell.json"
+  exit 137
+fi
 if [[ -n "${ROUTING_STOPS:-}" ]]; then
   mkdir -p "$EXDIR/prefix-route-study/cells/c1" "$EXDIR/prefix-route-study/cells/c0"
   if [[ -n "${ROUTING_DONE_CELL:-}" ]]; then
@@ -536,6 +553,39 @@ done
 run_case triton-gone-routing "triton routing" >/dev/null
 [[ -e "$WORK/triton-gone-routing/routing-saw.txt" ]] && ok "with Triton's Pods gone, routing starts" ||
 	bad "routing did not start after Triton's Pods were gone: $(head -1 "$WORK/triton-gone-routing/ex/gpu-case/verdict.txt")"
+
+say "a runner killed before it wrote STOPPED still has its collector exported, and kept when the export fails"
+ROUTING_KILLED=1 run_case routing-killed "routing pool" >/dev/null
+x="$WORK/routing-killed/ex/prefix-route-study/collector-export"
+cp_at=$(grep -n "prefix-route-collector cp collector:/study/live-raw-c1.jsonl" "$WORK/routing-killed/calls" | head -1 | cut -d: -f1)
+del_at=$(grep -n -- "-n prefix-route-collector delete pod collector" "$WORK/routing-killed/calls" | head -1 | cut -d: -f1)
+[[ -s "$x/live-raw-c1.jsonl" && -n "$cp_at" && -n "$del_at" ]] && ((cp_at < del_at)) &&
+	ok "the live rows were copied (call $cp_at) before the collector was deleted (call $del_at)" ||
+	bad "after a kill: copy at call '$cp_at', delete at call '$del_at'"
+FAIL_EXPORT=1 ROUTING_KILLED=1 run_case routing-killed-noexport "routing pool" >/dev/null
+d="$WORK/routing-killed-noexport"
+if ! grep -q -- "-n prefix-route-collector delete pod collector" "$d/calls" && [[ ! -e "$d/pool-saw.txt" ]] &&
+	grep -q "prefix-route-collector" "$d/ex/gpu-case/collectors-left.txt" 2>/dev/null; then
+	ok "a failed export after a kill keeps the collector, lists it for the session and blocks the next study"
+else
+	bad "a failed export after a kill: $(grep -c "delete pod collector" "$d/calls") deletes, list: $(cat "$d/ex/gpu-case/collectors-left.txt" 2>/dev/null)"
+fi
+POOL_KILLED=1 run_case pool-killed pool >/dev/null
+grep -q -- "-n pool-study-collector cp collector:/study/" "$WORK/pool-killed/calls" &&
+	ok "a pool runner killed outright has its collector exported" || bad "a killed pool runner's collector was not exported"
+
+say "a handoff needs the engines' owners gone or idle, not only an empty Pod list"
+FAIL_ROUTING_DELETE=1 ROUTING_OWNERS_LEFT=1 run_case owners-left-pool "routing pool" >/dev/null
+[[ ! -e "$WORK/owners-left-pool/pool-saw.txt" ]] && grep -q "pool: not started" "$WORK/owners-left-pool/ex/gpu-case/verdict.txt" &&
+	ok "a failed delete with the InferenceDeployment still there does not start the pool" ||
+	bad "the pool started with the routing InferenceDeployment still there"
+ROUTING_OWNERS_LEFT=1 run_case owners-left-triton "routing triton" >/dev/null
+grep -q "triton: not started, the routing engines" "$WORK/owners-left-triton/ex/gpu-case/verdict.txt" &&
+	ok "nor Triton" || bad "Triton started with the routing InferenceDeployment still there: $(head -1 "$WORK/owners-left-triton/ex/gpu-case/verdict.txt")"
+POOL_DEPLOY_UP=1 run_case deploy-up "pool routing" >/dev/null
+[[ ! -e "$WORK/deploy-up/routing-saw.txt" ]] && grep -q "routing: not started" "$WORK/deploy-up/ex/gpu-case/verdict.txt" &&
+	ok "a pool Deployment still asking for a replica keeps routing from starting" ||
+	bad "routing started with a pool Deployment still asking for a replica"
 
 echo
 if ((failures)); then
