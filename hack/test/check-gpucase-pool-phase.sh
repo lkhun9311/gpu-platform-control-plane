@@ -83,9 +83,18 @@ print(json.dumps({"items": items}))' "$STATE" ;;
     printf 'live-raw-c1.jsonl\nraw-c1.jsonl.status.json\nreplay-c1.log\n' ;;
   "-n prefix-route-collector cp collector:/study/"*)
     if [[ -n "${FAIL_EXPORT:-}" ]]; then exit 1; fi
+    # FAIL_CP_ONCE: the copy of that one file fails the first time it is asked for, as a dropped connection would.
+    if [[ -n "${FAIL_CP_ONCE:-}" && "$*" == *"/$FAIL_CP_ONCE "* && ! -e "$WORK_CASE/cp-failed-once" ]]; then
+      touch "$WORK_CASE/cp-failed-once"
+      exit 1
+    fi
     echo "{}" >"${*: -1}" ;;
   "delete gpuquotapolicy "*)
     [[ -n "${FAIL_POOL_DELETE:-}" && "$*" == *pool-premium-1* ]] && exit 1
+    # SLOW_POLICY_DELETE: the routing study's policy takes that many seconds of the fake clock to delete.
+    if [[ -n "${SLOW_POLICY_DELETE:-}" && "$*" == *prefix-study-premium* ]]; then
+      echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_POLICY_DELETE)) >"$FAKE_CLOCK"
+    fi
     shift 2
     for n in "$@"; do
       [[ "$n" == --* ]] && continue
@@ -108,6 +117,12 @@ print(json.dumps({"items": items}))' "$STATE" ;;
     # SLOW_POOL_READ: each read takes that many seconds of the fake clock, as one that waits on a slow API would.
     if [[ -n "${SLOW_POOL_READ:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_POOL_READ)) >"$FAKE_CLOCK"; fi
     if [[ -n "${POOL_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-0"; fi ;;
+  # SLOW_ROUTING_DELETE: the deletion takes that many seconds of the fake clock.
+  "-n prefix-route delete inferencedeployment "*)
+    if [[ -n "${SLOW_ROUTING_DELETE:-}" ]]; then echo $(($(cat "$FAKE_CLOCK" 2>/dev/null || echo 0) + SLOW_ROUTING_DELETE)) >"$FAKE_CLOCK"; fi ;;
+  # ROUTING_PODS_STUCK: the routing engines' Pods never leave.
+  "-n prefix-route get pod "*)
+    if [[ -n "${ROUTING_PODS_STUCK:-}" ]]; then echo "pod/qwen-a-1"; fi ;;
   *" get pod "*) : ;;
   *) : ;;
 esac
@@ -130,7 +145,10 @@ chmod +x "$WORK/bin/sleep"
 # A copy of the tree run.sh reads, with each study runner replaced by one that records the policies it found.
 TREE="$WORK/tree"
 mkdir -p "$TREE/hack/eks-serve/gpu-case" "$TREE/hack/eks-serve/pool-study" "$TREE/hack/eks-serve/prefix-route-study"
-cp hack/eks-serve/gpu-case/run.sh hack/eks-serve/gpu-case/triton.sh "$TREE/hack/eks-serve/gpu-case/"
+# The shared export code and the session's last export exist only once the case was split, so each is copied if present.
+for f in run.sh triton.sh collector-lib.sh export-left.sh; do
+	[[ -e "hack/eks-serve/gpu-case/$f" ]] && cp "hack/eks-serve/gpu-case/$f" "$TREE/hack/eks-serve/gpu-case/"
+done
 cat >"$TREE/hack/eks-serve/pool-study/run.sh" <<'EOF'
 #!/usr/bin/env bash
 sort "$STATE" | tr '\n' ' ' >"$WORK_CASE/pool-saw.txt"
@@ -319,7 +337,7 @@ skipped=$(grep -c -- "-n prefix-route-collector cp collector:/study/[a-z-]*c0" "
 copied=$(grep -c -- "-n prefix-route-collector cp collector:/study/[a-z-]*c1" "$WORK/export-skip/calls")
 [[ "$skipped" == 0 && "$copied" == 3 ]] && ok "the complete cell's three files were skipped and the stopped cell's three copied" ||
 	bad "$skipped of the complete cell's files and $copied of the stopped cell's were copied"
-glob=$(grep -oE "for f in [a-z*. -]+; do \[ -e" "$TREE/hack/eks-serve/gpu-case/run.sh" | head -1)
+glob=$(cat "$TREE"/hack/eks-serve/gpu-case/{run.sh,collector-lib.sh} 2>/dev/null | grep -oE "for f in [a-z*. -]+; do \[ -e" | head -1)
 [[ "$glob" == "for f in live-raw-"* ]] && ok "the live rows are listed first: $glob" || bad "the live rows are not listed first: '$glob'"
 # The worst case: the export ends by the earlier of EXPORT_S from its start and RELEASE_TAIL before what the phases after
 # it keep, and the deletion is bounded by RELEASE_TAIL, so both end by STUDY_DEADLINE less those phases' time.
@@ -383,6 +401,55 @@ if ((reads <= 15)) && [[ ! -e "$WORK/slow-handoff/routing-saw.txt" ]]; then
 	ok "the handoff made $reads reads in $spent fake seconds, then held the cards"
 else
 	bad "the handoff made $reads reads in $spent fake seconds"
+fi
+
+say "the cards' handoff before the pool is one RELEASE_BUDGET, the deletion and the policy cleanup included"
+# The routing engines' deletion takes 200 s and their Pods never leave, so only one shared deadline ends the handoff.
+SLOW_ROUTING_DELETE=200 ROUTING_PODS_STUCK=1 run_case slow-delete pool >/dev/null
+spent=$(cat "$WORK/slow-delete/clock" 2>/dev/null)
+((${spent:-0} <= 335)) && [[ ! -e "$WORK/slow-delete/pool-saw.txt" ]] &&
+	ok "the deletion and the wait took $spent fake seconds together, and the pool did not start" ||
+	bad "the deletion and the wait took ${spent:-no} fake seconds, past the 300 s the start check kept"
+# The deletion takes 200 s and the policy's 150 s, so the handoff overruns and the study no longer fits its time.
+CASE_LEFT=9010 SLOW_ROUTING_DELETE=200 SLOW_POLICY_DELETE=150 run_case slow-policy pool >/dev/null
+[[ ! -e "$WORK/slow-policy/pool-saw.txt" ]] && grep -q "pool: not started" "$WORK/slow-policy/ex/gpu-case/verdict.txt" &&
+	ok "a handoff that ran past its 300 s does not start a study that no longer fits" ||
+	bad "the pool started after a $(cat "$WORK/slow-policy/clock" 2>/dev/null) s handoff with 9,010 s left"
+
+say "a failed export is tried again for the missing files, and the session copies what is left before the destroy"
+FAIL_CP_ONCE=replay-c1.log ROUTING_STOPS=1 run_case export-retry routing >/dev/null
+x="$WORK/export-retry/ex/prefix-route-study/collector-export"
+live_cps=$(grep -c -- "-n prefix-route-collector cp collector:/study/live-raw-c1.jsonl" "$WORK/export-retry/calls")
+if [[ -s "$x/replay-c1.log" && "$live_cps" == 1 ]] && grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/export-retry/calls"; then
+	ok "the second try copied only the log the first could not, and the collector was then released"
+else
+	bad "after one failed copy: log $(ls "$x" 2>/dev/null | tr '\n' ' '), live rows copied $live_cps times"
+fi
+# The case kept a collector; the session's last export copies the files still missing and never fails the destroy.
+FAIL_EXPORT=1 ROUTING_STOPS=1 run_case export-kept routing >/dev/null
+d="$WORK/export-kept"
+if [[ -x "$TREE/hack/eks-serve/gpu-case/export-left.sh" && -s "$d/ex/gpu-case/collectors-left.txt" ]]; then
+	PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls-left" STATE="$d/state" WORK_CASE="$d" CONTEXT_NAME=stub \
+		CONTEXT=stub EXDIR="$d/ex" EXPORT_LEFT_S=60 bash "$TREE/hack/eks-serve/gpu-case/export-left.sh" >"$d/left.out" 2>&1
+	rc=$?
+	[[ $rc == 0 && -s "$d/ex/prefix-route-study/collector-export/live-raw-c1.jsonl" ]] &&
+		ok "export-left.sh copied the kept collector's live rows and exited 0" ||
+		bad "export-left.sh exited $rc and left: $(ls "$d/ex/prefix-route-study/collector-export" 2>/dev/null | tr '\n' ' ')"
+	FAIL_EXPORT=1 PATH="$WORK/bin:$PATH" FAKE_CLOCK="$d/clock" CALLS="$d/calls-left2" STATE="$d/state" WORK_CASE="$d" \
+		CONTEXT_NAME=stub CONTEXT=stub EXDIR="$d/ex" EXPORT_LEFT_S=60 bash "$TREE/hack/eks-serve/gpu-case/export-left.sh" \
+		>>"$d/left.out" 2>&1
+	rc=$?
+	[[ $rc == 0 ]] && ok "export-left.sh exits 0 when its copies fail, so it never holds up the destroy" ||
+		bad "export-left.sh exited $rc when its copies failed"
+else
+	bad "no export-left.sh, or the kept collector was not listed in collectors-left.txt"
+fi
+session=hack/eks-gitops-session.sh
+td=$(awk '/^train_down\(\) \{/ { inside = 1 } inside { print } inside && /^\}/ { exit }' "$session")
+if grep -qE 'timeout -k [0-9]+ [0-9]+ env .*export-left\.sh' <<<"$td" && grep -qE '^\s+>>.*\|\| true$' <<<"$td"; then
+	ok "the session's train_down runs export-left.sh under a timeout that cannot fail the destroy"
+else
+	bad "train_down does not run export-left.sh under a timeout with || true"
 fi
 
 echo

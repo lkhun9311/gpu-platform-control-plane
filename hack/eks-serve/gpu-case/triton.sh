@@ -102,7 +102,8 @@ k() {
     echo "k: no time left before $CALL_END for: $*" >&2
     return 124
   fi
-  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+  # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
 # A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.

@@ -61,6 +61,22 @@ printf 'print("verdict: stub")\n' >"$WORK/here/score_pool.py"
 fn() {
 	awk -v n="$1" '$0 ~ "^" n "\\(\\) \\{" { inside = 1; if ($0 ~ /\}$/) { print; exit } } inside { print } inside && /^\}/ { exit }' "$SRC"
 }
+# A kubectl that stands in for a slow or stalled API, run through the runner's own k() so its one timeout is tested.
+# An exec stalls for 300 s; a gateway read takes STUB_HANG seconds and any other read STUB_SLOW, then prints a Pod list.
+# A stall replaces the shell with sleep, so k's timeout reaches the process that holds the output open.
+mkdir -p "$WORK/kbin"
+cat >"$WORK/kbin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+	*" exec "*) exec sleep 300 ;;
+	*component=gateway*) [[ "${STUB_HANG:-0}" -gt 5 ]] && exec sleep "$STUB_HANG"; sleep "${STUB_HANG:-0}" ;;
+	*) sleep "${STUB_SLOW:-0}" ;;
+esac
+printf '{"items":[{"metadata":{"name":"p","uid":"u"},"spec":{"nodeName":"n"},"status":{"phase":"Running","containerStatuses":[{"restartCount":0}]}}]}'
+EOF
+chmod +x "$WORK/kbin/kubectl"
+fn k >"$WORK/k.sh"
+grep -q "^k() {" "$WORK/k.sh" || bad "k was not extracted from $SRC; the checks that use it test nothing"
 # The replay stands in for the one in the collector: a process the runner did not start, which only an exec reaches.
 # HOW is TERM, HUP, error or stop, or one of three stops whose replay survives its signal: "ignored", where the collector
 # is then deleted, "stall", where every exec takes 5 s, and "nocopy", where the live rows cannot be copied out.
@@ -72,6 +88,7 @@ end_with() {
 	OUT="$d/out" HERE="$WORK/here" D="$d/cell" COLLECTOR_NS=stub MODE="$1" STUDY_DEADLINE=$(($(date +%s) + 100000)) TEARDOWN_RESERVE=600 CONTEXT=stub timeout 60 bash -c '
 		set -euo pipefail
 		. "$1"
+		K_CAP=300
 		CANCEL_S=6
 		sample_tick() { echo "{}" >>"$D/samples.jsonl"; }
 		pods_json() { echo "{\"items\": []}"; }
@@ -168,16 +185,18 @@ say "a replay poll whose exec stalls ends by its bound, not the exec's"
 # The poll as the runner has it, with every exec stalling for 300 s and the poll's window ten seconds long.
 awk '/^    rc=""$/ { inside = 1 } inside { print } inside && /^    done$/ { exit }' "$SRC" >"$WORK/poll.sh"
 t0=$SECONDS
-OUT="$WORK/poll" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
+PATH="$WORK/kbin:$PATH" OUT="$WORK/poll" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
 	mkdir -p "$OUT"
 	. "$1"
-	k() { case "$*" in *" exec collector -- "*) command sleep 300 ;; *) return 1 ;; esac; }
+	. "$3"
+	CALL_END=$(($(date +%s) + 100000))
+	K_CAP=300
 	sleep() { :; }
 	in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
 	name=stub
 	CELL_END=$(($(date +%s) + 250))
 	eval "$(sed "s/^    //" "$2")" || true
-' _ "$WORK/exit.sh" "$WORK/poll.sh" >/dev/null 2>&1
+' _ "$WORK/exit.sh" "$WORK/poll.sh" "$WORK/k.sh" >/dev/null 2>&1
 rc=$?
 [[ -s "$WORK/poll.sh" ]] && ((rc == 0 && SECONDS - t0 <= 40)) && ok "the poll ended in $((SECONDS - t0)) s" ||
 	bad "the poll ended with $rc after $((SECONDS - t0)) s"
@@ -323,7 +342,7 @@ fi
 
 say "a sample tick reads its three Pods at once, each within a bound"
 {
-	for f in pods_json gateway_pods_json live_one sample_tick; do fn "$f"; done
+	for f in k pods_json gateway_pods_json live_one sample_tick; do fn "$f"; done
 	grep -E '^SAMPLE_READ_S=' "$SRC"
 } >"$WORK/tick.sh"
 grep -q "^sample_tick() {" "$WORK/tick.sh" || bad "sample_tick was not extracted from $SRC; the checks below test nothing"
@@ -332,14 +351,11 @@ grep -q "^sample_tick() {" "$WORK/tick.sh" || bad "sample_tick was not extracted
 tick() {
 	local d="$WORK/tick-$1-$2"
 	mkdir -p "$d"
-	D="$d" E1=pool-premium/qwen-premium E2=pool-contender/qwen-contender GW_NS=gw CONTEXT=stub SLOW=$1 HANG=$2 \
-		timeout 60 bash -c '
+	PATH="$WORK/kbin:$PATH" D="$d" E1=pool-premium/qwen-premium E2=pool-contender/qwen-contender GW_NS=gw CONTEXT=stub \
+		STUB_SLOW=$1 STUB_HANG=$2 timeout 60 bash -c '
 		. "$1"
-		k() {
-			if [[ "$*" == *component=gateway* ]]; then sleep "$HANG"; else sleep "$SLOW"; fi
-			printf "{\"items\":[{\"metadata\":{\"name\":\"p\",\"uid\":\"u\"},\"spec\":{\"nodeName\":\"n\"},\"status\":{\"phase\":\"Running\",\"containerStatuses\":[{\"restartCount\":0}]}}]}"
-		}
-		export -f k
+		CALL_END=$(($(date +%s) + 100000))
+		K_CAP=300
 		t0=$(date +%s)
 		sample_tick
 		echo "$(($(date +%s) - t0))"
@@ -396,16 +412,18 @@ say "the replay's launch is bounded, and a launch that stalls goes to the cancel
 awk '/^    REPLAY_STARTED=1$/ { inside = 1 } inside { print } inside && /fail_cell "could not start the replay"/ { exit }' \
 	"$SRC" >"$WORK/launch.sh"
 t0=$SECONDS
-OUT="$WORK/launch" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
+PATH="$WORK/kbin:$PATH" OUT="$WORK/launch" COLLECTOR_NS=stub CONTEXT=stub timeout 90 bash -c '
 	mkdir -p "$OUT"
 	. "$1"
-	k() { case "$*" in *" exec collector -- "*) command sleep 300 ;; *) return 1 ;; esac; }
+	. "$3"
+	CALL_END=$(($(date +%s) + 100000))
+	K_CAP=300
 	in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
 	stop_sampler() { :; }
 	fail_cell() { echo "$REPLAY_STARTED $1" >"$OUT/failed"; }
 	name=stub
 	eval "$(sed "s/^    //" "$2")"
-' _ "$WORK/exit.sh" "$WORK/launch.sh" >/dev/null 2>&1
+' _ "$WORK/exit.sh" "$WORK/launch.sh" "$WORK/k.sh" >/dev/null 2>&1
 if [[ -s "$WORK/launch.sh" && "$(cat "$WORK/launch/failed" 2>/dev/null)" == "1 could not start the replay" ]] &&
 	((SECONDS - t0 <= 45)); then
 	ok "the stalled launch ended in $((SECONDS - t0)) s and failed the cell with the replay marked started"

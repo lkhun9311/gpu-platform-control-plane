@@ -76,7 +76,8 @@ k() {
     echo "k: no time left before $CALL_END for: $*" >&2
     return 124
   fi
-  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+  # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
 # stop_sampler ends the cell's background sampler, if one runs, after its current sample, and waits for it.
@@ -89,14 +90,13 @@ stop_sampler() {
   rm -f "$D/.stop-sampling"
   SAMPLER=""
 }
-# within SECS ARGS... runs k ARGS and kills it after SECS.
-# kubectl's --request-timeout does not bound a stalled exec or cp stream, so the stop path bounds each call itself.
+# within SECS ARGS... runs k ARGS with its cap lowered to SECS, so k's own timeout ends the kubectl after SECS.
+# A second timeout around k would kill only the shell, and leave the kubectl running and holding its output open.
 within() {
   local secs=$1
   shift
-  export -f k
-  export CONTEXT CALL_END K_CAP
-  timeout "$secs" bash -c 'k "$@"' _ "$@"
+  ((secs < K_CAP)) || secs=$K_CAP
+  K_CAP=$secs k "$@"
 }
 # save_live_rows copies the cell's live rows out of the collector as live-raw.partial.jsonl, when a replay was started.
 # The replay appends each request's row there as it ends and writes raw.jsonl only when it finishes, so a replay cut short
@@ -441,11 +441,10 @@ sample_tick() {
   t="$(date +%s%N)"
   rm -rf "$w"
   mkdir -p "$w"
-  export -f k pods_json gateway_pods_json live_one
-  export CONTEXT GW_NS
-  timeout "$SAMPLE_READ_S" bash -c 'pods_json "$1" | live_one' _ "$E1" >"$w/e1" 2>/dev/null &
-  timeout "$SAMPLE_READ_S" bash -c 'pods_json "$1" | live_one' _ "$E2" >"$w/e2" 2>/dev/null &
-  timeout "$SAMPLE_READ_S" bash -c 'gateway_pods_json | live_one' >"$w/gw" 2>/dev/null &
+  # Each read lowers K_CAP for its own k, so k's one timeout ends the kubectl and the pipe to live_one with it.
+  (K_CAP=$SAMPLE_READ_S; pods_json "$E1" | live_one) >"$w/e1" 2>/dev/null &
+  (K_CAP=$SAMPLE_READ_S; pods_json "$E2" | live_one) >"$w/e2" 2>/dev/null &
+  (K_CAP=$SAMPLE_READ_S; gateway_pods_json | live_one) >"$w/gw" 2>/dev/null &
   wait
   # A read that failed or was cut off leaves an empty file, which is written as unread.
   e1="$(cat "$w/e1")"; [[ -n "$e1" ]] || e1="- - - - - -"

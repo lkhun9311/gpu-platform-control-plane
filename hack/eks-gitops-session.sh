@@ -1877,6 +1877,13 @@ train_down() {
       bad "S6: $why; the GPU deadline stays armed"
     fi
   fi
+  # A GPU case that could not copy a stopped study's rows out kept its collector, and the cluster's destroy would take
+  # the only copy of those requests with it, so they are tried once more here, after the cards are released.
+  # The export ends its own calls within 120 s, and the outer timeout and `|| true` keep it from holding up the destroy.
+  if [[ "${STUDY:-}" == gpucase ]]; then
+    timeout -k 5 150 env CONTEXT="$CLUSTER" EXDIR="$EXDIR" EXPORT_LEFT_S=120 bash hack/eks-serve/gpu-case/export-left.sh \
+      >>"$EXDIR/session.log" 2>&1 || true
+  fi
   # Training and study runs end here rather than in gpu_down, so billing's instance record is written here too.
   # It runs after a failed scale-down as well, where an instance still up is recorded as an open interval.
   ids="$(sort -u "$GPU_INSTANCES_FILE" 2>/dev/null | sed '/^$/d' | tr '\n' ' ')"

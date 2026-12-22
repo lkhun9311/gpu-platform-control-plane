@@ -112,7 +112,8 @@ k() {
     echo "k: no time left before $CALL_END for: $*" >&2
     return 124
   fi
-  timeout "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+  # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
 }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
 # A stop ends the study; the cells already written are kept, and score.py scores every block that completed.

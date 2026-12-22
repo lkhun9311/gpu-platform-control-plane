@@ -1,0 +1,99 @@
+# shellcheck shell=bash
+# collector-lib.sh: the GPU case's bounded calls and its export of a stopped study's collector.
+# It is sourced by run.sh and by export-left.sh, which defines the same k(), CALL_END, K_CAP, OUT and log().
+# within SECS ARGS... runs k ARGS with its cap lowered to SECS, so k's own timeout ends the kubectl after SECS.
+# A second timeout around k would kill only the shell, and leave the kubectl running and holding its output open.
+within() {
+  local secs=$1
+  shift
+  ((secs < K_CAP)) || secs=$K_CAP
+  K_CAP=$secs k "$@"
+}
+# left END prints the seconds until END, and fails once there are none.
+left() {
+  local s=$(($1 - $(date +%s)))
+  ((s > 0)) || return 1
+  echo "$s"
+}
+# bound END CAP prints the smaller of CAP and the seconds until END, and fails once there are none.
+bound() {
+  local s
+  s="$(left "$1")" || return 1
+  echo $((s < $2 ? s : $2))
+}
+# stop_replay NS END signals a study's replay in its collector and confirms it exited, within 95 s and before END.
+# A study that stops mid-cell leaves its replay running under nohup, and rows it appends after the copy would be lost.
+stop_replay() {
+  local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped" b
+  local end=$(($(date +%s) + 95))
+  ((end > $2)) && end=$2
+  while b="$(bound "$end" 15)"; do
+    if [[ "$(within "$b" -n "$1" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
+      return 0
+    fi
+    b="$(bound "$end" 15)" || return 1
+    within "$b" -n "$1" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    sleep 5
+  done
+  return 1
+}
+# fail_running_cells STUDY_DIR WHY marks a cell still recorded as running failed, so no verdict reads its partial rows.
+fail_running_cells() {
+  local c
+  for c in "$1"/cells/*/cell.json; do
+    [[ -e "$c" ]] || continue
+    python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+if d.get("outcome") == "running":
+    d["outcome"] = "failed: " + sys.argv[2]
+    json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$c" "$2" || return 1
+  done
+}
+# saved STUDY_DIR FILE succeeds when the runner itself already copied FILE out, as a cell it recorded complete.
+# A complete cell's rows were copied and checked against the collector's hash, and a failed cell's copy may be cut short.
+saved() {
+  local b=$2
+  b=${b#live-}
+  b=${b#raw-}
+  b=${b#replay-}
+  python3 -c 'import json,sys
+sys.exit(0 if json.load(open(sys.argv[1])).get("outcome") == "complete" else 1)' "$1/cells/${b%%.*}/cell.json" 2>/dev/null
+}
+# export_collector NS DEST STUDY_DIR END copies a stopped study's rows, row sidecars, replay logs and exit codes out of
+# its collector, all before END.
+# A routing study that stops mid-cell exports nothing itself, and its completed requests are then only in the
+# collector's live rows, which the collector's deletion would take with it.
+# The live rows go first and a complete cell's files are skipped, so a short window copies what exists nowhere else.
+# It succeeds without copying when the study never created a collector.
+# A replay that could not be confirmed stopped still has its rows copied, since the session destroys the cluster and
+# the collector with it, but the export is marked PARTIAL and the call returns 2, so no cell built on it is complete.
+# It returns 3 when END came first, and 1 when a call failed.
+export_collector() {
+  local n files f b partial=""
+  b="$(bound "$4" 30)" || return 3
+  n="$(within "$b" -n "$1" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || return 1
+  [[ -n "$n" ]] || return 0
+  if ! stop_replay "$1" "$4"; then
+    left "$4" >/dev/null || return 3
+    partial=1
+    mkdir -p "$2"
+    echo "partial: the replay could not be confirmed stopped, so these rows may end mid-write and miss any written after" \
+      >"$2/PARTIAL"
+  fi
+  b="$(bound "$4" 60)" || return 3
+  # shellcheck disable=SC2016
+  files="$(within "$b" -n "$1" exec collector -- sh -c \
+    'cd /study && for f in live-raw-*.jsonl raw-*.jsonl* replay-*.log replay-*.rc; do [ -e "$f" ] && echo "$f"; done; true' \
+    2>>"$OUT/run.log")" || return 1
+  mkdir -p "$2"
+  for f in $files; do
+    saved "$3" "$f" && continue
+    # A file already exported is whole, since each copy lands under a temporary name and is renamed only once complete,
+    # so a second export copies only what the first could not.
+    [[ -s "$2/$f" ]] && continue
+    b="$(bound "$4" 60)" || return 3
+    within "$b" -n "$1" cp "collector:/study/$f" "$2/.$f.part" >>"$OUT/run.log" 2>&1 || { rm -f "$2/.$f.part"; return 1; }
+    mv "$2/.$f.part" "$2/$f"
+  done
+  [[ -z "$partial" ]] || return 2
+}

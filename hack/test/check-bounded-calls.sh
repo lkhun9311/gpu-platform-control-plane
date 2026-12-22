@@ -5,12 +5,13 @@
 # iterations instead of seconds spends the teardown reserve a slow API takes from it.
 # Fixed one call at a time, the same defect came back in the next call reviewed, so this checks the whole class.
 #
-# It reads the GPU case's runner, every runner it starts (the two studies, Triton and Open WebUI) and their shared
-# collector settings, and fails on:
+# It reads the GPU case's runner, every runner it starts (the two studies, Triton and Open WebUI), its shared export
+# code, the export the session runs before the destroy, and the studies' shared collector settings, and fails on:
 #   - a k() wrapper that does not kill kubectl at a wall-clock bound tied to CALL_END
 #   - a kubectl, aws or curl call that does not go through k() and is not under timeout
 #   - a loop counted in iterations, such as `for _ in $(seq 1 60)` or `for try in 1 2 3`
 #   - a while or until loop that never reads the clock, so nothing but its condition ends it
+#   - a timeout around a shell that runs k, which kills the shell and leaves kubectl running under k's own timeout
 # A loop that cannot stall the session for another reason is allowed only with that reason below.
 # An allowance that matches nothing fails too, so the list cannot outlive the code it excuses.
 # It then runs each runner's k() against a kubectl that never returns, to show the bound holds and not only that it
@@ -26,6 +27,8 @@ FILES=(
 	hack/eks-serve/prefix-route-study/collector.env
 	hack/eks-serve/gpu-case/triton.sh
 	hack/eks-serve/gpu-case/owui-eks.sh
+	hack/eks-serve/gpu-case/collector-lib.sh
+	hack/eks-serve/gpu-case/export-left.sh
 )
 
 # file<TAB>loop header, stripped<TAB>why it cannot stall the paid session.
@@ -94,6 +97,9 @@ for f in files:
             if s.endswith("}") and (s == "}" or s.startswith("k()")):
                 in_k = False
             continue
+        # A second timeout around k kills the shell, not the kubectl k's own timeout started in another process group.
+        if re.search(r"\btimeout\b[^|;&]*\b(bash|sh)\s+-c\b", s) or re.search(r"\bexport\s+-f\b[^#]*\bk\b", s):
+            failures.append(f"{f}:{i}: a timeout around a shell that runs k, or k exported to one: {s}")
         for tool in ("kubectl", "aws", "curl"):
             if re.search(r"(^|[\s;|&(`])" + tool + r"\s", s) and not re.search(r'timeout\s+("[^"]*"|\S+)\s+' + tool + r"\b", s):
                 failures.append(f"{f}:{i}: {tool} outside k() and not under timeout: {s}")
@@ -127,36 +133,58 @@ sys.exit(1 if failures else 0)
 PY
 static=$?
 
-# Each runner's k() against a kubectl that never returns: once past CALL_END, once past K_CAP, once with no time left.
+# Each runner's k() against a kubectl that ignores TERM and never returns: once past CALL_END, once past K_CAP, once
+# with no time left, and through within() where a runner has one.
+# The call runs inside a command substitution, as the runners read most calls, so a kubectl that outlived its bound
+# would hold the substitution open; and after it the kubectl must be gone, not left writing during the cleanup.
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
-printf '#!/bin/sh\necho called >>"$CALLED"\nexec sleep 300\n' >"$WORK/bin/kubectl"
+cat >"$WORK/bin/kubectl" <<'EOF'
+#!/bin/sh
+echo $$ >>"$CALLED"
+exec python3 -c 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); signal.signal(signal.SIGHUP, signal.SIG_IGN); time.sleep(300)'
+EOF
 chmod +x "$WORK/bin/kubectl"
 live=0
 for f in "${FILES[@]}"; do
 	grep -q '^k() {' "$f" || continue
-	awk '/^k\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^k\(\) \{.*\}$/ { exit }' "$f" >"$WORK/k.sh"
-	for c in "end 2 300" "cap 300 2" "none -1 300"; do
-		read -r what end cap <<<"$c"
+	# A runner that sources the GPU case's collector-lib.sh takes its within() from there.
+	srcs=("$f")
+	grep -q 'collector-lib\.sh' "$f" && srcs+=(hack/eks-serve/gpu-case/collector-lib.sh)
+	{
+		awk '/^k\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^k\(\) \{.*\}$/ { exit }' "$f"
+		awk '/^within\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^within\(\) \{.*\}$/ { exit }' "${srcs[@]}"
+	} >"$WORK/k.sh"
+	cases=("k end 2 300" "k cap 300 2" "k none -1 300")
+	grep -q '^within() {' "$WORK/k.sh" && cases+=("within shorter 300 300")
+	for c in "${cases[@]}"; do
+		read -r via what end cap <<<"$c"
 		: >"$WORK/called"
 		t0=$SECONDS
-		PATH="$WORK/bin:$PATH" CALLED="$WORK/called" CONTEXT=stub timeout 10 bash -c '
+		PATH="$WORK/bin:$PATH" CALLED="$WORK/called" CONTEXT=stub OUT="$WORK" timeout 20 bash -c '
 			. "$1"
 			CALL_END=$(($(date +%s) + $2))
 			K_CAP=$3
-			k get pods
-		' _ "$WORK/k.sh" "$end" "$cap" >/dev/null 2>&1
+			if [[ "$4" == within ]]; then out="$(within 2 get pods)"; else out="$(k get pods)"; fi
+		' _ "$WORK/k.sh" "$end" "$cap" "$via" >/dev/null 2>&1
 		rc=$?
 		took=$((SECONDS - t0))
+		alive=""
+		for p in $(cat "$WORK/called"); do
+			if kill -0 "$p" 2>/dev/null; then
+				alive+=" $p"
+				kill -9 "$p" 2>/dev/null
+			fi
+		done
 		case "$what" in
 			none) [[ ! -s "$WORK/called" && "$rc" != 0 && $took -le 2 ]] ;;
-			*) [[ "$rc" != 0 && $took -le 5 ]] ;;
+			*) [[ "$rc" != 0 && $took -le 6 && -z "$alive" ]] ;;
 		esac
 		if (($? == 0)); then
-			echo "   ok: $f: k() with $what ended in $took s with $rc"
+			echo "   ok: $f: $via with $what ended in $took s with $rc, and no kubectl outlived it"
 		else
-			echo "   FAIL: $f: k() with $what took $took s and ended with $rc"
+			echo "   FAIL: $f: $via with $what took $took s, ended with $rc, kubectl still running:${alive:- none}"
 			live=$((live + 1))
 		fi
 	done

@@ -287,7 +287,7 @@ class EmbeddedProgramsTest(unittest.TestCase):
         here = os.path.dirname(os.path.abspath(__file__))
         with open(os.path.join(here, "..", "gpu-case", "run.sh")) as f:
             text = f.read()
-        program = re.search(r'foreign="\$\(k get gpuquotapolicy -o json[^|]*\| python3 -c \'(.*?)\'\)"', text, re.S).group(1)
+        program = re.search(r'foreign="\$\((?:CALL_END=\$hand_end )?k get gpuquotapolicy -o json[^|]*\| python3 -c \'(.*?)\'\)"', text, re.S).group(1)
         items = [{"metadata": {"name": n}, "spec": {"tenant": t}} for n, t in (
             ("prefix-study-premium", "premium-1"), ("pool-premium-1", "premium-1"), ("pool-standard-noisy", "standard-noisy"),
             ("other-team", "team-b"), ("old-noisy", "standard-noisy"), ("pool-experiment", "premium-1"))]
