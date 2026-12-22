@@ -81,6 +81,9 @@ premium_held=""
 # beside the first one's.
 # A collector that cannot be released sets collector_left, and every later study refuses to start.
 collector_left=""
+# A stopped study whose export did not confirm its replay stopped sets replay_left: that replay may still be sending
+# through the gateway to the routing or pool engines, so no later phase that uses them starts.
+replay_left=""
 release_collector() {
   if CALL_END=$2 within "$RELEASE_TAIL" -n "$1" delete pod collector --ignore-not-found --wait=true --timeout=120s \
     >>"$OUT/run.log" 2>&1; then
@@ -129,6 +132,8 @@ release_study_collector() {
   fi
   # A study that never created a collector (4) has nothing to export, and the deletion below finds nothing either.
   ((rc == 0 || rc == 4)) && { release_collector "$1" "$((STUDY_DEADLINE - $3))"; return; }
+  # Only an export that returned 0 confirmed the stop, so any other status may leave the replay running.
+  [[ -n "$stopped" ]] && replay_left="$1"
   case "$rc" in
     2) why="the replay could not be confirmed stopped, so the collector was kept with it" ;;
     3) why="the reserve ran out before the rows were copied out, so the collector was kept" ;;
@@ -193,6 +198,16 @@ owners_idle() {
   return 1
 }
 release_routing_collector() { release_study_collector prefix-route-collector "$EXDIR/prefix-route-study" "$1" "$2"; }
+# replay_guard PHASE refuses a phase after a replay was left unconfirmed, since it would share the gateway or the engines
+# that replay may still be using, and its numbers would include that load.
+# Every phase calls it first except Triton, which reaches its own engines without the gateway after the routing
+# engines' Pods are gone; check-gpucase-pool-phase.sh holds every phase of the case statement to this.
+replay_guard() {
+  [[ -z "$replay_left" ]] && return 0
+  summary+=("$1: not started, the replay in $replay_left was not confirmed stopped and may still use the gateway and engines")
+  failed=1
+  return 1
+}
 collector_guard() {
   [[ -z "$collector_left" ]] && return 0
   summary+=("$1: not started, the collector in $collector_left could not be released, and the gate sized room for one")
@@ -288,6 +303,7 @@ for phase in $PHASES; do
   case "$phase" in
     routing)
       admit routing || continue
+      replay_guard routing || continue
       if [[ -n "$pool_cards_held" ]]; then
         summary+=("routing: not started, $pool_cards_held")
         failed=1
@@ -324,6 +340,7 @@ for phase in $PHASES; do
       ;;
     routing2x2)
       admit routing2x2 || continue
+      replay_guard routing2x2 || continue
       if [[ -n "$pool_cards_held" ]]; then
         summary+=("routing2x2: not started, $pool_cards_held")
         failed=1
@@ -367,6 +384,7 @@ for phase in $PHASES; do
       ;;
     owui)
       admit owui || continue
+      replay_guard owui || continue
       cards_guard owui "$(($(date +%s) + CARDS_GUARD_S))" || continue
       end=$(($(runner_end owui) - TEARDOWN_RESERVE))
       if CONTEXT="$CONTEXT" OUT="$OUT/owui" DEADLINE="$end" EXDIR="$EXDIR" bash "$HERE/owui-eks.sh" >>"$OUT/run.log" 2>&1; then
@@ -419,6 +437,7 @@ for phase in $PHASES; do
       ;;
     pool)
       admit pool || continue
+      replay_guard pool || continue
       collector_guard pool || continue
       cards_guard pool "$(($(date +%s) + CARDS_GUARD_S))" || continue
       # The runner's own work ends TEARDOWN_RESERVE before its end, which leaves the cards' handoff after it and the

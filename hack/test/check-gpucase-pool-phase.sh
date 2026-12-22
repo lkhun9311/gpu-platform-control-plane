@@ -242,6 +242,13 @@ if [[ -n "${ROUTING_STOPS:-}" ]]; then
 fi
 EOF
 printf 'print("verdict: stub")\n' >"$TREE/hack/eks-serve/gpu-case/score_routing.py"
+# Open WebUI's phase records that it ran; its prestart, before any phase, records nothing.
+cat >"$TREE/hack/eks-serve/gpu-case/owui-eks.sh" <<'EOF'
+#!/usr/bin/env bash
+[[ "${1:-}" == prestart ]] && exit 0
+touch "$WORK_CASE/owui-saw"
+exit 1
+EOF
 chmod +x "$TREE"/hack/eks-serve/*/run.sh
 
 # run_case NAME PHASES POLICIES...: runs run.sh with the stub cluster holding POLICIES and prints its exit status.
@@ -587,6 +594,37 @@ x="$WORK/partial-kept/ex/prefix-route-study/collector-export"
 [[ -e "$x/PARTIAL" ]] && ! grep -q -- "-n prefix-route-collector delete pod collector" "$WORK/partial-kept/calls" &&
 	ok "a replay never confirmed stopped leaves the export PARTIAL and the collector kept" ||
 	bad "a replay never confirmed stopped: PARTIAL $([[ -e "$x/PARTIAL" ]] && echo kept || echo removed)"
+
+say "no phase starts on the gateway or engines a replay not confirmed stopped may still be using"
+# The routing replay ignores every signal, so the export ends PARTIAL and the collector is kept with the replay in it.
+# Mutation that turns these red: drop the replay guard from the owui or the pool phase.
+for next in owui pool routing2x2; do
+	ROUTING_REPLAY_STUCK=1 ROUTING_STOPS=1 run_case "replay-left-$next" "routing $next" >/dev/null
+	d="$WORK/replay-left-$next"
+	if [[ ! -e "$d/owui-saw" && ! -e "$d/pool-saw.txt" ]] &&
+		grep -q "$next: not started, the replay in prefix-route-collector was not confirmed stopped" "$d/ex/gpu-case/verdict.txt"; then
+		ok "$next was not started, and the verdict says the replay may still be running"
+	else
+		bad "$next after an unconfirmed stop: $(cat "$d/ex/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict')"
+	fi
+done
+# A routing2x2 after routing is refused by the session, so its line above is the replay guard's, not the shared directory's.
+# A stop the export confirmed leaves nothing running, so Open WebUI starts as before.
+ROUTING_STOPS=1 run_case replay-stopped-owui "routing owui" >/dev/null
+[[ -e "$WORK/replay-stopped-owui/owui-saw" ]] && ok "after a confirmed stop Open WebUI started" ||
+	bad "after a confirmed stop Open WebUI did not start: $(cat "$WORK/replay-stopped-owui/ex/gpu-case/verdict.txt")"
+# The rule is pinned once over every phase run.sh knows: each guards first, or is named here with why it need not.
+# Triton runs its own engines in its own namespace, reaches them without the gateway, and deletes the routing engines
+# and waits for their Pods to go before it starts, so a replay left running reaches no engine of its.
+unguarded=""
+for phase in $(sed -nE 's/^    ([a-z0-9]+)\)$/\1/p' hack/eks-serve/gpu-case/run.sh); do
+	[[ "$phase" == triton ]] && continue
+	awk -v p="$phase" '$0 == "    " p ")" { getline a; getline b; exit !(a ~ /admit / && b == "      replay_guard " p " || continue") }' \
+		hack/eks-serve/gpu-case/run.sh || unguarded+=" $phase"
+done
+phases_seen=$(sed -nE 's/^    ([a-z0-9]+)\)$/\1/p' hack/eks-serve/gpu-case/run.sh | tr '\n' ' ')
+[[ -z "$unguarded" && "$phases_seen" == *"owui "* && "$phases_seen" == *"pool "* ]] &&
+	ok "every phase but Triton checks the replay first: $phases_seen" || bad "phases without the replay guard:$unguarded (saw: $phases_seen)"
 
 say "the last export copies a replay it cannot stop as PARTIAL, inside a window shorter than the stop's 95 s"
 # The case kept the collector with nothing copied, and the session's last try has 90 s, less than the stop's own budget.
