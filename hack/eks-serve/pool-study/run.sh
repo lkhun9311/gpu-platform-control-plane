@@ -104,7 +104,7 @@ within() {
 # The partial name keeps every reader of raw.jsonl from counting these rows as a cell's.
 # A copy that fails leaves an earlier one in place rather than an empty file.
 save_live_rows() {
-  [[ -n "${REPLAY_NAME:-}" && "${COLLECTOR_GONE:-}" != 1 ]] || return 0
+  [[ -n "${REPLAY_NAME:-}" ]] || return 0
   if within 60 -n "$COLLECTOR_NS" cp "collector:/study/live-raw-$REPLAY_NAME.jsonl" "$D/.live-raw.copy" >>"$OUT/run.log" 2>&1 &&
     [[ -s "$D/.live-raw.copy" ]]; then
     mv "$D/.live-raw.copy" "$D/live-raw.partial.jsonl"
@@ -118,41 +118,35 @@ save_live_rows() {
 # The replay runs under nohup, so a runner that stops without this leaves it sending the cell's requests, with the
 # premium tenant's key, into whatever phase runs next.
 # The pattern's bracket keeps pgrep from matching the shell that runs it.
-# It returns 1 when the replay could not be confirmed stopped, and 2 when the collector was kept with the replay in it.
+# It returns 0 once the replay is confirmed stopped, and 2 when it outlived every signal, with the collector kept.
+# Deleting the collector would end such a replay, but would also take every row it wrote after the copy below, so the
+# collector stays for the GPU case, whose export confirms the replay stopped before its final copy or marks it PARTIAL.
 cancel_replay() {
   [[ "${REPLAY_STARTED:-0}" == 1 ]] || return 0
   local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped"
-  local deadline=$((SECONDS + CANCEL_S))
+  local deadline=$((SECONDS + CANCEL_S)) sig
   while ((SECONDS < deadline)); do
     # Only an explicit "stopped" counts, so a collector without pgrep or an exec that fails is never read as no replay.
     if [[ "$(within 15 -n "$COLLECTOR_NS" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
       REPLAY_STARTED=0
       return 0
     fi
-    within 15 -n "$COLLECTOR_NS" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    # TERM first lets the replay end its rows cleanly; KILL in the second half ends one that ignores TERM.
+    sig=TERM
+    ((deadline - SECONDS < CANCEL_S / 2)) && sig=KILL
+    within 15 -n "$COLLECTOR_NS" exec collector -- pkill "-$sig" -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
     sleep 1
   done
-  # Deleting the collector ends every process in it, so it is the last resort once the replay ignores its signal.
-  # It also deletes the live rows, so a copy that fails keeps the collector for the GPU case to export from, and the
-  # cell is failed here, since a stop on a TERM never passes through fail_cell.
-  if ! save_live_rows; then
-    [[ -e "$D/cell.json" ]] && python3 -c 'import json,sys
+  save_live_rows || log "the live rows could not be copied out; they stay in the kept collector"
+  [[ -e "$D/cell.json" ]] && python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 if not str(d.get("outcome", "")).startswith("failed"):
-    d["outcome"] = "failed: the replay ignored its signal and its live rows could not be copied out"
+    d["outcome"] = "failed: the replay outlived its signals, so the collector was kept with it"
 json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$D/cell.json"
-    # Marked so the stop after a fail_cell says so too, rather than spending another CANCEL_S on the same replay.
-    REPLAY_STARTED=0
-    REPLAY_KEPT=1
-    return 2
-  fi
-  if within 150 -n "$COLLECTOR_NS" delete pod collector --wait=true --timeout=120s >>"$OUT/run.log" 2>&1; then
-    COLLECTOR_GONE=1
-    log "the replay did not stop within ${CANCEL_S} s, so the collector was deleted"
-    REPLAY_STARTED=0
-    return 0
-  fi
-  return 1
+  # Marked so the stop after a fail_cell says so too, rather than spending another CANCEL_S on the same replay.
+  REPLAY_STARTED=0
+  REPLAY_KEPT=1
+  return 2
 }
 stop() {
   CALL_END=$STUDY_DEADLINE
@@ -162,8 +156,7 @@ stop() {
   cancel_replay || rc=$?
   [[ "${REPLAY_KEPT:-}" == 1 ]] && rc=2
   case "$rc" in
-    1) why+="; the replay in the collector could not be confirmed stopped" ;;
-    2) why+="; the replay ignored its signal and its live rows could not be copied out, so the collector was kept with the replay in it" ;;
+    2) why+="; the replay outlived its signals, so the collector was kept with the replay in it for the GPU case's export" ;;
   esac
   save_live_rows || true
   printf '%s\n' "$why" >"$OUT/STOPPED"
@@ -209,7 +202,8 @@ print(p["metadata"]["name"], p["metadata"]["uid"], p.get("status", {}).get("podI
 live_count() {
   pods_json "$1" | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["items"] if p.get("status",{}).get("phase") not in ("Succeeded","Failed")))'
 }
-metrics_of() { timeout 12 kubectl --context "$CONTEXT" -n "$COLLECTOR_NS" exec collector -- wget -qO- -T 10 "http://$1/metrics"; }
+# metrics_of HOST:PORT reads an engine's /metrics through the collector, within 12 s and before CALL_END.
+metrics_of() { within 12 -n "$COLLECTOR_NS" exec collector -- wget -qO- -T 10 "http://$1/metrics"; }
 # engine_idle IP LIMIT succeeds once the engine reports nothing running or waiting for ten reads in a row.
 engine_idle() {
   local ip=$1 limit=$2 quiet=0 t0=$SECONDS
@@ -463,7 +457,6 @@ fail_cell() {
     stop_sampler
     cancel_replay || log "cell $name: the replay could not be confirmed stopped before its rows were copied"
     for f in "raw-$name.jsonl:raw.jsonl" "replay-$name.log:replay.log"; do
-      [[ "${COLLECTOR_GONE:-}" == 1 ]] && break
       within 60 -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
     done
   fi

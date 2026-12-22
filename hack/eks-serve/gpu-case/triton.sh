@@ -337,7 +337,9 @@ run_cell() {
   # On 2026-12-08 that failed all 600 Triton requests of round 1 with HTTP 500.
   # A completion takes the prompt as it is, with no chat template on either server, so both see the same tokens.
   # GPUCASE_PROMPT_LOG makes the patched client log each prompt's sha256, so the scorer can show both arms got the same.
-  timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- env GPUCASE_PROMPT_LOG="/tmp/bench/$cell.prompts" \
+  # The client's run goes through k, whose cap is raised to the cell's budget, so it ends by that budget and DEADLINE and
+  # is killed if it ignores its TERM.
+  K_CAP=$budget k -n "$NS" exec "client-$cnode" -- env GPUCASE_PROMPT_LOG="/tmp/bench/$cell.prompts" \
     "${BENCH[@]}" --backend openai --base-url "http://$target.$NS.svc:8000" \
     --endpoint /v1/completions --model "$served" --tokenizer "$tokenizer" --dataset-name random \
     --random-input-len "$input_len" --random-output-len "$output_len" --num-prompts "$prompts" --max-concurrency "$c" \

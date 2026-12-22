@@ -8,7 +8,9 @@
 # It reads the GPU case's runner, every runner it starts (the two studies, Triton and Open WebUI), its shared export
 # code, the export the session runs before the destroy, and the studies' shared collector settings, and fails on:
 #   - a k() wrapper that does not kill kubectl at a wall-clock bound tied to CALL_END
-#   - a kubectl, aws or curl call that does not go through k() and is not under timeout
+#   - a kubectl call outside k(), even under its own timeout, which neither stops at CALL_END nor kills a kubectl that
+#     ignores its TERM
+#   - an aws or curl call that is not under timeout
 #   - a loop counted in iterations, such as `for _ in $(seq 1 60)` or `for try in 1 2 3`
 #   - a while or until loop that never reads the clock, so nothing but its condition ends it
 #   - a timeout around a shell that runs k, which kills the shell and leaves kubectl running under k's own timeout
@@ -35,7 +37,7 @@ FILES=(
 ALLOW="$(
 	cat <<'EOF'
 hack/eks-serve/pool-study/run.sh	(while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &	the sampler runs beside the replay and every path out of a cell stops it with stop_sampler, and each tick's reads are k calls
-hack/eks-serve/prefix-route-study/run.sh	while [[ ! -f "$D/.stop-sampling" ]]; do	the sampler runs beside the replay and every path out of a cell touches .stop-sampling, and each tick's reads are k calls or timeout-bounded
+hack/eks-serve/prefix-route-study/run.sh	while [[ ! -f "$D/.stop-sampling" ]]; do	the sampler runs beside the replay and every path out of a cell touches .stop-sampling, and each tick's reads are k calls
 hack/eks-serve/prefix-route-study/run.sh	for try in 1 2 3; do	retry3 and collector_sha256 try a k call three times with 10 s pauses, and k refuses once CALL_END has passed
 hack/eks-serve/gpu-case/triton.sh	for round in $(seq 1 "$ROUNDS"); do	a round of work, not a wait: each round starts only when left() covers its whole budget, and every call in it ends by DEADLINE
 hack/eks-serve/gpu-case/triton.sh	for sweep in $(seq 1 "$SWEEPS"); do	a sweep of work inside a round that left() admitted, whose clients run under timeout of their cell's budget and whose calls end by DEADLINE
@@ -100,7 +102,9 @@ for f in files:
         # A second timeout around k kills the shell, not the kubectl k's own timeout started in another process group.
         if re.search(r"\btimeout\b[^|;&]*\b(bash|sh)\s+-c\b", s) or re.search(r"\bexport\s+-f\b[^#]*\bk\b", s):
             failures.append(f"{f}:{i}: a timeout around a shell that runs k, or k exported to one: {s}")
-        for tool in ("kubectl", "aws", "curl"):
+        if re.search(r"(^|[\s;|&(`])kubectl\s", s):
+            failures.append(f"{f}:{i}: kubectl outside k(), so no wall-clock bound or kill owns it: {s}")
+        for tool in ("aws", "curl"):
             if re.search(r"(^|[\s;|&(`])" + tool + r"\s", s) and not re.search(r'timeout\s+("[^"]*"|\S+)\s+' + tool + r"\b", s):
                 failures.append(f"{f}:{i}: {tool} outside k() and not under timeout: {s}")
         if is_count(s) and not allowed(f, s):
@@ -155,9 +159,12 @@ for f in "${FILES[@]}"; do
 	{
 		awk '/^k\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^k\(\) \{.*\}$/ { exit }' "$f"
 		awk '/^within\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^within\(\) \{.*\}$/ { exit }' "${srcs[@]}"
+		awk '/^metrics_of\(\) \{/ { inside = 1 } inside { print } inside && /^\}$|^metrics_of\(\) \{.*\}$/ { exit }' "$f"
 	} >"$WORK/k.sh"
 	cases=("k end 2 300" "k cap 300 2" "k none -1 300")
 	grep -q '^within() {' "$WORK/k.sh" && cases+=("within shorter 300 300")
+	# A metrics read ends by its own short bound, and makes no call at all once CALL_END has passed.
+	grep -q '^metrics_of() {' "$WORK/k.sh" && cases+=("metrics_of own 300 300" "metrics_of none -1 300")
 	for c in "${cases[@]}"; do
 		read -r via what end cap <<<"$c"
 		: >"$WORK/called"
@@ -166,7 +173,11 @@ for f in "${FILES[@]}"; do
 			. "$1"
 			CALL_END=$(($(date +%s) + $2))
 			K_CAP=$3
-			if [[ "$4" == within ]]; then out="$(within 2 get pods)"; else out="$(k get pods)"; fi
+			case "$4" in
+				within) out="$(within 2 get pods)" ;;
+				metrics_of) out="$(metrics_of engine:8000)" ;;
+				*) out="$(k get pods)" ;;
+			esac
 		' _ "$WORK/k.sh" "$end" "$cap" "$via" >/dev/null 2>&1
 		rc=$?
 		took=$((SECONDS - t0))
@@ -179,6 +190,7 @@ for f in "${FILES[@]}"; do
 		done
 		case "$what" in
 			none) [[ ! -s "$WORK/called" && "$rc" != 0 && $took -le 2 ]] ;;
+			own) [[ "$rc" != 0 && $took -le 17 && -z "$alive" ]] ;;
 			*) [[ "$rc" != 0 && $took -le 6 && -z "$alive" ]] ;;
 		esac
 		if (($? == 0)); then

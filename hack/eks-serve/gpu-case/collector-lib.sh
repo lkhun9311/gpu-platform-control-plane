@@ -25,14 +25,19 @@ bound() {
 # A study that stops mid-cell leaves its replay running under nohup, and rows it appends after the copy would be lost.
 stop_replay() {
   local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped" b
-  local end=$(($(date +%s) + 95))
+  local start end sig
+  start=$(date +%s)
+  end=$((start + 95))
   ((end > $2)) && end=$2
   while b="$(bound "$end" 15)"; do
     if [[ "$(within "$b" -n "$1" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
       return 0
     fi
     b="$(bound "$end" 15)" || return 1
-    within "$b" -n "$1" exec collector -- pkill -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    # TERM first lets the replay end its rows cleanly; KILL after 45 s ends one that ignores TERM.
+    sig=TERM
+    (($(date +%s) - start >= 45)) && sig=KILL
+    within "$b" -n "$1" exec collector -- pkill "-$sig" -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
     sleep 5
   done
   return 1

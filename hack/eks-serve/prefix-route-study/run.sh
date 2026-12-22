@@ -190,10 +190,18 @@ print(p["metadata"]["name"], p["metadata"]["uid"], p.get("status", {}).get("podI
 engine_pods_json() { k -n "$NS" get pod -l "app.kubernetes.io/instance=$1" -o json; }
 gateway_pods_json() { k -n "$GW_NS" get pod -l app.kubernetes.io/component=gateway -o json; }
 
+# within SECS ARGS... runs k ARGS with its cap lowered to SECS, so k's own timeout ends the kubectl after SECS.
+# A second timeout around k would kill only the shell, and leave the kubectl running and holding its output open.
+within() {
+  local secs=$1
+  shift
+  ((secs < K_CAP)) || secs=$K_CAP
+  K_CAP=$secs k "$@"
+}
+# metrics_of HOST:PORT [SECS] reads an engine's /metrics through the collector, within SECS + 1 s and before CALL_END.
 metrics_of() {
   local secs="${2:-10}"
-  timeout "$((secs + 1))" kubectl --context "$CONTEXT" -n "$COLLECTOR_NS" exec collector -- \
-    wget -qO- -T "$secs" "http://$1/metrics"
+  within "$((secs + 1))" -n "$COLLECTOR_NS" exec collector -- wget -qO- -T "$secs" "http://$1/metrics"
 }
 
 # engine_load prints exactly one line: running + waiting from an engine's /metrics, or "-" when unreadable.

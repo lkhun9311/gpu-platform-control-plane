@@ -78,8 +78,9 @@ chmod +x "$WORK/kbin/kubectl"
 fn k >"$WORK/k.sh"
 grep -q "^k() {" "$WORK/k.sh" || bad "k was not extracted from $SRC; the checks that use it test nothing"
 # The replay stands in for the one in the collector: a process the runner did not start, which only an exec reaches.
-# HOW is TERM, HUP, error or stop, or one of three stops whose replay survives its signal: "ignored", where the collector
-# is then deleted, "stall", where every exec takes 5 s, and "nocopy", where the live rows cannot be copied out.
+# HOW is TERM, HUP, error or stop; "ignored", whose replay ignores TERM and ends on KILL; or one whose replay outlives
+# every signal: "stuck", "stall", where every exec takes 5 s, "nocopy", where the live rows cannot be copied out too, and
+# "failcell", where a failed cell runs the cancellation.
 # CANCEL_S is set to 6 s here, so the cancel's bound is reached in one round of the stalled calls.
 end_with() {
 	local d="$WORK/$1"
@@ -98,7 +99,8 @@ end_with() {
 			[[ "$MODE" == stall ]] && { sleep 5; return 1; }
 			case "$*" in
 				*pgrep*) if kill -0 "$(cat "$D/replay.pid")" 2>/dev/null; then echo running; else echo stopped; fi ;;
-				*pkill*) [[ "$MODE" == ignored || "$MODE" == nocopy || "$MODE" == failcell ]] || kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
+				*"pkill -KILL"*) [[ "$MODE" == stuck || "$MODE" == nocopy || "$MODE" == failcell ]] || kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
+				*pkill*) [[ "$MODE" == ignored || "$MODE" == stuck || "$MODE" == nocopy || "$MODE" == failcell ]] || kill "$(cat "$D/replay.pid")" 2>/dev/null || true ;;
 			esac
 		}
 		in_collector() { fake_exec "$@"; }
@@ -130,7 +132,7 @@ end_with() {
 	echo "$(cat "$d/cell/sampler.pid" 2>/dev/null) $(cat "$d/cell/replay.pid" 2>/dev/null)"
 }
 
-for how in TERM HUP error stop ignored stall; do
+for how in TERM HUP error stop ignored; do
 	say "the runner ends on $how during the replay"
 	t0=$SECONDS
 	read -r pid rpid <<<"$(end_with "$how")"
@@ -157,29 +159,32 @@ for how in TERM HUP error stop ignored stall; do
 		bad "the replay's live rows were not copied out before the runner ended"
 done
 
-say "a replay that survives its signal keeps its collector when its live rows could not be copied out"
-read -r _ rpid <<<"$(end_with nocopy)"
-if [[ ! -e "$WORK/nocopy/cell/collector-gone" ]]; then
-	ok "the collector was not deleted, so the GPU case can still export the rows"
-else
-	bad "the collector was deleted with the only copy of the live rows"
-fi
-grep -q "collector was kept" "$WORK/nocopy/out/STOPPED" 2>/dev/null && ok "STOPPED says: $(cat "$WORK/nocopy/out/STOPPED")" ||
-	bad "STOPPED does not say the collector was kept: $(cat "$WORK/nocopy/out/STOPPED" 2>/dev/null)"
-grep -q '"outcome": "failed: ' "$WORK/nocopy/cell/cell.json" && ok "the cell is marked failed" ||
-	bad "the cell is not marked failed: $(cat "$WORK/nocopy/cell/cell.json")"
-[[ -n "$rpid" ]] && kill "$rpid" 2>/dev/null
+grep -q "pkill -KILL" "$WORK/ignored/cell/calls" && ! grep -q "delete pod collector" "$WORK/ignored/cell/calls" &&
+	ok "a replay that ignored TERM was ended by KILL, and the collector was not deleted" ||
+	bad "a replay that ignored TERM: KILL $(grep -c "pkill -KILL" "$WORK/ignored/cell/calls") times, deletes $(grep -c "delete pod collector" "$WORK/ignored/cell/calls")"
 
-say "a failed cell whose replay survived its signal does not copy from the collector it deleted"
-t0=$SECONDS
-read -r _ rpid <<<"$(end_with failcell)"
-[[ -s "$WORK/failcell/out/STOPPED" ]] && ok "STOPPED says: $(cat "$WORK/failcell/out/STOPPED")" || bad "no STOPPED was written"
-((SECONDS - t0 <= 30)) && ok "it ended in $((SECONDS - t0)) s" || bad "it took $((SECONDS - t0)) s"
-del_at=$(grep -n "delete pod collector" "$WORK/failcell/cell/calls" 2>/dev/null | head -1 | cut -d: -f1)
-late=$( [[ -n "$del_at" ]] && tail -n +"$del_at" "$WORK/failcell/cell/calls" | grep -c " cp collector:" )
-[[ -n "$del_at" && "$late" == 0 ]] && ok "no copy was attempted after the collector was deleted (call $del_at)" ||
-	bad "the collector was deleted at call '$del_at' and '$late' copies followed it"
-[[ -n "$rpid" ]] && kill "$rpid" 2>/dev/null
+# A replay that outlives every signal may still be writing, so the collector is never deleted under it: a copy taken
+# before such a deletion would miss every row written after it, while the kept collector is exported by the GPU case.
+for how in stuck stall nocopy failcell; do
+	say "a replay that outlives its signals ($how) keeps its collector"
+	t0=$SECONDS
+	read -r _ rpid <<<"$(end_with "$how")"
+	((SECONDS - t0 <= 30)) && ok "it ended in $((SECONDS - t0)) s" || bad "it took $((SECONDS - t0)) s"
+	if ! grep -q "delete pod collector" "$WORK/$how/cell/calls" 2>/dev/null; then
+		ok "the collector was not deleted under a replay that may still be writing"
+	else
+		bad "the collector was deleted at call $(grep -n "delete pod collector" "$WORK/$how/cell/calls" | head -1 | cut -d: -f1)"
+	fi
+	grep -q "collector was kept" "$WORK/$how/out/STOPPED" 2>/dev/null && ok "STOPPED says: $(cat "$WORK/$how/out/STOPPED")" ||
+		bad "STOPPED does not say the collector was kept: $(cat "$WORK/$how/out/STOPPED" 2>/dev/null)"
+	grep -q '"outcome": "failed: ' "$WORK/$how/cell/cell.json" && ok "the cell is marked failed" ||
+		bad "the cell is not marked failed: $(cat "$WORK/$how/cell/cell.json")"
+	if [[ "$how" != nocopy ]]; then
+		[[ -s "$WORK/$how/cell/live-raw.partial.jsonl" ]] && ok "the live rows copied so far were kept as live-raw.partial.jsonl" ||
+			bad "the live rows were not copied out"
+	fi
+	[[ -n "$rpid" ]] && kill "$rpid" 2>/dev/null
+done
 
 say "a replay poll whose exec stalls ends by its bound, not the exec's"
 # The poll as the runner has it, with every exec stalling for 300 s and the poll's window ten seconds long.
@@ -202,8 +207,8 @@ rc=$?
 	bad "the poll ended with $rc after $((SECONDS - t0)) s"
 
 say "the cancel's bound fits the teardown reserve the session passes"
-# CANCEL_S of probes and one round of two 15 s calls past it, then the live rows' copy and the collector's deletion, each
-# bounded, and the stop's second copy.
+# CANCEL_S of probes and one round of two 15 s calls past it, then the live rows' copy, each bounded, and the stop's
+# second copy; the collector is no longer deleted under a replay that outlives its signals.
 cancel_s=$(sed -nE 's/^CANCEL_S=([0-9]+)$/\1/p' "$SRC")
 bounds=$(grep -oE 'within (60|150) ' "$SRC" | sort | uniq -c | tr -s ' ' | tr '\n' ';')
 # The longest stop is a failed cell's whose replay ignores its signal and whose live rows cannot be copied: the cancel
