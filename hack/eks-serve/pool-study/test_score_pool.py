@@ -112,6 +112,36 @@ class ScorePoolTest(unittest.TestCase):
         _, lines = sp.score_run(self.run)
         self.assertTrue(lines[0].startswith("verdict: premium TTFT p99 under Pooled2 mixed: lower in 1, higher in 2"), lines[0])
 
+    def test_a_block_whose_two_p99s_are_both_infinite_is_undefined_not_equal(self):
+        # Each arm left over 1% of premium requests unserved, so both p99s are infinitely slow and neither is lower.
+        # E1 needs higher in 3 of 3 and is contradicted only by a lower block, so this block neither supports nor contradicts it.
+        self.write_all()
+        for arm in sp.ARMS:
+            rows = rows_for(852, arm, contender_ms=3000.0 if arm == sp.POOLED else 5000.0)
+            premium = [r for r in rows if r["tenant"] == sp.PREMIUM]
+            for r in premium[: len(premium) // 50]:
+                r["httpStatus"] = 502
+            self.write(852, arm, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[0].startswith("verdict: premium TTFT p99 under Pooled2 mixed: lower in 0, higher in 2, "
+                                            "equal in 0, undefined in 1 of 3 blocks"), lines[0])
+        self.assertIn("852 | undefined, both inf | -2000.0", lines)
+        self.assertFalse(any(re.search(r"\bnan\b", x) for x in lines), lines)
+
+    def test_one_infinite_p99_is_a_measured_direction(self):
+        # An arm that left requests unserved is infinitely slow against one that served them, which is a direction.
+        self.write_all()
+        rows = rows_for(851, sp.POOLED, premium_ms=80.0, contender_ms=3000.0)
+        premium = [r for r in rows if r["tenant"] == sp.PREMIUM]
+        for r in premium[: len(premium) // 50]:
+            r["httpStatus"] = 502
+        self.write(851, sp.POOLED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[0].startswith("verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks"), lines[0])
+        self.assertIn("851 | +inf | -2000.0", lines)
+
     def test_a_tenant_reaching_another_tenants_card_makes_the_study_incomplete(self):
         # The dedicated arm's whole claim is that the premium tenant never reached the contender's engine.
         self.write_all()
