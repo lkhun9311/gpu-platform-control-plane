@@ -77,8 +77,9 @@ git worktree add -q --detach "$wt" HEAD >>"$LOG" 2>&1 || die "worktree"
 sed -i -e "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
   -e "s#targetRevision: \(main\|deploy\)\$#targetRevision: rehearse/train#" "$wt"/config/argocd/*.yaml
 # This checkout holds a placeholder where the digest goes, so the images come from the deploy branch, as on EKS.
+# A HEAD with operator or gateway source that CI has not built is refused, since no image matches its manifests.
 git fetch -q origin +deploy:refs/remotes/origin/deploy >>"$LOG" 2>&1 || die "could not fetch the deploy branch, which holds the image digests"
-deploy_pin_fill "$wt" origin/deploy >>"$LOG" 2>&1 || die "could not fill in the image digests from the deploy branch"
+deploy_pin_fill "$wt" HEAD origin/deploy >>"$LOG" 2>&1 || die "could not fill in the image digests from the deploy branch; see log.txt"
 git -C "$wt" grep -n "github.com/lkhun9311" -- config/argocd >>"$LOG" && die "an Application still names GitHub after the redirect"
 git -C "$wt" -c core.hooksPath=/dev/null commit -q -am "chore: point the argo applications at the local rehearsal daemon" >>"$LOG" 2>&1 || die "redirect commit"
 git branch -f rehearse/train "$(git -C "$wt" rev-parse HEAD)" >>"$LOG" 2>&1 || die "branch"

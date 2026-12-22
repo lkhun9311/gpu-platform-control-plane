@@ -43,7 +43,7 @@ Revert the change on `main` through a pull request; the next build deploys it, a
 
 To be faster, run `hack/rollback-deployment.sh <deploy commit>`, naming an earlier deployment from `git log --first-parent` on the branch.
 It adds a commit with that deployment's tree, so its manifests and images come back together, and it needs no force push.
-It refuses a tree whose images are placeholders.
+It refuses a commit that was never deployed, and a tree whose images are placeholders.
 That is what lies behind the first deployment when the branch was not seeded, so until there are two deployments, or one and a seed, only the revert on `main` works.
 `git revert` on the branch has no such check: on the first deployment it would deploy the placeholders, so do not use it to roll back.
 
@@ -103,10 +103,10 @@ Neither branch carries a digest that moves, so the step that offered the pin to 
 |---|---|---|
 | Argo CD on EKS | `main` | `deploy` |
 | `restart_operator_gate` in `hack/lib/restart-session.sh` | Takes the operator Application's revision and the digest at that revision. | The same, and the revision is a `deploy` commit. A registered stage's `RESTART_OPERATOR_REV` must name that commit. |
-| `hack/eks-gitops-runbook.sh apply` | Recorded the root's revision only. | Reads the root's, the operator's and the gateway's after the wait, records them in `deployed-revisions.txt`, and warns about each that does not include `main` as origin has it then, or that is a rollback. |
+| `hack/eks-gitops-runbook.sh apply` | Recorded the root's revision only. | Reads the root's, the operator's and the gateway's after the wait, records them in `deployed-revisions.txt` with their sync and health, and warns about each that is not Synced and Healthy, that does not include `main` as origin has it then, or that is a rollback. |
 | `hack/eks-gitops-runbook.sh serve-sync` | Asked for revision `main` by name. | Names none, so the Application's own branch syncs. |
 | `hack/m5a-ephemeral-runbook.sh` | Applied this checkout's `config/operator` to EKS. | Reads `config/` from `deploy`, before it creates anything, and stops when it cannot. |
-| `hack/test/rehearse-kueue-gitops.sh`, `rehearse-train-session.sh` | Read the digests from the refs they rehearse. | Fill a ref's placeholders from `deploy`, and stop when there is no such branch. |
+| `hack/test/rehearse-kueue-gitops.sh`, `rehearse-train-session.sh` | Read the digests from the refs they rehearse. | Fill a ref's placeholders with the images `deploy` records for the same operator and gateway source, and stop when there are none. |
 | `make deploy`, `make build-installer` | Replace the pin with `IMG`. | No change. |
 | Kind scripts that apply `config/operator` or `config/gateway` and then `kubectl set image` | Replace an image kind cannot pull. | No change. |
 | `hack/m5b-gateway-path.sh` | Never replaces the image, so its rollout fails on kind. | Still fails, naming the placeholder. |

@@ -9,7 +9,7 @@
 # The rollback holds: hack/record-deployment.sh refuses to write over it.
 # Naming the deployment that was rolled back ends it, and the main build that was refused can then be re-run.
 #
-# REMOTE (default origin) and DEPLOY_BRANCH (default deploy) are hack/record-deployment.sh's.
+# REMOTE (default origin), SOURCE_BRANCH (default main) and DEPLOY_BRANCH (default deploy) are hack/record-deployment.sh's.
 set -euo pipefail
 
 # shellcheck source=hack/lib/deploy-pin.sh
@@ -23,13 +23,14 @@ die() {
 [[ $# -eq 1 ]] || die "usage: hack/rollback-deployment.sh <deploy commit>"
 cd "$(git rev-parse --show-toplevel)"
 REMOTE="${REMOTE:-origin}"
+SOURCE_BRANCH="${SOURCE_BRANCH:-main}"
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-deploy}"
 
 git fetch -q --no-tags "$REMOTE" "+refs/heads/$DEPLOY_BRANCH:refs/record-deployment/deploy" || die "could not fetch $DEPLOY_BRANCH"
 tip="$(git rev-parse refs/record-deployment/deploy)"
 target="$(git rev-parse --verify -q "$1^{commit}")" || die "'$1' is not a commit in this repository"
-# The first-parent line is what was deployed; a main commit that is only a second parent never was.
-line="$(git rev-list --first-parent "$tip")" || die "could not read $DEPLOY_BRANCH's history"
+git fetch -q --no-tags "$REMOTE" "+refs/heads/$SOURCE_BRANCH:refs/record-deployment/source" || die "could not fetch $SOURCE_BRANCH"
+line="$(deploy_line refs/record-deployment/source "$tip")" || die "could not read $DEPLOY_BRANCH's history"
 grep -qx "$target" <<<"$line" || die "$target was never the tip of $DEPLOY_BRANCH"
 for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
   git show "$target:$file" | deploy_pin_read >/dev/null ||

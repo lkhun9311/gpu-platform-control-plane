@@ -72,6 +72,7 @@ GW="$(docker network inspect kind --format '{{range .IPAM.Config}}{{.Gateway}} {
 REPO_URL="git://$GW/$(basename "$REPO_DIR")"
 
 # main and dev hold a placeholder where the digest goes, so the images come from the deploy branch, as on EKS.
+# A ref with operator or gateway source that CI has not built is refused, since no image matches its manifests.
 git fetch -q origin +deploy:refs/remotes/origin/deploy >>"$LOG" 2>&1 || die "could not fetch the deploy branch, which holds the image digests"
 
 # point REF BRANCH: one commit on REF that redirects config/argocd to the daemon and to BRANCH, kept on BRANCH.
@@ -81,7 +82,7 @@ point() {
   git worktree add -q --detach "$wt" "$ref" >>"$LOG" 2>&1 || return 1
   sed -i -e "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
     -e "s#targetRevision: \(main\|deploy\)\$#targetRevision: $branch#" "$wt"/config/argocd/*.yaml
-  deploy_pin_fill "$wt" origin/deploy || return 1
+  deploy_pin_fill "$wt" "$ref" origin/deploy || return 1
   if git -C "$wt" grep -n "github.com/lkhun9311" -- config/argocd >>"$LOG"; then
     echo "an Application in $ref still names GitHub after the redirect"
     return 1

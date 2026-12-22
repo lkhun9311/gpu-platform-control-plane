@@ -142,7 +142,9 @@ try_once() {
   fi
 
   tree="$(pinned_tree "$SOURCE")" || die "could not pin the images in $SOURCE"
-  if [[ -n "$tip" && "$tree" == "$(git rev-parse "$tip^{tree}")" ]]; then
+  # Only for the commit already deployed: a new main commit with the same tree still has to enter the history,
+  # which is what says whether a cluster is behind main.
+  if [[ -n "$tip" && "$deployed" == "$SOURCE" && "$tree" == "$(git rev-parse "$tip^{tree}")" ]]; then
     echo "::notice::$DEPLOY_BRANCH already deploys ${SOURCE:0:12} with these images; nothing to record"
     return 0
   fi

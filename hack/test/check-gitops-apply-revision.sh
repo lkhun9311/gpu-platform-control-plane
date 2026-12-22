@@ -40,15 +40,17 @@ PY
 mkdir "$work/bin"
 cat >"$work/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
+# answer REVISION QUERY: the revision, after the sync and health states when the query asks for those too.
+answer() { if [[ "$2" == *sync.status* ]]; then printf '%s Healthy %s' "${STUB_SYNC:-Synced}" "$1"; else printf %s "$1"; fi; }
 case "$*" in
   "config get-contexts -o name") echo stub-ctx ;;
   *"apply -f"*) ;;
   *"get applications.argoproj.io -o json"*) echo read >>"$STUB_DIR/tables"; cat "$STUB_APPS" ;;
   *"get application gpu-platform-root "*)
     # The baseline and the wait for the children read the table once each; the third read is the convergence check.
-    if (($(wc -l <"$STUB_DIR/tables") >= 3)); then printf %s "$ROOT_AFTER"; else printf %s "$ROOT_BEFORE"; fi ;;
-  *"get application gpu-platform-operator "*) printf %s "$OPERATOR" ;;
-  *"get application gpu-platform-gateway "*) printf %s "$GATEWAY" ;;
+    if (($(wc -l <"$STUB_DIR/tables") >= 3)); then answer "$ROOT_AFTER" "$*"; else answer "$ROOT_BEFORE" "$*"; fi ;;
+  *"get application gpu-platform-operator "*) answer "$OPERATOR" "$*" ;;
+  *"get application gpu-platform-gateway "*) answer "$GATEWAY" "$*" ;;
   *) echo "stub: no answer for: $*" >&2; exit 97 ;;
 esac
 STUB
@@ -81,6 +83,11 @@ warns root && warns operator && warns gateway &&
 apply_with split "$NEW" "$NEW" "$DEPLOY_NEW" "$DEPLOY_OLD"
 warns gateway && ! warns operator &&
   ok "one old Application is named by itself" || bad "split: $out"
+
+# sync.revision is what Argo CD compared with last, and an Application that is not Synced does not run it yet.
+STUB_SYNC=OutOfSync apply_with unsynced "$NEW" "$NEW" "$DEPLOY_NEW" "$DEPLOY_NEW"
+warns operator && ! grep -q "gpu-platform-operator deploys" <<<"$out" &&
+  ok "a revision Argo has only compared with is not reported as deployed" || bad "unsynced: $out"
 
 git -C "$repo" remote set-url origin "$work/absent.git"
 apply_with unreachable "$NEW" "$NEW" "$DEPLOY_NEW" "$DEPLOY_NEW"

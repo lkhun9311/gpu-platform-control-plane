@@ -53,14 +53,47 @@ deploy_pin_read() {
   printf '%s\n' "$ref"
 }
 
-# deploy_pin_fill DIR REV: DIR's two kustomizations pinned to what REV records, where DIR holds the placeholder.
+# deploy_line MAIN TIP: the commits that were the deploy branch's tip, newest first, for a branch now at TIP.
+# The first-parent line runs on into main below the first deployment, and nothing past that one commit was ever deployed.
+# That commit is the seed, or, on a branch CI created, the main commit with placeholders the first deployment came from.
+deploy_line() {
+  local own below
+  own="$(git rev-list --first-parent "$1..$2")" || return 1
+  below="$2"
+  if [[ -n "$own" ]]; then
+    printf '%s\n' "$own"
+    below="$(tail -1 <<<"$own")^1"
+  fi
+  git rev-parse --verify -q "$below^{commit}"
+}
+
+# What the two Dockerfiles build from: .dockerignore admits only these, and no test files.
+DEPLOY_IMAGE_INPUTS=(Dockerfile Dockerfile.gateway .dockerignore go.mod go.sum cmd api internal ':(exclude,glob)**/*_test.go')
+
+# deploy_pin_fill DIR REF TIP: DIR, a checkout of REF, with its placeholders replaced by the images built from REF's source.
+# The images come from the newest build on the deploy branch at TIP whose source equals REF's, not from the newest build,
+# because REF's manifests against another commit's binaries would test a pair that never ships.
 # A checkout of an older commit carries its own digests, and those are left as they are.
 deploy_pin_fill() {
-  local dir="$1" rev="$2" file ref
+  local dir="$1" ref="$2" tip="$3" file image builds build rc match=""
+  grep -q '\.invalid/' "$dir/$DEPLOY_PIN_OPERATOR_FILE" "$dir/$DEPLOY_PIN_GATEWAY_FILE" || return 0
+  builds="$(git log --first-parent --format=%H --grep="^$DEPLOY_RECORD_SUBJECT" "$tip")" || return 1
+  for build in $builds; do
+    rc=0
+    git diff --quiet "$build" "$ref" -- "${DEPLOY_IMAGE_INPUTS[@]}" || rc=$?
+    ((rc <= 1)) || return 1
+    if ((rc == 0)); then
+      match="$build"
+      break
+    fi
+  done
+  [[ -n "$match" ]] || {
+    echo "no recorded build on the deploy branch has the source of $ref, so there are no images to run it with" >&2
+    return 1
+  }
   for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
-    grep -q '\.invalid/' "$dir/$file" || continue
-    ref="$(git show "$rev:$file" | deploy_pin_read)" || return 1
-    deploy_pin_rewrite "$ref" <"$dir/$file" >"$dir/$file.pinned" || return 1
+    image="$(git show "$match:$file" | deploy_pin_read)" || return 1
+    deploy_pin_rewrite "$image" <"$dir/$file" >"$dir/$file.pinned" || return 1
     mv "$dir/$file.pinned" "$dir/$file" || return 1
   done
 }

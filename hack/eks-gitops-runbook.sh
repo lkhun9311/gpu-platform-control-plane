@@ -220,12 +220,19 @@ apply() {
   # So a cluster can converge on the build before the one just promoted, and nothing above would say so.
   # The measure is main as origin has it now, because a root that has not refreshed is itself behind and agrees with the rest.
   # Each Application is read by itself, because Argo refreshes them separately.
-  local promoted app built held level
+  # sync.revision is the commit Argo compared with, so it is what runs only when the same read says Synced and Healthy.
+  local promoted app state sync health built held level
   promoted="$(cd "$REPO" && timeout 60 git ls-remote origin refs/heads/main | cut -f1)" || promoted=""
   : >"$EXDIR/deployed-revisions.txt"
   for app in gpu-platform-root gpu-platform-operator gpu-platform-gateway; do
-    built="$(k -n argocd get application "$app" -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)"
-    printf '%s %s\n' "$app" "$built" >>"$EXDIR/deployed-revisions.txt"
+    state="$(k -n argocd get application "$app" \
+      -o jsonpath='{.status.sync.status} {.status.health.status} {.status.sync.revision}' 2>/dev/null || true)"
+    read -r sync health built <<<"$state" || true
+    printf '%s %s %s %s\n' "$app" "${sync:--}" "${health:--}" "${built:--}" >>"$EXDIR/deployed-revisions.txt"
+    if [[ "$sync" != Synced || "$health" != Healthy ]]; then
+      say "WARNING: $app is ${sync:-unreadable}/${health:-unreadable} against ${built:-an unknown revision}, so which revision runs is not established"
+      continue
+    fi
     level=""
     held="$(cd "$REPO" && deploy_pin_holds_main "$promoted" "$built" 2>&1)" || level="WARNING: "
     say "$level$app deploys ${built:-an unknown revision}; $held"

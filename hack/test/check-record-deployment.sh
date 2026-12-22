@@ -96,6 +96,14 @@ record "$M2" 4
 holds "a re-run whose images were rebuilt records the new ones" deploys "$M2" 4
 holds "it adds one commit on the last" is "$(git -C "$bare" log -1 --format=%P "$(tip)")" "$before"
 
+# A main commit that changes nothing still has to enter the history, or a cluster on it reads as behind main.
+git -C "$clone" commit -q --allow-empty -m "no change"
+git -C "$clone" push -q origin main
+M4="$(git -C "$clone" rev-parse HEAD)"
+record "$M3" 5
+record "$M4" 5
+holds "a new main commit with the same tree and images is still recorded" git -C "$bare" merge-base --is-ancestor "$M4" "$(tip)"
+
 # --- an older build that finishes after a newer one -------------------------------------------------------------
 scratch late
 record "$M2" 2
@@ -245,6 +253,9 @@ scratch seed
 deploy_pin_rewrite "$(image operator 7)" <"$clone/$DEPLOY_PIN_OPERATOR_FILE" >"$dir/o" && cp "$dir/o" "$clone/$DEPLOY_PIN_OPERATOR_FILE"
 deploy_pin_rewrite "$(image gateway 7)" <"$clone/$DEPLOY_PIN_GATEWAY_FILE" >"$dir/g" && cp "$dir/g" "$clone/$DEPLOY_PIN_GATEWAY_FILE"
 git -C "$clone" commit -q -am "main as it was, with its own pins"
+older="$(git -C "$clone" rev-parse HEAD)"
+git -C "$clone" commit -q --allow-empty -m "the main commit the branch is seeded from"
+seed="$(git -C "$clone" rev-parse HEAD)"
 git -C "$clone" push -q origin main main:deploy
 git -C "$clone" checkout -q "$M3" -- config
 git -C "$clone" commit -q -am "placeholders"
@@ -252,6 +263,11 @@ git -C "$clone" push -q origin main
 M4="$(git -C "$clone" rev-parse HEAD)"
 record "$M4" 4
 holds "a branch seeded from main takes the first build" deploys "$M4" 4
+before="$(tip)"
+rollback "$older"
+holds "a main commit from before the seed is refused, though its pins are real" is "$rc $(tip)" "1 $before"
+rollback "$seed"
+holds "the seed itself can be rolled back to" is "$rc $(git -C "$bare" rev-parse "$(tip)^{tree}")" "0 $(git -C "$bare" rev-parse "$seed^{tree}")"
 
 # --- inputs and remotes it must not guess about -------------------------------------------------------------------
 scratch refuse
@@ -300,13 +316,30 @@ for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
 done
 scratch fill
 record "$M1" 1
+deployed="$(tip)"
 git -C "$clone" fetch -q origin deploy
 mkdir "$dir/tree" && git -C "$clone" archive "$M3" config | tar -x -C "$dir/tree"
-out="$(cd "$clone" && deploy_pin_fill "$dir/tree" FETCH_HEAD 2>&1)"
+out="$(cd "$clone" && deploy_pin_fill "$dir/tree" "$M3" FETCH_HEAD 2>&1)"
 rc=$?
-holds "a checkout's placeholders are filled from the deploy branch" is \
+holds "a ref whose images are built from the same source is filled from the deploy branch" is \
   "$rc $(deploy_pin_read <"$dir/tree/$DEPLOY_PIN_GATEWAY_FILE")" "0 $(image gateway 1)"
-deployed="$(tip)"
+# Two sources, and a ref of each: the pin must be the one built from the ref's own source, not the newest.
+mkdir "$clone/cmd" && echo a >"$clone/cmd/a.go"
+git -C "$clone" add -A && git -C "$clone" commit -q -m "new source" && git -C "$clone" push -q origin main
+M4="$(git -C "$clone" rev-parse HEAD)"
+record "$M4" 4
+git -C "$clone" fetch -q origin deploy
+rm -rf "$dir/tree" && mkdir "$dir/tree" && git -C "$clone" archive "$M3" config | tar -x -C "$dir/tree"
+out="$(cd "$clone" && deploy_pin_fill "$dir/tree" "$M3" FETCH_HEAD 2>&1)"
+rc=$?
+holds "an older ref gets the images built from its own source" is \
+  "$rc $(deploy_pin_read <"$dir/tree/$DEPLOY_PIN_OPERATOR_FILE")" "0 $(image operator 1)"
+echo b >"$clone/cmd/a.go" && git -C "$clone" commit -q -am "unpublished source"
+rm -rf "$dir/tree" && mkdir "$dir/tree" && git -C "$clone" archive HEAD config | tar -x -C "$dir/tree"
+out="$(cd "$clone" && deploy_pin_fill "$dir/tree" HEAD FETCH_HEAD 2>&1)"
+rc=$?
+holds "a ref whose source CI has not built is refused" is "$rc" 1
+holds "and the refusal says no build matches" says "no recorded build"
 out="$(cd "$clone" && deploy_pin_holds_main "$M1" "$deployed" 2>&1)"
 rc=$?
 holds "a deployed build that includes main's commit is reported as including it" is "$rc" 0
