@@ -49,7 +49,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES that covers the phases it names (the session refuses a shorter one and prints the minimum; TRITON_ROUNDS, default 4, and TRITON_SWEEPS set the Triton phase), and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default and most 0.80; g5.2xlarge for the Triton phase alone), TTL_MINUTES that covers the phases it names (the session refuses a shorter one and prints the minimum; TRITON_ROUNDS, default 4, and TRITON_SWEEPS set the Triton phase), and a passing Triton runtime check
 #                     STUDY=e2e buys nothing: after the GitOps baseline it clears what Argo CD deployed and runs the
 #                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
 #                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
@@ -705,14 +705,18 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
 fi
 # The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
 GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
-# The pool study registered its own purchase: two g5.xlarge at a Spot gate of at most $0.80
-# (docs/superpowers/specs/2026-12-12-pooled-vs-dedicated-registration.md, section 8, gate 6).
-# The case allows a wider type and any price, so a session naming the pool is held to the registration before any purchase.
-if [[ "$STUDY" == gpucase && " ${GPUCASE_PHASES:-routing owui triton} " == *" pool "* ]]; then
-  [[ "$TRAIN_INSTANCE_TYPE" == g5.xlarge ]] ||
-    die "STUDY=gpucase: the pool study registered g5.xlarge, not $TRAIN_INSTANCE_TYPE"
+# The case's settings allow a wider type and any price, so a session is held to what its phases registered before any purchase.
+# Every registration of the case names a Spot gate of at most $0.80: the plan's section 7 and its Triton reruns
+# (hack/prefix-route/2026-12-04-gpu-case/README.md), the routing 2x2's gate 5 and the pool study's gate 6.
+# g5.2xlarge is registered for Triton alone; the routing studies and Open WebUI ran their registrations on g5.xlarge,
+# the 2x2's makes another type the owner's decision before a purchase, and the pool study registered g5.xlarge.
+if [[ "$STUDY" == gpucase ]]; then
   awk -v p="$GPUCASE_MAX_SPOT" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= 0.80) }' ||
-    die "STUDY=gpucase: the pool study registered a Spot gate of at most 0.80, not $GPUCASE_MAX_SPOT"
+    die "STUDY=gpucase: the gpu case registered a Spot gate of at most 0.80, not $GPUCASE_MAX_SPOT"
+  for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    [[ "$phase" == triton || "$TRAIN_INSTANCE_TYPE" == g5.xlarge ]] ||
+      die "STUDY=gpucase: the routing, routing2x2, owui and pool phases registered g5.xlarge, and $phase would run on $TRAIN_INSTANCE_TYPE"
+  done
 fi
 
 # --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------

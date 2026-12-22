@@ -286,14 +286,26 @@ session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TT
 session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
   TRAIN= STUDY=gpucase TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
+# g5.2xlarge is registered for the Triton phase alone (gpu case plan, sections 9 and 11, and the 2026-12-13 isolate).
+session "gpucase: g5.2xlarge is taken for Triton" "2 x g5.2xlarge on Spot" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The routing studies and Open WebUI registered g5.xlarge; the 2x2's own registration makes g5.2xlarge the owner's
+# decision before a purchase, not a setting.
+# Mutation that turns them red: hold only the pool phase to g5.xlarge.
+session "gpucase: the default phases on g5.2xlarge" "the routing, routing2x2, owui and pool phases registered g5.xlarge" \
   TRAIN= STUDY=gpucase TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the routing 2x2 on g5.2xlarge" "the routing, routing2x2, owui and pool phases registered g5.xlarge" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=400 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+# Every registration of the case's phases names the same $0.80 Spot gate, Triton's included.
+# Mutation that turns it red: hold only the pool phase to the gate.
+session "gpucase: Triton over the Spot gate" "the gpu case registered a Spot gate of at most 0.80" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=673 GPUCASE_MAX_SPOT=0.95 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The pool study registered two g5.xlarge at a Spot gate of at most $0.80 (its registration, section 8, gate 6), so the
 # case's wider type and price settings are refused when the pool phase is named, before anything is bought.
 # Mutation that turns them red: drop the pool's own check of the type or of the price.
-session "gpucase: the pool study on g5.2xlarge" "the pool study registered g5.xlarge" \
+session "gpucase: the pool study on g5.2xlarge" "the routing, routing2x2, owui and pool phases registered g5.xlarge" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: the pool study over its Spot gate" "the pool study registered a Spot gate of at most 0.80" \
+session "gpucase: the pool study over its Spot gate" "the gpu case registered a Spot gate of at most 0.80" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool" TTL_MINUTES=600 GPUCASE_MAX_SPOT=0.81 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: the pool study at its registered limits" "does not exist" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.80 TRITON_CHECK_FILE="$work/triton-pass.txt"
