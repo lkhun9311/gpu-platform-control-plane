@@ -123,6 +123,7 @@ own_create() {
 }
 HOLD=0
 HELD=""
+PFS=()
 on_signal() {
   if [ "$HOLD" = 1 ]; then HELD=$1; else die "interrupted ($1)"; fi
 }
@@ -132,6 +133,8 @@ CLEANUP_TIMEOUT=20s
 teardown() {
   # kubectl was started directly, so $PF is the forwarder itself and not a subshell around it.
   [ -n "$PF" ] && kill "$PF" 2>/dev/null
+  # The step with two replicas forwards to each Pod on its own, and an interrupt there would leave both running.
+  [ -z "${PFS[*]:-}" ] || kill "${PFS[@]}" 2>/dev/null
   local i
   for ((i = ${#OWNED[@]} - 1; i >= 0; i--)); do
     if ! run kc --request-timeout="$CLEANUP_TIMEOUT" delete "${OWNED[$i]}" --ignore-not-found --wait=false; then
@@ -741,6 +744,7 @@ for n in 1 2 3; do
 done
 wait "${CALLS[@]}"
 kill "${PFS[@]}" 2>/dev/null
+PFS=()
 cat "$WORK"/op3-*.json > "$REC/op3-answers.jsonl"
 [ "$(wc -l < "$REC/op3-answers.jsonl")" = 6 ] || die "op-3 got $(wc -l < "$REC/op3-answers.jsonl") answers, not 6"
 [ "$(sort -u "$REC/op3-answers.jsonl" | wc -l)" = 1 ] || die "op-3 was answered differently: $(sort -u "$REC/op3-answers.jsonl")"
