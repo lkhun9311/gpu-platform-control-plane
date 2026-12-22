@@ -1,0 +1,152 @@
+# In a tenant's namespace an InferencePool is one deployment's own, and nothing outside the namespace refers to it.
+#
+# A tenant cannot write any of these kinds (config/tenant/), so what is refused here is a mistake or an overreach by someone with wider rights, and any wider role a tenant is given later.
+# The operator renders every pool a tenant needs (internal/controller/inference_delegated.go), and these rules are the shape it renders.
+# They do not ask who writes: a list of allowed writers differs by cluster and shuts out whoever it missed.
+# The design is docs/superpowers/specs/2026-12-22-pool-ownership-design.md.
+#
+# A tenant's namespace is one with the tenant label, which only administrators write.
+# The kinds need not be installed: a rule for a kind the cluster does not serve matches nothing.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-pool-ownership
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: platform.lkhun9311.github.io/tenant, operator: Exists}
+    resourceRules:
+      - apiGroups: ["inference.networking.k8s.io", "inference.networking.x-k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["inferencepools"]
+  matchConditions:
+    # Taking the last finalizer off is an update, and refusing it would keep a bad pool instead of letting it go.
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: current
+      expression: "object.apiVersion.startsWith('inference.networking.k8s.io/')"
+    - name: name
+      expression: "has(object.metadata.name) ? object.metadata.name : ''"
+    - name: labels
+      expression: "variables.current && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}"
+    # The labels internal/controller's infdLabels puts on every engine; the instance label is what keeps the neighbour's out.
+    - name: want
+      expression: >-
+        {'app.kubernetes.io/name': 'inferencedeployment',
+        'app.kubernetes.io/managed-by': 'gpu-platform-control-plane',
+        'app.kubernetes.io/instance': string(variables.name),
+        'platform.lkhun9311.github.io/tenant': string(request.namespace)}
+  validations:
+    - expression: "variables.current"
+      message: "an InferencePool in a tenant's namespace must be of the group inference.networking.k8s.io; the operator writes no other"
+      reason: Forbidden
+    - expression: "!variables.current || variables.want.all(k, k in variables.labels && variables.labels[k] == variables.want[k])"
+      message: "spec.selector must hold the four labels of the engines of the InferenceDeployment this pool is named after; anything wider reaches engines of another deployment"
+      reason: Forbidden
+    - expression: >-
+        !variables.current || (has(object.spec.endpointPickerRef) &&
+        object.spec.endpointPickerRef.name == variables.name + '-epp' &&
+        (!has(object.spec.endpointPickerRef.group) || object.spec.endpointPickerRef.group == '') &&
+        (!has(object.spec.endpointPickerRef.kind) || object.spec.endpointPickerRef.kind == 'Service') &&
+        (!has(object.spec.endpointPickerRef.failureMode) || object.spec.endpointPickerRef.failureMode == 'FailClose'))
+      message: "spec.endpointPickerRef must name the picker Service <pool>-epp and fail closed: another picker, or none, chooses engines the operator does not answer for"
+      reason: Forbidden
+    # Only on create: deleting the deployment with --cascade=orphan takes the reference off, and a refusal would hold the deployment forever.
+    # The UID cannot be checked here, but the garbage collector removes a pool whose owner does not exist.
+    - expression: >-
+        request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
+        has(o.controller) && o.controller && o.kind == 'InferenceDeployment' && o.name == variables.name &&
+        o.apiVersion.startsWith('platform.lkhun9311.github.io/')))
+      message: "a pool must be created with the InferenceDeployment of its own name as its controller; set spec.endpointSelection to Delegated and the operator writes it"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-pool-ownership
+spec:
+  policyName: tenant-pool-ownership
+  validationActions: ["Deny"]
+---
+# The two sides of a reference across namespaces.
+# A route names the other tenant's pool, and Gateway API resolves it only where the pool's namespace grants it, so refusing the grant is what stops a route from a namespace that is no tenant's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-pool-ownership-routes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: platform.lkhun9311.github.io/tenant, operator: Exists}
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes", "grpcroutes"]
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: rules
+      expression: "has(object.spec.rules) ? object.spec.rules : []"
+  validations:
+    - expression: >-
+        variables.rules.all(r, !has(r.backendRefs) || r.backendRefs.all(b,
+        !has(b.kind) || b.kind != 'InferencePool' || !has(b.namespace) || b.namespace == request.namespace))
+      message: "a route in a tenant's namespace may not send requests to an InferencePool in another namespace: its engines serve another tenant"
+      reason: Forbidden
+    # A mirrored request is a copy of the prompt, whatever answers the client.
+    - expression: >-
+        variables.rules.all(r,
+        (!has(r.filters) || r.filters.all(f, !has(f.requestMirror) || !has(f.requestMirror.backendRef.kind) || f.requestMirror.backendRef.kind != 'InferencePool' ||
+        !has(f.requestMirror.backendRef.namespace) || f.requestMirror.backendRef.namespace == request.namespace)) &&
+        (!has(r.backendRefs) || r.backendRefs.all(b, !has(b.filters) || b.filters.all(f, !has(f.requestMirror) || !has(f.requestMirror.backendRef.kind) ||
+        f.requestMirror.backendRef.kind != 'InferencePool' || !has(f.requestMirror.backendRef.namespace) || f.requestMirror.backendRef.namespace == request.namespace))))
+      message: "a route in a tenant's namespace may not mirror requests to an InferencePool in another namespace: its engines serve another tenant"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-pool-ownership-routes
+spec:
+  policyName: tenant-pool-ownership-routes
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-pool-ownership-grants
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: platform.lkhun9311.github.io/tenant, operator: Exists}
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["referencegrants"]
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  validations:
+    # The engines' Service leads to the same Pods as the pool, so it is held to the same rule.
+    - expression: "object.spec.to.all(t, t.kind != 'InferencePool' && !(t.kind == 'Service' && t.group == ''))"
+      message: "a ReferenceGrant in a tenant's namespace may not open its InferencePools or Services to another namespace: requests would reach this tenant's engines around the platform's gateway"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-pool-ownership-grants
+spec:
+  policyName: tenant-pool-ownership-grants
+  validationActions: ["Deny"]
