@@ -86,7 +86,19 @@ spec:
   to: [{group: inference.networking.k8s.io, kind: InferencePool}]
 YAML
 }
+# enforced waits until all three are refused; the API server starts enforcing a policy a moment after it is stored.
+enforced() {
+  local end o
+  end=$(($(date +%s) + 60))
+  for o in wide cross grant; do
+    while "$o" | k create --dry-run=server -f - >>"$LOG" 2>&1; do
+      [ "$(date +%s)" -lt "$end" ] || die "the policies were not enforced within a minute"
+      sleep 1
+    done
+  done
+}
 log "== an administrator's three attempts"
+enforced
 r=pass
 facts='{}'
 for o in wide cross grant; do
@@ -204,11 +216,7 @@ run k -n "$B" delete httproute cross || die "delete the crossing route"
 run k -n "$A" delete referencegrant cross || die "delete the grant"
 run k -n "$A" delete httproute wide || die "delete the wide pool's route"
 run k apply -f "$WORK/policy.yaml" || die "policies again"
-end=$(($(date +%s) + 60))
-while grant | k create --dry-run=server -f - >>"$LOG" 2>&1; do
-  [ "$(date +%s)" -lt "$end" ] || die "the policies were not enforced a minute after they came back"
-  sleep 1
-done
+enforced
 r=pass
 # The pool from before the policies came back breaks them, and still has to be deletable.
 run k -n "$A" delete inferencepool wide --timeout=30s || r=fail
