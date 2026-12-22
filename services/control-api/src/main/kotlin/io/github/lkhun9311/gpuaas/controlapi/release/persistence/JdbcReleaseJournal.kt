@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.persistence
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog
+import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
@@ -33,7 +34,19 @@ class JdbcReleaseJournal(
 
     private val tx = TransactionTemplate(manager).apply { timeout = STATEMENT_SECONDS }
 
-    override fun intend(attempt: ReleaseAttempt) = record("release.intent", attempt, emptyMap())
+    override fun intend(attempt: ReleaseAttempt) = tx.executeWithoutResult {
+        // An interrupt at the call's deadline does not free the driver from its socket, so Postgres ends the statement.
+        // The setting is local to this transaction, which the insert below joins.
+        val left = CallDeadline.remainingMillis()
+        if (left.isPresent) {
+            if (left.asLong == 0L) {
+                throw InterruptedException("the call's deadline passed before the intent was recorded")
+            }
+            jdbc.sql("SELECT set_config('statement_timeout', ?, true)")
+                .param("${minOf(left.asLong, STATEMENT_SECONDS * 1000L)}ms").query(String::class.java).single()
+        }
+        record("release.intent", attempt, emptyMap())
+    }
 
     override fun complete(attempt: ReleaseAttempt, code: String) {
         if (attempt.effect() == ReleaseAttempt.Effect.UNSETTLED) {

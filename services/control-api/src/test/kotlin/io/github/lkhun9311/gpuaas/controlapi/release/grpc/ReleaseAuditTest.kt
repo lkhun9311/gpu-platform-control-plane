@@ -39,6 +39,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
@@ -76,6 +77,8 @@ class ReleaseAuditTest : PostgresTest() {
     @Autowired lateinit var journal: ReleaseJournal
 
     @Autowired lateinit var jdbc: JdbcClient
+
+    @Autowired lateinit var dataSource: DataSource
 
     lateinit var client: KubernetesClient
 
@@ -294,10 +297,7 @@ class ReleaseAuditTest : PostgresTest() {
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(6))
         assertThat(outcomes()).isEmpty()
         done.countDown()
-        val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-        while (outcomes().isEmpty() && System.nanoTime() < until) {
-            Thread.sleep(50)
-        }
+        awaitOutcome()
         assertThat(outcomes().map { it.text("code") }).containsExactly("OK")
     }
 
@@ -338,6 +338,37 @@ class ReleaseAuditTest : PostgresTest() {
         assertThat(outcomes().single().text("effect")).isEqualTo("NOT_APPLIED")
         assertThat(outcomes().single().text("code")).isEqualTo("INTERNAL")
         assertThat(cluster.serves(name)).isEqualTo("stub://chat/r1")
+    }
+
+    /**
+     * The intent waits for a lock in the database, and the call has a second to live.
+     * The driver does not give up its socket for an interrupt, so the statement itself must end with the call; otherwise
+     * the caller waits past the limit the server promises.
+     */
+    @Test
+    fun aStalledIntentEndsWithTheCall() {
+        serve(KubernetesInferenceDeployments(client), journal, Duration.ofSeconds(1))
+        dataSource.connection.use { blocker ->
+            blocker.autoCommit = false
+            blocker.createStatement().use { it.execute("LOCK TABLE audit_log IN SHARE ROW EXCLUSIVE MODE") }
+            val started = System.nanoTime()
+
+            assertCode(statusOf { create("r2") }, Status.Code.DEADLINE_EXCEEDED)
+
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(2_500))
+            blocker.rollback()
+        }
+        assertThat(cluster.serves(name)).isEqualTo("stub://chat/r1")
+        awaitOutcome()
+        assertThat(jdbc.releaseRows(name).map { "${it.action} ${it.text("effect")} ${it.text("code")}" })
+            .containsExactly("release.outcome NOT_APPLIED DEADLINE_EXCEEDED")
+    }
+
+    private fun awaitOutcome() {
+        val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        while (outcomes().isEmpty() && System.nanoTime() < until) {
+            Thread.sleep(50)
+        }
     }
 
     /** A refused call chooses its own strings, so it can neither escape its record nor fill the log with one. */

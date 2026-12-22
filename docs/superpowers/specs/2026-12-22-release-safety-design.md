@@ -302,8 +302,9 @@ A record settled later takes it from the object, and names the generation it was
 from the target's own `generation`: the object shows what a generation holds and not who made it.
 
 **When the log cannot be written.**
-An intent that cannot be committed refuses the release `UNAVAILABLE`, with nothing sent: a release nobody can account
-for is worse than one that waits, and `kubectl` remains for an emergency.
+An intent is given what is left of the call, enforced by Postgres, because the driver ignores an interrupt.
+An intent that cannot be committed refuses the release `UNAVAILABLE`, or `DEADLINE_EXCEEDED` when time ran out, with
+nothing sent: a release nobody can account for is worse than one that waits, and `kubectl` remains for an emergency.
 An outcome that is slow to write does not hold the answer past the call's own limit; it is written after it.
 An outcome that cannot be written does not change the answer, because the write already happened; the intent stays open
 and the reconciler closes it.
@@ -339,6 +340,9 @@ looks as if nothing had happened.
 Every accepted write replaces the `release` annotation, though, so the intent keeps a short digest of the one it read,
 the record mark, and each entry keeps the mark its write was decided on.
 Two writes decided on one mark cannot both be accepted.
+**The limit is the one of the operation record:** a webhook that puts the spec back and also takes the `release`
+annotation off leaves the object as it was read, and that accepted write is recorded as `NOT_APPLIED`.
+The same holds for an edit that restores the old annotations.
 
 The undecidable states are real ones.
 The write may have landed and its evidence been removed with the object, by an edit that replaced the annotations, or
@@ -388,6 +392,7 @@ are shown the same way.
 | outcomes are not unique | `twoReplicasReconcilingAtOnceLeaveOneRecord` and more |
 | the record keeps the release as sent | `anAppliedReleaseIsRecordedAsAdmitted`, `aReleaseThatChangedNothingIsRecordedAsWhatStillServes` |
 | the answer waits for the record without a limit | `aSlowOutcomeDoesNotHoldTheAnswerPastTheCallsLimit` |
+| the intent is not bounded by the call | `aStalledIntentEndsWithTheCall` |
 | NUL is stored as sent, or strings are not bounded | `aRefusedCallsStringsAreStoredBoundedAndWithoutNul` |
 
 On kind, `hack/model-release/grpc-runs/20261222124206-10754-tenant/` ran every step of #958 and #960 again, and then:

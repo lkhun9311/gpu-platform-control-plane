@@ -91,6 +91,10 @@ public class ReleaseReconciler {
                         : new Finding(Effect.APPLIED, o.current(), o.generation(), "the object carries this attempt");
             }
         }
+        // This trusts the release record, as every answer about a release does.
+        // A webhook that puts the spec back and also takes the record off, or anybody who restores an old one, leaves the
+        // object as it was read, and the accepted write is then called refused.
+        // Nothing on the object could show it, and calling every untouched object undecidable would lose the plain case.
         boolean marked = !intent.recordMark().isEmpty();
         if (marked && now.status().generation() == intent.fromGeneration()
                 && now.recordMark().equals(intent.recordMark())) {
