@@ -728,6 +728,38 @@ if [[ "$STUDY" == gpucase ]]; then
     [[ "$phase" == triton || "$TRAIN_INSTANCE_TYPE" == g5.xlarge ]] ||
       die "STUDY=gpucase: the routing, routing2x2, owui and pool phases registered g5.xlarge, and $phase would run on $TRAIN_INSTANCE_TYPE"
   done
+  # The owner approved the case with a hard cap of $25 in total (hack/prefix-route/2026-12-04-gpu-case/README.md,
+  # sections 3, 7 and 9), and every phase named lengthens both the cards' deadline and the TTL.
+  # Later registrations set narrower ceilings of their own ($15 for section 11's Triton rerun, $6 to $18 for the routing
+  # 2x2), and the pool study's registration sets none, so $25 is the widest any of them allows and a session may lower it.
+  GPUCASE_COST_CAP="${GPUCASE_COST_CAP:-25}"
+  awk -v c="$GPUCASE_COST_CAP" 'BEGIN { exit !(c ~ /^[0-9]+(\.[0-9]+)?$/ && c + 0 <= 25) }' ||
+    die "STUDY=gpucase: GPUCASE_COST_CAP may lower the case's \$25, not raise it; it is '$GPUCASE_COST_CAP'"
+  # The total is bounded the way the pool registration's section 6 bounds it, so a session's money ends at its clocks:
+  # the cards at the gate until the GPU deadline, the cluster until the TTL plus the destroy the watchdog allows, and NAT
+  # data for every download the named phases make.
+  # The cluster's $0.364 an hour is the higher of the two figures the registrations used ($0.31 and $0.364).
+  # NAT data is $0.059 a GB: 3 GB of small images, the 19.5 GB vLLM image on both nodes once for any vLLM phase, the
+  # Triton and vLLM 0.31.0 images on both nodes (2 x 19.2 GB) for Triton, and 6.2 GB of weights at every engine start,
+  # because the engines keep no weight cache.
+  # Engine starts: routing 10 (section 3), the 2x2 18 and the pool study 14 (their registrations), Open WebUI's two
+  # killed engines 2, and Triton's two engines in every round.
+  GPUCASE_GPU_MIN=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
+  gpucase_cost="$(awk -v phases="${GPUCASE_PHASES:-routing owui triton}" -v rounds="$TRITON_ROUNDS" \
+    -v nodes="$PREFIX_NODES" -v gpu_min="$GPUCASE_GPU_MIN" -v gate="$GPUCASE_MAX_SPOT" \
+    -v ttl="$TTL_MINUTES" -v destroy="$KILL_DESTROY_MINUTES" -v cap="$GPUCASE_COST_CAP" 'BEGIN {
+      n = split(phases, p, " "); gb = 3; vllm = 0
+      starts["routing"] = 10; starts["routing2x2"] = 18; starts["owui"] = 2; starts["pool"] = 14
+      for (i = 1; i <= n; i++) {
+        if (p[i] == "triton") { gb += 2 * 19.2 + 2 * rounds * 6.2 } else { vllm = 1; gb += starts[p[i]] * 6.2 }
+      }
+      gb += vllm * 19.5
+      cards = nodes * gpu_min / 60 * gate; cluster = (ttl + destroy) / 60 * 0.364; nat = gb * 0.059
+      total = cards + cluster + nat
+      printf "deadline-bound total $%.2f for %s: %d cards for %d min at the $%s gate $%.2f, the cluster for %d min $%.2f, NAT data %.1f GB $%.2f\n", total, phases, nodes, gpu_min, gate, cards, ttl + destroy, cluster, gb, nat
+      exit !(total <= cap + 0)
+    }')" || die "STUDY=gpucase: the $gpucase_cost is above the case's cap of \$$GPUCASE_COST_CAP; name fewer phases or lower TTL_MINUTES, and nothing is bought"
+  log "STUDY=gpucase: $gpucase_cost, within the cap of \$$GPUCASE_COST_CAP"
 fi
 # The studies replay with benchharness, and a build after the nodes are scaled up spends card hours on a compiler and on
 # module downloads, with a stalled one holding the cards to the deadline.
@@ -2034,8 +2066,9 @@ print(f"the collector requests {need}m: {report}")
     return 1
   fi
   # The GPU case's cap is $25 in all, so its cards stop at their budget plus five minutes rather than at the watchdog.
+  # The minutes are the ones the cost check before purchase priced, so the bound it refused against is the one armed.
   if [[ "$STUDY" == gpucase ]]; then
-    gpu_min=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
+    gpu_min="$GPUCASE_GPU_MIN"
   fi
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN

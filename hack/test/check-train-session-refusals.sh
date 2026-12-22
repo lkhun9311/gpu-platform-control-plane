@@ -319,13 +319,15 @@ session "gpucase: a Triton check of another image" "STUDY=gpucase needs a passin
 session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The pool study alone, because the default phases at four Triton rounds are past the case's cost cap.
+session "gpucase: every refusal passed" "within the cap of \$25" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The studies replay with benchharness, which their runners used to build after the nodes were billing, unbounded.
 # It is built here instead, before the nightly-destroy check and anything after it, and a failed build buys nothing.
 # Mutation that turns them red: build it in the runners again and not in the session.
-for study in prefixroute:440 gpucase:673; do
+for study in prefixroute:440 gpucase:300; do
   name="$study: the harness is built before anything is bought"
-  session "$name" "does not exist" TRAIN= STUDY="${study%:*}" TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
+  session "$name" "does not exist" TRAIN= STUDY="${study%:*}" GPUCASE_PHASES=pool TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
   built="$(grep -n "^go build .*-o $work/$name/benchharness " "$work/$name.calls" | head -1 | cut -d: -f1)"
   gh_at="$(grep -n '^gh ' "$work/$name.calls" | head -1 | cut -d: -f1)"
   if [[ -n "$built" && -n "$gh_at" ]] && ((built < gh_at)) && [[ -x "$work/$name/benchharness" ]]; then
@@ -335,7 +337,7 @@ for study in prefixroute:440 gpucase:673; do
   fi
   name="$study: a harness that does not build"
   session "$name" "the harness did not build, and nothing is bought: stub go: the build failed" \
-    TRAIN= STUDY="${study%:*}" TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt" STUB_GO_FAIL=1
+    TRAIN= STUDY="${study%:*}" GPUCASE_PHASES=pool TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt" STUB_GO_FAIL=1
   ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
     bad "$name: the session went on to the destroy check after the build failed"
 done
@@ -343,10 +345,10 @@ done
 # nothing this checkout holds; the gate's other refusals are check-deploy-launch-gate.sh's.
 # Mutation that turns them red: drop the session's call of deploy_launch_gate.
 git -C "$work/origin.git" update-ref -d refs/heads/deploy || exit 1
-for study in prefixroute:440 gpucase:673; do
+for study in prefixroute:440 gpucase:300; do
   name="$study: no deploy branch"
   session "$name" "origin has no deploy branch" \
-    TRAIN= STUDY="${study%:*}" TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
+    TRAIN= STUDY="${study%:*}" GPUCASE_PHASES=pool TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
   ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
     bad "$name: the session went on to the destroy check without a deploy branch"
 done
@@ -381,6 +383,28 @@ session "gpucase: the pool study at its registered limits" "does not exist" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.80 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: a cheaper Spot gate for the pool study" "does not exist" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.65 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The case's owner cap is $25 in all (hack/prefix-route/2026-12-04-gpu-case/README.md, sections 3 and 7), and every
+# phase added to a session lengthens the cards' deadline and the TTL, so the deadline-bound total of the named phases is
+# refused above it before anything is bought.
+# Four phases at the $0.80 gate: the cards alone are 2 x 886 min, $23.63, and the cluster and NAT data take it past $25.
+# Mutation that turns them red: drop the session's comparison of that total with the cap.
+session "gpucase: four phases past the case's cap" "for 886 min at the \$0.80 gate \$23.63, the cluster for 985 min \$5.98, NAT data 321.3 GB \$18.96 is above the case's cap of \$25" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 owui triton pool" TTL_MINUTES=945 STUB_CRED_MINUTES=1200 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# Every term is pinned, so a dropped price, phase or download shows here rather than only past the cap.
+session "gpucase: the default phases at four Triton rounds" "the deadline-bound total \$31.71 for routing owui triton: 2 cards for 618 min at the \$0.80 gate \$16.48, the cluster for 713 min \$4.33, NAT data 184.9 GB \$10.91 is above the case's cap of \$25" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# A lower cap may be set for one session, a higher one is the owner's to register.
+session "gpucase: a cap above the case's" "GPUCASE_COST_CAP may lower the case's \$25, not raise it" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=30 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the pool study under a lower cap" "is above the case's cap of \$14" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=14 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The pool study's own registered bound, section 6 of its registration, is inside the cap and passes.
+name="gpucase: the pool study's deadline-bound total"
+session "$name" "does not exist" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+grep -qF 'STUDY=gpucase: deadline-bound total $14.62 for pool: 2 cards for 229 min at the $0.80 gate $6.11, the cluster for 340 min $2.06, NAT data 109.3 GB $6.45, within the cap of $25' "$work/$name/session.log" &&
+  ok "$name: $(grep -o 'deadline-bound total .*' "$work/$name/session.log" | head -1)" ||
+  bad "$name: no total for the pool study in its log: $(grep -i 'deadline-bound' "$work/$name/session.log" | head -1)"
 # The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
 # another.
 # Mutation that turns it red: drop -var=gpu_single_node_instance_type from the holdcap terraform variables.
