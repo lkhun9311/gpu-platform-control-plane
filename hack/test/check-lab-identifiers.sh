@@ -68,6 +68,8 @@ refused "an account as a bucket suffix" "s3 cp x s3://gpufault-gpu-$acct/y" "aws
 refused "an account beside the word account" "ACCOUNT_WANT=$acct" "aws account" "$acct"
 refused "an account that is a bucket label's whole value" "x_bucket{le=\"$acct\"} 1" "aws account" "$acct"
 refused "an account after a point outside a bound" "x_bucket{le=\"1.5\"} 1 account 1.$acct" "aws account" "$acct"
+refused "an account shaped like a bound outside a bucket sample" "bucket policy {le=\"1.$acct\"}" "aws account" "$acct"
+refused "an account that only begins a bucket label" "x_bucket{le=\"1.$acct-logs\"} 1" "aws account" "$acct"
 refused "an instance id" "launched $inst" "aws resource id" "$inst"
 refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
 # A hyphen or an underscore joins a resource id to a name, as in node-<instance-id>.log, so it is a boundary like a space.
