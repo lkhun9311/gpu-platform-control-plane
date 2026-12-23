@@ -68,6 +68,12 @@ var ErrProfileViolation = errors.New("request does not match the benchmark reque
 // It mirrors ErrNoPolicy in ratelimit.go and ErrNoRoute in router.go so callers can match on it exactly.
 var ErrNoModel = errors.New("request body has no model field")
 
+// ErrStreamNotBoolean is the sentinel reported when the body's stream field is present and is not JSON true, false or null.
+//
+// An engine may read such a value more loosely than the gateway does and stream a request the gateway took for a single response.
+// The gateway asks for the engine's usage only on a stream, so that request would be served and recorded with no token count.
+var ErrStreamNotBoolean = errors.New("request body's stream field is not true, false or null")
+
 // RequestMeta is the admission-relevant metadata extracted from a chat-completions request body.
 //
 // The admission guard (a later task) reads these fields to decide whether to admit a request.
@@ -93,7 +99,8 @@ type RequestMeta struct {
 	//
 	// A true value means EstInputTokens is a known-approximate lower bound rather than a byte-accurate estimate, since a non-string part's true token cost cannot be read off its byte length.
 	NonTextContent bool
-	// Stream is true only when the body's stream field is the JSON literal true, the one form the gateway can be sure the engine reads as streaming.
+	// Stream is true only when the body's stream field is the JSON literal true.
+	// A body whose stream field is anything but true, false or null is refused, so no forwarded request streams with this false.
 	Stream bool
 	// Choices is how many completions the request asks for: n when it is a whole JSON number, 1 when n is absent or null as the API defaults it.
 	// Any other n is 0, so a rule that must know the count refuses it instead of guessing.
@@ -171,7 +178,8 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 
 	// Every field is read by its exact key, because a struct field would also take "Model", "Messages", "N" or "Stream", which the engine ignores.
 	// A body carrying "n":2 and "N":1 read as one choice here and ran as two there, and a long "messages" followed by a short "Messages" was estimated by the short one and run on the long one.
-	// stream and n are read raw, so a body the engine would reject on its own is not refused here for a shape only the hold-cap rule cares about.
+	// n is read raw, so a body the engine would reject on its own is not refused here for a shape only the hold-cap rule cares about.
+	// stream is read raw too, and refused below unless it is a form the gateway and the engine cannot read differently.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(buf, &keys); err != nil {
 		return nil, RequestMeta{}, err
@@ -184,6 +192,9 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 	}
 	if model == "" {
 		return nil, RequestMeta{}, ErrNoModel
+	}
+	if raw, ok := keys["stream"]; ok && !isJSONBoolOrNull(raw) {
+		return nil, RequestMeta{}, ErrStreamNotBoolean
 	}
 	var messages []chatMessage
 	if raw, ok := keys["messages"]; ok {
@@ -253,6 +264,13 @@ func renderedBytes(raw json.RawMessage) int {
 		return 0
 	}
 	return len(raw)
+}
+
+// isJSONBoolOrNull reports whether raw is exactly the JSON literal true, false or null.
+func isJSONBoolOrNull(raw json.RawMessage) bool {
+	// A pointer takes null, and encoding/json refuses to decode a number, string, array or object into a bool.
+	var b *bool
+	return json.Unmarshal(raw, &b) == nil
 }
 
 // requestedChoices reads n as RequestMeta.Choices defines it.
