@@ -1,0 +1,102 @@
+# The pooled-against-dedicated study's engines, docs/superpowers/specs/2026-12-12-pooled-vs-dedicated-registration.md.
+# Every engine starts at zero replicas; run.sh scales the two its cell's arm uses to one and the other two to zero.
+# Each names LeastQueue so the gateway stamps every answer with the backend it chose, which is how score_pool.py checks the
+# topology; a dedicated engine is its namespace's only candidate, so the policy changes nothing there.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pool-premium
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pool-contender
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pool-shared
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-premium
+  namespace: pool-premium
+spec:
+  model:
+    name: Qwen/Qwen2.5-3B-Instruct
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 0
+  port: 8000
+  routing:
+    policy: LeastQueue
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-contender
+  namespace: pool-contender
+spec:
+  model:
+    name: Qwen/Qwen2.5-3B-Instruct
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 0
+  port: 8000
+  routing:
+    policy: LeastQueue
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-a
+  namespace: pool-shared
+spec:
+  model:
+    name: Qwen/Qwen2.5-3B-Instruct
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 0
+  port: 8000
+  routing:
+    policy: LeastQueue
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-b
+  namespace: pool-shared
+spec:
+  model:
+    name: Qwen/Qwen2.5-3B-Instruct
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 0
+  port: 8000
+  routing:
+    policy: LeastQueue
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
