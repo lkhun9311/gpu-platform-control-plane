@@ -157,6 +157,14 @@ else
 fi
 out=$(STUB_BUCKET_OWNER=444455556666 bucket 444455556666)
 [[ "$out" == "rc=0" ]] && ! grep -q sts "$CALLS" && ok "an owner the caller names is used without asking for the account" || bad "a named owner: $out, calls: $(cat "$CALLS")"
+out=$(bucket 444455556666)
+if [[ "$out" == *"rc=1" && "$out" == *"refusing to create the bucket"* ]] && ! grep -q 'create-bucket\|put-' "$CALLS"; then
+  ok "an absent bucket is not created with credentials of another account than the owner named"
+else
+  bad "a named owner and other credentials: $out, calls: $(cat "$CALLS")"
+fi
+out=$(bucket 111122223333)
+[[ "$out" == *"rc=0" && "$(grep -c 'sts get-caller-identity' "$CALLS")" == 1 ]] && grep -q create-bucket "$CALLS" && ok "an absent bucket is created for a named owner once the credentials are shown to be that account's" || bad "a named owner and its own credentials: $out, calls: $(cat "$CALLS")"
 for c in "STUB_STS_FAILS=1" "STUB_CALLER=None" "STUB_CALLER="; do
   out=$(env "$c" STUB_BUCKET_OWNER=444455556666 bash -c "$(declare -f bucket); W='$W'; bucket")
   [[ "$out" == *"rc=1" ]] && ! grep -q s3api "$CALLS" && ok "with $c no bucket is read or created" || bad "with $c: $out, calls: $(cat "$CALLS")"

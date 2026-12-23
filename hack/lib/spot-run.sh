@@ -148,9 +148,10 @@ spot_deadline_refusal() {
 # Every call that can name an expected owner does, so a bucket of the same name in another account is refused by S3
 # and is never taken for this run's.
 spot_ensure_bucket() {
-  local bucket="$1" region="$2" expire_days="$3" owner="${4:-}"
+  local bucket="$1" region="$2" expire_days="$3" owner="${4:-}" caller=""
   if [ -z "$owner" ]; then
     owner=$(aws sts get-caller-identity --query Account --output text) || return 1
+    caller=$owner
   fi
   case "$owner" in
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
@@ -158,6 +159,16 @@ spot_ensure_bucket() {
   esac
   if aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$owner" 2>/dev/null; then
     return 0
+  fi
+  # A bucket is created in the account of the credentials, whatever owner the caller named.
+  # With another account's credentials the create would succeed there, the owner-checked calls after it would fail,
+  # and a bucket with no expiry would be left holding the name.
+  if [ -z "$caller" ]; then
+    caller=$(aws sts get-caller-identity --query Account --output text) || return 1
+  fi
+  if [ "$caller" != "$owner" ]; then
+    printf 'refusing to create the bucket %s: the credentials are for account %s and the bucket must belong to %s\n' "$bucket" "$caller" "$owner" >&2
+    return 1
   fi
   spot_say "creating results bucket $bucket"
   # create-bucket takes no expected owner: it fails when the name is held by anyone, which is the refusal wanted here.
