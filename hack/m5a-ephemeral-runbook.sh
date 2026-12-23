@@ -3,7 +3,14 @@
 # M5-a ephemeral apply -> smoke -> destroy, with an independent TTL kill switch.
 #
 # This is the "one thing to do first": prove the operator runs on real EKS, capture sanitized
-# evidence, then destroy everything, so the "never actually applied" credibility hole is closed.
+# evidence, then destroy the cluster, so the "never actually applied" credibility hole is closed.
+#
+# It creates and removes the cluster root only.
+# The bootstrap root is the account's standing safety net: the termination sweeper, the session reaper, the GPU deadline
+# role, the budget and the state bucket every other session reads.
+# This runbook once applied and destroyed that root too, from the time it held only the backend and the registries, and
+# its kill switch did the same 90 minutes later whoever was running by then.
+# hack/test/check-bootstrap-is-kept.sh holds every script under hack/ to never destroying it.
 #
 # COST: this creates real AWS resources (EKS control plane, a small CPU node group, VPC/NAT).
 # It is CPU-only (no GPU) and short-lived. You run it; it is not run for you.
@@ -25,7 +32,6 @@ REGION="${AWS_REGION:-ap-northeast-2}"
 CLUSTER="${M5A_CLUSTER:-gpu-platform}"
 TTL_MINUTES="${M5A_TTL_MINUTES:-90}"
 EVIDENCE_DIR="${M5A_EVIDENCE_DIR:-storage/gpu-platform-control-plane/evidence/m5a-$(date -u +%Y%m%dT%H%M%SZ)}"
-BOOTSTRAP=infra/aws/bootstrap
 CLUSTER_DIR=infra/aws/cluster
 
 log()  { echo "[m5a] $*"; }
@@ -75,7 +81,7 @@ log "preflight: deploying $DEPLOYED_REV, operator ${OPERATOR_IMAGE#*@}"
 
 # --- Independent TTL kill switch ------------------------------------------------------------------
 #
-# A detached watchdog destroys the stack after TTL_MINUTES no matter what happens to this script.
+# A detached watchdog destroys the cluster after TTL_MINUTES no matter what happens to this script.
 
 KILL_LOG="$EVIDENCE_DIR/ttl-kill-switch.log"
 mkdir -p "$EVIDENCE_DIR"
@@ -84,7 +90,6 @@ nohup bash -c "
   sleep $(( TTL_MINUTES * 60 ))
   echo \"[ttl] TTL reached; force-destroying\" >> '$KILL_LOG' 2>&1
   AWS_REGION='$REGION' terraform -chdir='$CLUSTER_DIR' destroy -auto-approve >> '$KILL_LOG' 2>&1
-  AWS_REGION='$REGION' terraform -chdir='$BOOTSTRAP' destroy -auto-approve >> '$KILL_LOG' 2>&1
 " >/dev/null 2>&1 &
 KILL_PID=$!
 log "TTL kill switch PID: $KILL_PID (it survives this shell; kill it manually only after a clean destroy)"
@@ -93,11 +98,16 @@ cleanup_killswitch() { kill "$KILL_PID" 2>/dev/null && log "disarmed TTL kill sw
 
 # --- Apply ----------------------------------------------------------------------------------------
 
-start=$(date +%s)
-log "apply: bootstrap (state backend, OIDC, ECR)"
-terraform -chdir="$BOOTSTRAP" init -input=false || die "bootstrap init"
-terraform -chdir="$BOOTSTRAP" apply -auto-approve || die "bootstrap apply"
+# What already carries the project tag, read before anything is created.
+# The bootstrap root stays, and its resources carry the same tag, so an empty list afterwards is not what a clean teardown looks like.
+tagged() {
+  aws resourcegroupstaggingapi get-resources --region "$REGION" \
+    --tag-filters "Key=project,Values=gpu-platform-control-plane" \
+    --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n' | sed '/^$/d' | LC_ALL=C sort
+}
+tagged > "$EVIDENCE_DIR/tagged-resources-before-apply.txt" || die "could not list the tagged resources that exist before the apply"
 
+start=$(date +%s)
 log "apply: cluster (VPC, EKS, CPU node group)"
 terraform -chdir="$CLUSTER_DIR" init -input=false || die "cluster init"
 terraform -chdir="$CLUSTER_DIR" apply -auto-approve -var="region=$REGION" || die "cluster apply"
@@ -143,15 +153,23 @@ log "capture: done"
 
 # --- Destroy --------------------------------------------------------------------------------------
 
-log "destroy: cluster then bootstrap"
+log "destroy: cluster"
 terraform -chdir="$CLUSTER_DIR" destroy -auto-approve -var="region=$REGION" || die "cluster destroy FAILED; the TTL kill switch (PID $KILL_PID) will retry at TTL"
-terraform -chdir="$BOOTSTRAP" destroy -auto-approve || log "warning: bootstrap destroy returned non-zero (state bucket may be retained deliberately)"
 
 log "verify: tagged resources remaining"
-aws resourcegroupstaggingapi get-resources --region "$REGION" \
-  --tag-filters "Key=project,Values=gpu-platform-control-plane" \
-  --query 'ResourceTagMappingList[].ResourceARN' --output text \
-  > "$EVIDENCE_DIR/tagged-resources-after-destroy.txt" 2>&1 || true
+# Left over is what carries the tag now and did not before the apply; the bootstrap root's own resources are in both lists.
+if tagged > "$EVIDENCE_DIR/tagged-resources-after-destroy.txt"; then
+  LC_ALL=C comm -13 "$EVIDENCE_DIR/tagged-resources-before-apply.txt" "$EVIDENCE_DIR/tagged-resources-after-destroy.txt" \
+    > "$EVIDENCE_DIR/tagged-resources-left-over.txt"
+  leftover="$(wc -l < "$EVIDENCE_DIR/tagged-resources-left-over.txt")"
+else
+  leftover=unknown
+fi
 
 cleanup_killswitch
-log "DONE. Evidence in $EVIDENCE_DIR. Confirm tagged-resources-after-destroy.txt is empty."
+if [ "$leftover" = 0 ]; then
+  log "DONE. Evidence in $EVIDENCE_DIR. Nothing carries the project tag that did not before the apply."
+else
+  log "DONE WITH LEFTOVERS ($leftover). Evidence in $EVIDENCE_DIR; read tagged-resources-left-over.txt and remove what it names."
+  exit 1
+fi

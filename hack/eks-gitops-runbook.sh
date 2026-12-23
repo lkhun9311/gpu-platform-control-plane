@@ -14,7 +14,7 @@
 # install, Argo CD owns in-cluster resources and the release is left alone -- and a `kubernetes_manifest` for
 # the root Application would put Terraform back inside it.
 #
-# It is deliberately not m5a-ephemeral-runbook.sh either: that one destroys the bootstrap and never touches
+# It is deliberately not m5a-ephemeral-runbook.sh either: that one applies config/ with kubectl and never touches
 # the GitOps path, so reusing it would answer a different question and cost the same money.
 #
 # Usage:

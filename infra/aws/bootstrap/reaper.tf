@@ -236,6 +236,12 @@ resource "aws_lambda_function" "reaper" {
   tags = var.tags
 
   depends_on = [aws_iam_role_policy.reaper, aws_cloudwatch_log_group.reaper]
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_cloudwatch_event_rule" "reaper" {
@@ -243,11 +249,23 @@ resource "aws_cloudwatch_event_rule" "reaper" {
   description         = "Runs the session reaper every five minutes."
   schedule_expression = "rate(5 minutes)"
   tags                = var.tags
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_cloudwatch_event_target" "reaper" {
   rule = aws_cloudwatch_event_rule.reaper.name
   arn  = aws_lambda_function.reaper.arn
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_lambda_permission" "reaper" {
