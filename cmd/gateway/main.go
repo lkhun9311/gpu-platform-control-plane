@@ -256,14 +256,16 @@ func main() {
 			"their own tenant at GET "+gateway.DiagnosticsPath+"{request id or body gpuaas_correlation_id} on the user port. 0, the default, keeps none.")
 	flag.StringVar(&usageLedgerPath, "usage-ledger-path", "",
 		"keep the per-tenant usage ledger (tokens served per request, from the engine's usage) in this SQLite file, "+
-			"and serve its hourly aggregate at /usage on the metrics port. Best-effort telemetry, not billing. "+
+			"and serve its hourly aggregate at /usage on the metrics port. Per-tenant usage metering, not a billing "+
+			"record: a record can be lost, and platformctl usage invoice says what its figures do not cover. "+
 			"Streaming requests are always asked for the engine's usage chunk, and a caller that did not ask for it "+
 			"does not receive it. Needs --usage-bearer-token-file or --metrics-bearer-token-file.")
 	flag.StringVar(&usageBearerTokenFile, "usage-bearer-token-file", "",
 		"file holding the bearer token /usage demands. Without it /usage demands the metrics token, and with neither "+
 			"the gateway refuses to start with --usage-ledger-path, because the report names every tenant.")
 	flag.DurationVar(&usageRetention, "usage-retention", 30*24*time.Hour,
-		"delete usage records that ended longer ago than this, checked hourly; 0 keeps every record")
+		"delete usage records that ended longer ago than this, checked hourly; 0 keeps every record. The ledger "+
+			"records how far it was pruned, and platformctl usage invoice refuses a period that starts before that.")
 	flag.StringVar(&usageSpoolDir, "usage-spool-dir", "",
 		"keep the usage ledger's write queue in append-only files in this directory instead of memory, so records "+
 			"queued when the process dies are written by the next start. Needs --usage-ledger-path; put it on the same "+
