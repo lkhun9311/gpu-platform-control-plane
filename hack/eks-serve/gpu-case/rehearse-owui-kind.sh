@@ -80,7 +80,7 @@ log "gateway, two tenants, two stub engines"
 k create namespace "$SYS" >>"$LOG" 2>&1
 k -n "$SYS" create secret generic gateway-api-keys --from-literal="$KEY_A=team-a" --from-literal="$KEY_B=team-b" >>"$LOG" 2>&1 || die "key secret"
 k kustomize config/gateway-kind | k apply -f - >>"$LOG" 2>&1 || die "gateway"
-# config/gateway pins the published ECR digest, which kind cannot pull, so the side-loaded build replaces it here.
+# config/gateway carries a placeholder image, which nothing can pull, so the side-loaded build replaces it here.
 k -n "$SYS" set image deploy/gateway "gateway=gateway:$TAG" >>"$LOG" 2>&1 || die "gateway image"
 k -n "$SYS" patch deploy gateway --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args","value":["--diagnostics-requests=1000"]}]' >>"$LOG" 2>&1 || die "gateway args"
 sed -e "s/__NS__/$NS/g" -e "s/__MODEL__/$MODEL/g" -e "s/__TAG__/$TAG/g" "$HERE/kind-objects.yaml" | k apply -f - >>"$LOG" 2>&1 || die "tenants and engines"

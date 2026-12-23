@@ -92,6 +92,8 @@ var _ = BeforeSuite(func() {
 			filepath.Join("..", "..", "config", "kueue-crds"),
 			// The KServe backend's specs write InferenceServices against KServe's own schema, at the pinned version.
 			filepath.Join("..", "..", "config", "kserve-crds"),
+			// Delegated routing's specs write InferencePools against the inference extension's own schema, at the pinned version.
+			filepath.Join("..", "..", "config", "inference-extension-crds"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}

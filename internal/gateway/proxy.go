@@ -714,6 +714,17 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 
 	p.Transport = transport
 
+	// Only the gateway says who chose and who served; an engine that sends these names itself is not believed.
+	p.ModifyResponse = func(resp *http.Response) error {
+		dropEndpointHeaders(resp.Header)
+		dropEndpointHeaders(resp.Trailer)
+		// A protocol switch needs the body it was given, which is also writable, and has no trailers.
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			resp.Body = &trailerGuard{ReadCloser: resp.Body, resp: resp}
+		}
+		return nil
+	}
+
 	// ErrorHandler runs when the upstream could not be reached.
 	//
 	// Design rationale (design spec Error codes section): the default handler always writes 502, collapsing "connection refused" and "no response in time" into one code.
@@ -746,6 +757,27 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 	}
 
 	return p
+}
+
+// dropEndpointHeaders removes what only the gateway may say about who chose and who served.
+func dropEndpointHeaders(h http.Header) {
+	for _, name := range endpointHeaders {
+		h.Del(name)
+	}
+}
+
+// trailerGuard drops an engine's claims from its trailers, which net/http fills in as the body ends and ReverseProxy copies right after.
+type trailerGuard struct {
+	io.ReadCloser
+	resp *http.Response
+}
+
+func (g *trailerGuard) Read(p []byte) (int, error) {
+	n, err := g.ReadCloser.Read(p)
+	if err != nil {
+		dropEndpointHeaders(g.resp.Trailer)
+	}
+	return n, err
 }
 
 // publicUpstreamMessage is what a caller is told when a backend could not answer.
@@ -901,6 +933,8 @@ func (a *attemptWriter) promote() {
 
 func (a *attemptWriter) WriteHeader(c int) {
 	if informational(c) {
+		// ReverseProxy passes these on before ModifyResponse sees the response.
+		dropEndpointHeaders(a.scratch)
 		a.writeInformational(c)
 		return
 	}

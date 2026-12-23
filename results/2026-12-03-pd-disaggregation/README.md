@@ -1,4 +1,4 @@
-# Prefill/decode disaggregation on one 4 x A10G node: shorter decode stalls, lower goodput, KV moved over TCP loopback
+# Prefill/decode disaggregation on one 4 x A10G node, one model and one prompt shape: a shorter p99 of each request's worst decode gap, lower goodput at the registered SLO throughout block A and mixed in block B, KV moved over TCP loopback
 
 ## What was asked
 
@@ -37,7 +37,9 @@ A rate is comparable for R1 in a seed only if both arms completed at least 99% o
 | R4, TTFT-bounded rate | **PD LOWER** in 3 of 3 seeds: PD11 passed no rate, AGG2 passed up to 1.125 (seed 1) or 1.688 (seeds 2, 3) | **PD LOWER** in 3 of 3 seeds: PD31 passed no rate, AGG4 passed 2.531 and 3.375 |
 | R2, idle TTFT added by P/D | **P/D ADDS 50 MS OR MORE AT IDLE**: +472, +466 and +473 ms (AGG1, one engine, p50 0.527 to 0.530 s; PD11 p50 0.994 to 1.002 s) | |
 
-This is the documented trade-off, reproduced on PCIe without peer-to-peer: P/D cut the worst decode stall per request to about a third of the aggregated engines', and paid for it in first-token latency, so fewer requests met the SLO and no P/D cell met the 2 s TTFT p99 bound at any rate.
+This is the documented trade-off, reproduced on PCIe without peer-to-peer: P/D cut the p99 of each request's worst decode gap to 0.25 to 0.71 of the aggregated engines' in every comparable cell, and paid for it in first-token latency.
+Goodput at the SLO was lower in block A at all three rates and in block B at its lowest; at 3.375 req/s in block B the seeds disagreed (ratios 0.98 to 1.57), and at 5.062 the aggregated engines met the SLO with no request at all.
+No P/D cell met the 2 s TTFT p99 bound at any rate.
 It makes no throughput claim.
 
 ### Block A, per seed

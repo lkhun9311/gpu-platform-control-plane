@@ -7,6 +7,7 @@ import contextlib
 import io
 import math
 import os
+import re
 import sys
 import unittest
 
@@ -98,6 +99,19 @@ class FullP99Comparability(unittest.TestCase):
         cells[("shared-942", "PrefixAffinity")] = cell(0.82, 1000.0, 0.80, p99=2500.0)
         code, lines = run(cells)
         self.assertIn(": not lower  2500.0 against 2000.0 ms", p5(lines, "shared-942"))
+
+    def test_p2_with_both_warm_tails_infinite_says_so_beside_its_registered_fail(self):
+        # "Not below" is P2's registered refutation, so the verdict stays; the line says no difference was measured.
+        # Mutation that turns this red: drop the sentence for two infinite tails.
+        cells = passing()
+        for a in ("LeastQueue", "PrefixAffinity"):
+            cells[("shared-941", a)]["warm_p99"] = float("inf")
+        _, lines = run(cells)
+        p2 = next(x for x in lines if x.startswith("P2 p99 without compulsory misses shared-941"))
+        self.assertTrue(p2.startswith("P2 p99 without compulsory misses shared-941: FAIL  inf against inf ms"), p2)
+        self.assertIn("both tails were infinite, so neither is below the other and no difference was measured", p2)
+        other = next(x for x in lines if x.startswith("P2 p99 without compulsory misses shared-942"))
+        self.assertNotIn("infinite", other)
 
     def test_the_tail_rows_are_printed_per_cell(self):
         code, lines = run(passing())
@@ -393,6 +407,18 @@ class Routing2x2InvalidAndFailed(unittest.TestCase):
                          "failed requests set both  inf against inf ms")
         self.assertIn("block | shared-942 | 512 | undefined, both failed | different |", "\n".join(lines))
         self.assertFalse(any(l.startswith("H5 ") for l in lines))
+
+    def test_two_infinite_medians_and_warm_tails_print_no_nan_in_the_block_table(self):
+        # Over half the requests failed in both cells, so every quantile the block table subtracts is infinite in both.
+        # Mutation that turns this red: subtract p50 and the warm p99 without the infinity check.
+        inf = float("inf")
+        cells = grid(pp_p99=inf, pa_p99=inf)
+        for c in cells.values():
+            c["p50"] = c["warm_p99"] = inf
+        _, lines = run_2x2(cells)
+        row = line(lines, "block | shared-942 | 512 |")
+        self.assertIn("| undefined, both inf | undefined, both inf |", row)
+        self.assertIsNone(re.search(r"\bnan\b", "\n".join(lines)), lines)
 
     def test_one_failed_p99_still_has_a_direction(self):
         # Failed at both budgets, PendingPrefill's gains are both -inf, whose difference is NaN, not a number.

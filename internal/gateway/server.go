@@ -19,6 +19,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +38,9 @@ import (
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -102,6 +105,11 @@ type Server struct {
 	sharedStore bool
 	// inflight, when set, holds each tenant to its in-flight cap; nil caps nobody, as before the cap existed.
 	inflight InflightLimiter
+	// pickers asks the endpoint pickers of delegated deployments, and picked is the transport to the engines they name.
+	pickers    endpointPickers
+	pickerLook pickerLooks
+	picked     http.RoundTripper
+	pickedOnce sync.Once
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
@@ -855,7 +863,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer routed.done()
 	// HoldCap backends are taken out of the tail before the cap, so the attempts the cap allows go to backends a fallback may enter.
 	// Capping first would spend the second attempt on a HoldCap backend that is then dropped, and a plain backend after it would never be tried.
-	targets = capBackendAttempts(holdCapTargets(targets))
+	targets = capBackendAttempts(delegatedTargets(holdCapTargets(targets)))
 	routingAttributes(st.span, targets)
 	st.end()
 
@@ -923,13 +931,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.refuseAdmission(w, tenant, meta.Model, reason)
 		return
 	}
-	// The in-flight reservation is the last refusal, so a request any earlier stage refused never held one.
-	// Released on every way out, after the watch below stops, because defers run in reverse.
-	lease, ok := s.acquireInflight(ctx, w, tenant, meta.Model, rid)
+	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
+	pl, lease, ok := s.placeAndReserve(rs, w, r, targets, tenant, meta.Model, rid)
+	// Both run on every way out, the pick last: one that was finished below is left as it is.
+	defer pl.abandon()
+	defer lease.Release()
 	if !ok {
 		return
 	}
-	defer lease.Release()
+	targets = pl.targets
 
 	// Bound only after admission, so a refused request is never rewritten, and before the handoff, so every attempt on
 	// every backend carries the same priority.
@@ -994,10 +1004,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// went into requests_total as a success.
 	lastFailure := 0
 	targets = forwardTargets(pinnedToHead(res, reason), targets)
-	urls := make([]*url.URL, 0, len(targets))
-	for _, t := range targets {
-		urls = append(urls, t.URL)
-	}
+	pl.targets = targets
+	urls := pl.urls()
 	// Recorded here rather than after the call, because this is the last line at which the answer is still
 	// "yes, the serving stack was asked" regardless of how the attempt turns out.
 	// A counter incremented on the way out would miss a panic or a cancelled request and quietly shrink the
@@ -1010,7 +1018,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The panic is caught here, the bookkeeping runs, and it is raised again at the end so the client still sees an
 	// aborted connection rather than a clean end that would pass a truncated answer off as whole.
 	cut := cutShortCause(func() {
-		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.sharedTransport(), tracer: s.tracer()}, func(code int, final bool) {
+		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.transportFor(ctx, w, pl), tracer: s.tracer()}, func(code int, final bool) {
 			upstreamErrors.WithLabelValues(tenant, meta.Model).Inc()
 			lastFailure = code
 			if final {
@@ -1025,6 +1033,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
+	pl.pick.finish(rec.code, cut == "")
 	tr.outcome(rec.code, rec.answered)
 	ut.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {
@@ -1246,6 +1255,25 @@ func (s *Server) MetricsHandler() http.Handler {
 	return mux
 }
 
+// operatorServices selects what the operator labels every object it renders for serving with.
+var operatorServices = labels.SelectorFromSet(labels.Set{"app.kubernetes.io/managed-by": "gpu-platform-control-plane"})
+
+// VerifyEndpointPickers has the gateway check each endpoint picker's certificate against the CA in a PEM file, for the name <picker>.<namespace>.svc.
+// Without it any certificate is accepted, which is all a picker that signs its own can offer.
+func (s *Server) VerifyEndpointPickers(caFile string) error {
+	pem, err := os.ReadFile(caFile) //nolint:gosec // the operator of the gateway names this file
+	if err != nil {
+		return fmt.Errorf("read the endpoint pickers' CA: %w", err)
+	}
+	roots := x509.NewCertPool()
+	// A file without a certificate would otherwise refuse every picker one request at a time.
+	if !roots.AppendCertsFromPEM(pem) {
+		return fmt.Errorf("the endpoint pickers' CA file %s holds no PEM certificate", caFile)
+	}
+	s.pickers.roots = roots
+	return nil
+}
+
 // NewCache builds a scoped cache over the gateway's read set plus a delegating client that reads the cache and writes the apiserver.
 //
 // It registers the model-name field indexer used for routing.
@@ -1290,6 +1318,9 @@ func NewCache(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, nam
 		//
 		// GPUQuotaPolicy is cluster-scoped and has no namespace to begin with.
 		ByObject: map[client.Object]cache.ByObject{
+			// Only the Services the operator writes, whose labels Kubernetes copies onto their slices: the engines' and the endpoint pickers'.
+			// Without the selector the gateway would hold the address of every Pod behind any Service in the cluster.
+			&discoveryv1.EndpointSlice{}: {Label: operatorServices},
 			&corev1.Secret{}: {
 				Namespaces: map[string]cache.Config{
 					namespace: {FieldSelector: fields.OneTermEqualSelector("metadata.name", secretName)},
@@ -1313,7 +1344,7 @@ func NewCache(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, nam
 	// about one 100 ms sync poll per kind.
 	// The pilot measured that as 103 and 204 ms of dispatch lag on the first one or two requests of every cell (design
 	// page, "Pilot results, 2026-10-09").
-	for _, o := range []client.Object{&corev1.Secret{}, &platformv1.GPUQuotaPolicy{}} {
+	for _, o := range []client.Object{&corev1.Secret{}, &platformv1.GPUQuotaPolicy{}, &discoveryv1.EndpointSlice{}} {
 		if _, err := ca.GetInformer(ctx, o); err != nil {
 			return nil, nil, fmt.Errorf("register the %T informer before start: %w", o, err)
 		}

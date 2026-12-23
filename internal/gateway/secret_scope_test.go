@@ -10,6 +10,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -74,8 +75,15 @@ func TestTheGatewayRoleReadsOnlyTheAPIKeySecret(t *testing.T) {
 
 	const user = "gateway-under-test"
 	subjects := []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: user}}
+	slice := func(name string, labels map[string]string) *discoveryv1.EndpointSlice {
+		return &discoveryv1.EndpointSlice{Name: name, Namespace: "default", Labels: labels, AddressType: discoveryv1.AddressTypeIPv4,
+			Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.1"}}}}
+	}
 	for _, o := range []client.Object{
 		&corev1.Namespace{Name: ns},
+		// The labels are the ones the operator puts on a Service, which Kubernetes copies onto its slices.
+		slice("engine", map[string]string{"app.kubernetes.io/managed-by": "gpu-platform-control-plane", discoveryv1.LabelServiceName: "chat"}),
+		slice("somebody-elses", map[string]string{discoveryv1.LabelServiceName: "database"}),
 		&corev1.Secret{Name: secretName, Namespace: ns, Data: map[string][]byte{"k": []byte("tenant-a")}},
 		// What shares the namespace in practice: the webhook's serving certificate, private key included.
 		&corev1.Secret{Name: "webhook-server-cert", Namespace: ns, Data: map[string][]byte{"tls.key": []byte("private")}},
@@ -121,6 +129,21 @@ func TestTheGatewayRoleReadsOnlyTheAPIKeySecret(t *testing.T) {
 	err = direct.Get(ctx, types.NamespacedName{Namespace: ns, Name: "webhook-server-cert"}, &corev1.Secret{})
 	if !apierrors.IsForbidden(err) {
 		t.Fatalf("the gateway's identity could read another Secret in its namespace (err=%v)", err)
+	}
+
+	// Mutation that turns this red: drop the label selector from NewCache, or the endpointslices rule from the ClusterRole, which keeps the cache from syncing above.
+	var slices discoveryv1.EndpointSliceList
+	if err := cl.List(ctx, &slices); err != nil {
+		t.Fatalf("the gateway could not list EndpointSlices from its cache: %v", err)
+	}
+	if len(slices.Items) != 1 || slices.Items[0].Name != "engine" {
+		t.Fatalf("the gateway caches %d EndpointSlices, and only the operator's one was expected", len(slices.Items))
+	}
+	if err := direct.List(ctx, &corev1.PodList{}); !apierrors.IsForbidden(err) {
+		t.Fatalf("the gateway's identity could list Pods (err=%v)", err)
+	}
+	if err := direct.Delete(ctx, slice("engine", nil)); !apierrors.IsForbidden(err) {
+		t.Fatalf("the gateway's identity could delete an EndpointSlice (err=%v)", err)
 	}
 }
 

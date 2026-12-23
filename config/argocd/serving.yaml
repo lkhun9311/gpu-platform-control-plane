@@ -16,7 +16,8 @@ spec:
   project: default
   source:
     repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
-    targetRevision: main
+    # From deploy, because these are objects of the CRDs that crds.yaml takes from there.
+    targetRevision: deploy
     path: config/serving
   destination:
     server: https://kubernetes.default.svc

@@ -14,7 +14,9 @@ spec:
   project: default
   source:
     repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
-    targetRevision: main
+    # From deploy with the operator, so the schemas and the controller that reads them are one commit's.
+    # From main the schemas would arrive an hour before that controller, or without it when its build fails.
+    targetRevision: deploy
     path: config/crd
   destination:
     server: https://kubernetes.default.svc

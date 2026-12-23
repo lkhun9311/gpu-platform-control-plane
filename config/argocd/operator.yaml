@@ -4,7 +4,7 @@
 # Sourcing config/default here would render those same CRDs a second time and cause a SharedResourceWarning.
 # config/operator mirrors config/default-no-webhook's namespace and namePrefix, but drops the ../crd resource.
 #
-# The image digest comes from Git, so Argo CD deploys whatever config/operator pins.
+# The image digest comes from Git, so Argo CD deploys whatever config/manager pins on the deploy branch.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -18,7 +18,9 @@ spec:
   project: default
   source:
     repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
-    targetRevision: main
+    # The branch CI moves once a main commit's images exist: that commit's manifests with the images pinned.
+    # main itself holds a placeholder where the digest goes (docs/superpowers/specs/2026-12-22-deploy-branch-design.md).
+    targetRevision: deploy
     # config/operator-webhook, not config/operator: the guards are layered ABOVE the namePrefix rather
     # than inside it. See that overlay for what putting them inside does to the Service name, and to every
     # governed write in the cluster once the TLS name stops matching.

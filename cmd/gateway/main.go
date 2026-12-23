@@ -164,6 +164,8 @@ func main() {
 		usageOTLPCAFile string
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
+		// endpointPickerCAFile is empty by default, because the pickers rendered today sign their own certificates.
+		endpointPickerCAFile string
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -311,6 +313,9 @@ func main() {
 			"must be well above --admission-kv-scrape-interval")
 	flag.DurationVar(&admissionKVScrapeTimeout, "admission-kv-scrape-timeout", defaultAdmissionKVScrapeTimeout,
 		"kv-aware mode: HTTP timeout for a single /metrics scrape.")
+	flag.StringVar(&endpointPickerCAFile, "endpoint-picker-ca-file", "",
+		"PEM file of the CA that signs the endpoint pickers' certificates, each for the name <picker>.<namespace>.svc. "+
+			"Empty accepts any certificate, which is all the pickers the operator renders today can offer: they sign their own.")
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
@@ -411,6 +416,12 @@ func main() {
 	if metricsBearerTokenFile != "" {
 		if err := s.RequireMetricsBearerTokenFile(metricsBearerTokenFile); err != nil {
 			log.Error(err, "metrics authentication")
+			os.Exit(1)
+		}
+	}
+	if endpointPickerCAFile != "" {
+		if err := s.VerifyEndpointPickers(endpointPickerCAFile); err != nil {
+			log.Error(err, "endpoint picker certificates")
 			os.Exit(1)
 		}
 	}

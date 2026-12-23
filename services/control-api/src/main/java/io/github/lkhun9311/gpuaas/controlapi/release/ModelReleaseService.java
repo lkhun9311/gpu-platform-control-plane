@@ -5,9 +5,11 @@ import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
 import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -30,22 +32,45 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     /** A namespace name: a DNS-1123 label. */
     private static final Pattern NAMESPACE = Pattern.compile("[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
 
+    /**
+     * The label by which an object's owner hands its releases to this API, and the value that names it.
+     * The API never sets it, because an API that marked what it was asked to write would own whatever it is called on.
+     */
+    public static final String OWNER_LABEL = "platform.lkhun9311.github.io/release-owner";
+
+    public static final String OWNER = "control-api";
+
     private final InferenceDeployments deployments;
     private final TenantNamespaces namespaces;
+    private final ReleaseJournal journal;
 
-    public ModelReleaseService(InferenceDeployments deployments, TenantNamespaces namespaces) {
+    public ModelReleaseService(
+            InferenceDeployments deployments, TenantNamespaces namespaces, ReleaseJournal journal) {
         this.deployments = deployments;
         this.namespaces = namespaces;
+        this.journal = journal;
     }
 
     @Override
-    public ReleaseResult create(Caller caller, String namespace, String name, ModelRelease requested) {
-        requireRef(namespace, name);
-        authorize(caller, namespace, true);
+    public ReleaseResult create(ReleaseAttempt attempt) {
+        Caller caller = attempt.caller();
+        ModelRelease requested = attempt.requested();
+        ReleaseIntent intent = attempt.intent();
+        requireRef(attempt.namespace(), attempt.name());
+        attempt.inNamespaceOf(authorize(caller, attempt.namespace(), true));
+        intent.requireUsable(false);
         if (requested.storageUri().isBlank()) {
             throw new InvalidRequestException("release.storage_uri is required");
         }
-        DeploymentState state = findOwned(caller, namespace, name, true);
+        ReleaseOperation.Key operation = operationOf("create", caller, intent, requested);
+        DeploymentState state = findOwned(attempt);
+        attempt.read(state);
+        Optional<ReleaseResult> done = finished(state, operation, intent);
+        if (done.isPresent()) {
+            attempt.replayed(done.get());
+            return done.get();
+        }
+        requireExpected(state, intent);
         requireWritable(state);
         if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
@@ -66,24 +91,25 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (target.servesSameAs(state.spec())) {
             throw new ReleaseUnchangedException("the deployment already serves this release");
         }
-        DeploymentState written = deployments.write(state, target, state.serving(), () -> reauthorize(caller, namespace));
-        return result(written);
+        return write(attempt, state, target, state.serving(), operation);
     }
 
     @Override
-    public ReleaseResult rollback(
-            Caller caller, String namespace, String name, String expectedUid, long expectedGeneration) {
-        requireRef(namespace, name);
-        authorize(caller, namespace, true);
-        DeploymentState state = findOwned(caller, namespace, name, true);
-        // The caller names the release it decided to revert, so a release another caller made since is not reverted
-        // in its place; this is checked before anything else, because a mismatch means the decision is out of date.
-        RolloutStatus at = state.status();
-        if (expectedUid != null && !expectedUid.isEmpty() && !expectedUid.equals(at.uid())
-                || expectedGeneration != 0 && expectedGeneration != at.generation()) {
-            throw new ConcurrentReleaseException("the InferenceDeployment is no longer at the release this rollback names"
-                    + " (now generation " + at.generation() + "); read it again before rolling back");
+    public ReleaseResult rollback(ReleaseAttempt attempt) {
+        Caller caller = attempt.caller();
+        ReleaseIntent intent = attempt.intent();
+        requireRef(attempt.namespace(), attempt.name());
+        attempt.inNamespaceOf(authorize(caller, attempt.namespace(), true));
+        intent.requireUsable(true);
+        ReleaseOperation.Key operation = operationOf("rollback", caller, intent, new ModelRelease("", "", "", ""));
+        DeploymentState state = findOwned(attempt);
+        attempt.read(state);
+        Optional<ReleaseResult> done = finished(state, operation, intent);
+        if (done.isPresent()) {
+            attempt.replayed(done.get());
+            return done.get();
         }
+        requireExpected(state, intent);
         requireWritable(state);
         ModelRelease previous = state.previous();
         if (previous == null) {
@@ -110,8 +136,119 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The rollback is allowed in any rollout state, because a release that never becomes Ready is what it is for.
         // The rolled-back release is not kept, so a second rollback cannot bounce between the two.
-        DeploymentState written = deployments.write(state, previous, null, () -> reauthorize(caller, namespace));
-        return result(written);
+        return write(attempt, state, previous, null, operation);
+    }
+
+    /** The key the object remembers this request under, or null when the caller named no operation. */
+    private static ReleaseOperation.Key operationOf(
+            String kind, Caller caller, ReleaseIntent intent, ModelRelease requested) {
+        return intent.namesOperation() ? ReleaseOperation.Key.of(kind, caller.name(), intent, requested) : null;
+    }
+
+    /**
+     * The first result of an operation the object remembers, whatever happened to the object since.
+     * It is looked up before any rule about the object's state, because the write those rules guard is already done and
+     * its own effect, such as a rollout still running, would refuse the retry.
+     * Only the object the caller expects can have done it, so an operation found on another one, as a restored backup
+     * can leave it, is not an answer.
+     */
+    private static Optional<ReleaseResult> finished(
+            DeploymentState state, ReleaseOperation.Key operation, ReleaseIntent intent) {
+        if (operation == null || !intent.expectedUid().equals(state.status().uid())) {
+            return Optional.empty();
+        }
+        return state.operation(operation.id()).map(first -> {
+            if (!first.key().equals(operation)) {
+                throw new InvalidRequestException("operation_id was already used for a different request");
+            }
+            // The operation was written, so it must not be written again, also where the generation still is the
+            // expected one and the precondition would let it through.
+            if (first.generation() == 0) {
+                throw unknownOutcome(state, intent, "");
+            }
+            return answer(state, first);
+        });
+    }
+
+    private static ReleaseResult answer(DeploymentState state, ReleaseOperation o) {
+        return new ReleaseResult(state.namespace(), state.name(), o.generation(), o.current(), o.previous(),
+                state.status().uid(), o.key().id());
+    }
+
+    /** The first call may have been written, and the caller is told exactly that and not that its release was refused. */
+    private static ConcurrentReleaseException unknownOutcome(DeploymentState state, ReleaseIntent intent, String why) {
+        return new ConcurrentReleaseException(why + "the InferenceDeployment does not show what became of operation "
+                + intent.operationId() + "; if this repeats an earlier call, that call's outcome is unknown: read the"
+                + " object's spec and generation (kubectl get inferencedeployment " + state.name() + " -n "
+                + state.namespace() + " -o yaml) before deciding again");
+    }
+
+    /**
+     * The caller names the release its decision was made on, so one another caller made since is not replaced or
+     * reverted in its place.
+     * It is checked before the object's other rules, because a mismatch means the decision itself is out of date.
+     */
+    private static void requireExpected(DeploymentState state, ReleaseIntent intent) {
+        if (intent.matches(state.status())) {
+            return;
+        }
+        String now = "the InferenceDeployment is no longer at the release this call expects (now generation "
+                + state.status().generation() + ")";
+        throw intent.namesOperation()
+                ? unknownOutcome(state, intent, now + "; ")
+                : new ConcurrentReleaseException(now + "; read it again before deciding");
+    }
+
+    private ReleaseResult write(ReleaseAttempt attempt, DeploymentState state, ModelRelease target,
+            ModelRelease previous, ReleaseOperation.Key operation) {
+        ReleaseIntent intent = attempt.intent();
+        attempt.decided(target);
+        // The intent is durable before anything is sent, so a crash from here on leaves a record to settle.
+        // When it cannot be written the release is refused, because nothing could account for it afterwards.
+        journal.intend(attempt);
+        // From here the update may have been sent, so any end but the ones named below leaves the effect to the object.
+        attempt.sending();
+        final DeploymentState written;
+        try {
+            written = deployments.write(state, target, previous, operation, attempt.id(),
+                    () -> reauthorize(attempt));
+        } catch (NamespaceOwnerChangedException e) {
+            attempt.refused();
+            throw e;
+        } catch (ConcurrentReleaseException e) {
+            attempt.refused();
+            // The change that got in first may be this same operation, sent to another replica or still in flight when
+            // its caller gave up, and then its result is the answer and not a conflict.
+            if (operation == null) {
+                throw e;
+            }
+            DeploymentState now = findOwned(attempt);
+            Optional<ReleaseResult> first = finished(now, operation, intent);
+            if (first.isEmpty()) {
+                requireExpected(now, intent);
+                throw e;
+            }
+            attempt.replayed(first.get());
+            return first.get();
+        } catch (NotFoundException | InvalidRequestException | ReleaseDeniedException | ReleaseStateException
+                | UpdateRefusedException e) {
+            // Each of these is an answer: the apiserver refused the update, or a check before it did.
+            attempt.refused();
+            throw e;
+        }
+        attempt.applied(written);
+        ReleaseResult asRead = result(written);
+        // The first answer is taken from the record a retry will be answered from, so the two cannot differ.
+        // Without room for the record, or when admission changed what was sent, there is no replay to agree with: the
+        // answer is then the object the apiserver returned, and it says that a retry will not be recognised.
+        // This is also the one place that can see a webhook take the record off the update, and the one limit of "at most
+        // once": the object holds no trace of the operation then, so if the webhook also undid the spec change, a retry
+        // is evaluated anew.
+        // It is told and not refused, because the write is done; no check before it could know what admission will do.
+        return Optional.ofNullable(operation).flatMap(o -> written.operation(o.id()))
+                .filter(o -> o.key().equals(operation) && o.generation() != 0)
+                .map(o -> answer(written, o))
+                .orElse(asRead);
     }
 
     @Override
@@ -120,7 +257,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         authorize(caller, namespace, false);
         // The namespace may have passed to another tenant while the object was read, and the status carries that
         // tenant's UID and condition message, so the check is made again before anything is returned.
-        DeploymentState state = findOwned(caller, namespace, name, false);
+        Optional<DeploymentState> found = deployments.find(namespace, name);
+        authorize(caller, namespace, false);
+        DeploymentState state = present(found, namespace, name);
         // A finalizer can hold a deleted object readable with its Ready status while its replicas go away.
         // The stream ends on READY, so a reading from such an object is refused instead of reported.
         requireNotDeleting(state);
@@ -134,8 +273,10 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * It runs before the object is read, so a refusal is the same whether or not the deployment exists.
      * It also refuses a namespace being deleted, for an admin as well, from the same read of the namespace that names
      * its owner.
+     *
+     * @return the tenant that owns the namespace, or null when it has none
      */
-    private void authorize(Caller caller, String namespace, boolean write) {
+    private String authorize(Caller caller, String namespace, boolean write) {
         if (caller == null) {
             throw new ReleaseDeniedException();
         }
@@ -150,6 +291,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (ns.map(TenantNamespaces.Namespace::terminating).orElse(false)) {
             throw new ReleaseStateException("namespace " + namespace + " is being deleted");
         }
+        return ns.map(TenantNamespaces.Namespace::tenant).orElse(null);
     }
 
     /** The tenant rules of authorize; returns the namespace read that named the caller's tenant as its owner. */
@@ -192,21 +334,47 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * What is left is the time between this read of the policies and the update, which the apiserver gives no way to
      * close across two objects.
      */
-    private void reauthorize(Caller caller, String namespace) {
-        authorize(caller, namespace, true);
+    private void reauthorize(ReleaseAttempt attempt) {
+        requireSameOwner(attempt, authorize(attempt.caller(), attempt.namespace(), true));
+    }
+
+    /**
+     * The audit trail files the call under the tenant that owned the namespace when it began.
+     * A tenant's own call ends with the namespace, but an admin may write for the next owner as well, and that write
+     * would stand in the history of the one before and be missing from the one it was made for.
+     */
+    private static void requireSameOwner(ReleaseAttempt attempt, String owner) {
+        if (!Objects.equals(attempt.tenant(), owner)) {
+            throw new NamespaceOwnerChangedException("the namespace changed its owner during this call, and nothing was written;"
+                    + " check whose deployment it is before deciding again");
+        }
     }
 
     /**
      * Refuses a write this API cannot stand behind.
      * Argo CD puts a tracked object back to Git on its next sync, so a release there would be undone.
+     * An object that does not name this API as its release owner belongs to whatever applied it, which would undo a
+     * release the same way, and nothing on the object has to say what that is.
      * A deployment the controller calls Ready with no ready replica is scaled to zero: a release there has no rollout
      * to follow, and its stream would report READY while nothing serves the new revision.
      */
     private static void requireWritable(DeploymentState state) {
         requireNotDeleting(state);
+        boolean owned = OWNER.equals(state.releaseOwner());
+        // Tracking is checked first, so a tracked object without the label is not told to add one.
+        if (state.trackedBy() != null && owned) {
+            throw new ReleaseStateException("this InferenceDeployment has two owners: the label " + OWNER_LABEL + "=" + OWNER
+                    + " and Argo CD (" + state.trackedBy() + "); remove the label or take it out of the Application");
+        }
         if (state.trackedBy() != null) {
             throw new ReleaseStateException("Argo CD tracks this InferenceDeployment (" + state.trackedBy()
                     + "); release it through its Git source, or take it out of the Application first");
+        }
+        if (!owned) {
+            throw new ReleaseStateException("this API does not own the InferenceDeployment's releases ("
+                    + (state.releaseOwner() == null ? "it carries no release owner label"
+                            : "its release owner is \"" + state.releaseOwner() + "\"")
+                    + "); its owner hands them over with the label " + OWNER_LABEL + "=" + OWNER);
         }
         // A fixed target of zero is refused as soon as the spec says so, before the controller has drained and
         // reported it; under an autoscaler or an external owner only the reported state can tell.
@@ -225,9 +393,13 @@ public class ModelReleaseService implements ModelReleaseUseCase {
      * Reads the object, then checks the namespace rule again before saying whether it exists.
      * A missing name answered before that check would tell the tenant that just lost the namespace which names exist.
      */
-    private DeploymentState findOwned(Caller caller, String namespace, String name, boolean write) {
-        Optional<DeploymentState> state = deployments.find(namespace, name);
-        authorize(caller, namespace, write);
+    private DeploymentState findOwned(ReleaseAttempt attempt) {
+        Optional<DeploymentState> state = deployments.find(attempt.namespace(), attempt.name());
+        reauthorize(attempt);
+        return present(state, attempt.namespace(), attempt.name());
+    }
+
+    private static DeploymentState present(Optional<DeploymentState> state, String namespace, String name) {
         return state.orElseThrow(
                 () -> new NotFoundException("InferenceDeployment " + namespace + "/" + name + " not found"));
     }
@@ -264,6 +436,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // apiserver that answered the update with a deletion it did not refuse; it is checked rather than assumed.
         requireNotDeleting(w);
         return new ReleaseResult(
-                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid());
+                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid(), "");
     }
 }
