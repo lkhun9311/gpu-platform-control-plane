@@ -39,6 +39,8 @@ ENGINES=(qwen-a qwen-b)
 COLLECTOR_NS=prefix-route-collector
 # shellcheck source=hack/eks-serve/prefix-route-study/collector.env
 . "$HERE/collector.env"
+# shellcheck source=hack/eks-serve/harness-bin.sh
+. "$REPO/hack/eks-serve/harness-bin.sh"
 COLLECTOR_IMAGE="busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
 MODEL=Qwen/Qwen2.5-3B-Instruct
 # The registered blocks and, per block, the Latin-square arm order (design page, "Each cell"; score.py's ORDER).
@@ -99,10 +101,29 @@ OUT="$EXDIR/prefix-route-study"
 mkdir -p "$OUT/cells" "$OUT/traces"
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# The study's work ends by the teardown reserve, and a stop's by STUDY_DEADLINE.
+CALL_END=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  # --request-timeout, measured with kubectl v1.36.3 on kind at 5 s: it does not cut an exec, busy or silent, or a
+  # port-forward, and wait --for=condition and --for=delete keep their own --timeout, but logs -f is cut at it.
+  # So nothing follows logs through k, and check-bounded-calls.sh refuses a call that would.
+  timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
 # A stop ends the study; the cells already written are kept, and score.py scores every block that completed.
 stop() {
+  CALL_END=$STUDY_DEADLINE
   log "STOP: $*"
   printf '%s\n' "$*" >"$OUT/STOPPED"
   # Scored even so: a failure a completed block shows stands whatever stopped the study (design, "Verdict rules").
@@ -174,10 +195,18 @@ print(p["metadata"]["name"], p["metadata"]["uid"], p.get("status", {}).get("podI
 engine_pods_json() { k -n "$NS" get pod -l "app.kubernetes.io/instance=$1" -o json; }
 gateway_pods_json() { k -n "$GW_NS" get pod -l app.kubernetes.io/component=gateway -o json; }
 
+# within SECS ARGS... runs k ARGS with its cap lowered to SECS, so k's own timeout ends the kubectl after SECS.
+# A second timeout around k would kill only the shell, and leave the kubectl running and holding its output open.
+within() {
+  local secs=$1
+  shift
+  ((secs < K_CAP)) || secs=$K_CAP
+  K_CAP=$secs k "$@"
+}
+# metrics_of HOST:PORT [SECS] reads an engine's /metrics through the collector, within SECS + 1 s and before CALL_END.
 metrics_of() {
   local secs="${2:-10}"
-  timeout "$((secs + 1))" kubectl --context "$CONTEXT" -n "$COLLECTOR_NS" exec collector -- \
-    wget -qO- -T "$secs" "http://$1/metrics"
+  within "$((secs + 1))" -n "$COLLECTOR_NS" exec collector -- wget -qO- -T "$secs" "http://$1/metrics"
 }
 
 # engine_load prints exactly one line: running + waiting from an engine's /metrics, or "-" when unreadable.
@@ -327,6 +356,7 @@ for p in json.load(open(sys.argv[1]))["items"]:
 
 # fail_cell REASON marks the current cell failed, tries to keep its evidence, and stops the study.
 fail_cell() {
+  CALL_END=$STUDY_DEADLINE
   printf '{"cell":"%s","outcome":"failed: %s"}\n' "$name" "$1" >"$D/cell.json"
   { k -n "$NS" get pod -o wide; k -n "$NS" get events --sort-by=.lastTimestamp; } >"$D/failure-state.txt" 2>&1 || true
   failure_evidence "$D" || true
@@ -425,8 +455,9 @@ import json, sys
 spec = json.load(sys.stdin)["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
 sys.exit(0 if "routing" in spec else 1)' || stop "the cluster's InferenceDeployment CRD has no spec.routing; the product under test predates the routing policies"
 
-log "building the harness"
-(cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/benchharness" ./cmd/benchharness) || stop "harness build"
+# The session built the harness before buying the cards; only a run without that build, a rehearsal, makes one here.
+why="$(harness_take "$REPO" "$OUT/benchharness" "$CALL_END")" || stop "the harness: $why"
+log "the harness: $why"
 sha256sum "$OUT/benchharness" | cut -d' ' -f1 >"$OUT/benchharness.sha256"
 
 log "traces"
@@ -491,7 +522,7 @@ spec:
         requests: {cpu: "${COLLECTOR_CPU_M}m", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}
 EOF
-if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
+if ! K_CAP=330 k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
   # The paid session of 2026-10-28 stopped here with nothing to say why, and its cluster was destroyed minutes later.
   # These are kept so the next refusal names its cause: scheduling, image pull or the container itself.
   # Each keeps its own error in its file, and a capture that fails must not skip the stop and its scoring.
@@ -693,6 +724,9 @@ for block in "${BLOCKS[@]}"; do
         engineAUID=sys.argv[3], engineARestarts=sys.argv[4], engineBUID=sys.argv[5], engineBRestarts=sys.argv[6],
         gatewayUID=sys.argv[7], gatewayRestarts=sys.argv[8]), open(sys.argv[9], "w"), indent=1, sort_keys=True)' \
       "$name" "$(date +%s%N)" "$A_UID" "$A_RS" "$B_UID" "$B_RS" "$G_UID" "$G_RS" "$D/cell.json"
+    # Written before the launch, so the GPU case can tell a collector that never ran a replay, and so holds no rows,
+    # from one whose launch stalled or whose runner was killed.
+    touch "$OUT/replay-launched"
     in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.yaml \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||

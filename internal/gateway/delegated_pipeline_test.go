@@ -36,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
@@ -575,6 +576,151 @@ var _ = Describe("delegated traffic", func() {
 
 	Describe("a picker that never answers", func() {
 		silent := func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return nil }
+
+		// afterwards runs change while the request is still waiting for the silent picker.
+		afterwards := func(change func()) {
+			done := make(chan struct{})
+			DeferCleanup(func() { <-done })
+			time.AfterFunc(700*time.Millisecond, func() {
+				defer close(done)
+				defer GinkgoRecover()
+				change()
+			})
+		}
+
+		// Mutation that turns these two red: wait for the only picker to the end of the budget.
+		It("is left for one that becomes ready meanwhile", func() {
+			start(startPicker(silent))
+			good := startPicker(always(a.addr))
+			afterwards(func() {
+				Expect(s.Client.Create(ctx, pickerSlice("chat-epp-1", good.addr, pickerServiceUID))).To(Succeed())
+			})
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("engine-a"))
+		})
+
+		It("is left when the mode is turned off meanwhile", func() {
+			start(startPicker(silent))
+			afterwards(func() {
+				got := &platformv1.InferenceDeployment{}
+				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got)).To(Succeed())
+				got.Spec.EndpointSelection = ""
+				Expect(s.Client.Update(ctx, got)).To(Succeed())
+			})
+			Expect(send().Body.String()).To(Equal("the-service"))
+		})
+
+		// A pause here would outlast the budget, and the request would be refused with somewhere to go.
+		// Mutation that turns this red: pause after leaving a picker as after any other failure.
+		It("is left at once when the mode is turned off with less than one pause to go", func() {
+			start(startPicker(silent))
+			under, off := s.Client, sync.Once{}
+			// Only the look that runs while the picker is waited for has the budget's deadline.
+			s.Client = interceptor.NewClient(under.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if end, ok := ctx.Deadline(); ok {
+						off.Do(func() {
+							defer GinkgoRecover()
+							time.Sleep(time.Until(end) - pickRetryDelay*4/5)
+							got := &platformv1.InferenceDeployment{}
+							Expect(under.Get(context.Background(), client.ObjectKeyFromObject(infd), got)).To(Succeed())
+							got.Spec.EndpointSelection = ""
+							Expect(under.Update(context.Background(), got)).To(Succeed())
+						})
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("the-service"))
+		})
+
+		// slowLooks holds every look at the pickers of one namespace until the wait that asked for it ends.
+		slowLooks := func(under client.Client, namespace string) client.Client {
+			return interceptor.NewClient(under.(client.WithWatch), interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					o := (&client.ListOptions{}).ApplyOptions(opts)
+					if _, ok := ctx.Deadline(); ok && o.Namespace == namespace {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					return c.List(ctx, list, opts...)
+				},
+			})
+		}
+
+		// Mutation that turns this red: look at the pickers before the mode.
+		It("is left when the mode is turned off, however long a look at the pickers takes", func() {
+			start(startPicker(silent))
+			s.Client = slowLooks(s.Client, testTenantNS)
+			got := &platformv1.InferenceDeployment{}
+			time.AfterFunc(pickPatience/2, func() {
+				defer GinkgoRecover()
+				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got)).To(Succeed())
+				got.Spec.EndpointSelection = ""
+				Expect(s.Client.Update(ctx, got)).To(Succeed())
+			})
+			Expect(send().Body.String()).To(Equal("the-service"))
+		})
+
+		// Mutation that turns this red: hold one lock for the looks at every deployment's pickers.
+		It("keeps nobody waiting who looks at another deployment's pickers", func() {
+			start(startPicker(silent))
+			s.Client = slowLooks(s.Client, "another")
+			slow, end := context.WithTimeout(ctx, 5*time.Second)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = s.pickerLook.at(slow, s, "another", "chat-epp")
+			}()
+			DeferCleanup(func() { end(); <-done })
+			time.Sleep(100 * time.Millisecond)
+			began := time.Now()
+			eps, err := s.pickerLook.at(ctx, s, testTenantNS, "chat-epp")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(eps).To(HaveLen(1))
+			Expect(time.Since(began)).To(BeNumerically("<", 2*time.Second))
+		})
+
+		// A look walks every EndpointSlice of the namespace, and a busy picker that stalls has many requests waiting.
+		// Mutation that turns this red: have every waiting request look for itself.
+		It("is watched once for all the requests that wait for it", func() {
+			start(startPicker(silent))
+			var looks atomic.Int64
+			s.Client = interceptor.NewClient(s.Client.(client.WithWatch), interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					// Only the look that runs while the picker is waited for has the budget's deadline.
+					if _, ok := ctx.Deadline(); ok {
+						looks.Add(1)
+					}
+					return c.List(ctx, list, opts...)
+				},
+			})
+			var wg sync.WaitGroup
+			for range 20 {
+				wg.Go(func() {
+					defer GinkgoRecover()
+					Expect(send().Code).To(Equal(http.StatusServiceUnavailable))
+				})
+			}
+			wg.Wait()
+			Expect(looks.Load()).To(And(BeNumerically(">", 0), BeNumerically("<=", int64(pickBudget/pickLookAge))))
+		})
+
+		// Mutation that turns this red: give the only picker no more time than one of two gets.
+		It("is told from one that is slow, which is asked once and waited for", func() {
+			p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {
+				time.Sleep(1200 * time.Millisecond)
+				return names(a.addr)
+			})
+			start(p)
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("engine-a"))
+			Expect(p.asked()).To(HaveLen(1))
+		})
 
 		It("holds no in-flight slot while it is waited for, and the wait ends", func() {
 			p := startPicker(silent)
