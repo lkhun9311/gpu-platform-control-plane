@@ -594,6 +594,8 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 	@# recipe below: if that recipe starts authenticating again, this fails before the recipe can hide it
 	@# behind a green run on a machine that happens to have working credentials.
 	./hack/infra-validate-is-offline-test.sh
+	@# The approval rule was a line each runner copied, and five older runners and four other buyers never had it.
+	bash hack/test/check-buyers-need-confirmation.sh
 
 .PHONY: infra-validate
 infra-validate: terraform kustomize actionlint shell-check gateway-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.

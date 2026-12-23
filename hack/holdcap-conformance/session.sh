@@ -21,6 +21,9 @@ cd "$ROOT"
 # shellcheck source=hack/lib/spot-run.sh
 . hack/lib/spot-run.sh
 
+# The header says to run only with the owner's approval, and nothing held the script to it.
+# A dry run launches nothing, so it stays open without the approval.
+[ -n "${DRY_RUN:-}" ] || [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 [ "${AWS_PROFILE:-}" = gpu-lab ] || fail "AWS_PROFILE is ${AWS_PROFILE:-unset}; paid sessions run in gpu-lab"
 # The source shipped is HEAD, so a change not committed would be absent from the instance and present in the claim.
 [ -z "$(git status --porcelain -- api cmd internal config hack)" ] || fail "uncommitted changes under api, cmd, internal, config or hack"

@@ -323,6 +323,8 @@ fi
 gpu_nodes=$(k get nodes -l 'platform.lkhun9311.github.io/gpu=true' -o name 2>/dev/null | wc -l)
 if [ "$gpu_nodes" -eq 0 ]; then
   say "no GPU node present; scaling $NODEGROUP to 1 -- the card starts billing here, and the deadline is already registered"
+  # Held at the purchase itself, because every check above it also runs in rehearsals that buy nothing.
+  [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
   aws eks update-nodegroup-config --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
     --scaling-config minSize=0,maxSize=1,desiredSize=1 >/dev/null \
     || fail "could not scale $NODEGROUP up"

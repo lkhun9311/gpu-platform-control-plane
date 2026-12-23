@@ -55,6 +55,9 @@ LAUNCH_IDENTITY=$(openssl rand -hex 16 2>/dev/null \
 
 say()  { printf '== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+# The studies this runner served are finished, so a start without the owner's word is a mistake that buys a card.
+# It is the first refusal, before the account is read, so an unapproved start asks AWS nothing.
+[ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 
 # The EC2 lifecycle is shared with the price-of-protection runner and lives in its own file.
 #
