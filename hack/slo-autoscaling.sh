@@ -55,7 +55,9 @@ up() {
 	if [ "${REUSE_CLUSTER:-}" != 1 ] && ! { [ -f "$KO_MARK" ] && [ "$(sed -n 's/^node=//p' "$KO_MARK" | sort)" = "$(ko_nodes "$CLUSTER")" ]; }; then
 		echo "a kind cluster named $CLUSTER already exists and no up of this checkout created it; set REUSE_CLUSTER=1 to install into that one" >&2
 		exit 1
-	fi ;;
+	fi
+	# A cluster made from another checkout left no kubeconfig here, and every call below reads this one.
+	kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null ;;
 	1) ko_create "$CLUSTER" "$KO_MARK" --image "$KIND_NODE_IMAGE" --kubeconfig "$KCFG" --wait 120s ;;
 	*) echo "could not list the kind clusters, so $CLUSTER cannot be shown to be free" >&2; exit 1 ;;
 	esac

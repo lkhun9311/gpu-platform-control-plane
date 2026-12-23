@@ -133,7 +133,15 @@ done < <(cd "$REPO" && git ls-files --cached --others --exclude-standard -- 'hac
 ok "every script that creates or deletes a kind cluster is run here or exempt"
 
 # What counts as writing to the cluster: loading an image into it, or a kubectl verb that changes an object.
-WRITES='^kind load |^kubectl .*( |^)(apply|create|patch|delete|replace|set|scale|label|annotate|taint|cordon|drain|edit|expose|run|cp|exec)( |$)'
+WRITES='^kind load |^kubectl( .*)? (apply|create|patch|delete|replace|set|scale|label|annotate|taint|cordon|drain|edit|expose|run|cp|exec)( |$)'
+# The pattern is tried on both shapes of a call, because one that missed the verb right after kubectl passed every script.
+for w in "kubectl delete ns demo" "kubectl --context kind-x -n demo apply -f -" "kind load docker-image a --name b"; do
+  [[ "$w" =~ $WRITES ]] || bad "the write pattern does not see: $w"
+done
+for r in "kubectl get pods -n demo" "kubectl --context kind-x version" "kind get clusters"; do
+  [[ "$r" =~ $WRITES ]] && bad "the write pattern takes a read for a write: $r"
+done
+ok "the write pattern sees a verb with and without options before it and passes reads"
 # Two cases per script: the name is listed as taken, and the name is taken in a race, after the script's own check.
 for race in 0 1; do
   case $race in 0) what="a listed name" reached='^kind get clusters\|^kind create' ;; 1) what="a name lost in a race" reached='^kind create' ;; esac

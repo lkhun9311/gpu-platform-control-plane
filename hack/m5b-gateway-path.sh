@@ -17,6 +17,9 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# Sourced here, before the cd below: $0 can be relative to the directory the script was started in.
+# shellcheck source=hack/lib/run-log.sh
+. "$(dirname "$0")/lib/run-log.sh" || exit 2
 
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$PWD/bin:$PATH"
@@ -31,8 +34,6 @@ KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
 SERVING_NS=serving
 # Each run writes a transcript of its own, so a run that stops early leaves the committed one as it was.
-# shellcheck source=hack/lib/run-log.sh
-. "$(dirname "$0")/lib/run-log.sh" || exit 2
 LOG=$(rl_new_log m5b-gateway-path "${LOG:-}") || exit 2
 
 # The stub image is tagged :evidence, not :latest, and that is load-bearing rather than cosmetic.

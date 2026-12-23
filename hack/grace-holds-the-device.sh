@@ -81,10 +81,11 @@ EOF
   fi
   held=""
   for _ in $(seq 400); do
-    # Only NotFound says the Pod is gone.
-    # A timeout or a refused connection also exits non-zero, and reading it as "gone" recorded the time to the first failed read.
-    if ! err=$(k -n "$NS" get pod "$NAME" -o name 2>&1 >/dev/null); then
-      case $err in *NotFound*|*"not found"*) held=$(( ($(date +%s%N) - t0) / 1000000 )); break ;; esac
+    # Only a read that succeeded and found nothing says the Pod is gone.
+    # A timeout, a refused connection and a context that is no longer there all exit non-zero, some with "not found" in
+    # their text, and reading any of them as "gone" recorded the time to the first failed read.
+    if seen=$(k -n "$NS" get pod "$NAME" --ignore-not-found -o name 2>/dev/null) && [ -z "$seen" ]; then
+      held=$(( ($(date +%s%N) - t0) / 1000000 )); break
     fi
     sleep 0.5
   done

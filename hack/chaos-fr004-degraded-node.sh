@@ -31,7 +31,10 @@ set -uo pipefail
 kc_check || exit 1
 
 NODE=${NODE:-platform-worker2}
-CLUSTER=${CLUSTER:-platform}
+# kind names a cluster's context kind-<cluster> and each node's container after the node.
+# The fault used to go to <CLUSTER>-worker2 first, so with another context it could stop a kubelet in a cluster
+# other than the one every check here reads.
+CLUSTER=${CLUSTER:-${KCTX#kind-}}
 SYS=${SYS:-gpu-platform-control-plane-system}
 TAINT_KEY=${TAINT_KEY:-platform.lkhun9311.github.io/unhealthy}
 OUT=${OUT:-./ex/chaos-fr004.json}
@@ -66,8 +69,7 @@ node_ready () {
 restore () {
   echo
   say "restoring kubelet on $NODE"
-  docker exec "${CLUSTER}-worker2" systemctl start kubelet >/dev/null 2>&1 || \
-    docker exec "$NODE" systemctl start kubelet >/dev/null 2>&1 || true
+  docker exec "$NODE" systemctl start kubelet >/dev/null 2>&1 || true
   k -n "$CANARY_NS" delete pod chaos-canary-pre chaos-canary-post --ignore-not-found >/dev/null 2>&1
   k delete nodehealth "chaos-$NODE" --ignore-not-found >/dev/null 2>&1
 
@@ -90,6 +92,12 @@ restore () {
     say "WARNING: $NODE still advertises no GPU; the next run's steady state will be wrong"
   fi
 }
+# The container that takes the fault is shown to be a node of the selected cluster before anything is armed.
+# Until this point nothing was changed, so there is nothing to restore and no trap to run against a container not yet checked.
+node_cluster=$(docker inspect -f '{{ index .Config.Labels "io.x-k8s.kind.cluster" }}' "$NODE" 2>/dev/null) \
+  || die "no container named $NODE, so there is no kubelet this probe could stop"
+[ "$node_cluster" = "$CLUSTER" ] \
+  || die "the container $NODE is a node of the kind cluster '$node_cluster', and the context $KCTX names '$CLUSTER'"
 trap restore EXIT
 
 # ---------------------------------------------------------------- steady state
@@ -154,8 +162,7 @@ say "NodeHealth phase=Ready — the controller is watching and sees a healthy no
 echo
 say "=== inject: stopping kubelet on $NODE ==="
 T_INJECT=$(now_ns)
-docker exec "${CLUSTER}-worker2" systemctl stop kubelet >/dev/null 2>&1 \
-  || docker exec "$NODE" systemctl stop kubelet >/dev/null 2>&1 \
+docker exec "$NODE" systemctl stop kubelet >/dev/null 2>&1 \
   || die "could not stop kubelet on $NODE"
 
 # Both transitions are watched in ONE tight loop, because they are only microseconds apart and polling them
@@ -225,8 +232,7 @@ fi
 echo
 say "=== recovery: restarting kubelet ==="
 T_RECOVER=$(now_ns)
-docker exec "${CLUSTER}-worker2" systemctl start kubelet >/dev/null 2>&1 \
-  || docker exec "$NODE" systemctl start kubelet >/dev/null 2>&1 || true
+docker exec "$NODE" systemctl start kubelet >/dev/null 2>&1 || true
 
 # The same single tight loop as the injection path, for the same reason. An earlier version fixed only the
 # injection side and left this one polling sequentially at one-second intervals, which reported the untaint

@@ -26,6 +26,8 @@ rl_new_log() {
     # Without -p, so a directory that is already there is a refusal and not a place to write into.
     mkdir "$dir" || { echo "run-log: refusing: $dir exists or could not be created" >&2; return 1; }
   fi
-  : >"$log" || { echo "run-log: could not create $log" >&2; return 1; }
+  # Created with noclobber, so of two runs given one new path only the first gets it.
+  # A plain redirection let both pass the check above, and the second emptied what the first had written.
+  (set -o noclobber; : >"$log") 2>/dev/null || { echo "run-log: refusing: $log was created by another run a moment ago, or cannot be written" >&2; return 1; }
   printf '%s' "$log"
 }

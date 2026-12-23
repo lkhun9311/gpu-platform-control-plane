@@ -36,7 +36,9 @@ for path in sys.argv[1:]:
     for n, line in enumerate(src.split("\n"), 1):
         if line.strip().startswith("#"):
             continue
-        code = re.sub(r"\"[^\"]*\"|'[^']*'", '""', line)
+        # Single-quoted text is never run; a double-quoted string is, where it holds a command substitution.
+        code = re.sub(r"'[^']*'", "''", line)
+        code = re.sub(r"\"[^\"]*\"", lambda q: " ".join(re.findall(r"\$\([^)]*\)?|`[^`]*`", q.group(0))) or '""', code)
         for m in CALL.finditer(code):
             rest = m.group(2)
             if "--context" in rest or "--kubeconfig" in rest or LOCAL.match(rest):
@@ -68,11 +70,12 @@ stale=$(comm -13 <(echo "$found") <(echo "$EXEMPT" | grep . | sort))
 mkdir -p "$W/plant"
 printf 'set -u\nkubectl delete ns x\n' >"$W/plant/bare.sh"
 printf 'x=$(kubectl get nodes -o name)\n' >"$W/plant/sub.sh"
+printf 'pods="$(kubectl get pods)"\necho "run kubectl get pods to see them"\n' >"$W/plant/quoted.sh"
 printf 'if ! kubectl -n x get pod y; then exit 1; fi\n' >"$W/plant/cond.sh"
 printf 'k() { kubectl --context "$KCTX" "$@"; }\nk get nodes\necho "kubectl get nodes"\n# kubectl delete ns x\nkubectl kustomize config/default\n' >"$W/plant/named.sh"
 printf 'export KUBECONFIG=$WORK/kubeconfig\nkubectl get nodes\n' >"$W/plant/own.sh"
-planted=$(cd "$W/plant" && python3 "$W/finder.py" bare.sh sub.sh cond.sh named.sh own.sh | tr '\n' ' ')
-[[ "$planted" == "bare.sh:2 sub.sh:1 cond.sh:1 " ]] && ok "the finder reports a bare call, one in a substitution and one in a condition, and passes a wrapper, quoted text and a kubeconfig of its own" || bad "the finder on planted scripts: $planted"
+planted=$(cd "$W/plant" && python3 "$W/finder.py" bare.sh sub.sh quoted.sh cond.sh named.sh own.sh | tr '\n' ' ')
+[[ "$planted" == "bare.sh:2 sub.sh:1 quoted.sh:1 cond.sh:1 " ]] && ok "the finder reports a bare call, one in a substitution, one in a quoted substitution and one in a condition, and passes a wrapper, quoted text and a kubeconfig of its own" || bad "the finder on planted scripts: $planted"
 
 # --- the stubs
 mkdir -p "$W/bin"
@@ -90,9 +93,13 @@ case " $* " in
   *" get pod "*" -o name "*)
     [ -e "$CALLS.deleted" ] || { echo "pod/x"; exit 0; }
     n=$(($(cat "$CALLS.polls" 2>/dev/null || echo 0) + 1)); echo "$n" >"$CALLS.polls"
-    if [ "$n" -le "${STUB_READ_ERRORS:-0}" ]; then echo "Unable to connect to the server: net/http: request canceled (Client.Timeout exceeded)" >&2; exit 1; fi
+    # The second message is what kubectl prints when the context itself is gone: an error that says "not found".
+    if [ "$n" -le "${STUB_READ_ERRORS:-0}" ]; then echo "${STUB_READ_ERROR_TEXT:-Unable to connect to the server: net/http: request canceled (Client.Timeout exceeded)}" >&2; exit 1; fi
     if [ "${STUB_NEVER_GONE:-}" = 1 ]; then echo "pod/x"; exit 0; fi
-    rm -f "$CALLS.deleted"; echo 'Error from server (NotFound): pods "x" not found' >&2; exit 1 ;;
+    rm -f "$CALLS.deleted"
+    # With --ignore-not-found a Pod that is gone is a success with no output.
+    case " $* " in *" --ignore-not-found "*) exit 0 ;; esac
+    echo 'Error from server (NotFound): pods "x" not found' >&2; exit 1 ;;
 esac
 exit 0
 STUB
@@ -107,6 +114,18 @@ esac
 exit 0
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' >"$W/bin/sleep"
+# docker and kind are stubs as well: the node probe's cleanup starts a kubelet with docker exec, and with the real
+# docker on PATH this offline test reached a kind node that happened to be running on the machine.
+cat >"$W/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >>"$CALLS"
+case "$1" in
+  inspect) [ -n "${STUB_NODE_CLUSTER-platform}" ] || exit 1; echo "${STUB_NODE_CLUSTER-platform}" ;;
+esac
+exit 0
+STUB
+printf '#!/usr/bin/env bash\necho "kind $*" >>"$CALLS"\n[ "$1 $2" = "get clusters" ] && printf "%%s\\n" ${STUB_KIND_CLUSTERS:-}\nexit 0\n' >"$W/bin/kind"
+printf '#!/usr/bin/env bash\necho "go $*" >>"$CALLS"\nexit 0\n' >"$W/bin/go"
 chmod +x "$W"/bin/*
 # probe SCRIPT [settings...]: runs one probe against the stubs, in a scratch directory, and sets rc.
 probe() {
@@ -154,6 +173,33 @@ rm -f "$W/out.json"; probe "$G" STUB_MODE=answer GRACES=120 STUB_NEVER_GONE=1
 rm -f "$W/out.json"; probe "$G" STUB_MODE=answer GRACES=120 STUB_READ_ERRORS=3
 polls=$(cat "$CALLS.polls" 2>/dev/null || echo 0)
 [[ $rc == 0 && "$polls" == 4 && "$(record)" =~ ^[0-9]+$ ]] && ok "three failed reads do not end the measurement: the hold ends at the fourth read, which says NotFound" || bad "three failed reads: exit $rc, $polls poll(s), record: $(record)"
+rm -f "$W/out.json"; probe "$G" STUB_MODE=answer GRACES=120 STUB_READ_ERRORS=3 STUB_READ_ERROR_TEXT='error: context "kind-platform" was not found for specified context'
+polls=$(cat "$CALLS.polls" 2>/dev/null || echo 0)
+[[ $rc == 0 && "$polls" == 4 ]] && ok "a failed read whose text says 'not found' does not end the measurement either" || bad "failed reads that say not found: exit $rc, $polls poll(s), record: $(record)"
+
+# --- the node probe sends its fault to one container, and only to a node of the cluster its context names
+N=hack/chaos-fr004-degraded-node.sh
+probe "$N" STUB_NODE_CLUSTER=other
+[[ $rc != 0 ]] && ! grep -q '^docker exec' "$CALLS" && grep -q "is a node of the kind cluster 'other'" "$W/stderr" && ok "the node probe refuses a container of another cluster and runs nothing in it, its cleanup included" || bad "a node of another cluster: exit $rc, docker: $(grep '^docker' "$CALLS" | tr '\n' ';')"
+probe "$N" STUB_NODE_CLUSTER=
+[[ $rc != 0 ]] && ! grep -q '^docker exec' "$CALLS" && ok "the node probe refuses when no container carries the node's name" || bad "no such container: exit $rc, docker: $(grep '^docker' "$CALLS" | tr '\n' ';')"
+probe "$N" KCTX=kind-alt NODE=alt-worker2 STUB_NODE_CLUSTER=alt
+execs=$(grep -c '^docker exec' "$CALLS"); ours=$(grep -c '^docker exec alt-worker2 ' "$CALLS")
+[[ "$execs" -gt 0 && "$execs" == "$ours" ]] && ok "with another kind context every docker exec goes to the node named, and none to a node of the default cluster" || bad "another context: $ours of $execs docker exec call(s) name alt-worker2: $(grep '^docker exec' "$CALLS" | tr '\n' ';')"
+
+# --- the SLO lab reads the reused cluster's kubeconfig before it writes to it
+mkdir -p "$W/slo/hack"; cp -r hack/slo-autoscaling.sh hack/lib "$W/slo/hack/"
+CALLS="$W/calls"; : >"$CALLS"
+(cd "$W/slo" && PATH="$W/bin:$PATH" CALLS="$CALLS" STUB_KIND_CLUSTERS=slo-autoscaling STUB_MODE=answer REUSE_CLUSTER=1 timeout 60 bash hack/slo-autoscaling.sh up >"$W/stdout" 2>"$W/stderr")
+exported=$(grep -n '^kind export kubeconfig --name slo-autoscaling --kubeconfig ' "$CALLS" | head -n 1 | cut -d: -f1)
+first_write=$(grep -n '^kind load \|^kubectl .* apply ' "$CALLS" | head -n 1 | cut -d: -f1)
+[[ -n "$exported" && -n "$first_write" && "$exported" -lt "$first_write" ]] && ok "a reused SLO cluster's kubeconfig is exported before the first image load or apply" || bad "the reused SLO cluster: export at line ${exported:-none}, first write at line ${first_write:-none}"
+
+# --- a library is sourced before the script changes directory
+for s in hack/m7-evidence-trail.sh hack/m6-kind-e2e.sh hack/m1-m4-kind-e2e.sh hack/m5b-gateway-path.sh; do
+  late=$(awk '/^cd /{moved=1} moved && /^\. "\$\(dirname "\$0"\)/{print FILENAME ":" FNR}' "$s")
+  [[ -z "$late" ]] && ok "$s sources nothing by a path relative to \$0 after its cd" || bad "$s sources a library by \$0 after changing directory, so a relative start fails: $late"
+done
 
 # --- a run's transcript is its own
 (
@@ -165,9 +211,14 @@ polls=$(cat "$CALLS.polls" 2>/dev/null || echo 0)
   echo kept >"$b"
   rl_new_log t "$b" >/dev/null 2>&1 && { echo "FAIL: a transcript that exists was handed out again"; exit 1; }
   [[ "$(cat "$b")" == kept ]] || { echo "FAIL: a refused transcript was emptied"; exit 1; }
+  # A path that the existence check passes and that is not free: a link to nowhere.
+  # A plain redirection writes through it, and that is also what the second of two racing runs did to the first one's file.
+  ln -s "$W/given/elsewhere.log" "$W/given/raced.log"
+  rl_new_log t "$W/given/raced.log" >/dev/null 2>&1 && { echo "FAIL: a transcript was opened without exclusive creation"; exit 1; }
+  [[ ! -e "$W/given/elsewhere.log" ]] || { echo "FAIL: the refused transcript was written through"; exit 1; }
   RUN_LOG_ROOT="$W/taken" ; mkdir -p "$W/taken/t"
   date() { echo 20260101T000000Z; }
-  c=$(RUN_LOG_ROOT="$W/taken" rl_new_log t) || exit 1
+  RUN_LOG_ROOT="$W/taken" rl_new_log t >/dev/null || exit 1
   RUN_LOG_ROOT="$W/taken" rl_new_log t >/dev/null 2>&1 && { echo "FAIL: a run directory that exists was handed out again"; exit 1; }
   exit 0
 ) && ok "a run gets a new transcript, and one that exists is refused and left as it was" || fails=$((fails + 1))
