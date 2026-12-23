@@ -5,7 +5,7 @@
 # holds the two together. Nothing here edits the vendored bytes: the image is pinned by digest through `images:`,
 # and the only object changed is this repository's own gpu ResourceFlavor.
 #
-# v0.18.3 and not the v0.20.1 go.mod carries: the operator reads kueue.x-k8s.io/v1beta1, which v0.20.1 does not serve.
+# v0.18.3 and not the v0.20 line go.mod carries: the operator reads kueue.x-k8s.io/v1beta1, which v0.20.1 does not serve.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
