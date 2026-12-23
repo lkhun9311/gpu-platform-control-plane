@@ -2,8 +2,11 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 
 import io.github.lkhun9311.gpuaas.controlapi.key.grpc.KeyGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseReconciler
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ModelReleaseGrpcService
+import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
 import io.github.lkhun9311.gpuaas.controlapi.usage.grpc.UsageGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
@@ -12,6 +15,7 @@ import io.grpc.Server
 import io.grpc.ServerBuilder
 import io.grpc.ServerInterceptors
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -24,6 +28,13 @@ import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+
+/** A service with work left over from calls it has already answered. */
+interface DrainsOnStop {
+
+    /** Returns when that work is done, or after [atMost]. */
+    fun drain(atMost: Duration)
+}
 
 /**
  * The services and the interceptor every gRPC server here carries, production's and the tests' alike.
@@ -51,6 +62,7 @@ class GrpcServerConfig {
         resolving: ResolveKeyUseCase,
         usage: TenantUsageQuery,
         releases: ModelReleaseUseCase,
+        journal: ReleaseJournal,
         access: Access,
         users: UserDetailsService,
         encoder: PasswordEncoder,
@@ -69,6 +81,7 @@ class GrpcServerConfig {
                 if (props.releasesEnabled) {
                     ModelReleaseGrpcService(
                         releases,
+                        journal,
                         ClusterCalls(props.maxCallDuration),
                         props.maxStreamDuration,
                         props.rolloutPollInterval,
@@ -80,6 +93,15 @@ class GrpcServerConfig {
             BasicAuthInterceptor(provider),
         )
     }
+
+    /** Reads InferenceDeployments, so it runs only where the release service has its RBAC. */
+    @Bean
+    @ConditionalOnProperty(prefix = "control-api.grpc", name = ["releases-enabled"], havingValue = "true")
+    fun releaseReconciler(deployments: InferenceDeployments, journal: ReleaseJournal, props: GrpcProperties) =
+        ReleaseReconcilerLifecycle(
+            ReleaseReconciler(deployments, journal, props.releaseSettleAfter),
+            props.releaseReconcileInterval,
+        )
 
     @Bean
     @ConditionalOnProperty(prefix = "control-api.grpc", name = ["enabled"], havingValue = "true", matchIfMissing = true)
@@ -115,6 +137,8 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
         if (!s.awaitTermination(props.maxCallDuration.toMillis(), TimeUnit.MILLISECONDS)) {
             s.shutdownNow()
         }
+        // Spring closes the database after this, so what an answered call still has to write is waited for here.
+        services.services.filterIsInstance<DrainsOnStop>().forEach { it.drain(props.maxCallDuration) }
         server = null
     }
 

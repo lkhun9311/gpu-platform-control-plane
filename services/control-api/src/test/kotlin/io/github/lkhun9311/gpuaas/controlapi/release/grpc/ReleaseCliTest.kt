@@ -134,6 +134,7 @@ class ReleaseCliTest {
     fun aCreateWithAnArgumentMissingPrintsItsUsage() {
         assertUsageRefusal("create", "serving-a", "chat")
         assertUsageRefusal("create", "serving-a", "chat", "r2")
+        assertUsageRefusal("create", "serving-a", "chat", "r2", "stub://chat/r2", "u-1")
     }
 
     @Test

@@ -67,6 +67,13 @@ class ClusterCalls(private val cap: Duration) {
     private fun interrupted(e: Throwable): Boolean = generateSequence(e) { it.cause.takeIf { c -> c !== it } }
         .any { it is InterruptedException || it is InterruptedIOException && it !is SocketTimeoutException }
 
+    /** What is left of a call that began at [startedNanos] on the nanoTime clock, for work after its [run]; never below 0. */
+    fun leftSince(startedNanos: Long): Long {
+        val spent = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+        val caller = Context.current().deadline?.timeRemaining(TimeUnit.MILLISECONDS) ?: Long.MAX_VALUE
+        return minOf(cap.toMillis() - spent, caller).coerceAtLeast(0)
+    }
+
     private fun budgetMillis(): Long {
         val deadline = Context.current().deadline ?: return cap.toMillis()
         return minOf(cap.toMillis(), deadline.timeRemaining(TimeUnit.MILLISECONDS))

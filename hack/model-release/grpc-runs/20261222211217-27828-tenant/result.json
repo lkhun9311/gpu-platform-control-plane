@@ -1,0 +1,36 @@
+{
+  "target": "throwaway",
+  "commit": "2e58a47e73950cf1d3eecf9e8d0ef1c7c71f940d",
+  "webhooks_answer": true,
+  "refused_writes_left_the_object_unchanged": true,
+  "unowned_object_read_and_not_written": true,
+  "owner_label_moved_no_generation": true,
+  "tenant_read_matches_controller": true,
+  "release_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "release_ready_at_generation": 2,
+  "rollback_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "rollback_ready_at_generation": 3,
+  "second_rollback_refused": true,
+  "stale_release_aborted": true,
+  "retry_after_crash_wrote_once": true,
+  "reused_id_refused": true,
+  "killed_call_had_been_answered": true,
+  "retry_of_a_killed_call_wrote_once": true,
+  "two_replicas_wrote_once": true,
+  "every_call_recorded_once": true,
+  "killed_call_left_only_its_intent": true,
+  "retry_after_a_lost_answer_wrote_once": true,
+  "forbidden_update_recorded_at_once": true,
+  "killed_call_settled_as": "APPLIED",
+  "refused_update_settled_as": "NOT_APPLIED",
+  "edited_object_settled_as": "UNDECIDABLE",
+  "every_call_completed_once": true
+}
