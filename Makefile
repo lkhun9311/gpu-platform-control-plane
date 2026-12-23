@@ -303,6 +303,8 @@ GOVULNCHECK_VERSION ?= v1.8.0
 # when it drifts. It drifted once already: this line sat at 1.9.8 while the roots moved to
 # `required_version = ">= 1.10"` for use_lockfile, and `make infra-validate` refused every root in CI.
 TERRAFORM_VERSION ?= 1.16.0
+# From the release's terraform_$(TERRAFORM_VERSION)_SHA256SUMS; a version bump changes both lines.
+TERRAFORM_SHA256 ?= 41d05b927aa174f15d1228c4eba832a323b716c68b415ef5a00179f46cc602d3
 ACTIONLINT_VERSION ?= v1.7.7
 # The release tarball's sha256, from that release's sha256sums.txt, so a replaced asset fails the download.
 PROMETHEUS_VERSION ?= 2.55.1
@@ -388,8 +390,10 @@ $(TERRAFORM): $(LOCALBIN)
 	@# existing bin/terraform at 1.9.8, so `make infra-validate` kept refusing every root locally while CI --
 	@# which starts with an empty bin/ -- passed.
 	@"$(TERRAFORM)" version 2>/dev/null | head -1 | grep -qx "Terraform v$(TERRAFORM_VERSION)" || { \
+		set -e; \
 		echo "Downloading terraform $(TERRAFORM_VERSION)"; \
 		curl -fsSL "https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_linux_amd64.zip" -o "$(LOCALBIN)/terraform.zip"; \
+		echo "$(TERRAFORM_SHA256)  $(LOCALBIN)/terraform.zip" | sha256sum -c --quiet -; \
 		unzip -o "$(LOCALBIN)/terraform.zip" -d "$(LOCALBIN)" >/dev/null; \
 		rm -f "$(LOCALBIN)/terraform.zip"; \
 	}
@@ -512,6 +516,9 @@ workload-tests: ## Run train.py's backend and device selection tests and experim
 session-refusals: ## Check what gpu-session.sh refuses before it spends anything.
 	@# bash -n cannot see a deleted guard, and deleting all three left every other check green.
 	./hack/gpu-session-refusals-test.sh
+	@# Two more runners had the same kind of test and no target ran it; both drive their session against a fake aws.
+	bash hack/gpu-kit-session-test.sh
+	bash hack/version-readiness-session-test.sh
 
 .PHONY: session-manifest
 session-manifest: ## Check that a campaign leaves an attempt history.
