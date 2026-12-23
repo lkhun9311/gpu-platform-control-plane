@@ -16,6 +16,7 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.time.Duration
 import java.util.concurrent.TimeUnit
@@ -27,7 +28,10 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.security.authentication.AuthenticationProvider
 
 /**
@@ -35,8 +39,9 @@ import org.springframework.security.authentication.AuthenticationProvider
  * through the transport.
  *
  * Mutations that turn this red: serve plaintext when no certificate is set, bind plaintext to every address, install a
- * pair without comparing key and certificate, or let a failed reload end the reloading.
+ * pair without comparing key and certificate or without checking its dates, or let a failed reload end the reloading.
  */
+@ExtendWith(OutputCaptureExtension::class)
 class GrpcTransportTest {
 
     @TempDir
@@ -165,6 +170,36 @@ class GrpcTransportTest {
         val repaired = TestPki.issue()
         TestPki.write(dir, repaired)
         awaitShown(port, repaired.certificate)
+    }
+
+    /** Every client would refuse either one, while the certificate in service still works. */
+    @Test
+    fun aCertificateOutsideItsValidityIsNotServed() {
+        for (age in listOf(Duration.ofDays(2), Duration.ofHours(-1))) {
+            val good = TestPki.issue()
+            TestPki.write(dir, good)
+            val server = start(GrpcProperties(port = 0, tls = tls()))
+            TestPki.write(dir, TestPki.issue(age))
+            Thread.sleep(500)
+            assertThat(shown(server.port)).describedAs("certificate of age $age").isEqualTo(good.certificate)
+            server.stop()
+            assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = tls())).start() }.describedAs("certificate of age $age")
+                .isInstanceOf(CertificateException::class.java)
+        }
+    }
+
+    /** The port goes on with the key it holds, and the next start would fail, so the log has to say it before then. */
+    @Test
+    fun aKeyReplacedOnItsOwnIsReported(output: CapturedOutput) {
+        val cert = TestPki.issue()
+        TestPki.write(dir, cert)
+        val port = start(GrpcProperties(port = 0, tls = tls())).port
+        Thread.sleep(500)
+        assertThat(output.all).doesNotContain("was not reloaded")
+        TestPki.write(dir, cert, key = TestPki.issue())
+        Thread.sleep(500)
+        assertThat(output.all).contains("was not reloaded")
+        assertThat(statusOver(trusted(port))).isEqualTo(Status.Code.UNIMPLEMENTED)
     }
 
     @Test

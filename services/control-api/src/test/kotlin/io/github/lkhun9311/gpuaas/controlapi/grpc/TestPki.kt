@@ -2,6 +2,8 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 import okhttp3.tls.HeldCertificate
 
 /** A serving CA made for this test run, and the certificate files the control API reads as it would read a mounted Secret. */
@@ -30,8 +32,12 @@ object TestPki {
         write(dir, issue())
     }
 
-    fun issue(name: String = SERVER_NAME): HeldCertificate =
-        HeldCertificate.Builder().commonName(name).addSubjectAlternativeName(name).signedBy(ca).build()
+    /** @param age how long ago the certificate's one day of validity began; negative for one that begins later */
+    fun issue(age: Duration = Duration.ofMinutes(1)): HeldCertificate {
+        val from = Instant.now().minus(age)
+        return HeldCertificate.Builder().commonName(SERVER_NAME).addSubjectAlternativeName(SERVER_NAME).signedBy(ca)
+            .validityInterval(from.toEpochMilli(), from.plus(Duration.ofDays(1)).toEpochMilli()).build()
+    }
 
     /** Writes the pair under the names a Kubernetes TLS Secret is mounted with. */
     fun write(to: Path, cert: HeldCertificate, key: HeldCertificate = cert) {

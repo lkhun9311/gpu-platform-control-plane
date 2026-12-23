@@ -64,9 +64,9 @@ class GrpcTransport private constructor(
  * The serving certificate, read again every [interval] so that a rotated one is served without a restart.
  * Connections already open keep the certificate they were made with.
  *
- * The files are read by content and not by modification time, and a pair that does not belong together is not
- * installed: the two files cannot be read at one instant, and a pair caught halfway through a rotation would fail every
- * handshake.
+ * The files are read by content and not by modification time, and a pair that does not belong together, or is outside
+ * its dates, is not installed: the two files cannot be read at one instant, and a pair caught halfway through a rotation
+ * would fail every handshake.
  */
 class ServingCertificate(private val certificate: Path, private val privateKey: Path, interval: Duration) : AutoCloseable {
 
@@ -74,7 +74,7 @@ class ServingCertificate(private val certificate: Path, private val privateKey: 
 
     val keyManager = AdvancedTlsX509KeyManager()
 
-    private var served: List<X509Certificate> = emptyList()
+    private var served: Pair<List<X509Certificate>, List<Byte>>? = null
 
     private val reloader = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "grpc-certificate-reload").apply { isDaemon = true }
@@ -98,13 +98,17 @@ class ServingCertificate(private val certificate: Path, private val privateKey: 
     private fun reload() {
         val chain = Files.newInputStream(certificate).use { CertificateUtils.getX509Certificates(it) }
         check(chain.isNotEmpty()) { "$certificate holds no certificate" }
-        if (chain.toList() == served) {
+        val key = Files.newInputStream(privateKey).use { CertificateUtils.getPrivateKey(it) }
+        // Both are compared, because a key replaced on its own leaves a pair that the next start would refuse.
+        val pair = chain.toList() to key.encoded.toList()
+        if (pair == served) {
             return
         }
-        val key = Files.newInputStream(privateKey).use { CertificateUtils.getPrivateKey(it) }
         check(belongs(key, chain[0])) { "$privateKey is not the key of the certificate in $certificate" }
+        // Clients refuse a certificate outside its dates, and the one in service may still be within its own.
+        chain[0].checkValidity()
         keyManager.updateIdentityCredentials(chain, key)
-        served = chain.toList()
+        served = pair
         log.info("serving gRPC with certificate {} valid until {}", chain[0].serialNumber.toString(16), chain[0].notAfter)
     }
 

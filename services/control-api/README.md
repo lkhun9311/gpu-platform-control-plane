@@ -170,8 +170,8 @@ The REST port is plaintext.
 - `CONTROL_API_GRPC_TLS_CERTIFICATE_FILE` and `CONTROL_API_GRPC_TLS_PRIVATE_KEY_FILE` name a PEM chain and its PKCS#8 key.
 - The certificate must carry the DNS name clients dial, such as `control-api.control-api.svc`, because they verify it.
 - The files are read again every `CONTROL_API_GRPC_TLS_RELOAD_INTERVAL` (1m), so a rotated certificate needs no restart.
-  A pair that cannot be read, or whose key is not the certificate's, is logged as an error and the previous one stays in
-  service.
+  A pair that cannot be read, is outside its dates, or whose key is not the certificate's, is logged as an error and the
+  previous one stays in service.
 - `CONTROL_API_GRPC_ENABLED=false` turns the port off, for a deployment that wants REST only.
 - `CONTROL_API_GRPC_PLAINTEXT=true` is for local development: it serves plaintext on the loopback address only, and is
   refused beside a certificate.
@@ -214,11 +214,11 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-273 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+275 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2),
-`GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (6,
+`GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (8,
 the transport settings, the refused starts and the rotation), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner

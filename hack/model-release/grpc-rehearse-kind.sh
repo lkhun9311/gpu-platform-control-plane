@@ -216,7 +216,8 @@ forward() {
 }
 # served_serial: the serial number of the certificate the port presents, which is what a rotation changes.
 served_serial() {
-  openssl s_client -connect "127.0.0.1:$GRPC_PORT" -servername "$SERVER_NAME" </dev/null 2>/dev/null \
+  # A forwarder that accepts the connection and relays nothing would otherwise hold the run and its cluster for ever.
+  timeout 10 openssl s_client -connect "127.0.0.1:$GRPC_PORT" -servername "$SERVER_NAME" </dev/null 2>/dev/null \
     | openssl x509 -noout -serial 2>>"$LOG"
 }
 # answers: waits until the gRPC port streams a status.
@@ -658,7 +659,8 @@ expect_refused UNAVAILABLE "$REC/refused-other-name.json"
 forward && answers || die "the port does not answer after the refused name"
 record other_ca_and_other_name_refused true
 # A bare HTTP/2 request is answered with a status over TLS, and must not be over plaintext.
-over() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@" || true; }
+# Never through a proxy, because the Service's name is not a local one to a proxy setting.
+over() { curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "$@" || true; }
 tls_status=$(over --http2 --cacert "$WORK/ca.crt" --resolve "$SERVER_NAME:$GRPC_PORT:127.0.0.1" "https://$SERVER_NAME:$GRPC_PORT/")
 plain_status=$(over --http2-prior-knowledge "http://127.0.0.1:$GRPC_PORT/")
 [ "$tls_status" != 000 ] || die "the port gives no HTTP status over TLS, so the plaintext check would prove nothing"

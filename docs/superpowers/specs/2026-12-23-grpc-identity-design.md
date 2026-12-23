@@ -31,7 +31,8 @@ A development setting left on in a cluster then leaves the port unreachable from
 `kubectl port-forward` still reaches it, because it connects inside the Pod.
 
 **A rotated certificate is served without a restart.**
-The files are compared by content, and a new pair is installed only when the key belongs to the certificate.
+The files are compared by content, and a new pair is installed only when the key belongs to the certificate and
+the certificate is within its dates.
 A pair read halfway through a rotation is therefore skipped and read again at the next interval, and a broken file
 leaves the previous certificate in service with an error in the log.
 grpc-java's own file watcher (`AdvancedTlsX509KeyManager` with an executor) does not compare the key with the
