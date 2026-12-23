@@ -187,8 +187,8 @@ class RateUsageJobConfig(
     @Bean
     @StepScope
     fun invoiceLineWriter(store: InvoiceStore, @Value("#{stepExecution}") step: StepExecution): ItemWriter<RatedLine> {
-        val key = RateParams.of(step.jobParameters).key
-        return ItemWriter { chunk -> store.upsertLines(key, chunk.items) }
+        val p = RateParams.of(step.jobParameters)
+        return ItemWriter { chunk -> store.upsertLinesAt(p.key, p.priceVersion, chunk.items) }
     }
 
     @Bean

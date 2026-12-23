@@ -4,7 +4,10 @@ import io.github.lkhun9311.gpuaas.billing.PostgresTest
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
 import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
+import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
+import io.github.lkhun9311.gpuaas.billing.rating.TokenPrice
+import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
 import io.github.lkhun9311.gpuaas.billing.run.RateCommand
 import java.math.BigDecimal
 import java.time.Clock
@@ -12,7 +15,12 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -21,6 +29,8 @@ import org.springframework.batch.core.Job
 import org.springframework.batch.core.launch.JobLauncher
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.DefaultApplicationArguments
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * A window whose rating failed is not lost: the invoice the failure left behind can still be rated, and the schedule
@@ -29,7 +39,9 @@ import org.springframework.boot.DefaultApplicationArguments
  * Mutation that turns the first test red: drop the call to `store.repin` in `openInvoice`.
  * Mutation that turns the second red: drop `NOT EXISTS` from `InvoiceStore.repin`.
  * Mutation that turns the third red: launch only `planned` in `RateCommand.run`.
- * Mutation that turns the fourth red: drop the `from` check in `RateCommand.owed`.
+ * Mutation that turns the fourth red: retry every open window at the configured version in `RateCommand.owed`.
+ * Mutation that turns the fifth red: drop the `FOR UPDATE` statement from `InvoiceStore.repin`.
+ * Mutation that turns the sixth red: drop the `from` check in `RateCommand.owed`.
  */
 class OpenWindowRecoveryTest : PostgresTest() {
 
@@ -44,6 +56,9 @@ class OpenWindowRecoveryTest : PostgresTest() {
 
     @Autowired
     lateinit var store: InvoiceStore
+
+    @Autowired
+    lateinit var txm: PlatformTransactionManager
 
     @BeforeEach
     fun seed() {
@@ -68,11 +83,11 @@ class OpenWindowRecoveryTest : PostgresTest() {
         jdbc.sql("INSERT INTO token_prices VALUES (?, 'new-model', 0.1, 0.2)").param(version).update()
     }
 
-    private fun command(now: Instant, tenant: String) = RateCommand(
+    private fun command(now: Instant, tenant: String, priceVersion: Long = 1) = RateCommand(
         rateLauncher,
         BillingProperties(
             controlApi = BillingProperties.ControlApi("dns:///x:1", "u", "p"),
-            run = BillingProperties.Run(enabled = true, tenants = listOf(tenant), priceVersion = 1),
+            run = BillingProperties.Run(enabled = true, tenants = listOf(tenant), priceVersion = priceVersion),
         ),
         Clock.fixed(now, ZoneOffset.UTC),
         store,
@@ -140,6 +155,76 @@ class OpenWindowRecoveryTest : PostgresTest() {
         assertThat(inv.status).isEqualTo(ReconcileStatus.RECONCILED)
         assertThat(inv.final).isTrue()
         assertThat(inv.totals!!.requests).isEqualTo(5)
+    }
+
+    @Test
+    fun `a scheduled run finishes a window that holds lines at the version of those lines`() {
+        val (from, to) = day(28)
+        val (nextFrom, nextTo) = day(29)
+        fake.set("lined", rows(from, 5) + rows(nextFrom, 3))
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 905, "1400")
+        val failedDay = InvoiceKey("lined", from, to)
+        fake.ingestedThrough = to.minusSeconds(3600)
+        assertThat(run(failedDay, 1).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.entryIds(failedDay)).isNotEmpty()
+        fake.reset()
+        // The schedule moved to a new price version before the next night.
+        versionWithNewModel(905)
+
+        val next = command(nextTo.plus(Duration.ofMinutes(150)), "lined", priceVersion = 905)
+        next.run(DefaultApplicationArguments())
+
+        assertThat(next.exitCode).isEqualTo(0)
+        assertThat(store.find(InvoiceKey("lined", nextFrom, nextTo))!!.priceVersion).isEqualTo(905)
+        val inv = store.find(failedDay)!!
+        assertThat(inv.final).isTrue()
+        assertThat(inv.priceVersion).isEqualTo(1)
+    }
+
+    @Test
+    fun `no run moves the price version under a run that is writing lines`() {
+        val (from, to) = day(25)
+        val key = InvoiceKey("race", from, to)
+        store.open(key, 1)
+        versionWithNewModel(906)
+        val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
+        val lines = listOf(rater.rate(MeteredRow("race-0", QWEN, 10, 20, from.plusSeconds(1), "completed")))
+        val tx = TransactionTemplate(txm)
+        val wrote = CountDownLatch(1)
+        val commit = CountDownLatch(1)
+        val writer = thread {
+            tx.executeWithoutResult {
+                store.upsertLinesAt(key, 1, lines)
+                wrote.countDown()
+                commit.await(30, TimeUnit.SECONDS)
+            }
+        }
+        assertThat(wrote.await(30, TimeUnit.SECONDS)).isTrue()
+        val moved = AtomicReference<Boolean>()
+        val other = thread { moved.set(tx.execute { store.repin(key, 1, 906) }) }
+        // The other run must really be waiting on the row before the writer commits, or the order proves nothing.
+        var waiting = 0L
+        for (i in 0 until 500) {
+            waiting = jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long::class.java).single()
+            if (waiting > 0) break
+            Thread.sleep(20)
+        }
+        assertThat(waiting).isGreaterThan(0)
+
+        commit.countDown()
+        writer.join(30_000)
+        other.join(30_000)
+
+        assertThat(moved.get()).isFalse()
+        assertThat(store.find(key)!!.priceVersion).isEqualTo(1)
+
+        // The other order: once an invoice has moved, lines rated at the old version are refused.
+        val (from2, to2) = day(30)
+        val key2 = InvoiceKey("race", from2, to2)
+        store.open(key2, 1)
+        assertThat(tx.execute { store.repin(key2, 1, 906) }).isTrue()
+        assertThatThrownBy { store.upsertLinesAt(key2, 1, lines) }.hasMessageContaining("another run moved it")
+        assertThat(store.entryIds(key2)).isEmpty()
     }
 
     @Test

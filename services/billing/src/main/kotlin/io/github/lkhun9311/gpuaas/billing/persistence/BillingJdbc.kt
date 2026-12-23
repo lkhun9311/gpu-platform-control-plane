@@ -86,34 +86,45 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
      * Moves an invoice that holds no line and is not final to another price version.
      * Nothing was rated at the old version then, so no figure changes its price.
      *
+     * The invoice row is locked first, in a statement of its own, and the caller's transaction holds that lock.
+     * A run that is writing lines at the old version holds the row too ([upsertLinesAt]), so this waits for its chunk
+     * and then sees the lines; an update alone would wait and then go on with what it saw before the wait.
+     *
      * @return false when the invoice has a line, is final, or is not at [from] any more
      */
-    fun repin(key: InvoiceKey, from: Long, to: Long): Boolean =
-        jdbc.sql(
+    fun repin(key: InvoiceKey, from: Long, to: Long): Boolean {
+        jdbc.sql("SELECT 1 FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE")
+            .params(key.tenant, utc(key.from), utc(key.to)).query(Int::class.java).optional()
+        return jdbc.sql(
             """
             UPDATE invoices i SET price_version = ?
             WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
               AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
                   AND l.window_from = i.window_from AND l.window_to = i.window_to)""",
         ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
+    }
 
     /**
      * The windows of [tenants] that start at or after [since], end at or before [until] and have an invoice that is
      * not final, oldest first.
      * Such an invoice is what a failed rating leaves behind, so these are the windows a later run owes a retry.
+     * Each comes with the price version its lines were rated at, or null when it holds no line and so follows the run.
      */
-    fun notFinal(tenants: List<String>, since: Instant, until: Instant): List<InvoiceKey> =
+    fun notFinal(tenants: List<String>, since: Instant, until: Instant): List<Pair<InvoiceKey, Long?>> =
         jdbc.sql(
             """
-            SELECT tenant_id, window_from, window_to FROM invoices
-            WHERE NOT final AND tenant_id = ANY (?) AND window_from >= ? AND window_to <= ?
-            ORDER BY window_from, tenant_id""",
+            SELECT i.tenant_id, i.window_from, i.window_to,
+                CASE WHEN EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
+                    AND l.window_from = i.window_from AND l.window_to = i.window_to) THEN i.price_version END
+            FROM invoices i
+            WHERE NOT i.final AND i.tenant_id = ANY (?) AND i.window_from >= ? AND i.window_to <= ?
+            ORDER BY i.window_from, i.tenant_id""",
         ).params(tenants.toTypedArray(), utc(since), utc(until)).query { rs, _ ->
             InvoiceKey(
                 rs.getString(1),
                 rs.getObject(2, OffsetDateTime::class.java).toInstant(),
                 rs.getObject(3, OffsetDateTime::class.java).toInstant(),
-            )
+            ) to (rs.getObject(4) as Long?)
         }.list()
 
     fun find(key: InvoiceKey): Invoice? =
@@ -136,6 +147,21 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
                 totalKrw = rs.getBigDecimal(10),
             )
         }.optional().orElse(null)
+
+    /**
+     * Writes lines that were rated at [priceVersion], and refuses them when the invoice names another version.
+     * The check locks the invoice row until the caller's transaction ends, so [repin] cannot move the version between
+     * the check and the insert and leave lines priced at one version under an invoice that names another.
+     */
+    fun upsertLinesAt(key: InvoiceKey, priceVersion: Long, lines: List<RatedLine>): Int {
+        val pinned = jdbc.sql(
+            "SELECT price_version FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR SHARE",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).optional().orElse(null)
+        check(pinned == priceVersion) {
+            "invoice $key names price version $pinned and these lines were rated at $priceVersion; another run moved it"
+        }
+        return upsertLines(key, lines)
+    }
 
     /**
      * Writes lines; a line already present under the same (tenant, window, entry id) is left as it is.

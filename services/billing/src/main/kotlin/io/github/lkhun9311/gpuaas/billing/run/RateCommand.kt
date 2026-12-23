@@ -77,7 +77,8 @@ class RateCommand(
         }
         val day = planned.first().key
         return store.notFinal(planned.map { it.key.tenant }, day.from.minus(props.run.retryOpenFor), day.from)
-            .map { RateParams(it, props.run.priceVersion) }
+            // Lines stay at the version they were rated at, so a window that holds some is finished at that version.
+            .map { (key, ratedAt) -> RateParams(key, ratedAt ?: props.run.priceVersion) }
     }
 
     companion object {
