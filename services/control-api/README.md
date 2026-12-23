@@ -169,9 +169,9 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-263 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+266 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+`RevokeTwiceTest` (1), `KeyLimitTest` (3), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
@@ -204,7 +204,11 @@ unique key.
 
 ## Limits
 
-- The Secret is limited to about 1MiB, roughly 10000 keys at about 90 bytes an entry.
+- The Secret holds every active key, and Kubernetes bounds a Secret's size.
+  An entry is its 71-byte name (`sha256-` and 64 hex characters) and the tenant name, at most 63 bytes, as its value.
+  An issue is refused with 409 once a tenant holds `CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT` active keys (1000) or all
+  tenants together hold `CONTROL_API_KEYS_MAX_ACTIVE` (7000); both are settings, and 7000 entries of the longest
+  tenant name are 938000 bytes of names and values.
 - If the database is restored to a version older than the Secret's annotation, publishing stops and reports
   `secret is at version N and the database at M` until an operator clears the annotation; it never rolls keys back.
 - The rehearsal exposes the gateway's metrics port through a rehearsal-only Service; in production, reach it with a
