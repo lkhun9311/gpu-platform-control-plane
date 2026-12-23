@@ -514,6 +514,10 @@ workload-tests: ## Run train.py's backend and device selection tests and experim
 session-refusals: ## Check what gpu-session.sh refuses before it spends anything.
 	@# bash -n cannot see a deleted guard, and deleting all three left every other check green.
 	./hack/gpu-session-refusals-test.sh
+	@# Three runners recorded a lost launch they had just terminated as nothing launched, and no test ran their cleanup.
+	bash hack/test/check-lost-launch-record.sh
+	@# The README count gate took a skipped test for an executed one, and only the real suite ever reached it.
+	bash hack/test/check-control-api-test-count.sh
 
 .PHONY: session-manifest
 session-manifest: ## Check that a campaign leaves an attempt history.
