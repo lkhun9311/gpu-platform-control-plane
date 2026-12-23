@@ -91,7 +91,7 @@ A validator refuses a window that has not settled — one ending less than `bill
 
 | Step | What it does |
 |---|---|
-| `openInvoice` | Creates the invoice row if absent; refuses a final invoice, a different price version, or an unknown or empty one |
+| `openInvoice` | Creates the invoice row if absent; refuses a final invoice, a different price version once the invoice holds a line, or an unknown or empty one; an invoice with no line follows the version asked for |
 | `rateUsage` | Chunk step (`billing.rating.chunk-size`, a setting, 500): gRPC reader → price processor → idempotent writer |
 | `reconcileInvoice` | Compares the lines' totals with `GetTenantUsage`; RECONCILED finalizes the invoice, MISMATCH fails the job |
 

@@ -58,12 +58,14 @@ previous UTC day for `BILLING_RUN_TENANTS` at `BILLING_RUN_PRICE_VERSION`, exits
 treats an already-completed day as done.
 After that day it rates again every window of those tenants from the last `BILLING_RUN_RETRY_OPEN_FOR` (7d) whose
 invoice an earlier run left not final, so a night that failed is retried by the following nights.
+An invoice with no line yet follows the price version of the run, so a window that failed on a model without a price
+is rated once a version that lists the model is configured.
 `--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
 run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-44 tests: `RateUsageJobTest` (11), `OpenWindowRecoveryTest` (2), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+46 tests: `RateUsageJobTest` (11), `OpenWindowRecoveryTest` (4), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

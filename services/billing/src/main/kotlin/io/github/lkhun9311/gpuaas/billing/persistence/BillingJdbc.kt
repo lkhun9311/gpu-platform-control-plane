@@ -83,6 +83,21 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     }
 
     /**
+     * Moves an invoice that holds no line and is not final to another price version.
+     * Nothing was rated at the old version then, so no figure changes its price.
+     *
+     * @return false when the invoice has a line, is final, or is not at [from] any more
+     */
+    fun repin(key: InvoiceKey, from: Long, to: Long): Boolean =
+        jdbc.sql(
+            """
+            UPDATE invoices i SET price_version = ?
+            WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
+              AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
+                  AND l.window_from = i.window_from AND l.window_to = i.window_to)""",
+        ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
+
+    /**
      * The windows of [tenants] that start at or after [since], end at or before [until] and have an invoice that is
      * not final, oldest first.
      * Such an invoice is what a failed rating leaves behind, so these are the windows a later run owes a retry.

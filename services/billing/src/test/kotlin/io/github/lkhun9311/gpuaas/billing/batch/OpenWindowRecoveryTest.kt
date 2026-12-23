@@ -6,6 +6,7 @@ import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
 import io.github.lkhun9311.gpuaas.billing.run.RateCommand
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -25,8 +26,10 @@ import org.springframework.boot.DefaultApplicationArguments
  * A window whose rating failed is not lost: the invoice the failure left behind can still be rated, and the schedule
  * comes back to it.
  *
- * Mutation that turns the first test red: launch only `planned` in `RateCommand.run`.
- * Mutation that turns the second red: drop the `from` check in `RateCommand.owed`.
+ * Mutation that turns the first test red: drop the call to `store.repin` in `openInvoice`.
+ * Mutation that turns the second red: drop `NOT EXISTS` from `InvoiceStore.repin`.
+ * Mutation that turns the third red: launch only `planned` in `RateCommand.run`.
+ * Mutation that turns the fourth red: drop the `from` check in `RateCommand.owed`.
  */
 class OpenWindowRecoveryTest : PostgresTest() {
 
@@ -55,6 +58,16 @@ class OpenWindowRecoveryTest : PostgresTest() {
 
     private fun run(key: InvoiceKey, version: Long) = launcher.run(rateUsageJob, RateParams(key, version).toJobParameters())
 
+    /** A price version that lists the two seeded models and `new-model`. */
+    private fun versionWithNewModel(version: Long) {
+        jdbc.sql("INSERT INTO token_price_versions (version, description) VALUES (?, 'with new-model')").param(version).update()
+        for ((model, p) in PRICE_MICROS) {
+            jdbc.sql("INSERT INTO token_prices VALUES (?, ?, ?, ?)")
+                .params(version, model, BigDecimal.valueOf(p.first, 6), BigDecimal.valueOf(p.second, 6)).update()
+        }
+        jdbc.sql("INSERT INTO token_prices VALUES (?, 'new-model', 0.1, 0.2)").param(version).update()
+    }
+
     private fun command(now: Instant, tenant: String) = RateCommand(
         rateLauncher,
         BillingProperties(
@@ -64,6 +77,44 @@ class OpenWindowRecoveryTest : PostgresTest() {
         Clock.fixed(now, ZoneOffset.UTC),
         store,
     )
+
+    @Test
+    fun `a window that failed on an unpriced model before any line is rated at a version that lists the model`() {
+        val (from, to) = day(21)
+        fake.set("repin", rows(from, 4).map { it.toBuilder().setModel("new-model").build() })
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 901, "1400")
+        val key = InvoiceKey("repin", from, to)
+        assertThat(run(key, 1).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.find(key)!!.priceVersion).isEqualTo(1)
+        versionWithNewModel(901)
+
+        val e = run(key, 901)
+
+        assertThat(e.status).isEqualTo(BatchStatus.COMPLETED)
+        val inv = store.find(key)!!
+        assertThat(inv.priceVersion).isEqualTo(901)
+        assertThat(inv.final).isTrue()
+        assertThat(inv.totals!!.requests).isEqualTo(4)
+    }
+
+    @Test
+    fun `an invoice that already holds lines keeps its price version`() {
+        val (from, to) = day(22)
+        // The first chunk of 100 commits its lines; the unpriced row is in the second.
+        val rs = rows(from, 150).mapIndexed { i, r -> if (i == 140) r.toBuilder().setModel("new-model").build() else r }
+        fake.set("pinned", rs)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 902, "1400")
+        val key = InvoiceKey("pinned", from, to)
+        assertThat(run(key, 1).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.entryIds(key)).hasSize(100)
+        versionWithNewModel(902)
+
+        val e = run(key, 902)
+
+        assertThat(e.status).isEqualTo(BatchStatus.FAILED)
+        assertThat(e.allFailureExceptions.map { it.message }.toString()).contains("is rated with price version 1, not 902")
+        assertThat(store.find(key)!!.priceVersion).isEqualTo(1)
+    }
 
     @Test
     fun `a scheduled run rates again the day an earlier run left open`() {
