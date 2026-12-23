@@ -25,10 +25,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -159,4 +163,122 @@ func TestGPUsAreNotRenderedInATenantNamespaceWithoutAQuotaPolicy(t *testing.T) {
 	if img := dep.Spec.Template.Spec.Containers[0].Image; img != "example/server:1" {
 		t.Errorf("image = %s: a refused deployment was rendered anew", img)
 	}
+}
+
+// The KServe backend gives devices up through its InferenceService, which a refused deployment must still be able to shrink.
+// Mutation that must turn this red: return from shrinkRefused for the KServe backend.
+func TestARefusedKServeDeploymentCanStillBeScaledDown(t *testing.T) {
+	r, c, infd := quotaRefusalFixture(t, "KServe")
+	ctx := context.Background()
+	isvc := newInferenceService()
+	isvc.SetName(infd.Name)
+	isvc.SetNamespace(infd.Namespace)
+	isvc.Object["spec"] = map[string]any{"predictor": map[string]any{"minReplicas": int64(4), "maxReplicas": int64(4), "keep": "me"}}
+	if err := controllerutil.SetControllerReference(infd, isvc, r.Scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(ctx, isvc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}); err != nil {
+		t.Fatal(err)
+	}
+	got := newInferenceService()
+	if err := c.Get(ctx, client.ObjectKeyFromObject(infd), got); err != nil {
+		t.Fatal(err)
+	}
+	pred, _, _ := unstructured.NestedMap(got.Object, "spec", "predictor")
+	if pred["minReplicas"] != int64(1) || pred["maxReplicas"] != int64(1) || pred["keep"] != "me" {
+		t.Fatalf("predictor = %v, want one replica and nothing else changed", pred)
+	}
+}
+
+// A cache that has not seen the tenant namespace yet must not let the GPUs through.
+// Mutation that must turn this red: answer from the cached read alone.
+func TestATenantNamespaceTheCacheHasNotSeenIsStillRefused(t *testing.T) {
+	r, c, infd := quotaRefusalFixture(t, "")
+	r.APIReader = c
+	r.Client = interceptor.NewClient(c, interceptor.Funcs{
+		Get: func(ctx context.Context, w client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok {
+				return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+			}
+			return w.Get(ctx, key, obj, opts...)
+		},
+	})
+	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(infd), &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("a Deployment with GPUs was rendered on a stale cache (err %v)", err)
+	}
+}
+
+// The name can change hands between the ownership read and the patch, and the patch must then fail.
+// Mutation that must turn this red: patch without the optimistic lock.
+func TestAScaleDownDoesNotLandOnAnotherOwnersDeployment(t *testing.T) {
+	r, c, infd := quotaRefusalFixture(t, "")
+	ctx := context.Background()
+	dep := &appsv1.Deployment{Name: infd.Name, Namespace: infd.Namespace, Spec: appsv1.DeploymentSpec{Replicas: new(int32(4))}}
+	foreign := dep.DeepCopy()
+	if err := controllerutil.SetControllerReference(infd, dep, r.Scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	r.Client = interceptor.NewClient(c, interceptor.Funcs{
+		Patch: func(ctx context.Context, w client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*appsv1.Deployment); ok {
+				if err := w.Delete(ctx, dep.DeepCopy()); err != nil {
+					return err
+				}
+				// One more write puts the new object at a version the old one never had.
+				if err := w.Create(ctx, foreign); err != nil {
+					return err
+				}
+				foreign.Labels = map[string]string{"owner": "someone-else"}
+				if err := w.Update(ctx, foreign); err != nil {
+					return err
+				}
+			}
+			return w.Patch(ctx, obj, patch, opts...)
+		},
+	})
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}); !apierrors.IsConflict(err) {
+		t.Fatalf("reconcile returned %v, want a conflict", err)
+	}
+	var got appsv1.Deployment
+	if err := c.Get(ctx, client.ObjectKeyFromObject(infd), &got); err != nil {
+		t.Fatal(err)
+	}
+	if *got.Spec.Replicas != 4 {
+		t.Fatalf("another owner's Deployment was scaled to %d", *got.Spec.Replicas)
+	}
+}
+
+// quotaRefusalFixture is one GPU deployment of one replica in a tenant namespace that no policy has labelled.
+func quotaRefusalFixture(t *testing.T, backend string) (*InferenceDeploymentReconciler, client.WithWatch, *platformv1.InferenceDeployment) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := platformv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	infd := &platformv1.InferenceDeployment{
+		Name: "gpu", Namespace: "team-new", UID: "infd-uid",
+		Spec: platformv1.InferenceDeploymentSpec{
+			Model: platformv1.InferenceModel{Name: "m", StorageURI: "s3://m"},
+			Image: "example/server:1", Replicas: 1, Port: 8080, GPUCount: 2, GPUClass: "a10g",
+		},
+	}
+	if backend != "" {
+		infd.Spec.Backend = platformv1.BackendKServe
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&platformv1.InferenceDeployment{}).WithObjects(
+		&corev1.Namespace{Name: "team-new", Labels: map[string]string{tenantNamespaceLabel: "team-new"}}, infd,
+	).Build()
+	return &InferenceDeploymentReconciler{Client: c, Scheme: scheme, KServeEnabled: true}, c, infd
 }

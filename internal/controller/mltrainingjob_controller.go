@@ -493,7 +493,7 @@ func computeMLTJPhase(job *batchv1.Job, wl *kueuev1beta1.Workload, distributed b
 		return mltjPhaseFailed, admittedCondition(metav1.ConditionFalse, "JobFailed")
 	}
 	if isJobConditionTrue(job, batchv1.JobComplete) {
-		return mltjPhaseSucceeded, admittedCondition(metav1.ConditionTrue, "JobComplete")
+		return mltjPhaseSucceeded, admittedCondition(metav1.ConditionTrue, mltjReasonJobComplete)
 	}
 	// Running means at least one Pod reported Ready.
 	// Active cannot say even that a node took it.
@@ -578,7 +578,7 @@ func mltjFinished(mltj *platformv1.MLTrainingJob) bool {
 	if c == nil {
 		return false
 	}
-	if (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == "JobComplete") ||
+	if (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == mltjReasonJobComplete) ||
 		(mltj.Status.Phase == mltjPhaseFailed && c.Reason == "JobFailed") {
 		return true
 	}
@@ -590,7 +590,7 @@ func mltjFinished(mltj *platformv1.MLTrainingJob) bool {
 	}
 	synced := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced)
 	return mltj.Status.Phase == mltjPhaseFailed && synced != nil && synced.Reason == mltjReasonConflict &&
-		(c.Reason == "JobComplete" || c.Reason == "JobFailed")
+		(c.Reason == mltjReasonJobComplete || c.Reason == "JobFailed")
 }
 
 func admittedCondition(status metav1.ConditionStatus, reason string) metav1.Condition {

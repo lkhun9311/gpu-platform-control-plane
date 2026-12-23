@@ -95,6 +95,13 @@ func TestARestartableJobThatEndedIsNotRunAgainAfterANameConflict(t *testing.T) {
 			m.Status.Phase = mltjPhaseSucceeded
 			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: mltjCondAdmitted, Status: metav1.ConditionTrue, Reason: "JobComplete"})
 		},
+		// What a controller before this rule left of a job that had succeeded.
+		// Mutation that must turn this red: read only RestartsExhausted as the end of a Failed job.
+		"succeeded and marked failed by an earlier controller": func(m *platformv1.MLTrainingJob) {
+			m.Status.Phase = mltjPhaseFailed
+			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: mltjCondAdmitted, Status: metav1.ConditionTrue, Reason: "JobComplete"})
+			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: mltjCondSynced, Status: metav1.ConditionFalse, Reason: mltjReasonConflict})
+		},
 		"restarts exhausted": func(m *platformv1.MLTrainingJob) {
 			m.Status.Phase = mltjPhaseFailed
 			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: mltjCondSynced, Status: metav1.ConditionFalse, Reason: mltjReasonRestartsExhausted})

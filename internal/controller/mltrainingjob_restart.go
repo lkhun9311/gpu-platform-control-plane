@@ -84,6 +84,9 @@ const (
 	mltjReasonRestartsExhausted = "RestartsExhausted"
 )
 
+// mltjReasonJobComplete is the Admitted reason of a job whose own Job completed.
+const mltjReasonJobComplete = "JobComplete"
+
 // stopPoll is how often a Stopping attempt looks again; the barrier reads uncached and nothing watched announces a
 // Pod's disappearance from an unreachable node.
 const stopPoll = 2 * time.Second
@@ -104,7 +107,14 @@ func restartableEnded(mltj *platformv1.MLTrainingJob) bool {
 		return true
 	}
 	c := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced)
-	return mltj.Status.Phase == mltjPhaseFailed && c != nil && c.Reason == mltjReasonRestartsExhausted
+	if mltj.Status.Phase != mltjPhaseFailed || c == nil {
+		return false
+	}
+	// An earlier controller marked a succeeded job Failed on a later name conflict and left Admitted as it was.
+	// A Job that failed is no such proof here, because it may have had restarts left.
+	admitted := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondAdmitted)
+	return c.Reason == mltjReasonRestartsExhausted ||
+		(c.Reason == mltjReasonConflict && admitted != nil && admitted.Reason == mltjReasonJobComplete)
 }
 
 // reconcileRestartable drives one restartable distributed job through its attempts.

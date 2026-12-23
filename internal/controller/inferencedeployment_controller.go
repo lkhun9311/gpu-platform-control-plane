@@ -455,10 +455,16 @@ func (r *InferenceDeploymentReconciler) unmeteredTenantGPUs(ctx context.Context,
 	if infd.Spec.GPUCount <= 0 {
 		return false, nil
 	}
-	// Through the cache, which already holds Namespaces for the quota policy controller.
-	// A cache that has not yet seen the label refuses a little longer, which is the safe side.
+	// Through the cache first, which already holds Namespaces for the quota policy controller.
+	// A cache that has not yet seen the enforcement label refuses a little longer, which is the safe side.
+	key := types.NamespacedName{Name: infd.Namespace}
 	var ns corev1.Namespace
-	if err := r.Get(ctx, types.NamespacedName{Name: infd.Namespace}, &ns); apierrors.IsNotFound(err) {
+	err := r.Get(ctx, key, &ns)
+	if apierrors.IsNotFound(err) || (err == nil && ns.Labels[tenantNamespaceLabel] == "") {
+		// The cache may not have seen the namespace or its tenant label yet, and an answer from it would let the GPUs through.
+		err = r.apiReader().Get(ctx, key, &ns)
+	}
+	if apierrors.IsNotFound(err) {
 		// A namespace that is gone admits no Pod, so there is nothing left to refuse.
 		return false, nil
 	} else if err != nil {
@@ -467,13 +473,17 @@ func (r *InferenceDeploymentReconciler) unmeteredTenantGPUs(ctx context.Context,
 	return ns.Labels[tenantNamespaceLabel] != "" && ns.Labels[platformv1.QuotaEnforcedLabel] != platformv1.QuotaEnforcedValue, nil
 }
 
-// shrinkRefused applies a lower spec.replicas to a Deployment this object already owns, and changes nothing else.
+// shrinkRefused applies a lower spec.replicas to the child this object already owns, and changes nothing else.
 //
 // A refusal renders nothing, which would also hold back the one change that gives devices up: without this a tenant
 // could not stop the GPU Pods of a deployment that was rendered before the refusal applied to it.
+// Each patch carries the version ownership was read at, so it cannot land on another owner's object that took the name since.
 func (r *InferenceDeploymentReconciler) shrinkRefused(ctx context.Context, infd *platformv1.InferenceDeployment) error {
-	if kserveBackend(infd) || infd.Spec.Autoscaling != nil || infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
+	if infd.Spec.Autoscaling != nil || infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
 		return nil
+	}
+	if kserveBackend(infd) {
+		return r.shrinkRefusedKServe(ctx, infd)
 	}
 	var dep appsv1.Deployment
 	if err := r.Get(ctx, types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, &dep); err != nil {
@@ -485,9 +495,9 @@ func (r *InferenceDeploymentReconciler) shrinkRefused(ctx context.Context, infd 
 	if dep.Spec.Replicas == nil || *dep.Spec.Replicas <= infd.Spec.Replicas {
 		return nil
 	}
-	patch := client.MergeFrom(dep.DeepCopy())
+	base := dep.DeepCopy()
 	dep.Spec.Replicas = new(infd.Spec.Replicas)
-	if err := r.Patch(ctx, &dep, patch); err != nil {
+	if err := r.Patch(ctx, &dep, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("scale down refused deployment %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
 	return nil
