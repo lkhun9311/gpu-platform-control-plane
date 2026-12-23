@@ -63,9 +63,38 @@ UUID_HEAD = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 
 # A hyphen or an underscore before the id is a boundary, since node-<instance-id>.log is how a log is named after a host.
 RESOURCE_ID = re.compile(
-    r"(?<![A-Za-z0-9])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})(?![0-9a-zA-Z])"
+    r"(?<![A-Za-z0-9])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce|fs|lt|snap)-([0-9a-f]{17}|[0-9a-f]{8})(?![0-9a-zA-Z])"
 )
-EC2_HOST = re.compile(r"(?<![A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
+# The private name spells the private address after ip-, and the public DNS name spells the public one after ec2-.
+EC2_HOST = re.compile(r"(?<![A-Za-z0-9])(?:ip|ec2)-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
+# A cluster's API endpoint is thirty-two hex characters that name that one cluster for as long as it lives.
+EKS_ENDPOINT = re.compile(r"(?<![A-Za-z0-9])[0-9A-Fa-f]{32}\.[a-z0-9]{2,4}\.[a-z0-9-]+\.eks\.amazonaws\.com")
+# An access key id is not the secret, and it still names the account and the session it was issued to.
+ACCESS_KEY_ID = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z2-7]{16}(?![A-Za-z0-9])")
+# AWS documents ids ending in EXAMPLE, and this repository's stubs spell FAKE into theirs.
+FAKE_KEY_WORDS = ("EXAMPLE", "FAKE")
+# An SSO session is named after the person, usually by e-mail address, and the ARN of every call carries it.
+SESSION_EMAIL = re.compile(r"(?<=assumed-role/)([A-Za-z0-9_+=,.@-]+/)([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+# Only a global address is read, one whose first group begins with 2 or 3, written with all eight groups or with a double colon.
+# A link-local or unique-local one names no machine outside its own network, and kind's own network is unique-local.
+# Anything looser reads a clock time, a MAC address or a digest with colons as an address.
+IPV6 = re.compile(
+    r"(?<![0-9A-Fa-f:.])[23][0-9A-Fa-f]{3}(?:"
+    r"(?::[0-9A-Fa-f]{1,4}){7}"
+    r"|(?::[0-9A-Fa-f]{1,4}){0,5}::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?"
+    r")(?![0-9A-Fa-f:.])"
+)
+# The documentation prefix names no machine.
+IPV6_DOCUMENTATION = re.compile(r"2001:0?[Dd][Bb]8(?::|$)")
+# A terminal colour code ends in a letter and a percent escape in a hex digit, and both stand directly before a value.
+# Every pattern here refuses a match that follows a letter or a digit, so a coloured or URL-encoded identifier passed.
+# Each is replaced by spaces of its own length before matching, which keeps every position where it was.
+ESCAPES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|%[0-9A-Fa-f]{2}")
+
+
+def blanked(text):
+    """Return the text with terminal escapes and percent escapes replaced by spaces of the same length."""
+    return ESCAPES.sub(lambda m: " " * len(m.group(0)), text)
 # A version pin after == has four dotted numbers too, so one after a version operator is not read as an address.
 # A hyphen excuses nothing, because run-<address>.log names a log as often as name-<version> names a package.
 # A lone = is left out of that, because PRIVATE_IP=<address> and --host=<address> are how a log records a real address.
@@ -174,6 +203,28 @@ def sso_role_hits(text, path):
         yield m.start(), m.group(0)
 
 
+def eks_endpoint_hits(text, path):
+    for m in EKS_ENDPOINT.finditer(text):
+        yield m.start(), m.group(0)
+
+
+def access_key_hits(text, path):
+    for m in ACCESS_KEY_ID.finditer(text):
+        if not any(w in m.group(0) for w in FAKE_KEY_WORDS):
+            yield m.start(), m.group(0)
+
+
+def session_email_hits(text, path):
+    for m in SESSION_EMAIL.finditer(text):
+        yield m.start(2), m.group(2)
+
+
+def ipv6_hits(text, path):
+    for m in IPV6.finditer(text):
+        if not IPV6_DOCUMENTATION.match(m.group(0)):
+            yield m.start(), m.group(0)
+
+
 def home_hits(text, path):
     for m in HOME.finditer(text):
         if m.group(2) not in GENERIC_HOMES:
@@ -188,12 +239,20 @@ PLACEHOLDERS = {
     "ipv4 address": "<ip>",
     "home directory": "<home>",
     "sso role": "<sso-role>",
+    "eks endpoint": "<eks-endpoint>",
+    "access key id": "<access-key-id>",
+    "session e-mail": "<session-name>",
+    "ipv6 address": "<ipv6>",
 }
 
 
 def placeholder(kind, value):
     if kind == "aws resource id":
+        if value.startswith(("fs-", "lt-", "snap-")):
+            return "<resource-id>"
         return "<instance-id>" if value.startswith("i-") else "<vpc-id>"
+    if kind == "ec2 host name" and value.startswith("ec2-"):
+        return "ec2-<ip>"
     return PLACEHOLDERS[kind]
 
 
@@ -204,6 +263,10 @@ KINDS = (
     ("ipv4 address", ipv4_hits),
     ("home directory", home_hits),
     ("sso role", sso_role_hits),
+    ("eks endpoint", eks_endpoint_hits),
+    ("access key id", access_key_hits),
+    ("session e-mail", session_email_hits),
+    ("ipv6 address", ipv6_hits),
 )
 
 
@@ -396,6 +459,7 @@ def lab_account():
 
 def text_hits(text, name, lab=""):
     """Return (pos, kind, value) for each identifier in a text, the bare lab account included when it is known."""
+    text = blanked(text)
     found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, name)]
     if lab:
         taken = {pos for pos, _, _ in found}
@@ -471,6 +535,8 @@ def evidence_account_spans(text):
 def redact_text(text, path, lab=None, evidence=False):
     """Return the text with every identifier replaced, and the number replaced per kind."""
     spans = []
+    # Matched on the blanked text and replaced in the original, whose positions are the same.
+    original, text = text, blanked(text)
     if evidence:
         spans += [(start, end, PLACEHOLDERS["aws account"], "aws account") for start, end in evidence_account_spans(text)]
     for name, hits in KINDS:
@@ -492,11 +558,11 @@ def redact_text(text, path, lab=None, evidence=False):
         # Two kinds never claim the same characters in practice, and if they did the first one wins.
         if start < last:
             continue
-        out.append(text[last:start])
+        out.append(original[last:start])
         out.append(repl)
         last = end
         counts[name] = counts.get(name, 0) + 1
-    out.append(text[last:])
+    out.append(original[last:])
     return "".join(out), counts
 
 
