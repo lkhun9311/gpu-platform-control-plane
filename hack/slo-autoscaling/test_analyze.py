@@ -113,6 +113,18 @@ class Analyze(unittest.TestCase):
         self.assertIn("control NO EVIDENCE: the timeline's 1 sample(s) do not span the load", out)
         self.assertEqual(rc, 1)
 
+    # Mutation that turns it red: check only the ends of the timeline.
+    def test_a_control_timeline_with_a_gap_is_no_evidence(self):
+        run = self.copy("20261204T124429Z-control")
+        path = os.path.join(run, "timeline.tsv")
+        with open(path) as f:
+            lines = f.readlines()
+        with open(path, "w") as f:
+            f.writelines(lines[:2] + lines[-1:])
+        rc, out = score(run)
+        self.assertIn("control NO EVIDENCE: the timeline's 2 sample(s) leave a gap", out)
+        self.assertEqual(rc, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

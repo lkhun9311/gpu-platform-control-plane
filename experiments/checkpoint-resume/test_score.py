@@ -75,6 +75,28 @@ class Score(unittest.TestCase):
         self.assertEqual(rc, 1, text)
         self.assertIn("INVALID: resume-1 ended with", text)
 
+    # Mutation that turns it red: drop the isfinite check.
+    def test_a_parameter_that_is_not_finite_is_void(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        run = os.path.join(tmp, "run")
+        shutil.copytree(RUN, run)
+        path = os.path.join(run, "resume-1.jsonl")
+        out = []
+        with open(path) as f:
+            for line in f:
+                if line.startswith("{"):
+                    r = json.loads(line)
+                    if r.get("event") == "step" and r.get("step") == score.STEPS:
+                        r["params"][-1] = float("nan")
+                    line = json.dumps(r) + "\n"
+                out.append(line)
+        with open(path, "w") as f:
+            f.writelines(out)
+        rc, text = run_score(run)
+        self.assertEqual(rc, 1, text)
+        self.assertIn("not finite", text)
+
     def test_a_void_run_is_still_void(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)

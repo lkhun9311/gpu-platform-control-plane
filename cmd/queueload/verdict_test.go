@@ -203,8 +203,12 @@ func TestBacklogRefusesSamplesThatDoNotBracketOne(t *testing.T) {
 	if sampledBetween([]sample{{SentMs: 5, AtMs: 40}}, 10, 60) {
 		t.Error("a read sent before the window was taken as a read of it")
 	}
-	if !sampledBetween([]sample{{SentMs: 20, AtMs: 80}}, 10, 60) {
-		t.Error("a read sent inside the window was not taken as a read of it")
+	// An answer that arrived after the creates may have been read after the queue had drained.
+	if sampledBetween([]sample{{SentMs: 20, AtMs: 80}}, 10, 60) {
+		t.Error("a read answered after the window was taken as a read of it")
+	}
+	if !sampledBetween([]sample{{SentMs: 20, AtMs: 50}}, 10, 60) {
+		t.Error("a read sent and answered inside the window was not taken as a read of it")
 	}
 	if _, ok := achievedInterval([]sample{at(0, 0, 1)}); ok {
 		t.Error("one sample was given an achieved interval")

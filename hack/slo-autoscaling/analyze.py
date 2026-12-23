@@ -16,7 +16,7 @@ SCALE_UP_BUDGET_S = 20.0  # registered: first scale-up decision within this of t
 SCALE_DOWN_COOLDOWN_S = 60.0  # the workload's scaleDownCooldown
 SCALE_DOWN_SLACK_S = 30.0  # registered: the scale-down lands within cooldown + this of the drop
 CONTROL_REPLICAS = 1  # registered: the control runs one fixed replica
-CONTROL_EDGE_S = 5.0  # the timeline samples about once a second, so its ends lie within this of the load's
+CONTROL_EDGE_S = 5.0  # the timeline samples about once a second, so its ends lie within this of the load's and no gap in it is longer
 
 
 def load(run):
@@ -189,6 +189,8 @@ def main(run):
             print("control NO EVIDENCE: the timeline holds no sample of the replica count")
         elif tl[0]["t"] > start + CONTROL_EDGE_S or tl[-1]["t"] < end - CONTROL_EDGE_S:
             print(f"control NO EVIDENCE: the timeline's {len(tl)} sample(s) do not span the load, so the count is not shown fixed over it")
+        elif max(b["t"] - a["t"] for a, b in zip(tl, tl[1:])) > CONTROL_EDGE_S:
+            print(f"control NO EVIDENCE: the timeline's {len(tl)} sample(s) leave a gap of more than {CONTROL_EDGE_S:.0f}s, in which the count was not seen")
         elif unread:
             print(f"control NO EVIDENCE: {log_gap}")
         else:

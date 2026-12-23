@@ -12,6 +12,7 @@ Exit 1 is a void run, exit 3 a valid run with a reading that missed its register
 """
 import datetime
 import json
+import math
 import os
 import sys
 
@@ -96,6 +97,10 @@ def main():
         # zip stops at the shorter vector, so a final record cut short would match on the values it kept.
         if ref and mine and len(ref) != len(mine):
             void(f"{arm}-{rep} ended with {len(mine)} parameters and the reference with {len(ref)}")
+            mine = None
+        # Python's max can pass over a NaN, so a parameter that is not finite would not show in the difference.
+        if any(not math.isfinite(v) for v in (ref or []) + (mine or [])):
+            void(f"{arm}-{rep} or its reference ended with a parameter that is not finite")
             mine = None
         diff = max(abs(a - b) for a, b in zip(ref, mine)) if ref and mine else float("nan")
         print(f"{arm}\t{rep}\t{steps_run}\t{resumed}\t{diff:.3g}\t{recovery}\t{bad}")

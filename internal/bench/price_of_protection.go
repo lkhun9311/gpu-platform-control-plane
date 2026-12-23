@@ -357,15 +357,25 @@ func popReadingThree(control ArmSummary, all []scored) PoPReading {
 		return r
 	}
 	best := 0.0
+	var open []string
 	for i := range all {
 		// A cell with no tail has a p99 of zero and a censored one a lower bound, and either would read as the largest improvement.
 		// Only the tail is asked about, since this reading compares nothing else and a cell with a whole tail and no TPOT still has one.
 		if all[i].TTFTMsP99 <= 0 || all[i].TailSampleSize < MinTailSamples || censored(all[i].ArmSummary) {
+			// Its tail is not measured, and its true p99 may still lie more than the spread below the control's.
+			if all[i].TTFTMsP99 > 0 && control.TTFTMsP99-all[i].TTFTMsP99 > spread {
+				open = append(open, all[i].Arm)
+			}
 			continue
 		}
 		if imp := control.TTFTMsP99 - all[i].TTFTMsP99; imp > best {
 			best = imp
 		}
+	}
+	if best <= spread && len(open) > 0 {
+		r.NotEvaluable = true
+		r.Detail = fmt.Sprintf("no scored cell beats the control, and the tail of %s is not measured and may still beat it", strings.Join(open, ", ")) + unscorableSuffix(all)
+		return r
 	}
 	r.Fired = best <= spread
 	r.Detail = fmt.Sprintf("the best cell improves the control's premium TTFT p99 by %.1f ms against a repetition-to-repetition spread of %.1f ms",

@@ -49,11 +49,28 @@ func TestReadingThreeIgnoresCellsThatCannotBeScored(t *testing.T) {
 	lowerBound.Censored = true
 	thin := popCell("mbt-0256-fcfs", 1.0, 1.0, 1.0, 1.0)
 	thin.TailSampleSize = MinTailSamples - 1
-	for name, other := range map[string]ArmSummary{"a cell with no premium completion": starved, "a censored cell": lowerBound, "a cell under the tail floor": thin} {
+	for name, other := range map[string]ArmSummary{"a cell with no premium completion": starved} {
 		res := EvaluatePriceOfProtection(popR1(), popControl(), []ArmSummary{worse, other}, PremiumTenant, NoisyTenant)
 		r3 := readingByID(res, "3")
 		if !r3.Fired || !strings.Contains(r3.Detail, "by 0.0 ms") || !strings.Contains(r3.Detail, other.Arm) {
 			t.Fatalf("%s beside a cell worse than the control: reading 3 %+v", name, r3)
+		}
+	}
+}
+
+// A cell whose tail is not measured may still beat the control, so reading 3 does not say that no cell does.
+// Mutation that turns it red: fire on the scored cells alone.
+func TestReadingThreeDoesNotFireOverACellThatMayStillBeatTheControl(t *testing.T) {
+	worse := popCell("mbt-0512-priority", 12.0, 5.0, 1.0, 1.0)
+	lowerBound := popCell("mbt-0256-fcfs", 1.0, 1.0, 1.0, 1.0)
+	lowerBound.Censored = true
+	thin := popCell("mbt-0256-fcfs", 1.0, 1.0, 1.0, 1.0)
+	thin.TailSampleSize = MinTailSamples - 1
+	for name, other := range map[string]ArmSummary{"a censored cell": lowerBound, "a cell under the tail floor": thin} {
+		res := EvaluatePriceOfProtection(popR1(), popControl(), []ArmSummary{worse, other}, PremiumTenant, NoisyTenant)
+		r3 := readingByID(res, "3")
+		if r3.Fired || !r3.NotEvaluable || !strings.Contains(r3.Detail, other.Arm) {
+			t.Errorf("%s: reading 3 %+v", name, r3)
 		}
 	}
 }

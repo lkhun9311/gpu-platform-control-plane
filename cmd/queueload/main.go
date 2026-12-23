@@ -247,11 +247,11 @@ func achievedInterval(samples []sample) (float64, bool) {
 	return float64(samples[len(samples)-1].AtMs-samples[0].AtMs) / float64(len(samples)-1), true
 }
 
-// sampledBetween reports whether any read was sent inside the window, both ends included.
-// A read sent before the window and answered inside it may carry counters from before the window opened.
+// sampledBetween reports whether any read was sent and answered inside the window, both ends included.
+// A read that crosses either edge may carry counters from outside the window.
 func sampledBetween(samples []sample, fromMs, toMs int64) bool {
 	for _, s := range samples {
-		if s.SentMs >= fromMs && s.SentMs <= toMs {
+		if s.SentMs >= fromMs && s.AtMs <= toMs {
 			return true
 		}
 	}
@@ -335,6 +335,10 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	var samples []sample
 	var peak int
 	var failedReads int
+	// The run of empty reads that confirms the drain is counted on the recorded samples, so no recorded backlog can lie after the time it gives.
+	var mu sync.Mutex
+	var empty int
+	var firstEmpty time.Time
 	var wgSample sync.WaitGroup
 	wgSample.Add(1)
 	t0 := time.Now()
@@ -348,16 +352,28 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 			}
 			sent := time.Since(t0).Milliseconds()
 			m, err := readQueue(metricsURL)
+			mu.Lock()
 			if err == nil {
 				s := sample{SentMs: sent, AtMs: time.Since(t0).Milliseconds(), Depth: m.Depth, Adds: m.Adds, Done: m.Done}
 				samples = append(samples, s)
 				if m.Depth > peak {
 					peak = m.Depth
 				}
+				if m.Depth > 0 {
+					empty = 0
+				} else {
+					if empty == 0 {
+						firstEmpty = time.Now()
+					}
+					empty++
+				}
 			} else {
 				// A read that failed saw nothing, and the record says how many did so a gap in the samples has a cause.
 				failedReads++
+				// It also confirms nothing, and a requeue burst could hide behind it, so the run of empty reads starts again.
+				empty = 0
 			}
+			mu.Unlock()
 			time.Sleep(sampleEvery)
 		}
 	}()
@@ -403,32 +419,20 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	// of requeues and call a queue drained that is not.
 	// The drain is stamped at the first read of the confirming run, because the queue was already empty then and the later reads only confirm it.
 	drainStart := time.Now()
+	mu.Lock()
+	// An empty read from before the last create says nothing about the drain.
+	empty = 0
+	mu.Unlock()
 	var drainMs *float64
-	var firstEmpty time.Time
-	empty := 0
 	deadline := time.Now().Add(10 * time.Minute)
-	for time.Now().Before(deadline) {
-		m, err := readQueue(metricsURL)
-		// A failed read confirms nothing, and a requeue burst could hide behind it, so the run of empty reads starts again.
-		if err != nil {
-			empty = 0
-		}
-		if err == nil {
-			if m.Depth <= 0 {
-				if empty == 0 {
-					firstEmpty = time.Now()
-				}
-				empty++
-				if empty >= drainConfirmReads {
-					d := float64(firstEmpty.Sub(drainStart).Microseconds()) / 1000.0
-					drainMs = &d
-					break
-				}
-			} else {
-				empty = 0
-			}
-		}
+	for time.Now().Before(deadline) && drainMs == nil {
 		time.Sleep(sampleEvery)
+		mu.Lock()
+		if empty >= drainConfirmReads {
+			d := float64(firstEmpty.Sub(drainStart).Microseconds()) / 1000.0
+			drainMs = &d
+		}
+		mu.Unlock()
 	}
 	close(stop)
 	wgSample.Wait()
