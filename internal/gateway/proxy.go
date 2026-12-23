@@ -193,9 +193,6 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 	if model == "" {
 		return nil, RequestMeta{}, ErrNoModel
 	}
-	if raw, ok := keys["stream"]; ok && !isJSONBoolOrNull(raw) {
-		return nil, RequestMeta{}, ErrStreamNotBoolean
-	}
 	var messages []chatMessage
 	if raw, ok := keys["messages"]; ok {
 		if err := json.Unmarshal(raw, &messages); err != nil {
@@ -206,6 +203,10 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 		if err := checkBenchmarkProfile(buf); err != nil {
 			return nil, RequestMeta{}, err
 		}
+	}
+	// After the profile check, which already refuses such a field with its own 422 that the benchmark's report reads.
+	if raw, ok := keys["stream"]; ok && !isJSONBoolOrNull(raw) {
+		return nil, RequestMeta{}, ErrStreamNotBoolean
 	}
 
 	_, callerPriority := keys["priority"]

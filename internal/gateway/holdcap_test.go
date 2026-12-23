@@ -84,6 +84,16 @@ var _ = Describe("readRequestMeta's refusal of a stream field that is not a bool
 		Entry("an array", `[true]`),
 		Entry("an object", `{}`),
 	)
+
+	// internal/bench reads 422 as a refusal before admission, so the profile's answer to the same body must not become 400.
+	// Mutation that turns this red: run the stream check ahead of checkBenchmarkProfile.
+	It("leaves the benchmark profile's own refusal in place", func() {
+		body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":1,"stream_options":{"include_usage":true}}`
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		_, _, err := readRequestMeta(r, true)
+		Expect(err).To(MatchError(ErrProfileViolation))
+		Expect(requestMetaStatus(err)).To(Equal(http.StatusUnprocessableEntity))
+	})
 })
 
 var _ = Describe("the backend admission gauge", func() {
