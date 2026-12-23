@@ -216,12 +216,15 @@ class RateUsageJobConfig(
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.
             TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                // A comparison another run has overtaken says nothing about the invoice as it is now, so it is not recorded.
+                store.lockReconciled(key, params.priceVersion, billed)
                 store.recordReconciliation(key, outcome, billed, metered)
                 store.setStatus(key, outcome)
             }
             if (outcome == ReconcileStatus.MISMATCH) {
                 throw InvoiceMismatchException(key, billed, metered)
             }
+            // Checked again, because the lock above ended with its own transaction.
             store.lockReconciled(key, params.priceVersion, billed)
             val exact = store.exactAmount(key)
             val payable = Money.payable(exact)

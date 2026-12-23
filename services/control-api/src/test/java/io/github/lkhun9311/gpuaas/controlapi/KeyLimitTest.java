@@ -94,6 +94,15 @@ class KeyLimitTest extends PostgresTest {
         assertThat(active(tenant)).isEqualTo(2);
     }
 
+    // Mutation that turns this red: drop the ceiling from KeyLimits.
+    @Test
+    void aTotalTheSecretCannotHoldIsRefused() {
+        assertThat(new KeyLimits(1000, 7825).maxActive()).isEqualTo(7825);
+        assertThatThrownBy(() -> new KeyLimits(1000, 7826))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("at most 7825");
+    }
+
     private String tenant() {
         String id = "key-limit-" + UUID.randomUUID().toString().substring(0, 8);
         tx.executeWithoutResult(s -> tenants.create(ROOT, id, id));

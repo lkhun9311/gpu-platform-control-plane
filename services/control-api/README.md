@@ -169,9 +169,9 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-272 tests: `PermissionTest` (36), `UsageLedgerTest` (11), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+273 tests: `PermissionTest` (36), `UsageLedgerTest` (11), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `KeyLimitTest` (3), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+`RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
@@ -209,6 +209,8 @@ unique key.
   An issue is refused with 409 once a tenant holds `CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT` active keys (1000) or all
   tenants together hold `CONTROL_API_KEYS_MAX_ACTIVE` (7000); both are settings, and 7000 entries of the longest
   tenant name are 938000 bytes of names and values.
+  A total above 7825 is refused at the start, because that many entries of the longest name fill the 1MiB of a Secret.
+  Entries added to the Secret by hand are not counted.
 - If the database is restored to a version older than the Secret's annotation, publishing stops and reports
   `secret is at version N and the database at M` until an operator clears the annotation; it never rolls keys back.
 - The rehearsal exposes the gateway's metrics port through a rehearsal-only Service; in production, reach it with a

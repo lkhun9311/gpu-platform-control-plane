@@ -227,7 +227,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
         assertThat(store.entryIds(key2)).isEmpty()
     }
 
-    // Mutation that turns this red: drop the call to `store.lockReconciled` in `reconcileInvoice`.
+    // Mutation that turns this red: drop the first call to `store.lockReconciled` in `reconcileInvoice`.
     @Test
     fun `a run does not finalize a window another run changed after it was compared`() {
         val (from, to) = day(20)
@@ -251,6 +251,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
         assertThat(e.allFailureExceptions.map { it.message }.toString()).contains("another run moved it")
         val inv = store.find(key)!!
         assertThat(inv.final).isFalse()
+        assertThat(inv.status).isEqualTo(ReconcileStatus.OPEN)
         assertThat(inv.priceVersion).isEqualTo(907)
     }
 
