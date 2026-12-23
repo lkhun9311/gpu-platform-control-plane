@@ -92,6 +92,8 @@ run_scenario() {
     export OUT="$out"
     export AWS_REGION=ap-northeast-2
     export BUCKET=stub-bucket
+    # Every runner refuses without the owner's approval, so each scenario carries it except the one that pins the refusal.
+    if [ -n "${STUB_NO_CONFIRM:-}" ]; then unset SESSION_CONFIRM; else export SESSION_CONFIRM=yes; fi
     # A credential cache with a long life, because the runners refuse to launch on credentials that would
     # expire before the run finishes, and that refusal reads the cache on disk rather than the stubbed CLI.
     #
@@ -351,6 +353,9 @@ run_scenario() {
 # it would compare a runner to another runner's expectations and call the difference a regression.
 
 scenarios_microtest() {
+# The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
+
 # Nothing exists yet: the bucket and the instance profile are both created on the way through.
 STUB_BUCKET_EXISTS=0 STUB_PROFILE_EXISTS=0 STUB_DONE_AFTER=2 \
   STUB_PRESENT_KEYS="results.json log.txt stderr.txt" \
@@ -471,6 +476,9 @@ STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_PRESENT_AT_START=1 \
 }
 
 scenarios_price_of_protection() {
+  # The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+  STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
+
   # The pilot's four arms, everything present, results returned.
   STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_AFTER=2 \
     STUB_PRESENT_KEYS="evidence.tgz run.json log.txt stderr.txt" \
@@ -583,6 +591,10 @@ scenarios_m5c_gpu_session() {
   # a reproduction attempt or a new measurement, and the run that spent $2.16 under a name it did not match
   # would have been stopped here.
   REPS=1 PURPOSE= run_scenario no-purpose bash "$TARGET"
+
+  # The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+  # REPS and the purpose are given, because their refusals stand before this one and would answer instead.
+  REPS=1 REQUIRE_CLEAN_TREE=0 STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
 
   # The provenance guard, made to fire rather than assumed to. A probe file makes the tree dirty and is
   # removed whatever happens; without it this scenario means nothing on a clean checkout.
@@ -881,6 +893,9 @@ scenarios_m5c_gpu_session() {
 }
 
 scenarios_queuelab_gpu_session() {
+  # The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+  STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
+
   # Every scenario below dirty-tree sets REQUIRE_CLEAN_TREE=0, so none of them depends on whether the
   # person running the suite has uncommitted work. The provenance line they print is normalized for the
   # same reason: what it says about a commit belongs to the run, not to this suite.

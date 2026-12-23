@@ -243,6 +243,12 @@ spot_launch() {
         max_price="$6" volume_gb="$7" user_data_file="$8" tags="$9" client_token="${10:-}" security_group="${11:-}" \
         cpu_credits="${12:-}" ebs_throughput="${13:-}" ebs_iops="${14:-}" market="${15:-spot}"
   local token_arg=() sg_arg=() credit_arg=() market_arg=() why ebs_extra=""
+  # Every runner is meant to refuse without the owner's approval, and five older ones never did.
+  # The rule is held here as well, so a runner that forgets its own refusal still cannot reach run-instances.
+  if [ "${SESSION_CONFIRM:-}" != yes ]; then
+    printf "refusing the launch: SESSION_CONFIRM=yes is required, since only the owner's approval buys an instance\n" >&2
+    return 1
+  fi
   case "$market" in
     spot) market_arg=(--instance-market-options "{\"MarketType\":\"spot\",\"SpotOptions\":{\"MaxPrice\":\"$max_price\",\"SpotInstanceType\":\"one-time\"}}") ;;
     on-demand) ;;

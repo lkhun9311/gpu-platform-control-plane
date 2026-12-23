@@ -62,6 +62,10 @@ RUN_ID="$(basename "$OUT")-${LAUNCH_IDENTITY:0:12}"
 
 say()  { printf '== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+# The studies this runner served are finished, so a start without the owner's word is a mistake that buys a card.
+# It is the first refusal, before the account is read, so an unapproved start asks AWS nothing.
+# A dry run launches nothing, so it stays open without the approval.
+[ "${DRY_RUN:-0}" = 1 ] || [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 case "$BENCH_GRID" in 1|2|3) ;; *) fail "BENCH_GRID=$BENCH_GRID is not a registered grid" ;; esac
 COMPOSITIONS="${COMPOSITIONS:-docs/superpowers/specs/data/2026-10-07-archive-attention-compositions.json}"
 [ "$BENCH_GRID" != 3 ] || [ -s "$COMPOSITIONS" ] || fail "grid 3 needs the archive's compositions; $COMPOSITIONS is missing"
