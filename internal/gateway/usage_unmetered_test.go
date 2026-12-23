@@ -161,10 +161,11 @@ var _ = Describe("the usage ledger's retention loop", func() {
 
 	// Mutation that turns this red: return after the first pass.
 	It("deletes again on every interval", func() {
+		appendAt("old-first", 3*time.Hour)
 		appendAt("new-1", time.Minute)
 		keep(time.Hour, 20*time.Millisecond)
-		// Written after the loop started, so only a later pass can delete it.
-		Consistently(left, "100ms", "20ms").Should(Equal([]string{"new-1"}))
+		// The first pass is over once its record is gone, so only a later pass can delete what is written next.
+		Eventually(left).Should(Equal([]string{"new-1"}))
 		appendAt("old-late", 2*time.Hour)
 		appendAt("new-2", time.Second)
 		Eventually(left).Should(Equal([]string{"new-1", "new-2"}))

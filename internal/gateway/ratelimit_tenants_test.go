@@ -38,6 +38,7 @@ var _ = Describe("the rate limit of one tenant beside another's", func() {
 		Expect(b.Allow("a", one)).To(BeFalse())
 		Expect(b.Allow("b", one)).To(BeTrue(), "tenant b was refused for what tenant a spent")
 		Expect(b.Allow("b", one)).To(BeFalse(), "tenant b got more than its own burst")
+		Expect(b.Allow("a", one)).To(BeFalse(), "tenant a got a token back when tenant b was served")
 	})
 
 	It("answers the first tenant 429 and the second 200 through the handler", func() {
@@ -73,12 +74,24 @@ var _ = Describe("the rate limit of one tenant beside another's", func() {
 		Expect(send(otherKey)).To(Equal(http.StatusOK), "the second tenant was refused for what the first spent")
 		Expect(send(otherKey)).To(Equal(http.StatusOK))
 		Expect(send(otherKey)).To(Equal(http.StatusTooManyRequests), "the second tenant got more than its own burst of 2")
+		// A bucket shared and rebuilt for each tenant's settings would be full again here.
+		Expect(send(testKey)).To(Equal(http.StatusTooManyRequests), "the first tenant got a token back when the second was served")
 	})
 })
 
 // An operator's edit of a policy must reach a tenant that has already sent a request, whose bucket exists.
-// Mutation that turns both specs red: never apply changed values to an existing bucket.
+// Mutation that turns the first two specs red: never apply changed values to an existing bucket.
 var _ = Describe("a rate limit changed after the tenant's first request", func() {
+	// An edit must not be a way to a fresh burst.
+	// Mutation that turns this red: replace the bucket with a new, full one when the values change.
+	It("keeps what the tenant has already spent", func() {
+		b := newBucketRegistry()
+		Expect(b.Allow("t", &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 1, Burst: 1})).To(BeTrue())
+		// A refill of one token a minute adds nothing within the spec, so the raised burst is still empty.
+		Expect(b.Allow("t", &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 1, Burst: 2})).To(BeFalse(),
+			"the edit handed the tenant a full bucket")
+	})
+
 	It("applies a lowered burst to the bucket that exists", func() {
 		b := newBucketRegistry()
 		// A refill of one token a minute adds nothing within the spec.
