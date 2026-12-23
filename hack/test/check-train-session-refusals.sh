@@ -991,6 +991,7 @@ print(json.dumps({\"PriceList\": [json.dumps(p)]}))" ;;
 }
 . hack/lib/train-session.sh
 eval "$(awk "/^release_on_demand_gates\\(\\)/,/^}/" "$2")"
+eval "$(awk "/^deploy_recheck\\(\\)/,/^}/" "$2")"
 eval "$(awk "/^gpu_up\\(\\)/,/^}/" "$2")"
 gpu_up; echo "rc=$?" >>"$EXDIR/calls"' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" "$2" "$3" "$4" >/dev/null 2>&1)
 }
