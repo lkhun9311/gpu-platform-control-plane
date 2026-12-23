@@ -87,12 +87,14 @@ spec:
   to: [{group: inference.networking.k8s.io, kind: InferencePool}]
 YAML
 }
-# enforced waits until all three are refused; the API server starts enforcing a policy a moment after it is stored.
+# enforced waits until a policy refuses all three, under a name nothing has yet, or the pool from before would pass for a refusal; the API server starts enforcing a policy a moment after it is stored.
 enforced() {
-  local end o
+  local end o said
   end=$(($(date +%s) + 60))
   for o in wide cross grant; do
-    while "$o" | k create --dry-run=server -f - >>"$LOG" 2>&1; do
+    until said=$("$o" | sed 's/{name: [a-z]*, namespace:/{name: probe, namespace:/' | k create --dry-run=server -f - 2>&1)
+      echo "$said" >>"$LOG"
+      [[ $said == *"ValidatingAdmissionPolicy 'tenant-pool-ownership"* ]]; do
       [ "$(date +%s)" -lt "$end" ] || die "the policies were not enforced within a minute"
       sleep 1
     done

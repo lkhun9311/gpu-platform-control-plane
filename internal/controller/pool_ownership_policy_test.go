@@ -145,7 +145,7 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			// Two owners, so that losing one can be told from losing all.
 			first := ownerOf(&platformv1.InferenceDeployment{Name: "old", UID: "uid"})[0]
 			second := first
-			second.Name, second.UID, second.Controller = "other", "uid-2", nil
+			second.Name, second.UID, second.Controller, second.BlockOwnerDeletion = "other", "uid-2", nil, nil
 			u.SetOwnerReferences([]metav1.OwnerReference{first, second})
 			Expect(admin.Create(ctx, u)).To(Succeed(), u.GetKind())
 		}
@@ -211,6 +211,10 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			o := u.GetOwnerReferences()
 			o[0].Name = "other"
 			u.SetOwnerReferences(o)
+		}, "InferenceDeployment"),
+		// It would keep the pool when the deployment is gone, and the next one of the name would find it foreign.
+		Entry("something else owns it as well", func(u *unstructured.Unstructured) {
+			u.SetOwnerReferences(append(u.GetOwnerReferences(), metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "c", UID: "uid-2"}))
 		}, "InferenceDeployment"),
 		Entry("it is of the retired group", func(u *unstructured.Unstructured) {
 			u.SetAPIVersion("inference.networking.x-k8s.io/v1alpha2")
@@ -293,6 +297,11 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 					third.UID = "uid-3"
 					u.SetOwnerReferences(append(o, third))
 				},
+				"to block an owner it did not": func(u *unstructured.Unstructured) {
+					o := u.GetOwnerReferences()
+					o[1].BlockOwnerDeletion = new(true)
+					u.SetOwnerReferences(o)
+				},
 				"its owner for another": func(u *unstructured.Unstructured) {
 					o := u.GetOwnerReferences()[:1]
 					o[0].UID = "uid-3"
@@ -368,6 +377,9 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			"no owner, and another port": func(u *unstructured.Unstructured) {
 				u.SetOwnerReferences(nil)
 				port(u)
+			},
+			"one more owner": func(u *unstructured.Unstructured) {
+				u.SetOwnerReferences(append(u.GetOwnerReferences(), metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "c", UID: "uid-2"}))
 			},
 			"an owner that does not control it": func(u *unstructured.Unstructured) {
 				o := u.GetOwnerReferences()

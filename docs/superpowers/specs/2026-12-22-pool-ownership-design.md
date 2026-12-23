@@ -24,7 +24,7 @@ So what is open is a mistake or an overreach by someone with more rights than a 
 
 | Case | Decision | Refused by |
 |---|---|---|
-| A pool in a tenant's namespace | Admitted only in the operator's shape, whoever writes it: it carries all four labels of the deployment it is named after, asks `<name>-epp`, fails closed, and has that InferenceDeployment as its controller, which no update may take off, exchange or add another in place of | new policy |
+| A pool in a tenant's namespace | Admitted only in the operator's shape, whoever writes it: it carries all four labels of the deployment it is named after, asks `<name>-epp`, fails closed, and has that InferenceDeployment as its controller and only owner, which no update may take off, exchange or add another in place of | new policy |
 | A selector that reaches another deployment's Pods | Refused by the same rule, because the instance label must be the pool's own name | new policy |
 | A route in a tenant's namespace to a pool in another | Refused, request mirrors included | new policy |
 | A ReferenceGrant in a tenant's namespace | Refused when it opens InferencePools or Services, so a route from any other namespace cannot resolve; other kinds pass | new policy |

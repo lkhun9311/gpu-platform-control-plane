@@ -31,7 +31,8 @@ spec:
       expression: >-
         !(request.operation == 'UPDATE' &&
         object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p,
-        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false))) &&
+        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false) &&
+        (p.?blockOwnerDeletion.orValue(false) || !o.?blockOwnerDeletion.orValue(false)))) &&
         object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) &&
         object.metadata.?labels == oldObject.metadata.?labels &&
         object.metadata.?annotations == oldObject.metadata.?annotations &&
@@ -43,13 +44,14 @@ spec:
       expression: "has(object.metadata.name) ? object.metadata.name : ''"
     - name: labels
       expression: "variables.current && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}"
-    # The reference by which something controls the pool now, and the one by which something did before an update.
     - name: owners
-      expression: "object.metadata.?ownerReferences.orValue([]).filter(o, o.?controller.orValue(false))"
+      expression: "object.metadata.?ownerReferences.orValue([])"
+    # Its only owner, because another would keep the pool when the deployment is gone, and the next deployment of the name would find it foreign.
     # The one version its CRD serves: the garbage collector cannot look an owner of another up, and would never remove the pool.
     - name: owned
       expression: >-
-        variables.owners.exists(o, o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion == 'platform.lkhun9311.github.io/v1')
+        variables.owners.size() == 1 && variables.owners.all(o, o.?controller.orValue(false) && o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion == 'platform.lkhun9311.github.io/v1')
+    # What controlled the pool before an update.
     - name: before
       expression: >-
         (request.operation == 'UPDATE' ? oldObject.metadata.?ownerReferences.orValue([]) : []).filter(o, o.?controller.orValue(false))
@@ -76,12 +78,12 @@ spec:
       message: "spec.endpointPickerRef must name the picker Service <pool>-epp and fail closed: another picker, or none, chooses engines the operator does not answer for"
       reason: Forbidden
     # An update may not take the pool from its deployment either: the operator would neither repair nor remove it from then on.
-    # Only a pool that an orphaning delete left without a controller is updated without one.
+    # Only a pool that an orphaning delete left without a controller is updated without an owner.
     # Whether a UID is real cannot be checked here, but the garbage collector removes a pool whose owner does not exist.
     - expression: >-
         variables.before.size() > 0 ? variables.owned && variables.before.all(p, p.kind != 'InferenceDeployment' || p.name != variables.name || variables.owners.exists(o, o.uid == p.uid)) :
         variables.owned || (request.operation == 'UPDATE' && variables.owners.size() == 0)
-      message: "a pool's controller must be the InferenceDeployment of its own name; set spec.endpointSelection to Delegated and the operator writes it"
+      message: "a pool's controller and only owner must be the InferenceDeployment of its own name; set spec.endpointSelection to Delegated and the operator writes it"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -115,7 +117,8 @@ spec:
       expression: >-
         !(request.operation == 'UPDATE' &&
         object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p,
-        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false))) &&
+        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false) &&
+        (p.?blockOwnerDeletion.orValue(false) || !o.?blockOwnerDeletion.orValue(false)))) &&
         object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) &&
         object.metadata.?labels == oldObject.metadata.?labels &&
         object.metadata.?annotations == oldObject.metadata.?annotations &&
@@ -168,7 +171,8 @@ spec:
       expression: >-
         !(request.operation == 'UPDATE' &&
         object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p,
-        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false))) &&
+        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false) &&
+        (p.?blockOwnerDeletion.orValue(false) || !o.?blockOwnerDeletion.orValue(false)))) &&
         object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) &&
         object.metadata.?labels == oldObject.metadata.?labels &&
         object.metadata.?annotations == oldObject.metadata.?annotations &&
