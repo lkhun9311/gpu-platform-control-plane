@@ -198,6 +198,9 @@ session "a different train.py" "not the approved" APPROVED_TRAIN_SHA256="$(print
 session "an unknown arm" "names warm-up, which is not an arm" TRAIN_ARMS="pass warm-up"
 session "no arm" "names no arm" TRAIN_ARMS=" "
 session "a deadline too short for the waits" "needs TTL_MINUTES of at least" TTL_MINUTES=120
+# Bash arithmetic evaluates an expression where awk reads its leading number, so the TTL is whole minutes or nothing.
+# Mutation that turns it red: drop the session's check of TTL_MINUTES.
+session "a TTL written as an expression" "TTL_MINUTES must be a whole number of minutes, not '400-100'" TTL_MINUTES=400-100
 session "with SERVE" "would buy GPUs in two groups" SERVE=yes
 session "with STUDY" "would buy GPUs in two groups" STUDY=holdcap
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes

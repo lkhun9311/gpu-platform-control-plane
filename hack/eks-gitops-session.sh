@@ -164,6 +164,9 @@ mkdir -p "$EXDIR"
 EXDIR="$(cd "$EXDIR" && pwd)" || exit 1
 log() { printf '%s  [session] %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log"; }
 die() { printf '%s  [session] FATAL: %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log" >&2; exit 1; }
+# Bash arithmetic evaluates TTL_MINUTES as an expression and awk reads only its leading number, so the deadline checks
+# and the cost check below would price two different TTLs; whole minutes are the one form both read alike.
+[[ "$TTL_MINUTES" =~ ^[1-9][0-9]*$ ]] || die "TTL_MINUTES must be a whole number of minutes, not '$TTL_MINUTES'"
 
 # The teardown's checks and the kill switch's program, sourced before anything can need them.
 # shellcheck source=hack/lib/session-teardown.sh
