@@ -135,7 +135,8 @@ func cellNotScorable(c ArmSummary, premiumTenant string) string {
 	case c.TailSampleSize < MinTailSamples:
 		return fmt.Sprintf("%s has %d premium completions, below the %d a nearest-rank p99 needs to be anything but the maximum",
 			c.Arm, c.TailSampleSize, MinTailSamples)
-	case c.Censored:
+	case censored(c):
+		// One censored repetition is enough, because pooling averages it away and the pooled flag then reads clean.
 		return fmt.Sprintf("%s has a censored tail, which is a lower bound rather than a p99", c.Arm)
 	}
 	return ""
@@ -167,7 +168,7 @@ func scoreCells(r1, control ArmSummary, cells []ArmSummary, premiumTenant, noisy
 		s.computable = r1.TTFTMsP99 > 0 && r1.TPOTMsP99ByTenant[premiumTenant] > 0 &&
 			control.OutputTokensPerSecond > 0 && controlNoisy > 0 &&
 			c.TTFTMsP99 > 0 && c.TPOTMsP99ByTenant[premiumTenant] > 0 &&
-			c.TailSampleSize >= MinTailSamples && !c.Censored
+			c.TailSampleSize >= MinTailSamples && !censored(c)
 		s.why = cellNotScorable(c, premiumTenant)
 		s.ttftOK = s.ttft <= popTTFTBar
 		s.tpotOK = s.tpot <= popTPOTBar
@@ -197,6 +198,16 @@ func popReadingFour(r1, control ArmSummary) PoPReading {
 		r.Detail = fmt.Sprintf("the control completed no premium requests, so there is no tail to compare against R1's %.1f ms; that is a load too high to measure rather than one that made no contention, and reading 4b names it",
 			r1.TTFTMsP99)
 		return r
+	}
+	// A censored tail is a lower bound, so the ratio of two of them bounds nothing.
+	// A censored control whose survivors were fast would fire this reading and send the next run to raise a load that was already too high, and a censored one that clears the floor would let the cells be scored against a baseline nobody measured.
+	// Every bar below is a multiple of R1's tail or a fraction of the control's, so neither operand may be a bound.
+	for _, a := range []ArmSummary{r1, control} {
+		if censored(a) {
+			r.NotEvaluable = true
+			r.Detail = fmt.Sprintf("%s has a censored premium tail, which is a lower bound rather than a p99, so the contention ratio and every bar that rests on it cannot be read", a.Arm)
+			return r
+		}
 	}
 	ratio := control.TTFTMsP99 / r1.TTFTMsP99
 	r.Fired = ratio < popContentionBar
@@ -347,13 +358,18 @@ func popReadingThree(control ArmSummary, all []scored) PoPReading {
 	}
 	best := 0.0
 	for i := range all {
+		// A cell with no tail has a p99 of zero and a censored one a lower bound, and either would read as the largest improvement.
+		// Only the tail is asked about, since this reading compares nothing else and a cell with a whole tail and no TPOT still has one.
+		if all[i].TTFTMsP99 <= 0 || all[i].TailSampleSize < MinTailSamples || censored(all[i].ArmSummary) {
+			continue
+		}
 		if imp := control.TTFTMsP99 - all[i].TTFTMsP99; imp > best {
 			best = imp
 		}
 	}
 	r.Fired = best <= spread
 	r.Detail = fmt.Sprintf("the best cell improves the control's premium TTFT p99 by %.1f ms against a repetition-to-repetition spread of %.1f ms",
-		best, spread)
+		best, spread) + unscorableSuffix(all)
 	return r
 }
 
