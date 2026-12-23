@@ -179,6 +179,19 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		}
 	}
 
+	// Checked before either backend renders, because both would put the devices into a Pod template.
+	if unmetered, err := r.unmeteredTenantGPUs(ctx, infd); err != nil {
+		return ctrl.Result{}, err
+	} else if unmetered {
+		if err := r.shrinkRefused(ctx, infd); err != nil {
+			return ctrl.Result{}, err
+		}
+		return r.refuse(ctx, infd, svcConflict, infdReasonQuotaPolicyMissing, fmt.Sprintf(
+			"no GPUQuotaPolicy has taken charge of tenant namespace %s, so the %d GPU(s) each replica asks for would be "+
+				"charged to no budget; nothing is rendered until a policy with targetNamespace %s has reconciled",
+			infd.Namespace, infd.Spec.GPUCount, infd.Namespace))
+	}
+
 	// Everything below renders the native Deployment, which a KServe-backed deployment never has.
 	if kserveBackend(infd) {
 		return r.reconcileKServe(ctx, infd, req, svcConflict)
@@ -414,6 +427,62 @@ func (r *InferenceDeploymentReconciler) servingQueue(ctx context.Context, ns str
 	return queue, claimants, nil
 }
 
+// tenantNamespaceLabel marks a namespace as one tenant's, and the tenant bundle (config/tenant) sets it.
+const tenantNamespaceLabel = "platform.lkhun9311.github.io/tenant"
+
+// unmeteredTenantGPUs reports whether infd asks for GPUs in a tenant's namespace that no GPUQuotaPolicy has taken charge of.
+//
+// The admission guards on GPU Pods apply only to a namespace a policy's reconcile has labelled, and the tenant
+// bundle's own quota counts no GPUs.
+// So between a tenant's onboarding and its first policy nothing would charge or cap the devices this controller
+// renders, and the tenant role is allowed to ask for them.
+// The label is what is read, and not the list of policies: a policy can be listed before its reconcile has labelled
+// the namespace, and Pods created in that gap are never admitted again.
+// Once the label is there the guards refuse a Pod until the policy's quota or queue can charge it.
+// A namespace without the tenant label is left alone: the platform's own namespaces and the lab's are not a tenant's
+// to fill, and they have run GPU servers without a policy since before the label existed.
+func (r *InferenceDeploymentReconciler) unmeteredTenantGPUs(ctx context.Context, infd *platformv1.InferenceDeployment) (bool, error) {
+	if infd.Spec.GPUCount <= 0 {
+		return false, nil
+	}
+	// Through the cache, which already holds Namespaces for the quota policy controller.
+	// A cache that has not yet seen the label refuses a little longer, which is the safe side.
+	var ns corev1.Namespace
+	if err := r.Get(ctx, types.NamespacedName{Name: infd.Namespace}, &ns); apierrors.IsNotFound(err) {
+		// A namespace that is gone admits no Pod, so there is nothing left to refuse.
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("read namespace %s: %w", infd.Namespace, err)
+	}
+	return ns.Labels[tenantNamespaceLabel] != "" && ns.Labels[platformv1.QuotaEnforcedLabel] != platformv1.QuotaEnforcedValue, nil
+}
+
+// shrinkRefused applies a lower spec.replicas to a Deployment this object already owns, and changes nothing else.
+//
+// A refusal renders nothing, which would also hold back the one change that gives devices up: without this a tenant
+// could not stop the GPU Pods of a deployment that was rendered before the refusal applied to it.
+func (r *InferenceDeploymentReconciler) shrinkRefused(ctx context.Context, infd *platformv1.InferenceDeployment) error {
+	if kserveBackend(infd) || infd.Spec.Autoscaling != nil || infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
+		return nil
+	}
+	var dep appsv1.Deployment
+	if err := r.Get(ctx, types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, &dep); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if owned, err := controlledBy(&dep, infd, r.Scheme); err != nil || !owned {
+		return err
+	}
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas <= infd.Spec.Replicas {
+		return nil
+	}
+	patch := client.MergeFrom(dep.DeepCopy())
+	dep.Spec.Replicas = new(infd.Spec.Replicas)
+	if err := r.Patch(ctx, &dep, patch); err != nil {
+		return fmt.Errorf("scale down refused deployment %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	return nil
+}
+
 // infdLabels is the recommended label set applied to the owned Deployment and Service.
 func infdLabels(infd *platformv1.InferenceDeployment) map[string]string {
 	return map[string]string{
@@ -547,6 +616,8 @@ const (
 	// Named as a conflict rather than a quota problem because that is what it is: the policies may each be
 	// valid, and what is broken is that nothing decides between them.
 	infdReasonQuotaPolicyAmbiguous = "QuotaPolicyAmbiguous"
+	// infdReasonQuotaPolicyMissing marks a GPU deployment in a tenant namespace that no GPUQuotaPolicy has taken charge of.
+	infdReasonQuotaPolicyMissing = "QuotaPolicyMissing"
 )
 
 // computeInfDPhase derives the phase and the Available condition from the Deployment status.
