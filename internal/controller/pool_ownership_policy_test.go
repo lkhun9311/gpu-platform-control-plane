@@ -139,6 +139,7 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 		}
 		for _, u := range before {
 			u.SetName("old")
+			u.SetFinalizers([]string{"example.com/one", "example.com/two"})
 			// Two owners, so that losing one can be told from losing all.
 			first := ownerOf(&platformv1.InferenceDeployment{Name: "old", UID: "uid"})[0]
 			second := first
@@ -153,6 +154,12 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			apply(p)
 		}
 	})
+	// update asks without storing, as create does.
+	update := func(u *unstructured.Unstructured, edit func(*unstructured.Unstructured)) error {
+		c := u.DeepCopy()
+		edit(c)
+		return admin.Update(ctx, c, client.DryRunAll)
+	}
 	// create asks without storing, so one answer cannot change the next.
 	create := func(c client.Client, u *unstructured.Unstructured) error {
 		return c.Create(ctx, u.DeepCopy(), client.DryRunAll)
@@ -246,13 +253,9 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 	})
 
 	// Deleting an owner with --cascade=orphan has the garbage collector take the reference off, and a refusal there would hold the owner in deletion forever.
+	// A finalizer that cannot be taken off holds the object itself in the same way.
 	// Mutations that turn this red: judge that update like any other, and let it through whatever else it changes, one field at a time.
-	It("lets an object from before the policy lose an owner, and nothing else with it", func() {
-		update := func(u *unstructured.Unstructured, edit func(*unstructured.Unstructured)) error {
-			c := u.DeepCopy()
-			edit(c)
-			return admin.Update(ctx, c, client.DryRunAll)
-		}
+	It("lets an object from before the policy lose owners and finalizers, and nothing else with them", func() {
 		orphan := func(u *unstructured.Unstructured) { u.SetOwnerReferences(nil) }
 		and := func(more func(*unstructured.Unstructured)) func(*unstructured.Unstructured) {
 			return func(u *unstructured.Unstructured) {
@@ -262,7 +265,15 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 		}
 		label := func(u *unstructured.Unstructured) { u.SetLabels(map[string]string{"a": "b"}) }
 		annotate := func(u *unstructured.Unstructured) { u.SetAnnotations(map[string]string{"a": "b"}) }
-		hold := func(u *unstructured.Unstructured) { u.SetFinalizers([]string{"example.com/hold"}) }
+		hold := func(u *unstructured.Unstructured) { u.SetFinalizers([]string{"example.com/one", "example.com/hold"}) }
+		// What the garbage collector writes on a live object to break a circle of owners that wait for each other.
+		unblock := func(u *unstructured.Unstructured) {
+			o := u.GetOwnerReferences()
+			for i := range o {
+				o[i].BlockOwnerDeletion = new(false)
+			}
+			u.SetOwnerReferences(o)
+		}
 		for _, u := range before {
 			what := u.GetKind() + " of " + u.GetAPIVersion()
 			for name, edit := range map[string]func(*unstructured.Unstructured){
@@ -287,6 +298,8 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			}
 			Expect(update(u, func(u *unstructured.Unstructured) { u.SetOwnerReferences(u.GetOwnerReferences()[1:]) })).To(Succeed(), "%s loses one owner", what)
 			Expect(update(u, orphan)).To(Succeed(), "%s loses its owners", what)
+			Expect(update(u, unblock)).To(Succeed(), "%s blocks its owners no more", what)
+			Expect(update(u, func(u *unstructured.Unstructured) { u.SetFinalizers(u.GetFinalizers()[1:]) })).To(Succeed(), "%s loses one finalizer", what)
 		}
 		// The way in this would open: a pool that keeps its owner's name and turns to a neighbour's engines.
 		neighbour := selector(map[string]string{"app.kubernetes.io/name": "inferencedeployment", "app.kubernetes.io/instance": "other"})
@@ -299,6 +312,79 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 		Expect(update(before[0], func(u *unstructured.Unstructured) {
 			u.SetOwnerReferences(ownerOf(&platformv1.InferenceDeployment{Name: "old", UID: "uid"}))
 		})).To(MatchError(ContainSubstring("spec.selector")))
+
+		// Being deleted changes none of this: a finalizer keeps the object, and what it selects or refers to, for as long as it likes.
+		// Mutation that turns this red: judge nothing that is being deleted.
+		for _, u := range before {
+			what := u.GetKind() + " of " + u.GetAPIVersion()
+			Expect(admin.Delete(ctx, u)).To(Succeed())
+			Expect(admin.Get(ctx, client.ObjectKeyFromObject(u), u)).To(Succeed())
+			Expect(u.GetDeletionTimestamp()).NotTo(BeNil())
+			Expect(update(u, label)).To(MatchError(ContainSubstring("tenant-pool-ownership")), "%s changes while it is deleted", what)
+			u.SetFinalizers(u.GetFinalizers()[1:])
+			Expect(admin.Update(ctx, u)).To(Succeed(), "%s loses one finalizer", what)
+			u.SetFinalizers(nil)
+			Expect(admin.Update(ctx, u)).To(Succeed(), "%s loses its last finalizer", what)
+			Expect(apierrors.IsNotFound(admin.Get(ctx, client.ObjectKeyFromObject(u), u))).To(BeTrue(), "%s stays", what)
+		}
+	})
+
+	// What a create refuses, an update may not reach from a pool that was right.
+	// Mutations that turn this red: ask for the owner on create only, let an update drop it, and let one take another where there was none.
+	It("keeps a pool its deployment's own through every update", func() {
+		good := pool(tenantA, "good", func(u *unstructured.Unstructured) { u.SetFinalizers([]string{"example.com/one"}) })
+		Expect(admin.Create(ctx, good)).To(Succeed())
+		owned := func(name, kind, apiVersion string) func(*unstructured.Unstructured) {
+			return func(u *unstructured.Unstructured) {
+				o := ownerOf(&platformv1.InferenceDeployment{Name: name, UID: "uid-2"})
+				o[0].Kind, o[0].APIVersion = kind, apiVersion
+				u.SetOwnerReferences(o)
+			}
+		}
+		port := field([]any{map[string]any{"number": int64(1)}}, "spec", "targetPorts")
+		own := platformv1.GroupVersion.String()
+		wrong := map[string]func(*unstructured.Unstructured){
+			"another deployment":     owned("other", "InferenceDeployment", own),
+			"another kind":           owned("good", "Deployment", own),
+			"another group's object": owned("good", "InferenceDeployment", "example.com/v1"),
+		}
+		refuses := func(want string, edits map[string]func(*unstructured.Unstructured)) {
+			GinkgoHelper()
+			for name, edit := range edits {
+				Expect(update(good, edit)).To(MatchError(And(ContainSubstring("tenant-pool-ownership"), ContainSubstring(want))), name)
+			}
+		}
+		refuses("controller", wrong)
+		refuses("controller", map[string]func(*unstructured.Unstructured){
+			"another deployment of its name": owned("good", "InferenceDeployment", own),
+			"no owner, and another port": func(u *unstructured.Unstructured) {
+				u.SetOwnerReferences(nil)
+				port(u)
+			},
+			"an owner that does not control it": func(u *unstructured.Unstructured) {
+				o := u.GetOwnerReferences()
+				o[0].Controller = nil
+				u.SetOwnerReferences(o)
+			},
+		})
+		Expect(update(good, port)).To(Succeed(), "the operator's own repair")
+		Expect(update(good, selector(map[string]string{"app": "x"}))).To(MatchError(ContainSubstring("spec.selector")))
+		Expect(update(good, field("FailOpen", "spec", "endpointPickerRef", "failureMode"))).To(MatchError(ContainSubstring("spec.endpointPickerRef")))
+
+		// Orphaned, it can be changed and taken back by a deployment of its name, and by nothing else.
+		good.SetOwnerReferences(nil)
+		Expect(admin.Update(ctx, good)).To(Succeed())
+		Expect(update(good, port)).To(Succeed())
+		Expect(update(good, owned("good", "InferenceDeployment", own))).To(Succeed())
+		refuses("controller", wrong)
+
+		// While a finalizer holds it in deletion, it serves on, and is judged on.
+		Expect(admin.Delete(ctx, good)).To(Succeed())
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(good), good)).To(Succeed())
+		Expect(update(good, selector(map[string]string{"app": "x"}))).To(MatchError(ContainSubstring("spec.selector")))
+		refuses("controller", wrong)
+		good.SetFinalizers(nil)
+		Expect(admin.Update(ctx, good)).To(Succeed())
 	})
 
 	It("admits the pool the operator makes, repairs and removes for its own tenant", func() {
@@ -325,13 +411,12 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 		// Deleting the deployment with --cascade=orphan has the garbage collector take the owner off, and a refusal there would hold the deployment forever.
 		stored.SetOwnerReferences(nil)
 		Expect(admin.Update(ctx, stored)).To(Succeed())
-		// A pool that breaks the rules from before the policy, held by a finalizer, still has to be let go.
+		// A finalizer holds it in deletion, and taking that off lets it go.
 		stored.SetFinalizers([]string{"example.com/hold"})
 		Expect(admin.Update(ctx, stored)).To(Succeed())
 		Expect(admin.Delete(ctx, stored)).To(Succeed())
 		Expect(admin.Get(ctx, key, stored)).To(Succeed())
 		stored.SetFinalizers(nil)
-		selector(map[string]string{"app": "old"})(stored)
 		Expect(admin.Update(ctx, stored)).To(Succeed())
 		Expect(apierrors.IsNotFound(admin.Get(ctx, key, stored))).To(BeTrue())
 	})

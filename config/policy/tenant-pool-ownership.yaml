@@ -23,18 +23,18 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["inferencepools"]
   matchConditions:
-    # Taking the last finalizer off is an update, and refusing it would keep a bad pool instead of letting it go.
-    - name: not-being-deleted
-      expression: "!has(object.metadata.deletionTimestamp)"
-    # Deleting an owner with --cascade=orphan has the garbage collector take the reference off, and refusing that for an object from before the policy would hold its owner in deletion forever.
-    # Nothing else may change with it, so what was wrong stays as wrong as it was and the next update is judged.
-    - name: more-than-the-loss-of-an-owner
+    # The garbage collector takes references to deleted owners off, stops a reference from blocking its owner, and takes its own finalizers off, and other controllers take off theirs.
+    # Refusing that for an object from before the policy would hold it, or its owner, in deletion forever.
+    # Nothing else may change with it, so what was wrong stays as wrong as it was and any other update is judged.
+    # An object being deleted gets no more than that: a finalizer can keep it, and what it selects or refers to, for as long as it likes.
+    - name: more-than-letting-go
       expression: >-
         !(request.operation == 'UPDATE' &&
-        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p, p == o)) &&
+        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p,
+        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false))) &&
+        object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) &&
         object.metadata.?labels == oldObject.metadata.?labels &&
         object.metadata.?annotations == oldObject.metadata.?annotations &&
-        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
         object.?spec == oldObject.?spec)
   variables:
     - name: current
@@ -43,6 +43,16 @@ spec:
       expression: "has(object.metadata.name) ? object.metadata.name : ''"
     - name: labels
       expression: "variables.current && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}"
+    # The reference by which something controls the pool, and the one by which the InferenceDeployment of its own name did before an update.
+    - name: owners
+      expression: "object.metadata.?ownerReferences.orValue([]).filter(o, o.?controller.orValue(false))"
+    - name: owned
+      expression: >-
+        variables.owners.exists(o, o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion.startsWith('platform.lkhun9311.github.io/'))
+    - name: before
+      expression: >-
+        (request.operation == 'UPDATE' ? oldObject.metadata.?ownerReferences.orValue([]) : []).filter(o, o.?controller.orValue(false) &&
+        o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion.startsWith('platform.lkhun9311.github.io/'))
     # The labels internal/controller's infdLabels puts on every engine; the instance label is what keeps the neighbour's out.
     - name: want
       expression: >-
@@ -65,13 +75,13 @@ spec:
         (!has(object.spec.endpointPickerRef.failureMode) || object.spec.endpointPickerRef.failureMode == 'FailClose'))
       message: "spec.endpointPickerRef must name the picker Service <pool>-epp and fail closed: another picker, or none, chooses engines the operator does not answer for"
       reason: Forbidden
-    # Only on create: deleting the deployment with --cascade=orphan takes the reference off, and a refusal would hold the deployment forever.
-    # The UID cannot be checked here, but the garbage collector removes a pool whose owner does not exist.
+    # An update may not take the pool from its deployment either: the operator would neither repair nor remove it from then on.
+    # Only a pool that an orphaning delete left without a controller is updated without one.
+    # Whether a UID is real cannot be checked here, but the garbage collector removes a pool whose owner does not exist.
     - expression: >-
-        request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
-        has(o.controller) && o.controller && o.kind == 'InferenceDeployment' && o.name == variables.name &&
-        o.apiVersion.startsWith('platform.lkhun9311.github.io/')))
-      message: "a pool must be created with the InferenceDeployment of its own name as its controller; set spec.endpointSelection to Delegated and the operator writes it"
+        variables.before.size() > 0 ? variables.owned && variables.before.all(p, variables.owners.exists(o, o.uid == p.uid)) :
+        variables.owned || (request.operation == 'UPDATE' && variables.owners.size() == 0)
+      message: "a pool's controller must be the InferenceDeployment of its own name; set spec.endpointSelection to Delegated and the operator writes it"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -100,16 +110,15 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["httproutes", "grpcroutes"]
   matchConditions:
-    - name: not-being-deleted
-      expression: "!has(object.metadata.deletionTimestamp)"
     # For the same reason as on a pool.
-    - name: more-than-the-loss-of-an-owner
+    - name: more-than-letting-go
       expression: >-
         !(request.operation == 'UPDATE' &&
-        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p, p == o)) &&
+        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p,
+        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false))) &&
+        object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) &&
         object.metadata.?labels == oldObject.metadata.?labels &&
         object.metadata.?annotations == oldObject.metadata.?annotations &&
-        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
         object.?spec == oldObject.?spec)
   variables:
     - name: rules
@@ -154,16 +163,15 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["referencegrants"]
   matchConditions:
-    - name: not-being-deleted
-      expression: "!has(object.metadata.deletionTimestamp)"
     # For the same reason as on a pool.
-    - name: more-than-the-loss-of-an-owner
+    - name: more-than-letting-go
       expression: >-
         !(request.operation == 'UPDATE' &&
-        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p, p == o)) &&
+        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p,
+        p.uid == o.uid && p.name == o.name && p.kind == o.kind && p.apiVersion == o.apiVersion && p.?controller.orValue(false) == o.?controller.orValue(false))) &&
+        object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) &&
         object.metadata.?labels == oldObject.metadata.?labels &&
         object.metadata.?annotations == oldObject.metadata.?annotations &&
-        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
         object.?spec == oldObject.?spec)
   validations:
     # The engines' Service leads to the same Pods as the pool, so it is held to the same rule.
