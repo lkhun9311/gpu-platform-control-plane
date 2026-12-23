@@ -765,7 +765,7 @@ restart_operator_pin() {
 
 # restart_operator_gate: the operator running on the cluster is the restart controller, before any GPU is bought.
 #
-# Argo deploys the operator from main, whatever this checkout holds, so the deployed revision is read from Argo, its
+# Argo deploys the operator from the deploy branch, whatever this checkout holds, so the deployed revision is read from Argo, its
 # image digest from that revision's own config/manager/kustomization.yaml, and every Ready operator Pod must run it.
 # The webhook is shown to be invoked, not only installed: a job naming a claim that does not exist must be refused.
 restart_operator_gate() {
@@ -783,11 +783,11 @@ restart_operator_gate() {
     return 1
   }
   if ! git merge-base --is-ancestor "$RESTART_CONTROLLER_COMMIT" "$rev" 2>&1; then
-    echo "the deployed revision $rev does not contain the restart controller ($RESTART_CONTROLLER_COMMIT); promote it to main first"
+    echo "the deployed revision $rev does not contain the restart controller ($RESTART_CONTROLLER_COMMIT); promote it to main and let CI record its images on deploy first"
     return 1
   fi
   if ! git merge-base --is-ancestor "$RESTART_NODE_UID_COMMIT" "$rev" 2>&1; then
-    echo "the deployed revision $rev does not contain the node UID record ($RESTART_NODE_UID_COMMIT); promote it to main first"
+    echo "the deployed revision $rev does not contain the node UID record ($RESTART_NODE_UID_COMMIT); promote it to main and let CI record its images on deploy first"
     return 1
   fi
   expected="$(git show "$rev:config/manager/kustomization.yaml" 2>&1 | sed -n 's/^- digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' | head -1)"
@@ -1412,8 +1412,8 @@ restart_dcgm_reset_by() {
 
 # restart_enable_fault_path: the operator watching DCGM on every GPU node, kept that way for the session.
 #
-# The fault path is off unless the operator's flags say otherwise, and Argo self-heals the operator back to main's
-# flags, so both Applications that would do it lose their automated sync first; it is a recorded deviation from main.
+# The fault path is off unless the operator's flags say otherwise, and Argo self-heals the operator back to Git's
+# flags, so both Applications that would do it lose their automated sync first; it is a recorded deviation from Git.
 restart_enable_fault_path() {
   local app phase dep out
   for app in gpu-platform-root gpu-platform-operator; do

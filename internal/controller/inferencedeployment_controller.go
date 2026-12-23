@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -55,6 +56,9 @@ const (
 	//
 	// It is set once and never changed, because a Deployment's selector is immutable.
 	instanceLabel = "app.kubernetes.io/instance"
+
+	// appNameLabel says what kind of Pod it is: a serving engine or an endpoint picker.
+	appNameLabel = "app.kubernetes.io/name"
 )
 
 // InferenceDeploymentReconciler reconciles an InferenceDeployment object.
@@ -74,6 +78,12 @@ type InferenceDeploymentReconciler struct {
 	// Empty keeps the per-Pod emptyDir, which is what every registered study measured with; --engine-weight-cache-dir sets it.
 	// Even when set, a namespace gets the directory only as engineCacheFor allows.
 	EngineWeightCacheDir string
+
+	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
+	EndpointPickerImage string
+
+	// EndpointPickerVerbosity is every picker's log level; zero keeps the picker's own.
+	EndpointPickerVerbosity int
 
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
 	Signals EngineSignalReader
@@ -103,11 +113,14 @@ func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
 // +kubebuilder:rbac:groups=serving.kserve.io,resources=inferenceservices,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=delete
+// +kubebuilder:rbac:groups=inference.networking.k8s.io,resources=inferencepools,verbs=get;create;update;delete
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;create;update;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;create;update;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=bind,resourceNames=gpu-platform-control-plane-endpoint-picker
 
 // Reconcile syncs a Deployment and Service from the InferenceDeployment and reflects readiness into status.
 func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
 	var infd platformv1.InferenceDeployment
 	if err := r.Get(ctx, req.NamespacedName, &infd); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -117,16 +130,37 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	// The two halves share nothing but the object: a refused engine must not keep a pool that was turned off, and a missing pool kind must not stop an engine.
+	res, err := r.reconcileServing(ctx, &infd, req)
+	again, delegatedErr := r.reconcileDelegatedRouting(ctx, &infd)
+	if err != nil {
+		return ctrl.Result{}, errors.Join(err, delegatedErr)
+	}
+	// Retried on a schedule and not returned: an error would put the engines' own next look, an autoscaling reading among them, on an exponential backoff.
+	if delegatedErr != nil {
+		logf.FromContext(ctx).Error(delegatedErr, "Delegated routing is not in place", "name", infd.Name)
+		again = delegatedRetry
+	}
+	if again > 0 && (res.RequeueAfter == 0 || again < res.RequeueAfter) {
+		res.RequeueAfter = again
+	}
+	return res, nil
+}
+
+// reconcileServing syncs the engine Deployment and the same-name Service, or the KServe backend's InferenceService, and their status.
+func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, infd *platformv1.InferenceDeployment, req ctrl.Request) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
 	// The Service is read before anything else that can refuse, because the gateway routes by this name and drops
 	// only a deployment reporting ServiceConflict.
 	// A Deployment conflict or an ambiguous quota policy reported alone would overwrite that reason, and the gateway
 	// would start sending requests to the foreign Service again.
 	// It does not stop the owned Deployment from syncing, so a scale-down still lands while the Service is foreign.
-	svcConflict, err := r.ownedConflict(ctx, r.Client, &infd, &corev1.Service{})
-	if err == nil && !svcConflict && reportsServiceConflict(&infd) {
+	svcConflict, err := r.ownedConflict(ctx, r.Client, infd, &corev1.Service{})
+	if err == nil && !svcConflict && reportsServiceConflict(infd) {
 		// A recorded conflict is cleared only by a read that can be trusted to see the foreign Service gone.
 		// The cache may not have seen the Service the API server already refused a create over.
-		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), &infd, &corev1.Service{})
+		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), infd, &corev1.Service{})
 	}
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
@@ -135,22 +169,22 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// routing to the foreign Service.
 	// Skipped when ServiceConflict is already on record, so a combined refusal below does not rewrite its message
 	// back and forth on every reconcile.
-	if svcConflict && !reportsServiceConflict(&infd) {
-		if _, err := r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
+	if svcConflict && !reportsServiceConflict(infd) {
+		if _, err := r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
 	// Everything below renders the native Deployment, which a KServe-backed deployment never has.
-	if kserveBackend(&infd) {
-		return r.reconcileKServe(ctx, &infd, req, svcConflict)
+	if kserveBackend(infd) {
+		return r.reconcileKServe(ctx, infd, req, svcConflict)
 	}
 
-	if conflict, err := r.ownedConflict(ctx, r.Client, &infd, &appsv1.Deployment{}); err != nil {
+	if conflict, err := r.ownedConflict(ctx, r.Client, infd, &appsv1.Deployment{}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check deployment ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	} else if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.refuse(ctx, &infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+		return r.refuse(ctx, infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 
 	// Resolved before the mutation rather than inside it, because CreateOrUpdate's callback runs more than
@@ -165,13 +199,13 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// are: an error requeues forever and says nothing an operator can read on the object, while this writes
 	// the reason and the offending names into status and retries in a minute.
 	if len(claimants) > 1 {
-		return r.refuse(ctx, &infd, svcConflict, infdReasonQuotaPolicyAmbiguous,
+		return r.refuse(ctx, infd, svcConflict, infdReasonQuotaPolicyAmbiguous,
 			fmt.Sprintf("%d GPUQuotaPolicy objects claim namespace %s with trainingQuota: %s. "+
 				"Which LocalQueue this deployment's serving Pods are charged against would be decided by List order, so none is chosen",
 				len(claimants), infd.Namespace, strings.Join(claimants, ", ")))
 	}
 
-	scaling, requeue, err := r.autoscale(ctx, &infd)
+	scaling, requeue, err := r.autoscale(ctx, infd)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -182,10 +216,10 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
-	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
+	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, infd, req.NamespacedName, true,
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
 		func(d *appsv1.Deployment, _ bool) {
-			r.mutateDeployment(&infd, d, queue, cache)
+			r.mutateDeployment(infd, d, queue, cache)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
@@ -195,40 +229,40 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 	if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.refuse(ctx, &infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+		return r.refuse(ctx, infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 	if svcConflict {
 		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage)
+		return r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
-	_, conflict, err = syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
+	_, conflict, err = syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, infd, req.NamespacedName, true,
 		func() *corev1.Service { return &corev1.Service{} },
-		func(svc *corev1.Service, _ bool) { r.mutateService(&infd, svc) })
+		func(svc *corev1.Service, _ bool) { r.mutateService(infd, svc) })
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync service %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
 	if conflict {
 		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage)
+		return r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
 
-	phase, cond := computeInfDPhase(&infd, dep)
+	phase, cond := computeInfDPhase(infd, dep)
 	desired := infd.Status.DeepCopy()
 	desired.Phase = phase
 	desired.ReadyReplicas = dep.Status.ReadyReplicas
 	desired.ObservedGeneration = infd.Generation
 	meta.SetStatusCondition(&desired.Conditions, cond)
-	mode, admitCond := admissionInForce(&infd, dep)
-	setAdmissionStatus(desired, &infd, mode, admitCond)
-	setEngineStatus(desired, &infd, engineInForce(&infd, dep))
-	setAutoscalingStatus(desired, &infd, scaling)
+	mode, admitCond := admissionInForce(infd, dep)
+	setAdmissionStatus(desired, infd, mode, admitCond)
+	setEngineStatus(desired, infd, engineInForce(infd, dep))
+	setAutoscalingStatus(desired, infd, scaling)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
-		if err := r.Status().Update(ctx, &infd); err != nil {
+		if err := r.Status().Update(ctx, infd); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update inferencedeployment status %s/%s: %w", infd.Namespace, infd.Name, err)
 		}
 		log.Info("Updated InferenceDeployment status", "name", infd.Name, "phase", phase)
@@ -339,7 +373,7 @@ func (r *InferenceDeploymentReconciler) servingQueue(ctx context.Context, ns str
 // infdLabels is the recommended label set applied to the owned Deployment and Service.
 func infdLabels(infd *platformv1.InferenceDeployment) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":              "inferencedeployment",
+		appNameLabel:                          "inferencedeployment",
 		instanceLabel:                         infd.Name,
 		"app.kubernetes.io/managed-by":        "gpu-platform-control-plane",
 		"platform.lkhun9311.github.io/tenant": infd.Namespace,
@@ -440,6 +474,11 @@ func (r *InferenceDeploymentReconciler) mutateService(infd *platformv1.Inference
 	svc.Labels = infdLabels(infd)
 	svc.Spec.Type = corev1.ServiceTypeClusterIP
 	svc.Spec.Selector = map[string]string{instanceLabel: infd.Name}
+	if infd.Spec.EndpointSelection == platformv1.EndpointSelectionDelegated {
+		// The gateway takes this Service's endpoints for the pool's, so the two select by the same labels.
+		// Every serving Pod carries them all, so narrowing the selector removes no engine.
+		svc.Spec.Selector = infdLabels(infd)
+	}
 	svc.Spec.Ports = []corev1.ServicePort{{
 		Name:       "http",
 		Port:       port,

@@ -11,7 +11,7 @@ resources:
 - deployment.yaml
 - service.yaml
 
-# The digest lives here, not in the Deployment, because two consumers read these manifests and only one of
+# The pin lives here, not in the Deployment, because two consumers read these manifests and only one of
 # them can pull from ECR.
 #
 # `make deploy` runs `kustomize edit set image gateway=${IMG}`, which rewrites this transform -- so the kind
@@ -20,10 +20,13 @@ resources:
 # matches on, so the override silently stopped applying and every e2e run failed on a Pod that could not
 # pull from a registry kind has no credentials for.
 #
-# ci.yml is written to update exactly this field in both kustomizations in one commit, so the operator and
-# the gateway can never be pinned from different builds.
+# On main and dev this is a placeholder, not an old digest.
+# Its host is on .invalid, a name reserved never to resolve, so nobody can mistake it for a published image or pull it.
+# The live digest is on the deploy branch, where hack/record-deployment.sh fills in this field and the other
+# kustomization's in one commit, so the operator and the gateway can never be pinned from different builds.
+# To read it: git fetch origin deploy && git show FETCH_HEAD:config/gateway/kustomization.yaml
 images:
-- digest: sha256:1780f24e2d8800670990a9a2768b766ddcb1e811e8e3d9f77da98b1f7051603c
+- digest: sha256:359c0d490949ad9a039b5647a643b6af54af53f7f198f384d42daada5584027a
   name: gateway
   newName: 007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway
 apiVersion: kustomize.config.k8s.io/v1beta1
