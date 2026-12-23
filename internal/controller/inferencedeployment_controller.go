@@ -134,6 +134,15 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	// Children of a deployment being deleted are the garbage collector's.
+	// A foreground delete holds the object until they are gone, so a child rendered again here is one more for the
+	// collector to remove, and the delete never finishes while this controller runs.
+	// Nothing else is owed to the object by then: this controller puts no finalizer on it, and its status is about to go with it.
+	if !infd.DeletionTimestamp.IsZero() {
+		r.forgetAutoscale(req.NamespacedName)
+		return ctrl.Result{}, nil
+	}
+
 	// The two halves share nothing but the object: a refused engine must not keep a pool that was turned off, and a missing pool kind must not stop an engine.
 	res, err := r.reconcileServing(ctx, &infd, req)
 	again, delegatedErr := r.reconcileDelegatedRouting(ctx, &infd)
