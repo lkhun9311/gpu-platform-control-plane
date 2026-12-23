@@ -252,8 +252,8 @@ judge() {
 	fi
 }
 judge "synced at the gated commit and running its images" 0 "runs the images $sha pins"
-judge "the gateway Application synced at another commit" 1 "gpu-platform-gateway is Synced/Healthy at 0123" \
-	app:gpu-platform-gateway:revision=0123456789012345678901234567890123456789
+judge "the gateway Application synced at another commit" 1 "gpu-platform-gateway is Synced/Healthy at aaaa" \
+	app:gpu-platform-gateway:revision=aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee
 judge "the operator Application OutOfSync" 1 "gpu-platform-operator is OutOfSync/Healthy" app:gpu-platform-operator:sync=OutOfSync
 judge "the CRD Application Degraded" 1 "gpu-platform-crds is Synced/Degraded" app:gpu-platform-crds:health=Degraded
 judge "the CRD Application missing" 1 "gpu-platform-crds is absent" drop:gpu-platform-crds
