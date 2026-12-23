@@ -453,6 +453,22 @@ spot_reconcile_token() {
   return "$rc"
 }
 
+# spot_settle_lost_launch REGION TOKEN SUBNET RECORD: what a runner's cleanup does for a launch whose answer was lost.
+#
+# It reconciles by the token and appends the outcome to RECORD, the run's termination record.
+# One copy, because four runners carried this block and three of them went on to write "no instance was launched"
+# over the record of an instance the reconciliation had just found and terminated.
+# It returns 1 when the termination could not be confirmed, and the caller must stop on that.
+spot_settle_lost_launch() {
+  local region="$1" token="$2" subnet="$3" record="$4"
+  if spot_reconcile_token "$region" "$token" "$subnet" 6 2>>"$record"; then
+    echo "the launch under token $token lost its answer; every instance under that token was terminated and confirmed" >>"$record"
+    return 0
+  fi
+  echo "TERMINATION UNCONFIRMED for the launch under token $token" | tee -a "$record" >&2
+  return 1
+}
+
 spot_instance_state() {
   local region="$1" instance_id="$2"
   # Per-call timeouts, because a loop deadline does not bound a call that never returns.

@@ -303,8 +303,10 @@ cleanup() {
   [ "$cleanup_ran" = 1 ] && return 0
   cleanup_ran=1
   if [ -n "$LAUNCH_UNCERTAIN" ]; then
-    spot_reconcile_token "$REGION" "$LAUNCH_UNCERTAIN" "$LAUNCH_UNCERTAIN_SUBNET" 6 ||
-      { echo "TERMINATION UNCONFIRMED for the launch under token $LAUNCH_UNCERTAIN" | tee "$OUT/termination.txt" >&2; exit 1; }
+    # The lost launch's own instance, if any, was found by its token and terminated, which is not "nothing was launched".
+    # Three runners fell through to that sentence here and overwrote the record of what the reconciliation did.
+    spot_settle_lost_launch "$REGION" "$LAUNCH_UNCERTAIN" "$LAUNCH_UNCERTAIN_SUBNET" "$OUT/termination.txt" || exit 1
+    return 0
   fi
   [ -z "$TERMINATION" ] || return 0
   if [ -z "$IID" ]; then
