@@ -27,12 +27,22 @@ class ReleaseCluster(private val client: KubernetesClient) {
         client.genericKubernetesResources(GPU_QUOTA_POLICIES).resource(p).create()
     }
 
-    /** A deployment serving stub://chat/r1 that no release call has written yet, Ready at its generation. */
-    fun deployment(name: String = "chat", namespace: String = "serving-a", image: String = "engine:v1") {
+    /**
+     * A deployment serving stub://chat/r1 that no release call has written yet, Ready at its generation.
+     *
+     * @param owner the release owner its label names, or null for an object without the label
+     */
+    fun deployment(
+        name: String = "chat",
+        namespace: String = "serving-a",
+        image: String = "engine:v1",
+        owner: String? = "control-api",
+    ) {
         val d = GenericKubernetesResource()
         d.apiVersion = "platform.lkhun9311.github.io/v1"
         d.kind = "InferenceDeployment"
         d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace).build()
+        owner?.let { d.metadata.labels = mutableMapOf(OWNER_LABEL to it) }
         d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
             "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
             "image" to image,

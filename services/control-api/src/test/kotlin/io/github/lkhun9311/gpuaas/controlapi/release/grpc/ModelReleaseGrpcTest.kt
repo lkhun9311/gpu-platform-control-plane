@@ -68,6 +68,9 @@ import org.springframework.security.crypto.password.PasswordEncoder
 // The label the tenant bundle puts on a tenant's namespace, written out here so a rename in the code fails this test.
 private const val TENANT_LABEL = "platform.lkhun9311.github.io/tenant"
 
+// The label that hands an object's releases to this API, written out here for the same reason.
+internal const val OWNER_LABEL = "platform.lkhun9311.github.io/release-owner"
+
 /**
  * ModelReleaseService over an in-process server, with the production interceptor, against a fabric8 CRUD apiserver.
  *
@@ -155,7 +158,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val d = GenericKubernetesResource()
         d.apiVersion = "platform.lkhun9311.github.io/v1"
         d.kind = "InferenceDeployment"
-        d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace).build()
+        d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace)
+            .addToLabels(OWNER_LABEL, "control-api").build()
         d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
             "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
             "image" to "engine:v1",

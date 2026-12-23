@@ -24,6 +24,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseStateException
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
@@ -339,6 +340,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             previous,
             engine != null,
             argoMarker(o),
+            o.metadata.labels?.get(ModelReleaseService.OWNER_LABEL),
             fixedZero(spec),
             ((spec["model"] as? Map<*, *>)?.get("name") as? String).orEmpty(),
             recordedModelName(annotations[RELEASE_ANNOTATION]),

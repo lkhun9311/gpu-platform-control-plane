@@ -18,6 +18,8 @@
 # and status the run reports comes from the gRPC API.
 #
 # What it checks, each written to result.json and each failing the script when false:
+#   unowned        the tenant admin's release is FAILED_PRECONDITION until the object carries the release owner label,
+#                  while a read of it answers; setting the label moves no generation
 #   refused        the writes the tenant rule forbids are PERMISSION_DENIED, and the object is not changed
 #   tenant-read    a tenant's viewer streams a deployment in its namespace and gets READY, equal to the controller's status
 #   release        create r2 answers a generation above the one before, and its stream ends READY at that generation
@@ -54,6 +56,7 @@ RUN_LABEL=grpc-rehearse.lkhun9311.github.io/run
 CNS=grpc-release-api-$RUN
 ROLE=grpc-release-api-$RUN
 NAME=chat-rh
+OWNER_LABEL=platform.lkhun9311.github.io/release-owner
 MODEL=grpc-release-rh
 STUB_PORT=8090
 R1="stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2"
@@ -605,6 +608,18 @@ cli o-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$RE
 expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-create.json"
 [ "$(infd "$RNS" "$NAME" | jq -r .metadata.generation)" = "$G1" ] || die "a refused write changed the object"
 record refused_writes_left_the_object_unchanged true
+# Read and write are asked of the same unlabelled object, so the refusal is the label's and not the caller's.
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" > "$REC/refused-unowned-create.json"
+expect_refused FAILED_PRECONDITION "$REC/refused-unowned-create.json"
+jq -r .description "$REC/refused-unowned-create.json" | grep -qF "$OWNER_LABEL=control-api" \
+  || die "the refusal does not name the label: $(cat "$REC/refused-unowned-create.json")"
+cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/unowned-read-stream.jsonl"
+[ "$(tail -1 "$REC/unowned-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "an unowned object could not be read"
+[ "$(generation)" = "$G1" ] || die "a refused release changed the unowned object"
+record unowned_object_read_and_not_written true
+run k -n "$RNS" label inferencedeployment "$NAME" "$OWNER_LABEL=control-api" || die "label the object"
+[ "$(generation)" = "$G1" ] || die "the owner label moved the generation"
+record owner_label_moved_no_generation true
 
 step "5. tenant-read: $READER in $READ_NS"
 cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/tenant-read-stream.jsonl"

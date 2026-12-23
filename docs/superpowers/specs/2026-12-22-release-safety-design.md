@@ -157,7 +157,12 @@ record was dropped or rewritten.
 ### Evidence for #958
 
 The tests ran first against a server that has the new wire fields and ignores them, which is what the base branch does
-with a field it does not know: 9 of the 12 `ReleaseIntentTest` cases failed on their assertions.
+with a field it does not know.
+That run held 14 tests, the 12 `ReleaseIntentTest` cases of that time and 2 contract tests, and 9 failed, all of them
+`ReleaseIntentTest` cases.
+Six got a success or a result that the test does not accept.
+In the other three (a retry after a restart, a retried rollback, and one operation on two replicas) the server refused a
+call with a status, and the test failed because it expects that call to succeed.
 The three that passed pin what already held: a rollback naming a stale UID and generation is `ABORTED` on the base too,
 a release on the expected generation is written, and an operation on a copied object is not replayed.
 So the delayed rollback of the issue is an existing behaviour here, shown by its mutation, and the delayed release is
@@ -202,3 +207,64 @@ In the step that kills the API as soon as the write is seen, the caller had alre
 (`killed_call_had_been_answered`), so that run does not show a lost answer.
 It ran at commit `cbb2adaa4`, before the later review fixes to the replay rules, the annotation budget and the
 generation, which the unit tests cover.
+
+## Ownership of the object (#960)
+
+**Invariant.**
+The API writes only an object whose owner has said, on the object itself, that the release API owns its releases.
+
+**The marker is the label `platform.lkhun9311.github.io/release-owner: control-api`.**
+It names an owner and not a yes or no, so an object handed to something else can say to what, and the refusal repeats
+it.
+
+| Alternative | Why not |
+|---|---|
+| Keep inferring it: refuse what carries another tool's marker | each new tool is one more marker to know, and an object applied by hand carries none |
+| Take the API's own `release` annotation as the marker | it says that the API wrote once, not that it may write now, and a manifest exported from such an object carries it into another pipeline |
+| An annotation | a label can be selected, so `kubectl get inferencedeployments -A -l platform.lkhun9311.github.io/release-owner=control-api` lists what the API may write |
+| A spec field | it needs a CRD change, and a spec write raises the generation, which starts a rollout check for a change that serves nothing |
+
+**Who may set it.**
+Whoever may update the object in Kubernetes: the tenant's own admins through the tenant bundle's role, or a platform
+operator.
+The API never sets it, and its refusal says how to.
+An API that marked what it was asked to write would turn the opt-in into a side effect of the first call.
+The label is not copied to the Deployment or its Pods, so setting it starts no rollout and moves no generation.
+
+**An object made before the marker existed** is unmarked and therefore refused, also when this API released it before.
+Its kept rollback target stays on it, and works again once the object is marked.
+Accepting the old objects by their `release` annotation would keep the inference this issue removes, for exactly the
+objects nobody has looked at.
+The cost is one `kubectl label` per object before the upgrade, and a rollback refused until then on an object that was
+missed; the refusal carries the command's label.
+
+**Two owners.**
+A marked object that Argo CD tracks is refused as a conflict that names both, because Argo CD puts it back at its next
+sync whatever the label says.
+The Argo CD check runs first, so a tracked object without the marker is not told to add one.
+
+**Where it is checked.**
+After the expected release, on the read the write is conditional on, so a marker removed in between ends the call
+`ABORTED`.
+A retry of a finished operation is answered without it, because it writes nothing.
+Reads and streams do not look at it.
+
+### Evidence for #960
+
+Run against the branch before the check, 4 of the 6 `ReleaseOwnershipTest` cases failed on their assertions: an unmarked
+object was written, one marked for another owner was written, an object released before the marker existed was rolled
+back without it, and the refusal of a marked object under Argo CD did not name two owners.
+The other two pin what must stay: a marked object is read and written, and a finished operation is answered whoever owns
+the object now.
+
+| Mutation | Red test |
+|---|---|
+| skip the owner check | `anUnmarkedObjectIsReadAndNotWritten` and two more |
+| accept any owner | `anObjectMarkedForAnotherOwnerIsRefusedByItsName` |
+| no conflict between the marker and Argo CD | `aMarkedObjectArgoCdTracksIsReadAndNotWritten` |
+| check the owner before the finished operation | `aFinishedOperationIsAnsweredAfterTheObjectChangedOwner` |
+
+On kind (`hack/model-release/grpc-runs/20261222062413-26512-tenant/`) the tenant admin's release was `FAILED_PRECONDITION` and named the label while the same object could be streamed;
+`kubectl label` moved no generation; and every release after it was the rehearsal's own.
+It ran at `2fc08951f`, a commit this branch was later rebased from, before the last review fix to the replay table;
+the owner check it exercised is unchanged.

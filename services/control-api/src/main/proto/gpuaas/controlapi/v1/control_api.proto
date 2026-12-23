@@ -115,6 +115,9 @@ message UsageRecord {
 // A release is a change to the object's spec, so the controller replaces the engines exactly as for any other edit.
 // A caller bound to a tenant may name only the namespace its tenant's GPUQuotaPolicy targets, the namespace the gateway
 // routes that tenant to; any other namespace is PERMISSION_DENIED before the object is read.
+// The two writes need the object to name this API as its release owner, with the label
+// platform.lkhun9311.github.io/release-owner=control-api, and are FAILED_PRECONDITION without it; its owner sets the
+// label, this service never does.
 // docs/superpowers/specs/2026-12-16-grpc-model-release-design.md gives the reasons and the rejected alternatives.
 service ModelReleaseService {
   // Writes the release into spec.model.storageUri, and into spec.image and spec.engine.vllm.modelRevision when set.
