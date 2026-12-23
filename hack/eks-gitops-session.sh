@@ -733,14 +733,17 @@ if [[ "$STUDY" == gpucase ]]; then
   # Later registrations set narrower ceilings of their own: $15 for section 11's Triton rerun, and $6 to $18 for the
   # routing 2x2 (hack/prefix-route/2026-12-09-routing-2x2/README.md, section 6).
   # The pool study's registration sets none, so it is held to the case's $25.
-  # A session is held to the tightest ceiling of the phases it names, and may lower it further, never raise it.
+  # Each of those ceilings was set for a session of that phase alone, so it applies when the phase is the only one named.
+  # A combined session is held to the case's $25, and any session may lower its cap, never raise it.
   GPUCASE_COST_CAP_SET="${GPUCASE_COST_CAP:+1}"
   GPUCASE_COST_CAP="${GPUCASE_COST_CAP:-25}"
   awk -v c="$GPUCASE_COST_CAP" 'BEGIN { exit !(c ~ /^[0-9]+(\.[0-9]+)?$/ && c + 0 <= 25) }' ||
     die "STUDY=gpucase: GPUCASE_COST_CAP may lower the case's \$25, not raise it; it is '$GPUCASE_COST_CAP'"
   gpucase_cap_label="the case's cap of \$$GPUCASE_COST_CAP"
   [[ -z "$GPUCASE_COST_CAP_SET" ]] || gpucase_cap_label="the session's cap of \$$GPUCASE_COST_CAP"
-  for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+  read -r -a named_phases <<<"${GPUCASE_PHASES:-routing owui triton}"
+  for phase in "${named_phases[@]}"; do
+    ((${#named_phases[@]} == 1)) || break
     case "$phase" in
       triton) registered=15 ;;
       routing2x2) registered=18 ;;
