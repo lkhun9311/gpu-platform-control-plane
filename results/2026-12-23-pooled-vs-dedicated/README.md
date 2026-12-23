@@ -1,4 +1,4 @@
-# Two tenants pooled over two A10Gs broke the premium SLO that one card per tenant met, and the long-prompt tenant finished sooner
+# Two tenants pooled over two A10Gs broke the premium SLO that one card per tenant met, and the long-prompt tenant finished sooner: one run per cell in one session
 
 ## What was asked
 
@@ -15,9 +15,10 @@ The question, the arms, the endpoints and two expectations were fixed in the [re
   - **`Dedicated2`:** the premium tenant reaches one engine and the contender the other.
   - **`Pooled2`:** both tenants reach both engines, and the gateway's `LeastQueue` policy picks one per request.
   The only thing that differs is the namespace each tenant's `GPUQuotaPolicy` names.
-- **Load:** three frozen two-tenant traces (blocks 851, 852 and 853) of about 420 s, each replayed once per arm.
+- **Load:** three frozen two-tenant traces (blocks 851, 852 and 853) of about 420s, each replayed once per arm.
   Per block, 3,833 to 3,917 premium requests (200-character prompt, 64 output tokens) and 185 to 232 contender requests (40,000-character prompt, 16 output tokens).
-- **SLO, taken from the [GPU-hours-saved study](../2026-12-12-gpu-hours-saved/README.md):** premium time to first token p99 at most 600 ms with at least 99.5% served; at least 99% of contender requests complete within 25 s.
+- **Order, fixed before the run and not random:** 851 `Dedicated2` then `Pooled2`, 852 `Pooled2` then `Dedicated2`, 853 `Dedicated2` then `Pooled2`.
+- **SLO, taken from the [GPU-hours-saved study](../2026-12-12-gpu-hours-saved/README.md):** premium time to first token p99 at most 600 ms with at least 99.5% served; at least 99% of contender requests complete within 25s.
 - **Scorer:** [`score_pool.py`](../../hack/eks-serve/pool-study/score_pool.py), whose output is [`verdict.txt`](../../hack/eks-serve/pool-study/runs/eks-session-20261223T1327Z/pool-study/verdict.txt).
   Latencies count from the scheduled send time, and quantiles are nearest rank.
 
@@ -60,6 +61,7 @@ The premium share over 600 ms and the medians are computed from the committed ro
 ## What this does not show
 
 - **No interval.** Three traces, one run per cell in a fixed order; the comparison counts blocks and claims no significance.
+- **One session.** The spread between sessions was not measured, and `Dedicated2` ran first in two of the three blocks.
 - **Only admission `Off`.** A pool with `HoldCap` was not an arm.
   In another session one card shared under `HoldCap` [met the same 600 ms](../2026-12-12-gpu-hours-saved/README.md) on these traces, which makes a pool with admission control the next question and not an answer.
 - **Two cards, one model, one load, `LeastQueue` only.** Nothing here covers saturation throughput, larger pools, MIG, MPS or time-slicing.
