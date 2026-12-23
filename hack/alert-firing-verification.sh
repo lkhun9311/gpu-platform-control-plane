@@ -22,6 +22,11 @@
 # rather than working around it.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 GW=${GW:-localhost:8080}
 PROM=${PROM:-localhost:9090}
 NS=${NS:-serving}
@@ -36,12 +41,15 @@ OUT=${OUT:-./ex/alert-firing.json}
 say () { echo "  $*"; }
 die () { echo "ABORT: $*" >&2; exit 1; }
 
+# restore puts back the replica count this run read before it changed anything.
+# It is installed after the scale-down and not here: installed at the top it patched the object on every exit,
+# the one where nothing had been changed included, and always to one replica whatever the count had been.
 restore () {
   echo
-  say "restoring $ISVC"
-  kubectl -n "$NS" patch inferencedeployment "$ISVC" --type=merge -p '{"spec":{"replicas":1}}' >/dev/null 2>&1
+  say "restoring $ISVC to $REPLICAS0 replica(s)"
+  k -n "$NS" patch inferencedeployment "$ISVC" --type=merge -p "{\"spec\":{\"replicas\":$REPLICAS0}}" >/dev/null 2>&1 \
+    || echo "WARNING: $ISVC in $NS could not be put back to $REPLICAS0 replica(s); it is at 0" >&2
 }
-trap restore EXIT
 
 alert_state () {
   curl -s "http://$PROM/api/v1/alerts" 2>/dev/null | python3 -c "
@@ -62,7 +70,12 @@ hit () {
 say "=== steady state ==="
 
 curl -sf "http://$PROM/-/ready" >/dev/null 2>&1 || die "Prometheus is not answering at $PROM"
-kubectl -n "$NS" get inferencedeployment "$ISVC" >/dev/null 2>&1 || die "no InferenceDeployment $ISVC in $NS"
+k -n "$NS" get inferencedeployment "$ISVC" >/dev/null 2>&1 || die "no InferenceDeployment $ISVC in $NS"
+REPLICAS0=$(k -n "$NS" get inferencedeployment "$ISVC" -o jsonpath='{.spec.replicas}' 2>/dev/null)
+case $REPLICAS0 in
+  ''|*[!0-9]*) die "the replica count of $ISVC read as '${REPLICAS0}', so this run could not put it back" ;;
+  0) die "$ISVC is already at 0 replicas; there is no backend to remove" ;;
+esac
 
 # A rule already firing when the run starts would make the transition below meaningless.
 S0=$(alert_state)
@@ -79,7 +92,9 @@ say "=== removing the backend ==="
 # Scaling the Deployment is not enough: the InferenceDeployment controller owns it and puts the replica back
 # within one reconcile, which is the recovery behaviour FR-002 already measures. The CR is the level that
 # holds.
-kubectl -n "$NS" patch inferencedeployment "$ISVC" --type=merge -p '{"spec":{"replicas":0}}' >/dev/null 2>&1 \
+# The trap goes in before the patch, so a patch that lands and then reports failure is still undone.
+trap restore EXIT
+k -n "$NS" patch inferencedeployment "$ISVC" --type=merge -p '{"spec":{"replicas":0}}' >/dev/null 2>&1 \
   || die "could not scale the InferenceDeployment down"
 
 for _ in $(seq 20); do

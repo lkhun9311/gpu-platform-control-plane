@@ -507,6 +507,9 @@ sweeper-tests: ## Run the termination sweeper's tests, which pin what it termina
 workload-tests: ## Run train.py's backend and device selection tests and experiment C's bench arithmetic, without torch or a GPU.
 	python3 -m unittest experiments/cpu-ddp/test_train.py
 	python3 -m unittest experiments/multi-gpu-throughput/test_allreduce_bench.py experiments/multi-gpu-throughput/test_ddp_step_bench.py
+	@# Kept here and not on the long harness line, which open pull requests also change.
+	@# Seven cluster probes acted on whatever kubectl context was current, and nothing ran them against a stub.
+	bash hack/test/check-probes-name-their-cluster.sh
 
 .PHONY: session-refusals
 session-refusals: ## Check what gpu-session.sh refuses before it spends anything.

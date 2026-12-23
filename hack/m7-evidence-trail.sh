@@ -81,7 +81,10 @@ else
   KCTX="kind-$CLUSTER"
 fi
 NS=m7
-LOG=hack/m7-evidence-trail.log
+# Each run writes a transcript of its own, so a run that stops early leaves the committed one as it was.
+# shellcheck source=hack/lib/run-log.sh
+. "$(dirname "$0")/lib/run-log.sh" || exit 2
+LOG=$(rl_new_log m7-evidence-trail "${LOG:-}") || exit 2
 # Not :latest, for the reason hack/m5b-gateway-path.sh gives: Kubernetes defaults imagePullPolicy to Always
 # for a :latest tag, which sends the kubelet looking for a registry that does not have a side-loaded image.
 STUB_IMG="${STUB_IMG:-benchharness:m7}"
@@ -111,8 +114,6 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
-
-: > "$LOG"
 
 INSTALLED_CRD=""
 if [ -z "$ADOPTED" ]; then
@@ -432,3 +433,5 @@ if [ "$SCENARIO" = DegradedNode ]; then
 else
   say "M7 OK: a real Pod deletion produced a real transition in a trail nobody wrote by hand."
 fi
+note "transcript: $LOG"
+note "to make it the committed evidence: cp $LOG hack/m7-evidence-trail.log"

@@ -30,7 +30,10 @@ CLUSTER=platform
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
 SERVING_NS=serving
-LOG=hack/m5b-gateway-path-evidence.log
+# Each run writes a transcript of its own, so a run that stops early leaves the committed one as it was.
+# shellcheck source=hack/lib/run-log.sh
+. "$(dirname "$0")/lib/run-log.sh" || exit 2
+LOG=$(rl_new_log m5b-gateway-path "${LOG:-}") || exit 2
 
 # The stub image is tagged :evidence, not :latest, and that is load-bearing rather than cosmetic.
 #
@@ -70,8 +73,6 @@ SLOW_DURATION_MS=20000
 
 WORK="$(mktemp -d)"
 BH="$WORK/benchharness"
-
-: > "$LOG"
 
 log()  { echo -e "$*" | tee -a "$LOG"; }
 step() { echo -e "\n===== $* =====" | tee -a "$LOG"; }
@@ -571,3 +572,5 @@ step "DONE"
 log "Every number above was read out of the running cluster and is in this log."
 teardown
 log "Cluster '$CLUSTER' deleted."
+log "transcript: $LOG"
+log "to make it the committed evidence: cp $LOG hack/m5b-gateway-path-evidence.log"

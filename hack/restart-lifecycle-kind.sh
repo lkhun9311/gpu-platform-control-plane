@@ -93,7 +93,11 @@ cleanup() {
   # The control plane is an NFS client too, through the reader Pod, and the server runs on it: removed together, the
   # client's goodbye to its own dead server held the container for minutes (the first full rehearsal), so every Pod
   # mounting the volume goes while the server still answers.
-  k -n "$RESTART_NS" delete pods --all --wait=true --timeout=120s >>"$LOG" 2>&1 || log "cleanup: the training namespace's Pods did not all go"
+  # OWNED is set before the create, so that an interrupted create is still cleaned up, and it is also set when the create lost a race.
+  # The marker is written only by a create that succeeded, so without it the context names someone else's cluster and no Pod is deleted there.
+  if [ -f "$KO_MARK" ]; then
+    k -n "$RESTART_NS" delete pods --all --wait=true --timeout=120s >>"$LOG" 2>&1 || log "cleanup: the training namespace's Pods did not all go"
+  fi
   # The workers go first, while the NFS server still answers (hack/distributed-restart-kind.sh, STORAGE=nfs).
   # Each by the container ID ko_create recorded, so a worker of a same-named cluster this run did not create stays.
   for p in $ALL_WORKERS; do
