@@ -31,9 +31,17 @@ import (
 // A cold review pointed out that if four cannot detect the effect the experiment is looking for, every other
 // preparation is beside the point and the run should not be bought.
 //
-// It simulates the gate the design actually pre-registered -- point estimate <= 0.90 AND bootstrap CI upper
-// bound < 1.0 -- against the shipped BootstrapCI rather than a model of it, so the answer describes the code
-// that will judge the run.
+// It simulates one reading of the pre-registered gate -- the mean of the per-repetition ratios <= 0.90 AND
+// BootstrapCI's upper bound over those ratios < 1.0 -- against the shipped BootstrapCI rather than a model of it.
+//
+// No report has judged a run by that pair.
+// The registration did not say how to aggregate repetitions, and the first report took the ratio of pooled p99s as its point.
+// Since the 2026-10-01 amendment the interval is PairedBlockRatioCI over whole repetition blocks as well.
+// So the table approximates the gate, and its output says so rather than let a reader size a run from it as if it were the gate.
+// powerGateNotice names the statistic the table simulates, because it is not the one the report judges a run by.
+const powerGateNotice = "This approximates the gate: its point is the mean of per-repetition ratios and its interval a bootstrap of those ratios.\n" +
+	"The report judges a run by the ratio of pooled p99s with a paired block interval, which this table does not simulate."
+
 func power(args []string) error {
 	fs := flag.NewFlagSet("power", flag.ExitOnError)
 	reps := fs.Int("reps", 4, "repetitions per arm")
@@ -70,7 +78,8 @@ func power(args []string) error {
 	}
 
 	cvs := []float64{0.001, 0.05, 0.10, 0.20}
-	fmt.Printf("Incremental-value gate at %d repetitions: point estimate <= 0.90 AND bootstrap CI hi < 1.0\n\n", *reps)
+	fmt.Printf("Incremental-value gate at %d repetitions: point estimate <= 0.90 AND bootstrap CI hi < 1.0\n", *reps)
+	fmt.Print(powerGateNotice + "\n\n")
 
 	fmt.Println("Power -- how often a real effect is detected")
 	fmt.Printf("%-12s", "true C/B")
