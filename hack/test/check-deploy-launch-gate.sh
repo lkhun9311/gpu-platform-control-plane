@@ -107,10 +107,12 @@ say "a deploy branch seeded at main, before CI recorded any build"
 g -C "$R" push -q origin main:refs/heads/deploy
 expect "a seeded branch with placeholder pins" 1 "the placeholder main and dev carry" main
 g -C "$R" push -q origin :refs/heads/deploy
-# Only the gateway left as the placeholder, so a gate that reads the operator pin alone stays green here.
+# Only the gateway left as the placeholder, in a commit recorded as a build, so the history checks pass and a gate that
+# reads the operator pin alone stays green here.
 g -C "$R" checkout -q -b half main &&
 	printf 'images:\n- digest: sha256:%064d\n  name: x\n  newName: registry.example/gpu-platform-operator\n' 9 >"$R/config/manager/kustomization.yaml" &&
-	g -C "$R" commit -qam "operator only" && g -C "$R" push -q origin half:refs/heads/deploy && g -C "$R" checkout -q main
+	g -C "$R" commit -qam "chore: pin operator and gateway images built from $(git -C "$R" rev-parse main)" &&
+	g -C "$R" push -q origin half:refs/heads/deploy && g -C "$R" checkout -q main
 expect "a gateway pin still the placeholder" 1 "pins no deployable image in config/gateway/kustomization.yaml" main
 g -C "$R" push -q origin :refs/heads/deploy && g -C "$R" branch -q -D half
 
@@ -131,6 +133,15 @@ g -C "$R" checkout -q -b dev main && echo 'package internal // three' >"$R/inter
 expect "a launch from a dev commit ahead of main" 1 "not built from this checkout's source" dev
 g -C "$R" checkout -q main
 expect "main after the record" 0 "deploys main's" main
+
+say "CI recorded a rebuild that this checkout has not fetched"
+# ls-remote names the new tip without its objects, so the gate must fetch before it reads the pins there.
+# Mutation that turns it red: read the deploy branch's pins before the fetch.
+C="$WORK/ci" && g clone -q "$WORK/origin.git" "$C" && g -C "$C" checkout -q deploy &&
+	sed -i "s/sha256:[0-9]*/sha256:$(printf '%064d' 77)/" "$C/config/manager/kustomization.yaml" "$C/config/gateway/kustomization.yaml" &&
+	g -C "$C" commit -qam "chore: pin operator and gateway images built from $(git -C "$R" rev-parse main)" && g -C "$C" push -q origin deploy
+git -C "$R" cat-file -e "$(git -C "$C" rev-parse deploy)" 2>/dev/null && bad "the checkout already holds the CI commit, so this case tests nothing"
+expect "a rebuild recorded elsewhere" 0 "deploys main's" main
 
 say "the deployed CRD has no spec.routing"
 crd without && g -C "$R" commit -qam "drop routing" && g -C "$R" push -q origin main && record main

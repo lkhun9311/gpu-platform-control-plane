@@ -158,6 +158,11 @@ deploy_launch_gate() {
     echo "origin has no deploy branch, so Argo CD has no images to run; promote to main and let CI record a deployment first"
     return 1
   }
+  # This fetches the advertised tip, which every read of the branch below needs, since ls-remote names it without its objects.
+  why="$(deploy_pin_holds_main "$main" "$deploy" 2>&1)" || {
+    echo "the deploy branch at $deploy: $why"
+    return 1
+  }
   # A deploy branch seeded at main holds main and matches its source, yet pins the .invalid placeholders.
   # Argo CD would then pull no image at all, so the branch's own two pins must be digests.
   local file
@@ -167,10 +172,6 @@ deploy_launch_gate() {
       return 1
     }
   done
-  why="$(deploy_pin_holds_main "$main" "$deploy" 2>&1)" || {
-    echo "the deploy branch at $deploy: $why"
-    return 1
-  }
   git diff --quiet "$deploy" "$head" -- "${DEPLOY_IMAGE_INPUTS[@]}" config/crd || rc=$?
   ((rc <= 1)) || {
     echo "could not compare the deploy branch with $head"
