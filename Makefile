@@ -412,6 +412,12 @@ $(PROMTOOL): $(LOCALBIN)
 gateway-monitoring: promtool ## Check the gateway's alert rules with promtool, and run their firing and resolved tests.
 	PROMTOOL="$(PROMTOOL)" ./hack/check-gateway-monitoring.sh
 
+.PHONY: gitops-monitoring
+gitops-monitoring: kustomize ## Check by rendering that the operator Argo CD deploys can be scraped and that no Application path renders into the placeholder namespace.
+	@# hack/check-webhook-overlay.sh ran from no target, and had stopped starting once the render outgrew one argument.
+	@# This runs it for both overlays, and holds the GitOps operator to the manager and metrics Service of config/default.
+	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-gitops-monitoring.sh
+
 .PHONY: actionlint
 actionlint: $(ACTIONLINT) ## Download actionlint locally if necessary.
 $(ACTIONLINT): $(LOCALBIN)
@@ -599,7 +605,7 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 	./hack/infra-validate-is-offline-test.sh
 
 .PHONY: infra-validate
-infra-validate: terraform kustomize actionlint shell-check gateway-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
+infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gitops-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
 	@# Each root is validated in a throwaway TF_DATA_DIR, and the loop stops at the first failure.
 	@#
 	@# Two defects lived in the previous three lines. The first: `-backend=false` does not mean "no backend".
