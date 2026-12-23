@@ -52,12 +52,23 @@ def buys(path):
             found.append(n)
     return found
 
+STOPS = re.compile(r"\b(fail|die|refuse|exit|return)\b")
+
 def gate(path):
-    for n, line in code_lines(path):
-        if GATE.search(line) and re.search(r"\b(fail|die|refuse|exit|return)\b", line):
+    lines = code_lines(path)
+    for i, (n, line) in enumerate(lines):
+        if not GATE.search(line):
+            continue
+        if STOPS.search(line):
             return n
-        if GATE.search(line) and re.search(r"\bthen\b", line):
-            return n
+        # A test that opens a branch is a refusal only when the branch stops the script.
+        # One that prints a warning and goes on is the shape this check exists to refuse.
+        if re.search(r"\bthen\b", line):
+            for _, inner in lines[i + 1:]:
+                if re.match(r"\s*(fi|else|elif)\b", inner):
+                    break
+                if STOPS.search(inner):
+                    return n
     return None
 
 STUB_ONLY = re.compile(r"\[\s*\"\$\(command -v aws\)\"\s*=\s*\"\$PWD/hack/test/[^\"]*/stubs/aws\"\s*\]\s*\|\|\s*(die|fail)\b")
@@ -104,13 +115,27 @@ mkdir -p "$W/plant/hack/lib"
 printf 'scale() { aws eks update-nodegroup-config --scaling-config "desiredSize=$1"; }\n' >"$W/plant/hack/lib/grow.sh"
 printf '#!/usr/bin/env bash\n. hack/lib/grow.sh\nscale 2\n' >"$W/plant/hack/f.sh"
 printf '#!/usr/bin/env bash\n[ "$(command -v aws)" = "$PWD/hack/test/x/stubs/aws" ] || die "not the stub"\n. hack/lib/grow.sh\n' >"$W/plant/hack/g.sh"
+# A test of the variable that only warns, and one whose branch stops the script.
+printf '#!/usr/bin/env bash\nif [ "${SESSION_CONFIRM:-}" != yes ]; then\n  echo "no approval was given"\nfi\naws ec2 run-instances --image-id x\n' >"$W/plant/hack/h.sh"
+printf '#!/usr/bin/env bash\nif [ "${SESSION_CONFIRM:-}" != yes ]; then\n  echo "no approval was given"\n  exit 1\nfi\naws ec2 run-instances --image-id x\n' >"$W/plant/hack/i.sh"
 sed -n '/^python3 - "\$W\/files"/,/^PY$/p' "$0" | sed '1d;$d' >"$W/finder.py"
-planted=$(cd "$W/plant" && printf 'hack/%s.sh\n' a b c d e f g lib/grow >files && python3 "$W/finder.py" files 2>&1)
-if [[ "$planted" == *"buyers=5"* && "$planted" == *"hack/lib/grow.sh:1 buys, and hack/f.sh sources it with no refusal"* && "$planted" == *"hack/a.sh:2 buys"* && "$planted" == *"hack/b.sh:3 buys"* && "$planted" == *"hack/c.sh:2 buys"* && "$planted" != *"hack/d.sh"* && "$planted" != *"hack/e.sh"* ]]; then
-  ok "the finder reports a planted scale-up, a commented-out refusal and a refusal below the purchase, and an ungated script that sources a buying library, and passes a gated one, a scale-down and a stub-only rehearsal"
+planted=$(cd "$W/plant" && printf 'hack/%s.sh\n' a b c d e f g h i lib/grow >files && python3 "$W/finder.py" files 2>&1)
+if [[ "$planted" == *"buyers=7"* && "$planted" == *"hack/h.sh:5 buys"* && "$planted" != *"hack/i.sh"* && "$planted" == *"hack/lib/grow.sh:1 buys, and hack/f.sh sources it with no refusal"* && "$planted" == *"hack/a.sh:2 buys"* && "$planted" == *"hack/b.sh:3 buys"* && "$planted" == *"hack/c.sh:2 buys"* && "$planted" != *"hack/d.sh"* && "$planted" != *"hack/e.sh"* ]]; then
+  ok "the finder reports a planted scale-up, a commented-out refusal and a refusal below the purchase, and an ungated script that sources a buying library, and a test that only warns, and passes a gated one, a branch that exits, a scale-down and a stub-only rehearsal"
 else
   bad "the finder on planted scripts: $planted"
 fi
+
+# The two cluster runners register a scale-down deadline before they buy, and a refusal after it leaves that schedule behind.
+for t in hack/m5c-matrix.sh hack/m5b-gpu-session.sh; do
+  asked=$(grep -nE '^\s*\[ "\$(shared|gpu)_nodes" -gt 0 \] \|\| \[ "\$\{SESSION_CONFIRM:-\}" = yes \] \|\| fail ' "$t" | head -n 1 | cut -d: -f1)
+  armed=$(grep -nE '^\s*ttl_arm ' "$t" | head -n 1 | cut -d: -f1)
+  if [[ -n "$asked" && -n "$armed" && "$asked" -lt "$armed" ]]; then
+    ok "$t asks for the approval at line $asked, before it registers the deadline at line $armed"
+  else
+    bad "$t registers its deadline at line ${armed:-none} and asks for the approval at line ${asked:-none}"
+  fi
+done
 
 # The runners that had no refusal, started with nothing but a stub aws: each must name the variable and ask nothing.
 mkdir -p "$W/bin"
@@ -119,8 +144,9 @@ chmod +x "$W/bin/aws"
 for t in hack/m5b-scheduler-microtest.sh hack/attention-microbench.sh hack/m5b-price-of-protection.sh hack/queuelab-gpu-session.sh \
   hack/m5c-gpu-session.sh hack/holdcap-conformance/session.sh hack/sweeper-exercise.sh; do
   : >"$W/calls"
+  # The environment is built from nothing, since a shell set up for a study run makes a runner refuse for another reason first.
   # m5c-gpu-session refuses a run without its repetitions and purpose first, so they are given and the approval alone is missing.
-  out=$(env -u SESSION_CONFIRM -u DRY_RUN PATH="$W/bin:$PATH" OUT="$W/out-$(basename "$t" .sh)" AWS_PROFILE=gpu-lab SWEEPER_ACCOUNT=111122223333 \
+  out=$(env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH="$W/bin:$PATH" OUT="$W/out-$(basename "$t" .sh)" AWS_PROFILE=gpu-lab SWEEPER_ACCOUNT=111122223333 \
     LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$W/no-lab.env" REPS=1 PURPOSE=new-measurement HYPOTHESIS=h STOPPING_RULE=s REQUIRE_CLEAN_TREE=0 \
     timeout 60 bash "$t" 2>&1); rc=$?
   if [[ $rc != 0 && "$out" == *"SESSION_CONFIRM=yes is required"* && ! -s "$W/calls" ]]; then

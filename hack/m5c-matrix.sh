@@ -1469,6 +1469,10 @@ acquire_card_eks() {
 
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(terraform -chdir=infra/aws/bootstrap output -raw ttl_scaledown_role_arn 2>/dev/null)}"
   export TTL_ROLE_ARN
+  # Asked before the deadline is registered, since a refusal after it has already written a schedule for a card nobody bought.
+  # A run that finds the card up buys nothing and is not asked.
+  shared_nodes=$(k get nodes -l 'platform.lkhun9311.github.io/gpu-sharing=true' -o name 2>/dev/null | wc -l)
+  [ "$shared_nodes" -gt 0 ] || [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
   # shellcheck source=hack/lib/gpu-ttl.sh
   . "$(dirname "$0")/lib/gpu-ttl.sh"
   if true; then
@@ -1500,7 +1504,7 @@ acquire_card_eks() {
   shared_nodes=$(k get nodes -l 'platform.lkhun9311.github.io/gpu-sharing=true' -o name 2>/dev/null | wc -l)
   if [ "$shared_nodes" -eq 0 ]; then
     say "no sharing node present; scaling $NODEGROUP to 1 -- the card starts billing here, and the deadline is already registered"
-    # Held at the purchase itself, because every check above it also runs in rehearsals and on a rented kind card.
+    # Held again at the purchase itself, since the card seen above can be gone by the time the deadline is registered.
     [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
     aws eks update-nodegroup-config --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
       --scaling-config minSize=0,maxSize=1,desiredSize=1 >/dev/null || fail "could not scale $NODEGROUP up"
