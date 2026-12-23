@@ -82,7 +82,8 @@ non-`latest` tag makes the default policy `IfNotPresent` and avoids the argument
 
 ```bash
 ./hack/m5b-gateway-path.sh
-# evidence is written to hack/m5b-gateway-path-evidence.log
+# each run writes its transcript to a new directory under tmp/m5b-gateway-path/ and prints the path
+# hack/m5b-gateway-path-evidence.log is the committed one; a run that passed prints the cp that replaces it
 # the cluster is deleted by the script when it finishes
 ```
 
