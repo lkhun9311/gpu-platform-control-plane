@@ -44,7 +44,7 @@ So what is open is a mistake or an overreach by someone with more rights than a 
 - The namespace controller deletes what a namespace holds and writes to none of it.
 - The operator puts no finalizer on a pool.
 
-An object being deleted gets the same exception and no wider one, because a finalizer can keep it serving for as long as it likes. What was wrong stays wrong, and any other update is judged. After an orphaning delete a pool may be changed without a controller, and a deployment of its name may take it back.
+An object being deleted gets the same exception and no wider one, because a finalizer can keep it serving for as long as it likes. What was wrong stays wrong, and any other update is judged. A pool from before the policy that something else controls is changed only by making it its own deployment's again. After an orphaning delete a pool may be changed without a controller, and a deployment of its name may take it back.
 
 **Whose tenant.** A pool belongs to the tenant named on its namespace, `platform.lkhun9311.github.io/tenant`, which only administrators write. The label of the same name in the selector holds the namespace, which is what the operator puts on Pods, and the policy compares it with the namespace.
 

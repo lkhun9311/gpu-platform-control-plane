@@ -40,6 +40,8 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 	var admin client.Client
 	// before is stored ahead of the policies, one of each kind they judge, and each breaks them.
 	var before []*unstructured.Unstructured
+	// stray is a pool from then in the right shape, which something else controls.
+	var stray *unstructured.Unstructured
 
 	apply := func(path string) {
 		GinkgoHelper()
@@ -147,6 +149,10 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			u.SetOwnerReferences([]metav1.OwnerReference{first, second})
 			Expect(admin.Create(ctx, u)).To(Succeed(), u.GetKind())
 		}
+		stray = pool(tenantA, "stray", func(u *unstructured.Unstructured) {
+			u.SetOwnerReferences(ownerOf(&platformv1.InferenceDeployment{Name: "other", UID: "uid"}))
+		})
+		Expect(admin.Create(ctx, stray)).To(Succeed())
 		policies, err := filepath.Glob(filepath.Join("..", "..", "config", "policy", "*.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(policies).NotTo(BeEmpty())
@@ -347,6 +353,8 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			"another deployment":     owned("other", "InferenceDeployment", own),
 			"another kind":           owned("good", "Deployment", own),
 			"another group's object": owned("good", "InferenceDeployment", "example.com/v1"),
+			// The garbage collector cannot look such an owner up, so it would never remove the pool.
+			"a version that is not served": owned("good", "InferenceDeployment", platformv1.GroupVersion.Group+"/v9"),
 		}
 		refuses := func(want string, edits map[string]func(*unstructured.Unstructured)) {
 			GinkgoHelper()
@@ -377,6 +385,19 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 		Expect(update(good, port)).To(Succeed())
 		Expect(update(good, owned("good", "InferenceDeployment", own))).To(Succeed())
 		refuses("controller", wrong)
+
+		// One from before the policy is changed only as its own deployment's, or let go and nothing else.
+		for name, edit := range map[string]func(*unstructured.Unstructured){
+			"its controller stays": port,
+			"its controller goes": func(u *unstructured.Unstructured) {
+				u.SetOwnerReferences(nil)
+				port(u)
+			},
+		} {
+			Expect(update(stray, edit)).To(MatchError(ContainSubstring("a pool's controller")), name)
+		}
+		Expect(update(stray, owned("stray", "InferenceDeployment", own))).To(Succeed())
+		Expect(update(stray, func(u *unstructured.Unstructured) { u.SetOwnerReferences(nil) })).To(Succeed())
 
 		// While a finalizer holds it in deletion, it serves on, and is judged on.
 		Expect(admin.Delete(ctx, good)).To(Succeed())

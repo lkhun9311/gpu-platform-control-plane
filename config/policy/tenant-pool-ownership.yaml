@@ -43,16 +43,16 @@ spec:
       expression: "has(object.metadata.name) ? object.metadata.name : ''"
     - name: labels
       expression: "variables.current && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}"
-    # The reference by which something controls the pool, and the one by which the InferenceDeployment of its own name did before an update.
+    # The reference by which something controls the pool now, and the one by which something did before an update.
     - name: owners
       expression: "object.metadata.?ownerReferences.orValue([]).filter(o, o.?controller.orValue(false))"
+    # The one version its CRD serves: the garbage collector cannot look an owner of another up, and would never remove the pool.
     - name: owned
       expression: >-
-        variables.owners.exists(o, o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion.startsWith('platform.lkhun9311.github.io/'))
+        variables.owners.exists(o, o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion == 'platform.lkhun9311.github.io/v1')
     - name: before
       expression: >-
-        (request.operation == 'UPDATE' ? oldObject.metadata.?ownerReferences.orValue([]) : []).filter(o, o.?controller.orValue(false) &&
-        o.kind == 'InferenceDeployment' && o.name == variables.name && o.apiVersion.startsWith('platform.lkhun9311.github.io/'))
+        (request.operation == 'UPDATE' ? oldObject.metadata.?ownerReferences.orValue([]) : []).filter(o, o.?controller.orValue(false))
     # The labels internal/controller's infdLabels puts on every engine; the instance label is what keeps the neighbour's out.
     - name: want
       expression: >-
@@ -79,7 +79,7 @@ spec:
     # Only a pool that an orphaning delete left without a controller is updated without one.
     # Whether a UID is real cannot be checked here, but the garbage collector removes a pool whose owner does not exist.
     - expression: >-
-        variables.before.size() > 0 ? variables.owned && variables.before.all(p, variables.owners.exists(o, o.uid == p.uid)) :
+        variables.before.size() > 0 ? variables.owned && variables.before.all(p, p.kind != 'InferenceDeployment' || p.name != variables.name || variables.owners.exists(o, o.uid == p.uid)) :
         variables.owned || (request.operation == 'UPDATE' && variables.owners.size() == 0)
       message: "a pool's controller must be the InferenceDeployment of its own name; set spec.endpointSelection to Delegated and the operator writes it"
       reason: Forbidden
