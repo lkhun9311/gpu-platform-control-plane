@@ -38,6 +38,7 @@ the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169
 /home/runner/work and /home/alice/slurm-1.out
 the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
 a token count of $acct in a benchmark row
+go_gc_heap_allocs_by_size_bytes_bucket{le="6528.$acct"} 47131
 EOF
 commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm "$1" --allow-empty; }
 commit base
@@ -65,6 +66,8 @@ refused() {
 refused "an account in an ARN" "role arn:aws:iam::$acct:role/x" "aws account" "$acct"
 refused "an account as a bucket suffix" "s3 cp x s3://gpufault-gpu-$acct/y" "aws account" "$acct"
 refused "an account beside the word account" "ACCOUNT_WANT=$acct" "aws account" "$acct"
+refused "an account that is a bucket label's whole value" "x_bucket{le=\"$acct\"} 1" "aws account" "$acct"
+refused "an account after a point outside a bound" "x_bucket{le=\"1.5\"} 1 account 1.$acct" "aws account" "$acct"
 refused "an instance id" "launched $inst" "aws resource id" "$inst"
 refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
 # A hyphen or an underscore joins a resource id to a name, as in node-<instance-id>.log, so it is a boundary like a space.

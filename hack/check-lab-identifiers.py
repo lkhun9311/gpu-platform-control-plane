@@ -54,6 +54,9 @@ FAKE_RESOURCE_SUFFIXES = {"0123456789abcdef0", "1234567890abcdef0", "01234567"}
 ACCOUNT_CONTEXT = re.compile(r"arn:aws|amazonaws\.com|account|tfstate|dkr\.ecr|s3://|bucket|\baws\b", re.IGNORECASE)
 # A run inside a longer word is part of a digest or a hash, so letters on either side end the match.
 TWELVE_DIGITS = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
+# A Prometheus histogram's upper bound, such as the Go runtime prints for its heap sizes, can have twelve decimals on a _bucket line.
+# Only the digits after the decimal point of an le label are excused, so an account anywhere else on the line still counts.
+BUCKET_BOUND = re.compile(r'[{,]le="[0-9]+\.\Z')
 NAME_SUFFIX = re.compile(r"[a-z][a-z0-9]*-$")
 # A Terraform file has no other use for a twelve-digit literal.
 TERRAFORM_SUFFIXES = (".tf", ".tfvars", ".hcl")
@@ -146,7 +149,7 @@ def account_hits(text, path):
             continue
         around, col = window_around(text, m.start())
         before = around[:col]
-        if UUID_HEAD.search(before[-40:]):
+        if UUID_HEAD.search(before[-40:]) or BUCKET_BOUND.search(before[-40:]):
             continue
         if terraform or NAME_SUFFIX.search(before[-40:]) or ACCOUNT_CONTEXT.search(around):
             yield m.start(), m.group(0)
