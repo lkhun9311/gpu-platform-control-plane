@@ -36,15 +36,14 @@ STACK="m5b-microtest"
 # A stale marker is indistinguishable from a fast one, and the recorded transcript for that case is
 # hack/test/spot-lifecycle/golden/stale-done.txt.
 #
-# Derived from the run directory rather than generated, so the local evidence and the S3 objects carry
-# the same name and either can be found from the other.
-RUN_ID="$(basename "$OUT")"
+# The prefix is the run directory's name and a nonce drawn below, once the library is loaded.
+# The name alone was not enough: a second run into the same directory read the first run's marker.
 
 # LAUNCH_IDENTITY names ONE launch attempt, and it is the only thing allowed to decide what gets terminated.
 #
-# This runner had no per-run random value: RUN_ID is the output directory's basename, a timestamp to the second
-# that OUT can override. A launch whose answer was lost has to be findable afterwards, and a selector two
-# concurrent runs can share is one that can terminate somebody else's instance.
+# The run id's nonce is 32 bits and labels records, so it is not used for this.
+# A launch whose answer was lost has to be findable afterwards, and a selector two concurrent runs can share
+# is one that can terminate somebody else's instance.
 #
 # Unlike the run id this MAY stop the session: a run that cannot name what it created must not create
 # anything. No ${LAUNCH_IDENTITY:-} default, because an identity a caller can choose is not an identity.
@@ -67,6 +66,11 @@ spot_fail() { fail "$@"; }
 # work here and break the moment anything else sourced it.
 # shellcheck source=hack/lib/spot-run.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/spot-run.sh"
+
+# The nonce makes the prefix this run's alone, and an OUT that holds files is refused, since both let a
+# second run collect the first run's results.
+RUN_NONCE=$(spot_run_scope "$OUT") || fail "this run could not be given records of its own; the reason is above"
+RUN_ID="$(basename "$OUT")-$RUN_NONCE"
 
 ACCOUNT=$(spot_account) || fail "not authenticated"
 BUCKET="${BUCKET:-$STACK-$ACCOUNT}"
@@ -170,7 +174,8 @@ upload /tmp/microtest.err stderr.txt
 # that looks like a success at every layer above it.
 if [ "$rc" -eq 0 ] && [ -s /tmp/results.json ] \
    && python3 -c 'import json,sys; json.load(open("/tmp/results.json"))' 2>/dev/null; then
-  touch /tmp/DONE && upload /tmp/DONE DONE
+  # The marker carries the run's nonce, which the wrapper reads back before it collects anything.
+  echo "RUN_NONCE_PLACEHOLDER" > /tmp/DONE && upload /tmp/DONE DONE
 else
   echo "measurement did not produce usable results (exit $rc); DONE withheld"
 fi
@@ -284,6 +289,7 @@ UD=$(mktemp)
   echo "export IMAGE='$ENGINE_IMAGE' MODEL='$MODEL'"
   sed -e "s|BACKSTOP_SECONDS_PLACEHOLDER|$BACKSTOP_SECONDS|" \
       -e "s|RUN_ID_PLACEHOLDER|$RUN_ID|" \
+      -e "s|RUN_NONCE_PLACEHOLDER|$RUN_NONCE|" \
       -e "s|ENGINE_IMAGE_PLACEHOLDER|$ENGINE_IMAGE|" \
       -e "s|MODEL_PLACEHOLDER|$MODEL|" \
       -e "s|BUCKET_PLACEHOLDER|$BUCKET|" "$RUNSCRIPT" | tail -n +2
@@ -463,7 +469,8 @@ ended_early=""
 marker_rc=0
 ended_early=$(spot_wait_for_marker "$REGION" "$BUCKET" "$RUN_ID/DONE" "$IID" 120 30) || marker_rc=$?
 case "$marker_rc" in
-  0) say "results are up"; done_seen=1 ;;
+  0) spot_marker_is_ours "$BUCKET" "$RUN_ID/DONE" "$RUN_NONCE" || fail "the completion marker is not this run's, so nothing under s3://$BUCKET/$RUN_ID/ is collected"
+     say "results are up"; done_seen=1 ;;
   2) say "instance ended before writing DONE" ;;
 esac
 

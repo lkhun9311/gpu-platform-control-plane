@@ -531,6 +531,8 @@ spot-lifecycle: ## Replay every paid runner against recording stubs and diff the
 	@# first on PATH, so no API is reached and no instance can launch. Checked by hiding docker, kind, aws,
 	@# kubectl, helm and terraform behind exit-127 shims -- all four suites stay green -- and again on a PATH
 	@# of /usr/bin:/bin plus Go. About 90 seconds for the four.
+	@# One scenario cannot start a runner twice, and a second run into the first run's directory is what this pins.
+	bash hack/test/check-run-collects-only-its-own.sh
 	@fail=0; for t in hack/m5b-scheduler-microtest.sh hack/m5b-price-of-protection.sh \
 		hack/m5c-gpu-session.sh hack/queuelab-gpu-session.sh; do \
 		TARGET="$$t" ./hack/test/spot-lifecycle/characterize.sh || fail=1; \

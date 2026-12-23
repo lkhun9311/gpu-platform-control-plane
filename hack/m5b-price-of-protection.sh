@@ -80,6 +80,12 @@ spot_fail() { fail "$@"; }
 # shellcheck source=hack/lib/spot-run.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/spot-run.sh"
 
+# Before the account is asked, so a refused run has made no AWS call.
+# The nonce makes the prefix this run's alone, and an OUT that holds files is refused, since both let a
+# second run collect the first run's results.
+RUN_NONCE=$(spot_run_scope "$OUT") || fail "this run could not be given records of its own; the reason is above"
+RUN_ID="$(basename "$OUT")-$RUN_NONCE"
+
 ACCOUNT=$(spot_account) || fail "not authenticated"
 
 # Refuse to launch on credentials that expire before the run does.
@@ -131,13 +137,12 @@ PY
 require_credential_margin
 
 BUCKET="${BUCKET:-$STACK-$ACCOUNT}"
-RUN_ID="$(basename "$OUT")"
 
 # LAUNCH_IDENTITY names ONE launch attempt, and it is the only thing allowed to decide what gets terminated.
 #
-# This runner had no per-run random value: RUN_ID is the output directory's basename, a timestamp to the second
-# that OUT can override. A launch whose answer was lost has to be findable afterwards, and a selector two
-# concurrent runs can share is one that can terminate somebody else's instance.
+# The run id's nonce is 32 bits and labels records, so it is not used for this.
+# A launch whose answer was lost has to be findable afterwards, and a selector two concurrent runs can share
+# is one that can terminate somebody else's instance.
 #
 # Unlike the run id this MAY stop the session: a run that cannot name what it created must not create
 # anything. No ${LAUNCH_IDENTITY:-} default, because an identity a caller can choose is not an identity.
@@ -447,7 +452,8 @@ upload /tmp/pop.err stderr.txt
 
 # DONE means the run produced usable evidence, not that the script reached its last line.
 if [ "$rc" -eq 0 ] && [ -s /tmp/evidence.tgz ]; then
-  touch /tmp/DONE && upload /tmp/DONE DONE
+  # The marker carries the run's nonce, which the wrapper reads back before it collects anything.
+  echo "RUN_NONCE_PLACEHOLDER" > /tmp/DONE && upload /tmp/DONE DONE
 else
   echo "no arm produced rows (exit $rc); DONE withheld"
 fi
@@ -466,6 +472,7 @@ UD=$(mktemp)
   echo "export RATE='$RATE' DURATION_MS='$DURATION_MS' PREMIUM_WEIGHT='$PREMIUM_WEIGHT' NOISY_WEIGHT='$NOISY_WEIGHT' PROBE_WEIGHT='$PROBE_WEIGHT'"
   sed -e "s|BACKSTOP_SECONDS_PLACEHOLDER|$BACKSTOP_SECONDS|" \
       -e "s|RUN_ID_PLACEHOLDER|$RUN_ID|" \
+      -e "s|RUN_NONCE_PLACEHOLDER|$RUN_NONCE|" \
       -e "s|ENGINE_IMAGE_PLACEHOLDER|$ENGINE_IMAGE|" \
       -e "s|MODEL_PLACEHOLDER|$MODEL|" \
       -e "s|BUCKET_PLACEHOLDER|$BUCKET|" \
@@ -661,7 +668,8 @@ POLL_ATTEMPTS=$(( BACKSTOP_SECONDS / POLL_INTERVAL + 10 ))
 say "watching for up to $(( POLL_ATTEMPTS * POLL_INTERVAL / 60 )) min against a $(( BACKSTOP_SECONDS / 60 )) min backstop"
 ended_early=$(spot_wait_for_marker "$REGION" "$BUCKET" "$RUN_ID/DONE" "$IID" "$POLL_ATTEMPTS" "$POLL_INTERVAL") || marker_rc=$?
 case "$marker_rc" in
-  0) say "results are up"; done_seen=1 ;;
+  0) spot_marker_is_ours "$BUCKET" "$RUN_ID/DONE" "$RUN_NONCE" || fail "the completion marker is not this run's, so nothing under s3://$BUCKET/$RUN_ID/ is collected"
+     say "results are up"; done_seen=1 ;;
   2) say "instance ended before writing DONE" ;;
 esac
 

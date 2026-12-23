@@ -464,6 +464,49 @@ spot_instance_state() {
     --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || echo unknown
 }
 
+# spot_run_scope OUT: what makes a run's records its own, in one place for every runner.
+#
+# It refuses an OUT that already holds files and prints a nonce for the run id and the completion marker.
+# Three older runners named their S3 prefix after OUT's basename alone and accepted a directory that existed.
+# A second run into the same directory found the first run's marker on its opening poll, downloaded the first
+# run's results as its own and terminated the instance it had just paid for.
+# The reason is on stderr and the status is 1, so the caller stops before any AWS call.
+spot_run_scope() {
+  local out="$1" nonce
+  if [ -e "$out" ] && [ -n "$(ls -A "$out" 2>/dev/null)" ]; then
+    echo "OUT $out already holds files, and a run's records must all be its own; name a new OUT" >&2
+    return 1
+  fi
+  # The name is written into the instance's shell and into S3 keys, so it carries only characters that mean nothing there.
+  if ! [[ "$(basename "$out")" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "OUT's name $(basename "$out") carries characters other than letters, digits, dot, underscore and hyphen" >&2
+    return 1
+  fi
+  # No default from the environment: a nonce the caller chooses can be the one an earlier run wrote.
+  nonce=$(openssl rand -hex 4 2>/dev/null || head -c4 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  if ! [[ "$nonce" =~ ^[0-9a-f]{8}$ ]]; then
+    echo "no source of random bits (openssl and /dev/urandom both refused), so this run's records could not be told from another's" >&2
+    return 1
+  fi
+  printf '%s' "$nonce"
+}
+
+# spot_marker_is_ours BUCKET KEY NONCE: reads the completion marker back and compares its body with this run's nonce.
+#
+# The marker's presence says that some run finished under this key, and only its body says which one.
+# A read that fails is a refusal too, because an unread marker has proved nothing.
+spot_marker_is_ours() {
+  local bucket="$1" key="$2" nonce="$3" says
+  if ! says=$(aws s3 cp "s3://$bucket/$key" - 2>/dev/null | tr -d '[:space:]'); then
+    echo "the completion marker at s3://$bucket/$key could not be read, so it has not been shown to be this run's" >&2
+    return 1
+  fi
+  if [ -z "$nonce" ] || [ "$says" != "$nonce" ]; then
+    echo "the completion marker at s3://$bucket/$key says ${says@Q} and this run's nonce is ${nonce@Q}; that is another run's record" >&2
+    return 1
+  fi
+}
+
 # spot_wait_for_marker polls for a completion key and reports WHY it stopped.
 #
 # Three endings, three exit statuses, because they need different answers and used to arrive as one
