@@ -132,6 +132,15 @@ out="$(bash -c '. "$1"; harness_build "$2" "$3" 120' _ "$LIB" "$R" "$WORK/workbu
 	ok "built with a foreign go.work above the checkout" || bad "a go.work above the checkout reached the build: ${out:0:200}"
 rm -f "$WORK/go.work"
 
+say "an untracked vendor directory does not reach the build"
+# go build reads vendor/ by default, which the launch gate does not compare and the commit does not record.
+# This modules.txt names a module go.mod does not require, so a build that read it would refuse.
+# Mutation that turns it red: drop -mod=readonly from harness_build.
+mkdir -p "$R/vendor" && printf '# example.test/bogus v1.0.0\n## explicit; go 1.22\nexample.test/bogus\n' >"$R/vendor/modules.txt"
+out="$(bash -c '. "$1"; harness_build "$2" "$3" 120' _ "$LIB" "$R" "$WORK/vendorbuilt" 2>&1)" &&
+	ok "built with a foreign vendor directory in the checkout" || bad "a vendor directory reached the build: ${out:0:200}"
+rm -rf "$R/vendor"
+
 echo
 if ((failures)); then
 	echo "check-harness-bin: $failures failure(s)"
