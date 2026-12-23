@@ -59,13 +59,18 @@ const (
 
 // MLTrainingJob condition types and reasons.
 //
-// mltjCondSynced reflects whether the owned Job was synced from spec, and is only ever set to False by markFailed.
+// mltjCondSynced reflects whether the owned Job was synced from spec.
+// markFailed sets it False, and setMLTJPhaseOfJob sets it True again once a conflict or a refused Job is over.
 //
 // mltjCondAdmitted reflects Kueue admission and Job progress, and is set by computeMLTJPhase on every normal reconcile.
 const (
 	mltjCondSynced     = "JobSynced"
 	mltjCondAdmitted   = "Admitted"
 	mltjReasonConflict = "JobConflict"
+	// mltjReasonJobInvalid is a rendered Job the API server refused as invalid.
+	mltjReasonJobInvalid = "JobInvalid"
+	// mltjReasonJobSynced is the JobSynced condition's reason once the job's own Job exists again.
+	mltjReasonJobSynced = "JobSynced"
 )
 
 // unhealthyTaintKey/Value/Effect is the taint the reconciler applies to quarantine a not-ready node so the scheduler stops placing GPU workloads on it.

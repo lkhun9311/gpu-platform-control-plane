@@ -97,6 +97,16 @@ func restartable(mltj *platformv1.MLTrainingJob) bool {
 	return mltj.Spec.Distributed != nil && mltj.Spec.Distributed.MaxRestarts > 0
 }
 
+// restartableEnded reports whether a restartable job's work finished or its restart budget is spent.
+// refuseForeignJob reads the same rule, so a name conflict cannot overwrite the status that says so.
+func restartableEnded(mltj *platformv1.MLTrainingJob) bool {
+	if mltj.Status.Phase == mltjPhaseSucceeded {
+		return true
+	}
+	c := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced)
+	return mltj.Status.Phase == mltjPhaseFailed && c != nil && c.Reason == mltjReasonRestartsExhausted
+}
+
 // reconcileRestartable drives one restartable distributed job through its attempts.
 //
 // Each state is written to status before the action it authorises, so a controller that restarts mid-sequence
@@ -106,11 +116,7 @@ func (r *MLTrainingJobReconciler) reconcileRestartable(ctx context.Context, mltj
 	// to recover once the conflict clears, as it does on the ordinary path.
 	// A terminal job still releases its held ranks: a rank whose node went NotReady before its terminal phase was read is
 	// held until the node is back or fenced, and nothing but this pass would ever release it.
-	if mltj.Status.Phase == mltjPhaseSucceeded {
-		return r.releaseFinished(ctx, mltj)
-	}
-	if c := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced); mltj.Status.Phase == mltjPhaseFailed &&
-		c != nil && c.Reason == mltjReasonRestartsExhausted {
+	if restartableEnded(mltj) {
 		return r.releaseFinished(ctx, mltj)
 	}
 	if len(mltj.Status.Attempts) == 0 {
@@ -141,8 +147,8 @@ func (r *MLTrainingJobReconciler) prepareAttempt(ctx context.Context, mltj *plat
 	}
 	if !ready {
 		if rendezvous != nil {
-			if err := r.setMLTJPhase(ctx, mltj, mltjPhasePending,
-				admittedCondition(metav1.ConditionFalse, "RendezvousServiceUnavailable"), nil, nil, rendezvous); err != nil {
+			if err := r.setMLTJPending(ctx, mltj,
+				admittedCondition(metav1.ConditionFalse, "RendezvousServiceUnavailable"), rendezvous); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -172,8 +178,8 @@ func (r *MLTrainingJobReconciler) prepareAttempt(ctx context.Context, mltj *plat
 	if !attemptOwns(&job, mltj, cur.Number) {
 		// A Job of this name that is not this attempt's: a retired attempt's still being deleted, or a foreign one.
 		// Never adopted and never deleted from here; the barrier that let this attempt start should have made it gone.
-		return ctrl.Result{RequeueAfter: stopPoll}, r.setMLTJPhase(ctx, mltj, mltjPhasePending,
-			admittedCondition(metav1.ConditionFalse, mltjReasonRestarting), nil, nil, rendezvous)
+		return ctrl.Result{RequeueAfter: stopPoll}, r.setMLTJPending(ctx, mltj,
+			admittedCondition(metav1.ConditionFalse, mltjReasonRestarting), rendezvous)
 	}
 	now := metav1.Now()
 	return ctrl.Result{}, r.writeAttempts(ctx, mltj, func(a []platformv1.TrainingAttempt) []platformv1.TrainingAttempt {
@@ -259,7 +265,7 @@ func (r *MLTrainingJobReconciler) runAttempt(ctx context.Context, mltj *platform
 	if job.Status.Ready != nil {
 		readyRanks = new(*job.Status.Ready)
 	}
-	return ctrl.Result{RequeueAfter: requeue}, r.setMLTJPhase(ctx, mltj, phase, cond, admittedAt, readyRanks, rendezvous)
+	return ctrl.Result{RequeueAfter: requeue}, r.setMLTJPhaseOfJob(ctx, mltj, phase, cond, admittedAt, readyRanks, rendezvous)
 }
 
 // discover records the Workload and the nodes of the current attempt's Pods that are not yet recorded.
@@ -587,8 +593,8 @@ func (r *MLTrainingJobReconciler) trigger(ctx context.Context, mltj *platformv1.
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{RequeueAfter: nextStep}, r.setMLTJPhase(ctx, mltj, mltjPhasePending,
-		admittedCondition(metav1.ConditionFalse, mltjReasonRestarting), nil, nil, nil)
+	return ctrl.Result{RequeueAfter: nextStep}, r.setMLTJPending(ctx, mltj,
+		admittedCondition(metav1.ConditionFalse, mltjReasonRestarting), nil)
 }
 
 // stopAttempt retires the attempt's Job and confirms, on uncached reads, that nothing of the attempt is left.
