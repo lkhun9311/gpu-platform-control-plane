@@ -266,6 +266,9 @@ data "aws_iam_policy_document" "ci_image_push" {
       "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload",
       "ecr:PutImage",
+      # Read-only, and what lets a re-run find the image it already pushed.
+      # The repositories are IMMUTABLE, so without it a re-run pushes the same tag again and is refused.
+      "ecr:DescribeImages",
     ]
     # Both repositories, because the gateway is now published by CI too. Scoped to these two rather than
     # ecr:* so the push role cannot write to a repository nobody reviewed.
