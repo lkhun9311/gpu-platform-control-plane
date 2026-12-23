@@ -656,6 +656,9 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring sc
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
 	"$(ACTIONLINT)" -color
+	@# The image build's lookup before it pushes an immutable tag, against stubs, and the push role's grant for it.
+	@# actionlint reads the workflow's syntax; this runs the two build steps it holds.
+	bash hack/test/check-ci-image-lookup.sh
 
 .PHONY: docs-check
 docs-check: ## Check that every name the published docs put in backticks exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.
