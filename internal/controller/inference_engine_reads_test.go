@@ -96,6 +96,23 @@ func autoscaledWithEngines(t *testing.T, c client.Client, r *InferenceDeployment
 			t.Fatal(err)
 		}
 	}
+	// The second reconcile may have started a reading of a Deployment without Pods.
+	// It ends and is dropped here, so the first reading and the first event a test sees belong to the engines created below.
+	if r.reads != nil {
+		idle := func() bool {
+			r.reads.mu.Lock()
+			defer r.reads.mu.Unlock()
+			return !r.reads.inFlight[key]
+		}
+		for deadline := time.Now().Add(10 * time.Second); !idle(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the reading the setup started never finished")
+			}
+		}
+		if _, ok := r.reads.take(key); ok {
+			<-r.reads.events
+		}
+	}
 	var dep appsv1.Deployment
 	if err := c.Get(ctx, key, &dep); err != nil {
 		t.Fatalf("the Deployment was not rendered: %v", err)
@@ -141,7 +158,7 @@ func TestAReconcileDoesNotWaitForItsEngines(t *testing.T) {
 	r := &InferenceDeploymentReconciler{Client: c, Scheme: scheme, Signals: signals, Now: now, reads: newEngineReads()}
 	key := types.NamespacedName{Namespace: "team-a", Name: "slow"}
 	autoscaledWithEngines(t, c, r, key, 1)
-	// The reading the setup's reconciles started is let go, and the next one is due an interval later.
+	// drain waits for the reading of the engines above to finish.
 	drain := func() {
 		t.Helper()
 		select {
