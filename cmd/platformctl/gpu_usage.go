@@ -43,6 +43,8 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	fromS := fs.String("from", "", "start of the period, RFC 3339, inclusive (required)")
 	toS := fs.String("to", "", "end of the period, RFC 3339, exclusive (required)")
 	tenant := fs.String("tenant", "", "only this tenant; empty means every tenant and the unattributed rows")
+	staleAfter := fs.Duration("stale-after", 5*time.Minute,
+		"warn when pods are counted as still running and the meter's last complete list is older than this")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -71,13 +73,20 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	// Read before the rows, so a list the meter commits in between can only make the rows newer than the time shown.
+	// The other order could show a fresh list time beside rows read before it, and hide a stale one.
+	lastList, haveLastList, err := store.LastCompleteList(context.Background())
+	if err != nil {
+		return err
+	}
 	// The tenant and the period are selected in the query, so other tenants' rows and old history are never loaded
 	// and cannot make this tenant's answer fail.
 	ivs, err := store.Intervals(context.Background(), from, to, *tenant)
 	if err != nil {
 		return err
 	}
-	usage, err := gpumeter.Summarize(ivs, from, to, clk.Now())
+	now := clk.Now()
+	usage, err := gpumeter.Summarize(ivs, from, to, now)
 	if err != nil {
 		return err
 	}
@@ -87,6 +96,22 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "GPU-seconds of %s in [%s, %s)\n", store.Resource(),
 		from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if haveLastList {
+		fmt.Fprintf(&b, "last complete list of the meter: %s\n", lastList.Format(time.RFC3339Nano))
+	} else {
+		fmt.Fprintf(&b, "last complete list of the meter: not recorded in this ledger\n")
+	}
+	// PROVISIONAL runs to now on the word of the last list alone, so a meter that stopped keeps adding to it.
+	// The figure is left as the design defines it; what is added is the one fact that lets a reader doubt it.
+	open := 0
+	for _, u := range usage {
+		open += u.Open
+	}
+	if end := earlier(now, to); open > 0 && haveLastList && end.Sub(lastList) > *staleAfter {
+		fmt.Fprintf(&b, "WARNING: %d open pod(s) are counted up to %s, and the meter last listed %s before that; "+
+			"PROVISIONAL after the last list is not backed by any list\n",
+			open, end.UTC().Format(time.RFC3339Nano), end.Sub(lastList).Round(time.Second))
+	}
 	if len(usage) == 0 {
 		// Said out loud, because empty output reads the same as a command that did not run.
 		fmt.Fprintf(&b, "no GPU intervals in %s overlap this period", *path)
@@ -115,6 +140,14 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	}
 	_, err = out.Write(b.Bytes())
 	return err
+}
+
+// earlier is the earlier of two times.
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 // gpuUsageNotes travels with every table, because each column means something a bare number does not say.
