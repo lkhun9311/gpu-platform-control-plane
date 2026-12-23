@@ -282,6 +282,16 @@ def fmt_less(d, spec):
     return "undefined, both failed" if d is None else format(d, spec)
 
 
+def fmt_minus(x, y, spec):
+    """x less y for the block table, or "undefined, both inf" when both are infinite and so neither is lower.
+
+    A failed request is infinitely slow, so a median or a warm p99 can be infinite in both cells, and inf - inf is NaN.
+    """
+    if math.isinf(x) and math.isinf(y):
+        return "undefined, both inf"
+    return format(x - y, spec)
+
+
 def compare_p99(x, y):
     """How x's full p99 stands against y's: same requests, within the spread of repeated runs, lower or higher."""
     if same_tail(x, y):
@@ -401,7 +411,8 @@ def main_2x2(study_dir, capacity, pin_engine):
                 print(f"block | {b} | {n} | MISSING")
                 continue
             print(f"block | {b} | {n} | {fmt_less(p99_less(pp, pa), '+.1f')} | {'same' if same_tail(pp, pa) else 'different'} | "
-                  f"{pp['H'] - pa['H']:+.4f} | {pp['p50'] - pa['p50']:+.1f} | {pp['warm_p99'] - pa['warm_p99']:+.1f} | "
+                  f"{pp['H'] - pa['H']:+.4f} | {fmt_minus(pp['p50'], pa['p50'], '+.1f')} | "
+                  f"{fmt_minus(pp['warm_p99'], pa['warm_p99'], '+.1f')} | "
                   f"{pp['goodput'] - pa['goodput']:+.3f}")
     print("tail | block | policy | budget | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first")
     for (b, p, n), c in sorted(cells.items()):
@@ -479,7 +490,12 @@ def main(argv):
             lines.append(f"P1-P5 {b}: MISSING")
             continue
         judge("P1 hit ratio", b, pa["H"] - lq["H"] >= H_GAIN_MIN, f"H {pa['H']:.4f} against {lq['H']:.4f}")
-        judge("P2 p99 without compulsory misses", b, pa["warm_p99"] < lq["warm_p99"], f"{pa['warm_p99']:.1f} against {lq['warm_p99']:.1f} ms")
+        # "Not below" is P2's registered refutation and stays the verdict; with both tails infinite the line says that
+        # nothing was measured between them, so a reader does not take the FAIL for a measured difference.
+        seen = f"{pa['warm_p99']:.1f} against {lq['warm_p99']:.1f} ms"
+        if math.isinf(pa["warm_p99"]) and math.isinf(lq["warm_p99"]):
+            seen += "; both tails were infinite, so neither is below the other and no difference was measured"
+        judge("P2 p99 without compulsory misses", b, pa["warm_p99"] < lq["warm_p99"], seen)
         if b == "shared-942":
             # A tie at the boundary can leave the count of qualifying rows undecided.
             # That is a refusal, not a PASS or a FAIL, because which rows form the five is not in the evidence.

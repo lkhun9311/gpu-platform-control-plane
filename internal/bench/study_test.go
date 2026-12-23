@@ -209,6 +209,23 @@ var _ = Describe("the GPU-hours-saved study", func() {
 	})
 })
 
+// The pooled-against-dedicated study replays the saved study's traces through the same sender, so only its ID and its
+// two topology arms may differ; a load that drifted would make its cells incomparable with the saved study's.
+// Mutation that turns this red: change any field of its entry, or name an admission mode as an arm.
+var _ = Describe("the pooled-against-dedicated study", func() {
+	It("is registered like the GPU-hours-saved study but for its ID and its topology arms", func() {
+		saved, ok := LookupStudy(StudyGPUHoursSaved)
+		Expect(ok).To(BeTrue())
+		pooled, ok := LookupStudy(StudyPooledDedicated)
+		Expect(ok).To(BeTrue())
+		Expect(pooled.ID).To(Equal("pooled-vs-dedicated-2026-12-12"))
+		Expect(pooled.Arms).To(Equal([]string{"Dedicated2", "Pooled2"}))
+		Expect(pooled.OutputCountRule()).To(Equal(OutputCountEngineTokens))
+		pooled.ID, pooled.Arms = saved.ID, saved.Arms
+		Expect(pooled).To(Equal(saved))
+	})
+})
+
 // The later runs are new studies only so their rows cannot be pooled with the first run's; in every registered field
 // they must be the same.
 // Mutation that turns this red: change any field of a later run's entry.

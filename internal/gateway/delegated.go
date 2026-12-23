@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -52,8 +54,10 @@ const (
 	pickBudget = 2 * time.Second
 	// pickRetryDelay is the pause between two questions, during which an EndpointSlice or a new picker can arrive.
 	pickRetryDelay = 50 * time.Millisecond
-	// pickPatience is how long one picker is waited for while another is ready to be asked.
+	// pickPatience is how long one picker is waited for before another that is ready, or a mode turned off, ends the wait.
 	pickPatience = pickBudget / 4
+	// pickLookAge is how old a look at a deployment's pickers may be for the requests waiting there to share it.
+	pickLookAge = pickRetryDelay / 2
 	// placeRounds is how often a request is placed again because its engine went or the mode changed while it waited for an in-flight slot.
 	placeRounds = 3
 )
@@ -218,8 +222,13 @@ type pickError struct {
 	msg    string
 	// again says that asking once more may end differently.
 	again bool
-	cause error
+	// atOnce says that there is somewhere else to go already, so the pause before asking again would only use up the budget.
+	atOnce bool
+	cause  error
 }
+
+// errPickerLeft is why a wait ended that leavePicker ended.
+var errPickerLeft = errors.New("another picker is ready, or none is asked any more")
 
 func (e *pickError) Error() string {
 	if e.cause != nil {
@@ -273,6 +282,9 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 		if !pe.again {
 			return nil, pe
 		}
+		if pe.atOnce {
+			continue
+		}
 		select {
 		case <-budget.Done():
 			if ctx.Err() != nil {
@@ -309,18 +321,23 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
 	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
 	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
-	at, others := choosePicker(behind(pickers, d.Status.EndpointPickerServiceUID), failed)
+	at := choosePicker(behind(pickers, d.Status.EndpointPickerServiceUID), failed)
 	if !at.IsValid() {
 		return nil, unavailable(name, "has no ready Pod", nil)
 	}
-	if others {
-		var cancel context.CancelFunc
-		budget, cancel = context.WithTimeout(budget, pickPatience)
-		defer cancel()
-	}
-	p, err := s.pickers.ask(ctx, budget, at, name+"."+b.Namespace+".svc", name, r, body)
+	wait, leave := context.WithCancelCause(budget)
+	defer leave(nil)
+	// Nothing runs for a picker that answers in time, which is nearly every question.
+	// It gets its own copy of failed, because it may still be looking when this question's outcome is written there.
+	seen := maps.Clone(failed)
+	impatient := time.AfterFunc(pickPatience, func() { s.leavePicker(wait, leave, b, at, seen) })
+	defer impatient.Stop()
+	p, err := s.pickers.ask(ctx, wait, at, name+"."+b.Namespace+".svc", name, r, body)
 	if err != nil {
 		failed[at] = true
+		if pe, ok := errors.AsType[*pickError](err); ok {
+			pe.atOnce = errors.Is(context.Cause(wait), errPickerLeft)
+		}
 		return nil, err
 	}
 	addr, err := netip.ParseAddrPort(p.answer)
@@ -338,11 +355,91 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 	return p, nil
 }
 
-// choosePicker is the ready picker to ask, and whether another that has not failed this request is ready too.
+// leavePicker ends the wait for the picker at one address once there is somewhere better to go: another ready picker that has not failed this request, or a mode turned off.
+// While there is neither, a slow picker keeps the whole budget, because it is the only one that can answer.
+func (s *Server) leavePicker(wait context.Context, leave context.CancelCauseFunc, b *BackendRef, at netip.AddrPort, failed map[netip.AddrPort]bool) {
+	for {
+		var d platformv1.InferenceDeployment
+		if s.Client.Get(wait, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d) == nil {
+			// The mode first, because the look at the pickers can take a while and a mode turned off needs none.
+			elsewhere := delegationOf(&d) != delegationInForce
+			if !elsewhere {
+				pickers, err := s.pickerLook.at(wait, s, b.Namespace, b.Name+platformv1.EndpointPickerSuffix)
+				elsewhere = err == nil && slices.ContainsFunc(behind(pickers, d.Status.EndpointPickerServiceUID), func(e endpoint) bool {
+					return e.ready && e.addr != at && !failed[e.addr]
+				})
+			}
+			if elsewhere {
+				leave(errPickerLeft)
+				return
+			}
+		}
+		select {
+		case <-wait.Done():
+			return
+		case <-time.After(pickRetryDelay):
+		}
+	}
+}
+
+// pickerLooks is the last look at each deployment's pickers, for the requests waiting there to share.
+//
+// Listing walks every cached EndpointSlice of the namespace, and a busy picker that stalls has many requests waiting for it at once.
+type pickerLooks struct {
+	mu   sync.Mutex
+	last map[types.NamespacedName]*pickerLook
+}
+
+type pickerLook struct {
+	// used is when a request last asked for this look, under pickerLooks.mu.
+	used time.Time
+
+	// mu is one deployment's, so a slow look keeps no other deployment's requests waiting.
+	mu      sync.Mutex
+	taken   time.Time
+	pickers []endpoint
+}
+
+// of is the shared look at one picker Service, made if there is none.
+func (l *pickerLooks) of(key types.NamespacedName) *pickerLook {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// The unused ones go for every deployment and not only this one, so a deleted one is not kept for good.
+	maps.DeleteFunc(l.last, func(_ types.NamespacedName, k *pickerLook) bool { return time.Since(k.used) > pickBudget })
+	if l.last == nil {
+		l.last = map[types.NamespacedName]*pickerLook{}
+	}
+	k, ok := l.last[key]
+	if !ok {
+		k = &pickerLook{}
+		l.last[key] = k
+	}
+	k.used = time.Now()
+	return k
+}
+
+// at is the endpoints of a picker Service, at most pickLookAge old.
+// Requests that come at once wait for one look.
+func (l *pickerLooks) at(ctx context.Context, s *Server, namespace, service string) ([]endpoint, error) {
+	k := l.of(types.NamespacedName{Namespace: namespace, Name: service})
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if began := time.Now(); began.Sub(k.taken) > pickLookAge {
+		pickers, err := s.endpointsOf(ctx, namespace, service)
+		if err != nil {
+			return nil, err
+		}
+		k.taken, k.pickers = began, pickers
+	}
+	// A copy, because behind filters in place.
+	return slices.Clone(k.pickers), nil
+}
+
+// choosePicker is the ready picker to ask, or none.
 //
 // Two are ready while one replaces the other.
 // Every request prefers the same one, so that all of them meet the same prefix index, and turns to the other when that one gives no usable answer: a Pod that is gone stays listed for a while, and one that is going may know engines that are gone.
-func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.AddrPort, others bool) {
+func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) netip.AddrPort {
 	var ready []netip.AddrPort
 	for _, e := range pickers {
 		if e.ready {
@@ -350,7 +447,7 @@ func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.
 		}
 	}
 	if len(ready) == 0 {
-		return netip.AddrPort{}, false
+		return netip.AddrPort{}
 	}
 	slices.SortFunc(ready, netip.AddrPort.Compare)
 	fresh := slices.DeleteFunc(slices.Clone(ready), func(a netip.AddrPort) bool { return failed[a] })
@@ -359,7 +456,7 @@ func choosePicker(pickers []endpoint, failed map[netip.AddrPort]bool) (at netip.
 		clear(failed)
 		fresh = ready
 	}
-	return fresh[0], len(fresh) > 1
+	return fresh[0]
 }
 
 // confirmPick checks that the picked address is a ready endpoint of this deployment, and records whose it is.

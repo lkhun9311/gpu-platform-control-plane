@@ -26,6 +26,11 @@ How much load does one A10G running vLLM take before its time to first token (TT
 No request was rejected or failed in any stage of either session.
 Cost at the Spot price recorded before launch ($0.5895/h), over the measured window: $0.1661 per 1M output tokens at 8 req/s over the 50 s pilot window, and $0.1577 over the 135 s window of the saturation stage, which did not hold ([cost report](../../experiments/a10g-capacity/cost/REPORT.md)).
 
+**Correction, 2026-12-23.**
+Those two figures count the tokens of the requests that arrived in the window, whenever they finished.
+Estimating the tokens emitted inside the window from the client's first and last content times instead gives $0.1624 (both sessions) for the pilot window and $0.1562 (session 2) and $0.1560 (session 3) for the saturation window: 2.2% to 2.3% and 0.9% to 1.1% lower, and no reading above changes.
+The difference is large only where the card did not keep up, which this page does not quote: the cost report's overload row was $0.1063 by arrival and is $0.1516 and $0.1520 as emitted, and its "output tok/s" there was the 1,540.3 tok/s of the arrivals, not the about 1,080 tok/s the client received in that window.
+
 ## What this does not show
 
 - A maximum A10G capacity: one model, one prompt shape, one engine profile.

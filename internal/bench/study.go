@@ -438,6 +438,12 @@ const (
 	// It is the repeat's registration with its own ID, counted by the engine's tokens, which is what its SLO counts.
 	StudyGPUHoursSaved = "gpu-hours-saved-2026-12-12"
 
+	// StudyPooledDedicated replays the GPU-hours-saved study's three traces on two cards at once, as one card per
+	// tenant and as both tenants over both cards, docs/superpowers/specs/2026-12-12-pooled-vs-dedicated-registration.md.
+	// Its arms are topologies, not admission modes: every engine runs Off, and the arm says which tenant reaches which
+	// engine, so a row filed under the saved study's ID could not say which of the two it came from.
+	StudyPooledDedicated = "pooled-vs-dedicated-2026-12-12"
+
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
 	// "v26".
@@ -1344,7 +1350,24 @@ func init() {
 	saved.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
 	saved.OutputCount = OutputCountEngineTokens
 	studies[StudyGPUHoursSaved] = saved
+	// The same load and count as the saved study, so its rows are comparable with that study's shared and solo cells;
+	// only the arms differ, because here the arm is the topology.
+	pooled := saved
+	pooled.ID = StudyPooledDedicated
+	pooled.Arms = []string{ArmDedicated2, ArmPooled2}
+	pooledFrozen := *repeat.Frozen
+	pooled.Frozen = &pooledFrozen
+	pooled.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
+	studies[StudyPooledDedicated] = pooled
 }
+
+// The two topologies of StudyPooledDedicated.
+// ArmDedicated2 gives each tenant one engine on its own card; ArmPooled2 gives both tenants both engines, routed by
+// LeastQueue.
+const (
+	ArmDedicated2 = "Dedicated2"
+	ArmPooled2    = "Pooled2"
+)
 
 // LookupStudy returns the study with this ID.
 //
