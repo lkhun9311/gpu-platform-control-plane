@@ -293,6 +293,30 @@ var _ = Describe("the usage ledger", func() {
 		Expect(string(out)).NotTo(ContainSubstring(`\u0000`))
 	})
 
+	// A replacement is three bytes where the control character was one, so the bound is applied to what is stored.
+	// Mutation that turns this red: replace the control characters after the cut without cutting again.
+	It("keeps a model name of control characters within the bound", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, strings.Replace(streamBody, testModel, strings.Repeat(`\u0001`, usage.MaxIDBytes+10), 1), "")
+		rows(1)
+		page, err := store.After(context.Background(), 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].Model).To(Equal(strings.Repeat("�", usage.MaxIDBytes/3)))
+	})
+
+	// The request id is what the caller and the upstream correlate on, so it is stored as it was sent.
+	// Mutation that turns this red: bound the request id with boundModel.
+	It("stores a request id with a tab as the caller sent it", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, streamBody, "a\tb")
+		rows(1)
+		page, err := store.After(context.Background(), 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].RequestID).To(Equal("a\tb"))
+	})
+
 	// The engine served the model the caller named, so its price is that name's, however much of the name the record
 	// keeps.
 	// The cut name may be priced differently or not at all, and either way the cost would not be what was served.

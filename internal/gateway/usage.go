@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -188,24 +189,38 @@ func (s *Server) startUsage(w http.ResponseWriter) (*usageTrace, http.ResponseWr
 	return t, cw
 }
 
-// boundID keeps a caller-supplied string within what a record may hold and what every reader of the ledger can store.
+// boundID keeps a caller-supplied string within what a record may hold.
 // The request id comes from a header and the model from the body, so either can be as long as the caller likes.
-// A JSON body can also spell any control character, and a reader that copies the export into a text column of another
-// database cannot hold a NUL, so one such record would stop that reader at the page that carries it.
-// Each control character becomes U+FFFD before the cut, so the stored name still shows where one stood.
 func boundID(s string) string {
-	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
-		s = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return unicode.ReplacementChar
-			}
-			return r
-		}, s)
-	}
 	if len(s) <= usage.MaxIDBytes {
 		return s
 	}
 	return strings.ToValidUTF8(s[:usage.MaxIDBytes], "")
+}
+
+// boundModel is boundID for a model name, which must also be storable by every reader of the ledger.
+// A JSON body can spell any control character, and a reader that copies the export into a text column of another
+// database cannot hold a NUL, so one such record would stop that reader at the page that carries it.
+// Each control character becomes U+FFFD, so the stored name still shows where one stood.
+// The request id is left as the caller sent it, because it is what the caller and the upstream correlate on.
+// The name is cut first and the copy stops at the bound, so a long name costs at most one bounded allocation.
+func boundModel(m string) string {
+	m = boundID(m)
+	if strings.IndexFunc(m, unicode.IsControl) < 0 {
+		return m
+	}
+	var b strings.Builder
+	b.Grow(usage.MaxIDBytes)
+	for _, r := range m {
+		if unicode.IsControl(r) {
+			r = unicode.ReplacementChar
+		}
+		if b.Len()+utf8.RuneLen(r) > usage.MaxIDBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (u *usageTrace) identify(rid string) {
@@ -222,7 +237,7 @@ func (u *usageTrace) tenant(t string) {
 
 func (u *usageTrace) model(m string) {
 	if u != nil {
-		u.rec.Model, u.servedModel = boundID(m), m
+		u.rec.Model, u.servedModel = boundModel(m), m
 	}
 }
 
