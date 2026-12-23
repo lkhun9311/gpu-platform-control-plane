@@ -128,6 +128,11 @@ g -C "$R" checkout -q main
 echo 'package internal // edited' >"$R/internal/a.go"
 expect "an uncommitted change to the images' source" 1 "uncommitted changes to the images' source or CRDs" HEAD
 g -C "$R" checkout -q -- internal/a.go
+# go build compiles an untracked file in a package directory too, so an untracked source file is refused like an edit.
+# Mutation that turns it red: compare tracked files only.
+echo 'package internal // new' >"$R/internal/b.go"
+expect "an untracked file in the images' source" 1 "uncommitted changes to the images' source or CRDs" HEAD
+rm -f "$R/internal/b.go"
 expect "a clean working tree" 0 "deploys main's" HEAD
 
 say "main moved, and CI has not recorded it yet"
@@ -251,6 +256,10 @@ judge() {
 		bad "$name: wanted $want_rc with '$want', got $rc: $(head -3 <<<"$out")"
 	fi
 }
+# The runner's Python may be older than 3.12, which first accepted an f-string whose expression reuses its own quote.
+# Mutation that turns it red: write a double-quoted string inside one of the judge's f-strings.
+nested="$(awk '/^deploy_cluster_runs\(\)/,/^}/' "$LIB" | grep -nE 'f"[^"]*\{[^}]*"' || true)"
+[[ -z "$nested" ]] && ok "no f-string in the judge reuses its own quote" || bad "an f-string Python 3.11 cannot parse: $nested"
 judge "synced at the gated commit and running its images" 0 "runs the images $sha pins"
 judge "the gateway Application synced at another commit" 1 "gpu-platform-gateway is Synced/Healthy at aaaa" \
 	app:gpu-platform-gateway:revision=aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee

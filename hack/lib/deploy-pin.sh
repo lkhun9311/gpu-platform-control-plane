@@ -146,7 +146,9 @@ deploy_launch_gate() {
     return 1
   }
   if [[ "$1" == HEAD ]]; then
-    git diff --quiet HEAD -- "${DEPLOY_IMAGE_INPUTS[@]}" config/crd || rc=$?
+    # go build also compiles an untracked file in a package's directory, so untracked files count as changes.
+    why="$(git status --porcelain --untracked-files=all -- "${DEPLOY_IMAGE_INPUTS[@]}" config/crd 2>&1)" || rc=2
+    ((rc == 2)) || [[ -z "$why" ]] || rc=1
     ((rc == 0)) || {
       ((rc == 1)) && echo "the checkout has uncommitted changes to the images' source or CRDs, which the harness would be built from" ||
         echo "could not compare the working tree with HEAD"
@@ -269,7 +271,8 @@ for container, key, value, ref in (("manager", "control-plane", "controller-mana
         name = p["metadata"].get("name", "?")
         image = next((c.get("imageID") or "" for c in st.get("containerStatuses") or [] if c.get("name") == container), "")
         if not image.endswith(digest):
-            reasons.append(f"{name} runs {image or "no started " + container + " container"}, not {ref}")
+            shown = image or "no started %s container" % container
+            reasons.append(f"{name} runs {shown}, not {ref}")
         elif any(c.get("type") == "Ready" and c.get("status") == "True" for c in st.get("conditions") or []):
             ready += 1
     if not ready:
