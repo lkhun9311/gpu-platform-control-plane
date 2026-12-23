@@ -219,8 +219,13 @@ type pickError struct {
 	msg    string
 	// again says that asking once more may end differently.
 	again bool
-	cause error
+	// atOnce says that there is somewhere else to go already, so the pause before asking again would only use up the budget.
+	atOnce bool
+	cause  error
 }
+
+// errPickerLeft is why a wait ended that leavePicker ended.
+var errPickerLeft = errors.New("another picker is ready, or none is asked any more")
 
 func (e *pickError) Error() string {
 	if e.cause != nil {
@@ -274,6 +279,9 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 		if !pe.again {
 			return nil, pe
 		}
+		if pe.atOnce {
+			continue
+		}
 		select {
 		case <-budget.Done():
 			if ctx.Err() != nil {
@@ -314,8 +322,8 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 	if !at.IsValid() {
 		return nil, unavailable(name, "has no ready Pod", nil)
 	}
-	wait, leave := context.WithCancel(budget)
-	defer leave()
+	wait, leave := context.WithCancelCause(budget)
+	defer leave(nil)
 	// Nothing runs for a picker that answers in time, which is nearly every question.
 	// It gets its own copy of failed, because it may still be looking when this question's outcome is written there.
 	seen := maps.Clone(failed)
@@ -324,6 +332,9 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 	p, err := s.pickers.ask(ctx, wait, at, name+"."+b.Namespace+".svc", name, r, body)
 	if err != nil {
 		failed[at] = true
+		if pe, ok := errors.AsType[*pickError](err); ok {
+			pe.atOnce = errors.Is(context.Cause(wait), errPickerLeft)
+		}
 		return nil, err
 	}
 	addr, err := netip.ParseAddrPort(p.answer)
@@ -343,7 +354,7 @@ func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.R
 
 // leavePicker ends the wait for the picker at one address once there is somewhere better to go: another ready picker that has not failed this request, or a mode turned off.
 // While there is neither, a slow picker keeps the whole budget, because it is the only one that can answer.
-func (s *Server) leavePicker(wait context.Context, leave context.CancelFunc, b *BackendRef, at netip.AddrPort, failed map[netip.AddrPort]bool) {
+func (s *Server) leavePicker(wait context.Context, leave context.CancelCauseFunc, b *BackendRef, at netip.AddrPort, failed map[netip.AddrPort]bool) {
 	for {
 		var d platformv1.InferenceDeployment
 		if s.Client.Get(wait, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d) == nil {
@@ -352,7 +363,7 @@ func (s *Server) leavePicker(wait context.Context, leave context.CancelFunc, b *
 				return e.ready && e.addr != at && !failed[e.addr]
 			})
 			if delegationOf(&d) != delegationInForce || err == nil && elsewhere {
-				leave()
+				leave(errPickerLeft)
 				return
 			}
 		}

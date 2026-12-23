@@ -36,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
@@ -608,6 +609,32 @@ var _ = Describe("delegated traffic", func() {
 				Expect(s.Client.Update(ctx, got)).To(Succeed())
 			})
 			Expect(send().Body.String()).To(Equal("the-service"))
+		})
+
+		// A pause here would outlast the budget, and the request would be refused with somewhere to go.
+		// Mutation that turns this red: pause after leaving a picker as after any other failure.
+		It("is left at once when the mode is turned off with less than one pause to go", func() {
+			start(startPicker(silent))
+			under, off := s.Client, sync.Once{}
+			// Only the look that runs while the picker is waited for has the budget's deadline.
+			s.Client = interceptor.NewClient(under.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if end, ok := ctx.Deadline(); ok {
+						off.Do(func() {
+							defer GinkgoRecover()
+							time.Sleep(time.Until(end) - pickRetryDelay*4/5)
+							got := &platformv1.InferenceDeployment{}
+							Expect(under.Get(context.Background(), client.ObjectKeyFromObject(infd), got)).To(Succeed())
+							got.Spec.EndpointSelection = ""
+							Expect(under.Update(context.Background(), got)).To(Succeed())
+						})
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			rr := send()
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+			Expect(rr.Body.String()).To(Equal("the-service"))
 		})
 
 		// Mutation that turns this red: give the only picker no more time than one of two gets.
