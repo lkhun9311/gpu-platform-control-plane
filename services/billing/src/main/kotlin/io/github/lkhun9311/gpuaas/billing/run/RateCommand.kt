@@ -47,8 +47,21 @@ class RateCommand(
 
     override fun run(args: ApplicationArguments) {
         val planned = plan(args, props, clock)
-        // The run's own day goes first, so a backlog of earlier windows cannot use up the Pod's deadline before it.
-        for (params in planned + owed(args, planned)) {
+        // The run's own day goes first, so a backlog of earlier windows cannot use up the Pod's deadline before it, and a
+        // failure to read that backlog cannot keep the day from being rated.
+        launch(planned)
+        val earlier = try {
+            owed(args, planned)
+        } catch (e: Exception) {
+            log.error("the earlier windows that are still open could not be read", e)
+            failed++
+            emptyList()
+        }
+        launch(earlier)
+    }
+
+    private fun launch(jobs: List<RateParams>) {
+        for (params in jobs) {
             try {
                 val exec = launcher.launch(params)
                 log.info("rateUsageJob {} ended {}", params, exec.status)

@@ -29,6 +29,9 @@ import org.springframework.batch.core.Job
 import org.springframework.batch.core.launch.JobLauncher
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.DefaultApplicationArguments
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.SingleConnectionDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -288,6 +291,29 @@ class OpenWindowRecoveryTest : PostgresTest() {
 
         assertThatThrownBy { TransactionTemplate(txm).executeWithoutResult { store.lockReconciled(key, 1, compared) } }
             .hasMessageContaining("another run wrote lines")
+    }
+
+    // Mutation that turns this red: read the earlier windows before the day is launched.
+    @Test
+    fun `a backlog that cannot be read does not keep the day from being rated`() {
+        val (from, to) = day(8)
+        fake.set("backlog", rows(from, 3))
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 909, "1400")
+        val broken = JdbcTemplate(SingleConnectionDataSource("jdbc:postgresql://localhost:1/none", true))
+        val cmd = RateCommand(
+            rateLauncher,
+            BillingProperties(
+                controlApi = BillingProperties.ControlApi("dns:///x:1", "u", "p"),
+                run = BillingProperties.Run(enabled = true, tenants = listOf("backlog"), priceVersion = 1),
+            ),
+            Clock.fixed(to.plus(Duration.ofMinutes(150)), ZoneOffset.UTC),
+            InvoiceStore(JdbcClient.create(broken), broken),
+        )
+
+        cmd.run(DefaultApplicationArguments())
+
+        assertThat(cmd.exitCode).isEqualTo(1)
+        assertThat(store.find(InvoiceKey("backlog", from, to))!!.final).isTrue()
     }
 
     @Test
