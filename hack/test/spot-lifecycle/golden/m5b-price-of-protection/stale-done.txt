@@ -40,6 +40,7 @@ harness checksum: user-data matches the uploaded binary
 == i-0stub is terminated
 FAIL: no completion marker after 160 polls; the run either is still going or hung, and i-0stub has been terminated
 --- files
+./.run-claim
 ./benchharness
 ./instance-id
 ./launch-errors.txt

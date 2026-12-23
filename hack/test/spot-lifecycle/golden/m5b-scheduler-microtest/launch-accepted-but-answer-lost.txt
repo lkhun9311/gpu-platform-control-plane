@@ -38,6 +38,7 @@ aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0orphan --cl
 == i-0orphan is terminated
 FAIL: no results were written; <OUT>/log.txt may say why
 --- files
+./.run-claim
 ./instance-id
 ./launch-errors.txt
 ./microtest.py

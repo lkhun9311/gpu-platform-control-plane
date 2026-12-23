@@ -482,10 +482,22 @@ spot_run_scope() {
     echo "OUT's name $(basename "$out") carries characters other than letters, digits, dot, underscore and hyphen" >&2
     return 1
   fi
+  # The payload is rendered by replacing placeholders one after another, and a name that holds one would be rewritten
+  # by a later replacement, so the instance and the wrapper would use two prefixes.
+  if [[ "$(basename "$out")" == *PLACEHOLDER* ]]; then
+    echo "OUT's name $(basename "$out") holds the word PLACEHOLDER, which the payload's rendering would rewrite" >&2
+    return 1
+  fi
   # No default from the environment: a nonce the caller chooses can be the one an earlier run wrote.
   nonce=$(openssl rand -hex 4 2>/dev/null || head -c4 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
   if ! [[ "$nonce" =~ ^[0-9a-f]{8}$ ]]; then
     echo "no source of random bits (openssl and /dev/urandom both refused), so this run's records could not be told from another's" >&2
+    return 1
+  fi
+  # The directory is claimed with a file that only one run can create.
+  # Two runs started in the same second share the default name, and both saw an empty directory above.
+  if ! mkdir -p "$out" || ! (set -o noclobber; printf '%s\n' "$nonce" >"$out/.run-claim") 2>/dev/null; then
+    echo "OUT $out was claimed by another run a moment ago, or cannot be written; name a new OUT" >&2
     return 1
   fi
   printf '%s' "$nonce"

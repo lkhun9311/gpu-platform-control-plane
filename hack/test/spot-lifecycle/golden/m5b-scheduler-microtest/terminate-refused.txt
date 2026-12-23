@@ -39,6 +39,7 @@ STILL running AND BILLING. Terminate it by hand:
   aws ec2 terminate-instances --region ap-northeast-2 --instance-ids i-0stub
 TERMINATION UNCONFIRMED for i-0stub
 --- files
+./.run-claim
 ./instance-id
 ./launch-errors.txt
 ./log.txt

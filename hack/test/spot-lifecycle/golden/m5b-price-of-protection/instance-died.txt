@@ -42,6 +42,7 @@ harness checksum: user-data matches the uploaded binary
 == i-0stub is terminated
 FAIL: the instance was terminated before it wrote its completion marker; <OUT>/log.txt is whatever it managed to upload
 --- files
+./.run-claim
 ./benchharness
 ./instance-id
 ./launch-errors.txt

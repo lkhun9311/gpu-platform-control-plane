@@ -33,6 +33,7 @@ harness checksum: user-data matches the uploaded binary
 == i-0dup is terminated
 FAIL: a launch in ap-northeast-2a was refused as a duplicate of an earlier request under the same token; whatever that earlier request created has been terminated. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./benchharness
 ./launch-errors.txt
 ./pop.py

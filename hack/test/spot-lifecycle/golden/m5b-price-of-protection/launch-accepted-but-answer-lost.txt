@@ -52,6 +52,7 @@ default-fcfs           engine default       2048     1
 == terminating i-0orphan
 == i-0orphan is terminated
 --- files
+./.run-claim
 ./benchharness
 ./evidence.tgz
 ./evidence/raw-stub-1.jsonl

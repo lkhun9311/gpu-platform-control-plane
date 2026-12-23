@@ -24,9 +24,17 @@ trap 'rm -rf "$W"' EXIT
   [[ "$a" =~ ^[0-9a-f]{8}$ && "$b" =~ ^[0-9a-f]{8}$ && "$a" != "$b" ]] || { echo "FAIL: two scopes drew [$a] and [$b]"; exit 1; }
   out=$(spot_run_scope "$W/held" 2>&1) && { echo "FAIL: an OUT that holds a file was accepted: $out"; exit 1; }
   [[ "$out" == *"already holds files"* ]] || { echo "FAIL: the refusal does not say why: $out"; exit 1; }
-  out=$(RUN_NONCE=deadbeef spot_run_scope "$W/empty") || exit 1
+  out=$(RUN_NONCE=deadbeef spot_run_scope "$W/env") || exit 1
   [[ "$out" != deadbeef ]] || { echo "FAIL: a nonce from the environment was taken"; exit 1; }
   spot_run_scope "$W/a name; id" >/dev/null 2>&1 && { echo "FAIL: an OUT whose name carries shell characters was accepted"; exit 1; }
+  spot_run_scope "$W/run-RUN_NONCE_PLACEHOLDER" >/dev/null 2>&1 && { echo "FAIL: an OUT whose name holds a placeholder was accepted"; exit 1; }
+  # Two runs that both saw the directory empty: the second finds the first one's claim and nothing else.
+  [[ "$(cat "$W/empty/.run-claim")" == "$a" ]] || { echo "FAIL: the claim does not hold the run's nonce"; exit 1; }
+  mkdir -p "$W/raced"; ls() { :; }
+  c=$(spot_run_scope "$W/raced") || { echo "FAIL: the first of two racing runs was refused"; exit 1; }
+  d=$(spot_run_scope "$W/raced" 2>&1) && { echo "FAIL: two runs claimed one directory: $c and $d"; exit 1; }
+  unset -f ls
+  [[ "$d" == *"claimed by another run"* ]] || { echo "FAIL: the lost race is not named: $d"; exit 1; }
   aws() { case "$*" in *"/ours/DONE -") echo "$a" ;; *"/theirs/DONE -") echo done ;; *"/empty/DONE -") : ;; *) return 1 ;; esac; }
   spot_marker_is_ours b ours/DONE "$a" || { echo "FAIL: this run's own marker was refused"; exit 1; }
   spot_marker_is_ours b theirs/DONE "$a" 2>/dev/null && { echo "FAIL: a marker with another body was accepted"; exit 1; }

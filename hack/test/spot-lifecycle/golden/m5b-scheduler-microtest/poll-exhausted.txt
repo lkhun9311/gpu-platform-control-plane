@@ -32,6 +32,7 @@ aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0stub --cli-
 == i-0stub is terminated
 FAIL: no completion marker after 120 polls; the run either is still going or hung, and i-0stub has been terminated
 --- files
+./.run-claim
 ./instance-id
 ./launch-errors.txt
 ./log.txt

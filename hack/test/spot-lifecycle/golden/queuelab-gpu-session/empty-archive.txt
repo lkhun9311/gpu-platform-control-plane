@@ -49,6 +49,7 @@ queuelabrun checksum: user-data matches the uploaded binary
 == i-0stub is terminated
 FAIL: no session archive was written; <OUT>/log.txt may say why
 --- files
+./.run-claim
 ./commit.txt
 ./instance-id
 ./launch-errors.txt

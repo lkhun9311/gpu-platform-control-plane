@@ -42,6 +42,7 @@ harness checksum: user-data matches the uploaded binary
 == i-0stub is terminated
 FAIL: no evidence archive was written; <OUT>/log.txt may say why
 --- files
+./.run-claim
 ./benchharness
 ./evidence.tgz
 ./instance-id

@@ -67,6 +67,7 @@ queuelabrun checksum: user-data matches the uploaded binary
 == terminating i-0stub
 == i-0stub is terminated
 --- files
+./.run-claim
 ./commit.txt
 ./instance-id
 ./launch-errors.txt

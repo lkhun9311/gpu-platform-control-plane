@@ -29,6 +29,7 @@ queuelabrun checksum: user-data matches the uploaded binary
 == trying ap-northeast-2c (subnet-ap-northeast-2c)
 FAIL: no zone had Spot capacity for g5.12xlarge. At a placement score of 3 that is a normal answer rather than a fault: try again, or raise MAX_SPOT_PRICE. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./launch-errors.txt
 ./queuelabrun
 ./source.tgz

@@ -40,6 +40,7 @@ TERMINATION UNCONFIRMED for i-0stub: still unknown after an accepted terminate c
   aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0stub
 TERMINATION UNCONFIRMED for i-0stub
 --- files
+./.run-claim
 ./instance-id
 ./launch-errors.txt
 ./log.txt

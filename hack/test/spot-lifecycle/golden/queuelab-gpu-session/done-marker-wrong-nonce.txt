@@ -37,6 +37,7 @@ queuelabrun checksum: user-data matches the uploaded binary
 the completion marker at s3://stub-bucket/run-<NONCE>/DONE says 'deadbeef' and this run's nonce is '<NONCE>'; that is another run's record
 FAIL: the completion marker is not this run's, so nothing under s3://stub-bucket/run-<NONCE>/ is collected
 --- files
+./.run-claim
 ./instance-id
 ./launch-errors.txt
 ./queuelabrun

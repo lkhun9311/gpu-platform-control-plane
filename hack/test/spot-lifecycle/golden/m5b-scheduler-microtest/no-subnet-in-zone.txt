@@ -38,6 +38,7 @@ aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0stub --cli-
 == terminating i-0stub
 == i-0stub is terminated
 --- files
+./.run-claim
 ./instance-id
 ./launch-errors.txt
 ./log.txt

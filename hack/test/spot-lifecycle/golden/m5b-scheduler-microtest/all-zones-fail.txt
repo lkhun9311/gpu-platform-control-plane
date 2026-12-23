@@ -23,6 +23,7 @@ user-data: matches the copy saved in the run directory
 == trying ap-northeast-2c (subnet-ap-northeast-2c)
 FAIL: no zone would launch g5.xlarge; see <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./launch-errors.txt
 ./microtest.py
 ./termination.txt

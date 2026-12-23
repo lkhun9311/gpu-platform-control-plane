@@ -63,6 +63,7 @@ default-fcfs           engine default       2048     1
 == terminating i-0stub
 == i-0stub is terminated
 --- files
+./.run-claim
 ./benchharness
 ./evidence.tgz
 ./evidence/raw-stub-1.jsonl

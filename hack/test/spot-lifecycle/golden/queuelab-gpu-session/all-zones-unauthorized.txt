@@ -25,6 +25,7 @@ queuelabrun checksum: user-data matches the uploaded binary
 == trying ap-northeast-2a (subnet-ap-northeast-2a)
 FAIL: every zone refused g5.12xlarge with UnauthorizedOperation, not for want of capacity. An explicit deny in service_control_policy/p-stub01 blocks ec2:RunInstances for this instance type, and an SCP is not something an account administrator can override. Check which families the policy allows before choosing another type. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./launch-errors.txt
 ./queuelabrun
 ./source.tgz
