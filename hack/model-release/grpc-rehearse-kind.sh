@@ -682,7 +682,8 @@ for _ in $(seq 1 90); do
 done
 [ -n "$rotated" ] || die "the rotated certificate was never served"
 [ "$now" = "$(openssl x509 -noout -serial -in "$WORK/tls.crt")" ] || die "the port serves a certificate that is not the rotated one"
-answers || die "the client does not accept the rotated certificate"
+# The probe that saw the new certificate can have ended the port-forward, as every bare connection above can.
+forward && answers || die "the client does not accept the rotated certificate"
 [ "$(restarts)" = "$BEFORE" ] || die "the API restarted during the rotation"
 record rotated_certificate_served_without_restart true
 
