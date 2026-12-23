@@ -519,6 +519,8 @@ session-refusals: ## Check what gpu-session.sh refuses before it spends anything
 session-manifest: ## Check that a campaign leaves an attempt history.
 	@# Deleting the whole manifest block left every other check green, refusals test included.
 	./hack/gpu-session-manifest-test.sh
+	@# A deadline registered just before a later step failed was left behind, and the teardown then counted it as a leftover.
+	bash hack/test/check-gpu-deadline-is-released.sh
 
 .PHONY: spot-lifecycle
 spot-lifecycle: ## Replay every paid runner against recording stubs and diff the call transcripts.
