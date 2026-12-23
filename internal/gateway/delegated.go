@@ -361,11 +361,15 @@ func (s *Server) leavePicker(wait context.Context, leave context.CancelCauseFunc
 	for {
 		var d platformv1.InferenceDeployment
 		if s.Client.Get(wait, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d) == nil {
-			pickers, err := s.pickerLook.at(wait, s, b.Namespace, b.Name+platformv1.EndpointPickerSuffix)
-			elsewhere := slices.ContainsFunc(behind(pickers, d.Status.EndpointPickerServiceUID), func(e endpoint) bool {
-				return e.ready && e.addr != at && !failed[e.addr]
-			})
-			if delegationOf(&d) != delegationInForce || err == nil && elsewhere {
+			// The mode first, because the look at the pickers can take a while and a mode turned off needs none.
+			elsewhere := delegationOf(&d) != delegationInForce
+			if !elsewhere {
+				pickers, err := s.pickerLook.at(wait, s, b.Namespace, b.Name+platformv1.EndpointPickerSuffix)
+				elsewhere = err == nil && slices.ContainsFunc(behind(pickers, d.Status.EndpointPickerServiceUID), func(e endpoint) bool {
+					return e.ready && e.addr != at && !failed[e.addr]
+				})
+			}
+			if elsewhere {
 				leave(errPickerLeft)
 				return
 			}
@@ -383,36 +387,52 @@ func (s *Server) leavePicker(wait context.Context, leave context.CancelCauseFunc
 // Listing walks every cached EndpointSlice of the namespace, and a busy picker that stalls has many requests waiting for it at once.
 type pickerLooks struct {
 	mu   sync.Mutex
-	last map[types.NamespacedName]pickerLook
+	last map[types.NamespacedName]*pickerLook
 }
 
 type pickerLook struct {
+	// used is when a request last asked for this look, under pickerLooks.mu.
+	used time.Time
+
+	// mu is one deployment's, so a slow look keeps no other deployment's requests waiting.
+	mu      sync.Mutex
 	taken   time.Time
 	pickers []endpoint
 }
 
-// at is the endpoints of a picker Service, at most pickLookAge old.
-// The lock is held while listing, so requests that come at once wait for one look.
-func (l *pickerLooks) at(ctx context.Context, s *Server, namespace, service string) ([]endpoint, error) {
+// of is the shared look at one picker Service, made if there is none.
+func (l *pickerLooks) of(key types.NamespacedName) *pickerLook {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// Dropped for every deployment and not only this one, so a deleted one is not kept for good.
-	maps.DeleteFunc(l.last, func(_ types.NamespacedName, k pickerLook) bool { return time.Since(k.taken) > pickLookAge })
-	key := types.NamespacedName{Namespace: namespace, Name: service}
-	look, ok := l.last[key]
+	// The unused ones go for every deployment and not only this one, so a deleted one is not kept for good.
+	maps.DeleteFunc(l.last, func(_ types.NamespacedName, k *pickerLook) bool { return time.Since(k.used) > pickBudget })
+	if l.last == nil {
+		l.last = map[types.NamespacedName]*pickerLook{}
+	}
+	k, ok := l.last[key]
 	if !ok {
-		look.taken = time.Now()
-		var err error
-		if look.pickers, err = s.endpointsOf(ctx, namespace, service); err != nil {
+		k = &pickerLook{}
+		l.last[key] = k
+	}
+	k.used = time.Now()
+	return k
+}
+
+// at is the endpoints of a picker Service, at most pickLookAge old.
+// Requests that come at once wait for one look.
+func (l *pickerLooks) at(ctx context.Context, s *Server, namespace, service string) ([]endpoint, error) {
+	k := l.of(types.NamespacedName{Namespace: namespace, Name: service})
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if began := time.Now(); began.Sub(k.taken) > pickLookAge {
+		pickers, err := s.endpointsOf(ctx, namespace, service)
+		if err != nil {
 			return nil, err
 		}
-		if l.last == nil {
-			l.last = map[types.NamespacedName]pickerLook{}
-		}
-		l.last[key] = look
+		k.taken, k.pickers = began, pickers
 	}
 	// A copy, because behind filters in place.
-	return slices.Clone(look.pickers), nil
+	return slices.Clone(k.pickers), nil
 }
 
 // choosePicker is the ready picker to ask, or none.

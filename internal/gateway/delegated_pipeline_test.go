@@ -637,6 +637,53 @@ var _ = Describe("delegated traffic", func() {
 			Expect(rr.Body.String()).To(Equal("the-service"))
 		})
 
+		// slowLooks holds every look at the pickers of one namespace until the wait that asked for it ends.
+		slowLooks := func(under client.Client, namespace string) client.Client {
+			return interceptor.NewClient(under.(client.WithWatch), interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					o := (&client.ListOptions{}).ApplyOptions(opts)
+					if _, ok := ctx.Deadline(); ok && o.Namespace == namespace {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					return c.List(ctx, list, opts...)
+				},
+			})
+		}
+
+		// Mutation that turns this red: look at the pickers before the mode.
+		It("is left when the mode is turned off, however long a look at the pickers takes", func() {
+			start(startPicker(silent))
+			s.Client = slowLooks(s.Client, testTenantNS)
+			got := &platformv1.InferenceDeployment{}
+			time.AfterFunc(pickPatience/2, func() {
+				defer GinkgoRecover()
+				Expect(s.Client.Get(ctx, client.ObjectKeyFromObject(infd), got)).To(Succeed())
+				got.Spec.EndpointSelection = ""
+				Expect(s.Client.Update(ctx, got)).To(Succeed())
+			})
+			Expect(send().Body.String()).To(Equal("the-service"))
+		})
+
+		// Mutation that turns this red: hold one lock for the looks at every deployment's pickers.
+		It("keeps nobody waiting who looks at another deployment's pickers", func() {
+			start(startPicker(silent))
+			s.Client = slowLooks(s.Client, "another")
+			slow, end := context.WithTimeout(ctx, 5*time.Second)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = s.pickerLook.at(slow, s, "another", "chat-epp")
+			}()
+			DeferCleanup(func() { end(); <-done })
+			time.Sleep(100 * time.Millisecond)
+			began := time.Now()
+			eps, err := s.pickerLook.at(ctx, s, testTenantNS, "chat-epp")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(eps).To(HaveLen(1))
+			Expect(time.Since(began)).To(BeNumerically("<", 2*time.Second))
+		})
+
 		// A look walks every EndpointSlice of the namespace, and a busy picker that stalls has many requests waiting.
 		// Mutation that turns this red: have every waiting request look for itself.
 		It("is watched once for all the requests that wait for it", func() {
