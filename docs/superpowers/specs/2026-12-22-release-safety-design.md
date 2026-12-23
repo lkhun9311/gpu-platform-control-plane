@@ -1,0 +1,204 @@
+# Release safety: intent across calls, ownership, and an audit trail
+
+Date: 2026-12-22.
+Issues: #958, #960, #962, all part of #944.
+Scope: `ModelReleaseService` in `services/control-api`, and its kind rehearsal under `hack/model-release/`.
+It builds on `2026-12-16-grpc-model-release-design.md`; the Go controller and the CRD are not changed.
+
+## Expected release and operation IDs (#958)
+
+**Invariant.**
+A write that names the release it was decided on is applied only on that release, and a write that carries an operation
+ID is applied at most once, whatever is retried, restarted or run beside it, as long as nobody takes its record off the
+object.
+
+**The precondition is the object's UID and generation**, the two values `Release` and every `RolloutStatus` carry.
+Every spec write raises the generation, so a release made meanwhile, by this API or by anything else, makes the pair
+stale, and the call ends `ABORTED` with nothing written.
+`CreateReleaseRequest` gains `expected_uid` and `expected_generation`, both or neither; `RollbackReleaseRequest` already
+has `uid` and `generation`, which keep their numbers and their meaning.
+
+**The operation record is an annotation in the same Kubernetes write.**
+`platform.lkhun9311.github.io/release-operations` holds the operations written to the object: the ID, a SHA-256 of the
+request and its caller, and the result.
+It carries the object's UID itself, so a copied object does not replay the original's operations, and a webhook that
+takes one of the other annotations away does not take the memory with it.
+
+| Alternative | Why not |
+|---|---|
+| A Postgres table, pending row first | a crash between the row and the Kubernetes write leaves a row that says nothing about the object, so a retry still has to read the object to learn whether the first attempt landed; it also stops releases when Postgres is down |
+| A Postgres table, row after the write | a crash between the two applies the release and forgets its ID, which is the defect itself |
+| The operation ID in the existing release annotation only | the next release overwrites it, so a retry that comes after one gets `ABORTED` and not its first result |
+
+**Crash points.**
+There is no point between the record and the write, because they are one update: before it neither exists, after it both
+do.
+A caller that lost the answer sends the same request again, and the object says which of the two it was.
+A control API restart changes nothing, because the process holds no part of the record.
+
+**Two replicas with the same operation ID.**
+Both read the object, both send an update conditional on the version read, and the apiserver accepts one.
+The other is refused with a conflict, reads the object once more, finds the operation, and returns the first result.
+
+**Retention: a caller that sends an operation ID asked for at most once, so for it that wins over availability.**
+A retry carries the generation N its operation was decided on.
+Once the object is past N the precondition refuses the retry without any record.
+While the object is still at N only the record stands in the way, because admission can turn a release into no change
+and let the same release through later.
+
+| An operation decided at | May be forgotten | Because |
+|---|---|---|
+| a generation below the live one | yes, the oldest first | its retry is stale and ends `ABORTED` |
+| the live generation | never | its retry would pass the precondition and be written again |
+
+At most 16 operations are kept, in at most 32 KiB, and in what the object's other annotations leave of the 256 KiB the
+apiserver allows them together, less 16 KiB kept free for what admission adds afterwards.
+When the needed ones do not fit, they keep their ID and lose their result, so a retry ends `ABORTED` as unknown.
+There is no clock in it.
+
+**A request whose operation cannot be remembered is refused with nothing written**, `FAILED_PRECONDITION`: before the
+update is sent, or by the apiserver when admission then added more than the 16 KiB.
+It is not `RESOURCE_EXHAUSTED`, which clients retry after a pause: waiting frees nothing here, and only a state change
+does, a generation that moves or annotations that are removed.
+Sixteen operations that admission all turned into no change bring an object there; a release without an ID, or any edit
+of the spec, ends it.
+
+**A request without an operation ID is not refused for the history.**
+It drops whatever is not needed, and when admission added more than the 16 KiB and the apiserver refused the update for
+its annotations, it is sent once more with the IDs of the needed operations alone.
+That refusal is definite, so sending again cannot apply it twice.
+What stays, at most 16 IDs in less than 6 KiB, is refused by the apiserver only where other annotations already leave less
+than that, and there the earlier promise is kept over the new release, which ends `FAILED_PRECONDITION`.
+
+**The one limit: a webhook that strips the record removes the guarantee.**
+If it also undid the spec change, the object is what it was before the call, and a retry is evaluated anew.
+The first answer is the only place that can see it, and says so with an empty `operation_id`; a caller that lost that
+answer cannot know.
+Nothing on the object can prove it, and a dry run before the write would only show what admission did that time.
+The same holds for anybody else who edits the annotation.
+
+A deleted object takes its record with it, and the UID in the precondition refuses the retry on its successor.
+
+**The same ID with a different request** is `INVALID_ARGUMENT`.
+It is not `ALREADY_EXISTS`, which this API answers when the spec already serves the release and which a pipeline may
+read as success.
+The caller's account is part of the request's hash, so one caller is never given another's result.
+
+**What the record can and cannot hold.**
+It is part of the update that makes the generation, so it cannot name that generation.
+Admission runs after the record is written, and the apiserver raises the generation only if the spec that comes out
+differs from the stored one: a tag resolved to the digest already there changes the annotations and nothing else.
+The record therefore holds what is certain, the generation the write was conditional on (N) and a SHA-256 of the whole
+spec it sent.
+
+**A retry is answered with success only where the object proves it**, by this table and nothing else:
+
+| The live generation | The live spec | Answer | Why |
+|---|---|---|---|
+| N | any | success at N, naming the release that was serving before | the update was accepted and changed no spec, and nothing changed it since, or the generation would have moved |
+| N+1 | the whole spec that was sent, and the object records it under the name that was sent | success at N+1 | the generation holds what the operation asked for, whoever stored it |
+| N+1 | anything else | outcome unknown, `ABORTED` | admission or a later edit made the difference, and the object does not say which |
+| past N+1 | any | outcome unknown, `ABORTED` | the generation this write could have made is gone |
+| N or N+1, and another rollback target is kept than the one written | any | outcome unknown, `ABORTED` | the answer would name a rollback that is refused |
+| any, and a later write by this API stored the answer | any | the stored answer | that write took it from this table, and a generation's content does not change |
+
+The release in the answer is read from the live object, not from the record.
+A release that changed nothing did not rename what serves, so a model goes on under the name it was released by.
+For that the `release` annotation also notes the generation the call found and a digest of the release that served
+there, and repeats its name only where the rollback target does not hold it already.
+A name is used only when the digest matches it and the live spec, and the model is never read from an annotation.
+The note is about a hundred bytes and is for the answers alone, so it is left out where a release or the history needs
+the room.
+The first answer is taken from the same table, applied to the object the apiserver returned.
+When that says unknown, the caller still gets the returned object, which is certain, with an empty `operation_id`
+because a retry will not be answered.
+**Where a webhook changes what this API sends, such as a pinned image, that is every release**: each is answered once,
+and its retry is `ABORTED`.
+
+The second row has one case in which this write did not make the generation: admission turned it into no change, and
+somebody then stored exactly the spec it had sent, every field of it.
+It is undecidable, because the two histories leave the same object, and it is harmless: the generation holds precisely
+the deployment that was asked for, so a caller that follows it follows its own request.
+The first answer said N and the retry says N+1, and each was true when it was given.
+
+An unknown outcome is refused by the record itself and not only by the precondition, which at generation N still matches
+and would let the operation be written a second time.
+The `ABORTED` message says that the outcome is unknown and names the command that reads the object.
+**The rule is strict on purpose:** an outside edit of an unrelated field, such as a replica count, makes the retry
+unknown, although the release is still there.
+Comparing only the fields the operation changed was tried, and an edit that contained them and changed the model as well
+was reported as the release.
+
+**What else a write could be assumed to do, and does not have to.**
+A status or annotation write by anyone moves the resourceVersion and not the generation, and changes no answer.
+An admission policy that drops the record of a release that changed the spec leaves an empty echo and a retry that ends
+`ABORTED`; the limit under retention is the case where it changed nothing.
+
+| Alternative | Why not |
+|---|---|
+| Predict N+1 | wrong whenever admission leaves the spec as it was, and the caller then follows a rollout that never comes |
+| Correct the record with a second update | another crash point, and an update that admission may rewrite again |
+| A dry run first, to see what admission makes of it | a second pass through every webhook, whose answer the real update need not repeat |
+
+**A caller that omits both** gets what it got before: the write is guarded against a change during the call and not
+against one before it.
+Requiring the fields would break every existing caller on a field it does not know; the audit record of #962 says which
+calls carried a precondition.
+`Release` echoes `operation_id` when the operation is remembered.
+A server that predates the fields ignores them and echoes nothing either, so an empty echo always means "a retry will
+not be recognised", and on a server not known to have the fields also "the expected release was not looked at".
+
+**What a webhook can do to one write** is enumerated once, in `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`:
+each of the three annotations kept, dropped, or rewritten in its name or its models, with the spec kept, put back or changed, for a release and a
+rollback, with and without an ID.
+Every answer names the release, model and generation the object holds, and no operation is written twice unless its own
+record was dropped or rewritten.
+
+### Evidence for #958
+
+The tests ran first against a server that has the new wire fields and ignores them, which is what the base branch does
+with a field it does not know: 9 of the 12 `ReleaseIntentTest` cases failed on their assertions.
+The three that passed pin what already held: a rollback naming a stale UID and generation is `ABORTED` on the base too,
+a release on the expected generation is written, and an operation on a copied object is not replayed.
+So the delayed rollback of the issue is an existing behaviour here, shown by its mutation, and the delayed release is
+the defect.
+
+| Mutation | Red test |
+|---|---|
+| `create` skips the expected release | `aDelayedReleaseAfterANewerOneIsAborted` and three more |
+| `rollback` skips it | `aDelayedRollbackAfterANewerReleaseIsAborted` |
+| the operation is never looked up, or not written with the release | `aRetryAfterARestartWritesOnceAndReturnsTheFirstResult` and more |
+| no lookup after a conflict | `theSameOperationOnTwoReplicasAtOnceWritesOnce` |
+| a different request under the ID is replayed, or the caller is left out of the hash | `theSameOperationIdWithADifferentRequestIsRefused` |
+| an operation ID needs no precondition | `anIncompleteIntentIsInvalid` |
+| a copied list is left in place | `anOperationCopiedFromAnotherObjectIsNotReplayed` |
+| 15 operations kept | `aRetryWhoseIdWasForgottenIsAbortedAndNotAppliedAgain` |
+| no byte bound | `theRememberedOperationsStayBoundedInBytes`, `anOperationTooLongToRememberIsRefusedAndTheReleaseWithoutAnIdIsNot` |
+| an operation at the live generation is forgotten, or a request that cannot be remembered is written | `anOperationAtTheLiveGenerationIsNeverForgotten`, `noOperationIsEverWrittenTwice` |
+| a needed operation is dropped where its result does not fit | `anOperationAtTheLiveGenerationIsKnownWhenItsResultNoLongerFits` |
+| no room is left for admission, or the update is not sent again without the history | `aReleaseIsNotRefusedForTheHistoryWhenAWebhookAddsAnAnnotation` |
+| the second update is sent without the namespace check, or without the needed operations | `anUpdateIsNotSentAgainForATenantThatLostTheNamespace`, `anUpdateSentAgainKeepsTheOperationsThatAreStillNeeded` |
+| the other annotations are not counted, or counted in characters, or one byte too many is allowed | `anOperationIsWrittenOnlyWhereItsRecordFitsBesideOtherAnnotations` |
+| the newest operation is dropped first | `theOldestOperationsGiveWayFirstAndAnyReleaseIsStillWritten` |
+| an operation of another object is replayed | `anOperationRestoredOntoASuccessorIsAborted` |
+| the first answer never comes from the record, or ignores that a retry will not be answered | `aRetryAfterARestartWritesOnceAndReturnsTheFirstResult`, `aReleaseAdmissionRewroteInPartIsAnsweredOnceAndItsRetryIsAborted` |
+| the generation is predicted as N+1, or a no-op is not told from a change | `aReleaseAdmissionTurnedIntoNoChangeAnswersTheGenerationThatStands` |
+| N+1 is answered whatever it holds, or for the release fields alone, or a generation past N+1 is | `noRetryEverReportsAReleaseTheObjectDidNotHold`, `aRetryDoesNotReportAnEditThatAlsoChangedAnotherField` |
+| the release is answered from the record and not from the spec | `noRetryEverReportsAReleaseTheObjectDidNotHold` |
+| a rollback target that admission dropped is reported | `aRollbackTargetAdmissionDroppedIsNotReported` |
+| the history is read only beside the `release` annotation, or without its own UID | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite`, `anOperationRestoredOntoASuccessorIsAborted` |
+| a release that changed nothing is named as it was sent, or the object's own name for it is not compared | `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
+| the note of what served repeats a name, or is kept where there is no room | `aReleaseWithoutAnIdFitsWhereItsTwoRecordsFit`, `whatThisApiAddsForItselfNeverRefusesARelease`, `aNameOutsideAsciiIsMeasuredInBytes` |
+| the note is trusted without its digest | `aModelIsNeverTakenFromTheAnnotation`, `everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite` |
+| an unknown outcome is left to the precondition | `aRetryOfAnUnknownOutcomeAtTheExpectedGenerationWritesNothing` |
+| a later release does not store the generation | `aReleaseThatChangedNothingKeepsItsGenerationThroughLaterReleases` |
+| a missing rollback target reads as none | `aRetryOnAnEditedRecordIsAborted` |
+
+On kind, `hack/model-release/grpc-runs/20261222052636-28273-tenant/`: a release naming a generation the object had left was `ABORTED`; an
+operation retried after the API's JVM was killed with SIGKILL returned the first answer byte for byte at the same
+generation; the same ID with another storage URI was `INVALID_ARGUMENT`; and one operation sent six times at once to two
+API Pods gave six equal answers and one new generation.
+In the step that kills the API as soon as the write is seen, the caller had already been answered
+(`killed_call_had_been_answered`), so that run does not show a lost answer.
+It ran at commit `cbb2adaa4`, before the later review fixes to the replay rules, the annotation budget and the
+generation, which the unit tests cover.

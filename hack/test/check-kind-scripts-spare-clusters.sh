@@ -40,9 +40,11 @@ declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engi
   [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
-  [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work")
+  [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work"
+  [hack/model-release/grpc-rehearse-kind.sh]=MIN_FREE_GIB=0)
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.
+# The gRPC release rehearsal gates on free memory too.
 : >"$TMP/chart.tgz"
 
 # Scripts that create or delete a kind cluster and are not run above, each for a stated reason.
@@ -103,7 +105,9 @@ chmod +x "$TMP"/stubs/*
 names >"$TMP/names"
 # control-api-kind.sh builds through ./gradlew, which PATH does not reach, so the copy's wrapper is a stub too.
 # It is committed in the copy, so the scripts that refuse a dirty tree still see a clean one.
-printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
+# The gRPC release rehearsal reads its client's java and class path from the wrapper, so for that task it prints both.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' \
+  'case "$*" in *cliCommand*) printf "%s\n" /bin/true stub.jar ;; esac' 'exit 0' >"$R/services/control-api/gradlew"
 chmod +x "$R/services/control-api/gradlew"
 git -C "$R" -c user.name=t -c user.email=t@t commit -qam "stub gradlew"
 mkdir -p "$R/bin"

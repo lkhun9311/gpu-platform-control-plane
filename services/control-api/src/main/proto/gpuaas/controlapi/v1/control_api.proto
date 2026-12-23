@@ -120,7 +120,8 @@ service ModelReleaseService {
   // Writes the release into spec.model.storageUri, and into spec.image and spec.engine.vllm.modelRevision when set.
   // The release it replaces is kept on the object as the rollback target.
   // FAILED_PRECONDITION while the deployment is not Ready at its current generation, so a release never stacks on an
-  // unfinished one; ALREADY_EXISTS when the spec already serves it; ABORTED when the object changed while being written.
+  // unfinished one; ALREADY_EXISTS when the spec already serves it; ABORTED when the object changed while being written, or
+  // is no longer the one the request expects.
   rpc CreateRelease(CreateReleaseRequest) returns (Release);
 
   // Sends the rollout status of one generation each time it changes, and ends after READY or FAILED for it.
@@ -153,6 +154,26 @@ message ReleaseSpec {
 message CreateReleaseRequest {
   DeploymentRef deployment = 1;
   ReleaseSpec release = 2;
+  // The UID and generation of the object this release was decided on, as a Release or a RolloutStatus carries them.
+  // Both or neither; one alone is INVALID_ARGUMENT.
+  // An object that has since moved past them ends the call ABORTED with nothing written, so a release sent late never
+  // replaces one its caller did not know about.
+  // Left out, the release is guarded only against a change during the call.
+  string expected_uid = 3;
+  int64 expected_generation = 4;
+  // Names this one operation, up to 128 letters, digits, dots, underscores, colons and hyphens, on this deployment.
+  // The same request sent again with the same ID returns the first result and writes nothing, also after a restart.
+  // It ends ABORTED, again with nothing written and saying that the outcome is unknown, once the deployment's spec was
+  // edited outside this service, whichever field was edited: the first result is returned only while it can be seen.
+  // The same ID with a different request, or from another caller, is INVALID_ARGUMENT.
+  // It needs the expected UID and generation: an operation is forgotten only once the object is past the generation it
+  // was decided on, and the precondition then refuses its retry.
+  // FAILED_PRECONDITION with nothing written when the object has no room to remember it, which holds until the
+  // generation moves or annotations are removed.
+  // A request without an operation ID is refused for that only when other annotations leave less than the few KiB that
+  // the IDs of operations at the live generation take.
+  // A webhook, or anyone else, that takes the record off the object takes this guarantee with it.
+  string operation_id = 5;
 }
 
 message RollbackReleaseRequest {
@@ -162,17 +183,25 @@ message RollbackReleaseRequest {
   // Either one set and not matching the object ends the call ABORTED with nothing written; empty or 0 skips that check.
   string uid = 2;
   int64 generation = 3;
+  // As CreateReleaseRequest.operation_id; it needs both uid and generation.
+  string operation_id = 4;
 }
 
 message Release {
   DeploymentRef deployment = 1;
   // The object's generation after the write, which StreamRollout takes to follow this release.
+  // It is the generation before the write when an admission webhook turned the release into what was served already.
   int64 generation = 2;
   ReleaseSpec current = 3;
   // The rollback target; unset when there is none.
   ReleaseSpec previous = 4;
   // The object's UID, which StreamRollout takes so a deployment deleted and created again is not followed as this one.
   string uid = 5;
+  // The request's operation ID, when the object remembers the operation and a retry will return this result.
+  // Empty although one was sent, the release was written and a retry will not return this result: an admission webhook
+  // changed what was sent, such as an image tag it pinned, or took the record off; or the server predates the field and
+  // looked at neither the ID nor the expected release of a CreateRelease.
+  string operation_id = 6;
 }
 
 message StreamRolloutRequest {

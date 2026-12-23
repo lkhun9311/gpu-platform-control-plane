@@ -16,6 +16,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rolloutCondition
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseResult
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutState
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
@@ -51,13 +52,15 @@ class ModelReleaseGrpcService(
         val ref = request.deployment
         val r = request.release
         val requested = ModelRelease(r.releaseId, r.storageUri, r.image, r.modelRevision)
-        return calls.run { releases.create(caller, ref.namespace, ref.name, requested) }.toProto()
+        val intent = ReleaseIntent(request.expectedUid, request.expectedGeneration, request.operationId)
+        return calls.run { releases.create(caller, ref.namespace, ref.name, requested, intent) }.toProto()
     }
 
     override suspend fun rollbackRelease(request: RollbackReleaseRequest): Release {
         val caller = caller()
         val ref = request.deployment
-        return calls.run { releases.rollback(caller, ref.namespace, ref.name, request.uid, request.generation) }.toProto()
+        val intent = ReleaseIntent(request.uid, request.generation, request.operationId)
+        return calls.run { releases.rollback(caller, ref.namespace, ref.name, intent) }.toProto()
     }
 
     override fun streamRollout(request: StreamRolloutRequest): Flow<WireStatus> {
@@ -174,6 +177,7 @@ private fun ReleaseResult.toProto(): Release {
         uid = r.uid()
         current = r.current().toProto()
         r.previous()?.let { previous = it.toProto() }
+        operationId = r.operationId()
     }
 }
 

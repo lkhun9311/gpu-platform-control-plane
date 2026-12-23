@@ -24,11 +24,15 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseStateException
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import jakarta.annotation.PreDestroy
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.HexFormat
 import java.util.Optional
 import org.springframework.stereotype.Component
 
@@ -40,6 +44,29 @@ const val RELEASE_ANNOTATION = "$PLATFORM_GROUP/release"
 
 /** The rollback target this API keeps, as JSON; absent when there is none. */
 const val PREVIOUS_RELEASE_ANNOTATION = "$PLATFORM_GROUP/previous-release"
+
+/** The operations written under an operation ID that are remembered, oldest first, with the UID of the object, as JSON. */
+const val OPERATIONS_ANNOTATION = "$PLATFORM_GROUP/release-operations"
+
+/** How many operations the object remembers; a setting, not a measurement. */
+private const val MAX_OPERATIONS = 16
+
+/** No object has generation 0, so it stands for an operation whose outcome the object no longer shows. */
+private const val UNKNOWN_GENERATION = 0L
+
+/** What the apiserver allows all keys and values of an object's annotations together (TotalAnnotationSizeLimitB). */
+private const val MAX_ANNOTATION_BYTES = 256L * 1024
+
+/**
+ * What the history leaves free for annotations that admission adds to the update; a setting, not a measurement.
+ * The annotations policy and injection webhooks write are names, hashes and small documents, and the apiserver's own
+ * kubectl.kubernetes.io/last-applied-configuration is there before the history is measured.
+ * A webhook that adds more costs a second update and not the release.
+ */
+private const val ADMISSION_ROOM = 16 * 1024
+
+/** The operations take at most an eighth of that, so they do not crowd out what other tools write later. */
+private const val MAX_OPERATIONS_BYTES = 32 * 1024
 
 /** The annotation Argo CD 3.x writes on every object it tracks. */
 const val ARGO_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
@@ -97,6 +124,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         read: DeploymentState,
         current: ModelRelease,
         previous: ModelRelease?,
+        operation: ReleaseOperation.Key?,
         beforeUpdate: Runnable,
     ): DeploymentState {
         val obj = kube { resource(read.namespace, read.name).get() }
@@ -127,7 +155,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         // So does the generation this update gives the object: the caller writes only a spec that differs, and the
         // apiserver raises the generation by one for each spec change.
         // A guess that turns out wrong reads as an outside edit, which refuses a rollback rather than allowing one.
-        annotations[RELEASE_ANNOTATION] =
+        val plain =
             encode(
                 current,
                 (spec["model"] as? Map<*, *>)?.get("name") as? String,
@@ -135,10 +163,86 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 obj.metadata.uid,
                 (obj.metadata.generation ?: 0L) + 1,
             )
+        annotations[RELEASE_ANNOTATION] = plain
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
+        }
+        // The list is always written from what was read as this object's own, also when this write adds nothing, so one
+        // copied from another object does not stay.
+        // It takes only the room every other annotation leaves.
+        // The operations read are written with the generation worked out from that read, which was the last chance to
+        // see the object as the newest of them left it.
+        annotations.remove(OPERATIONS_ANNOTATION)
+        val newest = operation?.let { newEntry(it, read, spec, current, previous) }
+        val smallest = smallestHistory(read, newest)
+        val history = try {
+            history(read, newest, roomForOperations(annotations))
+        } catch (e: ReleaseStateException) {
+            // It names the object's generation, which a tenant that lost the namespace during this read must not learn.
+            beforeUpdate.run()
+            throw e
+        }
+        // Admission can turn this write into no change, and what serves is then still what was read, under its name.
+        // That name is for this API's own answers, so it takes only the room that the release and the history leave.
+        val withStanding = withStanding(plain, read, previous)
+        val left = roomFor(annotations) - (history?.let { OPERATIONS_ANNOTATION.length + it.toByteArray().size } ?: 0)
+        if (withStanding.toByteArray().size - plain.toByteArray().size <= left) {
+            annotations[RELEASE_ANNOTATION] = withStanding
+        }
+        return try {
+            send(read, obj, history, beforeUpdate)
+        } catch (e: TooManyAnnotationsException) {
+            // Admission added more than the room that was left for it.
+            // The refusal is definite, so sending again cannot apply the release twice, and what is left out this time is
+            // only what neither a retry nor a release needs.
+            if (history == smallest && annotations[RELEASE_ANNOTATION] == plain) {
+                throw tooManyAnnotations(e, operation, smallest)
+            }
+            annotations[RELEASE_ANNOTATION] = plain
+            try {
+                send(read, obj, smallest, beforeUpdate)
+            } catch (again: TooManyAnnotationsException) {
+                throw tooManyAnnotations(again, operation, smallest)
+            }
+        }
+    }
+
+    /**
+     * What the caller is told when even the smallest history does not fit.
+     * Where a record is on the update it is the object that has no room for it; where none is, the annotations are too
+     * long by themselves.
+     */
+    private fun tooManyAnnotations(
+        e: TooManyAnnotationsException,
+        operation: ReleaseOperation.Key?,
+        smallest: String?,
+    ): RuntimeException = when {
+        operation != null -> notRemembered("the apiserver refused it, ${e.message}")
+        smallest != null -> ReleaseStateException(
+            "nothing was written: the object's annotations leave no room beside the operations it still has to remember " +
+                "(${e.message}); remove annotations first",
+        )
+        else -> InvalidRequestException(e.message)
+    }
+
+    private fun notRemembered(why: String) = ReleaseStateException(
+        "operation_id cannot be remembered on this object, and nothing was written: $why; release without an " +
+            "operation_id, or make room first",
+    )
+
+    /** Sends the update once with this history on it; the checks before it are made again for every update sent. */
+    private fun send(
+        read: DeploymentState,
+        obj: GenericKubernetesResource,
+        history: String?,
+        beforeUpdate: Runnable,
+    ): DeploymentState {
+        if (history == null) {
+            obj.metadata.annotations.remove(OPERATIONS_ANNOTATION)
+        } else {
+            obj.metadata.annotations[OPERATIONS_ANNOTATION] = history
         }
         beforeUpdate.run()
         // Fabric8 sends the update before it waits on anything that notices an interrupt, so a cancellation that
@@ -150,16 +254,25 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val written = try {
             kube { sender.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }
         } catch (e: KubernetesClientException) {
-            throw when (e.code) {
-                409 -> ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
-                404 -> NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
+            throw when {
+                e.code == 409 ->
+                    ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
+                e.code == 404 -> NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
+                e.code == 422 && refusesAnnotations(e) ->
+                    TooManyAnnotationsException(e.status?.message ?: "the object's annotations are too long")
                 // The CRD's own validation, such as the pattern on modelRevision, refused the spec the caller asked for.
-                400, 422 -> InvalidRequestException(e.status?.message ?: "the apiserver refused the release")
+                e.code == 400 || e.code == 422 -> InvalidRequestException(e.status?.message ?: "the apiserver refused the release")
                 else -> e
             }
         }
         return toState(written)
     }
+
+    /** The apiserver names the field and the reason when ValidateAnnotations finds the annotations too long. */
+    private fun refusesAnnotations(e: KubernetesClientException): Boolean =
+        e.status?.details?.causes.orEmpty().any { it.field == "metadata.annotations" && it.reason == "FieldValueTooLong" }
+
+    private class TooManyAnnotationsException(override val message: String) : RuntimeException(message)
 
     /**
      * The writer with what is left of the call's deadline as the update's own HTTP timeout.
@@ -204,6 +317,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val all = o.metadata.annotations.orEmpty()
         val uid = o.metadata.uid.orEmpty()
         val annotations = if (uid.isNotEmpty() && recordedUid(all[RELEASE_ANNOTATION]) == uid) all else emptyMap()
+        val generation = o.metadata.generation ?: 0
+        val previous = decode(annotations[PREVIOUS_RELEASE_ANNOTATION])
         val status: Map<*, *> = o.mapOrNull("status") ?: emptyMap<String, Any?>()
         val available = (status["conditions"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             .firstOrNull { it["type"] == "Available" }
@@ -215,13 +330,13 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                     (it["observedGeneration"] as? Number)?.toLong() ?: 0,
                 )
             }
-        return DeploymentState(
+        fun state(operations: List<ReleaseOperation>) = DeploymentState(
             o.metadata.namespace,
             o.metadata.name,
             o.metadata.resourceVersion,
             specRelease,
             decode(annotations[RELEASE_ANNOTATION]),
-            decode(annotations[PREVIOUS_RELEASE_ANNOTATION]),
+            previous,
             engine != null,
             argoMarker(o),
             fixedZero(spec),
@@ -230,9 +345,11 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
+            standingName(annotations[RELEASE_ANNOTATION], specRelease, previous, generation),
+            operations,
             o.metadata.deletionTimestamp != null,
             RolloutStatus(
-                o.metadata.generation ?: 0,
+                generation,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,
                 status["phase"] as? String ?: "",
                 (status["readyReplicas"] as? Number)?.toInt() ?: 0,
@@ -240,6 +357,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 o.metadata.uid.orEmpty(),
             ),
         )
+        // The operations are read against the rest of the state, which says what serves now and under which name.
+        // Their annotation carries the UID itself, so it is read also where admission took the release annotation away.
+        return state(decodeOperations(all[OPERATIONS_ANNOTATION], uid, Live(spec, state(emptyList()))))
     }
 
     /**
@@ -270,11 +390,203 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         null
     }
 
+    /**
+     * The release record with a note of what was serving when it was written: the generation, and a digest of the release
+     * with its name.
+     * The name itself is not repeated where the rollback target already holds it, because release names have no bound
+     * and two of them can take most of what the apiserver allows.
+     */
+    private fun withStanding(record: String, read: DeploymentState, previous: ModelRelease?): String {
+        val serving = read.serving()
+        val note = mapOf("generation" to read.status.generation, "digest" to digest(fields(serving))) +
+            if (previous?.id == serving.id) emptyMap() else mapOf("id" to serving.id)
+        return json.writeValueAsString(json.readValue(record, Map::class.java) + ("standing" to note))
+    }
+
+    /**
+     * The name of the release that serves, when the last release call left the generation where it found it.
+     * It is used only when the digest shows that it is the name this very model had, so a name or a model that somebody
+     * changed in an annotation gives no name rather than a wrong one.
+     */
+    private fun standingName(record: String?, serves: ModelRelease, previous: ModelRelease?, now: Long): String = try {
+        val note = (record?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("standing") as? Map<*, *>
+        val name = note?.get("id") as? String ?: previous?.id
+        name?.takeIf {
+            (note?.get("generation") as? Number)?.toLong() == now && note["digest"] == digest(fields(serves.named(it)))
+        }.orEmpty()
+    } catch (e: Exception) {
+        ""
+    }
+
     private fun recordedGeneration(value: String?): Long = try {
         ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("generation") as? Number)?.toLong() ?: 0L
     } catch (e: Exception) {
         0L
     }
+
+    /**
+     * The bytes the operations may take beside the other annotations, counted as the apiserver counts them.
+     * Admission may add annotations after this is measured, so [ADMISSION_ROOM] is left free for it.
+     */
+    private fun roomForOperations(others: Map<String, String>): Int =
+        (roomFor(others) - OPERATIONS_ANNOTATION.length).coerceIn(0, MAX_OPERATIONS_BYTES.toLong()).toInt()
+
+    /** What the annotations leave of the apiserver's limit and of the room kept for admission; negative when nothing. */
+    private fun roomFor(annotations: Map<String, String>): Long = MAX_ANNOTATION_BYTES - ADMISSION_ROOM -
+        annotations.entries.sumOf { it.key.toByteArray().size.toLong() + it.value.toByteArray().size }
+
+    /**
+     * Whether forgetting the operation could let its retry through.
+     * A retry carries the generation the operation was decided on, so it is stale once the object is past that one.
+     * At the live generation only the record stands between the retry and a second write, because admission can turn a
+     * release into no change and let the same release through later.
+     */
+    private fun needed(o: ReleaseOperation, read: DeploymentState): Boolean = o.from == read.status.generation
+
+    /**
+     * The history this write leaves on the object, in at most [room] bytes, or null when it is empty.
+     *
+     * Operations whose retry is stale anyway go first, the oldest before the others.
+     * Those that are still needed are never forgotten; when they do not fit they keep their ID and lose their result, so
+     * a retry is refused as unknown and not written again.
+     * If the new operation does not fit even then, it is refused before anything is sent, because its caller asked for at
+     * most once and a write that is not remembered cannot give that.
+     * A write without an operation ID asks for nothing of the kind: it is not refused here, and the needed IDs, a few KiB
+     * at most, then take from the room left for admission.
+     */
+    private fun history(read: DeploymentState, newest: Map<String, Any?>?, room: Int): String? {
+        val older = read.operations.toMutableList()
+        while (true) {
+            val value = encodeHistory(read, older, newest)
+            if (value == null || older.size + (if (newest == null) 0 else 1) <= MAX_OPERATIONS && value.toByteArray().size <= room) {
+                return value
+            }
+            val stale = older.indexOfFirst { !needed(it, read) }
+            val whole = older.indexOfFirst { it.current != null }
+            when {
+                stale >= 0 -> older.removeAt(stale)
+                whole >= 0 -> older[whole] = older[whole].withoutResult()
+                newest == null -> return value
+                older.size >= MAX_OPERATIONS ->
+                    throw notRemembered("generation ${read.status.generation} already holds $MAX_OPERATIONS operations")
+                else -> throw notRemembered("its annotations leave no room for the record")
+            }
+        }
+    }
+
+    /** The least a write may leave behind: the operations that are still needed, by their IDs, and the new one. */
+    private fun smallestHistory(read: DeploymentState, newest: Map<String, Any?>?): String? =
+        encodeHistory(read, read.operations.filter { needed(it, read) }.map { it.withoutResult() }, newest)
+
+    private fun encodeHistory(read: DeploymentState, older: List<ReleaseOperation>, newest: Map<String, Any?>?): String? =
+        (older.map(::entry) + listOfNotNull(newest)).takeIf { it.isNotEmpty() }
+            ?.let { json.writeValueAsString(mapOf("uid" to read.status.uid, "operations" to it)) }
+
+    private fun entry(o: ReleaseOperation): Map<String, Any?> = mapOf(
+        "id" to o.key.id,
+        "request" to o.key.request,
+        "from" to o.from,
+        "generation" to o.generation,
+        "current" to o.current?.let(::fields),
+        "previous" to o.previous?.let(::fields),
+    )
+
+    /**
+     * The entry of the write that carries it, which cannot name the generation that write makes.
+     * The apiserver raises the generation only when the spec that admission lets through differs from the stored one,
+     * and that is known after the entry is written.
+     * So it holds what is certain, the generation the write is conditional on and a digest of the whole spec it sends,
+     * and [observed] reads the rest off the object as it is found.
+     */
+    private fun newEntry(
+        key: ReleaseOperation.Key,
+        read: DeploymentState,
+        sentSpec: Map<*, *>,
+        current: ModelRelease,
+        previous: ModelRelease?,
+    ): Map<String, Any?> = entry(ReleaseOperation(key, read.status.generation, UNKNOWN_GENERATION, current, previous)) -
+        "generation" + mapOf("sent" to digest(sentSpec))
+
+    /** The spec as one string of 64 characters; keys are sorted, so two equal specs always give the same one. */
+    private fun digest(spec: Map<*, *>): String = HexFormat.of()
+        .formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.writeValueAsBytes(spec)))
+
+    /**
+     * What one read of the object shows of the write that last changed it.
+     *
+     * @param spec the whole spec, of which the state holds only the release fields
+     */
+    private class Live(val spec: Map<*, *>, val state: DeploymentState) {
+        val generation: Long = state.status.generation
+    }
+
+    /**
+     * What the newest operation left on the object, answered only where the object proves it.
+     *
+     * At the generation the write started from, the write was accepted and changed no spec, and nothing has since: any
+     * spec change would have raised the generation.
+     * What serves is then the release that served before it, under that one's name and not under the name that was sent.
+     * At the next one, the live spec must be the whole spec that was sent, and the object must record the release under
+     * the name that was sent, or its readers would be told another name than the caller.
+     * A part of it proves nothing, because an edit can contain that part and change something else.
+     * So a release that admission rewrote is unknown as well, since the object does not say whether admission or a later
+     * edit made the difference.
+     *
+     * One case passes that this write did not make: admission turned it into no change, and an edit then stored exactly
+     * the spec it had sent, every field of it.
+     * That is harmless, and nothing on the object could tell it apart.
+     * The generation in the answer holds precisely the deployment this operation asked for, so a caller that follows it
+     * follows the rollout of its own request, and nothing it did not ask for is reported as its release.
+     */
+    private fun observed(m: Map<*, *>, sent: ModelRelease, live: Live): Pair<Long, ModelRelease> {
+        val from = (m["from"] as Number).toLong()
+        return when {
+            // The rollback target is part of the answer, and only this API writes it, so another one is not this write's.
+            previous(m) != live.state.previous -> UNKNOWN_GENERATION to sent
+            live.generation == from -> from to live.state.serving()
+            live.generation == from + 1 && m["sent"] == digest(live.spec) && live.state.serving() == sent -> from + 1 to sent
+            else -> UNKNOWN_GENERATION to sent
+        }
+    }
+
+    /**
+     * A list with any part this API would not have written is read as no list at all.
+     * Answering a retry from an edited record would report a release that never happened.
+     * Whoever edits it takes the memory with it, as a webhook that strips it does.
+     */
+    private fun decodeOperations(value: String?, uid: String, live: Live): List<ReleaseOperation> = try {
+        val history = value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>
+        // A copy of another object carries that one's operations, and none of them was done here.
+        val own = history?.takeIf { uid.isNotEmpty() && it["uid"] == uid }
+        (own?.get("operations") as List<*>?).orEmpty().map {
+            val m = it as Map<*, *>
+            require(m.containsKey("current")) { "no current release" }
+            val recorded = m["current"]?.let { c -> release(c as Map<*, *>) ?: error("a current release that is not whole") }
+            // A later write by this API stored what it observed, and that generation's content cannot change any more.
+            val (generation, current) = (m["generation"] as Number?)?.let { g -> g.toLong() to recorded }
+                ?: observed(m, recorded ?: error("a new operation without its release"), live)
+            require(current != null || generation == UNKNOWN_GENERATION) { "a known generation without its release" }
+            ReleaseOperation(
+                ReleaseOperation.Key(m["id"] as String, m["request"] as String),
+                (m["from"] as Number).toLong(),
+                generation,
+                current,
+                previous(m),
+            )
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** The kept rollback target, which an operation that kept none holds as an explicit null. */
+    private fun previous(m: Map<*, *>): ModelRelease? {
+        require(m.containsKey("previous")) { "no previous release" }
+        val p = m["previous"] ?: return null
+        return release(p as Map<*, *>) ?: error("a previous release that is not whole")
+    }
+
+    private fun fields(r: ModelRelease) =
+        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
 
     private fun encode(
         r: ModelRelease,
@@ -283,7 +595,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         uid: String? = null,
         generation: Long? = null,
     ): String = json.writeValueAsString(
-        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
+        fields(r)
             .plus(
                 listOfNotNull(
                     modelName?.let { "modelName" to it },
@@ -348,6 +660,10 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         } catch (e: Exception) {
             null
         } ?: return null
+        return release(m)
+    }
+
+    private fun release(m: Map<*, *>): ModelRelease? {
         val id = m["id"] as? String
         val storageUri = m["storageUri"] as? String
         val image = m["image"] as? String

@@ -39,13 +39,21 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     }
 
     @Override
-    public ReleaseResult create(Caller caller, String namespace, String name, ModelRelease requested) {
+    public ReleaseResult create(
+            Caller caller, String namespace, String name, ModelRelease requested, ReleaseIntent intent) {
         requireRef(namespace, name);
         authorize(caller, namespace, true);
+        intent.requireUsable(false);
         if (requested.storageUri().isBlank()) {
             throw new InvalidRequestException("release.storage_uri is required");
         }
+        ReleaseOperation.Key operation = operationOf("create", caller, intent, requested);
         DeploymentState state = findOwned(caller, namespace, name, true);
+        Optional<ReleaseResult> done = finished(state, operation, intent);
+        if (done.isPresent()) {
+            return done.get();
+        }
+        requireExpected(state, intent);
         requireWritable(state);
         if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
@@ -66,24 +74,21 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (target.servesSameAs(state.spec())) {
             throw new ReleaseUnchangedException("the deployment already serves this release");
         }
-        DeploymentState written = deployments.write(state, target, state.serving(), () -> reauthorize(caller, namespace));
-        return result(written);
+        return write(caller, state, target, state.serving(), operation, intent);
     }
 
     @Override
-    public ReleaseResult rollback(
-            Caller caller, String namespace, String name, String expectedUid, long expectedGeneration) {
+    public ReleaseResult rollback(Caller caller, String namespace, String name, ReleaseIntent intent) {
         requireRef(namespace, name);
         authorize(caller, namespace, true);
+        intent.requireUsable(true);
+        ReleaseOperation.Key operation = operationOf("rollback", caller, intent, new ModelRelease("", "", "", ""));
         DeploymentState state = findOwned(caller, namespace, name, true);
-        // The caller names the release it decided to revert, so a release another caller made since is not reverted
-        // in its place; this is checked before anything else, because a mismatch means the decision is out of date.
-        RolloutStatus at = state.status();
-        if (expectedUid != null && !expectedUid.isEmpty() && !expectedUid.equals(at.uid())
-                || expectedGeneration != 0 && expectedGeneration != at.generation()) {
-            throw new ConcurrentReleaseException("the InferenceDeployment is no longer at the release this rollback names"
-                    + " (now generation " + at.generation() + "); read it again before rolling back");
+        Optional<ReleaseResult> done = finished(state, operation, intent);
+        if (done.isPresent()) {
+            return done.get();
         }
+        requireExpected(state, intent);
         requireWritable(state);
         ModelRelease previous = state.previous();
         if (previous == null) {
@@ -110,8 +115,101 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The rollback is allowed in any rollout state, because a release that never becomes Ready is what it is for.
         // The rolled-back release is not kept, so a second rollback cannot bounce between the two.
-        DeploymentState written = deployments.write(state, previous, null, () -> reauthorize(caller, namespace));
-        return result(written);
+        return write(caller, state, previous, null, operation, intent);
+    }
+
+    /** The key the object remembers this request under, or null when the caller named no operation. */
+    private static ReleaseOperation.Key operationOf(
+            String kind, Caller caller, ReleaseIntent intent, ModelRelease requested) {
+        return intent.namesOperation() ? ReleaseOperation.Key.of(kind, caller.name(), intent, requested) : null;
+    }
+
+    /**
+     * The first result of an operation the object remembers, whatever happened to the object since.
+     * It is looked up before any rule about the object's state, because the write those rules guard is already done and
+     * its own effect, such as a rollout still running, would refuse the retry.
+     * Only the object the caller expects can have done it, so an operation found on another one, as a restored backup
+     * can leave it, is not an answer.
+     */
+    private static Optional<ReleaseResult> finished(
+            DeploymentState state, ReleaseOperation.Key operation, ReleaseIntent intent) {
+        if (operation == null || !intent.expectedUid().equals(state.status().uid())) {
+            return Optional.empty();
+        }
+        return state.operation(operation.id()).map(first -> {
+            if (!first.key().equals(operation)) {
+                throw new InvalidRequestException("operation_id was already used for a different request");
+            }
+            // The operation was written, so it must not be written again, also where the generation still is the
+            // expected one and the precondition would let it through.
+            if (first.generation() == 0) {
+                throw unknownOutcome(state, intent, "");
+            }
+            return answer(state, first);
+        });
+    }
+
+    private static ReleaseResult answer(DeploymentState state, ReleaseOperation o) {
+        return new ReleaseResult(state.namespace(), state.name(), o.generation(), o.current(), o.previous(),
+                state.status().uid(), o.key().id());
+    }
+
+    /** The first call may have been written, and the caller is told exactly that and not that its release was refused. */
+    private static ConcurrentReleaseException unknownOutcome(DeploymentState state, ReleaseIntent intent, String why) {
+        return new ConcurrentReleaseException(why + "the InferenceDeployment does not show what became of operation "
+                + intent.operationId() + "; if this repeats an earlier call, that call's outcome is unknown: read the"
+                + " object's spec and generation (kubectl get inferencedeployment " + state.name() + " -n "
+                + state.namespace() + " -o yaml) before deciding again");
+    }
+
+    /**
+     * The caller names the release its decision was made on, so one another caller made since is not replaced or
+     * reverted in its place.
+     * It is checked before the object's other rules, because a mismatch means the decision itself is out of date.
+     */
+    private static void requireExpected(DeploymentState state, ReleaseIntent intent) {
+        if (intent.matches(state.status())) {
+            return;
+        }
+        String now = "the InferenceDeployment is no longer at the release this call expects (now generation "
+                + state.status().generation() + ")";
+        throw intent.namesOperation()
+                ? unknownOutcome(state, intent, now + "; ")
+                : new ConcurrentReleaseException(now + "; read it again before deciding");
+    }
+
+    private ReleaseResult write(Caller caller, DeploymentState state, ModelRelease target, ModelRelease previous,
+            ReleaseOperation.Key operation, ReleaseIntent intent) {
+        final DeploymentState written;
+        try {
+            written = deployments.write(state, target, previous, operation,
+                    () -> reauthorize(caller, state.namespace()));
+        } catch (ConcurrentReleaseException e) {
+            // The change that got in first may be this same operation, sent to another replica or still in flight when
+            // its caller gave up, and then its result is the answer and not a conflict.
+            if (operation == null) {
+                throw e;
+            }
+            DeploymentState now = findOwned(caller, state.namespace(), state.name(), true);
+            Optional<ReleaseResult> first = finished(now, operation, intent);
+            if (first.isEmpty()) {
+                requireExpected(now, intent);
+                throw e;
+            }
+            return first.get();
+        }
+        ReleaseResult asRead = result(written);
+        // The first answer is taken from the record a retry will be answered from, so the two cannot differ.
+        // Without room for the record, or when admission changed what was sent, there is no replay to agree with: the
+        // answer is then the object the apiserver returned, and it says that a retry will not be recognised.
+        // This is also the one place that can see a webhook take the record off the update, and the one limit of "at most
+        // once": the object holds no trace of the operation then, so if the webhook also undid the spec change, a retry
+        // is evaluated anew.
+        // It is told and not refused, because the write is done; no check before it could know what admission will do.
+        return Optional.ofNullable(operation).flatMap(o -> written.operation(o.id()))
+                .filter(o -> o.key().equals(operation) && o.generation() != 0)
+                .map(o -> answer(written, o))
+                .orElse(asRead);
     }
 
     @Override
@@ -264,6 +362,6 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         // apiserver that answered the update with a deletion it did not refuse; it is checked rather than assumed.
         requireNotDeleting(w);
         return new ReleaseResult(
-                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid());
+                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid(), "");
     }
 }
