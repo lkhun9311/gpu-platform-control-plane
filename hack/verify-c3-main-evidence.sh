@@ -83,6 +83,12 @@ self_test() {
   tmp=$(mktemp -d)
   TMPS+=("$tmp")
   for b in 1 2 3; do printf 'not the archive\n' > "$tmp/$ASSET$b.tgz"; done
+  # Without the list no checksum is compared, and the verifier's refusal of that reads like a refusal of the asset.
+  [ -s "$SUMS" ] || fail "self-test: the checksum list $SUMS is missing, so no checksum was compared"
+  command -v sha256sum >/dev/null 2>&1 || fail "self-test: sha256sum is not installed, so no checksum was compared"
+  # A tool that fails on every input would refuse the altered asset too, so it is first shown to accept a file that matches.
+  (cd "$tmp" && printf 'control\n' >control && sha256sum control >control.sum && sha256sum --check --strict control.sum) >/dev/null 2>&1 \
+    || fail "self-test: sha256sum does not accept a file that matches its own checksum, so a refusal from it proves nothing"
   # The subshell starts its own list, or its exit would remove $tmp and the output read below.
   if (TMPS=(); trap cleanup EXIT; verify "$tmp") >"$tmp/out" 2>&1; then fail "self-test: altered assets passed the checksum check"; fi
   # Any refusal would satisfy the line above, a missing checksum list or verdict included, so the reason is asserted
