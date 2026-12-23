@@ -842,18 +842,26 @@ deploy_recheck() {
 # The cluster bills while it waits, and Argo CD reads a branch every three minutes by default, so ten minutes is three reads.
 DEPLOY_SYNC_WAIT="${DEPLOY_SYNC_WAIT:-600}"
 DEPLOY_SYNC_POLL="${DEPLOY_SYNC_POLL:-15}"
-[[ "$DEPLOY_SYNC_WAIT" =~ ^[0-9]+$ && "$DEPLOY_SYNC_POLL" =~ ^[1-9][0-9]*$ ]] ||
+# A leading zero is refused, because Bash arithmetic reads 08 as an octal number it cannot parse.
+[[ "$DEPLOY_SYNC_WAIT" =~ ^(0|[1-9][0-9]*)$ && "$DEPLOY_SYNC_POLL" =~ ^[1-9][0-9]*$ ]] ||
   die "DEPLOY_SYNC_WAIT and DEPLOY_SYNC_POLL are whole seconds, not '$DEPLOY_SYNC_WAIT' and '$DEPLOY_SYNC_POLL'"
 # deploy_cluster_wait WAIT: the cluster runs DEPLOY_GATED_SHA, read until it does or WAIT seconds have passed.
 # The baseline's runbook only warns when an Application is behind or rolled back, so a gated study decides it here.
 # A session without the gate has nothing to compare and passes.
 deploy_cluster_wait() {
   [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
-  local deadline=$((SECONDS + $1)) why
+  local deadline=$((SECONDS + $1)) why cut
   while :; do
-    why="$( { timeout 30 kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
+    # A read gets 30 s, or what the wait has left when that is less, because the cluster bills while a read hangs.
+    cut=30
+    if (($1 > 0)); then
+      cut=$((deadline - SECONDS))
+      ((cut <= 30)) || cut=30
+      ((cut >= 1)) || cut=1
+    fi
+    why="$( { timeout "$cut" kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
       echo --- &&
-      timeout 30 kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
+      timeout "$cut" kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
       deploy_cluster_runs "$DEPLOY_GATED_SHA")" && {
       ok "P0: $why"
       return 0

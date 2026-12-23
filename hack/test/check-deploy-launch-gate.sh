@@ -282,7 +282,8 @@ mkdir -p "$stub"
 cat >"$stub/kubectl" <<'SH'
 #!/usr/bin/env bash
 # Serves the cluster that the next line of $STUB_PLAN names, one line per read of the Applications.
-# The Pods' read that follows answers from the same line.
+# The Pods' read that follows answers from the same line, after STUB_SLEEP seconds when that is set.
+sleep "${STUB_SLEEP:-0}"
 n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
 if [[ " $* " == *" applications.argoproj.io "* ]]; then
 	n=$((n + 1))
@@ -318,6 +319,12 @@ out="$(waits 'pod:gateway:digest=3' 2)" && bad "a cluster that never converged w
 out="$(waits $'pod:gateway:digest=3\nok:x' 0)" && bad "a read without a wait accepted a cluster still on the previous build: $out" ||
 	{ [[ "$(cat "$WORK/count")" == 1 ]] && ok "a purchase's read reads once: $(tail -1 <<<"$out" | cut -c1-120)" ||
 		bad "a read without a wait read $(cat "$WORK/count") times"; }
+# A read that hangs is cut at the wait's end, not at its own 30 s, because the cluster bills while it waits.
+# Mutation that turns it red: give each read its fixed 30 s whatever the wait has left.
+start=$SECONDS
+out="$(STUB_SLEEP=20 waits 'ok:x' 2)" && bad "a cluster read that hung past the wait was accepted: $out" ||
+	{ ((SECONDS - start < 10)) && ok "a hanging read ends with the wait, in $((SECONDS - start)) s" ||
+		bad "a hanging read held the wait of 2 s for $((SECONDS - start)) s"; }
 awk '/^deploy_recheck\(\)/,/^}/' "$SESSION" | grep -q 'deploy_cluster_wait 0' &&
 	ok "deploy_recheck reads the cluster once before each purchase" || bad "deploy_recheck does not read the cluster"
 first="$(awk '/^prefix_run\(\)/,/^}/' "$SESSION" | grep -n 'deploy_cluster_wait "\$DEPLOY_SYNC_WAIT"\|train_spot_price_gate' | head -1)"

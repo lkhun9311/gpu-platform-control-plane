@@ -200,6 +200,9 @@ session "no arm" "names no arm" TRAIN_ARMS=" "
 session "a deadline too short for the waits" "needs TTL_MINUTES of at least" TTL_MINUTES=120
 # Bash arithmetic evaluates an expression where awk reads its leading number, so the TTL is whole minutes or nothing.
 # Mutation that turns it red: drop the session's check of TTL_MINUTES.
+# Bash reads 08 as an octal number it cannot parse, which would end the session after its cluster is built.
+# Mutation that turns it red: accept a leading zero.
+session "a sync wait with a leading zero" "DEPLOY_SYNC_WAIT and DEPLOY_SYNC_POLL are whole seconds, not '08' and '15'" DEPLOY_SYNC_WAIT=08
 session "a TTL written as an expression" "TTL_MINUTES must be a whole number of minutes, not '400-100'" TTL_MINUTES=400-100
 session "with SERVE" "would buy GPUs in two groups" SERVE=yes
 session "with STUDY" "would buy GPUs in two groups" STUDY=holdcap
