@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -187,9 +188,20 @@ func (s *Server) startUsage(w http.ResponseWriter) (*usageTrace, http.ResponseWr
 	return t, cw
 }
 
-// boundID keeps a caller-supplied string within what a record may hold.
+// boundID keeps a caller-supplied string within what a record may hold and what every reader of the ledger can store.
 // The request id comes from a header and the model from the body, so either can be as long as the caller likes.
+// A JSON body can also spell any control character, and a reader that copies the export into a text column of another
+// database cannot hold a NUL, so one such record would stop that reader at the page that carries it.
+// Each control character becomes U+FFFD before the cut, so the stored name still shows where one stood.
 func boundID(s string) string {
+	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		s = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return unicode.ReplacementChar
+			}
+			return r
+		}, s)
+	}
 	if len(s) <= usage.MaxIDBytes {
 		return s
 	}

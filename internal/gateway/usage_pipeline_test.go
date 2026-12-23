@@ -277,6 +277,22 @@ var _ = Describe("the usage ledger", func() {
 		Expect(n).To(Equal(usage.MaxIDBytes))
 	})
 
+	// The model comes from a JSON body, which can spell any character, and a reader that copies the ledger into a text
+	// column of another store cannot hold a NUL.
+	// Mutation that turns this red: return the caller's string from boundID as it came.
+	It("stores a model name with control characters in a form every reader of the export can hold", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, strings.Replace(streamBody, testModel, `x\u0000y\u001fz`, 1), "")
+		rows(1)
+		page, err := store.After(context.Background(), 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].Model).To(Equal("x\uFFFDy\uFFFDz"))
+		out, err := json.Marshal(page)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(out)).NotTo(ContainSubstring(`\u0000`))
+	})
+
 	// The engine served the model the caller named, so its price is that name's, however much of the name the record
 	// keeps.
 	// The cut name may be priced differently or not at all, and either way the cost would not be what was served.
