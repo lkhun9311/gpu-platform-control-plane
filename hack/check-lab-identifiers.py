@@ -29,6 +29,7 @@ import bisect
 import gzip
 import hashlib
 import io
+import ipaddress
 import lzma
 import multiprocessing
 import os
@@ -68,28 +69,27 @@ RESOURCE_ID = re.compile(
 # The private name spells the private address after ip-, and the public DNS name spells the public one after ec2-.
 EC2_HOST = re.compile(r"(?<![A-Za-z0-9])(?:ip|ec2)-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
 # A cluster's API endpoint is thirty-two hex characters that name that one cluster for as long as it lives.
-EKS_ENDPOINT = re.compile(r"(?<![A-Za-z0-9])[0-9A-Fa-f]{32}\.[a-z0-9]{2,4}\.[a-z0-9-]+\.eks\.amazonaws\.com")
+# A dual-stack cluster answers under api.aws, with the region after the service name.
+EKS_ENDPOINT = re.compile(r"(?<![A-Za-z0-9])[0-9A-Fa-f]{32}(?:\.[a-z0-9-]+){1,4}\.(?:eks\.amazonaws\.com|api\.aws)")
 # An access key id is not the secret, and it still names the account and the session it was issued to.
 ACCESS_KEY_ID = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z2-7]{16}(?![A-Za-z0-9])")
-# AWS documents ids ending in EXAMPLE, and this repository's stubs spell FAKE into theirs.
-FAKE_KEY_WORDS = ("EXAMPLE", "FAKE")
+# The id AWS documents as an example, and the one this repository's stubs use.
+# They are named whole, since every letter of EXAMPLE and FAKE can stand in an id AWS issues.
+FAKE_KEY_IDS = {"AKIAIOSFODNN7EXAMPLE", "ASIAFAKEFAKEFAKEFAKE"}
 # An SSO session is named after the person, usually by e-mail address, and the ARN of every call carries it.
 SESSION_EMAIL = re.compile(r"(?<=assumed-role/)([A-Za-z0-9_+=,.@-]+/)([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
-# Only a global address is read, one whose first group begins with 2 or 3, written with all eight groups or with a double colon.
+# Only a global address is read, one whose first group begins with 2 or 3.
 # A link-local or unique-local one names no machine outside its own network, and kind's own network is unique-local.
-# Anything looser reads a clock time, a MAC address or a digest with colons as an address.
-IPV6 = re.compile(
-    r"(?<![0-9A-Fa-f:.])[23][0-9A-Fa-f]{3}(?:"
-    r"(?::[0-9A-Fa-f]{1,4}){7}"
-    r"|(?::[0-9A-Fa-f]{1,4}){0,5}::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?"
-    r")(?![0-9A-Fa-f:.])"
-)
+# The pattern finds a run of groups and colons, and ipaddress decides whether it is an address at all.
+# That refuses a clock time, a MAC address and a digest with colons, none of which has eight groups or a double colon.
+IPV6 = re.compile(r"(?<![0-9A-Fa-f:.])[23][0-9A-Fa-f]{3}:[0-9A-Fa-f:]*[0-9A-Fa-f:](?![0-9A-Fa-f])")
 # The documentation prefix names no machine.
 IPV6_DOCUMENTATION = re.compile(r"2001:0?[Dd][Bb]8(?::|$)")
 # A terminal colour code ends in a letter and a percent escape in a hex digit, and both stand directly before a value.
 # Every pattern here refuses a match that follows a letter or a digit, so a coloured or URL-encoded identifier passed.
 # Each is replaced by spaces of its own length before matching, which keeps every position where it was.
-ESCAPES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|%[0-9A-Fa-f]{2}")
+# A true-colour code separates its numbers with colons as often as with semicolons.
+ESCAPES = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]|%[0-9A-Fa-f]{2}")
 
 
 def blanked(text):
@@ -210,7 +210,7 @@ def eks_endpoint_hits(text, path):
 
 def access_key_hits(text, path):
     for m in ACCESS_KEY_ID.finditer(text):
-        if not any(w in m.group(0) for w in FAKE_KEY_WORDS):
+        if m.group(0) not in FAKE_KEY_IDS:
             yield m.start(), m.group(0)
 
 
@@ -221,8 +221,16 @@ def session_email_hits(text, path):
 
 def ipv6_hits(text, path):
     for m in IPV6.finditer(text):
-        if not IPV6_DOCUMENTATION.match(m.group(0)):
-            yield m.start(), m.group(0)
+        value = m.group(0)
+        # A colon that ends a clause is not part of the address, and one that closes a double colon is.
+        if value.endswith(":") and not value.endswith("::"):
+            value = value[:-1]
+        try:
+            ipaddress.IPv6Address(value)
+        except ValueError:
+            continue
+        if not IPV6_DOCUMENTATION.match(value):
+            yield m.start(), value
 
 
 def home_hits(text, path):

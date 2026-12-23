@@ -100,6 +100,11 @@ refused "a public DNS name that spells the address" "ssh ubuntu@ec2-3-36-""120-4
 refused "a cluster endpoint" "https://AAAABBBBCCCCDDDD""EEEEFFFF00001111.gr7.ap-northeast-2.eks.amazonaws.com" "eks endpoint" "EEEEFFFF00001111"
 refused "a global IPv6 address" "inet6 2406:da12:abc:""de00:1234:5678:9abc:def0/64" "ipv6 address" "9abc:def0"
 refused "a shortened global IPv6 address" "peer 2406:da12:""abc::17 port 443" "ipv6 address" "abc::17"
+refused "a global IPv6 address that shortens its last group" "peer 2406:1:2:3:4:""5:6:: answered" "ipv6 address" "5:6::"
+refused "a global IPv6 address ending a sentence" "the node was 2406:da12:""abc::17." "ipv6 address" "abc::17"
+refused "a dual-stack cluster endpoint" "https://AAAABBBBCCCCDDDD""EEEEFFFF00001111.gr7.eks.ap-northeast-2.api.aws" "eks endpoint" "EEEEFFFF00001111"
+refused "an access key id that spells a word" "aws_access_key_id = ASIA""FAKEBBBBCCCCDDDD" "access key id" "BBBBCCCCDDDD"
+refused "an instance id after a true-colour code" "destroying "$'\x1b'"[38:2:255:0:0m$inst"$'\x1b'"[0m" "aws resource id" "$inst"
 refused "an access key id" "aws_access_key_id = ASIA""AAAABBBBCCCCDDDD" "access key id" "BBBBCCCCDDDD"
 refused "an e-mail as a session name" "arn:aws:sts::123456789012:assumed-role/role-x/some""one@mail.invalid" "session e-mail" "one@mail.invalid"
 # A colour code ends in a letter and a percent escape in a hex digit, and neither is part of the value that follows it.
@@ -107,7 +112,7 @@ refused "an instance id after a colour code" "destroying "$'\x1b'"[1m$inst"$'\x1
 refused "an account after a colour code" "aws account "$'\x1b'"[1m$acct"$'\x1b'"[0m" "aws account" "$acct"
 refused "an account in a URL-encoded ARN" "arn%3Aaws%3Asts%3A%3A$acct%3Aassumed-role" "aws account" "$acct"
 # What must still pass: a clock, a MAC address, the documentation prefix, kind's own network, a link-local address and example keys.
-printf '%s\n' "at 12:34:56:789 mac 02:42:ac:11:00:02 doc 2001:db8::1 kind fc00:f853:ccd:e793::2 link fe80::1 key AKIAIOSFODNN7EXAMPLE stub ASIAFAKEFAKEFAKEFAKE" >"$repo/run/new.txt"
+printf '%s\n' "at 12:34:56:789 and 2026:12:23:06 mac 02:42:ac:11:00:02 hash 2a01:3f:77 doc 2001:db8::1 kind fc00:f853:ccd:e793::2 link fe80::1 key AKIAIOSFODNN7EXAMPLE stub ASIAFAKEFAKEFAKEFAKE" >"$repo/run/new.txt"
 commit colons
 out="$(scan)"
 rm -f "$repo/run/new.txt"
