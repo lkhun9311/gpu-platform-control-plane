@@ -28,7 +28,7 @@ Cost at the Spot price recorded before launch ($0.5895/h), over the measured win
 
 **Correction, 2026-12-23.**
 Those two figures count the tokens of the requests that arrived in the window, whenever they finished.
-Estimating the tokens emitted inside the window from the client's first and last content times instead gives $0.1624 (both sessions) for the pilot window and $0.1562 (session 2) and $0.1560 (session 3) for the saturation window: 2.2% and 1.0% to 1.1% lower, and no reading above changes.
+Estimating the tokens emitted inside the window from the client's first and last content times instead gives $0.1624 (both sessions) for the pilot window and $0.1562 (session 2) and $0.1560 (session 3) for the saturation window: 2.2% to 2.3% and 0.9% to 1.1% lower, and no reading above changes.
 The difference is large only where the card did not keep up, which this page does not quote: the cost report's overload row was $0.1063 by arrival and is $0.1516 and $0.1520 as emitted, and its "output tok/s" there was the 1,540.3 tok/s of the arrivals, not the about 1,080 tok/s the client received in that window.
 
 ## What this does not show
