@@ -44,6 +44,21 @@ type LedgerRow struct {
 type Ledgers struct {
 	IDs  []string
 	Rows []LedgerRow
+	// PrunedBefore holds, for each ledger file retention has deleted from, the time before which its records may be missing.
+	// An export page does not carry the mark, so a ledger read from an export is never in it.
+	PrunedBefore map[string]time.Time
+	// PruningUnrecorded names the ledger files that do not record pruning at all, whose losses are unknown.
+	PruningUnrecorded map[string]bool
+}
+
+// notePruned keeps the latest mark seen for a ledger, since the mark only moves forward and a later page knows more.
+func (l *Ledgers) notePruned(id string, before time.Time) {
+	if l.PrunedBefore == nil {
+		l.PrunedBefore = map[string]time.Time{}
+	}
+	if have, ok := l.PrunedBefore[id]; !ok || before.After(have) {
+		l.PrunedBefore[id] = before
+	}
 }
 
 // Add merges other into l, keeping IDs sorted and distinct.
@@ -58,6 +73,19 @@ func (l *Ledgers) Add(other Ledgers) {
 	}
 	sort.Strings(l.IDs)
 	l.Rows = append(l.Rows, other.Rows...)
+	for id, before := range other.PrunedBefore {
+		l.notePruned(id, before)
+	}
+	for id := range other.PruningUnrecorded {
+		l.noteUnrecorded(id)
+	}
+}
+
+func (l *Ledgers) noteUnrecorded(id string) {
+	if l.PruningUnrecorded == nil {
+		l.PruningUnrecorded = map[string]bool{}
+	}
+	l.PruningUnrecorded[id] = true
 }
 
 // ReadStore reads every record of the ledger that keep accepts, page by page through the export's own query.
@@ -81,6 +109,17 @@ func ReadStore(ctx context.Context, s *Store, keep func(ExportedRecord) bool) (L
 			out.Rows = append(out.Rows, row)
 		}
 		if len(page.Records) < MaxExportLimit {
+			// Read after the last page, so the mark is at least as new as every row kept: it only moves forward.
+			p, err := s.Pruning(ctx)
+			if err != nil {
+				return Ledgers{}, err
+			}
+			switch {
+			case !p.Recorded:
+				out.noteUnrecorded(s.ID())
+			case p.Pruned:
+				out.notePruned(s.ID(), p.Before)
+			}
 			return out, nil
 		}
 		after = page.Records[len(page.Records)-1].Seq

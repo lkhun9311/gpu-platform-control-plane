@@ -168,6 +168,34 @@ var _ = Describe("the usage ledger", func() {
 		})
 	}
 
+	// A lax boolean field reads 1 and "true" as true, so an engine would stream these bodies while the gateway, which
+	// reads only the literal, never asked it for its usage: the stream was served and recorded with no token count.
+	// Mutation that turns this red: forward a body whose stream field is not true, false or null.
+	for _, value := range []string{`1`, `"true"`, `"yes"`} {
+		It("refuses a stream field the engine could read differently, before any backend: "+value, func() {
+			var reached atomic.Int32
+			gw := serve(nil, backend(func(w http.ResponseWriter, r *http.Request) {
+				reached.Add(1)
+				vllmLike(37)(w, r)
+			}))
+			body := strings.Replace(streamBody, `"stream":true`, `"stream":`+value, 1)
+			Expect(send(gw, body, "").StatusCode).To(Equal(http.StatusBadRequest))
+			Expect(reached.Load()).To(BeZero())
+			// The literal still streams and is still recorded with the engine's counts.
+			Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
+			Eventually(func() int64 {
+				got, err := store.Hourly(context.Background(), time.Unix(0, 0), time.Now().Add(time.Hour))
+				Expect(err).NotTo(HaveOccurred())
+				var out int64
+				for _, r := range got {
+					Expect(r.Estimated).To(BeZero())
+					out += r.OutputTokens
+				}
+				return out
+			}).Should(BeNumerically("==", 37))
+		})
+	}
+
 	// An engine that sends its whole stream at once may declare its length, and that length counts the usage chunk.
 	// The caller who did not ask gets the stream without it, so a passed-on Content-Length promises bytes that never
 	// come, and the client reads an unexpected EOF.

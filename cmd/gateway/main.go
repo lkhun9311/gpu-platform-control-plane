@@ -115,8 +115,21 @@ func newAPIServer(addr string, h http.Handler, readHeader, read time.Duration) *
 	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: readHeader, ReadTimeout: read}
 }
 
+// newMetricsServer is the server for metrics, the usage routes and the probes, with the API server's read limits.
+//
+// It had none after the API server got its own, so a peer that reached the port and never finished a request held a
+// goroutine and a file descriptor for as long as it liked.
+// The two listeners share one process and one descriptor limit, and the kubelet probes this one.
+// Every request here is a GET without a body, so the limits that fit a 1 MiB completion request fit these too.
+// No write timeout is set here either, because a page of usage records is as long as its reader is slow.
+func newMetricsServer(addr string, h http.Handler, readHeader, read time.Duration) *http.Server {
+	return newAPIServer(addr, h, readHeader, read)
+}
+
 func main() {
-	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
+	// Development mode stays the default, as it is for the operator, and --zap-devel=false selects JSON at info level.
+	// The logger is set after the flags are parsed; ctrl.Log hands what is logged before then to it once it is.
+	zapOpts := zap.Options{Development: true}
 	log := ctrl.Log.WithName("gateway")
 	ctx := ctrl.SetupSignalHandler()
 
@@ -256,14 +269,16 @@ func main() {
 			"their own tenant at GET "+gateway.DiagnosticsPath+"{request id or body gpuaas_correlation_id} on the user port. 0, the default, keeps none.")
 	flag.StringVar(&usageLedgerPath, "usage-ledger-path", "",
 		"keep the per-tenant usage ledger (tokens served per request, from the engine's usage) in this SQLite file, "+
-			"and serve its hourly aggregate at /usage on the metrics port. Best-effort telemetry, not billing. "+
+			"and serve its hourly aggregate at /usage on the metrics port. Per-tenant usage metering, not a billing "+
+			"record: a record can be lost, and platformctl usage invoice says what its figures do not cover. "+
 			"Streaming requests are always asked for the engine's usage chunk, and a caller that did not ask for it "+
 			"does not receive it. Needs --usage-bearer-token-file or --metrics-bearer-token-file.")
 	flag.StringVar(&usageBearerTokenFile, "usage-bearer-token-file", "",
 		"file holding the bearer token /usage demands. Without it /usage demands the metrics token, and with neither "+
 			"the gateway refuses to start with --usage-ledger-path, because the report names every tenant.")
 	flag.DurationVar(&usageRetention, "usage-retention", 30*24*time.Hour,
-		"delete usage records that ended longer ago than this, checked hourly; 0 keeps every record")
+		"delete usage records that ended longer ago than this, checked hourly; 0 keeps every record. The ledger "+
+			"records how far it was pruned, and platformctl usage invoice refuses a period that starts before that.")
 	flag.StringVar(&usageSpoolDir, "usage-spool-dir", "",
 		"keep the usage ledger's write queue in append-only files in this directory instead of memory, so records "+
 			"queued when the process dies are written by the next start. Needs --usage-ledger-path; put it on the same "+
@@ -332,7 +347,9 @@ func main() {
 		"PrefixAffinity: chunks hashed per request at most.")
 	flag.IntVar(&routing.StepBudgetTokens, "routing-step-budget-tokens", routing.StepBudgetTokens,
 		"PrefixAffinity: the engine's per-step token budget the load escape divides a match by.")
+	zapOpts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
 	// Register the core and platform types the gateway reads.
 	scheme := runtime.NewScheme()
@@ -526,7 +543,7 @@ func main() {
 		func() (func(context.Context) error, error) { return tracing.Setup(ctx, "gpuaas-gateway", os.Getenv) },
 		func() (net.Listener, net.Listener, error) {
 			api = newAPIServer(":8080", s.Handler(), apiReadHeaderTimeout, apiReadTimeout)
-			metrics = &http.Server{Addr: ":8081", Handler: s.MetricsHandler()}
+			metrics = newMetricsServer(":8081", s.MetricsHandler(), apiReadHeaderTimeout, apiReadTimeout)
 			apiLn, err := net.Listen("tcp", api.Addr)
 			if err != nil {
 				return nil, nil, fmt.Errorf("listen on %s: %w", api.Addr, err)
