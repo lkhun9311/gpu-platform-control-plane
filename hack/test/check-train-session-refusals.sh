@@ -111,6 +111,11 @@ mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
 # STUDY=prefixroute and gpucase build the studies' harness through the runners' own helper before anything is bought.
 cp hack/eks-serve/harness-bin.sh "$repo/hack/eks-serve/"
+# STUDY=gpucase with the pool phase runs the pool runner's two cluster-free checks before anything is bought.
+mkdir -p "$repo/hack/eks-serve/pool-study" "$repo/hack/eks-serve/prefix-route-study" "$repo/hack/eks-serve/holdcap-study"
+cp hack/eks-serve/pool-study/run.sh "$repo/hack/eks-serve/pool-study/"
+cp hack/eks-serve/prefix-route-study/collector.env "$repo/hack/eks-serve/prefix-route-study/"
+cp -r hack/eks-serve/holdcap-study/diagnostic "$repo/hack/eks-serve/holdcap-study/"
 cp hack/lib/deploy-pin.sh hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
 # The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
 mkdir -p "$work/home/.config/gpuaas" &&
@@ -410,6 +415,27 @@ session "gpucase: the routing 2x2 at its minimum TTL" "deadline-bound total \$18
 # Mutation that turns it red: apply a phase's own ceiling whatever else is named.
 session "gpucase: Triton beside the pool study" "within the case's cap of \$25" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="pool triton" TRITON_ROUNDS=2 TTL_MINUTES=490 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The runners refuse an EXDIR that holds an earlier attempt, but only after both cards are bought, and the session
+# appends to gpu-instances.txt, so an old file would carry old instance IDs into the scale-down wait.
+# They are refused here, before the nightly-destroy check and the session lease that follows it.
+# Mutation that turns them red: drop the session's check of the EXDIR.
+for old in gpu-case/run.log prefix-route-study/run.log pool-study/run.log gpu-instances.txt; do
+  name="gpucase: an EXDIR that already holds ${old%%/*}"
+  mkdir -p "$work/$name/$(dirname "$old")" && echo earlier >"$work/$name/$old"
+  session "$name" "STUDY=gpucase needs an EXDIR without an earlier attempt: $work/$name/${old%%/*} exists" \
+    TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  # The stub's gh refuses the nightly-destroy check, which comes before the lease, so reaching it means the refusal came
+  # too late.
+  ! grep -q '^gh ' "$work/$name.calls" && ok "$name: refused before the destroy check and the session lease" ||
+    bad "$name: the session went on to the destroy check before refusing the EXDIR"
+done
+# The pool runner checks its traces' digests and its arm order without a cluster, so both run before the purchase.
+# Mutation that turns it red: drop the session's call of the pool runner's preflight.
+trace="$repo/hack/eks-serve/holdcap-study/diagnostic/trace-off-1.jsonl"
+cp "$trace" "$work/trace.bak" && echo '{}' >>"$trace"
+session "gpucase: a pool trace that does not match its digest" "the diagnostic traces do not match their SHA256SUMS" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+cp "$work/trace.bak" "$trace"
 # A lower cap may be set for one session, a higher one is the owner's to register.
 session "gpucase: a cap above the case's" "GPUCASE_COST_CAP may lower the case's \$25, not raise it" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=30 TRITON_CHECK_FILE="$work/triton-pass.txt"

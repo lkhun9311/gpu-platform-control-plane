@@ -21,7 +21,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
-: "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
+# `run.sh preflight` runs only the checks that need no cluster, so the session can run them before it buys the cards.
+[[ "${1:-}" == preflight ]] ||
+  : "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
 GW_NS="${GW_NS:-gpu-platform-control-plane-system}"
 WAIT_ENGINE="${WAIT_ENGINE:-900}"
 FIRST_START="${FIRST_START:-1500}"
@@ -40,6 +42,31 @@ SEEDS=(851 852 853)
 ARMS="Dedicated2 Pooled2"
 # The registration's order, sha256("<seed>/<arm>") ascending; the computed one is compared with it before anything runs.
 REGISTERED_ORDER="851:Dedicated2 851:Pooled2 852:Pooled2 852:Dedicated2 853:Dedicated2 853:Pooled2"
+
+order() {
+  local seed=$1 arm
+  for arm in $ARMS; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
+    sort | cut -d' ' -f2
+}
+
+# pool_preflight: the frozen traces match their digests and the computed arm order is the registered one, or the reason.
+pool_preflight() {
+  local computed="" seed arm
+  (cd "$DIAG" && sha256sum -c --quiet SHA256SUMS) >/dev/null 2>&1 || {
+    echo "the diagnostic traces do not match their SHA256SUMS"
+    return 1
+  }
+  for seed in "${SEEDS[@]}"; do for arm in $(order "$seed"); do computed+="$seed:$arm "; done; done
+  [[ "${computed% }" == "$REGISTERED_ORDER" ]] || {
+    echo "the computed order '$computed' is not the registered '$REGISTERED_ORDER'"
+    return 1
+  }
+  echo "the traces match their SHA256SUMS and the arm order is the registered one"
+}
+if [[ "${1:-}" == preflight ]]; then
+  pool_preflight
+  exit
+fi
 # Which engines each arm runs, and which namespace each tenant's policy names under it.
 declare -A ARM_ENGINES=([Dedicated2]="pool-premium/qwen-premium pool-contender/qwen-contender" [Pooled2]="pool-shared/qwen-a pool-shared/qwen-b")
 declare -A ARM_PREMIUM_NS=([Dedicated2]=pool-premium [Pooled2]=pool-shared)
@@ -184,11 +211,6 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
 
-order() {
-  local seed=$1 arm
-  for arm in $ARMS; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
-    sort | cut -d' ' -f2
-}
 
 # pods_json NS/NAME lists one engine's Pods; live_one prints the one live Pod as "name uid ip restarts ready node".
 pods_json() { k -n "${1%%/*}" get pod -l "app.kubernetes.io/instance=${1##*/}" -o json; }
@@ -480,10 +502,7 @@ fail_cell() {
 # ---------------------------------------------------------------------------------------------------------------
 log "study $STUDY_ID on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
 git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
-(cd "$DIAG" && sha256sum -c --quiet SHA256SUMS) || stop "the diagnostic traces do not match their SHA256SUMS"
-computed=""
-for seed in "${SEEDS[@]}"; do for arm in $(order "$seed"); do computed+="$seed:$arm "; done; done
-[[ "${computed% }" == "$REGISTERED_ORDER" ]] || stop "the computed order '$computed' is not the registered '$REGISTERED_ORDER'"
+why="$(pool_preflight)" || stop "$why"
 
 # The product must carry the routing field, or no answer would name its backend and the scorer could check nothing.
 k get crd inferencedeployments.platform.lkhun9311.github.io -o json | python3 -c '

@@ -779,6 +779,18 @@ if [[ "$STUDY" == gpucase ]]; then
       exit !(total <= cap + 0)
     }')" || die "STUDY=gpucase: the $gpucase_cost is above $gpucase_cap_label; name fewer phases or lower TTL_MINUTES, and nothing is bought"
   log "STUDY=gpucase: $gpucase_cost, within $gpucase_cap_label"
+  # The phases' runners refuse an output directory that holds an earlier attempt, but only once both cards are billing,
+  # and the session appends every GPU instance it sees to gpu-instances.txt, which the scale-down wait then reads.
+  # So an EXDIR that holds either is refused here, before the session lease, the first call that reaches the cloud.
+  for old in gpu-case prefix-route-study pool-study gpu-instances.txt; do
+    [[ ! -e "$EXDIR/$old" ]] ||
+      die "STUDY=gpucase needs an EXDIR without an earlier attempt: $EXDIR/$old exists; pick a new EXDIR, since every attempt is kept"
+  done
+  # The pool runner's traces and arm order need no cluster, so a mismatch is found before the purchase, not after it.
+  if [[ " ${GPUCASE_PHASES:-routing owui triton} " == *" pool "* ]]; then
+    why="$(bash hack/eks-serve/pool-study/run.sh preflight 2>&1)" || die "STUDY=gpucase: the pool study's preflight: $why; nothing is bought"
+    log "STUDY=gpucase: the pool study's preflight: $why"
+  fi
 fi
 # The studies replay with benchharness, and a build after the nodes are scaled up spends card hours on a compiler and on
 # module downloads, with a stalled one holding the cards to the deadline.
