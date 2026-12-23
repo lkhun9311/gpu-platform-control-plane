@@ -797,7 +797,22 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   . hack/lib/deploy-pin.sh
   why="$(deploy_launch_gate HEAD)" || die "STUDY=$STUDY: $why; nothing is bought"
   log "STUDY=$STUDY: $why"
+  # Kept, so that the purchase can be refused if the branch moves while the cluster is built.
+  DEPLOY_GATED_SHA="$(sed -nE 's/^the deploy branch at ([0-9a-f]{40}) deploys .*/\1/p' <<<"$why")"
+  [[ -n "$DEPLOY_GATED_SHA" ]] || die "STUDY=$STUDY: the launch gate passed but named no deploy commit: $why"
 fi
+
+# deploy_recheck: before a GPU purchase, the deploy branch still points at the commit the launch gate passed.
+# A session without the gate has nothing to compare and passes.
+deploy_recheck() {
+  [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
+  local why
+  why="$(deploy_still_at "$DEPLOY_GATED_SHA")" || {
+    bad "$why; no GPU is bought"
+    return 1
+  }
+  log "$why"
+}
 
 # --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------
 #
@@ -1426,6 +1441,8 @@ gpu_up() {
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
   . hack/lib/gpu-ttl.sh
+  # The last read of the deploy branch before the deadline is armed and the cards are bought.
+  deploy_recheck || return 1
   if ! ttl_arm "$CLUSTER" "$NODEGROUP" "$gpu_min" 2>>"$EXDIR/session.log"; then
     bad "could not register the GPU deadline; no card is bought without one"
     return 1
@@ -1730,6 +1747,8 @@ train_run() {
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
   . hack/lib/gpu-ttl.sh
+  # The last read of the deploy branch before the deadline is armed and the cards are bought.
+  deploy_recheck || return 1
   if ! ttl_arm "$CLUSTER" "$TRAIN_GROUP" "$gpu_min" 2>>"$EXDIR/session.log"; then
     bad "could not register the GPU deadline; no node is bought without one"
     return 1
@@ -2093,6 +2112,8 @@ print(f"the collector requests {need}m: {report}")
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
   . hack/lib/gpu-ttl.sh
+  # The last read of the deploy branch before the deadline is armed and the cards are bought.
+  deploy_recheck || return 1
   if ! ttl_arm "$CLUSTER" "$TRAIN_GROUP" "$gpu_min" 2>>"$EXDIR/session.log"; then
     bad "could not register the GPU deadline; no node is bought without one"
     return 1

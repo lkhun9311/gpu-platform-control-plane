@@ -190,3 +190,21 @@ sys.exit(0 if "routing" in props else 1)' || {
   }
   echo "the deploy branch at $deploy deploys main's $main and runs this checkout's images and CRDs"
 }
+
+# deploy_still_at SHA: origin's deploy branch still points at SHA, the commit deploy_launch_gate passed, or the reason not.
+# The gate runs before the cluster is built, and Argo CD follows the branch rather than that commit, so a promotion or a
+# rollback recorded while the cluster comes up would have the cards measure a build nobody checked.
+# A session calls this just before each GPU purchase and refuses when the branch moved or could not be read.
+deploy_still_at() {
+  local out now
+  out="$(timeout 60 git ls-remote --heads origin deploy 2>&1)" || {
+    echo "could not read origin's deploy branch: ${out:0:200}"
+    return 1
+  }
+  now="$(awk '$2 == "refs/heads/deploy" { print $1 }' <<<"$out")"
+  [[ "$now" == "$1" ]] || {
+    echo "the deploy branch moved from $1 to ${now:-nothing} after the launch gate passed; launch again so the gate reads it"
+    return 1
+  }
+  echo "the deploy branch still points at $1, the commit the launch gate passed"
+}

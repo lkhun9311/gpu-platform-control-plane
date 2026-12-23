@@ -153,6 +153,33 @@ g -C "$R" checkout -q deploy && sed -i "s/sha256:[0-9]*/sha256:$(printf '%064d' 
 	g -C "$R" commit -qam "a pin changed by hand" && g -C "$R" push -q origin deploy && g -C "$R" checkout -q main
 expect "a deploy tip that is not the newest recorded build" 1 "rolled back or changed by hand" main
 
+say "the deploy branch moves between the gate and the purchase"
+# The gate passes minutes before the cards are bought, and Argo CD follows the branch, not the commit the gate read.
+# So the session re-reads the branch just before each purchase and refuses when it no longer points at the gated commit.
+# Mutation that turns it red: compare with whatever the branch points at now instead of the gated commit.
+still() { (cd "$R" && bash -c '. "$1"; deploy_still_at "$2"' _ "$LIB" "$1" 2>&1); }
+record main
+res="$(gate main)"
+gated="$(sed -nE 's/^the deploy branch at ([0-9a-f]{40}) deploys .*/\1/p' <<<"$res")"
+[[ -n "$gated" ]] && ok "the gate names the commit it passed: $gated" || bad "the gate's success line names no commit: $res"
+out="$(still "$gated")" && [[ "$out" == *"still points at $gated"* ]] && ok "unchanged: $out" || bad "an unchanged branch was refused: $out"
+record main
+out="$(still "$gated")" && bad "a branch that moved was accepted: $out" ||
+	{ [[ "$out" == *"moved from $gated"* ]] && ok "moved: $out" || bad "the refusal does not say it moved: $out"; }
+g -C "$R" remote set-url origin "$WORK/no-such-origin.git"
+out="$(still "$gated")" && bad "an unreadable origin was accepted: $out" ||
+	{ [[ "$out" == *"could not read"* ]] && ok "unreadable: $out" || bad "the refusal does not say origin was unreadable: $out"; }
+g -C "$R" remote set-url origin "$WORK/origin.git"
+
+say "the session re-reads the branch before every GPU purchase"
+# Every deadline the session arms precedes a scale-up, so each must follow a re-read of the branch.
+# Mutation that turns it red: drop one of the session's deploy_recheck calls.
+SESSION="$PWD/hack/eks-gitops-session.sh"
+missing="$(awk '/deploy_recheck \|\|/ { last = NR } /if ! ttl_arm "\$CLUSTER"/ { n++; if (!last || NR - last > 12) print NR } END { if (!n) print "none" }' "$SESSION")"
+[[ -z "$missing" ]] && ok "each ttl_arm follows a deploy_recheck" || bad "ttl_arm without a re-read of the deploy branch before it, at line(s): $missing"
+grep -q 'DEPLOY_GATED_SHA="$(sed -nE' "$SESSION" && ok "the session keeps the commit the gate passed" ||
+	bad "the session does not keep the commit the gate passed"
+
 echo
 if ((failures)); then
 	echo "check-deploy-launch-gate: $failures failure(s)"
