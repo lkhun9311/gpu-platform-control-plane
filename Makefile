@@ -519,7 +519,7 @@ session-manifest: ## Check that a campaign leaves an attempt history.
 	./hack/gpu-session-manifest-test.sh
 
 .PHONY: spot-lifecycle
-spot-lifecycle: ## Replay every paid runner against recording stubs and diff the call transcripts.
+spot-lifecycle: kustomize ## Replay every paid runner against recording stubs and diff the call transcripts.
 	@# Four golden suites existed and nothing ran them, which is how the thing they guard came back.
 	@#
 	@# They pin the parts of a paid session that spend money when they break -- launch arguments, zone retry,
@@ -536,6 +536,9 @@ spot-lifecycle: ## Replay every paid runner against recording stubs and diff the
 		TARGET="$$t" ./hack/test/spot-lifecycle/characterize.sh || fail=1; \
 	done; \
 	if [ "$$fail" != "0" ]; then echo "spot-lifecycle: a runner's recorded behaviour changed" >&2; exit 1; fi
+	@# The goldens pin the bring-up's text, not whether it works: they held a sed that matched no line of the file it edits.
+	@# This runs the queuelab runner's repointing block against the committed kustomization and renders the result.
+	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-queuelab-repoint.sh
 
 .PHONY: harness-check
 harness-check: terraform kustomize ## Run the self-contained test harnesses under hack/test/ that need no cluster.
