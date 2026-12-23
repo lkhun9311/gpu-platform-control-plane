@@ -202,3 +202,59 @@ func TestUsageReconcileReadsAnExplicitZeroBound(t *testing.T) {
 		t.Fatal("-through-seq below -after-seq was accepted")
 	}
 }
+
+// The gateway's retention has deleted records of the period from the file the command reads.
+// The command summed what was left and printed it as the period's invoice.
+// Mutation that turns this red: build the invoice with BuildPartialInvoice whether or not -allow-partial is given.
+func TestUsageInvoiceRefusesAPrunedPeriodUnlessPartialIsAccepted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	s, err := usageledger.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := 0.5
+	var recs []usageledger.Record
+	for i, at := range []time.Time{usageT0, usageT0.Add(24 * time.Hour), usageT0.Add(48 * time.Hour)} {
+		recs = append(recs, usageledger.Record{EntryID: fmt.Sprintf("e%d", i), Tenant: "acme", Model: "m", Status: 200,
+			Outcome: usageledger.OutcomeCompleted, Accuracy: usageledger.AccuracyEngineFinal, InputTokens: 1, OutputTokens: 2,
+			CostUSD: &c, PriceSource: "s", StartedAt: at, EndedAt: at})
+	}
+	if _, err := s.Append(recs); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := usageT0.Add(time.Hour)
+	if n, err := s.Prune(t.Context(), cutoff); err != nil || n != 1 {
+		t.Fatalf("pruned %d, err %v", n, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-ledger", path, "-tenant", "acme", "-from", "2026-12-01T00:00:00Z", "-to", "2026-12-04T00:00:00Z"}
+
+	var out bytes.Buffer
+	err = invoice(&out, args)
+	if !errors.Is(err, usageledger.ErrPeriodPruned) || out.Len() != 0 {
+		t.Fatalf("err %v with output %q, want ErrPeriodPruned and nothing printed", err, out.String())
+	}
+	if !strings.Contains(err.Error(), cutoff.Format(time.RFC3339Nano)) {
+		t.Fatalf("the refusal does not name the cutoff: %v", err)
+	}
+
+	out.Reset()
+	if err := invoice(&out, append(args, "-allow-partial", "-format", "json")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"partial": true`) || !strings.Contains(out.String(), `"pricedCostUSD": "1.000000000"`) {
+		t.Fatalf("want a partial invoice of the two records left:\n%s", out.String())
+	}
+
+	// A period that starts at the cutoff needs no flag and is not marked.
+	out.Reset()
+	if err := invoice(&out, []string{"-ledger", path, "-tenant", "acme", "-from", cutoff.Format(time.RFC3339Nano),
+		"-to", "2026-12-04T00:00:00Z", "-format", "json"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), `"partial":`) {
+		t.Fatalf("an invoice after the cutoff is marked partial:\n%s", out.String())
+	}
+}

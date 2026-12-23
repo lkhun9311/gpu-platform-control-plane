@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -398,5 +399,118 @@ func TestPruneDeletesOnlyOldRecords(t *testing.T) {
 	got := totals(t, s)
 	if _, ok := got["a@10"]; ok || got["a@12"].Requests != 1 {
 		t.Fatalf("after prune: %+v", got)
+	}
+}
+
+// A tenant is served one priced request a day through a 31-day month, and the gateway's default 30-day retention has
+// run by the time the invoice is built, ten minutes after the month ends.
+// The invoice summed the 30 rows left and returned no error, so it read as the whole month.
+// Mutations that turn this red: let Prune delete without recording its cutoff, or let BuildInvoice ignore the mark.
+func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) {
+	store := openTemp(t)
+	ctx := context.Background()
+	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	next := month.AddDate(0, 1, 0)
+	var batch []Record
+	for d := range 31 {
+		batch = append(batch, priced(rec(fmt.Sprintf("day%02d", d+1), "a", OutcomeCompleted, 1000, 1000,
+			month.AddDate(0, 0, d).Add(12*time.Hour)), 1.0))
+	}
+	if _, err := store.Append(batch); err != nil {
+		t.Fatal(err)
+	}
+	if _, pruned, err := store.PrunedBefore(ctx); err != nil || pruned {
+		t.Fatalf("a ledger never pruned reports a mark: pruned=%v err=%v", pruned, err)
+	}
+	// A prune that deletes nothing leaves no mark, because nothing is missing.
+	if n, err := store.Prune(ctx, month); err != nil || n != 0 {
+		t.Fatalf("pruned %d, err %v", n, err)
+	}
+	if _, pruned, _ := store.PrunedBefore(ctx); pruned {
+		t.Fatal("a prune that deleted nothing left a mark")
+	}
+	cutoff := next.Add(10 * time.Minute).Add(-30 * 24 * time.Hour)
+	if n, err := store.Prune(ctx, cutoff); err != nil || n != 1 {
+		t.Fatalf("pruned %d, err %v; want the first day's record", n, err)
+	}
+	// An earlier cutoff later never moves the mark back.
+	if _, err := store.Prune(ctx, cutoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, pruned, err := store.PrunedBefore(ctx); err != nil || !pruned || !got.Equal(cutoff) {
+		t.Fatalf("mark %v pruned=%v err=%v, want %v", got, pruned, err, cutoff)
+	}
+
+	in, err := ReadStore(ctx, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildInvoice(in, "a", month, next); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("the invoice of the whole month: err %v, want ErrPeriodPruned", err)
+	}
+	inv, err := BuildPartialInvoice(in, "a", month, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inv.Partial || len(inv.PrunedLedgers) != 1 || inv.PrunedLedgers[0].Ledger != store.ID() ||
+		!inv.PrunedLedgers[0].PrunedBefore.Equal(cutoff) || inv.Totals.Requests != 30 {
+		t.Fatalf("partial invoice: %+v", inv)
+	}
+	text, err := inv.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), "PARTIAL") || !strings.Contains(string(text), cutoff.Format(time.RFC3339Nano)) {
+		t.Fatalf("the text form does not say the invoice is partial:\n%s", text)
+	}
+
+	// A period that starts at the mark or later lost nothing, so it is built as before and says nothing of pruning.
+	whole, err := BuildInvoice(in, "a", cutoff, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := whole.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Partial || whole.Totals.Requests != 30 || strings.Contains(string(body), `"partial":`) ||
+		strings.Contains(string(body), "prunedLedgers") {
+		t.Fatalf("an invoice after the mark changed: %s", body)
+	}
+
+	// The mark is in the file, so a reader that opens it later, read-only, refuses the same period.
+	path := store.path
+	ro, err := OpenForRead(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ro.Close() }()
+	again, err := ReadStore(ctx, ro, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildInvoice(again, "a", month, next); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("read-only reader: err %v, want ErrPeriodPruned", err)
+	}
+}
+
+// Two ledgers are read for one invoice, and only one of them was pruned into the period.
+// Mutation that turns this red: drop the marks when Ledgers are merged.
+func TestLedgersAddKeepsTheLatestPruningMark(t *testing.T) {
+	early, late := t0, t0.Add(time.Hour)
+	var all Ledgers
+	all.Add(Ledgers{IDs: []string{"a"}, PrunedBefore: map[string]time.Time{"a": late}})
+	all.Add(Ledgers{IDs: []string{"a", "b"}, PrunedBefore: map[string]time.Time{"a": early}})
+	if got := all.PrunedBefore["a"]; !got.Equal(late) {
+		t.Fatalf("mark of a is %v, want the later %v", got, late)
+	}
+	if _, ok := all.PrunedBefore["b"]; ok {
+		t.Fatal("b was never pruned and has a mark")
+	}
+	if _, err := BuildInvoice(all, "t", early, late.Add(time.Hour)); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("err %v, want ErrPeriodPruned", err)
+	}
+	if _, err := BuildInvoice(all, "t", late, late.Add(time.Hour)); err != nil {
+		t.Fatalf("a period starting at the mark was refused: %v", err)
 	}
 }

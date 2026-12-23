@@ -40,6 +40,16 @@ const InvoiceNotice = "covers only the records in the ledgers read: records the 
 // Summing integers makes the total independent of the order the records arrive in, which a float sum is not.
 const nanosPerUSD = 1e9
 
+// ErrPeriodPruned refuses an invoice whose period starts before the time a ledger read was pruned to.
+var ErrPeriodPruned = errors.New("the period starts before a ledger's retention cutoff")
+
+// PrunedLedger names a ledger whose retention had reached into an invoice's period.
+type PrunedLedger struct {
+	Ledger string `json:"ledger"`
+	// PrunedBefore is the time before which the ledger's records may have been deleted.
+	PrunedBefore time.Time `json:"prunedBefore"`
+}
+
 // ErrDuplicateEntries refuses an invoice whose input holds an entry id more than once.
 var ErrDuplicateEntries = errors.New("the input holds an entry id more than once")
 
@@ -89,6 +99,11 @@ type Invoice struct {
 	Ledgers []string      `json:"ledgers"`
 	Lines   []InvoiceLine `json:"lines"`
 	Totals  InvoiceTotals `json:"totals"`
+	// Partial is set when retention had deleted records of the period from a ledger read, so every figure is a lower
+	// bound; PrunedLedgers says which and how far.
+	// Both are left out of a complete invoice, whose bytes are what they were before the mark existed.
+	Partial       bool           `json:"partial,omitempty"`
+	PrunedLedgers []PrunedLedger `json:"prunedLedgers,omitempty"`
 }
 
 // accuracyRank orders the lines of one model from the most to the least trusted count.
@@ -98,7 +113,31 @@ var accuracyRank = map[string]int{AccuracyEngineFinal: 0, AccuracyEnginePartial:
 //
 // in must be every row read, not only the tenant's: a duplicate is refused wherever it is, because a copy outside
 // the period or under another tenant is still a second account of the same request.
+// A period that starts before a ledger's pruning mark is refused: the rows left would sum to a figure that looks
+// complete and is not.
 func BuildInvoice(in Ledgers, tenant string, from, to time.Time) (Invoice, error) {
+	return buildInvoice(in, tenant, from, to, false)
+}
+
+// BuildPartialInvoice is BuildInvoice for a caller who accepts a period retention has reached into.
+// The invoice it returns for such a period is marked partial and names the ledgers and their marks.
+func BuildPartialInvoice(in Ledgers, tenant string, from, to time.Time) (Invoice, error) {
+	return buildInvoice(in, tenant, from, to, true)
+}
+
+// prunedInto lists the ledgers whose mark is after from, sorted by ledger.
+func prunedInto(in Ledgers, from time.Time) []PrunedLedger {
+	var out []PrunedLedger
+	for id, before := range in.PrunedBefore {
+		if from.Before(before) {
+			out = append(out, PrunedLedger{Ledger: id, PrunedBefore: before.UTC()})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Ledger < out[j].Ledger })
+	return out
+}
+
+func buildInvoice(in Ledgers, tenant string, from, to time.Time, allowPartial bool) (Invoice, error) {
 	rows := in.Rows
 	if tenant == "" {
 		return Invoice{}, errors.New("an invoice needs a tenant")
@@ -110,8 +149,14 @@ func BuildInvoice(in Ledgers, tenant string, from, to time.Time) (Invoice, error
 		return Invoice{}, fmt.Errorf("%w: %s; run the reconciliation to see where they come from",
 			ErrDuplicateEntries, describeDuplicates(dups))
 	}
+	pruned := prunedInto(in, from)
+	if len(pruned) > 0 && !allowPartial {
+		return Invoice{}, fmt.Errorf("%w: ledger %s deleted records that ended before %s and the period starts at %s; "+
+			"start the period at that time or later, or accept a partial invoice",
+			ErrPeriodPruned, pruned[0].Ledger, pruned[0].PrunedBefore.Format(time.RFC3339Nano), from.UTC().Format(time.RFC3339Nano))
+	}
 	inv := Invoice{Notice: InvoiceNotice, Tenant: tenant, From: from.UTC(), To: to.UTC(), Lines: []InvoiceLine{},
-		Ledgers: []string{}}
+		Ledgers: []string{}, Partial: len(pruned) > 0, PrunedLedgers: pruned}
 	// The identities come from what was read, not from the rows, so a ledger read and found empty is still named.
 	ledgers := map[string]bool{}
 	for _, id := range in.IDs {
@@ -258,6 +303,14 @@ func (inv Invoice) Text() ([]byte, error) {
 	fmt.Fprintf(&buf, "tenant   %s\nperiod   [%s, %s) by request end\nledgers  %s\nnotice   %s\n\n",
 		cell(inv.Tenant), inv.From.Format(time.RFC3339Nano), inv.To.Format(time.RFC3339Nano), orNoneList(inv.Ledgers),
 		inv.Notice)
+	if inv.Partial {
+		buf.WriteString("PARTIAL  retention had deleted records of this period, so every figure below is a lower bound\n")
+		for _, p := range inv.PrunedLedgers {
+			fmt.Fprintf(&buf, "         ledger %s deleted records that ended before %s\n", cell(p.Ledger),
+				p.PrunedBefore.Format(time.RFC3339Nano))
+		}
+		buf.WriteString("\n")
+	}
 	if len(inv.Lines) == 0 {
 		// Said out loud, because an empty table reads the same as a command that printed nothing.
 		buf.WriteString("no records of this tenant ended in the period\n\n")

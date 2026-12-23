@@ -239,6 +239,7 @@ A cut in the middle of an event is left to the abort, so the absence of an error
 
 `--usage-ledger-path` keeps one record per request of an identified tenant in a SQLite file (`internal/usage`, issue #718).
 It is per-tenant usage metering, not a billing record, and a record can still be lost; `/usage` says so in its `notice` field.
+`platformctl usage invoice` prices the same records and carries the same limit in its own `notice`: it covers the records in the ledgers it read and nothing else.
 By default the queue in front of the writer is in memory: a record still queued when the process is killed is gone, and that loss is not counted anywhere, because the counter dies with the process.
 `--usage-spool-dir` replaces that queue with a durable local spool, below.
 
@@ -257,7 +258,7 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
   The count is per process and starts at 0 again after a restart.
 - `GET /usage?from=&to=` (RFC 3339) on `:8081` answers per tenant, model and hour. `to` defaults to now and `from` to 24 hours before it, and a window over 31 days is refused. It demands `--usage-bearer-token-file`, or the metrics token when that is not set, and the gateway refuses to start with `--usage-ledger-path` and neither, because the report names every tenant. Each replica answers for its own file only.
 - Series: `gpuaas_gateway_usage_tokens_total{tenant,model,kind,accuracy}`, `gpuaas_gateway_usage_requests_total{tenant,model,outcome,accuracy}` and `gpuaas_gateway_usage_cost_usd_total{tenant,model}`; the model label is empty for a refused request.
-- `--usage-retention` (default 30 days, 0 keeps everything) deletes older records hourly. Measured on 200,000 records: 272 bytes each with their indexes, so a day at 8 req/s is about 190 MB and at 42 req/s about 1 GB, and 30 days at those rates about 5.6 GB and 30 GB. SQLite reuses deleted pages without shrinking the file, so the volume must hold the peak.
+- `--usage-retention` (default 30 days, 0 keeps everything) deletes older records hourly. The ledger file records the cutoff of the last deletion, and `platformctl usage invoice -ledger` refuses a period that starts before it unless `-allow-partial` is given, which marks the invoice partial; with the default, an invoice for a 31-day month read from the file is therefore always refused or partial, so set the retention above the invoice period or read the export before the cutoff reaches it. Measured on 200,000 records: 272 bytes each with their indexes, so a day at 8 req/s is about 190 MB and at 42 req/s about 1 GB, and 30 days at those rates about 5.6 GB and 30 GB. SQLite reuses deleted pages without shrinking the file, so the volume must hold the peak.
 - `config/gateway/usage-prices.json` prices `qwen2.5-3b-instruct` at the #733 cost basis: $0.1661 per 1M output tokens at 8 req/s over the 50 s pilot window on a g5.xlarge Spot instance, and input at 0 because that method charges the whole instance-hour to output tokens. It is a cost, not a list price.
 - The capture in `hack/usage-ledger-kind/20261202T143311Z/` predates schema version 2: its counts are the version 1 fields, with counted events summed into output tokens.
 
