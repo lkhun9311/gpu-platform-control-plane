@@ -27,6 +27,7 @@ aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0dup --cli-c
 == i-0dup is terminated
 FAIL: a launch in ap-northeast-2a was refused as a duplicate of an earlier request under the same token; whatever that earlier request created has been terminated. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./launch-errors.txt
 ./microtest.py
 ./termination.txt

@@ -30,6 +30,7 @@ aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0orphan --cl
 == i-0orphan is terminated
 FAIL: a launch in ap-northeast-2a gave no classifiable answer after 3 attempts; anything it created has been terminated. Re-run when the API is answering. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./launch-errors.txt
 ./microtest.py
 ./termination.txt

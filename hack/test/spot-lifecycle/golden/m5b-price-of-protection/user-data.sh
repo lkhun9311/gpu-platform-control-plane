@@ -211,7 +211,7 @@ set -x
 IMAGE="vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
 MODEL="Qwen/Qwen2.5-3B-Instruct"
 BUCKET="stub-bucket"
-PREFIX="run"
+PREFIX="run-<NONCE>"
 HARNESS_SHA="<SHA>"
 
 upload() { aws s3 cp "$1" "s3://$BUCKET/$PREFIX/$2" || true; }
@@ -239,7 +239,8 @@ upload /tmp/pop.err stderr.txt
 
 # DONE means the run produced usable evidence, not that the script reached its last line.
 if [ "$rc" -eq 0 ] && [ -s /tmp/evidence.tgz ]; then
-  touch /tmp/DONE && upload /tmp/DONE DONE
+  # The marker carries the run's nonce, which the wrapper reads back before it collects anything.
+  echo "<NONCE>" > /tmp/DONE && upload /tmp/DONE DONE
 else
   echo "no arm produced rows (exit $rc); DONE withheld"
 fi
