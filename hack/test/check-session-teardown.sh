@@ -34,8 +34,8 @@ census() {
   PATH="$work/bin:$PATH" bash -c 'set -euo pipefail; . hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
     echo "left=[$billing_left] unasked=[$unasked] other=[$billing_other]"' _ "$work/census-$1"
 }
-out="$(EFS_OUT="fs-0534b759b7494261a" census left)"
-if [[ "$out" == *"left=[efs=fs-0534b759b7494261a; ]"*"unasked=[]"* ]]; then ok "a file system the destroy left behind is reported as still charging"; else bad "the EFS left behind: $out"; fi
+out="$(EFS_OUT="fs-0123456789abcdef0" census left)"
+if [[ "$out" == *"left=[efs=fs-0123456789abcdef0; ]"*"unasked=[]"* ]]; then ok "a file system the destroy left behind is reported as still charging"; else bad "the EFS left behind: $out"; fi
 out="$(EFS_RC=254 census refused)"
 if [[ "$out" == *"left=[]"*"unasked=[efs(rc=254: AccessDeniedException"* ]]; then ok "an EFS query that was refused is unasked, not nothing left"; else bad "the refused EFS query: $out"; fi
 out="$(census clean)"

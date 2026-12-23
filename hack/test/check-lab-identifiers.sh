@@ -92,6 +92,33 @@ refused "a home directory" "/home/""someone/workspace" "home directory" "someone
 sso="AWSReserved""SSO_Admin_0123abcd"
 refused "an SSO role name" "assumed-role/$sso/x" "sso role" "$sso"
 
+# The kinds a session log holds beside instances and addresses, each written here in two halves so this file holds none.
+refused "a file system id" "volumeHandle: fs-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
+refused "a launch template id" "launch-template/lt-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
+refused "a snapshot id" "from snap-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
+refused "a public DNS name that spells the address" "ssh ubuntu@ec2-3-36-""120-45.ap-northeast-2.compute.amazonaws.com" "ec2 host name" "120-45"
+refused "a cluster endpoint" "https://AAAABBBBCCCCDDDD""EEEEFFFF00001111.gr7.ap-northeast-2.eks.amazonaws.com" "eks endpoint" "EEEEFFFF00001111"
+refused "a global IPv6 address" "inet6 2406:da12:abc:""de00:1234:5678:9abc:def0/64" "ipv6 address" "9abc:def0"
+refused "a shortened global IPv6 address" "peer 2406:da12:""abc::17 port 443" "ipv6 address" "abc::17"
+refused "a global IPv6 address that shortens its last group" "peer 2406:1:2:3:4:""5:6:: answered" "ipv6 address" "5:6::"
+refused "a global IPv6 address ending a sentence" "the node was 2406:da12:""abc::17." "ipv6 address" "abc::17"
+refused "a dual-stack cluster endpoint" "https://AAAABBBBCCCCDDDD""EEEEFFFF00001111.gr7.eks.ap-northeast-2.api.aws" "eks endpoint" "EEEEFFFF00001111"
+refused "an access key id that spells a word" "aws_access_key_id = ASIA""FAKEBBBBCCCCDDDD" "access key id" "BBBBCCCCDDDD"
+refused "an instance id after a true-colour code" "destroying "$'\x1b'"[38:2:255:0:0m$inst"$'\x1b'"[0m" "aws resource id" "$inst"
+refused "an access key id" "aws_access_key_id = ASIA""AAAABBBBCCCCDDDD" "access key id" "BBBBCCCCDDDD"
+refused "an e-mail as a session name" "arn:aws:sts::123456789012:assumed-role/role-x/some""one@mail.invalid" "session e-mail" "one@mail.invalid"
+# A colour code ends in a letter and a percent escape in a hex digit, and neither is part of the value that follows it.
+refused "an instance id after a colour code" "destroying "$'\x1b'"[1m$inst"$'\x1b'"[0m" "aws resource id" "$inst"
+refused "an account after a colour code" "aws account "$'\x1b'"[1m$acct"$'\x1b'"[0m" "aws account" "$acct"
+refused "an account in a URL-encoded ARN" "arn%3Aaws%3Asts%3A%3A$acct%3Aassumed-role" "aws account" "$acct"
+# What must still pass: a clock, a MAC address, the documentation prefix, kind's own network, a link-local address and example keys.
+printf '%s\n' "at 12:34:56:789 and 2026:12:23:06 mac 02:42:ac:11:00:02 hash 2a01:3f:77 doc 2001:db8::1 kind fc00:f853:ccd:e793::2 link fe80::1 key AKIAIOSFODNN7EXAMPLE stub ASIAFAKEFAKEFAKEFAKE" >"$repo/run/new.txt"
+commit colons
+out="$(scan)"
+rm -f "$repo/run/new.txt"
+commit "drop colons"
+[[ "$out" == *"no other file holds an identifier"*"rc=0" ]] && ok "times, MAC addresses, local and documentation addresses and example keys pass" || bad "colon look-alikes: $out"
+
 # The tracked path is published too, so a clean file named after an instance fails.
 printf 'clean\n' >"$repo/run/$inst.txt"
 commit named-file
@@ -479,6 +506,19 @@ commit cleaned
 out="$(scan)"
 [[ "$out" == *"run/old.txt is listed with 1 but holds none"*"rc=1" ]] && ok "a stale line fails, so the list only shrinks on purpose" ||
   bad "stale: $out"
+
+# --redact replaces the newer kinds too, and leaves a colour code where it was.
+red2="$work/red2"
+mkdir -p "$red2"
+printf '%s\n' "fs-0""a1b2c3d4e5f6a7b8 ec2-3-36-""120-45.compute AAAABBBBCCCCDDDD""EEEEFFFF00001111.gr7.ap-northeast-2.eks.amazonaws.com 2406:da12:abc:""de00:1234:5678:9abc:def0 ASIA""AAAABBBBCCCCDDDD assumed-role/r/some""one@mail.invalid "$'\x1b'"[1m$inst"$'\x1b'"[0m" >"$red2/log.txt"
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --redact "$red2" 2>&1)"
+body="$(cat "$red2/log.txt")"
+if [[ "$out" == "redacted under "*"/red2: 1 access key id, 2 aws resource id, 1 ec2 host name, 1 eks endpoint, 1 ipv6 address, 1 session e-mail" ]] &&
+  [[ "$body" == "<resource-id> ec2-<ip>.compute <eks-endpoint> <ipv6> <access-key-id> assumed-role/r/<session-name> "$'\x1b'"[1m<instance-id>"$'\x1b'"[0m" ]]; then
+  ok "--redact replaces a file system id, a public DNS name, a cluster endpoint, an IPv6 address, a key id, a session e-mail and a coloured instance id"
+else
+  bad "redact of the newer kinds: $out / $(cat -v <<<"$body")"
+fi
 
 # --redact replaces what the scan finds, and a scan of the result finds nothing.
 red="$work/red"
