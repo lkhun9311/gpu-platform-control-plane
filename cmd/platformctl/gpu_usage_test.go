@@ -92,6 +92,7 @@ func TestGPUUsagePrintsADeterministicTable(t *testing.T) {
 	// an unknown end, counted to the list at 50 s that last saw it running.
 	// no_policy: 1 x 1; multiple_policies: 3 x 2.
 	want := `GPU-seconds of nvidia.com/gpu in [2026-12-10T00:00:00Z, 2026-12-10T00:02:00Z)
+last complete list of the meter: 2026-12-10T00:01:35Z
 TENANT                             EXACT  OBSERVED  START_INCOMPLETE  STARTS_LOST  PROVISIONAL  OPEN  ESTIMATE_LIST_TIME  UNOBSERVED_END  END_UNKNOWN  POLICY_CHANGED
 team-a                             180    1         20                1            60           1     0                   0               0            1
 team-b                             0      1         0                 0            0            0     220                 1               1            0
@@ -184,6 +185,45 @@ func TestGPUUsageRefusesWhatItCannotAnswer(t *testing.T) {
 		err := gpuUsage(tc.args, &out, fixedNow)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one containing %q", name, err, tc.want)
+		}
+	}
+}
+
+// PROVISIONAL runs to now on the word of the last list, so a report says when that list was and warns once it is old.
+// Mutation that must turn this red: drop the stale warning from gpuUsage.
+func TestGPUUsageWarnsWhenOpenPodsAreCountedPastAnOldList(t *testing.T) {
+	path := meterLedger(t)
+	args := []string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", "2026-12-11T00:00:00Z", "-tenant", "team-a"}
+	var out bytes.Buffer
+	// The last list was at 95s and now is a day later.
+	if err := gpuUsage(args, &out, clocktesting.NewFakePassiveClock(meterAt(86000))); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"last complete list of the meter: 2026-12-10T00:01:35Z",
+		"WARNING: 1 open pod(s) are counted up to 2026-12-10T23:53:20Z, and the meter last listed 23h51m45s before that",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	// The figure itself is the design's and does not change: 1 x (86000 - 60).
+	if !strings.Contains(out.String(), "85940") {
+		t.Errorf("provisional changed:\n%s", out.String())
+	}
+
+	// A list five seconds old is not stale, and a period that ended before the list went stale is not warned about.
+	for _, c := range []struct {
+		to  string
+		now int
+	}{{"2026-12-11T00:00:00Z", 100}, {"2026-12-10T00:02:00Z", 86000}} {
+		out.Reset()
+		args := []string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", c.to, "-tenant", "team-a"}
+		if err := gpuUsage(args, &out, clocktesting.NewFakePassiveClock(meterAt(c.now))); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "WARNING") {
+			t.Errorf("to %s now %ds warned:\n%s", c.to, c.now, out.String())
 		}
 	}
 }
