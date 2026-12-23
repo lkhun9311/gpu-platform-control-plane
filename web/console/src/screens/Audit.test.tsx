@@ -35,7 +35,7 @@ describe("Audit screen", () => {
     render(<Audit api={fakeApi({ listAuditEvents: () => Promise.resolve({ data, source: MOCK_AUDIT_SOURCE }) })} />);
     const note = await screen.findByRole("note", { name: "data source" });
     expect(note).toHaveTextContent("Sample data");
-    expect(note).toHaveTextContent("No audit store exists yet");
+    expect(note).toHaveTextContent("not connected to the control API's audit log yet");
     const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(data.length);
     for (const row of rows) expect(row).toHaveTextContent(/^Sample /);
