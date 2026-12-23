@@ -98,7 +98,7 @@ say "model  $MODEL"
 say "output $OUT"
 
 # ---------------------------------------------------------------- results path
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 
 # ---------------------------------------------------------------- instance role
 # This measurement only ever writes. A runner that also ships a binary to the instance needs GetObject, and

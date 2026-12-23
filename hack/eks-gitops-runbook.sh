@@ -270,8 +270,9 @@ seed_key() {
   fi
   local key
   key="runbook-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  if ! k -n "$GW_NS" create secret generic gateway-api-keys \
-    --from-literal="$key=tenant-a" >>"$EXDIR/run.log" 2>&1; then
+  # The manifest goes in on stdin: a key given as an argument is readable in the process list while kubectl runs.
+  if ! printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: gateway-api-keys\ntype: Opaque\nstringData:\n  %s: tenant-a\n' "$key" |
+    k -n "$GW_NS" create -f - >>"$EXDIR/run.log" 2>&1; then
     bad "could not create gateway-api-keys in $GW_NS; verify cannot exercise the key store without it"
     return 0
   fi
@@ -345,8 +346,9 @@ verify() {
     real_key="$(k -n "$GW_NS" get secret gateway-api-keys -o jsonpath='{.data}' 2>/dev/null |
       python3 -c 'import json,sys; d=sys.stdin.read().strip(); print(next(iter(json.loads(d))) if d else "")' 2>/dev/null || true)"
     if [[ -n "$real_key" ]]; then
-      real_key_code="$(curl -s -o "$EXDIR/realkey.out" -w '%{http_code}' --max-time 5 \
-        -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $real_key" \
+      # The header is read from stdin, so the key is in no argument of the curl process.
+      real_key_code="$(printf 'Authorization: Bearer %s\n' "$real_key" | curl -s -o "$EXDIR/realkey.out" -w '%{http_code}' --max-time 5 \
+        -X POST -H 'Content-Type: application/json' -H @- \
         -d '{"model":"runbook-probe","messages":[{"role":"user","content":"probe"}]}' \
         "http://127.0.0.1:$api_port/v1/chat/completions" || echo 000)"
     fi
@@ -535,8 +537,9 @@ serve_sync() {
   if [[ -z "$key" ]]; then
     key="serve-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     # Added to the Secret seed-key made, never replacing it: a merge patch adds one data key and leaves the rest.
-    if ! k -n "$GW_NS" patch secret gateway-api-keys --type merge \
-      -p "{\"stringData\":{\"$key\":\"$SERVE_TENANT\"}}" >>"$EXDIR/run.log" 2>&1; then
+    # The patch goes in on stdin for the same reason as the manifest in seed-key.
+    if ! printf '{"stringData":{"%s":"%s"}}\n' "$key" "$SERVE_TENANT" |
+      k -n "$GW_NS" patch secret gateway-api-keys --type merge --patch-file /dev/stdin >>"$EXDIR/run.log" 2>&1; then
       bad "could not add a $SERVE_TENANT key to gateway-api-keys in $GW_NS (run seed-key first)"
       return 0
     fi
@@ -681,8 +684,9 @@ send_request() {
   local tag="$1" key
   key="$(serve_key)"
   [[ -n "$key" ]] || { echo "no serve key; run serve-sync" >"$EXDIR/request-$tag.verdict"; return 1; }
-  curl -sN --max-time 300 -D "$EXDIR/request-$tag.headers" -o "$EXDIR/request-$tag.body" \
-    -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $key" \
+  # The header is read from stdin, so the key is in no argument of the curl process.
+  printf 'Authorization: Bearer %s\n' "$key" | curl -sN --max-time 300 -D "$EXDIR/request-$tag.headers" -o "$EXDIR/request-$tag.body" \
+    -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H @- \
     -d "{\"model\":\"$SERVE_MODEL\",\"stream\":true,\"max_tokens\":32,\"messages\":[{\"role\":\"user\",\"content\":\"Name three colours.\"}]}" \
     "http://127.0.0.1:$GW_API_PORT/v1/chat/completions" >"$EXDIR/request-$tag.code" 2>/dev/null || true
   python3 - "$EXDIR/request-$tag" "$SERVE_EXPECTED_PRIORITY" "$SERVE_HOLDCAP_REASONS" >"$EXDIR/request-$tag.verdict" 2>&1 <<'PY'

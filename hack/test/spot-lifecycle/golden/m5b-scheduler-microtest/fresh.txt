@@ -1,8 +1,9 @@
 aws sts get-caller-identity --query Account --output text
-aws s3api head-bucket --bucket stub-bucket
+aws s3api head-bucket --bucket stub-bucket --expected-bucket-owner 111122223333
+aws sts get-caller-identity --query Account --output text
 aws s3api create-bucket --bucket stub-bucket --region ap-northeast-2 --create-bucket-configuration LocationConstraint=ap-northeast-2
-aws s3api put-public-access-block --bucket stub-bucket --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-aws s3api put-bucket-lifecycle-configuration --bucket stub-bucket --lifecycle-configuration {"Rules":[{"ID":"expire","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":30}}]}
+aws s3api put-public-access-block --bucket stub-bucket --expected-bucket-owner 111122223333 --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-lifecycle-configuration --bucket stub-bucket --expected-bucket-owner 111122223333 --lifecycle-configuration {"Rules":[{"ID":"expire","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":30}}]}
 aws iam get-instance-profile --instance-profile-name m5b-microtest
 aws iam create-role --role-name m5b-microtest --assume-role-policy-document {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}
 aws iam put-role-policy --role-name m5b-microtest --policy-name write-results --policy-document {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject"],"Resource":"arn:aws:s3:::stub-bucket/*"}]}
