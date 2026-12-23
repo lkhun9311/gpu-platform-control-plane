@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	dto "github.com/prometheus/client_model/go"
@@ -213,8 +214,7 @@ func (r *InferenceDeploymentReconciler) readEngines(ctx context.Context, infd *p
 	if signals == nil {
 		signals = defaultEngineSignalReader
 	}
-	var rd autoscaleReading
-	var kvSum float64
+	var ready []*corev1.Pod
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		ref := metav1.GetControllerOf(pod)
@@ -222,13 +222,51 @@ func (r *InferenceDeploymentReconciler) readEngines(ctx context.Context, infd *p
 		if ref == nil || !owned[ref.UID] || pod.DeletionTimestamp != nil || !podReady(pod) || pod.Status.PodIP == "" {
 			continue
 		}
-		s, err := signals.Read(ctx, pod, servingPort(infd))
-		if err != nil {
-			return autoscaleReading{}, fmt.Errorf("read engine %s: %w", pod.Name, err)
+		ready = append(ready, pod)
+	}
+	// The engines are read side by side and under the caller's deadline, so the time one deployment can take does not
+	// grow with its replica count.
+	// One failure voids the reading, so it also ends the reads still out, and it is the error reported.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	samples := make([]EngineSample, len(ready))
+	var failed sync.Once
+	var readErr error
+	slots := make(chan struct{}, engineReadParallelism)
+	var wg sync.WaitGroup
+	for i, pod := range ready {
+		slots <- struct{}{}
+		if ctx.Err() != nil {
+			<-slots
+			break
 		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			s, err := signals.Read(ctx, pod, servingPort(infd))
+			if err != nil {
+				failed.Do(func() {
+					readErr = fmt.Errorf("read engine %s: %w", pod.Name, err)
+					cancel()
+				})
+				return
+			}
+			samples[i] = s
+		})
+	}
+	wg.Wait()
+	if readErr != nil {
+		return autoscaleReading{}, readErr
+	}
+	// The deadline can end between two engines without any read failing.
+	if err := ctx.Err(); err != nil {
+		return autoscaleReading{}, fmt.Errorf("read engines: %w", err)
+	}
+	var rd autoscaleReading
+	var kvSum float64
+	for i := range ready {
 		rd.engines++
-		rd.waiting += s.Waiting
-		kvSum += s.KVCacheUsage
+		rd.waiting += samples[i].Waiting
+		kvSum += samples[i].KVCacheUsage
 	}
 	if rd.engines == 0 {
 		return autoscaleReading{}, errors.New("no ready engine to read")
@@ -426,6 +464,16 @@ func (r *InferenceDeploymentReconciler) autoscaleDue(key types.NamespacedName, n
 }
 
 func (r *InferenceDeploymentReconciler) forgetAutoscale(key types.NamespacedName) {
+	if r.reads != nil {
+		r.reads.forget(key)
+	}
+	r.autoscaleMu.Lock()
+	defer r.autoscaleMu.Unlock()
+	delete(r.lastAutoscale, key)
+}
+
+// forgetLastAutoscale makes the deployment due again without dropping a reading it has in flight.
+func (r *InferenceDeploymentReconciler) forgetLastAutoscale(key types.NamespacedName) {
 	r.autoscaleMu.Lock()
 	defer r.autoscaleMu.Unlock()
 	delete(r.lastAutoscale, key)

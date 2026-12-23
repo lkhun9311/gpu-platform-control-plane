@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -92,6 +93,9 @@ type InferenceDeploymentReconciler struct {
 	Now func() time.Time
 
 	// autoscaleMu guards lastAutoscale, because the controller may run reconciles concurrently.
+	// reads runs the engine readings off the reconcile workers; SetupWithManager creates it.
+	reads *engineReads
+
 	autoscaleMu sync.Mutex
 	// lastAutoscale is when each deployment's engines were last read, so a burst of reconciles reads them once.
 	lastAutoscale map[types.NamespacedName]time.Time
@@ -290,11 +294,48 @@ func (r *InferenceDeploymentReconciler) autoscale(ctx context.Context, infd *pla
 		return nil, autoscaleInterval, nil
 	}
 	now := r.now()
-	due, wait := r.autoscaleDue(types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, now)
-	if !due {
-		return nil, wait, nil
+	key := types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}
+	var rd autoscaleReading
+	var readErr error
+	if r.reads == nil {
+		// Only a reconciler driven by hand has no background readings, and it reads in place under the same budget.
+		due, wait := r.autoscaleDue(key, now)
+		if !due {
+			return nil, wait, nil
+		}
+		readCtx, cancel := context.WithTimeout(ctx, engineReadBudget)
+		rd, readErr = r.readEngines(readCtx, infd, &dep)
+		cancel()
+	} else {
+		done, ok := r.reads.take(key)
+		// A reading for an earlier Deployment of this name, for an earlier spec, whose port it read, or one that waited
+		// longer than an interval to be collected, no longer describes the engines.
+		if !ok || done.deployment != dep.UID || done.generation != infd.Generation || now.Sub(done.at) >= autoscaleInterval {
+			wait := engineReadRetry
+			if due, until := r.autoscaleDue(key, now); !due {
+				wait = until
+			} else {
+				// The reading works on copies, because this reconcile goes on to change both objects.
+				infdCopy, depCopy := infd.DeepCopy(), dep.DeepCopy()
+				if r.reads.start(key, dep.UID, infd.Generation, r.now, func(ctx context.Context) (autoscaleReading, error) {
+					return r.readEngines(ctx, infdCopy, depCopy)
+				}) {
+					wait = until
+				} else {
+					// No slot was free, so this deployment is due again as soon as one is.
+					r.forgetLastAutoscale(key)
+				}
+			}
+			// The bounds need no reading, so a count outside them is moved now and not when a slot is free.
+			if minR, maxR, _, _, _, _ := autoscaleBounds(infd.Spec.Autoscaling); *dep.Spec.Replicas < minR || *dep.Spec.Replicas > maxR {
+				d := decideReplicas(infd.Spec.Autoscaling, infd.Status.Autoscaling, *dep.Spec.Replicas, autoscaleReading{}, errReadingPending, now, infd.Generation)
+				return &d, wait, nil
+			}
+			return nil, wait, nil
+		}
+		rd, readErr = done.reading, done.err
 	}
-	rd, readErr := r.readEngines(ctx, infd, &dep)
+	wait := autoscaleInterval
 	d := decideReplicas(infd.Spec.Autoscaling, infd.Status.Autoscaling, *dep.Spec.Replicas, rd, readErr, now, infd.Generation)
 	if d.replicas != *dep.Spec.Replicas {
 		logf.FromContext(ctx).Info("Autoscaling", "from", *dep.Spec.Replicas, "to", d.replicas,
@@ -302,6 +343,9 @@ func (r *InferenceDeploymentReconciler) autoscale(ctx context.Context, infd *pla
 	}
 	return &d, wait, nil
 }
+
+// errReadingPending stands in for a reading that has not finished, where only the bounds are applied.
+var errReadingPending = errors.New("the engines' reading has not finished")
 
 // setAutoscalingStatus records the decision, keeps the last one between readings, and clears both without autoscaling.
 func setAutoscalingStatus(st *platformv1.InferenceDeploymentStatus, infd *platformv1.InferenceDeployment, d *autoscaleDecision) {
@@ -663,6 +707,9 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 			// KServe owns the predictor Deployment, so its replica counts reach this controller only through this watch.
 			Watches(&appsv1.Deployment{}, handler.EnqueueRequestsFromMapFunc(mapPredictorToInferenceDeployment))
 	}
+	// A reading runs in the background and wakes its deployment through this channel when it has finished.
+	r.reads = newEngineReads()
+	b = b.WatchesRawSource(source.Channel(r.reads.events, &handler.EnqueueRequestForObject{}))
 	return b.
 		Named("inferencedeployment").
 		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
