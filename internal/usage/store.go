@@ -308,32 +308,16 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 // numbers an export reader's cursor has already passed, and the reader would skip them.
 // Keeping it makes rowid strictly increasing for the life of the file, at the price of one row outliving the retention.
 //
-// A Prune that deletes anything records before in the file, in the same transaction.
-// Without that mark an invoice or an export of a period retention had already reached summed the rows left and
-// looked complete.
+// The file itself records how far the delete reached, through the trigger ensurePruning installs.
+// Without that mark an invoice of a period retention had already reached summed the rows left and looked complete.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?
+	res, err := s.db.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?
 		AND rowid < (SELECT MAX(rowid) FROM usage_records)`, before.UnixNano())
 	if err != nil {
 		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
-	}
-	if n == 0 {
-		// Nothing was deleted, so nothing is missing and the mark stays where it was.
-		return 0, nil
-	}
-	if err := recordPruned(ctx, tx, before); err != nil {
-		return 0, fmt.Errorf("record how far usage ledger %s was pruned: %w", s.path, err)
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
 	}
 	return n, nil

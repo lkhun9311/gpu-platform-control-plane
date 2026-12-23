@@ -405,7 +405,7 @@ func TestPruneDeletesOnlyOldRecords(t *testing.T) {
 // A tenant is served one priced request a day through a 31-day month, and the gateway's default 30-day retention has
 // run by the time the invoice is built, ten minutes after the month ends.
 // The invoice summed the 30 rows left and returned no error, so it read as the whole month.
-// Mutations that turn this red: let Prune delete without recording its cutoff, or let BuildInvoice ignore the mark.
+// Mutations that turn this red: open the ledger without installing the trigger, or let BuildInvoice ignore the mark.
 func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) {
 	store := openTemp(t)
 	ctx := context.Background()
@@ -437,8 +437,10 @@ func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) 
 	if _, err := store.Prune(ctx, cutoff.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := store.Pruning(ctx); err != nil || !p.Pruned || !p.Before.Equal(cutoff) {
-		t.Fatalf("mark %+v err=%v, want %v", p, err, cutoff)
+	// The mark is one nanosecond past the end of the record that was deleted, not the cutoff retention asked for.
+	mark := month.Add(12*time.Hour + time.Nanosecond)
+	if p, err := store.Pruning(ctx); err != nil || !p.Pruned || !p.Before.Equal(mark) {
+		t.Fatalf("mark %+v err=%v, want %v", p, err, mark)
 	}
 
 	in, err := ReadStore(ctx, store, nil)
@@ -453,19 +455,19 @@ func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) 
 		t.Fatal(err)
 	}
 	if !inv.Partial || len(inv.PrunedLedgers) != 1 || inv.PrunedLedgers[0].Ledger != store.ID() ||
-		inv.PrunedLedgers[0].PrunedBefore == nil || !inv.PrunedLedgers[0].PrunedBefore.Equal(cutoff) || inv.Totals.Requests != 30 {
+		inv.PrunedLedgers[0].PrunedBefore == nil || !inv.PrunedLedgers[0].PrunedBefore.Equal(mark) || inv.Totals.Requests != 30 {
 		t.Fatalf("partial invoice: %+v", inv)
 	}
 	text, err := inv.Text()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(text), "PARTIAL") || !strings.Contains(string(text), cutoff.Format(time.RFC3339Nano)) {
+	if !strings.Contains(string(text), "PARTIAL") || !strings.Contains(string(text), mark.Format(time.RFC3339Nano)) {
 		t.Fatalf("the text form does not say the invoice is partial:\n%s", text)
 	}
 
 	// A period that starts at the mark or later lost nothing, so it is built as before and says nothing of pruning.
-	whole, err := BuildInvoice(in, "a", cutoff, next)
+	whole, err := BuildInvoice(in, "a", mark, next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,8 +532,8 @@ func TestInvoiceRefusalNamesTheLatestPruningMark(t *testing.T) {
 
 // A ledger written only by a gateway from before the mark has no pruning table.
 // Read as never pruned, a file that gateway had pruned gave a whole-looking invoice of a period it had deleted from.
-// Mutations that turn this red: read a file without the table as never pruned, or let Open create the table empty in a
-// file that already holds records.
+// Mutations that turn this red: read a file without the table as never pruned, let Open create the table empty in a
+// file that already holds records, or start that file's mark at its oldest record.
 func TestALedgerThatDoesNotRecordPruningIsNotReadAsUnpruned(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "usage.db")
@@ -539,16 +541,16 @@ func TestALedgerThatDoesNotRecordPruningIsNotReadAsUnpruned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, newer := t0.Add(-48*time.Hour), t0
+	// The ends are relative to the clock, because the upgrade's mark is.
+	old, newer := time.Now().Add(-72*time.Hour).UTC(), time.Now().Add(-24*time.Hour).UTC()
 	if _, err := store.Append([]Record{priced(rec("old", "a", OutcomeCompleted, 1, 1, old), 1), priced(rec("new", "a", OutcomeCompleted, 1, 1, newer), 1)}); err != nil {
 		t.Fatal(err)
 	}
-	// What the earlier gateway left: its retention deleted a record, and the file has no pruning table.
-	if _, err := store.db.Exec(`DELETE FROM usage_records WHERE entry_id = 'old'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DROP TABLE ledger_pruning`); err != nil {
-		t.Fatal(err)
+	// What the earlier gateway left: its retention deleted a record, and the file has neither the table nor the trigger.
+	for _, q := range []string{`DROP TRIGGER usage_records_pruned`, `DELETE FROM usage_records WHERE entry_id = 'old'`, `DROP TABLE ledger_pruning`} {
+		if _, err := store.db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -571,24 +573,57 @@ func TestALedgerThatDoesNotRecordPruningIsNotReadAsUnpruned(t *testing.T) {
 		t.Fatalf("partial invoice %+v, err %v", inv, err)
 	}
 
-	// The gateway that opens the file next starts its mark at the oldest record left.
+	// The gateway that opens the file next starts its mark at the time it opened it.
+	before := time.Now()
 	store, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
 	p, err := store.Pruning(ctx)
-	if err != nil || !p.Pruned || !p.Before.Equal(newer) {
-		t.Fatalf("after the upgrade the mark is %+v, err %v; want %v", p, err, newer)
+	if err != nil || !p.Pruned || p.Before.Before(before) || p.Before.After(time.Now()) {
+		t.Fatalf("after the upgrade the mark is %+v, err %v; want the time of the open", p, err)
 	}
 	in, err = ReadStore(ctx, store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := BuildInvoice(in, "a", old.Add(-time.Hour), newer.Add(time.Hour)); !errors.Is(err, ErrPeriodPruned) {
-		t.Fatalf("upgraded file, period before its oldest record: err %v, want ErrPeriodPruned", err)
+	// The oldest record left proves nothing: one that ended at the same instant may have been deleted.
+	if _, err := BuildInvoice(in, "a", newer, newer.Add(time.Hour)); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("upgraded file, period from its oldest record: err %v, want ErrPeriodPruned", err)
 	}
-	if inv, err := BuildInvoice(in, "a", newer, newer.Add(time.Hour)); err != nil || inv.Totals.Requests != 1 {
-		t.Fatalf("upgraded file, period from its oldest record: %+v, err %v", inv.Totals, err)
+	if _, err := BuildInvoice(in, "a", p.Before, p.Before.Add(time.Hour)); err != nil {
+		t.Fatalf("upgraded file, period from the upgrade on: %v", err)
+	}
+}
+
+// The schema version is unchanged, so a gateway from before the mark can open the file again after a rollback.
+// Its retention deletes with its own statement and knows nothing of the mark.
+// Mutation that turns this red: record the mark in Prune and not in a trigger.
+func TestADeleteThatIsNotPruneStillMovesTheMark(t *testing.T) {
+	store := openTemp(t)
+	ctx := context.Background()
+	// Two records end at the same instant and a third later.
+	if _, err := store.Append([]Record{priced(rec("x", "a", OutcomeCompleted, 1, 1, t0), 1),
+		priced(rec("y", "a", OutcomeCompleted, 1, 1, t0), 1), priced(rec("z", "a", OutcomeCompleted, 1, 1, t0.Add(time.Hour)), 1)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM usage_records WHERE entry_id = 'x'`); err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Pruning(ctx)
+	if err != nil || !p.Pruned || !p.Before.Equal(t0.Add(time.Nanosecond)) {
+		t.Fatalf("mark %+v, err %v; want one nanosecond past %v", p, err, t0)
+	}
+	in, err := ReadStore(ctx, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A period that starts at the instant both ended holds the deleted one.
+	if _, err := BuildInvoice(in, "a", t0, t0.Add(2*time.Hour)); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("err %v, want ErrPeriodPruned", err)
+	}
+	if inv, err := BuildInvoice(in, "a", t0.Add(time.Nanosecond), t0.Add(2*time.Hour)); err != nil || inv.Totals.Requests != 1 {
+		t.Fatalf("a period after the mark: %+v, err %v", inv.Totals, err)
 	}
 }

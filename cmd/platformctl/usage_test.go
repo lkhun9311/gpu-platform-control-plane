@@ -236,8 +236,9 @@ func TestUsageInvoiceRefusesAPrunedPeriodUnlessPartialIsAccepted(t *testing.T) {
 	if !errors.Is(err, usageledger.ErrPeriodPruned) || out.Len() != 0 {
 		t.Fatalf("err %v with output %q, want ErrPeriodPruned and nothing printed", err, out.String())
 	}
-	if !strings.Contains(err.Error(), cutoff.Format(time.RFC3339Nano)) {
-		t.Fatalf("the refusal does not name the cutoff: %v", err)
+	// The mark is one nanosecond past the end of the record that was deleted.
+	if !strings.Contains(err.Error(), usageT0.Add(time.Nanosecond).Format(time.RFC3339Nano)) {
+		t.Fatalf("the refusal does not name the time records may be missing before: %v", err)
 	}
 
 	out.Reset()

@@ -24,10 +24,10 @@ import (
 	"time"
 )
 
-// pruningSchema holds how far retention has deleted, in one row.
+// pruningSchema holds how far records have been deleted from the file, in one row.
 //
 // It is created by Open beside the identity table, so the schema version stays where it is.
-// A file that has the table and no row was never pruned; a file without the table was last written by a gateway that
+// A file that has the table and no row has lost nothing; a file without the table was last written by a gateway that
 // did not record pruning, and a reader cannot tell what it lost.
 // The CHECK keeps it to one row, so the mark can only move, never fork.
 const pruningSchema = `CREATE TABLE ledger_pruning (
@@ -35,10 +35,18 @@ const pruningSchema = `CREATE TABLE ledger_pruning (
 	pruned_before_unix_nanos INTEGER NOT NULL CHECK (pruned_before_unix_nanos > 0)
 ) STRICT`
 
-// movePruningMark raises the mark to a later time and leaves it alone for an earlier one.
-const movePruningMark = `INSERT INTO ledger_pruning (one, pruned_before_unix_nanos) VALUES (1, ?)
-	ON CONFLICT (one) DO UPDATE SET pruned_before_unix_nanos = excluded.pruned_before_unix_nanos
-	WHERE excluded.pruned_before_unix_nanos > ledger_pruning.pruned_before_unix_nanos`
+// pruningTrigger moves the mark past the end of every record that is deleted, in the statement that deletes it.
+//
+// The file keeps the mark itself and not the code that prunes, because the schema version is unchanged and so an
+// earlier gateway can still open the file: its retention deletes without knowing of the mark, and the trigger still
+// runs.
+// The mark is one nanosecond past the latest end deleted, so a period that starts at the mark holds no deleted record.
+const pruningTrigger = `CREATE TRIGGER IF NOT EXISTS usage_records_pruned AFTER DELETE ON usage_records
+BEGIN
+	INSERT OR IGNORE INTO ledger_pruning (one, pruned_before_unix_nanos) VALUES (1, OLD.ended_at_unix_nanos + 1);
+	UPDATE ledger_pruning SET pruned_before_unix_nanos = OLD.ended_at_unix_nanos + 1
+		WHERE pruned_before_unix_nanos < OLD.ended_at_unix_nanos + 1;
+END`
 
 // hasPruningTable reports whether the file records pruning at all.
 func hasPruningTable(ctx context.Context, db *sql.DB) (bool, error) {
@@ -50,38 +58,43 @@ func hasPruningTable(ctx context.Context, db *sql.DB) (bool, error) {
 	return err == nil, err
 }
 
-// ensurePruning creates the pruning table in a file that lacks it.
+// ensurePruning creates the pruning table and its trigger in a file that lacks them.
 //
 // A file that already holds records was written by a gateway that pruned without recording it, so what it deleted is
 // unknown.
-// Its mark starts at the end of its oldest record: Prune deletes every record older than its cutoff but the newest,
-// so nothing that ended before the oldest one left can be shown to be complete.
-// That refuses the first period of a file that was in fact never pruned, which is the price of not guessing.
+// Its mark starts at the time of this call, the one time every record it can have deleted is known to have ended before.
+// No time taken from the records left is safe: retention keeps the newest row whatever its age, so a deleted record
+// may have ended at or after the oldest one left.
+// That refuses every earlier period of a file that was in fact never pruned, which is the price of not guessing.
 func (s *Store) ensurePruning() error {
 	ctx := context.Background()
 	has, err := hasPruningTable(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("read usage ledger %s pruning table: %w", s.path, err)
 	}
-	if has {
-		return nil
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("usage ledger %s pruning table: %w", s.path, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, pruningSchema); err != nil {
-		return fmt.Errorf("usage ledger %s pruning table: %w", s.path, err)
-	}
-	var oldest sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT MIN(ended_at_unix_nanos) FROM usage_records`).Scan(&oldest); err != nil {
-		return fmt.Errorf("usage ledger %s oldest record: %w", s.path, err)
-	}
-	if oldest.Valid {
-		if _, err := tx.ExecContext(ctx, movePruningMark, oldest.Int64); err != nil {
-			return fmt.Errorf("usage ledger %s pruning mark: %w", s.path, err)
+	if !has {
+		if _, err := tx.ExecContext(ctx, pruningSchema); err != nil {
+			return fmt.Errorf("usage ledger %s pruning table: %w", s.path, err)
 		}
+		var records int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM usage_records LIMIT 1)`).Scan(&records); err != nil {
+			return fmt.Errorf("usage ledger %s records: %w", s.path, err)
+		}
+		if records > 0 {
+			_, err := tx.ExecContext(ctx, `INSERT INTO ledger_pruning (one, pruned_before_unix_nanos) VALUES (1, ?)`,
+				time.Now().UnixNano())
+			if err != nil {
+				return fmt.Errorf("usage ledger %s pruning mark: %w", s.path, err)
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, pruningTrigger); err != nil {
+		return fmt.Errorf("usage ledger %s pruning trigger: %w", s.path, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("usage ledger %s pruning table: %w", s.path, err)
@@ -89,14 +102,7 @@ func (s *Store) ensurePruning() error {
 	return nil
 }
 
-// recordPruned moves the mark up to before inside the transaction that deleted the rows.
-// Written with the delete, a crash leaves both or neither, so rows are never gone without the mark that says so.
-func recordPruned(ctx context.Context, tx *sql.Tx, before time.Time) error {
-	_, err := tx.ExecContext(ctx, movePruningMark, before.UnixNano())
-	return err
-}
-
-// Pruning is what a ledger file says about the records retention has deleted from it.
+// Pruning is what a ledger file says about the records deleted from it.
 type Pruning struct {
 	// Recorded is false for a file no gateway that records pruning has opened, whose losses are unknown.
 	Recorded bool
