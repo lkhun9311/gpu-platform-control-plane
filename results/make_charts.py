@@ -12,6 +12,9 @@ import os
 INK, MUTE, LINE, GRID, BG = "#18121d", "#7d5fa3", "#6b4a94", "#ece3f7", "#fffdfa"
 BEFORE_FILL, BEFORE_LINE, AFTER, PINK = "#efe9fb", "#a58fe0", "#5b3fc4", "#d62976"
 CAT1, CAT2 = "#6a4ce2", "#0f9b8e"
+# The blog's series colours, used in this order: the first series takes the first colour in every chart of a page.
+# They name a series and never say better or worse.
+SERIES1, SERIES2 = "#ef99ad", "#7266bc"
 FONT = "Pretendard,'Noto Sans KR',sans-serif"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -244,15 +247,15 @@ def main():
     columns("2026-12-23-pooled-vs-dedicated/charts/premium-ttft-p99.svg",
             "Premium TTFT p99 per block, one card per tenant and both tenants on both cards",
             "EKS, two A10Gs, one run per cell. Dedicated2 59.2, 58.5 and 60.0 ms; Pooled2 1,149.3, 1,143.0 and 1,125.5 ms; SLO 600 ms.",
-            [(blk, [(d, "before", f"{d:,.1f}"), (p, PINK, f"{p:,.0f}")]) for blk, d, p, _, _ in cells],
+            [(blk, [(d, SERIES1, f"{d:,.1f}"), (p, SERIES2, f"{p:,.0f}")]) for blk, d, p, _, _ in cells],
             1300, [0, 200, 400, 600, 800, 1000, 1200], "premium TTFT p99 (ms)",
-            [("before", "one card per tenant"), (PINK, "both tenants on both cards")], limit=(600, "SLO", "600 ms"))
+            [(SERIES1, "one card per tenant"), (SERIES2, "both tenants on both cards")], limit=(600, "SLO", "600 ms"))
     columns("2026-12-23-pooled-vs-dedicated/charts/contender-p95.svg",
             "Contender p95 to the last token per block, one card per tenant and both tenants on both cards",
             "Same run. Dedicated2 6,332.9, 4,689.6 and 5,104.1 ms; Pooled2 3,286.5, 2,784.7 and 2,999.6 ms.",
-            [(blk, [(d / 1000, "before", f"{d / 1000:.2f}"), (p / 1000, AFTER, f"{p / 1000:.2f}")]) for blk, _, _, d, p in cells],
+            [(blk, [(d / 1000, SERIES1, f"{d / 1000:.2f}"), (p / 1000, SERIES2, f"{p / 1000:.2f}")]) for blk, _, _, d, p in cells],
             7, [0, 1, 2, 3, 4, 5, 6, 7], "contender p95 to the last token (s)",
-            [("before", "one card per tenant"), (AFTER, "both tenants on both cards")])
+            [(SERIES1, "one card per tenant"), (SERIES2, "both tenants on both cards")])
 
 
 def ratio_strip(blocks):
