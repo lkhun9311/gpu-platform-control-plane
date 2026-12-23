@@ -246,6 +246,14 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 	} else {
 		delete(pred, "affinity")
 	}
+	// The container below carries the drain's preStop sleep, and the sleep runs inside the Pod's grace period.
+	// Without the longer grace the template sets beside it, the default 30s ends with the sleep and the server is
+	// killed with no time to finish its requests.
+	if g := tpl.Spec.TerminationGracePeriodSeconds; g != nil {
+		pred["terminationGracePeriodSeconds"] = *g
+	} else {
+		delete(pred, "terminationGracePeriodSeconds")
+	}
 
 	c := tpl.Spec.Containers[0]
 	c.Name = kserveContainerName
@@ -404,6 +412,11 @@ func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.Infere
 		}
 	}
 	gs := dep.Spec.Template.Spec
+	// A predictor still on the default grace would be killed at the end of its drain, so it is not the rendering.
+	if w := want.Spec.TerminationGracePeriodSeconds; w != nil &&
+		(gs.TerminationGracePeriodSeconds == nil || *gs.TerminationGracePeriodSeconds != *w) {
+		return false
+	}
 	if !equality.Semantic.DeepEqual(gs.Tolerations, want.Spec.Tolerations) || !equality.Semantic.DeepEqual(gs.Affinity, want.Spec.Affinity) {
 		return false
 	}
