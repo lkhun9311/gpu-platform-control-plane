@@ -18,6 +18,7 @@ cannot be read.
 
 from __future__ import annotations
 
+import collections
 import glob
 import json
 import math
@@ -154,7 +155,9 @@ def score_sse(replays):
     for name, rows in replays[1:]:
         mine = {r.get("index"): sse_tuple(r) for r in rows if ok_row(r)}
         seen = ref_seen | {r.get("index") for r in rows}
-        diffs[name] = sum(1 for i in seen if i not in ref or i not in mine or ref[i] != mine[i])
+        # Two rows of one index would hide the second behind the first, whatever became of either.
+        twice = {i for part in (ref_rows, rows) for i, n in collections.Counter(r.get("index") for r in part).items() if n > 1}
+        diffs[name] = sum(1 for i in seen if i in twice or i not in ref or i not in mine or ref[i] != mine[i])
     verdict = "pass" if hashed and not any(diffs.values()) else ("fail" if any(diffs.values()) else "unverifiable")
     out = {"verdict": verdict, "reference": ref_name, "indicesDiffering": diffs}
     if not hashed:

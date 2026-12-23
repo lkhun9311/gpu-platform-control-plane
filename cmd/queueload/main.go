@@ -352,6 +352,10 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 				return
 			default:
 			}
+			// Read before the request is sent, so an answer to a read from before the last create confirms nothing.
+			mu.Lock()
+			confirming := createsDone
+			mu.Unlock()
 			sent := time.Since(t0).Milliseconds()
 			m, err := readQueue(metricsURL)
 			mu.Lock()
@@ -361,7 +365,7 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 				if m.Depth > peak {
 					peak = m.Depth
 				}
-				if m.Depth > 0 {
+				if m.Depth > 0 || !confirming {
 					empty = 0
 				} else {
 					if empty == 0 {
@@ -376,7 +380,7 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 				empty = 0
 			}
 			// The sampler itself ends on the confirming read, so no later read can record a backlog after the drain it gave.
-			done := createsDone && empty >= drainConfirmReads
+			done := empty >= drainConfirmReads
 			mu.Unlock()
 			if done {
 				close(drained)
@@ -429,7 +433,7 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	drainStart := time.Now()
 	mu.Lock()
 	// An empty read from before the last create says nothing about the drain.
-	createsDone, empty = true, 0
+	createsDone = true
 	mu.Unlock()
 	var drainMs *float64
 	select {

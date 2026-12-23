@@ -180,7 +180,12 @@ import (
 // workload always began at zero.
 // So 20 is readable, on the same terms 19 and 18 are, and for the same reason -- refusing them would orphan
 // evidence this build reads correctly.
-const recordSchemaVersion = 23
+//
+// Version 24 changes what `discardedIterations` counts, and adds no field.
+// Until it, work a completed attempt had restored was counted as discarded with the attempt that performed it.
+// The ledger is unchanged, so an older record is read by checking its stored figure against the calculation of its own
+// version and then giving the figure of this one.
+const recordSchemaVersion = 24
 
 // runRecord is what a non-preview invocation leaves behind.
 //
@@ -1519,6 +1524,57 @@ func discardedIterations(events []queuelab.LifecycleEvent) *int {
 	return &total
 }
 
+// discardedIterationsBefore24 is the calculation records under schema 24 were written with.
+// It counts the work a completed attempt restored as discarded, and it chooses the kept attempt among counted stops only.
+// It is kept only to check a stored figure, and no figure it returns is reported.
+func discardedIterationsBefore24(events []queuelab.LifecycleEvent) *int {
+	credited := make(map[string]bool)
+	for _, e := range events {
+		if e.Type == queuelab.EventCompleted {
+			credited[e.Job] = true
+		}
+	}
+	lastStop := make(map[string]int)
+	for i, e := range events {
+		if e.Type != queuelab.EventAttemptStopped || e.Iterations == nil || !credited[e.Job] {
+			continue
+		}
+		if prev, ok := lastStop[e.Job]; !ok || e.ElapsedNs >= events[prev].ElapsedNs {
+			lastStop[e.Job] = i
+		}
+	}
+	total, seen := 0, false
+	for i, e := range events {
+		if e.Type != queuelab.EventAttemptStopped || e.Iterations == nil {
+			continue
+		}
+		seen = true
+		if kept, ok := lastStop[e.Job]; ok && kept == i {
+			continue
+		}
+		did := *e.Iterations
+		if e.Resumed != nil {
+			did -= *e.Resumed
+		}
+		if did < 0 {
+			return nil
+		}
+		total += did
+	}
+	if !seen {
+		return nil
+	}
+	return &total
+}
+
+// correctDiscardedIterations gives an older record the figure this version derives from its ledger.
+// It runs after the stored figure was checked, so an altered record is refused and not corrected.
+func correctDiscardedIterations(r *runRecord) {
+	if r.SchemaVersion < 24 && r.Measurement != nil {
+		r.Measurement.DiscardedIterations = discardedIterations(r.Events)
+	}
+}
+
 func measurementOf(res *queuelab.LabResult, horizonNs int64, events []queuelab.LifecycleEvent,
 	obs *queuelab.DeviceObservation) *measurement {
 	if res == nil {
@@ -1641,6 +1697,10 @@ func replayAgreesWithRecord(r runRecord) error {
 			"carries one")
 	}
 	got := r.Measurement
+	if r.SchemaVersion < 24 {
+		// Held to the calculation its own build used, because a record that build wrote honestly must not read as altered.
+		want.DiscardedIterations = discardedIterationsBefore24(r.Events)
+	}
 	type reDerived struct {
 		field     string
 		got, want any
@@ -1753,13 +1813,13 @@ func encodeRecord(v any) ([]byte, error) {
 // A predicate rather than an expression inside decodeRunRecord, because that decoder sits at the complexity
 // limit this repository keeps on production code -- extracting it is how the same limit was met at 20.
 //
-// The `recordSchemaVersion == 23` clause is a TRIPWIRE and has fired four times now.
+// The `recordSchemaVersion == 24` clause is a TRIPWIRE and has fired five times now.
 // Written as a comparison against the constant, it withdraws every exception the moment the constant moves,
 // which is what forces a human to decide what an older document means under the new rules rather than
 // letting the bump carry the answer along by accident.
 // Keep it on the next bump.
 func readableUnderCurrentSchema(r runRecord) bool {
-	if recordSchemaVersion != 23 {
+	if recordSchemaVersion != 24 {
 		return false
 	}
 	// A document carrying a field its own version could not produce is a relabelled newer record, not
@@ -1810,6 +1870,10 @@ func readableUnderCurrentSchema(r runRecord) bool {
 		// There is no claim for the change to have changed, and the fields are pointers, so absence reads as
 		// absence rather than as a measured zero.
 		return !anyEventCarriesSleepObservation(r.Events)
+	case 23:
+		// 24 added no field, so nothing a 23 document carries can mark it as relabelled.
+		// What changed is one calculation over the same events, and correctDiscardedIterations holds both.
+		return true
 	default:
 		return false
 	}
@@ -2274,6 +2338,7 @@ func decodeRunRecord(b []byte) (runRecord, error) {
 	if err := checkValidity(r); err != nil {
 		return runRecord{}, err
 	}
+	correctDiscardedIterations(&r)
 	return r, nil
 }
 

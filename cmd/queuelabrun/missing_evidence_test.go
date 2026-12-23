@@ -127,6 +127,25 @@ func TestDiscardedIterationsCreditsWhatTheKeptAttemptRestored(t *testing.T) {
 	}
 }
 
+// A record of an earlier schema stored the figure its own build derived, which is checked and then replaced.
+// Mutation that turns it red: hold every record to today's calculation, or report the stored figure.
+func TestAnOlderRecordsDiscardedWorkIsCheckedByItsOwnRuleAndCorrected(t *testing.T) {
+	n := func(v int) *int { return &v }
+	events := []queuelab.LifecycleEvent{stop(10, "p1", queuelab.StopReasonFailed, n(1370), n(0)),
+		stop(20, "p2", queuelab.StopReasonSucceeded, n(2698), n(1370)),
+		{ElapsedNs: 31, Type: queuelab.EventCompleted, Job: queuelab.VictimRow}}
+	if got := discardedIterationsBefore24(events); got == nil || *got != 1370 {
+		t.Fatalf("the earlier calculation gives %v, want the 1370 a schema-23 build stored", got)
+	}
+	for _, c := range []struct{ version, want int }{{23, 0}, {24, 1370}} {
+		r := runRecord{SchemaVersion: c.version, Events: events, Measurement: &measurement{DiscardedIterations: n(1370)}}
+		correctDiscardedIterations(&r)
+		if got := r.Measurement.DiscardedIterations; got == nil || *got != c.want {
+			t.Errorf("schema %d: discarded %v, want %d", c.version, got, c.want)
+		}
+	}
+}
+
 // The kept attempt is the last stop whether or not it left a count.
 // When it left none the ledger cannot say whether it restored the earlier work, so the row has no figure instead of 0.
 // Mutation that turns it red: choose the kept attempt among counted stops only.

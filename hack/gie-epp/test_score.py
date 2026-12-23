@@ -419,6 +419,15 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(out["sseIdentity"]["verdict"], "fail")
         self.assertEqual(out["sseIdentity"]["indicesDiffering"], {"B": 1})
 
+    # Mutation that turns it red: compare the rows of an index without counting them.
+    def test_a_failed_row_beside_a_good_one_of_its_index_is_not_an_identical_stream(self):
+        good = [row("A-LeastQueue", 0), row("A-LeastQueue", 1)]
+        mine = [row("B", 0), row("B", 1)]
+        bad = dict(mine[1], httpStatus=503)
+        self.assertEqual(score.score_sse([("A-LeastQueue", good), ("B", mine)])["verdict"], "pass")
+        out = score.score_sse([("A-LeastQueue", good), ("B", mine + [bad])])
+        self.assertEqual((out["verdict"], out["indicesDiffering"]["B"]), ("fail", 1))
+
     def test_a_complete_cell_reports_complete_evidence(self):
         run = Run()
         good_replays(run)
