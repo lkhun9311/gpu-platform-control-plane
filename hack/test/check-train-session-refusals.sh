@@ -83,6 +83,11 @@ print(json.dumps({"PriceList": [json.dumps(p)]}))' ;;
     echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "gh "*) echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo "stub" ;;
+  # The harness build of STUDY=prefixroute and gpucase: it writes the file it is told to, or fails under STUB_GO_FAIL.
+  "go build"*)
+    [[ -z "${STUB_GO_FAIL:-}" ]] || { echo "stub go: the build failed" >&2; exit 1; }
+    while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+    printf '#!/bin/sh\n' >"$2" && chmod +x "$2" ;;
   # The environment terraform was run in, one file per call, so a check can see the credential and profile it was handed.
   "terraform "*)
     [[ -n "${STUB_TF_ENV:-}" ]] && env >"$STUB_TF_ENV.$(wc -l <"$STUB_CALLS")"
@@ -92,7 +97,7 @@ esac
 EOF
 chmod +x "$work/bin/stub"
 # kustomize, docker, jq and make are what TENANT_BOUNDARY=yes needs before anything is built.
-for t in aws terraform kubectl helm gh kustomize docker jq make; do ln -s stub "$work/bin/$t"; done
+for t in aws terraform kubectl helm gh kustomize docker jq make go; do ln -s stub "$work/bin/$t"; done
 sha="$(sha256sum experiments/cpu-ddp/train.py | cut -d' ' -f1)"
 
 # The session runs from a copy holding only what it reads before Terraform, because it puts its own repository's bin/
@@ -104,7 +109,14 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+# STUDY=prefixroute and gpucase build the studies' harness through the runners' own helper before anything is bought.
+cp hack/eks-serve/harness-bin.sh "$repo/hack/eks-serve/"
+# STUDY=gpucase with the pool phase runs the pool runner's two cluster-free checks before anything is bought.
+mkdir -p "$repo/hack/eks-serve/pool-study" "$repo/hack/eks-serve/prefix-route-study" "$repo/hack/eks-serve/holdcap-study"
+cp hack/eks-serve/pool-study/run.sh "$repo/hack/eks-serve/pool-study/"
+cp hack/eks-serve/prefix-route-study/collector.env "$repo/hack/eks-serve/prefix-route-study/"
+cp -r hack/eks-serve/holdcap-study/diagnostic "$repo/hack/eks-serve/holdcap-study/"
+cp hack/lib/deploy-pin.sh hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
 # The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
 mkdir -p "$work/home/.config/gpuaas" &&
   printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
@@ -124,6 +136,21 @@ bench_sha="$(sha256sum experiments/multi-gpu-throughput/allreduce_bench.py | cut
 step_sha="$(sha256sum experiments/multi-gpu-throughput/ddp_step_bench.py | cut -d' ' -f1)"
 image="registry.example/nccl-tests@sha256:$(printf '%064d' 1)"
 [[ ! -e "$repo/bin" ]] || bad "the session's copy has a bin/"
+# STUDY=prefixroute and gpucase read origin's deploy branch before they buy anything, so the copy is a repository whose
+# origin holds main and a deploy branch with one recorded build of it, its two pins and the CRD the gate reads included.
+mkdir -p "$repo/config/crd/bases"
+cp config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml "$repo/config/crd/bases/"
+gt() { git -c user.name=t -c user.email=t@example.test -c init.defaultBranch=main "$@"; }
+gt -C "$repo" init -q && gt -C "$repo" add -A && gt -C "$repo" commit -qm copy &&
+  gt clone -q --bare "$repo" "$work/origin.git" && gt -C "$repo" remote add origin "$work/origin.git" &&
+  gt -C "$repo" checkout -q -b deploy &&
+  mkdir -p "$repo/config/manager" "$repo/config/gateway" &&
+  for c in manager:operator gateway:gateway; do
+    printf 'images:\n- digest: sha256:%064d\n  name: x\n  newName: registry.example/gpu-platform-%s\n' 1 "${c#*:}" \
+      >"$repo/config/${c%%:*}/kustomization.yaml"
+  done &&
+  gt -C "$repo" add -A && gt -C "$repo" commit -qm "chore: pin operator and gateway images built from $(git -C "$repo" rev-parse main)" &&
+  gt -C "$repo" push -q origin deploy && gt -C "$repo" checkout -q main || exit 1
 
 # session NAME WANT_LINE [VAR=VALUE...]: runs the session with TRAIN=ddp and the given environment, and checks that it
 # exited non-zero, printed WANT_LINE, never called Terraform and never armed the kill switch.
@@ -220,17 +247,23 @@ session "prefixroute: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=prefixrou
 session "prefixroute: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
+# The prefix study registered an On-Demand ceiling of $1.40 an hour, so a higher setting is refused before any purchase.
+# Mutation that turns it red: drop the ceiling's check.
+session "prefixroute: a price ceiling above the registration" "STUDY=prefixroute registered an On-Demand ceiling of at most 1.40" \
+  TRAIN= STUDY=prefixroute TTL_MINUTES=440 PREFIX_MAX_PRICE=1.60
+session "prefixroute: a lower price ceiling" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440 PREFIX_MAX_PRICE=1.30
 # --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
-# 637 minutes is the node waits, the first start, four cells, four Triton rounds of one sweep, Open WebUI, the
-# scale-down and an hour.
-session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 637" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=636
-# Only the selected phases count: Triton alone, four rounds of one sweep, is 25,600 s of GPU budget, so 487 minutes.
-session "gpucase: Triton alone, the registered four rounds, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 487" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=486
-# Two rounds of three sweeps is 30,600 s, so the rounds and the sweeps both reach the budget.
-session "gpucase: Triton alone, two rounds of three sweeps, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 570" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TRITON_SWEEPS=3 TTL_MINUTES=569
+# Every phase also keeps run.sh's 60 s guard of the cards and its own 600 s reserve for a stop, 660 s each.
+# 673 minutes is the node waits, the first start, four cells, the routing collector's 150 s deletion, four Triton rounds
+# of one sweep, Open WebUI, three phases' 660 s, the scale-down and an hour.
+session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 673" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=672
+# Only the selected phases count: Triton alone, four rounds of one sweep, is 26,260 s of GPU budget, so 498 minutes.
+session "gpucase: Triton alone, the registered four rounds, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 498" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=497
+# Two rounds of three sweeps is 31,260 s, so the rounds and the sweeps both reach the budget.
+session "gpucase: Triton alone, two rounds of three sweeps, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 581" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TRITON_SWEEPS=3 TTL_MINUTES=580
 for n in 0 6 -4 x "1 + 100"; do
   session "gpucase: TRITON_SWEEPS=$n" "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$n'" \
     TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS="$n" TTL_MINUTES=700
@@ -240,11 +273,27 @@ for n in 1 3 8 x; do
   session "gpucase: TRITON_ROUNDS=$n" "STUDY=gpucase: TRITON_ROUNDS must be 2, 4 or 6, not '$n'" \
     TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS="$n" TTL_MINUTES=700
 done
-session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno', which is not routing, routing2x2, owui or triton" \
+session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno', which is not routing, routing2x2, owui, triton or pool" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="triton tritno" TTL_MINUTES=400
-# The routing 2x2 alone is the node waits, the first start and eight cells: 16,800 s of GPU budget, so 340 minutes.
-session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 340" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=339
+# The routing 2x2 alone is the node waits, the first start, eight cells, its collector's 150 s deletion and its 660 s:
+# 17,610 s of GPU budget, so 354 minutes.
+session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 354" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=353
+# The pool study alone is the node waits, the cards' release, its first start, six cells of 1,200 s, the cards' release
+# after it, its collector's 150 s deletion and its 660 s: 13,410 s of GPU budget, so 284 minutes with the hour.
+session "gpucase: the pool study alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 284" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=283
+# The pool study then the routing study adds the routing study's 7,500 s, its collector's 150 s and its 660 s: 21,720 s
+# of GPU budget, so 422 minutes.
+session "gpucase: the pool study then routing, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 422" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing" TTL_MINUTES=421
+# A phase named twice buys a second study that refuses its own nonempty output after the first was paid for, and run.sh
+# finds each phase's later budget by name, so the second copy's deadline is the first's.
+# Mutation that turns them red: drop the repeated-phase refusal.
+session "gpucase: the pool study twice" "GPUCASE_PHASES names pool twice" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool pool" TTL_MINUTES=900
+session "gpucase: Triton twice, apart" "GPUCASE_PHASES names triton twice" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="triton routing triton" TTL_MINUTES=1400
 # With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
 session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800
@@ -252,32 +301,153 @@ session "gpucase: both routing studies side by side" "GPUCASE_PHASES names both 
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing routing2x2" TTL_MINUTES=800
 session "gpucase: both routing studies, the 2x2 first" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 routing" TTL_MINUTES=800
+# Pool and Triton both delete the routing engines Open WebUI runs on, so owui after either would fail on paid cards.
+session "gpucase: Open WebUI after the pool study" "GPUCASE_PHASES runs owui after pool" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool owui" TTL_MINUTES=900
+session "gpucase: Open WebUI after Triton" "GPUCASE_PHASES runs owui after triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing triton owui" TTL_MINUTES=900
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
-  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=640
+  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=673
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.
 pin="$(grep -o "tritonserver@sha256:[0-9a-f]*" hack/eks-serve/gpu-case/triton.sh | head -1)"
 printf 'image: nvcr.io/nvidia/%s\nresult: PASS\n' "$pin" >"$work/triton-pass.txt"
 printf 'image: nvcr.io/nvidia/%s\nresult: FAIL\n' "$pin" >"$work/triton-fail.txt"
 printf 'image: nvcr.io/nvidia/tritonserver@sha256:%064d\nresult: PASS\n' 0 >"$work/triton-other.txt"
 session "gpucase: a credential that dies before the watchdog's destroy" "STUDY=gpucase: the credential expires in" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=640 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: no Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/no-such-file"
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/no-such-file"
 session "gpucase: a failed Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-fail.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-fail.txt"
 session "gpucase: a Triton check of another image" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-other.txt"
-session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-other.txt"
+session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
-  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The pool study alone, because the default phases at four Triton rounds are past the case's cost cap.
+session "gpucase: every refusal passed" "within the case's cap of \$25" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The studies replay with benchharness, which their runners used to build after the nodes were billing, unbounded.
+# It is built here instead, before the nightly-destroy check and anything after it, and a failed build buys nothing.
+# Mutation that turns them red: build it in the runners again and not in the session.
+for study in prefixroute:440 gpucase:300; do
+  name="$study: the harness is built before anything is bought"
+  session "$name" "does not exist" TRAIN= STUDY="${study%:*}" GPUCASE_PHASES=pool TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
+  built="$(grep -n "^go build .*-o $work/$name/benchharness " "$work/$name.calls" | head -1 | cut -d: -f1)"
+  gh_at="$(grep -n '^gh ' "$work/$name.calls" | head -1 | cut -d: -f1)"
+  if [[ -n "$built" && -n "$gh_at" ]] && ((built < gh_at)) && [[ -x "$work/$name/benchharness" ]]; then
+    ok "$name: built at call $built, the destroy check at call $gh_at"
+  else
+    bad "$name: no build before the destroy check (build at '${built:-none}', gh at '${gh_at:-none}')"
+  fi
+  name="$study: a harness that does not build"
+  session "$name" "the harness did not build, and nothing is bought: stub go: the build failed" \
+    TRAIN= STUDY="${study%:*}" GPUCASE_PHASES=pool TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt" STUB_GO_FAIL=1
+  ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
+    bad "$name: the session went on to the destroy check after the build failed"
+done
+# Argo CD deploys the operator, gateway and CRDs from origin's deploy branch, so without one the cluster would run
+# nothing this checkout holds; the gate's other refusals are check-deploy-launch-gate.sh's.
+# Mutation that turns them red: drop the session's call of deploy_launch_gate.
+git -C "$work/origin.git" update-ref -d refs/heads/deploy || exit 1
+for study in prefixroute:440 gpucase:300; do
+  name="$study: no deploy branch"
+  session "$name" "origin has no deploy branch" \
+    TRAIN= STUDY="${study%:*}" GPUCASE_PHASES=pool TTL_MINUTES="${study#*:}" TRITON_CHECK_FILE="$work/triton-pass.txt"
+  ! grep -q '^gh ' "$work/$name.calls" && ok "$name: the session stopped before the destroy check" ||
+    bad "$name: the session went on to the destroy check without a deploy branch"
+done
+git -C "$repo" push -q origin deploy || exit 1
 # The instance type is chosen from two one-A10G types; a four-card type would pass the price gate and fail qualification
 # only after the nodes were billing.
 session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=640 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=640 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# g5.2xlarge is registered for the Triton phase alone (gpu case plan, sections 9 and 11, and the 2026-12-13 isolate).
+session "gpucase: g5.2xlarge is taken for Triton" "2 x g5.2xlarge on Spot" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The routing studies and Open WebUI registered g5.xlarge; the 2x2's own registration makes g5.2xlarge the owner's
+# decision before a purchase, not a setting.
+# Mutation that turns them red: hold only the pool phase to g5.xlarge.
+session "gpucase: the default phases on g5.2xlarge" "the routing, routing2x2, owui and pool phases registered g5.xlarge" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the routing 2x2 on g5.2xlarge" "the routing, routing2x2, owui and pool phases registered g5.xlarge" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=400 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+# Every registration of the case's phases names the same $0.80 Spot gate, Triton's included.
+# Mutation that turns it red: hold only the pool phase to the gate.
+session "gpucase: Triton over the Spot gate" "the gpu case registered a Spot gate of at most 0.80" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=673 GPUCASE_MAX_SPOT=0.95 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The pool study registered two g5.xlarge at a Spot gate of at most $0.80 (its registration, section 8, gate 6), so the
+# case's wider type and price settings are refused when the pool phase is named, before anything is bought.
+# Mutation that turns them red: drop the pool's own check of the type or of the price.
+session "gpucase: the pool study on g5.2xlarge" "the routing, routing2x2, owui and pool phases registered g5.xlarge" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the pool study over its Spot gate" "the gpu case registered a Spot gate of at most 0.80" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool" TTL_MINUTES=600 GPUCASE_MAX_SPOT=0.81 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the pool study at its registered limits" "does not exist" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.80 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: a cheaper Spot gate for the pool study" "does not exist" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_MAX_SPOT=0.65 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The case's owner cap is $25 in all (hack/prefix-route/2026-12-04-gpu-case/README.md, sections 3 and 7), and every
+# phase added to a session lengthens the cards' deadline and the TTL, so the deadline-bound total of the named phases is
+# refused above it before anything is bought.
+# Four phases at the $0.80 gate: the cards alone are 2 x 886 min, $23.63, and the cluster and NAT data take it past $25.
+# Mutation that turns them red: drop the session's comparison of that total with the cap.
+session "gpucase: four phases past the case's cap" "for 886 min at the \$0.80 gate \$23.63, the cluster for 985 min \$5.98, NAT data 321.3 GB \$18.96 is above the case's cap of \$25" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 owui triton pool" TTL_MINUTES=945 STUB_CRED_MINUTES=1200 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# Every term is pinned, so a dropped price, phase or download shows here rather than only past the cap.
+session "gpucase: the default phases at four Triton rounds" "the deadline-bound total \$31.71 for routing owui triton: 2 cards for 618 min at the \$0.80 gate \$16.48, the cluster for 713 min \$4.33, NAT data 184.9 GB \$10.91 is above the case's cap of \$25" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# A phase run alone is held to the ceiling its own registration set for that session: the routing 2x2's $18
+# (hack/prefix-route/2026-12-09-routing-2x2/README.md, section 6) and the Triton rerun's $15 (the gpu case plan,
+# section 11).
+# Mutation that turns them red: hold every phase to the case's $25.
+session "gpucase: the routing 2x2 past its own ceiling" "is above the registered cap of \$18 for routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=400 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: Triton alone past its own ceiling" "is above the registered cap of \$15 for triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=500 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: Triton alone at two rounds, inside its ceiling" "deadline-bound total \$14.12 for triton: 2 cards for 260 min at the \$0.80 gate \$6.93, the cluster for 540 min \$3.28, NAT data 66.2 GB \$3.91, within the registered cap of \$15 for triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TTL_MINUTES=500 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# At its minimum TTL the 2x2's bound is past its own ceiling as the code now budgets it, so it is refused too.
+session "gpucase: the routing 2x2 at its minimum TTL" "deadline-bound total \$18.28 for routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=354 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# Combined with another phase, Triton is under the case's $25, as sections 7 and 9 approved it, not the rerun's $15.
+# Mutation that turns it red: apply a phase's own ceiling whatever else is named.
+session "gpucase: Triton beside the pool study" "within the case's cap of \$25" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool triton" TRITON_ROUNDS=2 TTL_MINUTES=490 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The runners refuse an EXDIR that holds an earlier attempt, but only after both cards are bought, and the session
+# appends to gpu-instances.txt, so an old file would carry old instance IDs into the scale-down wait.
+# They are refused here, before the nightly-destroy check and the session lease that follows it.
+# Mutation that turns them red: drop the session's check of the EXDIR.
+for old in gpu-case/run.log prefix-route-study/run.log pool-study/run.log gpu-instances.txt; do
+  name="gpucase: an EXDIR that already holds ${old%%/*}"
+  mkdir -p "$work/$name/$(dirname "$old")" && echo earlier >"$work/$name/$old"
+  session "$name" "STUDY=gpucase needs an EXDIR without an earlier attempt: $work/$name/${old%%/*} exists" \
+    TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  # The stub's gh refuses the nightly-destroy check, which comes before the lease, so reaching it means the refusal came
+  # too late.
+  ! grep -q '^gh ' "$work/$name.calls" && ok "$name: refused before the destroy check and the session lease" ||
+    bad "$name: the session went on to the destroy check before refusing the EXDIR"
+done
+# The pool runner checks its traces' digests and its arm order without a cluster, so both run before the purchase.
+# Mutation that turns it red: drop the session's call of the pool runner's preflight.
+trace="$repo/hack/eks-serve/holdcap-study/diagnostic/trace-off-1.jsonl"
+cp "$trace" "$work/trace.bak" && echo '{}' >>"$trace"
+session "gpucase: a pool trace that does not match its digest" "the diagnostic traces do not match their SHA256SUMS" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+cp "$work/trace.bak" "$trace"
+# A lower cap may be set for one session, a higher one is the owner's to register.
+session "gpucase: a cap above the case's" "GPUCASE_COST_CAP may lower the case's \$25, not raise it" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=30 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the pool study under a lower cap" "is above the session's cap of \$14" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=14 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The pool study's own registered bound, section 6 of its registration, is inside the cap and passes.
+name="gpucase: the pool study's deadline-bound total"
+session "$name" "does not exist" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+grep -qF "STUDY=gpucase: deadline-bound total \$14.62 for pool: 2 cards for 229 min at the \$0.80 gate \$6.11, the cluster for 340 min \$2.06, NAT data 109.3 GB \$6.45, within the case's cap of \$25" "$work/$name/session.log" &&
+  ok "$name: $(grep -o 'deadline-bound total .*' "$work/$name/session.log" | head -1)" ||
+  bad "$name: no total for the pool study in its log: $(grep -i 'deadline-bound' "$work/$name/session.log" | head -1)"
 # The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
 # another.
 # Mutation that turns it red: drop -var=gpu_single_node_instance_type from the holdcap terraform variables.
@@ -450,12 +620,12 @@ chmod +x "$work/noyaml/python3"
 session "boundary: no PyYAML" "TENANT_BOUNDARY=yes needs PyYAML for python3: ModuleNotFoundError" \
   "${tb[@]}" PATH="$work/noyaml:$work/bin:/usr/bin:/bin" TTL_MINUTES=271
 # At 271 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
-# with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
+# with before e2e's ECR check stops it, because the stub account holds none of the e2e repositories.
 session "boundary: every refusal passed" \
   "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=node_instance_type=t3.large -var=network_policy_enabled=true -var=network_policy_strict=false" \
   "${tb[@]}" TTL_MINUTES=271
-if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
-  ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
+if grep -q "STUDY=e2e: ECR repository gpu-platform-e2e/controller is missing" "$work/boundary: every refusal passed/session.log"; then
+  ok "boundary: past its refusals, the session stopped at e2e's ECR check, before anything is built"
 else
   bad "boundary: past its refusals, the session stopped elsewhere: $(grep FATAL "$work/boundary: every refusal passed/session.log" | head -1)"
 fi
@@ -847,6 +1017,7 @@ print(json.dumps({\"PriceList\": [json.dumps(p)]}))" ;;
 }
 . hack/lib/train-session.sh
 eval "$(awk "/^release_on_demand_gates\\(\\)/,/^}/" "$2")"
+eval "$(awk "/^deploy_recheck\\(\\)/,/^}/" "$2")"
 eval "$(awk "/^gpu_up\\(\\)/,/^}/" "$2")"
 gpu_up; echo "rc=$?" >>"$EXDIR/calls"' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" "$2" "$3" "$4" >/dev/null 2>&1)
 }

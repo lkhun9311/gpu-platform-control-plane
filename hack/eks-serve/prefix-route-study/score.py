@@ -26,6 +26,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import attempts  # noqa: E402
+
 STUDY = "prefix-route-2026-10-27"
 ARMS = ("RoundRobin", "LeastQueue", "PrefixAffinity")
 TREATMENT, CONTROLS = "PrefixAffinity", ("RoundRobin", "LeastQueue")
@@ -362,6 +365,13 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
     fallbacks = total(gw_after, FALLBACKS) - total(gw_before, FALLBACKS)
     if fallbacks != 0:
         raise Invalid(f"cell {block}-{arm}: {fallbacks:g} fallback(s), so a row's backend may not be the one that served it")
+    # The fallback counter misses a second attempt the later backend failed, so every attempt is reconciled as well.
+    files = {b: (os.path.join(d, f"metrics-engine-{f}-before.prom"), os.path.join(d, f"metrics-engine-{f}-after.prom"))
+             for b, f in ENGINE_FILE.items()}
+    why = attempts.why_not_single_attempt(rows, files, (os.path.join(d, "metrics-gateway-before.prom"),
+                                                         os.path.join(d, "metrics-gateway-after.prom")))
+    if why:
+        raise Invalid(f"cell {block}-{arm}: {why}")
     for key in ("engineAUID", "engineBUID", "gatewayUID", "engineARestarts", "engineBRestarts", "gatewayRestarts"):
         seen = {s.get(key) for s in samples}
         if len(seen) != 1 or None in seen or "-" in seen or seen != {cell.get(key)}:
@@ -399,7 +409,8 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
 
 
 def fmt(x: float) -> str:
-    return "inf" if math.isinf(x) else ("nan" if math.isnan(x) else f"{x:.1f}")
+    # NaN stands only for a backend no row reached, which has no tail; printing it as "nan" would read as a figure.
+    return "inf" if math.isinf(x) else ("none, no rows" if math.isnan(x) else f"{x:.1f}")
 
 
 def shared_block_failures(cells: dict, block: str, bound: float) -> list[str]:
