@@ -455,22 +455,27 @@ func (r *InferenceDeploymentReconciler) unmeteredTenantGPUs(ctx context.Context,
 	if infd.Spec.GPUCount <= 0 {
 		return false, nil
 	}
-	// Through the cache first, which already holds Namespaces for the quota policy controller.
-	// A cache that has not yet seen the enforcement label refuses a little longer, which is the safe side.
-	key := types.NamespacedName{Name: infd.Namespace}
-	var ns corev1.Namespace
-	err := r.Get(ctx, key, &ns)
-	if apierrors.IsNotFound(err) || (err == nil && ns.Labels[tenantNamespaceLabel] == "") {
-		// The cache may not have seen the namespace or its tenant label yet, and an answer from it would let the GPUs through.
-		err = r.apiReader().Get(ctx, key, &ns)
+	unmetered := func(ns *corev1.Namespace) bool {
+		return ns.Labels[tenantNamespaceLabel] != "" && ns.Labels[platformv1.QuotaEnforcedLabel] != platformv1.QuotaEnforcedValue
 	}
-	if apierrors.IsNotFound(err) {
+	key := types.NamespacedName{Name: infd.Namespace}
+	var cached corev1.Namespace
+	if err := r.Get(ctx, key, &cached); err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read namespace %s: %w", infd.Namespace, err)
+	} else if err == nil && unmetered(&cached) {
+		// A cache that has not yet seen the enforcement label refuses a little longer, which is the safe side.
+		return true, nil
+	}
+	// An answer that lets the GPUs through is read around the cache, which may not have seen the namespace yet, its
+	// tenant label, or the removal of the enforcement label.
+	var ns corev1.Namespace
+	if err := r.apiReader().Get(ctx, key, &ns); apierrors.IsNotFound(err) {
 		// A namespace that is gone admits no Pod, so there is nothing left to refuse.
 		return false, nil
 	} else if err != nil {
 		return false, fmt.Errorf("read namespace %s: %w", infd.Namespace, err)
 	}
-	return ns.Labels[tenantNamespaceLabel] != "" && ns.Labels[platformv1.QuotaEnforcedLabel] != platformv1.QuotaEnforcedValue, nil
+	return unmetered(&ns), nil
 }
 
 // shrinkRefused applies a lower spec.replicas to the child this object already owns, and changes nothing else.

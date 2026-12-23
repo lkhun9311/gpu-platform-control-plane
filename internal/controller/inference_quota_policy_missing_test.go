@@ -193,24 +193,37 @@ func TestARefusedKServeDeploymentCanStillBeScaledDown(t *testing.T) {
 	}
 }
 
-// A cache that has not seen the tenant namespace yet must not let the GPUs through.
+// A cache behind the API server must not let the GPUs through.
 // Mutation that must turn this red: answer from the cached read alone.
-func TestATenantNamespaceTheCacheHasNotSeenIsStillRefused(t *testing.T) {
-	r, c, infd := quotaRefusalFixture(t, "")
-	r.APIReader = c
-	r.Client = interceptor.NewClient(c, interceptor.Funcs{
-		Get: func(ctx context.Context, w client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			if _, ok := obj.(*corev1.Namespace); ok {
-				return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
-			}
-			return w.Get(ctx, key, obj, opts...)
+func TestAStaleCacheOfTheNamespaceDoesNotLetGPUsThrough(t *testing.T) {
+	for name, read := range map[string]func(*corev1.Namespace) error{
+		"the namespace is not in the cache yet": func(*corev1.Namespace) error {
+			return apierrors.NewNotFound(corev1.Resource("namespaces"), "team-new")
 		},
-	})
-	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(context.Background(), client.ObjectKeyFromObject(infd), &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("a Deployment with GPUs was rendered on a stale cache (err %v)", err)
+		"the cache still shows an enforcement label that was removed": func(ns *corev1.Namespace) error {
+			ns.Name = "team-new"
+			ns.Labels = map[string]string{tenantNamespaceLabel: "team-new", platformv1.QuotaEnforcedLabel: platformv1.QuotaEnforcedValue}
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, c, infd := quotaRefusalFixture(t, "")
+			r.APIReader = c
+			r.Client = interceptor.NewClient(c, interceptor.Funcs{
+				Get: func(ctx context.Context, w client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if ns, ok := obj.(*corev1.Namespace); ok {
+						return read(ns)
+					}
+					return w.Get(ctx, key, obj, opts...)
+				},
+			})
+			if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(context.Background(), client.ObjectKeyFromObject(infd), &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("a Deployment with GPUs was rendered on a stale cache (err %v)", err)
+			}
+		})
 	}
 }
 
