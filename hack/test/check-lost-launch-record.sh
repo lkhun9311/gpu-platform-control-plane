@@ -23,9 +23,11 @@ lost() {
   OUT="$W/$(basename "$f" .sh)-$LOST_STATE"
   mkdir -p "$OUT"
   : >"$OUT/calls"
+  local calls="$OUT/calls" err="$OUT/stderr"
+  [[ -z "${LOST_GONE:-}" ]] || err="$W/gone-stderr"
   (
     aws() {
-      echo "$*" >>"$OUT/calls"
+      echo "$*" >>"$calls"
       case "$*" in
         *"describe-instances"*"client-token"*) echo "i-0stub" ;;
         *"terminate-instances"*) return 0 ;;
@@ -39,11 +41,17 @@ lost() {
     spot_say() { say "$@"; }
     . hack/lib/spot-run.sh
     REGION=ap-northeast-2 IID="" TERMINATION="" cleanup_ran=0
+    # The output directory is taken away after the session log exists, which is what a removed run directory looks like to cleanup.
+    if [[ -n "${LOST_GONE:-}" ]]; then
+      calls="$W/gone-calls"; : >"$calls"
+      say() { :; }
+      OUT="$W/gone/missing"
+    fi
     LAUNCH_UNCERTAIN="stub-token-2a" LAUNCH_UNCERTAIN_SUBNET="subnet-01234567"
     eval "$(awk '/^end_instance\(\) \{/,/^}/' "$f")"
     eval "$(awk '/^cleanup\(\) \{/,/^}/' "$f")"
     cleanup
-  ) 2>>"$OUT/stderr"
+  ) 2>>"$err"
 }
 
 runners=$(grep -lE '^\s+spot_settle_lost_launch ' hack/*.sh oss/*/*/*.sh | sort | tr '\n' ' ')
@@ -66,6 +74,15 @@ for f in $runners; do
     bad "$f with the instance still running: exit $rc, record [$record]"
   fi
 done
+# A record that cannot be opened must not stand between the cleanup and the instance.
+f=hack/mps-capability-session.sh
+LOST_GONE=1 lost "$f" terminated; rc=$?
+if [[ $rc == 0 && "$(grep -c terminate-instances "$W/gone-calls")" == 1 ]] && grep -q "could not be written" "$W/gone-stderr"; then
+  ok "a lost launch is reconciled and terminated when its record cannot be written, and the cleanup says so"
+else
+  bad "with no directory for the record: exit $rc, $(grep -c terminate-instances "$W/gone-calls") terminate call(s), stderr [$(tail -n 2 "$W/gone-stderr")]"
+fi
+
 # These six reconcile in their own words and are not converted here: five have recorded transcripts and one buys several instances.
 # The list is exact, so a new runner with a private copy of the block fails this check and so does one that is converted and left here.
 later="hack/attention-microbench.sh hack/m5b-price-of-protection.sh hack/m5b-scheduler-microtest.sh hack/m5c-gpu-session.sh hack/queuelab-gpu-session.sh hack/slurm-ec2-session.sh "

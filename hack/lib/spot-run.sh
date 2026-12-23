@@ -460,13 +460,22 @@ spot_reconcile_token() {
 # over the record of an instance the reconciliation had just found and terminated.
 # It returns 1 when the termination could not be confirmed, and the caller must stop on that.
 spot_settle_lost_launch() {
-  local region="$1" token="$2" subnet="$3" record="$4"
-  if spot_reconcile_token "$region" "$token" "$subnet" 6 2>>"$record"; then
-    echo "the launch under token $token lost its answer; every instance under that token was terminated and confirmed" >>"$record"
-    return 0
+  local region="$1" token="$2" subnet="$3" record="$4" said rc=0
+  # The reconciliation is not behind a redirection into the record.
+  # A record that cannot be opened would fail the redirection first, and the instance would never be looked for.
+  # Only the diagnostics are captured; what the reconciliation says to the session goes where it always went.
+  { said=$(spot_reconcile_token "$region" "$token" "$subnet" 6 2>&1 >&3) || rc=1; } 3>&1
+  [ -z "$said" ] || printf '%s\n' "$said" >&2
+  if [ "$rc" = 0 ]; then
+    said="${said:+$said
+}the launch under token $token lost its answer; every instance under that token was terminated and confirmed"
+  else
+    said="${said:+$said
+}TERMINATION UNCONFIRMED for the launch under token $token"
+    echo "TERMINATION UNCONFIRMED for the launch under token $token" >&2
   fi
-  echo "TERMINATION UNCONFIRMED for the launch under token $token" | tee -a "$record" >&2
-  return 1
+  printf '%s\n' "$said" >>"$record" || echo "the termination record $record could not be written; what it would have said is above" >&2
+  return "$rc"
 }
 
 spot_instance_state() {
