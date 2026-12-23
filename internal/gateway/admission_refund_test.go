@@ -80,6 +80,18 @@ var _ = Describe("static-cap tokens of a request that is refused after admission
 		Expect(fits(a)).To(BeFalse(), "a late refund let more through than the burst")
 	})
 
+	// Mutation that turns this red: round what the bucket regained up.
+	It("leaves room for a request as large as the burst after a refund made at once", func() {
+		a := newStaticCapAdmitter(1000, 4096, 4096)
+		now := time.Now()
+		a.now = func() time.Time { return now }
+		spentAt := now
+		Expect(fits(a)).To(BeTrue())
+		now = now.Add(100 * time.Microsecond)
+		refundAdmission(a, long, backend, reasonWithinBudget, spentAt)
+		Expect(fits(a)).To(BeTrue(), "the refund was short by a fraction of a token")
+	})
+
 	It("gives back the rest of a charge the bucket regained in part", func() {
 		a := newStaticCapAdmitter(1024, 8192, 4096)
 		now := time.Now()

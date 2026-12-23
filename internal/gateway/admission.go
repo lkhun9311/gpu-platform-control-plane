@@ -287,9 +287,10 @@ func (a *staticCapAdmitter) Admit(_ context.Context, meta RequestMeta, backend *
 // A bucket that was full would have gained nothing in that time without the spend, so giving those tokens back as well
 // would let more through than the bucket's rate and burst allow.
 // A bucket that was not full loses them, which errs towards refusing.
+// They are rounded down, because a refund short by a fraction of a token would refuse a request as large as the burst.
 func (a *staticCapAdmitter) Refund(meta RequestMeta, backend *BackendRef, spentAt time.Time) {
 	now := a.now()
-	regained := math.Ceil(a.rate * max(0, now.Sub(spentAt).Seconds()))
+	regained := math.Floor(a.rate * max(0, now.Sub(spentAt).Seconds()))
 	if back := float64(meta.EstInputTokens) - regained; back > 0 {
 		a.limiterFor(backendKey(backend)).AllowN(now, -int(back))
 	}

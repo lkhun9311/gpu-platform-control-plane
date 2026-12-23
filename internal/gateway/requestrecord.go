@@ -445,9 +445,21 @@ type deltaWatcher struct {
 // complete is false when the bytes run out before that can be decided.
 func valueStarts(rest []byte, array bool) (nonEmpty, complete bool) {
 	i := 0
+	prefix := []byte("data:")
+	// An event's JSON may be written over several data lines, and the prefix of the next line is not part of the value.
 	skip := func() {
 		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\n' || rest[i] == '\r') {
+			lineEnd := rest[i] == '\n' || rest[i] == '\r'
 			i++
+			if !lineEnd {
+				continue
+			}
+			if next := rest[i:]; bytes.HasPrefix(next, prefix) {
+				i += len(prefix)
+			} else if bytes.HasPrefix(prefix, next) {
+				// The prefix may continue in the next chunk, so the value cannot be decided yet.
+				i = len(rest)
+			}
 		}
 	}
 	skip()
@@ -480,7 +492,6 @@ func valueStarts(rest []byte, array bool) (nonEmpty, complete bool) {
 	}
 	if array {
 		// Every element of the arrays watched is an object.
-		// Anything else is an empty array, or one written over two data lines whose next prefix would read as an element.
 		return rest[i] == '{', true
 	}
 	return rest[i] != '"', true

@@ -87,6 +87,8 @@ var _ = Describe("deltaWatcher on deltas that are not content", func() {
 	frames := map[string]string{
 		"a tool call":              `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"f","arguments":""}}]}}]}`,
 		"a spaced tool call":       `data: {"choices": [{"delta": {"content": null, "tool_calls" : [ {"index": 0}]}}]}`,
+		"a tool call over lines":   "data: {\"choices\":[{\"delta\":{\"tool_calls\":[\ndata: {\"index\":0}]}}]}",
+		"a tool call over crlf":    "data: {\"choices\":[{\"delta\":{\"tool_calls\":\r\ndata: [\r\ndata:{\"index\":0}]}}]}",
 		"reasoning_content":        `data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}`,
 		"reasoning":                `data: {"choices":[{"delta":{"reasoning":"hm"}}]}`,
 		"reasoning beside content": `data: {"choices":[{"delta":{"content":"","reasoning_content":"hm"}}]}`,
