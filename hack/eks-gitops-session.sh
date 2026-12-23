@@ -302,9 +302,16 @@ case "$STUDY" in
     TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
     ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
+    # gpu-case/run.sh splits GPUCASE_PHASES on any whitespace, so the list is split the same way once, here, and every
+    # check below and the runner read these words.
+    # A first-line read or a match between single spaces once let a newline or a tab hide a phase from one check while
+    # the runner still ran it.
+    read -r -d '' -a GPUCASE_PHASE_LIST <<<"${GPUCASE_PHASES:-routing owui triton}" || true
+    ((${#GPUCASE_PHASE_LIST[@]})) || die "STUDY=gpucase: GPUCASE_PHASES names no phase, so the cards would be bought for nothing"
+    export GPUCASE_PHASES="${GPUCASE_PHASE_LIST[*]}"
     # Each phase costs what run.sh's phase_cost counts for it, and check-gpucase-pool-phase.sh compares the two: every
     # phase also keeps run.sh's 60 s guard of the cards and its own GPUCASE_RESERVE for a stop, counted once each here.
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 60 + GPUCASE_RESERVE))
       case "$phase" in
         # Four cells after the engines' first start, then 150 s for the collector's deletion.
@@ -323,7 +330,7 @@ case "$STUDY" in
     # A phase named twice would buy a second study that refuses the first one's output directory, and run.sh finds a
     # phase's deadline by its name, so both copies would get the first one's.
     named=" "
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$named" == *" $phase "* ]] && die "STUDY=gpucase: GPUCASE_PHASES names $phase twice; each phase runs once a session"
       named="$named$phase "
     done
@@ -331,7 +338,7 @@ case "$STUDY" in
     # Refusing the pair here costs nothing; finding it out in run.sh costs the cards and the first study.
     # The words are compared one by one, because a pattern over the joined list missed the two side by side.
     routing_named=0 routing2x2_named=0
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$phase" == routing ]] && routing_named=1
       [[ "$phase" == routing2x2 ]] && routing2x2_named=1
     done
@@ -341,7 +348,7 @@ case "$STUDY" in
     # Restoring them would be a fresh first start of up to 1,500 s on paid cards that no budget counts, so the order is
     # refused here, before any purchase, instead.
     cleared=""
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$phase" == owui && -n "$cleared" ]] &&
         die "STUDY=gpucase: GPUCASE_PHASES runs owui after $cleared, which deletes the routing engines owui runs on"
       [[ "$phase" == pool || "$phase" == triton ]] && cleared="${cleared:-$phase}"
@@ -724,7 +731,7 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 if [[ "$STUDY" == gpucase ]]; then
   awk -v p="$GPUCASE_MAX_SPOT" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= 0.80) }' ||
     die "STUDY=gpucase: the gpu case registered a Spot gate of at most 0.80, not $GPUCASE_MAX_SPOT"
-  for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+  for phase in "${GPUCASE_PHASE_LIST[@]}"; do
     [[ "$phase" == triton || "$TRAIN_INSTANCE_TYPE" == g5.xlarge ]] ||
       die "STUDY=gpucase: the routing, routing2x2, owui and pool phases registered g5.xlarge, and $phase would run on $TRAIN_INSTANCE_TYPE"
   done
@@ -741,9 +748,8 @@ if [[ "$STUDY" == gpucase ]]; then
     die "STUDY=gpucase: GPUCASE_COST_CAP may lower the case's \$25, not raise it; it is '$GPUCASE_COST_CAP'"
   gpucase_cap_label="the case's cap of \$$GPUCASE_COST_CAP"
   [[ -z "$GPUCASE_COST_CAP_SET" ]] || gpucase_cap_label="the session's cap of \$$GPUCASE_COST_CAP"
-  read -r -a named_phases <<<"${GPUCASE_PHASES:-routing owui triton}"
-  for phase in "${named_phases[@]}"; do
-    ((${#named_phases[@]} == 1)) || break
+  for phase in "${GPUCASE_PHASE_LIST[@]}"; do
+    ((${#GPUCASE_PHASE_LIST[@]} == 1)) || break
     case "$phase" in
       triton) registered=15 ;;
       routing2x2) registered=18 ;;
@@ -764,7 +770,7 @@ if [[ "$STUDY" == gpucase ]]; then
   # Engine starts: routing 10 (section 3), the 2x2 18 and the pool study 14 (their registrations), Open WebUI's two
   # killed engines 2, and Triton's two engines in every round.
   GPUCASE_GPU_MIN=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
-  gpucase_cost="$(awk -v phases="${GPUCASE_PHASES:-routing owui triton}" -v rounds="$TRITON_ROUNDS" \
+  gpucase_cost="$(awk -v phases="${GPUCASE_PHASE_LIST[*]}" -v rounds="$TRITON_ROUNDS" \
     -v nodes="$PREFIX_NODES" -v gpu_min="$GPUCASE_GPU_MIN" -v gate="$GPUCASE_MAX_SPOT" \
     -v ttl="$TTL_MINUTES" -v destroy="$KILL_DESTROY_MINUTES" -v cap="$GPUCASE_COST_CAP" 'BEGIN {
       n = split(phases, p, " "); gb = 3; vllm = 0
@@ -787,7 +793,7 @@ if [[ "$STUDY" == gpucase ]]; then
       die "STUDY=gpucase needs an EXDIR without an earlier attempt: $EXDIR/$old exists; pick a new EXDIR, since every attempt is kept"
   done
   # The pool runner's traces and arm order need no cluster, so a mismatch is found before the purchase, not after it.
-  if [[ " ${GPUCASE_PHASES:-routing owui triton} " == *" pool "* ]]; then
+  if [[ " ${GPUCASE_PHASE_LIST[*]} " == *" pool "* ]]; then
     why="$(bash hack/eks-serve/pool-study/run.sh preflight 2>&1)" || die "STUDY=gpucase: the pool study's preflight: $why; nothing is bought"
     log "STUDY=gpucase: the pool study's preflight: $why"
   fi
