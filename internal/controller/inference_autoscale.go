@@ -17,6 +17,8 @@ limitations under the License.
 package controller
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +26,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -128,11 +131,69 @@ func (h httpEngineSignalReader) Read(ctx context.Context, pod *corev1.Pod, port 
 	return parseEngineSample(io.LimitReader(resp.Body, maxEngineMetricsBytes))
 }
 
+// maxAutoscaleSeriesBytes bounds the lines of one exposition that are kept and parsed.
+// An engine exports a few lines of them for each model it serves.
+const maxAutoscaleSeriesBytes = 16 << 10
+
+// autoscaleSeries returns the lines of a Prometheus text exposition that belong to the series the autoscaler reads.
+//
+// The engines are tenant code and many of them are read at once, so a whole exposition parsed into metric families for
+// each would let a few tenants use up the manager's memory.
+// Lines are read through one small buffer and the rest of the exposition is dropped as it arrives.
+func autoscaleSeries(r io.Reader) ([]byte, error) {
+	br := bufio.NewReaderSize(r, 4<<10)
+	var kept []byte
+	for {
+		// The start of a line, and all of it when it fits the buffer.
+		line, err := br.ReadSlice('\n')
+		wanted := isAutoscaleSeries(line)
+		for {
+			if wanted {
+				if len(kept)+len(line) > maxAutoscaleSeriesBytes {
+					return nil, fmt.Errorf("engine metrics: more than %d bytes of autoscaling series", maxAutoscaleSeriesBytes)
+				}
+				kept = append(kept, line...)
+			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				break
+			}
+			line, err = br.ReadSlice('\n')
+		}
+		if errors.Is(err, io.EOF) {
+			// An exposition ends with a line end, so anything else was cut, and what was cut may be a series.
+			if len(line) > 0 {
+				return nil, errors.New("engine metrics: the exposition ends inside a line")
+			}
+			return kept, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read engine metrics: %w", err)
+		}
+	}
+}
+
+// isAutoscaleSeries reports whether a line is a sample, a TYPE or a HELP of a series the autoscaler reads.
+func isAutoscaleSeries(line []byte) bool {
+	fields := bytes.Fields(line)
+	if len(fields) >= 3 && string(fields[0]) == "#" {
+		return slices.Contains([]string{engineMetricUsage, engineMetricUsageV0, engineMetricWaiting}, string(fields[2]))
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	name, _, _ := bytes.Cut(fields[0], []byte("{"))
+	return slices.Contains([]string{engineMetricUsage, engineMetricUsageV0, engineMetricWaiting}, string(name))
+}
+
 // parseEngineSample reads the two series from a Prometheus text exposition.
 // A missing or malformed series is an error, because the caller holds the replicas on an error and would otherwise read it as zero load.
 func parseEngineSample(r io.Reader) (EngineSample, error) {
+	wanted, err := autoscaleSeries(r)
+	if err != nil {
+		return EngineSample{}, err
+	}
 	parser := expfmt.NewTextParser(model.LegacyValidation)
-	mfs, err := parser.TextToMetricFamilies(r)
+	mfs, err := parser.TextToMetricFamilies(bytes.NewReader(wanted))
 	if err != nil {
 		return EngineSample{}, fmt.Errorf("parse engine metrics: %w", err)
 	}

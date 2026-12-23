@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -381,5 +382,22 @@ func TestBoundsAndSpecChangesDoNotWaitForOrTrustAnEarlierReading(t *testing.T) {
 	reconcileOnce()
 	if got := replicas(); got != 3 {
 		t.Fatalf("replicas = %d: a reading taken for the previous spec was applied to this one", got)
+	}
+}
+
+// Many engines are read at once and they are tenant code, so what one exposition can make the manager hold is bounded.
+// Mutation that must turn this red: keep every line, or drop the bound on what is kept.
+func TestOnlyTheAutoscalingSeriesOfAnExpositionAreKept(t *testing.T) {
+	wanted := "# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting 3\n# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc{model_name=\"a\"} 0.5\n"
+	long := "other_total{pad=\"" + strings.Repeat("x", 10_000) + "\"} 1\n"
+	kept, err := autoscaleSeries(strings.NewReader(long + wanted + strings.Repeat("other_total 1\n", 10_000)))
+	if err != nil || string(kept) != wanted {
+		t.Fatalf("kept %d bytes, err %v, want only the %d bytes of the two series", len(kept), err, len(wanted))
+	}
+	if _, err := autoscaleSeries(strings.NewReader(strings.Repeat("vllm:num_requests_waiting 1\n", 10_000))); err == nil {
+		t.Error("an exposition of nothing but the wanted series was kept without a bound")
+	}
+	if _, err := autoscaleSeries(strings.NewReader(wanted + "other_tot")); err == nil {
+		t.Error("an exposition cut inside a line was read as whole")
 	}
 }
