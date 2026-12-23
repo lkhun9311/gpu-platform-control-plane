@@ -3,3 +3,4 @@ resources:
 - gpu-workload-static.yaml
 - tenant-reserved-metadata.yaml
 - tenant-claim-binding.yaml
+- tenant-pool-ownership.yaml

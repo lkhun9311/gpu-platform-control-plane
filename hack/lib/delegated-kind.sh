@@ -183,3 +183,62 @@ wait_off() {
 engine_uids() { k -n "$A" get pods -l "$CHAT_PODS" -o json | jq -c '[.items[].metadata.uid] | sort'; }
 READY='.status == "True" and .observedGeneration == .generation'
 
+# fetch_istio downloads the pinned Gateway API CRDs and istioctl.
+fetch_istio() {
+  fetch "$GATEWAY_API_URL" "$GATEWAY_CRDS_SHA256" "$WORK/gateway-api.yaml"
+  fetch "$ISTIOCTL_URL" "$ISTIOCTL_SHA256" "$WORK/istioctl.tgz"
+  tar -xzf "$WORK/istioctl.tgz" -C "$WORK" istioctl || die "unpack istioctl"
+}
+# edge installs Istio as a Gateway API gateway in a platform namespace, with a client Pod beside it.
+# It is the way to a pool that does not pass the Go gateway.
+edge() {
+  run "$WORK/istioctl" --context "$KCTX" install -y --set profile=minimal \
+    --set values.pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true --set values.pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true \
+    --set values.pilot.image="$ISTIO_PILOT_IMAGE" --set values.global.proxy.image="$ISTIO_PROXY_IMAGE" \
+    --set values.pilot.resources.requests.cpu=100m --set values.pilot.resources.requests.memory=256Mi || die "istio"
+  cat <<YAML | k apply -f - >>"$LOG" 2>&1 || die "edge"
+apiVersion: v1
+kind: Namespace
+metadata: {name: $EDGE, labels: {platform.lkhun9311.github.io/role: platform}}
+---
+# The component label is what the tenant bundle's policies let through to engines and pickers.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: edge, namespace: $EDGE, annotations: {networking.istio.io/service-type: ClusterIP}}
+spec:
+  gatewayClassName: istio
+  infrastructure: {labels: {app.kubernetes.io/component: gateway}}
+  listeners: [{name: http, port: 8000, protocol: HTTP, allowedRoutes: {namespaces: {from: All}}}]
+---
+# The picker serves TLS with a certificate it signs itself, so the client has to be told to speak TLS and not to verify.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: chat-epp, namespace: $A}
+spec: {host: chat-epp.$A.svc.cluster.local, trafficPolicy: {tls: {mode: SIMPLE, insecureSkipVerify: true}}}
+---
+# Istio replaces X-Request-Id otherwise, and the join from request to engine needs it.
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata: {name: keep-request-id, namespace: $EDGE}
+spec:
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match: {context: GATEWAY, listener: {filterChain: {filter: {name: envoy.filters.network.http_connection_manager}}}}
+      patch:
+        operation: MERGE
+        value:
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            preserve_external_request_id: true
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: $EDGE, labels: {app.kubernetes.io/component: gateway}}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers: [{name: c, image: "$CURL_IMAGE", command: ["sleep", "86400"]}]
+YAML
+  run k -n "$EDGE" wait --for=condition=Programmed gateway/edge --timeout=180s || die "edge Programmed"
+  run k -n "$EDGE" rollout status deploy/edge-istio --timeout=180s || die "edge rollout"
+  run k -n "$EDGE" wait --for=condition=Ready pod/client --timeout=180s || die "client"
+}
