@@ -39,8 +39,9 @@ const usageCommandsHelp = `platformctl reads the gateway's usage ledger.
         [-allow-partial]
         one tenant's records that ended in [from, to), by model, accuracy and price source.
         -ledger and -export may each be given more than once, one per gateway replica.
-        A period that starts before the time a -ledger file was pruned to is refused, because its early records are
-        deleted; -allow-partial prints it anyway, marked partial.
+        A period that starts before the time a -ledger file was pruned to is refused, because its early records may
+        be deleted, and so is any period of a file that does not record pruning; -allow-partial prints it anyway,
+        marked partial.
         An -export carries no such mark, so export it before the gateway's --usage-retention reaches the period.
 
   platformctl usage reconcile (-ledger PATH | -export PATH) -metrics SCRAPE [-metrics-baseline SCRAPE]

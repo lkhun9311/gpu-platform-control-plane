@@ -419,14 +419,14 @@ func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) 
 	if _, err := store.Append(batch); err != nil {
 		t.Fatal(err)
 	}
-	if _, pruned, err := store.PrunedBefore(ctx); err != nil || pruned {
-		t.Fatalf("a ledger never pruned reports a mark: pruned=%v err=%v", pruned, err)
+	if p, err := store.Pruning(ctx); err != nil || !p.Recorded || p.Pruned {
+		t.Fatalf("a ledger never pruned reports %+v, err %v", p, err)
 	}
 	// A prune that deletes nothing leaves no mark, because nothing is missing.
 	if n, err := store.Prune(ctx, month); err != nil || n != 0 {
 		t.Fatalf("pruned %d, err %v", n, err)
 	}
-	if _, pruned, _ := store.PrunedBefore(ctx); pruned {
+	if p, _ := store.Pruning(ctx); p.Pruned {
 		t.Fatal("a prune that deleted nothing left a mark")
 	}
 	cutoff := next.Add(10 * time.Minute).Add(-30 * 24 * time.Hour)
@@ -437,8 +437,8 @@ func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) 
 	if _, err := store.Prune(ctx, cutoff.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got, pruned, err := store.PrunedBefore(ctx); err != nil || !pruned || !got.Equal(cutoff) {
-		t.Fatalf("mark %v pruned=%v err=%v, want %v", got, pruned, err, cutoff)
+	if p, err := store.Pruning(ctx); err != nil || !p.Pruned || !p.Before.Equal(cutoff) {
+		t.Fatalf("mark %+v err=%v, want %v", p, err, cutoff)
 	}
 
 	in, err := ReadStore(ctx, store, nil)
@@ -453,7 +453,7 @@ func TestInvoiceOfAPeriodRetentionReachedIsRefusedOrMarkedPartial(t *testing.T) 
 		t.Fatal(err)
 	}
 	if !inv.Partial || len(inv.PrunedLedgers) != 1 || inv.PrunedLedgers[0].Ledger != store.ID() ||
-		!inv.PrunedLedgers[0].PrunedBefore.Equal(cutoff) || inv.Totals.Requests != 30 {
+		inv.PrunedLedgers[0].PrunedBefore == nil || !inv.PrunedLedgers[0].PrunedBefore.Equal(cutoff) || inv.Totals.Requests != 30 {
 		t.Fatalf("partial invoice: %+v", inv)
 	}
 	text, err := inv.Text()
@@ -512,5 +512,83 @@ func TestLedgersAddKeepsTheLatestPruningMark(t *testing.T) {
 	}
 	if _, err := BuildInvoice(all, "t", late, late.Add(time.Hour)); err != nil {
 		t.Fatalf("a period starting at the mark was refused: %v", err)
+	}
+}
+
+// Two replicas were pruned to different times, and the refusal must name the later one.
+// A period moved to the earlier one would be refused again.
+// Mutation that turns this red: name the first ledger by id.
+func TestInvoiceRefusalNamesTheLatestPruningMark(t *testing.T) {
+	early, late := t0, t0.Add(time.Hour)
+	in := Ledgers{IDs: []string{"a", "b"}, PrunedBefore: map[string]time.Time{"a": early, "b": late}}
+	_, err := BuildInvoice(in, "t", early.Add(-time.Hour), late.Add(time.Hour))
+	if !errors.Is(err, ErrPeriodPruned) || !strings.Contains(err.Error(), late.Format(time.RFC3339Nano)) ||
+		strings.Contains(err.Error(), early.Format(time.RFC3339Nano)) {
+		t.Fatalf("err %v, want the refusal to name %s", err, late.Format(time.RFC3339Nano))
+	}
+}
+
+// A ledger written only by a gateway from before the mark has no pruning table.
+// Read as never pruned, a file that gateway had pruned gave a whole-looking invoice of a period it had deleted from.
+// Mutations that turn this red: read a file without the table as never pruned, or let Open create the table empty in a
+// file that already holds records.
+func TestALedgerThatDoesNotRecordPruningIsNotReadAsUnpruned(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "usage.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, newer := t0.Add(-48*time.Hour), t0
+	if _, err := store.Append([]Record{priced(rec("old", "a", OutcomeCompleted, 1, 1, old), 1), priced(rec("new", "a", OutcomeCompleted, 1, 1, newer), 1)}); err != nil {
+		t.Fatal(err)
+	}
+	// What the earlier gateway left: its retention deleted a record, and the file has no pruning table.
+	if _, err := store.db.Exec(`DELETE FROM usage_records WHERE entry_id = 'old'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DROP TABLE ledger_pruning`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := OpenForRead(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := ReadStore(ctx, ro, nil)
+	_ = ro.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildInvoice(in, "a", newer.Add(-time.Hour), newer.Add(time.Hour)); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("archived file: err %v, want ErrPeriodPruned", err)
+	}
+	inv, err := BuildPartialInvoice(in, "a", old.Add(-time.Hour), newer.Add(time.Hour))
+	if err != nil || !inv.Partial || len(inv.PrunedLedgers) != 1 || inv.PrunedLedgers[0].PrunedBefore != nil {
+		t.Fatalf("partial invoice %+v, err %v", inv, err)
+	}
+
+	// The gateway that opens the file next starts its mark at the oldest record left.
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	p, err := store.Pruning(ctx)
+	if err != nil || !p.Pruned || !p.Before.Equal(newer) {
+		t.Fatalf("after the upgrade the mark is %+v, err %v; want %v", p, err, newer)
+	}
+	in, err = ReadStore(ctx, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildInvoice(in, "a", old.Add(-time.Hour), newer.Add(time.Hour)); !errors.Is(err, ErrPeriodPruned) {
+		t.Fatalf("upgraded file, period before its oldest record: err %v, want ErrPeriodPruned", err)
+	}
+	if inv, err := BuildInvoice(in, "a", newer, newer.Add(time.Hour)); err != nil || inv.Totals.Requests != 1 {
+		t.Fatalf("upgraded file, period from its oldest record: %+v, err %v", inv.Totals, err)
 	}
 }
