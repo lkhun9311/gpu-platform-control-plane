@@ -323,7 +323,7 @@ bash -n "$UD" || fail "the user-data does not parse"
 [ "$(wc -c <"$UD")" -lt 16384 ] || fail "the user-data is $(wc -c <"$UD") bytes, over EC2's 16 KB limit"
 
 # ---------------------------------------------------------------- the purchase
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 spot_ensure_profile "$STACK" \
   "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}" \
   20 || fail "could not prepare the instance profile $STACK"

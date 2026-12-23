@@ -536,6 +536,8 @@ spot-lifecycle: ## Replay every paid runner against recording stubs and diff the
 		TARGET="$$t" ./hack/test/spot-lifecycle/characterize.sh || fail=1; \
 	done; \
 	if [ "$$fail" != "0" ]; then echo "spot-lifecycle: a runner's recorded behaviour changed" >&2; exit 1; fi
+	@# The transcripts pin that the bucket calls name an owner, and this pins what the helpers do with a wrong one.
+	bash hack/test/check-session-secrets-and-bucket.sh
 
 .PHONY: harness-check
 harness-check: terraform kustomize ## Run the self-contained test harnesses under hack/test/ that need no cluster.

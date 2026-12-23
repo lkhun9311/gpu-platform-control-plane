@@ -1,5 +1,5 @@
 aws sts get-caller-identity --query Account --output text
-aws s3api head-bucket --bucket stub-bucket
+aws s3api head-bucket --bucket stub-bucket --expected-bucket-owner 111122223333
 aws iam get-instance-profile --instance-profile-name m5b-pop
 aws s3 cp <OUT>/benchharness s3://stub-bucket/run/bin/benchharness
 upload: <SIZE> bytes to stub-bucket/run/bin/benchharness

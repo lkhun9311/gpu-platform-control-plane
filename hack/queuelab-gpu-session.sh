@@ -136,7 +136,7 @@ git archive --format=tar.gz -o "$OUT/source.tgz" HEAD || fail "git archive"
 SOURCE_SHA=$(sha256sum "$OUT/source.tgz" | cut -d' ' -f1)
 
 # ---------------------------------------------------------------- AWS scaffolding
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 
 # This instance reads as well as writes: it downloads the source archive it was sent.
 spot_ensure_profile "$STACK" \

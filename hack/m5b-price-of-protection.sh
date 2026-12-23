@@ -180,7 +180,7 @@ HARNESS_SHA=$(sha256sum "$OUT/benchharness" | cut -d' ' -f1)
 say "harness sha256 $HARNESS_SHA"
 
 # ---------------------------------------------------------------- AWS scaffolding
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 
 # This runner READS as well as writes: the instance downloads the harness binary it was sent. The microtest
 # needs PutObject only, which is why the policy is the caller's rather than the library's.
