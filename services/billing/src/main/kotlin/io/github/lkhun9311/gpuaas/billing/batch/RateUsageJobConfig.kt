@@ -207,6 +207,7 @@ class RateUsageJobConfig(
                 // Recorded on its own, as a MISMATCH is, and the invoice stays OPEN: the job fails without a terminal
                 // state, so a later launch with the same parameters re-rates the window once the ledger has caught up.
                 TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.lockReconciled(key, params.priceVersion, billed)
                     store.recordIncomplete(key, billed, metered, incomplete)
                     store.setStatus(key, ReconcileStatus.OPEN)
                 }

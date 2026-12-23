@@ -230,7 +230,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
     // Mutation that turns this red: drop the first call to `store.lockReconciled` in `reconcileInvoice`.
     @Test
     fun `a run does not finalize a window another run changed after it was compared`() {
-        val (from, to) = day(20)
+        val (from, to) = day(12)
         val key = InvoiceKey("overtaken", from, to)
         seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 907, "1400")
         versionWithNewModel(907)
@@ -253,6 +253,28 @@ class OpenWindowRecoveryTest : PostgresTest() {
         assertThat(inv.final).isFalse()
         assertThat(inv.status).isEqualTo(ReconcileStatus.OPEN)
         assertThat(inv.priceVersion).isEqualTo(907)
+    }
+
+    // Mutation that turns this red: drop `store.lockReconciled` from the incomplete branch of `reconcileInvoice`.
+    @Test
+    fun `a run that finds the ledger incomplete does not reopen an invoice another run changed`() {
+        val (from, to) = day(11)
+        val key = InvoiceKey("overtaken-incomplete", from, to)
+        versionWithNewModel(908)
+        fake.set("overtaken-incomplete", emptyList())
+        fake.ingestedThrough = to.minusSeconds(3600)
+        fake.onTotals = {
+            TransactionTemplate(txm).executeWithoutResult {
+                check(store.repin(key, 1, 908))
+                store.setStatus(key, ReconcileStatus.RECONCILED)
+            }
+        }
+
+        val e = run(key, 1)
+
+        assertThat(e.status).isEqualTo(BatchStatus.FAILED)
+        assertThat(e.allFailureExceptions.map { it.message }.toString()).contains("another run moved it")
+        assertThat(store.find(key)!!.status).isEqualTo(ReconcileStatus.RECONCILED)
     }
 
     @Test
