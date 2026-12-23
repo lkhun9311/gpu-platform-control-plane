@@ -6,7 +6,7 @@
 # Each check lands in summary.json as pass or fail beside the facts it was decided on:
 #   policy         the API server finds nothing in the policies that the kinds' schemas do not have
 #   refused        a pool wider than its deployment, a route to the other tenant's pool and the grant for one are refused, each with the policy's own message
-#   own            the operator's pools of both tenants are admitted, go off and on again, and tenant A's survives its deployment's --cascade=orphan delete without holding it
+#   own            the operator's pools of both tenants are admitted, go off and on again, and tenant A's survives its deployment's --cascade=orphan delete without holding it, as does a pool from before the policies that breaks them
 #   isolated       every request through tenant A's pool is served by tenant A's chat, and through tenant B's by tenant B's
 #   without        the same three objects with the policies removed: the wide pool reaches the neighbour's engines, and the route reaches the other tenant's; without this the checks above would prove nothing
 #
@@ -200,6 +200,9 @@ spec:
   rules: [{backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: wide}]}]
 YAML
 } | k apply -f - >>"$LOG" 2>&1 || die "the three objects without the policies"
+# The deployment owns the wide pool too, so its orphaning delete below has the garbage collector write a pool the policies refuse.
+uid=$(k -n "$A" get inferencedeployment chat -o jsonpath='{.metadata.uid}')
+run k -n "$A" patch inferencepool wide --type=merge -p "{\"metadata\":{\"ownerReferences\":[{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"name\":\"chat\",\"uid\":\"$uid\"}]}}" || die "give the wide pool an owner"
 answering wide.test 60
 okw=$(send wide.test nopolicy-wide 60)
 answering cross.test 60
@@ -218,13 +221,14 @@ run k -n "$A" delete httproute wide || die "delete the wide pool's route"
 run k apply -f "$WORK/policy.yaml" || die "policies again"
 enforced
 r=pass
-# The pool from before the policies came back breaks them, and still has to be deletable.
-run k -n "$A" delete inferencepool wide --timeout=30s || r=fail
 run k -n "$A" delete inferencedeployment chat --cascade=orphan --timeout=60s || r=fail
 gone=$(k -n "$A" get inferencedeployment chat --ignore-not-found -o name)
 owners=$(k -n "$A" get inferencepool chat -o json | jq -c '.metadata.ownerReferences // [] | length')
-[ -z "$gone" ] && [ "$owners" = 0 ] || r=fail
-check own "$r" "$(jq -cn --argjson off "$off" --arg gone "$gone" --argjson owners "${owners:-null}" '{leftWhenTheModeWentOff: $off, readyAgain: true, deploymentLeftAfterOrphaningDelete: $gone, ownersLeftOnItsPool: $owners}')"
+wideowners=$(k -n "$A" get inferencepool wide -o json | jq -c '.metadata.ownerReferences // [] | length')
+[ -z "$gone" ] && [ "$owners" = 0 ] && [ "$wideowners" = 0 ] || r=fail
+# The pool from before the policies came back breaks them, and still has to be deletable.
+run k -n "$A" delete inferencepool wide --timeout=30s || r=fail
+check own "$r" "$(jq -cn --argjson off "$off" --arg gone "$gone" --argjson owners "${owners:-null}" --argjson wide "${wideowners:-null}" '{leftWhenTheModeWentOff: $off, readyAgain: true, deploymentLeftAfterOrphaningDelete: $gone, ownersLeftOnItsPool: $owners, ownersLeftOnTheWidePool: $wide}')"
 
 k -n "$SYS" logs "$OP" >"$OUT/operator.log" 2>&1
 jq -s --arg commit "$(cat "$OUT/commit.txt")" --arg cluster "$CLUSTER" \

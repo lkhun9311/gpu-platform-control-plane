@@ -26,6 +26,16 @@ spec:
     # Taking the last finalizer off is an update, and refusing it would keep a bad pool instead of letting it go.
     - name: not-being-deleted
       expression: "!has(object.metadata.deletionTimestamp)"
+    # Deleting an owner with --cascade=orphan has the garbage collector take the reference off, and refusing that for an object from before the policy would hold its owner in deletion forever.
+    # Nothing else may change with it, so what was wrong stays as wrong as it was and the next update is judged.
+    - name: more-than-the-loss-of-an-owner
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p, p == o)) &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.?spec == oldObject.?spec)
   variables:
     - name: current
       expression: "object.apiVersion.startsWith('inference.networking.k8s.io/')"
@@ -92,6 +102,15 @@ spec:
   matchConditions:
     - name: not-being-deleted
       expression: "!has(object.metadata.deletionTimestamp)"
+    # For the same reason as on a pool.
+    - name: more-than-the-loss-of-an-owner
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p, p == o)) &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.?spec == oldObject.?spec)
   variables:
     - name: rules
       expression: "has(object.spec.rules) ? object.spec.rules : []"
@@ -137,6 +156,15 @@ spec:
   matchConditions:
     - name: not-being-deleted
       expression: "!has(object.metadata.deletionTimestamp)"
+    # For the same reason as on a pool.
+    - name: more-than-the-loss-of-an-owner
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+        object.metadata.?ownerReferences.orValue([]).all(o, oldObject.metadata.?ownerReferences.orValue([]).exists(p, p == o)) &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.?spec == oldObject.?spec)
   validations:
     # The engines' Service leads to the same Pods as the pool, so it is held to the same rule.
     - expression: "object.spec.to.all(t, t.kind != 'InferencePool' && !(t.kind == 'Service' && t.group == ''))"

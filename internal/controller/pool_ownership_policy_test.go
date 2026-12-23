@@ -38,6 +38,8 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 	var cfg *rest.Config
 	var sch *runtime.Scheme
 	var admin client.Client
+	// before is stored ahead of the policies, one of each kind they judge, and each breaks them.
+	var before []*unstructured.Unstructured
 
 	apply := func(path string) {
 		GinkgoHelper()
@@ -81,12 +83,6 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 		apply(filepath.Join(root, "tenants", tenantA, "bundle.yaml"))
 		apply(filepath.Join(root, "tenants", tenantB, "bundle.yaml"))
 		Expect(admin.Create(ctx, &corev1.Namespace{Name: plainNS})).To(Succeed())
-		policies, err := filepath.Glob(filepath.Join(root, "policy", "*.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(policies).NotTo(BeEmpty())
-		for _, p := range policies {
-			apply(p)
-		}
 	})
 
 	object := func(apiVersion, kind, ns, name string, spec map[string]any) *unstructured.Unstructured {
@@ -134,6 +130,29 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			"from": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": tenantB}},
 			"to":   []any{map[string]any{"group": group, "kind": kind}}})
 	}
+	BeforeAll(func() {
+		before = []*unstructured.Unstructured{
+			pool(tenantA, "old", selector(map[string]string{"app.kubernetes.io/name": "inferencedeployment"})),
+			object("inference.networking.x-k8s.io/v1alpha2", "InferencePool", tenantA, "old", map[string]any{"selector": map[string]any{"app": "x"}}),
+			route("HTTPRoute", tenantA, map[string]any{"backendRefs": []any{toPool(tenantB)}}),
+			grant(tenantA, "inference.networking.k8s.io", "InferencePool"),
+		}
+		for _, u := range before {
+			u.SetName("old")
+			// Two owners, so that losing one can be told from losing all.
+			first := ownerOf(&platformv1.InferenceDeployment{Name: "old", UID: "uid"})[0]
+			second := first
+			second.Name, second.UID, second.Controller = "other", "uid-2", nil
+			u.SetOwnerReferences([]metav1.OwnerReference{first, second})
+			Expect(admin.Create(ctx, u)).To(Succeed(), u.GetKind())
+		}
+		policies, err := filepath.Glob(filepath.Join("..", "..", "config", "policy", "*.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(policies).NotTo(BeEmpty())
+		for _, p := range policies {
+			apply(p)
+		}
+	})
 	// create asks without storing, so one answer cannot change the next.
 	create := func(c client.Client, u *unstructured.Unstructured) error {
 		return c.Create(ctx, u.DeepCopy(), client.DryRunAll)
@@ -224,6 +243,62 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 				g.Expect(create(admin, u)).To(Succeed(), "%s in %s", u.GetKind(), u.GetNamespace())
 			}
 		}, 2*time.Second, 200*time.Millisecond).Should(Succeed())
+	})
+
+	// Deleting an owner with --cascade=orphan has the garbage collector take the reference off, and a refusal there would hold the owner in deletion forever.
+	// Mutations that turn this red: judge that update like any other, and let it through whatever else it changes, one field at a time.
+	It("lets an object from before the policy lose an owner, and nothing else with it", func() {
+		update := func(u *unstructured.Unstructured, edit func(*unstructured.Unstructured)) error {
+			c := u.DeepCopy()
+			edit(c)
+			return admin.Update(ctx, c, client.DryRunAll)
+		}
+		orphan := func(u *unstructured.Unstructured) { u.SetOwnerReferences(nil) }
+		and := func(more func(*unstructured.Unstructured)) func(*unstructured.Unstructured) {
+			return func(u *unstructured.Unstructured) {
+				orphan(u)
+				more(u)
+			}
+		}
+		label := func(u *unstructured.Unstructured) { u.SetLabels(map[string]string{"a": "b"}) }
+		annotate := func(u *unstructured.Unstructured) { u.SetAnnotations(map[string]string{"a": "b"}) }
+		hold := func(u *unstructured.Unstructured) { u.SetFinalizers([]string{"example.com/hold"}) }
+		for _, u := range before {
+			what := u.GetKind() + " of " + u.GetAPIVersion()
+			for name, edit := range map[string]func(*unstructured.Unstructured){
+				"nothing but a label": label,
+				"a label as well":     and(label),
+				"an annotation":       and(annotate),
+				"a finalizer":         and(hold),
+				"to one owner more": func(u *unstructured.Unstructured) {
+					o := u.GetOwnerReferences()
+					third := o[1]
+					third.UID = "uid-3"
+					u.SetOwnerReferences(append(o, third))
+				},
+				"its owner for another": func(u *unstructured.Unstructured) {
+					o := u.GetOwnerReferences()[:1]
+					o[0].UID = "uid-3"
+					u.SetOwnerReferences(o)
+				},
+			} {
+				Eventually(func() error { return update(u, edit) }, 10*time.Second, 200*time.Millisecond).
+					Should(MatchError(ContainSubstring("tenant-pool-ownership")), "%s changed %s", what, name)
+			}
+			Expect(update(u, func(u *unstructured.Unstructured) { u.SetOwnerReferences(u.GetOwnerReferences()[1:]) })).To(Succeed(), "%s loses one owner", what)
+			Expect(update(u, orphan)).To(Succeed(), "%s loses its owners", what)
+		}
+		// The way in this would open: a pool that keeps its owner's name and turns to a neighbour's engines.
+		neighbour := selector(map[string]string{"app.kubernetes.io/name": "inferencedeployment", "app.kubernetes.io/instance": "other"})
+		Expect(update(before[0], and(neighbour))).To(MatchError(ContainSubstring("spec.selector")))
+		Expect(update(before[0], and(field("mine", "spec", "endpointPickerRef", "name")))).To(MatchError(ContainSubstring("tenant-pool-ownership")))
+		// Once it has no owner to lose, every update of it is judged again.
+		orphan(before[0])
+		Expect(admin.Update(ctx, before[0])).To(Succeed())
+		Expect(update(before[0], label)).To(MatchError(ContainSubstring("spec.selector")))
+		Expect(update(before[0], func(u *unstructured.Unstructured) {
+			u.SetOwnerReferences(ownerOf(&platformv1.InferenceDeployment{Name: "old", UID: "uid"}))
+		})).To(MatchError(ContainSubstring("spec.selector")))
 	})
 
 	It("admits the pool the operator makes, repairs and removes for its own tenant", func() {
