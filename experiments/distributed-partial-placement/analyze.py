@@ -7,7 +7,8 @@ ClusterQueue and the squatter, which the watches do not cover.
 
 Usage: python3 experiments/distributed-partial-placement/analyze.py <evidence dir>
 Prints, per run, its validity, measures and each registered prediction as held, contradicted or not evaluable, with
-the numbers used. Exits 0 when every registered run is present and could be read, 1 when a registered run is void or
+the numbers used.
+Exits 0 when every registered run is present and could be read, 1 when a registered run is void or
 absent or the directory holds no run at all, 2 when the setup failed and the whole study is void.
 """
 

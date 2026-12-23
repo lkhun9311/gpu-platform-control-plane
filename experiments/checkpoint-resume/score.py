@@ -4,10 +4,11 @@
 Usage: score.py RUN_DIR
 
 RUN_DIR holds <arm>-<rep>.jsonl (every Pod's records for that run) and <arm>-<rep>.pods (one Pod name per
-line), written by hack/checkpoint-resume.sh. Exit 0 only when every validity check passed, every
-registered arm and repetition is present and every registered reading held, so a caller cannot read a void
-or partial run, or a resume arm that began again, as the result. Exit 1 is a void run, exit 3 a valid run
-with a reading that missed its registered expectation.
+line), written by hack/checkpoint-resume.sh.
+Exit 0 only when every validity check passed, every registered arm and repetition is present and every
+registered reading held, so a caller cannot read a void or partial run, or a resume arm that began again,
+as the result.
+Exit 1 is a void run, exit 3 a valid run with a reading that missed its registered expectation.
 """
 import datetime
 import json
