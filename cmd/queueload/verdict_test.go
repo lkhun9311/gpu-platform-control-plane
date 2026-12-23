@@ -161,6 +161,31 @@ func TestDrainEndsAtTheFirstEmptyReadAndTheRateHasOneWindow(t *testing.T) {
 	}
 }
 
+// A backlog that is back at the read after the drain means the queue had not drained.
+// Mutation that turns it red: use only the reconcile counter of that read.
+func TestABacklogAfterTheConfirmedDrainLeavesNoVerdict(t *testing.T) {
+	// The tool's first read, then the sampler's, then the one after the drain, which is the first to come after five empty ones.
+	var reads, emptyRun atomic.Int64
+	rec, err := runAgainst(t, http.StatusCreated, 20*time.Millisecond, func(w http.ResponseWriter, _ *http.Request) {
+		n := reads.Add(1)
+		depth := 0
+		// Busy long enough that the creates are over when the empty reads begin.
+		if n > 1 && n < 30 {
+			depth = 50
+		} else if n >= 30 && emptyRun.Add(1) > drainConfirmReads {
+			depth = 9
+		}
+		_, _ = fmt.Fprintf(w, "workqueue_depth{name=\"mltrainingjob\"} %d\nworkqueue_adds_total{name=\"mltrainingjob\"} 57\n"+
+			"controller_runtime_reconcile_total{controller=\"mltrainingjob\"} %d\n", depth, n)
+	})
+	if err == nil || !strings.Contains(rec.Verdict, "not judged: the read after the confirmed drain saw 9 item(s)") {
+		t.Errorf("verdict %q, err %v", rec.Verdict, err)
+	}
+	if rec.DrainMs != nil || rec.BacklogMs != nil {
+		t.Errorf("a drain of %v and a window of %v are still published", rec.DrainMs, rec.BacklogMs)
+	}
+}
+
 // The committed record is the only published run, so its corrected figures are pinned to its own samples.
 func TestTheCommittedRecordsBacklogWindow(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "ex", "queue-load.json"))

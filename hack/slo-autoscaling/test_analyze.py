@@ -113,6 +113,22 @@ class Analyze(unittest.TestCase):
         self.assertIn("control NO EVIDENCE: the timeline's 1 sample(s) do not span the load", out)
         self.assertEqual(rc, 1)
 
+    # Mutation that turns it red: ask only that some sample lies in the outage.
+    def test_an_outage_seen_in_one_sample_is_no_evidence(self):
+        run = self.copy("20261204T123840Z-outage")
+        path = os.path.join(run, "timeline.tsv")
+        with open(os.path.join(run, "metrics_down_at")) as f:
+            down = float(f.read())
+        with open(path) as f:
+            lines = f.readlines()
+        before = [x for x in lines[1:] if float(x.split("\t")[0]) < down]
+        inside = [x for x in lines[1:] if float(x.split("\t")[0]) > down + 20]
+        with open(path, "w") as f:
+            f.writelines([lines[0], before[-1], inside[0]])
+        rc, out = score(run)
+        self.assertIn("B1 NO EVIDENCE: the timeline leaves more than 5s of the outage", out)
+        self.assertEqual(rc, 1)
+
     # Mutation that turns it red: check only the ends of the timeline.
     def test_a_control_timeline_with_a_gap_is_no_evidence(self):
         run = self.copy("20261204T124429Z-control")

@@ -146,6 +146,19 @@ func TestAnOlderRecordsDiscardedWorkIsCheckedByItsOwnRuleAndCorrected(t *testing
 	}
 }
 
+// A row can be recorded complete while the stop of the attempt that completed it never arrived.
+// The last stop is then a failed attempt's, and what the successful one restored is not known.
+// Mutation that turns it red: subtract the last stop's resume point whatever its reason.
+func TestDiscardedIterationsHasNoFigureWhenTheSuccessfulStopIsMissing(t *testing.T) {
+	n := func(v int) *int { return &v }
+	events := []queuelab.LifecycleEvent{stop(10, "p1", queuelab.StopReasonFailed, n(1370), n(0)),
+		stop(20, "p2", queuelab.StopReasonFailed, n(2000), n(1370)),
+		{ElapsedNs: 31, Type: queuelab.EventCompleted, Job: queuelab.VictimRow}}
+	if got := discardedIterations(events); got != nil {
+		t.Errorf("discarded %d, want no figure", *got)
+	}
+}
+
 // The kept attempt is the last stop whether or not it left a count.
 // When it left none the ledger cannot say whether it restored the earlier work, so the row has no figure instead of 0.
 // Mutation that turns it red: choose the kept attempt among counted stops only.

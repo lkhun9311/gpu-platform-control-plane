@@ -162,6 +162,8 @@ def main(run):
         before = [r for r in tl if r["t"] < down]
         if not window or not before:
             print("B1 NO EVIDENCE: the timeline does not cover the outage")
+        elif max(b - a for a, b in zip([down + 10] + [r["t"] for r in window], [r["t"] for r in window] + [up])) > CONTROL_EDGE_S:
+            print(f"B1 NO EVIDENCE: the timeline leaves more than {CONTROL_EDGE_S:.0f}s of the outage without a sample of the replica count")
         elif log_gap:
             print(f"B1 NO EVIDENCE: {log_gap}, so the decisions during the outage cannot be counted")
         elif log_span is None or log_span[0] > down or log_span[1] < up:

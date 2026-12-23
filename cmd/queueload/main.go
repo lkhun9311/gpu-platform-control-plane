@@ -463,10 +463,15 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	if afterErr != nil {
 		notJudged = fmt.Sprintf("the read after the drain failed, so the run's reconcile total is unknown: %v", afterErr)
 		rec.Verdict = "not judged: " + notJudged
+	} else if drainMs != nil && after.Depth > 0 {
+		// The backlog came back after the reads that confirmed the drain, so neither the drain nor the window it closes stands.
+		rec.DrainMs, rec.BacklogMs, rec.BacklogReconciles, rec.BacklogReconcilesPerSec = nil, nil, nil, nil
+		notJudged = fmt.Sprintf("the read after the confirmed drain saw %d item(s) in the queue again", after.Depth)
+		rec.Verdict = "not judged: " + notJudged
 	}
 
 	fmt.Printf("\n  peak queue depth   %d\n  drain              %s\n  reconciles         %d\n  sampling           %.0fms achieved, %d read(s) failed\n  %s\n",
-		peak, msOrNever(drainMs), reconciles, rec.AchievedIntervalMs, failedReads, rec.Verdict)
+		peak, msOrNever(rec.DrainMs), reconciles, rec.AchievedIntervalMs, failedReads, rec.Verdict)
 
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {

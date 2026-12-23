@@ -1468,6 +1468,10 @@ func discardedIterations(events []queuelab.LifecycleEvent) *int {
 	total, seen := 0, false
 	for _, kept := range lastStop {
 		e := events[kept]
+		if e.Reason != queuelab.StopReasonSucceeded && e.Resumed != nil && *e.Resumed > 0 {
+			// The row completed and the stop of the attempt that completed it is not in the ledger, so what that attempt restored is not known.
+			return nil
+		}
 		if e.Iterations == nil {
 			// Whether the kept attempt restored the earlier work or began again is not in the ledger, so the row's discarded work has no figure.
 			for _, o := range events {
