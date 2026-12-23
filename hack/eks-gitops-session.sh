@@ -164,6 +164,9 @@ mkdir -p "$EXDIR"
 EXDIR="$(cd "$EXDIR" && pwd)" || exit 1
 log() { printf '%s  [session] %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log"; }
 die() { printf '%s  [session] FATAL: %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log" >&2; exit 1; }
+# Bash arithmetic evaluates TTL_MINUTES as an expression and awk reads only its leading number, so the deadline checks
+# and the cost check below would price two different TTLs; whole minutes are the one form both read alike.
+[[ "$TTL_MINUTES" =~ ^[1-9][0-9]*$ ]] || die "TTL_MINUTES must be a whole number of minutes, not '$TTL_MINUTES'"
 
 # The teardown's checks and the kill switch's program, sourced before anything can need them.
 # shellcheck source=hack/lib/session-teardown.sh
@@ -302,9 +305,16 @@ case "$STUDY" in
     TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
     ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
+    # gpu-case/run.sh splits GPUCASE_PHASES on any whitespace, so the list is split the same way once, here, and every
+    # check below and the runner read these words.
+    # A first-line read or a match between single spaces once let a newline or a tab hide a phase from one check while
+    # the runner still ran it.
+    read -r -d '' -a GPUCASE_PHASE_LIST <<<"${GPUCASE_PHASES:-routing owui triton}" || true
+    ((${#GPUCASE_PHASE_LIST[@]})) || die "STUDY=gpucase: GPUCASE_PHASES names no phase, so the cards would be bought for nothing"
+    export GPUCASE_PHASES="${GPUCASE_PHASE_LIST[*]}"
     # Each phase costs what run.sh's phase_cost counts for it, and check-gpucase-pool-phase.sh compares the two: every
     # phase also keeps run.sh's 60 s guard of the cards and its own GPUCASE_RESERVE for a stop, counted once each here.
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 60 + GPUCASE_RESERVE))
       case "$phase" in
         # Four cells after the engines' first start, then 150 s for the collector's deletion.
@@ -323,7 +333,7 @@ case "$STUDY" in
     # A phase named twice would buy a second study that refuses the first one's output directory, and run.sh finds a
     # phase's deadline by its name, so both copies would get the first one's.
     named=" "
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$named" == *" $phase "* ]] && die "STUDY=gpucase: GPUCASE_PHASES names $phase twice; each phase runs once a session"
       named="$named$phase "
     done
@@ -331,7 +341,7 @@ case "$STUDY" in
     # Refusing the pair here costs nothing; finding it out in run.sh costs the cards and the first study.
     # The words are compared one by one, because a pattern over the joined list missed the two side by side.
     routing_named=0 routing2x2_named=0
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$phase" == routing ]] && routing_named=1
       [[ "$phase" == routing2x2 ]] && routing2x2_named=1
     done
@@ -341,7 +351,7 @@ case "$STUDY" in
     # Restoring them would be a fresh first start of up to 1,500 s on paid cards that no budget counts, so the order is
     # refused here, before any purchase, instead.
     cleared=""
-    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$phase" == owui && -n "$cleared" ]] &&
         die "STUDY=gpucase: GPUCASE_PHASES runs owui after $cleared, which deletes the routing engines owui runs on"
       [[ "$phase" == pool || "$phase" == triton ]] && cleared="${cleared:-$phase}"
@@ -724,7 +734,7 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 if [[ "$STUDY" == gpucase ]]; then
   awk -v p="$GPUCASE_MAX_SPOT" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= 0.80) }' ||
     die "STUDY=gpucase: the gpu case registered a Spot gate of at most 0.80, not $GPUCASE_MAX_SPOT"
-  for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+  for phase in "${GPUCASE_PHASE_LIST[@]}"; do
     [[ "$phase" == triton || "$TRAIN_INSTANCE_TYPE" == g5.xlarge ]] ||
       die "STUDY=gpucase: the routing, routing2x2, owui and pool phases registered g5.xlarge, and $phase would run on $TRAIN_INSTANCE_TYPE"
   done
@@ -741,9 +751,8 @@ if [[ "$STUDY" == gpucase ]]; then
     die "STUDY=gpucase: GPUCASE_COST_CAP may lower the case's \$25, not raise it; it is '$GPUCASE_COST_CAP'"
   gpucase_cap_label="the case's cap of \$$GPUCASE_COST_CAP"
   [[ -z "$GPUCASE_COST_CAP_SET" ]] || gpucase_cap_label="the session's cap of \$$GPUCASE_COST_CAP"
-  read -r -a named_phases <<<"${GPUCASE_PHASES:-routing owui triton}"
-  for phase in "${named_phases[@]}"; do
-    ((${#named_phases[@]} == 1)) || break
+  for phase in "${GPUCASE_PHASE_LIST[@]}"; do
+    ((${#GPUCASE_PHASE_LIST[@]} == 1)) || break
     case "$phase" in
       triton) registered=15 ;;
       routing2x2) registered=18 ;;
@@ -764,7 +773,7 @@ if [[ "$STUDY" == gpucase ]]; then
   # Engine starts: routing 10 (section 3), the 2x2 18 and the pool study 14 (their registrations), Open WebUI's two
   # killed engines 2, and Triton's two engines in every round.
   GPUCASE_GPU_MIN=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
-  gpucase_cost="$(awk -v phases="${GPUCASE_PHASES:-routing owui triton}" -v rounds="$TRITON_ROUNDS" \
+  gpucase_cost="$(awk -v phases="${GPUCASE_PHASE_LIST[*]}" -v rounds="$TRITON_ROUNDS" \
     -v nodes="$PREFIX_NODES" -v gpu_min="$GPUCASE_GPU_MIN" -v gate="$GPUCASE_MAX_SPOT" \
     -v ttl="$TTL_MINUTES" -v destroy="$KILL_DESTROY_MINUTES" -v cap="$GPUCASE_COST_CAP" 'BEGIN {
       n = split(phases, p, " "); gb = 3; vllm = 0
@@ -787,7 +796,7 @@ if [[ "$STUDY" == gpucase ]]; then
       die "STUDY=gpucase needs an EXDIR without an earlier attempt: $EXDIR/$old exists; pick a new EXDIR, since every attempt is kept"
   done
   # The pool runner's traces and arm order need no cluster, so a mismatch is found before the purchase, not after it.
-  if [[ " ${GPUCASE_PHASES:-routing owui triton} " == *" pool "* ]]; then
+  if [[ " ${GPUCASE_PHASE_LIST[*]} " == *" pool "* ]]; then
     why="$(bash hack/eks-serve/pool-study/run.sh preflight 2>&1)" || die "STUDY=gpucase: the pool study's preflight: $why; nothing is bought"
     log "STUDY=gpucase: the pool study's preflight: $why"
   fi
@@ -798,7 +807,7 @@ fi
 if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # shellcheck source=hack/eks-serve/harness-bin.sh
   . hack/eks-serve/harness-bin.sh
-  why="$(harness_build "$PWD" "$EXDIR/benchharness" 900 2>&1)" ||
+  why="$(harness_build_head "$PWD" "$EXDIR/benchharness" 900 2>&1)" ||
     die "STUDY=$STUDY: the harness did not build, and nothing is bought: $(tail -c 300 <<<"$why")"
   export BENCHHARNESS_BIN="$EXDIR/benchharness"
   log "STUDY=$STUDY: the harness is built before anything is bought: $BENCHHARNESS_BIN"
@@ -814,7 +823,9 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   [[ -n "$DEPLOY_GATED_SHA" ]] || die "STUDY=$STUDY: the launch gate passed but named no deploy commit: $why"
 fi
 
-# deploy_recheck: before a GPU purchase, the deploy branch still points at the commit the launch gate passed.
+# deploy_recheck: before a GPU purchase, the deploy branch still points at the commit the launch gate passed, and the
+# cluster still runs it.
+# The cluster is read once without waiting, because the deadline about to be armed was sized before this call.
 # A session without the gate has nothing to compare and passes.
 deploy_recheck() {
   [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
@@ -824,6 +835,42 @@ deploy_recheck() {
     return 1
   }
   log "$why"
+  deploy_cluster_wait 0
+}
+
+# How long a gated study waits for Argo CD to run the gated commit before its first purchase gate, and how often it reads.
+# The cluster bills while it waits, and Argo CD reads a branch every three minutes by default, so ten minutes is three reads.
+DEPLOY_SYNC_WAIT="${DEPLOY_SYNC_WAIT:-600}"
+DEPLOY_SYNC_POLL="${DEPLOY_SYNC_POLL:-15}"
+# A leading zero is refused, because Bash arithmetic reads 08 as an octal number it cannot parse.
+[[ "$DEPLOY_SYNC_WAIT" =~ ^(0|[1-9][0-9]*)$ && "$DEPLOY_SYNC_POLL" =~ ^[1-9][0-9]*$ ]] ||
+  die "DEPLOY_SYNC_WAIT and DEPLOY_SYNC_POLL are whole seconds, not '$DEPLOY_SYNC_WAIT' and '$DEPLOY_SYNC_POLL'"
+# deploy_cluster_wait WAIT: the cluster runs DEPLOY_GATED_SHA, read until it does or WAIT seconds have passed.
+# The baseline's runbook only warns when an Application is behind or rolled back, so a gated study decides it here.
+# A session without the gate has nothing to compare and passes.
+deploy_cluster_wait() {
+  [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
+  local deadline=$((SECONDS + $1)) why
+  # deploy_read_cut: a read gets 30 s, or what the wait has left when that is less, since the cluster bills while it hangs.
+  # It is asked before each read, so the second read does not get the time the first one spent.
+  # -k 5 kills a read that ignores SIGTERM, as a kubectl stuck in its credential helper can.
+  deploy_read_cut() {
+    local left=$((deadline - SECONDS))
+    if (($1 == 0 || left >= 30)); then echo 30; elif ((left >= 1)); then echo "$left"; else echo 1; fi
+  }
+  while :; do
+    why="$( { timeout -k 5 "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
+      echo --- &&
+      timeout -k 5 "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
+      deploy_cluster_runs "$DEPLOY_GATED_SHA")" && {
+      ok "P0: $why"
+      return 0
+    }
+    ((SECONDS + DEPLOY_SYNC_POLL <= deadline)) || break
+    sleep "$DEPLOY_SYNC_POLL"
+  done
+  bad "P0: after $1 s, $why; no GPU is bought"
+  return 1
 }
 
 # --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------
@@ -2052,6 +2099,8 @@ fi
 # It buys the two nodes with the training session's gates and releases them through train_down, whose group is gpu.
 prefix_run() {
   local why vcpu left_min gpu_min ids
+  # P0: Argo CD runs the gated commit, waited for here, before the watchdog's remaining minutes are read below.
+  deploy_cluster_wait "$DEPLOY_SYNC_WAIT" || return 1
   # The GPU case is bought on Spot only, so its price gate reads the Spot price in every zone instead of On-Demand.
   if [[ "$STUDY" == gpucase ]]; then
     why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$GPUCASE_MAX_SPOT")" || { bad "P1: $why"; return 1; }
