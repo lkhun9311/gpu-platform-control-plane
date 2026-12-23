@@ -135,7 +135,14 @@ class RateUsageJobConfig(
             val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             // Refused here, before any row is read, rather than discovered at the first unpriced row.
             check(prices.prices(p.priceVersion).isNotEmpty()) { "price table version ${p.priceVersion} lists no model" }
-            val inv = store.open(p.key, p.priceVersion)
+            var inv = store.open(p.key, p.priceVersion)
+            // The invoice row is written before any line, so an attempt that failed before its first line, such as one
+            // that met a model the version does not list, leaves the window bound to a version nothing was rated at.
+            // That version can no longer gain the price and no other version would be accepted, so an invoice with no
+            // line follows the version asked for; one with a line keeps its version, because its lines are priced by it.
+            if (inv.priceVersion != p.priceVersion && store.repin(p.key, inv.priceVersion, p.priceVersion)) {
+                inv = store.find(p.key) ?: error("invoice ${p.key} vanished after it was moved to version ${p.priceVersion}")
+            }
             if (inv.priceVersion != p.priceVersion) {
                 throw InvoiceNotOpenException("invoice ${p.key} is rated with price version ${inv.priceVersion}, not ${p.priceVersion}")
             }
@@ -180,8 +187,8 @@ class RateUsageJobConfig(
     @Bean
     @StepScope
     fun invoiceLineWriter(store: InvoiceStore, @Value("#{stepExecution}") step: StepExecution): ItemWriter<RatedLine> {
-        val key = RateParams.of(step.jobParameters).key
-        return ItemWriter { chunk -> store.upsertLines(key, chunk.items) }
+        val p = RateParams.of(step.jobParameters)
+        return ItemWriter { chunk -> store.upsertLinesAt(p.key, p.priceVersion, chunk.items) }
     }
 
     @Bean
