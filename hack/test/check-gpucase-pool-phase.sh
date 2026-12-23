@@ -745,7 +745,10 @@ say "a phase that spends its whole allowance leaves every later phase its own, i
 # Every term is read from the session and run.sh, so a link that moves in either file is checked here.
 session=hack/eks-gitops-session.sh
 session_waits="$(grep -E '^(WAIT_GPU_NODE|WAIT_GPU_PLUGIN|WAIT_GPU_GONE)=|^SESSION_SCALE_DOWN_EXTRA=' "$session")"
-gpu_min_line="$(grep -m1 -E '^ +gpu_min=\$\(\(\(PREFIX_GPU_BUDGET' "$session" | sed 's/^ *//')"
+# The minutes are computed once, before the cost check, and the arming takes that value; both lines are read, so a
+# deadline armed from anything else is not found.
+gpu_min_line="$(grep -m1 -E '^ +GPUCASE_GPU_MIN=\$\(\(\(PREFIX_GPU_BUDGET' "$session" | sed 's/^ *//')"
+grep -qE '^ +gpu_min="\$GPUCASE_GPU_MIN"$' "$session" && gpu_min_line="$gpu_min_line; gpu_min=\$GPUCASE_GPU_MIN" || gpu_min_line=""
 case_deadline_lines="$(grep -E '^ +GPUCASE_DEADLINE=' "$session" | sed 's/^ *//')"
 case_deadline_expr="$(grep -B1 'bash hack/eks-serve/gpu-case/run.sh' "$session" | sed -nE 's/.*STUDY_DEADLINE="([^"]+)".*/\1/p')"
 [[ -n "$session_waits" && -n "$gpu_min_line" && -n "$case_deadline_expr" ]] ||
