@@ -730,11 +730,27 @@ if [[ "$STUDY" == gpucase ]]; then
   done
   # The owner approved the case with a hard cap of $25 in total (hack/prefix-route/2026-12-04-gpu-case/README.md,
   # sections 3, 7 and 9), and every phase named lengthens both the cards' deadline and the TTL.
-  # Later registrations set narrower ceilings of their own ($15 for section 11's Triton rerun, $6 to $18 for the routing
-  # 2x2), and the pool study's registration sets none, so $25 is the widest any of them allows and a session may lower it.
+  # Later registrations set narrower ceilings of their own: $15 for section 11's Triton rerun, and $6 to $18 for the
+  # routing 2x2 (hack/prefix-route/2026-12-09-routing-2x2/README.md, section 6).
+  # The pool study's registration sets none, so it is held to the case's $25.
+  # A session is held to the tightest ceiling of the phases it names, and may lower it further, never raise it.
+  GPUCASE_COST_CAP_SET="${GPUCASE_COST_CAP:+1}"
   GPUCASE_COST_CAP="${GPUCASE_COST_CAP:-25}"
   awk -v c="$GPUCASE_COST_CAP" 'BEGIN { exit !(c ~ /^[0-9]+(\.[0-9]+)?$/ && c + 0 <= 25) }' ||
     die "STUDY=gpucase: GPUCASE_COST_CAP may lower the case's \$25, not raise it; it is '$GPUCASE_COST_CAP'"
+  gpucase_cap_label="the case's cap of \$$GPUCASE_COST_CAP"
+  [[ -z "$GPUCASE_COST_CAP_SET" ]] || gpucase_cap_label="the session's cap of \$$GPUCASE_COST_CAP"
+  for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+    case "$phase" in
+      triton) registered=15 ;;
+      routing2x2) registered=18 ;;
+      *) continue ;;
+    esac
+    if awk -v r="$registered" -v c="$GPUCASE_COST_CAP" 'BEGIN { exit !(r + 0 < c + 0) }'; then
+      GPUCASE_COST_CAP="$registered"
+      gpucase_cap_label="the registered cap of \$$registered for $phase"
+    fi
+  done
   # The total is bounded the way the pool registration's section 6 bounds it, so a session's money ends at its clocks:
   # the cards at the gate until the GPU deadline, the cluster until the TTL plus the destroy the watchdog allows, and NAT
   # data for every download the named phases make.
@@ -758,8 +774,8 @@ if [[ "$STUDY" == gpucase ]]; then
       total = cards + cluster + nat
       printf "deadline-bound total $%.2f for %s: %d cards for %d min at the $%s gate $%.2f, the cluster for %d min $%.2f, NAT data %.1f GB $%.2f\n", total, phases, nodes, gpu_min, gate, cards, ttl + destroy, cluster, gb, nat
       exit !(total <= cap + 0)
-    }')" || die "STUDY=gpucase: the $gpucase_cost is above the case's cap of \$$GPUCASE_COST_CAP; name fewer phases or lower TTL_MINUTES, and nothing is bought"
-  log "STUDY=gpucase: $gpucase_cost, within the cap of \$$GPUCASE_COST_CAP"
+    }')" || die "STUDY=gpucase: the $gpucase_cost is above $gpucase_cap_label; name fewer phases or lower TTL_MINUTES, and nothing is bought"
+  log "STUDY=gpucase: $gpucase_cost, within $gpucase_cap_label"
 fi
 # The studies replay with benchharness, and a build after the nodes are scaled up spends card hours on a compiler and on
 # module downloads, with a stalled one holding the cards to the deadline.
@@ -2065,7 +2081,7 @@ print(f"the collector requests {need}m: {report}")
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${PREFIX_GPU_BUDGET}s the study may take; raise TTL_MINUTES"
     return 1
   fi
-  # The GPU case's cap is $25 in all, so its cards stop at their budget plus five minutes rather than at the watchdog.
+  # The GPU case has a cost cap, so its cards stop at their budget plus five minutes rather than at the watchdog.
   # The minutes are the ones the cost check before purchase priced, so the bound it refused against is the one armed.
   if [[ "$STUDY" == gpucase ]]; then
     gpu_min="$GPUCASE_GPU_MIN"

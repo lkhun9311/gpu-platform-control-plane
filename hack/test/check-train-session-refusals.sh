@@ -320,7 +320,7 @@ session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The pool study alone, because the default phases at four Triton rounds are past the case's cost cap.
-session "gpucase: every refusal passed" "within the cap of \$25" \
+session "gpucase: every refusal passed" "within the case's cap of \$25" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The studies replay with benchharness, which their runners used to build after the nodes were billing, unbounded.
 # It is built here instead, before the nightly-destroy check and anything after it, and a failed build buys nothing.
@@ -388,21 +388,34 @@ session "gpucase: a cheaper Spot gate for the pool study" "does not exist" \
 # refused above it before anything is bought.
 # Four phases at the $0.80 gate: the cards alone are 2 x 886 min, $23.63, and the cluster and NAT data take it past $25.
 # Mutation that turns them red: drop the session's comparison of that total with the cap.
-session "gpucase: four phases past the case's cap" "for 886 min at the \$0.80 gate \$23.63, the cluster for 985 min \$5.98, NAT data 321.3 GB \$18.96 is above the case's cap of \$25" \
+session "gpucase: four phases past the case's cap" "for 886 min at the \$0.80 gate \$23.63, the cluster for 985 min \$5.98, NAT data 321.3 GB \$18.96 is above the registered cap of \$15 for triton" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 owui triton pool" TTL_MINUTES=945 STUB_CRED_MINUTES=1200 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # Every term is pinned, so a dropped price, phase or download shows here rather than only past the cap.
-session "gpucase: the default phases at four Triton rounds" "the deadline-bound total \$31.71 for routing owui triton: 2 cards for 618 min at the \$0.80 gate \$16.48, the cluster for 713 min \$4.33, NAT data 184.9 GB \$10.91 is above the case's cap of \$25" \
+session "gpucase: the default phases at four Triton rounds" "the deadline-bound total \$31.71 for routing owui triton: 2 cards for 618 min at the \$0.80 gate \$16.48, the cluster for 713 min \$4.33, NAT data 184.9 GB \$10.91 is above the registered cap of \$15 for triton" \
   TRAIN= STUDY=gpucase TTL_MINUTES=673 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# Each phase is held to the ceiling its own registration set, the tightest of the named phases winning: the routing
+# 2x2's $18 (hack/prefix-route/2026-12-09-routing-2x2/README.md, section 6) and the Triton rerun's $15 (the gpu case
+# plan, section 11).
+# Mutation that turns them red: hold every phase to the case's $25.
+session "gpucase: the routing 2x2 past its own ceiling" "is above the registered cap of \$18 for routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=400 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: Triton alone past its own ceiling" "is above the registered cap of \$15 for triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=500 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: Triton alone at two rounds, inside its ceiling" "deadline-bound total \$14.12 for triton: 2 cards for 260 min at the \$0.80 gate \$6.93, the cluster for 540 min \$3.28, NAT data 66.2 GB \$3.91, within the registered cap of \$15 for triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TTL_MINUTES=500 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# At its minimum TTL the 2x2's bound is past its own ceiling as the code now budgets it, so it is refused too.
+session "gpucase: the routing 2x2 at its minimum TTL" "deadline-bound total \$18.28 for routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=354 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # A lower cap may be set for one session, a higher one is the owner's to register.
 session "gpucase: a cap above the case's" "GPUCASE_COST_CAP may lower the case's \$25, not raise it" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=30 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: the pool study under a lower cap" "is above the case's cap of \$14" \
+session "gpucase: the pool study under a lower cap" "is above the session's cap of \$14" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=14 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The pool study's own registered bound, section 6 of its registration, is inside the cap and passes.
 name="gpucase: the pool study's deadline-bound total"
 session "$name" "does not exist" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
-grep -qF 'STUDY=gpucase: deadline-bound total $14.62 for pool: 2 cards for 229 min at the $0.80 gate $6.11, the cluster for 340 min $2.06, NAT data 109.3 GB $6.45, within the cap of $25' "$work/$name/session.log" &&
+grep -qF "STUDY=gpucase: deadline-bound total \$14.62 for pool: 2 cards for 229 min at the \$0.80 gate \$6.11, the cluster for 340 min \$2.06, NAT data 109.3 GB \$6.45, within the case's cap of \$25" "$work/$name/session.log" &&
   ok "$name: $(grep -o 'deadline-bound total .*' "$work/$name/session.log" | head -1)" ||
   bad "$name: no total for the pool study in its log: $(grep -i 'deadline-bound' "$work/$name/session.log" | head -1)"
 # The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
