@@ -15,20 +15,38 @@ fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 W=$(mktemp -d) && [[ -n "$W" ]] || { echo "FAIL: no scratch directory"; exit 1; }
-trap '[[ -s "$W/killswitch-sleep.pid" ]] && kill "$(cat "$W/killswitch-sleep.pid")" 2>/dev/null; rm -rf "$W"' EXIT
+trap '[[ -s "$W/killswitch.pid" ]] && kill "$(cat "$W/killswitch.pid")" 2>/dev/null; rm -rf "$W"' EXIT
 
 # The runbook runs from a throwaway tree whose bin/ comes first on its PATH, as the runbook itself arranges.
 F="$W/repo"
 mkdir -p "$F/hack/lib" "$F/bin" "$F/infra/aws"
 cp "$REPO/hack/m5a-ephemeral-runbook.sh" "$F/hack/"
 cp "$REPO/hack/lib/lab-env.sh" "$REPO/hack/lib/deploy-pin.sh" "$F/hack/lib/"
-cp -r "$REPO/infra/aws/bootstrap" "$REPO/infra/aws/cluster" "$F/infra/aws/"
+# Empty roots: the Terraform stub reads nothing, and a copy would drag provider downloads and local state along.
+mkdir -p "$F/infra/aws/bootstrap" "$F/infra/aws/cluster"
 mkdir -p "$W/cfg/config/manager" "$W/cfg/config/crd" "$W/cfg/config/operator" "$W/cfg/config/samples"
 printf 'images:\n- name: controller\n  newName: registry.example/operator\n  digest: sha256:%064d\n' 0 >"$W/cfg/config/manager/kustomization.yaml"
 tar -cf "$W/config.tar" -C "$W/cfg" config
-for t in terraform kubectl aws; do
-  printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\nexit 0\n' "$t" "$W" >"$F/bin/$t"
-done
+printf '#!/usr/bin/env bash\necho "kubectl $*" >>"%s/calls"\nexit 0\n' "$W" >"$F/bin/kubectl"
+# Terraform marks its destroy, and the tag listing answers one retained resource always and a second one after the
+# destroy when the scenario asks for a leftover.
+cat >"$F/bin/terraform" <<STUB
+#!/usr/bin/env bash
+echo "terraform \$*" >>"$W/calls"
+case " \$* " in *" destroy "*) : >"$W/destroyed" ;; esac
+exit 0
+STUB
+cat >"$F/bin/aws" <<STUB
+#!/usr/bin/env bash
+echo "aws \$*" >>"$W/calls"
+case "\$1" in
+  resourcegroupstaggingapi)
+    printf 'arn:aws:lambda:stub:function:kept-by-bootstrap'
+    [[ -n "\${STUB_LEFTOVER:-}" && -e "$W/destroyed" ]] && printf '\tarn:aws:ec2:stub:natgateway/left-behind'
+    echo ;;
+esac
+exit 0
+STUB
 cat >"$F/bin/git" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
@@ -38,22 +56,31 @@ case "\$1" in
   *) exit 0 ;;
 esac
 STUB
-# The kill switch sleeps for its whole time limit, so the stub records its pid and the trap above ends it.
-cat >"$F/bin/sleep" <<STUB
-#!/usr/bin/env bash
-if [ "\$1" -ge 600 ] 2>/dev/null; then echo \$\$ >"$W/killswitch-sleep.pid"; exec /bin/sleep "\$1"; fi
-exit 0
-STUB
-# nohup is recorded with the program it was given, which is the only way to read what the kill switch would run.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$F/bin/sleep"
+# The kill switch is recorded and not run: its program is the evidence, and run it would write its destroy into the
+# same call log as the runbook's own teardown and let a runbook with no teardown pass.
+# A real sleep stands in for it, so the runbook has a process to disarm, and the trap above ends it if the runbook does not.
 cat >"$F/bin/nohup" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >"$W/killswitch-program"
-exec /usr/bin/nohup "\$@"
+echo \$\$ >"$W/killswitch.pid"
+exec /bin/sleep 600
 STUB
 chmod +x "$F/bin/"*
-: >"$W/calls"
-(cd "$F" && LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV=/nonexistent M5A_CONFIRM=yes M5A_EVIDENCE_DIR="$W/evidence" \
-  PATH="$F/bin:$PATH" bash hack/m5a-ephemeral-runbook.sh >"$W/run.log" 2>&1); rc=$?
+runbook() {
+  : >"$W/calls"
+  rm -f "$W/destroyed"
+  (cd "$F" && env -u M5A_TTL_MINUTES -u M5A_CLUSTER -u AWS_REGION LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV=/nonexistent M5A_CONFIRM=yes \
+    M5A_EVIDENCE_DIR="$W/evidence" PATH="$F/bin:$PATH" bash hack/m5a-ephemeral-runbook.sh >"$W/run.log" 2>&1)
+}
+# The leftover scenario runs first, so the call log and the kill switch's program read below are the clean run's.
+STUB_LEFTOVER=1 runbook; rc=$?
+if [[ $rc != 0 ]] && grep -q 'left-behind' "$W/evidence/tagged-resources-left-over.txt" && ! grep -q 'kept-by-bootstrap' "$W/evidence/tagged-resources-left-over.txt"; then
+  ok "a resource that appears after the destroy fails the runbook, and the retained bootstrap resource is not counted"
+else
+  bad "the leftover scenario exited $rc: $(tail -n 2 "$W/run.log")"
+fi
+runbook; rc=$?
 [[ $rc == 0 ]] && ok "the runbook ran to its end against the stubs" || bad "the runbook exited $rc: $(tail -n 3 "$W/run.log")"
 # Without these two the checks below would pass on a runbook that asked Terraform for nothing.
 grep -q '^terraform -chdir=infra/aws/cluster apply ' "$W/calls" && grep -q '^terraform -chdir=infra/aws/cluster destroy ' "$W/calls" \
@@ -67,16 +94,43 @@ else
   bad "the kill switch's program was not captured, so what it would destroy is unknown"
 fi
 
-# Every script and workflow: a destroy of that root, by its path or by a variable assigned to its path.
-hits=""
-while IFS= read -r f; do
-  vars=$(grep -oE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=("|'"'"')?infra/aws/bootstrap/?("|'"'"')?[[:space:]]*$' "$f" | sed -E 's/^[[:space:]]*//; s/=.*//' | paste -sd'|')
-  pattern='infra/aws/bootstrap'
-  [[ -z "$vars" ]] || pattern="$pattern|\\\$\\{?($vars)\\b"
-  found=$(grep -nE "^[^#]*terraform[^#]*($pattern)[^#]*[[:space:]]destroy\\b" "$f" || true)
-  [[ -z "$found" ]] || hits+="$f: $found"$'\n'
-done < <(git ls-files 'hack/*.sh' 'hack/**/*.sh' '.github/workflows/*.yml' 'Makefile' 'oss/**/*.sh' | grep -v '^hack/test/check-bootstrap-is-kept.sh$')
-[[ -z "$hits" ]] && ok "no tracked script, workflow or Makefile recipe destroys the bootstrap root" || bad "a destroy of the bootstrap root: $hits"
+# Every script and workflow: a destroy of that root, however the root is named to Terraform.
+# Three forms are read: the path or a variable holding it on the destroy's own line, a workflow step whose
+# working-directory is the root, and a script that changes into the root and destroys without naming one.
+if hits=$(git ls-files 'hack/*.sh' 'hack/**/*.sh' '.github/workflows/*.yml' 'Makefile' 'oss/**/*.sh' | grep -v '^hack/test/check-bootstrap-is-kept.sh$' |
+  python3 -c '
+import re, sys
+ROOT = r"infra/aws/bootstrap(?![\w-])"
+hits = []
+for path in sys.stdin.read().split():
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError as e:
+        sys.exit(f"{path}: {e}")
+    code = [re.sub(r"(^|\s)#.*", "", l) for l in lines]
+    names = [m.group(1) for l in code for m in [re.match(r"\s*(?:export\s+)?([A-Za-z_]\w*)=[\x22\x27]?" + ROOT + r"/?[\x22\x27]?\s*$", l)] if m]
+    where = ROOT + "".join(r"|\$\{?" + n + r"\b" for n in names)
+    destroys = [i for i, l in enumerate(code) if re.search(r"\bterraform\b.*\bdestroy\b", l)]
+    for i in destroys:
+        if re.search(where, code[i]):
+            hits.append(f"{path}:{i + 1}: {lines[i].strip()}")
+    bare = [i for i in destroys if "-chdir" not in code[i]]
+    if path.endswith((".yml", ".yaml")):
+        starts = [i for i, l in enumerate(code) if re.match(r"\s*- (name|uses|run|id|if):", l)] + [len(code)]
+        for a, b in zip(starts, starts[1:]):
+            if any(re.search(r"working-directory:\s*[\x22\x27]?" + ROOT, l) for l in code[a:b]):
+                hits += [f"{path}:{i + 1}: a destroy in a step whose working-directory is the bootstrap root" for i in bare if a <= i < b]
+        if any(re.match(r"\s{0,6}working-directory:\s*[\x22\x27]?" + ROOT, l) for l in code) and bare:
+            hits.append(f"{path}: a default working-directory of the bootstrap root beside a destroy")
+    elif bare and any(re.search(r"\b(cd|pushd)\s+[\x22\x27]?(" + where + ")", l) for l in code):
+        hits += [f"{path}:{i + 1}: a destroy after a change into the bootstrap root" for i in bare]
+print("\n".join(dict.fromkeys(hits)))
+sys.exit(1 if hits else 0)
+' 2>&1); then
+  ok "no tracked script, workflow or Makefile recipe destroys the bootstrap root"
+else
+  bad "a destroy of the bootstrap root: $hits"
+fi
 
 # The resources themselves: a destroy of the whole root must fail at its plan.
 if why=$(python3 - "$REPO/infra/aws/bootstrap" 2>&1 <<'PY'

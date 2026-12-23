@@ -98,6 +98,15 @@ cleanup_killswitch() { kill "$KILL_PID" 2>/dev/null && log "disarmed TTL kill sw
 
 # --- Apply ----------------------------------------------------------------------------------------
 
+# What already carries the project tag, read before anything is created.
+# The bootstrap root stays, and its resources carry the same tag, so an empty list afterwards is not what a clean teardown looks like.
+tagged() {
+  aws resourcegroupstaggingapi get-resources --region "$REGION" \
+    --tag-filters "Key=project,Values=gpu-platform-control-plane" \
+    --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n' | sed '/^$/d' | LC_ALL=C sort
+}
+tagged > "$EVIDENCE_DIR/tagged-resources-before-apply.txt" || die "could not list the tagged resources that exist before the apply"
+
 start=$(date +%s)
 log "apply: cluster (VPC, EKS, CPU node group)"
 terraform -chdir="$CLUSTER_DIR" init -input=false || die "cluster init"
@@ -148,10 +157,19 @@ log "destroy: cluster"
 terraform -chdir="$CLUSTER_DIR" destroy -auto-approve -var="region=$REGION" || die "cluster destroy FAILED; the TTL kill switch (PID $KILL_PID) will retry at TTL"
 
 log "verify: tagged resources remaining"
-aws resourcegroupstaggingapi get-resources --region "$REGION" \
-  --tag-filters "Key=project,Values=gpu-platform-control-plane" \
-  --query 'ResourceTagMappingList[].ResourceARN' --output text \
-  > "$EVIDENCE_DIR/tagged-resources-after-destroy.txt" 2>&1 || true
+# Left over is what carries the tag now and did not before the apply; the bootstrap root's own resources are in both lists.
+if tagged > "$EVIDENCE_DIR/tagged-resources-after-destroy.txt"; then
+  LC_ALL=C comm -13 "$EVIDENCE_DIR/tagged-resources-before-apply.txt" "$EVIDENCE_DIR/tagged-resources-after-destroy.txt" \
+    > "$EVIDENCE_DIR/tagged-resources-left-over.txt"
+  leftover="$(wc -l < "$EVIDENCE_DIR/tagged-resources-left-over.txt")"
+else
+  leftover=unknown
+fi
 
 cleanup_killswitch
-log "DONE. Evidence in $EVIDENCE_DIR. Confirm tagged-resources-after-destroy.txt is empty."
+if [ "$leftover" = 0 ]; then
+  log "DONE. Evidence in $EVIDENCE_DIR. Nothing carries the project tag that did not before the apply."
+else
+  log "DONE WITH LEFTOVERS ($leftover). Evidence in $EVIDENCE_DIR; read tagged-resources-left-over.txt and remove what it names."
+  exit 1
+fi
