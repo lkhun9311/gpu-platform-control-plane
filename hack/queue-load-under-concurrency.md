@@ -28,6 +28,21 @@ and the harness records the interval it actually achieved rather than the one it
 | reconciles/sec, one burst each, reconciles not jobs | 142.9 (printed 143.7 by a truncating division), never saturated | **160.5**, saturated |
 | sampling | 5s poll of a 15s scrape | 203 ms, measured |
 
+**Correction, 2026-12-23.**
+Two figures in the "this run" column were computed over the wrong window, and this note re-derives them from the samples in `ex/queue-load.json`.
+The table and the text below keep the values as first published.
+
+- Drain: **11,570 ms** was stamped when the fifth consecutive empty read returned.
+  The samples read a depth of 591 at 10,759 ms and of 0 at 10,962 ms after sampling began, and every later sample is 0.
+  So the queue was first read empty about **10.7 s** after the 244 ms create phase, and the "11.6 s" below is that figure plus the confirming reads.
+- Reconciles per second: **160.5** divided the 1,857 reconciles of the whole run, the create phase and the confirming reads included, by the 11,570 ms drain.
+  Between the empty sample at 2 ms and the empty sample at 10,962 ms the counter rose by 1,807, which is **164.9 reconciles per second** over the 10,960 ms the backlog was bracketed by.
+  The remaining 50 reconciles fell in the confirming reads, where the operator kept reconciling an empty queue.
+
+The readings do not change: the queue backed up to 600, the operator was the bottleneck, and a job is still about three reconciles.
+The comparison of 600 objects with 400 becomes 1.5× the objects for about 1.07× the time where the text below says 1.15×.
+`cmd/queueload` now stamps the drain at the first empty read and writes the rate with its window (`backlogMs`, `backlogReconciles`, `backlogReconcilesPerSec`).
+
 600 MLTrainingJobs, 32 concurrent writers, `MaxConcurrentReconciles=1` (controller-runtime's default, unset
 in this operator).
 
