@@ -220,6 +220,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
 		func(d *appsv1.Deployment, _ bool) {
 			r.mutateDeployment(infd, d, queue, cache)
+			writeContainerDefaults(d.Spec.Template.Spec.Containers)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
@@ -480,10 +481,85 @@ func (r *InferenceDeploymentReconciler) mutateService(infd *platformv1.Inference
 		svc.Spec.Selector = infdLabels(infd)
 	}
 	svc.Spec.Ports = []corev1.ServicePort{{
-		Name:       "http",
+		Name: "http",
+		// The API server stores TCP for an unset protocol, and a port written without it would differ from the stored copy on every reconcile.
+		Protocol:   corev1.ProtocolTCP,
 		Port:       port,
 		TargetPort: intstr.FromString("http"),
 	}}
+}
+
+// writeContainerDefaults fills in, on freshly rendered containers, the values the API server stores for fields left unset.
+//
+// The rendering replaces each container whole, so without them the rendered Deployment never equals the stored one.
+// syncOwnedChild then sends an update on every reconcile of an unchanged object, each one a request through admission
+// that changes nothing.
+// The values are the API server's own defaults and are written out rather than copied from the stored container, so a
+// value an earlier rendering chose, or one somebody edited into the Deployment, never survives a rendering that does
+// not name it.
+// Only the native Deployment gets them: the KServe predictor is stored by another API, which adds none of these.
+func writeContainerDefaults(rendered []corev1.Container) {
+	for i := range rendered {
+		c := &rendered[i]
+		if c.TerminationMessagePath == "" {
+			c.TerminationMessagePath = corev1.TerminationMessagePathDefault
+		}
+		if c.TerminationMessagePolicy == "" {
+			c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
+		}
+		if c.ImagePullPolicy == "" {
+			c.ImagePullPolicy = defaultPullPolicy(c.Image)
+		}
+		for j := range c.Ports {
+			if c.Ports[j].Protocol == "" {
+				c.Ports[j].Protocol = corev1.ProtocolTCP
+			}
+		}
+		for _, probe := range []*corev1.Probe{c.StartupProbe, c.ReadinessProbe, c.LivenessProbe} {
+			writeProbeDefaults(probe)
+		}
+	}
+}
+
+// defaultPullPolicy is the pull policy the API server stores for an image whose container names none.
+//
+// It is Always for the tag latest, which is also what an image with neither tag nor digest means, and IfNotPresent
+// for every other reference.
+// Written from the image and not read back from the stored container, so the policy follows the image as it did
+// while the field was left unset.
+func defaultPullPolicy(image string) corev1.PullPolicy {
+	name, _, digested := strings.Cut(image, "@")
+	tag := ""
+	// A colon before the last slash belongs to a registry's port, not to a tag.
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		tag = name[i+1:]
+	}
+	if tag == "latest" || (tag == "" && !digested) {
+		return corev1.PullAlways
+	}
+	return corev1.PullIfNotPresent
+}
+
+// writeProbeDefaults fills in what the API server stores for a probe's unset fields.
+func writeProbeDefaults(p *corev1.Probe) {
+	if p == nil {
+		return
+	}
+	if p.TimeoutSeconds == 0 {
+		p.TimeoutSeconds = 1
+	}
+	if p.PeriodSeconds == 0 {
+		p.PeriodSeconds = 10
+	}
+	if p.SuccessThreshold == 0 {
+		p.SuccessThreshold = 1
+	}
+	if p.FailureThreshold == 0 {
+		p.FailureThreshold = 3
+	}
+	if p.HTTPGet != nil && p.HTTPGet.Scheme == "" {
+		p.HTTPGet.Scheme = corev1.URISchemeHTTP
+	}
 }
 
 const (
