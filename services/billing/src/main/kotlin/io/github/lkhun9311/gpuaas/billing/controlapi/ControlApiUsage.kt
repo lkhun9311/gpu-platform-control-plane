@@ -14,10 +14,13 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Window
 import io.grpc.Channel
 import io.grpc.ClientInterceptors
 import io.grpc.Context
+import io.grpc.Grpc
+import io.grpc.InsecureChannelCredentials
 import io.grpc.ManagedChannel
-import io.grpc.ManagedChannelBuilder
 import io.grpc.Metadata
+import io.grpc.TlsChannelCredentials
 import io.grpc.stub.MetadataUtils
+import java.io.File
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -28,12 +31,23 @@ import org.springframework.stereotype.Component
 @Configuration
 class ControlApiChannelConfig {
     /**
-     * Plaintext, as the control API's gRPC port is; TLS is the deployment's job for both ends.
+     * TLS that verifies the control API's chain and that its certificate names the target's host.
      * The channel connects lazily, so a context that never rates never dials.
      */
     @Bean(destroyMethod = "shutdownNow")
-    fun controlApiChannel(props: BillingProperties): ManagedChannel =
-        ManagedChannelBuilder.forTarget(props.controlApi.target).usePlaintext().build()
+    fun controlApiChannel(props: BillingProperties): ManagedChannel {
+        val api = props.controlApi
+        // One of the two would silently lose, and the loser could be the encryption.
+        require(!api.plaintext || api.caFile.isBlank()) {
+            "billing.control-api.plaintext is on and ca-file names ${api.caFile}; set one of them"
+        }
+        val credentials = if (api.plaintext) {
+            InsecureChannelCredentials.create()
+        } else {
+            TlsChannelCredentials.newBuilder().apply { if (api.caFile.isNotBlank()) trustManager(File(api.caFile)) }.build()
+        }
+        return Grpc.newChannelBuilder(api.target, credentials).build()
+    }
 }
 
 /** A row's place in the stream's order, as the control API's StreamPosition carries it. */

@@ -25,6 +25,8 @@ data class BillingProperties(
      *   nothing else
      * @param streamDeadline the whole StreamUsageRecords call, from open to the last row
      * @param callDeadline one GetTenantUsage call
+     * @param caFile the CA that signed the control API's certificate; empty for the JVM's own trust store
+     * @param plaintext true sends the credentials unencrypted, for local development against a plaintext control API
      */
     data class ControlApi(
         val target: String,
@@ -32,6 +34,8 @@ data class BillingProperties(
         val password: String,
         val streamDeadline: Duration = Duration.ofMinutes(5),
         val callDeadline: Duration = Duration.ofSeconds(10),
+        val caFile: String = "",
+        val plaintext: Boolean = false,
     )
 
     /**

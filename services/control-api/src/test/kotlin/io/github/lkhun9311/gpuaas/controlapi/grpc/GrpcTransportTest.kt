@@ -1,0 +1,199 @@
+package io.github.lkhun9311.gpuaas.controlapi.grpc
+
+import io.github.lkhun9311.gpuaas.controlapi.release.grpc.releaseChannel
+import io.grpc.CallOptions
+import io.grpc.ManagedChannel
+import io.grpc.MethodDescriptor
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import io.grpc.stub.ClientCalls
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.cert.X509Certificate
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
+import okhttp3.tls.HeldCertificate
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.security.authentication.AuthenticationProvider
+
+/**
+ * What the port does with each transport setting, on a server with no services: a call it answers UNIMPLEMENTED got
+ * through the transport.
+ *
+ * Mutations that turn this red: serve plaintext when no certificate is set, bind plaintext to every address, install a
+ * pair without comparing key and certificate, or let a failed reload end the reloading.
+ */
+class GrpcTransportTest {
+
+    @TempDir
+    lateinit var dir: Path
+
+    private var running: GrpcServerLifecycle? = null
+
+    @AfterEach
+    fun stop() {
+        running?.stop()
+    }
+
+    private fun lifecycle(props: GrpcProperties) =
+        GrpcServerLifecycle(GrpcServices(emptyList(), BasicAuthInterceptor(NO_ACCOUNTS)), props)
+
+    private fun start(props: GrpcProperties): GrpcServerLifecycle = lifecycle(props).also {
+        it.start()
+        running = it
+    }
+
+    private fun tls(at: Path = dir, reload: Duration = Duration.ofMillis(50)) =
+        GrpcProperties.Tls(at.resolve("tls.crt").toString(), at.resolve("tls.key").toString(), reload)
+
+    private fun statusOver(channel: ManagedChannel): Status.Code = try {
+        ClientCalls.blockingUnaryCall(channel, PROBE, CallOptions.DEFAULT.withDeadlineAfter(10, TimeUnit.SECONDS), ByteArray(0))
+        Status.Code.OK
+    } catch (e: StatusRuntimeException) {
+        e.status.code
+    } finally {
+        channel.shutdownNow()
+    }
+
+    private fun trusted(port: Int) = releaseChannel("127.0.0.1:$port", TestPki.caFile, TestPki.SERVER_NAME)
+
+    private fun plaintext(port: Int) = NettyChannelBuilder.forAddress("127.0.0.1", port).usePlaintext().build()
+
+    /** The certificate a new connection is shown, read without judging it. */
+    private fun shown(port: Int): X509Certificate {
+        val any = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(any), null) }
+        return (context.socketFactory.createSocket("127.0.0.1", port) as SSLSocket).use {
+            it.startHandshake()
+            it.session.peerCertificates[0] as X509Certificate
+        }
+    }
+
+    private fun awaitShown(port: Int, want: X509Certificate) {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (shown(port) != want && System.nanoTime() < until) {
+            Thread.sleep(20)
+        }
+        assertThat(shown(port)).isEqualTo(want)
+    }
+
+    @Test
+    fun withoutACertificateThePortDoesNotStart() {
+        val defaults = lifecycle(GrpcProperties(port = 0))
+        assertThatThrownBy { defaults.start() }.isInstanceOf(IllegalStateException::class.java)
+            .hasMessageContaining("tls.certificate-file").hasMessageContaining("plaintext=true")
+        assertThat(defaults.isRunning).isFalse()
+        // Half a pair is not a certificate either.
+        assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = GrpcProperties.Tls("/tls.crt"))).start() }
+            .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("private-key-file")
+    }
+
+    @Test
+    fun plaintextBesideACertificateIsRefusedRatherThanChosen() {
+        TestPki.write(dir, TestPki.issue())
+        assertThatThrownBy { lifecycle(GrpcProperties(port = 0, plaintext = true, tls = tls())).start() }
+            .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("set one of them")
+    }
+
+    /** The development setting serves this machine and nobody else, which the TLS port beside it shows is a choice. */
+    @Test
+    fun plaintextIsServedOnTheLoopbackAddressOnly() {
+        val outside = NetworkInterface.networkInterfaces().flatMap { it.inetAddresses() }
+            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }.findFirst().orElseThrow()
+        val dev = start(GrpcProperties(port = 0, plaintext = true))
+        assertThat(statusOver(plaintext(dev.port))).isEqualTo(Status.Code.UNIMPLEMENTED)
+        assertThat(connects(outside, dev.port)).describedAs("plaintext reached at $outside").isFalse()
+        dev.stop()
+
+        TestPki.write(dir, TestPki.issue())
+        assertThat(connects(outside, start(GrpcProperties(port = 0, tls = tls())).port)).isTrue()
+    }
+
+    private fun connects(address: InetAddress, port: Int): Boolean = try {
+        Socket().use { it.connect(InetSocketAddress(address, port), 2_000) }
+        true
+    } catch (e: java.io.IOException) {
+        false
+    }
+
+    @Test
+    fun aRotatedCertificateIsServedWithoutARestart() {
+        val first = TestPki.issue()
+        TestPki.write(dir, first)
+        val port = start(GrpcProperties(port = 0, tls = tls())).port
+        assertThat(shown(port)).isEqualTo(first.certificate)
+        val second = TestPki.issue()
+        TestPki.write(dir, second)
+        awaitShown(port, second.certificate)
+        assertThat(statusOver(trusted(port))).isEqualTo(Status.Code.UNIMPLEMENTED)
+    }
+
+    /** Neither a file that is no certificate nor a pair that does not match replaces the one in service. */
+    @Test
+    fun aBrokenRotationLeavesThePreviousCertificateInService() {
+        val first = TestPki.issue()
+        TestPki.write(dir, first)
+        val port = start(GrpcProperties(port = 0, tls = tls())).port
+
+        TestPki.write(dir, TestPki.issue(), key = TestPki.issue())
+        Thread.sleep(500)
+        assertThat(shown(port)).isEqualTo(first.certificate)
+        Files.writeString(dir.resolve("tls.crt"), "not a certificate")
+        Thread.sleep(500)
+        assertThat(shown(port)).isEqualTo(first.certificate)
+        assertThat(statusOver(trusted(port))).isEqualTo(Status.Code.UNIMPLEMENTED)
+
+        // The reloading survived both, so the repaired files are picked up.
+        val repaired = TestPki.issue()
+        TestPki.write(dir, repaired)
+        awaitShown(port, repaired.certificate)
+    }
+
+    @Test
+    fun anUnusablePairStopsTheStart() {
+        TestPki.write(dir, TestPki.issue(), key = TestPki.issue())
+        assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = tls())).start() }
+            .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("is not the key of the certificate")
+        // PKCS#1 is what cert-manager writes unless told otherwise.
+        val rsa = HeldCertificate.Builder().rsa2048().addSubjectAlternativeName(TestPki.SERVER_NAME).build()
+        Files.writeString(dir.resolve("tls.crt"), rsa.certificatePem())
+        Files.writeString(dir.resolve("tls.key"), rsa.privateKeyPkcs1Pem())
+        assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = tls())).start() }.isInstanceOf(Exception::class.java)
+        // The same RSA key in PKCS#8 is served, so the refusal was the encoding's.
+        Files.writeString(dir.resolve("tls.key"), rsa.privateKeyPkcs8Pem())
+        assertThat(shown(start(GrpcProperties(port = 0, tls = tls())).port)).isEqualTo(rsa.certificate)
+    }
+
+    private companion object {
+        val NO_ACCOUNTS = object : AuthenticationProvider {
+            override fun authenticate(authentication: org.springframework.security.core.Authentication) = null
+            override fun supports(authentication: Class<*>) = true
+        }
+
+        val BYTES = object : MethodDescriptor.Marshaller<ByteArray> {
+            override fun stream(value: ByteArray): InputStream = ByteArrayInputStream(value)
+            override fun parse(stream: InputStream): ByteArray = stream.readAllBytes()
+        }
+
+        val PROBE: MethodDescriptor<ByteArray, ByteArray> = MethodDescriptor.newBuilder(BYTES, BYTES)
+            .setType(MethodDescriptor.MethodType.UNARY).setFullMethodName("probe.Probe/Probe").build()
+    }
+}

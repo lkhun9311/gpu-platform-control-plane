@@ -20,6 +20,8 @@
 # What it checks, each written to result.json and each failing the script when false:
 #   unowned        the tenant admin's release is FAILED_PRECONDITION until the object carries the release owner label,
 #                  while a read of it answers; setting the label moves no generation
+#   transport      the port answers a client that trusts the run's CA and expects the Service's name; another CA, another
+#                  name and plaintext are refused, and a rotated certificate is served without a restart
 #   refused        the writes the tenant rule forbids are PERMISSION_DENIED, and the object is not changed
 #   tenant-read    a tenant's viewer streams a deployment in its namespace and gets READY, equal to the controller's status
 #   release        create r2 answers a generation above the one before, and its stream ends READY at that generation
@@ -47,6 +49,8 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$(dirname "$0")/../lib/grpc-tls.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
@@ -183,6 +187,9 @@ die() {
 trap 'on_signal INT' INT
 trap 'on_signal TERM' TERM
 
+# The client dials the port-forward and must be answered by the Service's name, from the run's own CA.
+SERVER_NAME=control-api.$CNS.svc
+export RELEASE_CLI_CA_FILE=$WORK/ca.crt RELEASE_CLI_SERVER_NAME=$SERVER_NAME
 # cli USER PASSWORD ARGS...: one ModelReleaseService call; prints its JSON lines.
 # Gradle turns every non-zero exit into 1, so a refusal is told from a broken client by the JSON it printed.
 cli() {
@@ -206,6 +213,11 @@ forward() {
   kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" -n "$CNS" port-forward svc/control-api "$GRPC_PORT:9090" \
     >>"$LOG" 2>&1 &
   PF=$!
+}
+# served_serial: the serial number of the certificate the port presents, which is what a rotation changes.
+served_serial() {
+  openssl s_client -connect "127.0.0.1:$GRPC_PORT" -servername "$SERVER_NAME" </dev/null 2>/dev/null \
+    | openssl x509 -noout -serial 2>>"$LOG"
 }
 # answers: waits until the gRPC port streams a status.
 # It passes only on a status message: a refusal or an UNAVAILABLE line is valid JSON too, and once read as an answer
@@ -345,7 +357,7 @@ RESULTS=()
 record() { RESULTS+=("\"$1\": $2"); log "  $1: $2"; }
 
 step "0. preflight"
-for tool in docker kind kubectl jq python3 git ss; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in docker kind kubectl jq python3 git ss curl openssl; do command -v "$tool" >/dev/null || die "missing $tool"; done
 # The Makefile's pinned kustomize, installed into bin/ when absent.
 [ -x bin/kustomize ] || make kustomize >>"$WORK/build.log" 2>&1 || die "make kustomize"
 KUSTOMIZE=$PWD/bin/kustomize
@@ -487,6 +499,11 @@ $USERS
     # The shortest age the service accepts beside its 10 s calls, so the run does not wait for the default 2 minutes.
     release-settle-after: 70s
     release-reconcile-interval: 5s
+    tls:
+      certificate-file: /etc/control-api-tls/tls.crt
+      private-key-file: /etc/control-api-tls/tls.key
+      # Short, so the rotation step waits for the kubelet to update the mount and for little else.
+      reload-interval: 2s
 EOF
 cat > "$WORK/cluster-scoped.yaml" <<EOF
 apiVersion: v1
@@ -523,6 +540,9 @@ head -c 12 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-password"
 k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-password" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 \
   || die "config secret"
+{ grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "$SERVER_NAME"; } >>"$LOG" 2>&1 || die "gRPC certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 \
+  || die "gRPC TLS secret"
 cat > "$WORK/control-api.yaml" <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -582,7 +602,10 @@ spec:
             periodSeconds: 2
           volumeMounts:
             - {name: config, mountPath: /etc/control-api, readOnly: true}
+            - {name: grpc-tls, mountPath: /etc/control-api-tls, readOnly: true}
       volumes:
+        - name: grpc-tls
+          secret: {secretName: control-api-grpc-tls}
         - name: config
           secret: {secretName: control-api-config}
 ---
@@ -622,6 +645,44 @@ log "r1 Ready at generation $G1"
 forward
 READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin WRITER_PW=$TENANT_PW
 answers || die "the gRPC port does not answer through the port-forward: $(tail -1 "$WORK/probe.jsonl")"
+
+step "3b. the transport"
+# Each refusal is asked of the port that has just answered the same call, so it is the transport's and not an outage.
+mkdir "$WORK/other" && grpc_tls_ca "$WORK/other" >>"$LOG" 2>&1 || die "a second CA"
+# A refused connection can end the port-forward with it, so each case starts from a forward that answers.
+RELEASE_CLI_CA_FILE=$WORK/other/ca.crt cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/refused-other-ca.json"
+expect_refused UNAVAILABLE "$REC/refused-other-ca.json"
+forward && answers || die "the port does not answer after the refused CA"
+RELEASE_CLI_SERVER_NAME=billing.$CNS.svc cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/refused-other-name.json"
+expect_refused UNAVAILABLE "$REC/refused-other-name.json"
+forward && answers || die "the port does not answer after the refused name"
+record other_ca_and_other_name_refused true
+# A bare HTTP/2 request is answered with a status over TLS, and must not be over plaintext.
+over() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@" || true; }
+tls_status=$(over --http2 --cacert "$WORK/ca.crt" --resolve "$SERVER_NAME:$GRPC_PORT:127.0.0.1" "https://$SERVER_NAME:$GRPC_PORT/")
+plain_status=$(over --http2-prior-knowledge "http://127.0.0.1:$GRPC_PORT/")
+[ "$tls_status" != 000 ] || die "the port gives no HTTP status over TLS, so the plaintext check would prove nothing"
+[ "$plain_status" = 000 ] || die "the port answered a plaintext request with $plain_status"
+record plaintext_refused true
+forward && answers || die "the port does not answer after the plaintext request"
+SERIAL=$(served_serial)
+[ -n "$SERIAL" ] || die "read the served certificate"
+BEFORE=$(restarts)
+grpc_tls_cert "$WORK" "$SERVER_NAME" >>"$LOG" 2>&1 || die "a second certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" --dry-run=client -o yaml \
+  2>>"$LOG" | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "replace the certificate"
+rotated=""
+for _ in $(seq 1 90); do
+  now=$(served_serial)
+  [ -n "$now" ] || forward
+  [ -n "$now" ] && [ "$now" != "$SERIAL" ] && { rotated=1; break; }
+  sleep 2
+done
+[ -n "$rotated" ] || die "the rotated certificate was never served"
+[ "$now" = "$(openssl x509 -noout -serial -in "$WORK/tls.crt")" ] || die "the port serves a certificate that is not the rotated one"
+answers || die "the client does not accept the rotated certificate"
+[ "$(restarts)" = "$BEFORE" ] || die "the API restarted during the rotation"
+record rotated_certificate_served_without_restart true
 
 step "4. writes the tenant rule refuses"
 cli t-viewer "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-viewer-create.json"

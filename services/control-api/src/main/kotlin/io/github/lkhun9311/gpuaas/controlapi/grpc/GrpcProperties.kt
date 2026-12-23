@@ -21,6 +21,8 @@ private val APISERVER_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(60)
  * @param releaseSettleAfter how old a release's intent must be, with no outcome beside it, before the reconciler reads
  *     what became of it off the object
  * @param releaseReconcileInterval how often the reconciler looks; a setting, not a measurement
+ * @param tls the certificate the port serves with; the port does not start without one unless [plaintext] is on
+ * @param plaintext true serves plaintext on the loopback address only, for local development
  */
 @ConfigurationProperties(prefix = "control-api.grpc")
 data class GrpcProperties(
@@ -32,7 +34,28 @@ data class GrpcProperties(
     val releasesEnabled: Boolean = false,
     val releaseSettleAfter: Duration = Duration.ofMinutes(2),
     val releaseReconcileInterval: Duration = Duration.ofSeconds(30),
+    val tls: Tls = Tls(),
+    val plaintext: Boolean = false,
 ) {
+    /**
+     * @param certificateFile the PEM chain, leaf first
+     * @param privateKeyFile the PEM PKCS#8 key of the leaf
+     * @param reloadInterval how often both are read again, so a rotated certificate is served without a restart; a
+     *     setting, not a measurement
+     */
+    data class Tls(
+        val certificateFile: String = "",
+        val privateKeyFile: String = "",
+        val reloadInterval: Duration = Duration.ofMinutes(1),
+    ) {
+        init {
+            // The reload waits whole milliseconds, and its scheduler refuses a wait of none with no word of the setting.
+            require(reloadInterval.toMillis() >= 1) {
+                "control-api.grpc.tls.reload-interval ($reloadInterval) must be at least 1ms"
+            }
+        }
+    }
+
     init {
         // A stream shorter than one page's cap would let a single slow page outlast the stream's own bound.
         require(maxStreamDuration >= maxCallDuration) {

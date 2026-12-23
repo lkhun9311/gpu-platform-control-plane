@@ -20,6 +20,8 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$(dirname "$0")/lib/grpc-tls.sh" || exit 2
 # Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
 # shellcheck source=hack/lib/kube-list.sh
 . "$(dirname "$0")/lib/kube-list.sh" || exit 2
@@ -82,7 +84,7 @@ api() {
 psql_c() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -tAc "$1"; }
 
 step "0. preflight"
-for tool in docker kind kubectl jq curl go python3; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in docker kind kubectl jq curl go python3 openssl; do command -v "$tool" >/dev/null || die "missing $tool"; done
 [ -z "$(git status --porcelain -- cmd internal api config services hack/control-api-kind.sh hack/control-api-kind/propagation.py)" ] \
   || die "uncommitted changes under cmd, internal, api, config, services or the rehearsal; the rehearsed code must be a commit"
 {
@@ -225,6 +227,9 @@ step "8. the control API and Postgres"
 k create namespace "$CNS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
 k -n "$CNS" create secret generic control-api-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token copy"
+# The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
+{ grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || die "gRPC certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || die "gRPC TLS secret"
 cat > "$WORK/application.yaml" <<EOF
 control-api:
   users:

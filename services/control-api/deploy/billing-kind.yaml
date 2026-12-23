@@ -4,6 +4,8 @@
 # It is a file of its own, in a namespace of its own, because hack/control-api-kind.sh kills the control API and its
 # Postgres and then requires the control-api namespace to hold no Pod at all; a billing Pod there would fail that check.
 # The script fills billing:TAG and creates the two Secrets (billing-db: password; billing-control-api: user, password).
+# It also creates the ConfigMap control-api-ca (ca.crt), the CA that signed the control API's gRPC certificate; it is a
+# ConfigMap because a CA certificate is public, and its key never enters the cluster.
 # The control API account in billing-control-api must have the USAGE_READER role, which reads every tenant's usage and
 # nothing else; an admin account would work too, but could also issue and revoke keys and create tenants.
 # In the control API's account list (control-api.users) it is one entry, with no tenant:
@@ -136,7 +138,9 @@ spec:
                 - name: BILLING_DB_PASSWORD
                   valueFrom:
                     secretKeyRef: {name: billing-db, key: password}
+                # The host is also the name the control API's certificate must carry.
                 - {name: BILLING_CONTROL_API_TARGET, value: "dns:///control-api.control-api.svc:9090"}
+                - {name: BILLING_CONTROL_API_CA_FILE, value: /etc/control-api-ca/ca.crt}
                 # The control API's usage-reader account; see the header for its entry in the control API's account list.
                 - name: BILLING_CONTROL_API_USER
                   valueFrom:
@@ -155,6 +159,9 @@ spec:
               volumeMounts:
                 # The one writable path: the JVM's and Netty's temp files.
                 - {name: tmp, mountPath: /tmp}
+                - {name: control-api-ca, mountPath: /etc/control-api-ca, readOnly: true}
           volumes:
             - name: tmp
               emptyDir: {sizeLimit: 64Mi}
+            - name: control-api-ca
+              configMap: {name: control-api-ca}
