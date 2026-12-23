@@ -122,6 +122,13 @@ expect "main itself" 0 "deploys main's" main
 g -C "$R" checkout -q -b docs-only main && echo note >"$R/docs/n.md" && g -C "$R" add -A && g -C "$R" commit -qm docs
 expect "a docs-only commit above main" 0 "deploys main's" docs-only
 g -C "$R" checkout -q main
+# The session builds the harness from the working tree, and the gate compares HEAD's commit, so an uncommitted change to
+# the images' source would replay with code the gate never compared.
+# Mutation that turns it red: drop the gate's check of the working tree.
+echo 'package internal // edited' >"$R/internal/a.go"
+expect "an uncommitted change to the images' source" 1 "uncommitted changes to the images' source or CRDs" HEAD
+g -C "$R" checkout -q -- internal/a.go
+expect "a clean working tree" 0 "deploys main's" HEAD
 
 say "main moved, and CI has not recorded it yet"
 echo 'package internal // two' >"$R/internal/a.go" && g -C "$R" commit -qam two && g -C "$R" push -q origin main

@@ -138,12 +138,21 @@ deploy_pin_holds_main() {
 # Image inputs and CRDs are compared rather than commits, so a launch from a documentation commit above main still passes.
 # The deployed CRD must carry spec.routing, which every routing and pool study sets, and which their runners could
 # otherwise only read from the cluster after the cards were billing.
+# Given HEAD, the working tree must match it there too, because the session builds the harness from the tree, not the commit.
 deploy_launch_gate() {
   local head="$1" main deploy why rc=0 crd=config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml
   head="$(git rev-parse --verify -q "$head^{commit}")" || {
     echo "the launching commit '$1' is not in this checkout"
     return 1
   }
+  if [[ "$1" == HEAD ]]; then
+    git diff --quiet HEAD -- "${DEPLOY_IMAGE_INPUTS[@]}" config/crd || rc=$?
+    ((rc == 0)) || {
+      ((rc == 1)) && echo "the checkout has uncommitted changes to the images' source or CRDs, which the harness would be built from" ||
+        echo "could not compare the working tree with HEAD"
+      return 1
+    }
+  fi
   why="$(timeout 60 git ls-remote --heads origin main deploy 2>&1)" || {
     echo "could not read origin's main and deploy: ${why:0:200}"
     return 1
