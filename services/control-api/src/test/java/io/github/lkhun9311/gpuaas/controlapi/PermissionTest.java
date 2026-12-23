@@ -145,6 +145,8 @@ class PermissionTest extends PostgresTest {
 
     @Test
     void eachRoleCanDoWhatItShould() throws Exception {
+        // Every test class shares one log, and a page of it holds 1000 entries, so only what this test adds is read.
+        long before = jdbc.sql("SELECT COALESCE(MAX(id), 0) FROM audit_log").query(Long.class).single();
         JsonNode issued = issue("alice", "team-a");
         assertThat(issued.at("/secret").asText()).startsWith("gpk_");
         String id = issued.at("/key/id").asText();
@@ -164,6 +166,7 @@ class PermissionTest extends PostgresTest {
         mvc.perform(post("/api/v1/tenants/team-a/keys/" + id + "/revoke").with(httpBasic("alice", "alice-pw")))
                 .andExpect(status().isOk());
         String audit = mvc.perform(get("/api/v1/audit").param("tenant", "team-a").param("limit", "1000")
+                        .param("after", Long.toString(before))
                         .with(httpBasic("root", "root-pw")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

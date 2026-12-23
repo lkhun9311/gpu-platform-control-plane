@@ -23,11 +23,11 @@ import kotlinx.coroutines.runBlocking
 /**
  * The kind rehearsal's client for ModelReleaseService, run with ./gradlew releaseCli --args="...".
  *
- *   <host:port> <user> create <namespace> <name> <release id> <storage uri>
- *   <host:port> <user> rollback <namespace> <name> [<expected uid> <expected generation>]
+ *   <host:port> <user> create <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> <user> rollback <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
  *   <host:port> <user> stream <namespace> <name> <generation>
- *   <host:port> <user> create-follow <namespace> <name> <release id> <storage uri>
- *   <host:port> <user> rollback-follow <namespace> <name> [<expected uid> <expected generation>]
+ *   <host:port> <user> create-follow <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> <user> rollback-follow <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
  *
  * The -follow verbs print the answer, then stream the generation it names from the same process.
  * A second process would start a JVM first, and a stub rollout can finish within that time, so its stream would see
@@ -115,13 +115,21 @@ internal suspend fun runVerb(
     when (verb) {
         "create", "create-follow" -> {
             // Counted before any argument is read, so a missing one prints the usage and exits 2 rather than throwing.
-            require(args.size == 7) { "usage: <host:port> <user> $verb <namespace> <name> <release id> <storage uri>" }
+            require(args.size == 7 || args.size in 9..10) {
+                "usage: <host:port> <user> $verb <namespace> <name> <release id> <storage uri> $EXPECTED_USAGE"
+            }
+            val expected = expected(args, 7)
             val r = call().createRelease(
                 createReleaseRequest {
                     deployment = ref
                     release = releaseSpec {
                         releaseId = args[5]
                         storageUri = args[6]
+                    }
+                    expected?.let {
+                        expectedUid = it.uid
+                        expectedGeneration = it.generation
+                        operationId = it.operation
                     }
                 },
                 headers,
@@ -132,24 +140,15 @@ internal suspend fun runVerb(
             }
         }
         "rollback", "rollback-follow" -> {
-            // The expected UID and generation come as a pair or not at all, because one without the other would
-            // be dropped and the rollback sent unconditionally.
-            // An empty UID or a generation below 1 is refused for the same reason: the service reads either as not
-            // given, so leaving both out is the only way to roll back without the check.
-            val usage = "usage: <host:port> <user> $verb <namespace> <name> [<expected uid> <expected generation>]"
-            require(args.size == 5 || args.size == 7) { usage }
-            if (args.size == 7) {
-                require(args[5].isNotBlank()) { "the expected uid is empty; leave both out to roll back unconditionally" }
-                require((args[6].toLongOrNull() ?: 0) > 0) {
-                    "the expected generation is not a positive number; leave both out to roll back unconditionally"
-                }
-            }
+            require(args.size == 5 || args.size in 7..8) { "usage: <host:port> <user> $verb <namespace> <name> $EXPECTED_USAGE" }
+            val expected = expected(args, 5)
             val r = call().rollbackRelease(
                 rollbackReleaseRequest {
                     deployment = ref
-                    if (args.size >= 7) {
-                        uid = args[5]
-                        generation = args[6].toLong()
+                    expected?.let {
+                        uid = it.uid
+                        generation = it.generation
+                        operationId = it.operation
                     }
                 },
                 headers,
@@ -174,6 +173,26 @@ internal suspend fun runVerb(
             exitProcess(2)
         }
     }
+}
+
+private const val EXPECTED_USAGE = "[<expected uid> <expected generation> [<operation id>]]"
+
+private class Expected(val uid: String, val generation: Long, val operation: String)
+
+/**
+ * The expected release given from [at] on, or null when none is.
+ * The UID and generation come as a pair or not at all, because one without the other would be dropped and the write
+ * sent unconditionally.
+ * An empty UID or a generation below 1 is refused for the same reason: the service reads either as not given.
+ */
+private fun expected(args: Array<String>, at: Int): Expected? {
+    if (args.size == at) {
+        return null
+    }
+    require(args[at].isNotBlank()) { "the expected uid is empty; leave both out to write unconditionally" }
+    val generation = args[at + 1].toLongOrNull() ?: 0
+    require(generation > 0) { "the expected generation is not a positive number; leave both out to write unconditionally" }
+    return Expected(args[at], generation, args.getOrElse(at + 2) { "" })
 }
 
 /** The refusal as one JSON line, which the rehearsal reads with jq. */
