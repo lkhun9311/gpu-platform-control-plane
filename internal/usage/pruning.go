@@ -30,7 +30,7 @@ import (
 // A file that has the table and no row has lost nothing; a file without the table was last written by a gateway that
 // did not record pruning, and a reader cannot tell what it lost.
 // The CHECK keeps it to one row, so the mark can only move, never fork.
-const pruningSchema = `CREATE TABLE ledger_pruning (
+const pruningSchema = `CREATE TABLE IF NOT EXISTS ledger_pruning (
 	one                      INTEGER NOT NULL PRIMARY KEY CHECK (one = 1),
 	pruned_before_unix_nanos INTEGER NOT NULL CHECK (pruned_before_unix_nanos > 0)
 ) STRICT`
@@ -62,10 +62,15 @@ func hasPruningTable(ctx context.Context, db *sql.DB) (bool, error) {
 //
 // A file that already holds records was written by a gateway that pruned without recording it, so what it deleted is
 // unknown.
-// Its mark starts at the time of this call, the one time every record it can have deleted is known to have ended before.
-// No time taken from the records left is safe: retention keeps the newest row whatever its age, so a deleted record
-// may have ended at or after the oldest one left.
+// Its mark starts at the time of this call, which every record it deleted ended before as long as the clock has not
+// been set back since.
+// The latest end among the records left is taken instead when it is later, which is what a clock set back looks like.
+// The oldest record left is no bound at all: retention keeps the newest row whatever its age, so a deleted record may
+// have ended at or after it.
 // That refuses every earlier period of a file that was in fact never pruned, which is the price of not guessing.
+//
+// The statements leave a table and a mark that are already there alone, so a second opener that saw neither changes
+// nothing.
 func (s *Store) ensurePruning() error {
 	ctx := context.Background()
 	has, err := hasPruningTable(ctx, s.db)
@@ -81,13 +86,13 @@ func (s *Store) ensurePruning() error {
 		if _, err := tx.ExecContext(ctx, pruningSchema); err != nil {
 			return fmt.Errorf("usage ledger %s pruning table: %w", s.path, err)
 		}
-		var records int64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM usage_records LIMIT 1)`).Scan(&records); err != nil {
-			return fmt.Errorf("usage ledger %s records: %w", s.path, err)
+		var latest sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT MAX(ended_at_unix_nanos) FROM usage_records`).Scan(&latest); err != nil {
+			return fmt.Errorf("usage ledger %s latest record: %w", s.path, err)
 		}
-		if records > 0 {
-			_, err := tx.ExecContext(ctx, `INSERT INTO ledger_pruning (one, pruned_before_unix_nanos) VALUES (1, ?)`,
-				time.Now().UnixNano())
+		if latest.Valid {
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO ledger_pruning (one, pruned_before_unix_nanos) VALUES (1, ?)`,
+				max(time.Now().UnixNano(), latest.Int64+1))
 			if err != nil {
 				return fmt.Errorf("usage ledger %s pruning mark: %w", s.path, err)
 			}

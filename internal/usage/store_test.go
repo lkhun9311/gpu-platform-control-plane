@@ -597,6 +597,49 @@ func TestALedgerThatDoesNotRecordPruningIsNotReadAsUnpruned(t *testing.T) {
 	}
 }
 
+// The clock was set back before the upgrade, so the file holds a record that ends after the time of the open.
+// A mark at the time of the open would call a period whole that the earlier gateway may have deleted from.
+// Mutation that turns this red: start the mark at the time of the open whatever the records say.
+func TestTheUpgradeMarkIsNotBeforeTheLatestRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := time.Now().Add(72 * time.Hour).UTC()
+	if _, err := store.Append([]Record{priced(rec("ahead", "a", OutcomeCompleted, 1, 1, ahead), 1)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DROP TRIGGER usage_records_pruned`, `DROP TABLE ledger_pruning`} {
+		if _, err := store.db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Pruning(context.Background())
+	if err != nil || !p.Pruned || !p.Before.Equal(ahead.Add(time.Nanosecond)) {
+		t.Fatalf("mark %+v, err %v; want one nanosecond past %v", p, err, ahead)
+	}
+	// A second open finds the table and leaves the mark where it is.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if again, err := store.Pruning(context.Background()); err != nil || !again.Before.Equal(p.Before) {
+		t.Fatalf("the mark moved on a second open: %+v, err %v", again, err)
+	}
+}
+
 // The schema version is unchanged, so a gateway from before the mark can open the file again after a rollback.
 // Its retention deletes with its own statement and knows nothing of the mark.
 // Mutation that turns this red: record the mark in Prune and not in a trigger.
