@@ -853,14 +853,15 @@ deploy_cluster_wait() {
   local deadline=$((SECONDS + $1)) why
   # deploy_read_cut: a read gets 30 s, or what the wait has left when that is less, since the cluster bills while it hangs.
   # It is asked before each read, so the second read does not get the time the first one spent.
+  # -k 5 kills a read that ignores SIGTERM, as a kubectl stuck in its credential helper can.
   deploy_read_cut() {
     local left=$((deadline - SECONDS))
     if (($1 == 0 || left >= 30)); then echo 30; elif ((left >= 1)); then echo "$left"; else echo 1; fi
   }
   while :; do
-    why="$( { timeout "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
+    why="$( { timeout -k 5 "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
       echo --- &&
-      timeout "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
+      timeout -k 5 "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
       deploy_cluster_runs "$DEPLOY_GATED_SHA")" && {
       ok "P0: $why"
       return 0

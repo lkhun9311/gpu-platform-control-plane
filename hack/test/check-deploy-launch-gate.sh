@@ -283,6 +283,13 @@ cat >"$stub/kubectl" <<'SH'
 #!/usr/bin/env bash
 # Serves the cluster that the next line of $STUB_PLAN names, one line per read of the Applications.
 # The Pods' read that follows answers from the same line, after STUB_SLEEP seconds when that is set.
+# STUB_DEAF=apps or pods makes that read ignore SIGTERM and hang, as a kubectl stuck in its credential helper can.
+kind=pods
+[[ " $* " == *" applications.argoproj.io "* ]] && kind=apps
+if [[ "${STUB_DEAF:-}" == "$kind" ]]; then
+	trap '' TERM
+	exec sleep 25
+fi
 sleep "${STUB_SLEEP:-0}"
 n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
 if [[ " $* " == *" applications.argoproj.io "* ]]; then
@@ -325,6 +332,14 @@ start=$SECONDS
 out="$(STUB_SLEEP=20 waits 'ok:x' 2)" && bad "a cluster read that hung past the wait was accepted: $out" ||
 	{ ((SECONDS - start < 10)) && ok "a hanging read ends with the wait, in $((SECONDS - start)) s" ||
 		bad "a hanging read held the wait of 2 s for $((SECONDS - start)) s"; }
+# timeout alone only sends SIGTERM, so a read that ignores it would hold the billed cluster past the wait.
+# Mutation that turns it red: drop -k from either read.
+for deaf in apps pods; do
+	start=$SECONDS
+	out="$(STUB_DEAF=$deaf waits 'ok:x' 2)" && bad "a $deaf read that ignored SIGTERM was accepted: $out" ||
+		{ ((SECONDS - start < 15)) && ok "a $deaf read that ignores SIGTERM is killed, in $((SECONDS - start)) s" ||
+			bad "a $deaf read that ignored SIGTERM held a wait of 2 s for $((SECONDS - start)) s"; }
+done
 # Two reads of 1.5 s each fit one cut of 2 s apiece but not one wait of 2 s, so the Pods' read must get what is left.
 # Mutation that turns it red: compute the cut once for both reads.
 out="$(STUB_SLEEP=1.5 waits 'ok:x' 2)" && bad "two reads that together outlasted the wait were accepted: $out" ||
