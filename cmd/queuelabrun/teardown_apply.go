@@ -110,23 +110,31 @@ func recoverTargets(ctx context.Context, c client.Client, s seed, txID string) (
 		case apierrors.IsNotFound(gerr):
 			out = append(out, observation{Target: tg})
 		case gerr != nil:
-			out = append(out, observation{Target: tg, Err: gerr})
+			// The transaction is carried so that the first read that does succeed can decide ownership.
+			// Without it one failed read here left the target unknown for the whole budget, and its phase never closed.
+			out = append(out, observation{Target: tg, Err: gerr, UndecidedTx: txID})
 		default:
-			uid := string(obj.GetUID())
-			if got := obj.GetLabels()[queuelab.TxLabel]; got != txID {
-				// The observed UID is carried so the record can name WHICH object holds the name, and WantUID
-				// is deliberately left empty: this run recorded no UID here, and the empty one is what keeps
-				// the delete precondition unarmed even if the gate above it were ever widened.
-				out = append(out, observation{Target: tg, Found: true, UID: uid, Foreign: true})
-				continue
-			}
-			out = append(out, observation{
-				Target: tg, Found: true, UID: uid, WantUID: uid,
-				Terminating: obj.GetDeletionTimestamp() != nil,
-			})
+			out = append(out, decideOwnership(tg, obj, txID))
 		}
 	}
 	return out, nil
+}
+
+// decideOwnership turns a successful read into the observation that says whose object holds the name.
+//
+// It is the one place ownership is decided, whether the read is the recovery pass's or a later one after that pass's read failed.
+func decideOwnership(tg target, obj client.Object, txID string) observation {
+	uid := string(obj.GetUID())
+	if got := obj.GetLabels()[queuelab.TxLabel]; got != txID {
+		// The observed UID is carried so the record can name WHICH object holds the name, and WantUID
+		// is deliberately left empty: this run recorded no UID here, and the empty one is what keeps
+		// the delete precondition unarmed even if the gate above it were ever widened.
+		return observation{Target: tg, Found: true, UID: uid, Foreign: true}
+	}
+	return observation{
+		Target: tg, Found: true, UID: uid, WantUID: uid,
+		Terminating: obj.GetDeletionTimestamp() != nil,
+	}
 }
 
 // teardownPollInterval is how long the executor waits between rounds of re-reads.
@@ -188,20 +196,24 @@ func deleteTarget(ctx context.Context, c client.Client, o observation) error {
 
 // observeTarget re-reads one target and reports what that read found, against the UID recovery established.
 //
-// It deliberately does not re-check the transaction stamp: ownership was decided once, by recoverTargets, and
-// the question during polling is the narrower one — is the object we established still the object at this
-// name. classifyAbsence answers that from the UID alone, which is exactly what catches our object being
-// deleted and a different one recreated under our name mid-teardown, stamped or not.
-func observeTarget(ctx context.Context, c client.Client, tg target, wantUID string) observation {
+// It deliberately does not re-check the transaction stamp once ownership is decided: that happens once, on the
+// first read that succeeds, and the question during polling is the narrower one — is the object we established
+// still the object at this name. classifyAbsence answers that from the UID alone, which is exactly what catches
+// our object being deleted and a different one recreated under our name mid-teardown, stamped or not.
+//
+// undecidedTx is the transaction to decide ownership with, and is set only while every read so far has failed.
+func observeTarget(ctx context.Context, c client.Client, tg target, wantUID, undecidedTx string) observation {
 	obj, err := emptyObjectFor(tg)
 	if err != nil {
-		return observation{Target: tg, WantUID: wantUID, Err: err}
+		return observation{Target: tg, WantUID: wantUID, Err: err, UndecidedTx: undecidedTx}
 	}
 	switch gerr := c.Get(ctx, client.ObjectKey{Name: tg.Name}, obj); {
 	case apierrors.IsNotFound(gerr):
 		return observation{Target: tg, WantUID: wantUID}
 	case gerr != nil:
-		return observation{Target: tg, WantUID: wantUID, Err: gerr}
+		return observation{Target: tg, WantUID: wantUID, Err: gerr, UndecidedTx: undecidedTx}
+	case undecidedTx != "":
+		return decideOwnership(tg, obj, undecidedTx)
 	default:
 		return observation{
 			Target: tg, Found: true, UID: string(obj.GetUID()), WantUID: wantUID,
@@ -306,7 +318,7 @@ func settlePhase(ctx context.Context, c client.Client, latest []observation, pha
 			if o.Target.Phase != phase || phaseTargetSettled(*o) {
 				continue
 			}
-			*o = observeTarget(ctx, c, o.Target, o.WantUID)
+			*o = observeTarget(ctx, c, o.Target, o.WantUID, o.UndecidedTx)
 		}
 
 		done := true
