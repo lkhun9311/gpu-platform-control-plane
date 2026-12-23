@@ -279,25 +279,26 @@ var _ = Describe("the usage ledger", func() {
 
 	// The model comes from a JSON body, which can spell any character, and a reader that copies the ledger into a text
 	// column of another store cannot hold a NUL.
-	// Mutation that turns this red: return the caller's string from boundID as it came.
-	It("stores a model name with control characters in a form every reader of the export can hold", func() {
+	// Every other character is kept, because a price is looked up by the name.
+	// Mutation that turns this red: record the bounded name without usage.StorableModel.
+	It("stores a model name in a form every reader of the export can hold", func() {
 		gw := serve(nil, backend(vllmLike(1)))
-		send(gw, strings.Replace(streamBody, testModel, `x\u0000y\u001fz`, 1), "")
+		send(gw, strings.Replace(streamBody, testModel, `x\u0000y\tz`, 1), "")
 		rows(1)
 		page, err := store.After(context.Background(), 0, 10)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(page.Records).To(HaveLen(1))
-		Expect(page.Records[0].Model).To(Equal("x\uFFFDy\uFFFDz"))
+		Expect(page.Records[0].Model).To(Equal("x\uFFFDy\tz"))
 		out, err := json.Marshal(page)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).NotTo(ContainSubstring(`\u0000`))
 	})
 
-	// A replacement is three bytes where the control character was one, so the bound is applied to what is stored.
-	// Mutation that turns this red: replace the control characters after the cut without cutting again.
-	It("keeps a model name of control characters within the bound", func() {
+	// A replacement is three bytes where the character was one, so the bound is applied to what is stored.
+	// Mutation that turns this red: replace after the cut without cutting again.
+	It("keeps a model name within the bound after a replacement", func() {
 		gw := serve(nil, backend(vllmLike(1)))
-		send(gw, strings.Replace(streamBody, testModel, strings.Repeat(`\u0001`, usage.MaxIDBytes+10), 1), "")
+		send(gw, strings.Replace(streamBody, testModel, strings.Repeat(`\u0000`, usage.MaxIDBytes+10), 1), "")
 		rows(1)
 		page, err := store.After(context.Background(), 0, 10)
 		Expect(err).NotTo(HaveOccurred())
@@ -306,7 +307,7 @@ var _ = Describe("the usage ledger", func() {
 	})
 
 	// The request id is what the caller and the upstream correlate on, so it is stored as it was sent.
-	// Mutation that turns this red: bound the request id with boundModel.
+	// Mutation that turns this red: replace the tab of a request id.
 	It("stores a request id with a tab as the caller sent it", func() {
 		gw := serve(nil, backend(vllmLike(1)))
 		send(gw, streamBody, "a\tb")

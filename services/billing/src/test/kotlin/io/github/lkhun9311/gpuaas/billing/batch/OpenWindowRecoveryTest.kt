@@ -227,6 +227,46 @@ class OpenWindowRecoveryTest : PostgresTest() {
         assertThat(store.entryIds(key2)).isEmpty()
     }
 
+    // Mutation that turns this red: drop the call to `store.lockReconciled` in `reconcileInvoice`.
+    @Test
+    fun `a run does not finalize a window another run changed after it was compared`() {
+        val (from, to) = day(20)
+        val key = InvoiceKey("overtaken", from, to)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 907, "1400")
+        versionWithNewModel(907)
+        val rater = TokenRater(907, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
+        val late = listOf(rater.rate(MeteredRow("late-0", QWEN, 10, 20, from.plusSeconds(1), "completed")))
+        // The window is empty when this run compares it; the other run then moves the version and rates a late row.
+        fake.set("overtaken", emptyList())
+        fake.onTotals = {
+            TransactionTemplate(txm).executeWithoutResult {
+                check(store.repin(key, 1, 907))
+                store.upsertLinesAt(key, 907, late)
+            }
+        }
+
+        val e = run(key, 1)
+
+        assertThat(e.status).isEqualTo(BatchStatus.FAILED)
+        assertThat(e.allFailureExceptions.map { it.message }.toString()).contains("another run moved it")
+        val inv = store.find(key)!!
+        assertThat(inv.final).isFalse()
+        assertThat(inv.priceVersion).isEqualTo(907)
+    }
+
+    @Test
+    fun `an invoice whose lines changed after the comparison is not locked for finalizing`() {
+        val (from, to) = day(19)
+        val key = InvoiceKey("grown", from, to)
+        store.open(key, 1)
+        val compared = store.billedTotals(key)
+        val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
+        store.upsertLinesAt(key, 1, listOf(rater.rate(MeteredRow("grown-0", QWEN, 10, 20, from.plusSeconds(1), "completed"))))
+
+        assertThatThrownBy { TransactionTemplate(txm).executeWithoutResult { store.lockReconciled(key, 1, compared) } }
+            .hasMessageContaining("another run wrote lines")
+    }
+
     @Test
     fun `a run with an explicit window rates that window only`() {
         val (from, to) = day(26)

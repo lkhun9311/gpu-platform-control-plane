@@ -194,7 +194,8 @@ class RateUsageJobConfig(
     @Bean
     fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step = StepBuilder("reconcileInvoice", jobs)
         .tasklet({ _, chunk ->
-            val key = RateParams.of(chunk.stepContext.stepExecution.jobParameters).key
+            val params = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
+            val key = params.key
             val billed = store.billedTotals(key)
             val answer = usage.totals(key)
             val metered = answer.totals
@@ -221,6 +222,7 @@ class RateUsageJobConfig(
             if (outcome == ReconcileStatus.MISMATCH) {
                 throw InvoiceMismatchException(key, billed, metered)
             }
+            store.lockReconciled(key, params.priceVersion, billed)
             val exact = store.exactAmount(key)
             val payable = Money.payable(exact)
             val date = Krw.rateDateFor(key.to)

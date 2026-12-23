@@ -246,6 +246,22 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         ).update()
     }
 
+    /**
+     * Locks the invoice for the rest of the caller's transaction and refuses it unless it still is what was reconciled:
+     * at [priceVersion], with lines that add up to [billed].
+     * Another run may have moved the version or written lines since the comparison, and the invoice would then store the
+     * totals of one state beside the lines of the other.
+     * A line writer takes the same row ([upsertLinesAt]), so no line can be added between this check and the commit.
+     */
+    fun lockReconciled(key: InvoiceKey, priceVersion: Long, billed: UsageTotals) {
+        val pinned = jdbc.sql(
+            "SELECT price_version FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).optional().orElse(null)
+        check(pinned == priceVersion) { "invoice $key names price version $pinned and was reconciled at $priceVersion; another run moved it" }
+        val now = billedTotals(key)
+        check(now == billed) { "invoice $key was reconciled at $billed and its lines now add up to $now; another run wrote lines" }
+    }
+
     fun setStatus(key: InvoiceKey, status: ReconcileStatus) {
         jdbc.sql("UPDATE invoices SET status = ? WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
             .params(status.name, key.tenant, utc(key.from), utc(key.to)).update()
