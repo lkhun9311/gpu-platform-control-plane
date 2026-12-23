@@ -121,7 +121,13 @@ var _ = Describe("static-cap tokens of a request that is refused after admission
 		_, err := s.InitInflightLimiter(InflightLimits{Default: 1, Tenants: map[string]int{}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		gw := httptest.NewServer(s.Handler())
-		DeferCleanup(gw.Close)
+		// The held request is let go before the gateway closes, which waits for it.
+		var holder sync.WaitGroup
+		DeferCleanup(func() {
+			open()
+			holder.Wait()
+			gw.Close()
+		})
 		send := func(key, body string, hold bool) *http.Response {
 			req, _ := http.NewRequest(http.MethodPost, gw.URL+"/v1/chat/completions", strings.NewReader(body))
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -135,7 +141,10 @@ var _ = Describe("static-cap tokens of a request that is refused after admission
 		}
 		short := `{"model":"` + testModel + `","messages":[{"role":"user","content":"hi"}]}`
 
-		go send(testKey, short, true)
+		holder.Go(func() {
+			defer GinkgoRecover()
+			send(testKey, short, true)
+		})
 		Eventually(held, "2s").Should(Receive())
 		// The first tenant is at its cap, so this long request is refused without being served.
 		refused := send(testKey, eligibleLongBody, false)
