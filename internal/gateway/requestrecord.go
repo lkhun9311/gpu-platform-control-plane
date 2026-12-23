@@ -388,27 +388,51 @@ func (c *codeWriter) FlushError() error { return http.NewResponseController(c.Re
 
 func (c *codeWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// contentKey is the JSON key of a chat-completion content delta.
+// generatedKey is a JSON key whose non-empty value in a chat-completion chunk is output the engine generated.
+type generatedKey struct {
+	key []byte
+	// array is set for a key whose value is an array, which counts once it holds an element.
+	array bool
+}
+
+// generatedKeys are the delta fields that show the engine has finished the prompt and is generating.
 //
-// The value after it is matched allowing JSON whitespace around the colon, because a serializer that spaces its
-// output is still emitting content (commit review of d463287).
-// The role frame's empty content ("") does not count: the byte after the opening quote must not be the closing
-// quote.
-var contentKey = []byte(`"content"`)
+// content is the answer's text, reasoning_content and reasoning are a reasoning model's text under the two names
+// engines have used, and tool_calls is a tool call.
+// A stream that carries only reasoning or tool calls generates for as long as one that carries text, so waiting for
+// a content delta held its backend's turn to the stream's end, which is the hold the turn exists to avoid.
+// The value after a key is matched allowing JSON whitespace around the colon, because a serializer that spaces its
+// output is still emitting a delta (commit review of d463287).
+// The role frame's empty content (""), a null and an empty tool_calls array do not count.
+var generatedKeys = []generatedKey{
+	{key: []byte(`"content"`)},
+	{key: []byte(`"reasoning_content"`)},
+	{key: []byte(`"reasoning"`)},
+	{key: []byte(`"tool_calls"`), array: true},
+}
+
+// longestGeneratedKey is how many bytes of a chunk's end could be the start of a key split across chunks.
+var longestGeneratedKey = func() int {
+	n := 0
+	for _, k := range generatedKeys {
+		n = max(n, len(k.key))
+	}
+	return n
+}()
 
 // maxContentTail bounds what is carried between chunks while a key's value is still incomplete, so a stream of
 // whitespace cannot grow it without limit.
 const maxContentTail = 256
 
-// contentWatcher finds the first COMPLETE server-sent event carrying a non-empty content delta, across chunks.
+// deltaWatcher finds the first COMPLETE server-sent event carrying a non-empty generated delta, across chunks.
 //
-// Recognising the content's first byte is not enough: a frame cut after `"content":"x` and finished a second
+// Recognising the delta's first byte is not enough: a frame cut after `"content":"x` and finished a second
 // later would be stamped at the cut (pilot scope review 11, finding 1).
-// So once the content is found, the watcher waits for the blank line that ends the event before it reports.
-type contentWatcher struct {
+// So once the delta is found, the watcher waits for the blank line that ends the event before it reports.
+type deltaWatcher struct {
 	tail []byte
 	seen bool
-	// inFrame is set once non-empty content has been found and its event has not yet ended.
+	// inFrame is set once a non-empty delta has been found and its event has not yet ended.
 	inFrame bool
 	// atLineStart and pendingCR carry the line-ending state across chunks, so an event end split between two
 	// chunks is still found: atLineStart is set when a line has just ended, pendingCR when it ended in a CR that
@@ -416,9 +440,10 @@ type contentWatcher struct {
 	atLineStart, pendingCR bool
 }
 
-// valueStarts reports, for the bytes after a content key, whether they begin a non-empty string value.
+// valueStarts reports, for the bytes after a generated key, whether they begin a non-empty value of the key's kind:
+// a string with a first byte, or for an array key an array with a first element.
 // complete is false when the bytes run out before that can be decided.
-func valueStarts(rest []byte) (nonEmpty, complete bool) {
+func valueStarts(rest []byte, array bool) (nonEmpty, complete bool) {
 	i := 0
 	skip := func() {
 		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\n' || rest[i] == '\r') {
@@ -437,19 +462,38 @@ func valueStarts(rest []byte) (nonEmpty, complete bool) {
 	if i >= len(rest) {
 		return false, false
 	}
-	if rest[i] != '"' {
-		// null or another non-string value: no content here.
+	open, closing := byte('"'), byte('"')
+	if array {
+		open, closing = '[', ']'
+	}
+	if rest[i] != open {
+		// null or a value of another kind: nothing generated here.
 		return false, true
 	}
 	i++
+	if array {
+		// An empty array may be written with whitespace inside it; a string's first byte is its content whatever it is.
+		skip()
+	}
 	if i >= len(rest) {
 		return false, false
 	}
-	return rest[i] != '"', true
+	return rest[i] != closing, true
 }
 
-// observe reports whether b completes the event carrying the stream's first non-empty content delta.
-func (c *contentWatcher) observe(b []byte) bool {
+// nextGeneratedKey finds the first generated key in buf at or after from, and returns where it starts and which it is.
+func nextGeneratedKey(buf []byte, from int) (int, generatedKey, bool) {
+	best, which := -1, generatedKey{}
+	for _, k := range generatedKeys {
+		if j := bytes.Index(buf[from:], k.key); j >= 0 && (best < 0 || from+j < best) {
+			best, which = from+j, k
+		}
+	}
+	return best, which, best >= 0
+}
+
+// observe reports whether b completes the event carrying the stream's first non-empty generated delta.
+func (c *deltaWatcher) observe(b []byte) bool {
 	if c.seen {
 		return false
 	}
@@ -459,12 +503,11 @@ func (c *contentWatcher) observe(b []byte) bool {
 	buf := append(c.tail, b...)
 	c.tail = nil
 	for i := 0; ; {
-		j := bytes.Index(buf[i:], contentKey)
-		if j < 0 {
+		start, k, found := nextGeneratedKey(buf, i)
+		if !found {
 			break
 		}
-		start := i + j
-		nonEmpty, complete := valueStarts(buf[start+len(contentKey):])
+		nonEmpty, complete := valueStarts(buf[start+len(k.key):], k.array)
 		if !complete {
 			// The key's value continues in the next chunk; carry the key and what follows it.
 			if len(buf)-start <= maxContentTail {
@@ -476,21 +519,21 @@ func (c *contentWatcher) observe(b []byte) bool {
 			c.inFrame = true
 			return c.endOf(buf[start:])
 		}
-		i = start + len(contentKey)
+		i = start + len(k.key)
 	}
 	// Keep only what could be the start of a key split across chunks.
-	keep := min(len(contentKey)-1, len(buf))
+	keep := min(longestGeneratedKey-1, len(buf))
 	c.tail = append([]byte(nil), buf[len(buf)-keep:]...)
 	return false
 }
 
-// endOf reports whether b, following the content found, ends its event.
+// endOf reports whether b, following the delta found, ends its event.
 //
 // An event ends at a blank line, and a server-sent event's lines may end in CRLF, LF or CR, so the end is any
 // two line endings in a row with nothing between them, a CRLF counting as one.
 // Matching only "\n\n" missed every CRLF-delimited stream, which the client reads and counts (review of
 // 71086d8).
-func (c *contentWatcher) endOf(b []byte) bool {
+func (c *deltaWatcher) endOf(b []byte) bool {
 	for _, ch := range b {
 		if c.pendingCR {
 			c.pendingCR = false

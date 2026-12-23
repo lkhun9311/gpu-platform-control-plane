@@ -17,11 +17,11 @@ import (
 //
 // It holds rather than refuses, so the contender's work is kept and its cost is time.
 // A request held longer than maxHold is refused, so a held request cannot outlive its client's timeout at the gateway.
-// "In prefill" ends when the response's first complete content event reaches the gateway, the nearest point it can see to the engine finishing the prompt; not its
+// "In prefill" ends when the response's first complete event carrying a generated delta reaches the gateway, the nearest point it can see to the engine finishing the prompt; not its
 // first body byte, which may be a frame without content (v24 review, finding 3).
 // On vLLM v0.27.1 the two coincide: the role frame is sent in the same write as the first token.
-// Only a content delta releases: a stream that generates only tool calls or reasoning holds its turn to its end.
-// The diagnostic enforces the benchmark profile, whose requests produce neither.
+// A content, reasoning or tool-call delta releases alike, because each shows the prompt is done: a stream that generates only tool calls or reasoning would otherwise hold its turn to its end.
+// The diagnostic enforces the benchmark profile, whose requests produce only content, so its arms release where they did.
 // That holds only while the engine does not preempt: a preempted request recomputes its prompt after its first byte, when this rule already counts it as done.
 const AdmissionSerialPrefill AdmissionMode = "serial-prefill"
 
