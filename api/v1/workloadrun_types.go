@@ -232,6 +232,14 @@ type WorkloadRunStatus struct {
 	// recoveredAtSeconds is when the target was first observed healthy AFTER being observed unhealthy.
 	// +optional
 	RecoveredAtSeconds *int32 `json:"recoveredAtSeconds,omitempty"`
+	// relapsedAtSeconds is when the target was first observed unhealthy again AFTER recoveredAtSeconds.
+	//
+	// The verdict judges the first return to health against the declared deadline and nothing after it.
+	// A target that came back in time and went down again is therefore Recovered, and without this field the
+	// only trace of the second failure is a line in the trail that a reader of the verdict has no reason to open.
+	// It does not change the verdict: how long a recovery has to hold is not something the spec declares.
+	// +optional
+	RelapsedAtSeconds *int32 `json:"relapsedAtSeconds,omitempty"`
 	// reason explains the phase, and for Refused it names which part of the observation is missing so the
 	// reader knows whether to re-run or to fix something.
 	// +optional
