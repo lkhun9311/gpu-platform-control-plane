@@ -121,6 +121,17 @@ else
 	bad "a stalled build ran $took s with 100 s left: $(tail -n +2 <<<"$res" | head -2)"
 fi
 
+say "a go.work above the checkout does not reach the build"
+# A workspace file can replace dependencies without touching any file the launch gate compares, and the binary still
+# records HEAD, so the build runs with workspace mode off.
+# Here the go.work lists another module only, so a build that read it would refuse the checkout outright.
+# Mutation that turns it red: drop GOWORK=off from harness_build.
+mkdir -p "$WORK/other" && printf 'module example.test/other\n\ngo 1.22\n' >"$WORK/other/go.mod"
+printf 'go 1.22\n\nuse ./other\n' >"$WORK/go.work"
+out="$(bash -c '. "$1"; harness_build "$2" "$3" 120' _ "$LIB" "$R" "$WORK/workbuilt" 2>&1)" &&
+	ok "built with a foreign go.work above the checkout" || bad "a go.work above the checkout reached the build: ${out:0:200}"
+rm -f "$WORK/go.work"
+
 echo
 if ((failures)); then
 	echo "check-harness-bin: $failures failure(s)"

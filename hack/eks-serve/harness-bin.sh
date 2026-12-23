@@ -9,8 +9,9 @@
 
 # harness_build REPO DEST SECS: REPO's ./cmd/benchharness built into DEST, or a failure once SECS seconds have passed.
 # -buildvcs=true makes a build that cannot record its commit fail, since harness_check refuses a binary without one.
+# GOWORK=off keeps a go.work in or above the checkout from replacing dependencies the recorded commit does not name.
 harness_build() {
-  (cd "$1" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 timeout -k 10 "$3" go build -buildvcs=true -o "$2" ./cmd/benchharness)
+  (cd "$1" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off timeout -k 10 "$3" go build -buildvcs=true -o "$2" ./cmd/benchharness)
 }
 
 # harness_check REPO BIN: prints the commit BIN was built from, and fails unless that is REPO's HEAD.
