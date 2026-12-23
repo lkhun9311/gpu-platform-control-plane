@@ -93,6 +93,47 @@ class StepCost(unittest.TestCase):
             K.step_cost([r], 0, 1_000, C, PRICE)
 
 
+class Emitted(unittest.TestCase):
+    """The tokens emitted inside a window, which is what the card produced there, against the tokens of the window's arrivals."""
+
+    def test_a_request_that_finishes_after_the_window_is_split(self):
+        # 128 tokens from 1,000 ms to 2,270 ms, one every 10 ms: the tokens at 1,000 to 1,990 ms are inside [0, 2,000).
+        r = fixtures.row(0, "rung", 0, ttft_ms=999.5, e2e_ms=2270.5)
+        self.assertEqual(K.emitted_tokens([r], 0, 2_000), (100, 0, 128))
+        self.assertEqual(K.emitted_tokens([r], 2_000, 4_000), (28, 0, 128))
+        self.assertEqual(K.emitted_tokens([r], 0, 4_000), (128, 128, 128))
+        self.assertEqual(K.emitted_tokens([r], 4_000, 8_000), (0, 0, 0))
+
+    def test_overload_is_not_counted_as_output(self):
+        # Ten requests arrive in the first second and the engine serves them one after another, 1,270 ms each.
+        # By arrival the first second holds all 1,280 tokens; the card emitted 100 of the first request's 128 in it.
+        rows = [fixtures.row(i, "rung", i * 100, ttft_ms=i * 1270 - i * 100 + 0.5, e2e_ms=(i + 1) * 1270 - i * 100 + 0.5) for i in range(10)]
+        s = K.step_cost(rows, 0, 1_000, C, PRICE)
+        self.assertEqual(s["output_tokens"], 1280)
+        self.assertEqual(s["arrival_output_tokens_per_s"], 1280.0)
+        self.assertEqual(s["emitted_output_tokens"], 100)
+        self.assertEqual(s["emitted_output_tokens_per_s"], 100.0)
+        self.assertAlmostEqual(s["spot_usd_per_1m_emitted"], 1 / 3600 / 100 * 1e6)
+        self.assertGreater(s["spot_usd_per_1m_emitted"], s["spot_usd_per_1m"])
+
+    def test_a_request_from_before_the_window_counts_where_it_was_emitted(self):
+        early = fixtures.row(0, "rung", 0, ttft_ms=999.5, e2e_ms=2270.5)
+        s = K.step_cost([early], 2_000, 4_000, C, PRICE)
+        self.assertEqual((s["arrivals"], s["output_tokens"], s["emitted_output_tokens"]), (0, 0, 28))
+
+    def test_no_emitted_token_gives_no_price(self):
+        late = fixtures.row(0, "rung", 0, ttft_ms=5000.0)
+        s = K.step_cost([late], 0, 1_000, C, PRICE)
+        self.assertEqual(s["emitted_output_tokens"], 0)
+        self.assertIsNone(s["spot_usd_per_1m_emitted"])
+
+    def test_completed_row_without_last_content_is_refused(self):
+        r = fixtures.row(0, "rung", 0)
+        del r["clock"]["lastContentNanos"]
+        with self.assertRaises(K.Refused):
+            K.emitted_tokens([r], 0, 1_000)
+
+
 class Window(unittest.TestCase):
     """The measured window of each step, as kit/analysis.py measures it."""
 
@@ -187,6 +228,24 @@ class RealSessions(unittest.TestCase):
         self.assertEqual(round(s2[("cycle", "saturation")]["spot_usd_per_1m"], 4), 0.1577)
         self.assertEqual(s2[("cycle", "saturation")]["met_ttft_output_tokens"], 849 * 128)
         self.assertEqual(round(s2[("cycle", "saturation")]["spot_usd_per_1m_met_ttft"], 4), 0.2034)
+
+    def test_emitted_tokens_of_the_real_steps(self):
+        for s in self.rep["sessions"]:
+            steps = {(t["stage"], t["segment"]): t for t in s["steps"]}
+            for t in s["steps"]:
+                where = f"{s['run']} {t['stage']}/{t['segment']}"
+                self.assertLessEqual(t["emitted_output_tokens_lower"], t["emitted_output_tokens"], where)
+                self.assertLessEqual(t["emitted_output_tokens"], t["emitted_output_tokens_upper"], where)
+            over, rec, sat = steps[("cycle", "overload")], steps[("cycle", "recovery")], steps[("cycle", "saturation")]
+            # The overload's arrivals carry 1,540 tok/s and every one completed, but the card cannot have emitted more than it did at saturation.
+            self.assertEqual(round(over["arrival_output_tokens_per_s"], 1), 1540.3, s["run"])
+            self.assertLess(over["emitted_output_tokens_upper"] / over["window_s"], 1200, s["run"])
+            self.assertLess(abs(over["emitted_output_tokens_per_s"] - sat["emitted_output_tokens_per_s"]), 50, s["run"])
+            # The recovery window emitted the overload's backlog, so its by-arrival rate is under what the card produced.
+            self.assertGreater(rec["emitted_output_tokens_lower"], rec["output_tokens"], s["run"])
+            # Each replay's tokens are emitted somewhere: the cycle's four steps and its skipped warm-ups cannot emit more than its completed rows carry.
+            cycle = [t for t in s["steps"] if t["stage"] == "cycle"]
+            self.assertLessEqual(sum(t["emitted_output_tokens"] for t in cycle), 3066 * 128, s["run"])
 
     def test_committed_report_is_current(self):
         with open(os.path.join(ROOT, "cost", "report.json")) as f:
