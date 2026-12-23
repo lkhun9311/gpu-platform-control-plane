@@ -82,6 +82,25 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         return find(key) ?: error("invoice $key vanished after its insert")
     }
 
+    /**
+     * The windows of [tenants] that start at or after [since], end at or before [until] and have an invoice that is
+     * not final, oldest first.
+     * Such an invoice is what a failed rating leaves behind, so these are the windows a later run owes a retry.
+     */
+    fun notFinal(tenants: List<String>, since: Instant, until: Instant): List<InvoiceKey> =
+        jdbc.sql(
+            """
+            SELECT tenant_id, window_from, window_to FROM invoices
+            WHERE NOT final AND tenant_id = ANY (?) AND window_from >= ? AND window_to <= ?
+            ORDER BY window_from, tenant_id""",
+        ).params(tenants.toTypedArray(), utc(since), utc(until)).query { rs, _ ->
+            InvoiceKey(
+                rs.getString(1),
+                rs.getObject(2, OffsetDateTime::class.java).toInstant(),
+                rs.getObject(3, OffsetDateTime::class.java).toInstant(),
+            )
+        }.list()
+
     fun find(key: InvoiceKey): Invoice? =
         jdbc.sql(
             """
