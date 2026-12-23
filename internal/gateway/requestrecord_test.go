@@ -115,6 +115,7 @@ var _ = Describe("deltaWatcher on deltas that are not content", func() {
 		},
 		Entry("the role frame with every field empty", `data: {"choices":[{"delta":{"role":"assistant","content":"","reasoning_content":null,"tool_calls":[]}}]}`),
 		Entry("an empty tool_calls array with whitespace", `data: {"choices":[{"delta":{"tool_calls": [ ]}}]}`),
+		Entry("an empty tool_calls array over two data lines", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[\ndata: ]}}]}"),
 		Entry("null reasoning", `data: {"choices":[{"delta":{"reasoning":null,"reasoning_content":""}}]}`),
 		Entry("a usage chunk", `data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}}`),
 		Entry("an SSE comment", `: keep-alive`),

@@ -441,7 +441,7 @@ type deltaWatcher struct {
 }
 
 // valueStarts reports, for the bytes after a generated key, whether they begin a non-empty value of the key's kind:
-// a string with a first byte, or for an array key an array with a first element.
+// a string with a first byte, or for an array key an array with a first object in it.
 // complete is false when the bytes run out before that can be decided.
 func valueStarts(rest []byte, array bool) (nonEmpty, complete bool) {
 	i := 0
@@ -462,9 +462,9 @@ func valueStarts(rest []byte, array bool) (nonEmpty, complete bool) {
 	if i >= len(rest) {
 		return false, false
 	}
-	open, closing := byte('"'), byte('"')
+	open := byte('"')
 	if array {
-		open, closing = '[', ']'
+		open = '['
 	}
 	if rest[i] != open {
 		// null or a value of another kind: nothing generated here.
@@ -478,7 +478,12 @@ func valueStarts(rest []byte, array bool) (nonEmpty, complete bool) {
 	if i >= len(rest) {
 		return false, false
 	}
-	return rest[i] != closing, true
+	if array {
+		// Every element of the arrays watched is an object.
+		// Anything else is an empty array, or one written over two data lines whose next prefix would read as an element.
+		return rest[i] == '{', true
+	}
+	return rest[i] != '"', true
 }
 
 // nextGeneratedKey finds the first generated key in buf at or after from, and returns where it starts and which it is.
