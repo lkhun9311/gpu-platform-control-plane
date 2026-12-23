@@ -7,8 +7,12 @@ import java.util.HexFormat;
 import java.util.List;
 
 /**
- * A finished operation as the object remembers it: which request it was, and what it answered.
+ * A finished write as the object remembers it: which call made it, for which request, and what it answered.
  *
+ * @param key null when the caller named no operation; the write is remembered all the same, because the audit trail
+ *     settles a lost outcome by finding the attempt here
+ * @param attempt the server's ID of the call that wrote it; empty in a record made before attempts were recorded
+ * @param after the mark of the object the write was decided on, which names the one write before it; empty when unknown
  * @param from the generation the write was decided on, and so the only one at which its retry is not stale
  * @param generation a generation at which the object was seen to hold this release, which is the one the write started
  *     from when admission turned it into no change; 0 when no such generation is known, and then the outcome is unknown
@@ -17,11 +21,11 @@ import java.util.List;
  * @param previous null when the operation kept no rollback target
  */
 public record ReleaseOperation(
-        Key key, long from, long generation, ModelRelease current, ModelRelease previous) {
+        Key key, String attempt, String after, long from, long generation, ModelRelease current, ModelRelease previous) {
 
-    /** The same operation with its outcome unknown, which still refuses a retry and takes little room. */
+    /** The same write with its outcome unknown, which still refuses a retry and names its attempt, in little room. */
     public ReleaseOperation withoutResult() {
-        return new ReleaseOperation(key, from, 0, null, null);
+        return new ReleaseOperation(key, attempt, after, from, 0, null, null);
     }
 
     /**

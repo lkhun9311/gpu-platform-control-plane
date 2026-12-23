@@ -23,7 +23,10 @@ import java.util.Optional;
  * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
  * @param standingName the name of the release that serves, when the last release call changed no spec and so left it
  *     serving; empty when it did change it, or when the object no longer proves the name
- * @param operations the last operations written to this object under an operation ID, oldest first
+ * @param recordMark changes with every release call the object accepted, whatever became of its spec; "none" before the
+ *     first, and empty when the object cannot tell
+ * @param lastAttempt the attempt whose write the object accepted last, or empty when its record does not say
+ * @param operations the last writes this API made to this object, oldest first
  * @param deleting whether the object's deletion has begun, which a finalizer can hold off while it stays readable
  */
 public record DeploymentState(
@@ -43,6 +46,8 @@ public record DeploymentState(
         String recordedRuntime,
         long recordedGeneration,
         String standingName,
+        String recordMark,
+        String lastAttempt,
         List<ReleaseOperation> operations,
         boolean deleting,
         RolloutStatus status) {
@@ -61,7 +66,7 @@ public record DeploymentState(
     }
 
     Optional<ReleaseOperation> operation(String id) {
-        return operations.stream().filter(o -> o.key().id().equals(id)).findFirst();
+        return operations.stream().filter(o -> o.key() != null && o.key().id().equals(id)).findFirst();
     }
 
     /**

@@ -118,6 +118,7 @@ message UsageRecord {
 // The two writes need the object to name this API as its release owner, with the label
 // platform.lkhun9311.github.io/release-owner=control-api, and are FAILED_PRECONDITION without it; its owner sets the
 // label, this service never does.
+// Each of them is announced in the audit log before it is sent, so they are UNAVAILABLE while that cannot be written.
 // docs/superpowers/specs/2026-12-16-grpc-model-release-design.md gives the reasons and the rejected alternatives.
 service ModelReleaseService {
   // Writes the release into spec.model.storageUri, and into spec.image and spec.engine.vllm.modelRevision when set.

@@ -137,7 +137,12 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
   and the API never does; label the objects the API already releases before upgrading to this version, because an
   unlabelled one is refused, its rollback included.
-  They are refused on an object Argo CD tracks, labelled or not, and on a deployment with no replica to serve.
+  Each write call, refused or not, ends as one `release.outcome` row in the audit log, and a write is announced there by
+  a `release.intent` row before it is sent, so a release is refused `UNAVAILABLE` while Postgres is down.
+  When the process dies in between, or the apiserver's answer is lost, a reconciler completes the row from the object
+  after `CONTROL_API_GRPC_RELEASE_SETTLE_AFTER` (2m), as `APPLIED`, `NOT_APPLIED`, or `UNDECIDABLE` when the object no
+  longer says.
+  Writes are refused on an object Argo CD tracks, labelled or not, and on a deployment with no replica to serve.
   A write may name the UID and generation it was decided on, and is `ABORTED` when another release came in between.
   With those it may also carry an `operation_id`: the same request sent again returns the first result and writes
   nothing, also after a restart or on another replica, because the operation is remembered on the object by the write
@@ -164,13 +169,14 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-226 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+263 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
-CRUD mock apiserver), `ReleaseIntentTest` (47, the expected
+CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
-label), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
+label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
+answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
 `KubernetesAdaptersTest` (7, an unreachable or throttling apiserver, a change between read and write, a refused write
 the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).

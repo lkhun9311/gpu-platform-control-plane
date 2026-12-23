@@ -33,6 +33,12 @@
 #                  answer and writes nothing; so does one whose process was killed as soon as the write was seen
 #   id-reuse       the same operation ID with another storage URI is INVALID_ARGUMENT
 #   two-replicas   one operation sent six times at once to two API Pods writes once and gives six equal answers
+#   audit          every call above left one completed record, refusals and replays included
+#   lost-outcome   the API is killed after the write and before its outcome is recorded, so its caller gets no answer;
+#                  a retry answers, and the reconciler records the dead call as APPLIED from the object
+#   forbidden      an update refused with 403 is INTERNAL to its caller and NOT_APPLIED in the log at once
+#   not-applied    an update the apiserver answered with a 500 is recorded as NOT_APPLIED, by the release record
+#   undecidable    the same, followed by an edit outside the API, is recorded as UNDECIDABLE and not guessed
 #   webhooks       (throwaway) the operator's webhook configuration is registered and admits a Pod in a guarded namespace
 set -uo pipefail
 # Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
@@ -93,7 +99,8 @@ WORK=$(mktemp -d) && [ -n "$WORK" ] && [ -d "$WORK" ] \
 KCFG=$WORK/kubeconfig
 
 # scrub keeps this machine's temporary paths out of the record, which kind and the kubeconfig flag would print.
-scrub() { sed -e "s#$WORK#<work>#g" -e "s#$KO_MARK#<marker>#g"; }
+# It drops service addresses too, which the apiserver prints when a webhook is not up yet.
+scrub() { sed -E -e "s#$WORK#<work>#g" -e "s#$KO_MARK#<marker>#g" -e 's#\b10(\.[0-9]{1,3}){3}\b#<cluster-ip>#g'; }
 log()  { echo -e "$*" | scrub | tee -a "$LOG"; }
 step() { echo -e "\n===== $* ($(date -u +%H:%M:%S)) =====" | tee -a "$LOG"; }
 run()  { echo "+ $*" | scrub | tee -a "$LOG"; "$@" 2>&1 | scrub >>"$LOG"; return "${PIPESTATUS[0]}"; }
@@ -234,6 +241,19 @@ back_after() {
 }
 # generation: the released object's generation now.
 generation() { infd "$RNS" "$NAME" | jq -r .metadata.generation; }
+# sql QUERY: one query on the control API's database, unaligned and without headers.
+sql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -qAtc "$1" 2>>"$LOG"; }
+# settled ID: waits for the completed record of the call whose release was named ID, and prints it.
+settled() {
+  local row
+  for _ in $(seq 1 50); do
+    row=$(sql "SELECT detail FROM audit_log WHERE action = 'release.outcome' AND detail->>'settledBy' = 'reconciler'
+               AND detail->'to'->>'releaseId' = '$1'") || return 1
+    [ -n "$row" ] && { printf '%s\n' "$row"; return 0; }
+    sleep 3
+  done
+  return 1
+}
 # expect_refused CODE FILE: the call's one line is a refusal with CODE.
 expect_refused() {
   [ "$(jq -r '.error // empty' "$2" 2>/dev/null)" = "$1" ] || die "expected $1, got: $(cat "$2")"
@@ -314,7 +334,8 @@ ready_at_generation() {
 apply_retry() {
   local i
   for i in $(seq 1 12); do
-    k apply --server-side -f "$1" >>"$LOG" 2>&1 && return 0
+    k apply --server-side -f "$1" 2>&1 | scrub >>"$LOG"
+    [ "${PIPESTATUS[0]}" = 0 ] && return 0
     log "  apply $1 failed (attempt $i), retrying"
     sleep 5
   done
@@ -463,6 +484,9 @@ $USERS
   grpc:
     rollout-poll-interval: 200ms
     releases-enabled: true
+    # The shortest age the service accepts beside its 10 s calls, so the run does not wait for the default 2 minutes.
+    release-settle-after: 70s
+    release-reconcile-interval: 5s
 EOF
 cat > "$WORK/cluster-scoped.yaml" <<EOF
 apiVersion: v1
@@ -611,7 +635,7 @@ record refused_writes_left_the_object_unchanged true
 # Read and write are asked of the same unlabelled object, so the refusal is the label's and not the caller's.
 cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" > "$REC/refused-unowned-create.json"
 expect_refused FAILED_PRECONDITION "$REC/refused-unowned-create.json"
-jq -r .description "$REC/refused-unowned-create.json" | grep -qF "$OWNER_LABEL=control-api" \
+[[ "$(jq -r .description "$REC/refused-unowned-create.json")" == *"$OWNER_LABEL=control-api"* ]] \
   || die "the refusal does not name the label: $(cat "$REC/refused-unowned-create.json")"
 cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/unowned-read-stream.jsonl"
 [ "$(tail -1 "$REC/unowned-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "an unowned object could not be read"
@@ -767,7 +791,137 @@ cat "$WORK"/op3-*.json > "$REC/op3-answers.jsonl"
 [ "$(generation)" = "$((G5 + 1))" ] || die "op-3 was written more than once"
 record two_replicas_wrote_once true
 
-step "13. verdict and cleanup"
+step "13. every call so far has one completed record"
+# Counted from the rows and compared with what the steps above were answered.
+[ "$(sql "SELECT detail->>'effect', count(*) FROM audit_log WHERE action = 'release.outcome'
+          AND detail->>'operationId' = 'op-3' GROUP BY 1 ORDER BY 1" | tr '\n' ' ')" = "APPLIED|1 REPLAYED|5 " ] \
+  || die "op-3 was not recorded as one write and five replays"
+[ "$(sql "SELECT actor, detail->>'code' FROM audit_log WHERE action = 'release.outcome'
+          AND detail->>'code' = 'PERMISSION_DENIED' ORDER BY id" | tr '\n' ' ')" \
+  = "t-viewer|PERMISSION_DENIED t-viewer|PERMISSION_DENIED o-admin|PERMISSION_DENIED " ] || die "the refused writes were not recorded"
+# The kill in step 11 can fall before op-2's outcome, and then the reconciler has to complete it first.
+closed=""
+for _ in $(seq 1 50); do
+  [ "$(sql "SELECT count(*) FROM (SELECT detail->>'attempt' FROM audit_log WHERE action LIKE 'release.%'
+            GROUP BY 1 HAVING count(*) FILTER (WHERE action = 'release.outcome') <> 1) AS open")" = 0 ] && { closed=1; break; }
+  sleep 3
+done
+[ -n "$closed" ] || die "a call has no completed record"
+record every_call_recorded_once true
+
+step "14. the API is killed between the write and its outcome"
+run k -n "$CNS" scale deploy/control-api --replicas=1 || die "scale to one"
+gone=""
+for _ in $(seq 1 60); do
+  [ "$(k -n "$CNS" get pods -l app=control-api -o name | wc -l)" = 1 ] && { gone=1; break; }
+  sleep 1
+done
+[ -n "$gone" ] || die "the second API Pod did not go away"
+forward
+answers || die "the API does not answer after the scale down"
+ready_at_generation "$RNS" "$NAME" || die "r2 never became Ready"
+G6=$(generation)
+# The outcome waits in the database, so the process is killed with the write done and the outcome not recorded.
+sql "CREATE FUNCTION hold_outcome() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN PERFORM pg_sleep(8); RETURN NEW; END \$\$;
+     CREATE TRIGGER hold_outcome BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = 'release.outcome')
+     EXECUTE FUNCTION hold_outcome()" || die "hold the outcome"
+BEFORE=$(restarts)
+PID=$(api_pid) || die "find the API's process"
+cli_at "$GRPC_PORT" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-first.json" &
+CALL=$!
+SEEN=""
+for _ in $(seq 1 200); do
+  [ "$(generation)" -gt "$G6" ] && { SEEN=1; break; }
+done
+[ -n "$SEEN" ] || die "op-4 was never written: $(cat "$REC/op4-first.json")"
+# The API answers a second after the write whether or not its record is there, so the answer is held on its way: the
+# forwarder is stopped at once, and what it still carries is lost with the process behind it.
+kill -STOP "$PF" || die "hold the answer"
+crash "$PID"
+CRASHED=$?
+kill -CONT "$PF"
+[ "$CRASHED" = 0 ] || die "kill the API"
+wait "$CALL"
+sql "DROP TRIGGER hold_outcome ON audit_log; DROP FUNCTION hold_outcome()" || die "release the outcome"
+expect_refused UNAVAILABLE "$REC/op4-first.json"
+[ "$(sql "SELECT string_agg(action, ' ' ORDER BY id) FROM audit_log WHERE detail->>'operationId' = 'op-4'")" = release.intent ] \
+  || die "the killed call left more than its intent"
+record killed_call_left_only_its_intent true
+back_after "$BEFORE" || die "the API did not come back"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-retry.json"
+[ "$(jq -r .generation "$REC/op4-retry.json")" = "$((G6 + 1))" ] || die "the retry of op-4 answered $(cat "$REC/op4-retry.json")"
+[ "$(generation)" = "$((G6 + 1))" ] || die "op-4 was written twice"
+record retry_after_a_lost_answer_wrote_once true
+
+step "15. updates that did not land, and one that cannot be told"
+ready_at_generation "$RNS" "$NAME" || die "r1 never became Ready"
+sed -e "s/name: $NAME,/name: chat-edited,/" "$WORK/infd.yaml" > "$WORK/infd-edited.yaml"
+k apply -f "$WORK/infd-edited.yaml" >>"$LOG" 2>&1 || die "apply the second InferenceDeployment"
+run k -n "$RNS" label inferencedeployment chat-edited "$OWNER_LABEL=control-api" || die "label the second object"
+ready_at_generation "$RNS" chat-edited || die "chat-edited never became Ready"
+# Without its update right the API is refused with a 403, which is a fault to its caller and a definite answer to the log.
+run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get"]}]' || die "take the right"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" forbidden "$R2" > "$REC/forbidden.json"
+run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]' || die "give it back"
+expect_refused INTERNAL "$REC/forbidden.json"
+[ "$(sql "SELECT detail->>'effect', detail->>'settledBy' FROM audit_log WHERE action = 'release.outcome'
+          AND detail->'to'->>'releaseId' = 'forbidden'")" = "NOT_APPLIED|call" ] || die "the forbidden update was not recorded as refused"
+record forbidden_update_recorded_at_once true
+# A webhook nobody answers makes the apiserver fail the update with a 500, after which the API cannot know whether it
+# was written.
+cat > "$WORK/no-answer.yaml" <<EOF
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: no-answer}
+webhooks:
+  - name: no-answer.grpc-rehearse.lkhun9311.github.io
+    clientConfig: {service: {name: no-answer, namespace: $RNS, path: /, port: 443}}
+    rules: [{apiGroups: [platform.lkhun9311.github.io], apiVersions: [v1], operations: [UPDATE], resources: [inferencedeployments]}]
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    timeoutSeconds: 2
+EOF
+run k apply -f "$WORK/no-answer.yaml" || die "register the webhook nobody answers"
+# The apiserver learns of a webhook a little after it is stored, so an update must fail before the calls are made.
+failing=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" label --overwrite inferencedeployment "$NAME" probe=x --dry-run=server >>"$LOG" 2>&1 || { failing=1; break; }
+  sleep 1
+done
+[ -n "$failing" ] || die "the webhook nobody answers was never called"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" refused "$R2" > "$REC/unsettled-refused.json"
+cli "$WRITER" "$WRITER_PW" create "$RNS" chat-edited edited "$R2" > "$REC/unsettled-edited.json"
+run k delete validatingwebhookconfiguration no-answer || die "remove the webhook"
+expect_refused UNAVAILABLE "$REC/unsettled-refused.json"
+expect_refused UNAVAILABLE "$REC/unsettled-edited.json"
+edited=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" patch inferencedeployment chat-edited --type=merge -p '{"spec":{"port":8091}}' >>"$LOG" 2>&1 && { edited=1; break; }
+  sleep 1
+done
+[ -n "$edited" ] || die "edit the second object"
+
+step "16. the reconciler completes the three open calls from the objects"
+settled lost > "$REC/settled-lost.json" || die "the killed call was never settled"
+settled refused > "$REC/settled-refused.json" || die "the refused update was never settled"
+settled edited > "$REC/settled-edited.json" || die "the edited object's call was never settled"
+[ "$(jq -r '[.effect, .seenAtGeneration, .code] | @csv' "$REC/settled-lost.json")" = "\"APPLIED\",$((G6 + 1))," ] \
+  || die "the killed call was settled as $(cat "$REC/settled-lost.json")"
+record killed_call_settled_as "$(jq .effect "$REC/settled-lost.json")"
+[ "$(jq -r '.effect + " " + .code' "$REC/settled-refused.json")" = "NOT_APPLIED UNAVAILABLE" ] \
+  || die "the refused update was settled as $(cat "$REC/settled-refused.json")"
+record refused_update_settled_as "$(jq .effect "$REC/settled-refused.json")"
+[ "$(jq -r .effect "$REC/settled-edited.json")" = UNDECIDABLE ] || die "the edited object's call was settled as $(cat "$REC/settled-edited.json")"
+record edited_object_settled_as "$(jq .effect "$REC/settled-edited.json")"
+[ "$(sql "SELECT count(*) FROM (SELECT detail->>'attempt' FROM audit_log WHERE action LIKE 'release.%'
+          GROUP BY 1 HAVING count(*) FILTER (WHERE action = 'release.outcome') <> 1) AS open")" = 0 ] \
+  || die "a call has no completed record, or more than one"
+record every_call_completed_once true
+sql "SELECT json_build_object('id', id, 'actor', actor, 'action', action, 'tenant', tenant_id, 'target', target_id, 'detail', detail)
+     FROM audit_log WHERE action LIKE 'release.%' ORDER BY id" > "$REC/audit.jsonl" || die "read the audit log"
+
+step "17. verdict and cleanup"
 # jq assembles the verdict, so the file is JSON by construction and each value keeps its own type.
 (IFS=,; printf '{"target": "%s", "commit": "%s", %s}' "$TARGET" "$(git rev-parse HEAD)" "${RESULTS[*]}") \
   | jq . > "$REC/result.json" || die "result.json is not JSON"
