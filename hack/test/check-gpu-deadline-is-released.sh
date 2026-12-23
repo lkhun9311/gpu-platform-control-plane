@@ -23,8 +23,8 @@ scenario() {
   mkdir -p "$ex"
   EXDIR="$ex" SESSION="$SESSION" FLOW="$path" FAILURE="$failure" bash -c '
 set -uo pipefail
-STUDY="" NODEGROUP=gpu_single TRAIN_GROUP=gpu_single CLUSTER=stub REGION=ap-northeast-2 SERVE_CARDS=1
-WAIT_GPU_NODE=0 WAIT_GPU_GONE=5 SESSION_CALL=30 SESSION_SCALE_DOWN_EXTRA=0 LEASE_KEY=stub gpu_min=30
+STUDY="${STUDY_IS:-}" NODEGROUP=gpu_single TRAIN_GROUP=gpu_single CLUSTER=stub REGION=ap-northeast-2 SERVE_CARDS=1
+WAIT_GPU_NODE=0 WAIT_GPU_GONE=3 SESSION_CALL=30 SESSION_SCALE_DOWN_EXTRA=0 LEASE_KEY=stub gpu_min=30
 TTL_ROLE_ARN=arn:aws:iam::111122223333:role/stub
 GPU_TTL_FILE="$EXDIR/gpu-ttl-schedule.txt" GPU_INSTANCES_FILE="$EXDIR/gpu-instances.txt" SCALED_UP="" GPU_ARMED="" GPU_DEADLINE=""
 DDP_COLLECTORS=() AR_COLLECTORS=()
@@ -37,15 +37,16 @@ kc() { return 1; }
 ready_names() { :; }
 record_instance_time() { :; }
 phase_kill_all() { :; }
-# gpu_down reads the group once before it finds nothing left, and a wait between reads has no place in a test.
-sleep() { :; }
+timeout() { echo "timeout $*" >>"$EXDIR/calls"; }
+# A teardown that polled a group it cannot read would spin for WAIT_GPU_GONE, so that is three seconds here and sleep is real.
 phase_mono() { date +%s; }
 paid_phase() { shift 2; "$@"; }
 lease_set_gpu() { [[ "$FAILURE" != lease ]] || { echo "lease: could not write" >&2; return 1; }; }
 aws() {
   echo "aws $*" >>"$EXDIR/calls"
   case "$*" in
-    "eks describe-nodegroup"*desiredSize*) echo 0 ;;
+    # The group cannot be read, which is where a teardown that polled for instances would wait out WAIT_GPU_GONE.
+    "eks describe-nodegroup"*) echo "An error occurred (ThrottlingException)" >&2; return 254 ;;
     "scheduler list-schedules"*) paste -sd" " "$EXDIR/schedules" ;;
     "scheduler create-schedule"*) shift 3; echo "$1" >>"$EXDIR/schedules" ;;
     "scheduler get-schedule"*) grep -qx -- "$4" "$EXDIR/schedules" ;;
@@ -74,12 +75,14 @@ echo "file_after_teardown=$(cat "$GPU_TTL_FILE" 2>/dev/null || echo absent)"
 echo "armed_mark_after_teardown=${GPU_ARMED:-none}"
 echo "deletes=$(grep -c "scheduler delete-schedule" "$EXDIR/calls")"
 echo "scale_ups=$(grep -c "update-nodegroup-config" "$EXDIR/calls")"
+echo "group_reads=$(grep -c "describe-nodegroup\|describe-instances\|describe-auto-scaling" "$EXDIR/calls")"
+echo "exports=$(grep -c "export-left.sh" "$EXDIR/calls")"
 '
 }
 fact() { sed -n "s/^$1=//p" <<<"$out"; }
 
 for path in gpu_up train_run prefix_run; do
-  out="$(scenario "$path" lease)"
+  out="$(STUDY_IS=gpucase scenario "$path" lease)"
   name="$(fact held_after_arm)"
   if [[ "$(fact block)" == missing ]]; then
     bad "$path: its arming block was not found, so nothing below was checked"
@@ -101,6 +104,15 @@ for path in gpu_up train_run prefix_run; do
   else
     bad "$path: after the teardown: held [$(fact held_after_teardown)], deletes $(fact deletes), file $(fact file_after_teardown), scale-ups $(fact scale_ups)"
   fi
+  # Nothing was bought, so the teardown has no instance to wait for and no collector to read.
+  if [[ "$(fact group_reads)" == 0 && "$(fact exports)" == 0 ]]; then
+    ok "$path: the teardown of a deadline with no purchase reads no node group and exports nothing"
+  else
+    bad "$path: the teardown made $(fact group_reads) group read(s) and $(fact exports) export(s) with nothing bought"
+  fi
+  # The order in the runner itself: deadline, mark, lease, and only then the mark that precedes the scale-up call.
+  order="$(awk -v f="$path" '$0 ~ "^" f "\\(\\) \\{" {inside=1} inside && /^  if ! ttl_arm / && !a {a=NR} inside && a && /^  GPU_ARMED=1$/ && !b {b=NR} inside && /^  if ! lease_set_gpu / && !c {c=NR} inside && /^  SCALED_UP=1$/ && !d {d=NR} inside && /^}/ {exit} END {print (a && b && c && d && a < b && b < c && c < d) ? "kept" : "broken " a " " b " " c " " d}' "$SESSION")"
+  [[ "$order" == kept ]] && ok "$path: the deadline, its mark and the lease all precede the purchase mark" || bad "$path: the order of deadline, mark, lease and purchase is $order"
 
   out="$(scenario "$path" record)"
   if [[ "$(fact arm)" == 1 && -n "$(fact held_after_arm)" && -z "$(fact held_after_teardown)" && "$(fact deletes)" == 1 ]]; then
