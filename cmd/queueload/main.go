@@ -337,8 +337,10 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	var failedReads int
 	// The run of empty reads that confirms the drain is counted on the recorded samples, so no recorded backlog can lie after the time it gives.
 	var mu sync.Mutex
+	var createsDone bool
 	var empty int
 	var firstEmpty time.Time
+	drained := make(chan struct{})
 	var wgSample sync.WaitGroup
 	wgSample.Add(1)
 	t0 := time.Now()
@@ -373,7 +375,13 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 				// It also confirms nothing, and a requeue burst could hide behind it, so the run of empty reads starts again.
 				empty = 0
 			}
+			// The sampler itself ends on the confirming read, so no later read can record a backlog after the drain it gave.
+			done := createsDone && empty >= drainConfirmReads
 			mu.Unlock()
+			if done {
+				close(drained)
+				return
+			}
 			time.Sleep(sampleEvery)
 		}
 	}()
@@ -421,18 +429,14 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	drainStart := time.Now()
 	mu.Lock()
 	// An empty read from before the last create says nothing about the drain.
-	empty = 0
+	createsDone, empty = true, 0
 	mu.Unlock()
 	var drainMs *float64
-	deadline := time.Now().Add(10 * time.Minute)
-	for time.Now().Before(deadline) && drainMs == nil {
-		time.Sleep(sampleEvery)
-		mu.Lock()
-		if empty >= drainConfirmReads {
-			d := float64(firstEmpty.Sub(drainStart).Microseconds()) / 1000.0
-			drainMs = &d
-		}
-		mu.Unlock()
+	select {
+	case <-drained:
+		d := float64(firstEmpty.Sub(drainStart).Microseconds()) / 1000.0
+		drainMs = &d
+	case <-time.After(10 * time.Minute):
 	}
 	close(stop)
 	wgSample.Wait()

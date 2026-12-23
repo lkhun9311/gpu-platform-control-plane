@@ -66,7 +66,11 @@ func TestReadingThreeDoesNotFireOverACellThatMayStillBeatTheControl(t *testing.T
 	lowerBound.Censored = true
 	thin := popCell("mbt-0256-fcfs", 1.0, 1.0, 1.0, 1.0)
 	thin.TailSampleSize = MinTailSamples - 1
-	for name, other := range map[string]ArmSummary{"a censored cell": lowerBound, "a cell under the tail floor": thin} {
+	// One slow completion among few can lift the observed figure above the control.
+	thinSlow := popCell("mbt-0256-fcfs", 12.0, 1.0, 1.0, 1.0)
+	thinSlow.TailSampleSize = MinTailSamples - 1
+	for name, other := range map[string]ArmSummary{"a censored cell": lowerBound, "a cell under the tail floor": thin,
+		"a slow cell under the tail floor": thinSlow} {
 		res := EvaluatePriceOfProtection(popR1(), popControl(), []ArmSummary{worse, other}, PremiumTenant, NoisyTenant)
 		r3 := readingByID(res, "3")
 		if r3.Fired || !r3.NotEvaluable || !strings.Contains(r3.Detail, other.Arm) {

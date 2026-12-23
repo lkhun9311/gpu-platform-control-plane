@@ -363,7 +363,8 @@ func popReadingThree(control ArmSummary, all []scored) PoPReading {
 		// Only the tail is asked about, since this reading compares nothing else and a cell with a whole tail and no TPOT still has one.
 		if all[i].TTFTMsP99 <= 0 || all[i].TailSampleSize < MinTailSamples || censored(all[i].ArmSummary) {
 			// Its tail is not measured, and its true p99 may still lie more than the spread below the control's.
-			if all[i].TTFTMsP99 > 0 && control.TTFTMsP99-all[i].TTFTMsP99 > spread {
+			// A censored tail bounds it from below; the largest of too few completions bounds it from neither side.
+			if all[i].TTFTMsP99 > 0 && (all[i].TailSampleSize < MinTailSamples || control.TTFTMsP99-all[i].TTFTMsP99 > spread) {
 				open = append(open, all[i].Arm)
 			}
 			continue
