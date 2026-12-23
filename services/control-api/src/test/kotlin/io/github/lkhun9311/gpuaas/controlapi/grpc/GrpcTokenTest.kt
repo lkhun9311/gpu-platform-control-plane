@@ -52,8 +52,10 @@ import org.springframework.transaction.support.TransactionTemplate
 /**
  * Calls carrying signed tokens, against the production interceptor and the permissions behind it.
  *
- * Mutations that turn this red: widen the clock skew of TokenCallers past the token's age, or drop any one of its
- * validators, its algorithm list or its check of the bound claims.
+ * Mutations that turn this red: widen the clock skew of TokenCallers past the token's age, drop its validator of the
+ * expiry's presence or of the audience, skip the signature, or skip the bound claims.
+ * The issuer is checked before and after the signature, so only dropping both checks turns this red.
+ * Adding HS256 to the algorithms does not, because the key set holds no symmetric key to verify with.
  */
 @EnableKubernetesMockClient(crud = true)
 class GrpcTokenTest : PostgresTest() {

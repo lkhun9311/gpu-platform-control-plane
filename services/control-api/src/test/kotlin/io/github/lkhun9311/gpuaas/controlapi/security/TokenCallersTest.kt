@@ -4,18 +4,21 @@ import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.RSAKey
 import com.nimbusds.jose.util.Resource
 import com.nimbusds.jose.util.ResourceRetriever
+import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.config.TokenProperties
 import java.io.IOException
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.security.authentication.AuthenticationServiceException
 import org.springframework.security.authentication.BadCredentialsException
+import org.springframework.security.core.AuthenticationException
 
 /**
  * Where the issuer's keys come from, and the configurations that are refused at startup.
@@ -95,16 +98,25 @@ class TokenCallersTest {
         assertThat(issuer.fetches).isEqualTo(2)
     }
 
-    /** Tokens naming keys that do not exist are refused as bad, however often they come, and do not flood the issuer. */
+    /**
+     * Tokens naming keys that do not exist are never served and do not flood the issuer.
+     * Once the fetches are held back, a key the issuer has just begun to use looks the same as a made-up one, so the
+     * answer is that it cannot be told now and not that the token is bad.
+     */
     @Test
-    fun unknownKeyIdsAreRefusedAndDoNotFloodTheIssuer() {
+    fun unknownKeyIdsDoNotFloodTheIssuerAndAreNotJudgedUnseen() {
         val issuer = Remote(listOf(TestIssuer.KEY))
         val callers = remote(issuer)
         val stranger = TestIssuer.key("stranger")
+        // The issuer was asked and does not have it.
+        assertThatThrownBy { callers.authenticate(token(stranger)) }.isInstanceOf(BadCredentialsException::class.java)
         repeat(20) {
-            assertThatThrownBy { callers.authenticate(token(stranger)) }.isInstanceOf(BadCredentialsException::class.java)
+            assertThatThrownBy { callers.authenticate(token(stranger)) }.isInstanceOf(AuthenticationException::class.java)
         }
         assertThat(issuer.fetches).isLessThanOrEqualTo(3)
+        val new = TestIssuer.key("new")
+        issuer.keys = listOf(TestIssuer.KEY, new)
+        assertThatThrownBy { callers.authenticate(token(new)) }.isInstanceOf(AuthenticationServiceException::class.java)
         assertThat(callers.authenticate(token(TestIssuer.KEY)).tenant()).isEqualTo("team-a")
     }
 
@@ -127,10 +139,29 @@ class TokenCallersTest {
         assertRefused("cannot be read", issuer(file = dir.resolve("absent.json").toString()))
         assertRefused("listed twice", issuer(file = file), issuer(file = file))
         assertRefused("listed twice", issuer(file = file, callers = listOf(caller("alice"), caller("alice", Role.VIEWER))))
+        assertRefused("contains a #", issuer(file = file, name = "https://issuer.test#a"))
         // The rule of the password accounts, from the same place.
         assertRefused("names no tenant", issuer(file = file, callers = listOf(caller("alice", tenant = " "))))
         assertRefused("names a tenant", issuer(file = file, callers = listOf(caller("alice", Role.USAGE_READER))))
         assertThat(of(issuer(file = file)).configured()).isTrue()
         assertThat(of().configured()).isFalse()
+    }
+
+    /** Both would be one actor in the audit log and one caller to a remembered operation. */
+    @Test
+    fun aPasswordAccountCannotTakeATokenCallersName() {
+        val file = dir.resolve("jwks.json").also { TestIssuer.publish(it, TestIssuer.KEY) }.toString()
+        val tokens = of(issuer(file = file))
+        fun users(name: String) = SecurityConfig().users(
+            ControlApiProperties(
+                listOf(ControlApiProperties.User(name, "{noop}pw", Role.ADMIN, null)),
+                ControlApiProperties.KeySnapshot(false, "ns", "secret", Duration.ofMinutes(1)),
+                ControlApiProperties.Usage(null, Duration.ofMinutes(1), 1),
+            ),
+            tokens,
+        )
+        assertThat(users("root").loadUserByUsername("root").username).isEqualTo("root")
+        assertThatThrownBy { users("${TestIssuer.ISSUER}#${TestIssuer.subject("alice")}") }
+            .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("name of a token caller")
     }
 }

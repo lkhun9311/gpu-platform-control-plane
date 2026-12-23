@@ -5,7 +5,6 @@ import com.nimbusds.jose.KeySourceException;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
-import com.nimbusds.jose.jwk.source.RateLimitReachedException;
 import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jose.util.DefaultResourceRetriever;
@@ -77,6 +76,10 @@ public class TokenCallers {
     /** With the fetch of a key set given, so a test can stand in for an issuer that answers over the network. */
     TokenCallers(TokenProperties props, ResourceRetriever fetch) {
         for (TokenProperties.Issuer i : props.issuers()) {
+            // It separates the issuer from the subject in a caller's name, and no issuer URL may carry a fragment.
+            if (i.issuer().contains("#")) {
+                throw new IllegalStateException("token issuer " + i.issuer() + " contains a #");
+            }
             if (byName.put(i.issuer(), new Issuer(decoder(i, fetch), callers(i))) != null) {
                 throw new IllegalStateException("token issuer " + i.issuer() + " is listed twice");
             }
@@ -90,6 +93,12 @@ public class TokenCallers {
     /** False when no token can be accepted, because no issuer is configured. */
     public boolean configured() {
         return !byName.isEmpty();
+    }
+
+    /** True when a token caller goes by this name, which a password account must then not share. */
+    public boolean names(String caller) {
+        return byName.values().stream().flatMap(i -> i.bySubject().values().stream())
+                .anyMatch(b -> b.caller().name().equals(caller));
     }
 
     /**
@@ -131,12 +140,7 @@ public class TokenCallers {
         } catch (BadJwtException e) {
             throw new BadCredentialsException(e.getMessage(), e);
         } catch (JwtException e) {
-            for (Throwable t = e; t != null; t = t.getCause()) {
-                if (t instanceof RateLimitReachedException) {
-                    // The keys were fetched moments ago and this one was not among them.
-                    throw new BadCredentialsException("the token's key is not among the issuer's", e);
-                }
-            }
+            // A fetch held back by the rate limit ends here too: the key may be one the issuer has just begun to use.
             throw new AuthenticationServiceException("the issuer's keys cannot be read", e);
         }
     }

@@ -186,7 +186,8 @@ control-api:
 - The signature (RS256 or ES256), issuer, audience and expiry are checked; a token that fails any of them, or carries no
   expiry, ends the call `UNAUTHENTICATED`, and the log says which check failed.
 - A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`, and the log names its issuer and subject.
-- `UNAVAILABLE` means the issuer's keys could not be read.
+- `UNAVAILABLE` means the issuer's keys could not be read, or were read too recently to be read again for a key ID they
+  lack; try again.
 - The audit log's actor is `<issuer>#<subject>`.
 - `hack/lib/kube-token-issuer.sh` reads a cluster's issuer and public keys, and
   `kubectl create token NAME --audience=control-api` makes a token; on EKS use the cluster's OIDC issuer URL and its
@@ -249,11 +250,11 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-295 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+296 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2),
-`GrpcTokenTest` (14, signed, spoiled and unbound tokens on the usage and release services), `TokenCallersTest` (6, the
+`GrpcTokenTest` (14, signed, spoiled and unbound tokens on the usage and release services), `TokenCallersTest` (7, the
 issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by
 trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (8,
 the transport settings, the refused starts and the rotation), `ModelReleaseGrpcTest` (48, fabric8

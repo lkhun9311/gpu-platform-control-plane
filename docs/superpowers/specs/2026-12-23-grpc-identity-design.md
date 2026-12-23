@@ -97,10 +97,10 @@ tenant that owns the namespace a release names.
 | no token; unsigned, altered, expired, not valid yet, or of another key, issuer or audience | `UNAUTHENTICATED` | who sent it is not proven; the caller is not told which check failed, and the log says it |
 | a proven identity that is bound to no caller, or lacks a claim its binding asks for | `PERMISSION_DENIED` | a new token would not help; the log names the issuer and subject an operator would have to bind |
 | a caller acting on another tenant | `PERMISSION_DENIED` | the existing rule |
-| the issuer's keys cannot be read | `UNAVAILABLE` | nothing can be said of the token, and a retry may succeed |
+| the issuer's keys cannot be read, or not again so soon for an unknown key ID | `UNAVAILABLE` | nothing can be said of the token, and a retry may succeed |
 
 **The audit actor is `<issuer>#<subject>`.**
-A subject is unique only within its issuer, and the pair cannot be mistaken for a password account of the same name.
+A subject is unique only within its issuer, and startup refuses a password account that has a token caller's name.
 The actor is part of the hash an operation ID is remembered with (`2026-12-22-release-safety-design.md`), so a write
 begun with a password and retried with a token is refused as a different request; finish such retries before switching.
 
@@ -124,10 +124,10 @@ Unknown key IDs cannot make the control API flood an issuer: the fetches are rat
 
 | Alternative | Why not |
 |---|---|
-| A tenant claim in the token | neither issuer can add one, and a tenant would then be decided wherever tokens are minted |
+| A tenant claim in the token | the tenant would be decided wherever tokens are minted, by issuers that know nothing of tenants |
 | Subject patterns (`repo:org/*`) | a new branch or fork would become a caller without anyone deciding it |
 | Spring's resource-server starter | it puts a token filter on the REST port; the decoder and validators it uses are used here directly |
-| Opaque tokens and introspection | a network call to the issuer on every call, and neither issuer offers it |
+| Opaque tokens and introspection | a network call to the issuer on every call |
 | The `TokenReview` API of the cluster | accepts only that cluster's tokens, so CI would need a second path |
 
 ### What #965 and #966 configure

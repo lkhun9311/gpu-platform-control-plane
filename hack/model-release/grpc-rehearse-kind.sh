@@ -566,10 +566,6 @@ for user in t-admin t-viewer o-admin unbound; do
   k -n "$CNS" create serviceaccount "$user" >>"$LOG" 2>&1 || die "service account $user"
 done
 own_tokens t-admin t-viewer o-admin unbound || die "the callers' tokens"
-# The shortest life the apiserver grants; it is good now, and the last step calls with it once it has expired.
-(umask 077 && k -n "$CNS" create token t-viewer --audience="$AUDIENCE" --duration=10m > "$WORK/token-short" 2>>"$LOG") \
-  || die "the short token"
-SHORT_MADE=$(date +%s)
 # The secrets are created without echoing the command, so no password reaches the record.
 head -c 12 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-password"
 k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-password" >>"$LOG" 2>&1 || die "db secret"
@@ -728,6 +724,10 @@ refused_token() {
   call_with "$3" "${READ[@]}" > "$REC/refused-token-$2.json"
   expect_refused "$1" "$REC/refused-token-$2.json"
 }
+# The shortest life the apiserver grants; it is good now, and the last step calls with it once it has expired.
+(umask 077 && k -n "$CNS" create token t-viewer --audience="$AUDIENCE" --duration=10m > "$WORK/token-short" 2>>"$LOG") \
+  || die "the short token"
+SHORT_MADE=$(date +%s)
 call_with "$(cat "$WORK/token-short")" "${READ[@]}" > "$REC/short-token-while-good.jsonl"
 [ "$(tail -1 "$REC/short-token-while-good.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "the short token is not accepted while it is good"
 GOOD=$(token t-viewer)

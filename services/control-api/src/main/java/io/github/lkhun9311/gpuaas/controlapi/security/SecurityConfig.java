@@ -48,11 +48,15 @@ public class SecurityConfig {
         return PasswordEncoderFactories.createDelegatingPasswordEncoder();
     }
 
-    /** Refuses at startup an account list that {@link Caller#bound} does not accept, or that names an account twice. */
+    /** Refuses at startup an account list that {@link Caller#bound} does not accept, or that gives one name to two callers. */
     @Bean
-    UserDetailsService users(ControlApiProperties props) {
+    UserDetailsService users(ControlApiProperties props, TokenCallers tokens) {
         Map<String, Caller> byName = new HashMap<>();
         for (ControlApiProperties.User u : props.users()) {
+            // The audit log and the memory of an operation know a caller by its name alone.
+            if (tokens.names(u.name())) {
+                throw new IllegalStateException("user " + u.name() + " has the name of a token caller");
+            }
             if (byName.put(u.name(), Caller.bound(u.name(), u.password(), u.role(), u.tenant())) != null) {
                 throw new IllegalStateException("user " + u.name() + " is listed twice");
             }
