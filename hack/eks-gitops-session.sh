@@ -807,7 +807,7 @@ fi
 if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # shellcheck source=hack/eks-serve/harness-bin.sh
   . hack/eks-serve/harness-bin.sh
-  why="$(harness_build "$PWD" "$EXDIR/benchharness" 900 2>&1)" ||
+  why="$(harness_build_head "$PWD" "$EXDIR/benchharness" 900 2>&1)" ||
     die "STUDY=$STUDY: the harness did not build, and nothing is bought: $(tail -c 300 <<<"$why")"
   export BENCHHARNESS_BIN="$EXDIR/benchharness"
   log "STUDY=$STUDY: the harness is built before anything is bought: $BENCHHARNESS_BIN"

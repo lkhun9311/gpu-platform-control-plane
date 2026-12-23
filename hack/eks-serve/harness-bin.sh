@@ -15,6 +15,25 @@ harness_build() {
   (cd "$1" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off timeout -k 10 "$3" go build -mod=readonly -buildvcs=true -o "$2" ./cmd/benchharness)
 }
 
+# harness_build_head REPO DEST SECS: harness_build of a detached copy of REPO's HEAD, which is removed afterwards.
+# The launch gate reads the checkout at one moment and a build of the checkout reads it at another, so an edit made
+# and reverted in between would ship code no commit holds; a copy of HEAD has nothing to race.
+harness_build_head() {
+  local tmp rc=0
+  tmp="$(mktemp -d)" || return 1
+  timeout 120 git -C "$1" worktree add -q --detach "$tmp/head" HEAD || {
+    rm -rf "$tmp"
+    return 1
+  }
+  harness_build "$tmp/head" "$2" "$3" || rc=$?
+  timeout 120 git -C "$1" worktree remove --force "$tmp/head" || {
+    echo "could not remove the build's copy of HEAD at $tmp/head"
+    ((rc)) || rc=1
+  }
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 # harness_check REPO BIN: prints the commit BIN was built from, and fails unless that is REPO's HEAD.
 # The commit is read from the binary itself, so a stale build left at the same path cannot pass for a new one.
 # Whether the tree was modified is reported and not compared: terraform init can rewrite a tracked lock file between
