@@ -7,7 +7,8 @@ ClusterQueue and the squatter, which the watches do not cover.
 
 Usage: python3 experiments/distributed-partial-placement/analyze.py <evidence dir>
 Prints, per run, its validity, measures and each registered prediction as held, contradicted or not evaluable, with
-the numbers used. Exits 0 when every run could be read, 2 when the study is void.
+the numbers used. Exits 0 when every registered run is present and could be read, 1 when a registered run is void or
+absent or the directory holds no run at all, 2 when the setup failed and the whole study is void.
 """
 
 from __future__ import annotations
@@ -23,6 +24,9 @@ import sys
 import yaml
 
 SETTINGS = ("off", "ready-timeout")
+# The registered eight: two repetitions of each scenario under each setting.
+# The witness runs of the later design are expected only where the study's provenance planned them.
+REGISTERED_RUNS = tuple((s, sc, rep) for s in SETTINGS for sc in ("never", "late") for rep in ("1", "2"))
 WINDOW = 600.0
 LATE_AT = 300.0
 MAX_GAP = 3.0
@@ -996,8 +1000,10 @@ def main(argv: list[str]) -> int:
     for s, probs in setting_bad.items():
         print(f"setting {s}: " + ("in force" if not probs else "NOT shown in force: " + "; ".join(probs)))
     voids = 0
+    found = set()
     for d in sorted(glob.glob(os.path.join(out, "runs", "*"))):
         run = Run(d, WINDOW if registered or not window else float(window.group(1)))
+        found.add((run.setting, run.scenario, run.rep))
         probs = run.problems()
         if run.setting not in setting_bad:
             probs.insert(0, f"no record of setting {run.setting}")
@@ -1017,6 +1023,18 @@ def main(argv: list[str]) -> int:
         lines = ([] if run.scenario == "witness" else earlier) + predict_after_fix(run, m, earlier)
         for name, verdict, numbers in lines:
             print(f"{name} {verdict}: {numbers}")
+    # The loop reads the runs it finds, so a run that is absent has no rule to fail and has to be counted here.
+    if not found:
+        print(f"\nVOID: {os.path.join(out, 'runs')} holds no run, so nothing was scored")
+        return 1
+    if registered:
+        # The harness records the runs it was asked for, so a later study's witness runs are expected where it planned them.
+        planned = re.search(r"^runs=(.*)$", prov, re.M)
+        plan = [tuple(r.split(":")) for r in planned.group(1).split()] if planned else []
+        for setting, scenario, rep in list(REGISTERED_RUNS) + [r for r in plan if len(r) == 3 and r not in REGISTERED_RUNS]:
+            if (setting, scenario, rep) not in found:
+                print(f"\n== {setting} {scenario} {rep}\nVOID: the registered run is absent from the evidence directory")
+                voids += 1
     if voids:
         print(f"\n{voids} registered run(s) void")
         return 1
