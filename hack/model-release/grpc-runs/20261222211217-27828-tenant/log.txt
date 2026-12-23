@@ -1,0 +1,586 @@
+
+===== 0. preflight (21:12:17) =====
+target=throwaway
+commit=2e58a47e73950cf1d3eecf9e8d0ef1c7c71f940d
+go_and_config_diff_from_origin_dev=40 files
+release_namespace=relrh-serving
+r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
+r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
+operator=controller:grpc-release-rh-2e58a47e7395 built from this commit
+
+===== 1. build the images (21:12:19) =====
+built the images tagged grpc-release-rh-2e58a47e7395
+
+===== 1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks (21:12:40) =====
++ ko_create grpc-release-20261222211217-27828 <marker> --kubeconfig <work>/kubeconfig
+Creating cluster "grpc-release-20261222211217-27828" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-grpc-release-20261222211217-27828"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-grpc-release-20261222211217-27828 --kubeconfig <work>/kubeconfig
+
+Thanks for using kind! 😊
++ kind load docker-image control-api:grpc-release-rh-2e58a47e7395 --name grpc-release-20261222211217-27828
+Image: "control-api:grpc-release-rh-2e58a47e7395" with ID "sha256:681fd75d747346b73520c4d4186a18f18d0b725b4ea4d784ae91e47d9ace7a26" not yet present on node "grpc-release-20261222211217-27828-control-plane", loading...
++ kind load docker-image controller:grpc-release-rh-2e58a47e7395 --name grpc-release-20261222211217-27828
+Image: "controller:grpc-release-rh-2e58a47e7395" with ID "sha256:1b35f61f5e716e7d401aafa55b7bb91117198b0bdfac31a0ffbdaa6db358caef" not yet present on node "grpc-release-20261222211217-27828-control-plane", loading...
++ kind load docker-image benchharness:grpc-release-rh-2e58a47e7395 --name grpc-release-20261222211217-27828
+Image: "benchharness:grpc-release-rh-2e58a47e7395" with ID "sha256:7d9489e8689c193163191f21c11b2fb9772d5353232069466c475a83bf1f2072" not yet present on node "grpc-release-20261222211217-27828-control-plane", loading...
++ k apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
+namespace/cert-manager created
+customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/challenges.acme.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/clusterissuers.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/issuers.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/orders.acme.cert-manager.io created
+serviceaccount/cert-manager-cainjector created
+serviceaccount/cert-manager created
+serviceaccount/cert-manager-webhook created
+clusterrole.rbac.authorization.k8s.io/cert-manager-cainjector created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-issuers created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-clusterissuers created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-certificates created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-orders created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-challenges created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-ingress-shim created
+clusterrole.rbac.authorization.k8s.io/cert-manager-cluster-view created
+clusterrole.rbac.authorization.k8s.io/cert-manager-view created
+clusterrole.rbac.authorization.k8s.io/cert-manager-edit created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-approve:cert-manager-io created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-certificatesigningrequests created
+clusterrole.rbac.authorization.k8s.io/cert-manager-webhook:subjectaccessreviews created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-cainjector created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-issuers created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-clusterissuers created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-certificates created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-orders created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-challenges created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-ingress-shim created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-approve:cert-manager-io created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-certificatesigningrequests created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-webhook:subjectaccessreviews created
+role.rbac.authorization.k8s.io/cert-manager-cainjector:leaderelection created
+role.rbac.authorization.k8s.io/cert-manager:leaderelection created
+role.rbac.authorization.k8s.io/cert-manager-tokenrequest created
+role.rbac.authorization.k8s.io/cert-manager-webhook:dynamic-serving created
+rolebinding.rbac.authorization.k8s.io/cert-manager-cainjector:leaderelection created
+rolebinding.rbac.authorization.k8s.io/cert-manager:leaderelection created
+rolebinding.rbac.authorization.k8s.io/cert-manager-cert-manager-tokenrequest created
+rolebinding.rbac.authorization.k8s.io/cert-manager-webhook:dynamic-serving created
+service/cert-manager-cainjector created
+service/cert-manager created
+service/cert-manager-webhook created
+deployment.apps/cert-manager-cainjector created
+deployment.apps/cert-manager created
+deployment.apps/cert-manager-webhook created
+mutatingwebhookconfiguration.admissionregistration.k8s.io/cert-manager-webhook created
+validatingwebhookconfiguration.admissionregistration.k8s.io/cert-manager-webhook created
++ k -n cert-manager wait --for=condition=Available deploy --all --timeout=300s
+deployment.apps/cert-manager condition met
+deployment.apps/cert-manager-cainjector condition met
+deployment.apps/cert-manager-webhook condition met
++ k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
++ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s
+deployment.apps/kueue-controller-manager condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-webhook-service serverside-applied
+certificate.cert-manager.io/gpu-platform-control-plane-serving-cert serverside-applied
+issuer.cert-manager.io/gpu-platform-control-plane-selfsigned-issuer serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/gpu-platform-control-plane-validating-webhook-configuration serverside-applied
+Error from server (InternalError): Internal error occurred: failed calling webhook "mdeployment.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-apps-v1-deployment?timeout=10s": dial tcp <cluster-ip>:443: connect: connection refused
+  apply <work>/operator.yaml failed (attempt 1), retrying
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-webhook-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+certificate.cert-manager.io/gpu-platform-control-plane-serving-cert serverside-applied
+issuer.cert-manager.io/gpu-platform-control-plane-selfsigned-issuer serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/gpu-platform-control-plane-validating-webhook-configuration serverside-applied
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:grpc-release-rh-2e58a47e7395
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
++ k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=300s
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+
+===== 1c. two tenants, each with its own namespace (21:13:55) =====
+namespace/relrh-serving serverside-applied
+namespace/other-serving serverside-applied
+gpuquotapolicy.platform.lkhun9311.github.io/relrh-quota serverside-applied
+gpuquotapolicy.platform.lkhun9311.github.io/other-quota serverside-applied
+pod/webhook-probe
+  webhooks_answer: true
+
+===== 2. deploy the control API with its RBAC (21:13:55) =====
+serviceaccount/control-api created
+secret/control-api-db created
+secret/control-api-config created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
++ k -n grpc-release-api-20261222211217-27828 rollout status deploy/postgres --timeout=300s
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
++ k -n grpc-release-api-20261222211217-27828 rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (21:14:12) =====
+inferencedeployment.platform.lkhun9311.github.io/chat-rh created
+r1 Ready at generation 1
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+
+===== 4. writes the tenant rule refuses (21:14:16) =====
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  refused_writes_left_the_object_unchanged: true
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+  unowned_object_read_and_not_written: true
++ k -n relrh-serving label inferencedeployment chat-rh platform.lkhun9311.github.io/release-owner=control-api
+inferencedeployment.platform.lkhun9311.github.io/chat-rh labeled
+  owner_label_moved_no_generation: true
+
+===== 5. tenant-read: t-viewer in relrh-serving (21:14:23) =====
+Handling connection for 39091
+  tenant_read_matches_controller: true
+
+===== 6. release r2 through the API as t-admin and follow it (21:14:24) =====
+Handling connection for 39091
+  release_states: ["PROGRESSING","PROGRESSING","READY"]
+  release_ready_at_generation: 2
+
+===== 7. roll back through the API as t-admin and follow it (21:14:27) =====
+Handling connection for 39091
+  rollback_states: ["PROGRESSING","PROGRESSING","READY"]
+  rollback_ready_at_generation: 3
+
+===== 8. the history is one deep (21:14:30) =====
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  second_rollback_refused: true
+
+===== 9. a release decided on a generation the object has left (21:14:31) =====
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  stale_release_aborted: true
+
+===== 10. a retry after the API was killed (21:14:32) =====
+Handling connection for 39091
+pod/control-api-85bff88d78-6q6fd condition met
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+  the container was restarted: 1 -> 2
+Handling connection for 39091
+  retry_after_crash_wrote_once: true
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  reused_id_refused: true
+
+===== 11. the API is killed as soon as the write is seen (21:14:53) =====
+Handling connection for 39091
+E1223 06:14:54.192674 4144480 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod 4f481c221be2a6e18517efb91fc2e09f92914ad6d509b088d4f56b83b25b606e, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-06c75227-8448-0ff8-b947-7d92a9093448\": writeto tcp4 127.0.0.1:59204->127.0.0.1:9090: read tcp4 127.0.0.1:59204->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+pod/control-api-85bff88d78-6q6fd condition met
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+  killed_call_had_been_answered: true
+Handling connection for 39091
+  retry_of_a_killed_call_wrote_once: true
+
+===== 12. one operation sent to two replicas at once (21:15:23) =====
++ k -n grpc-release-api-20261222211217-27828 scale deploy/control-api --replicas=2
+deployment.apps/control-api scaled
++ k -n grpc-release-api-20261222211217-27828 rollout status deploy/control-api --timeout=180s
+Waiting for deployment "control-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 of 2 updated replicas are available...
+deployment "control-api" successfully rolled out
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Forwarding from 127.0.0.1:39092 -> 9090
+Forwarding from [::1]:39092 -> 9090
+Handling connection for 39091
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39091
+Handling connection for 39092
+Handling connection for 39091
+Handling connection for 39091
+  two_replicas_wrote_once: true
+
+===== 13. every call so far has one completed record (21:15:31) =====
+  every_call_recorded_once: true
+
+===== 14. the API is killed between the write and its outcome (21:15:31) =====
++ k -n grpc-release-api-20261222211217-27828 scale deploy/control-api --replicas=1
+deployment.apps/control-api scaled
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+Handling connection for 39091
+  killed_call_left_only_its_intent: true
+pod/control-api-85bff88d78-6q6fd condition met
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+Handling connection for 39091
+  retry_after_a_lost_answer_wrote_once: true
+
+===== 15. updates that did not land, and one that cannot be told (21:16:35) =====
+inferencedeployment.platform.lkhun9311.github.io/chat-edited created
++ k -n relrh-serving label inferencedeployment chat-edited platform.lkhun9311.github.io/release-owner=control-api
+inferencedeployment.platform.lkhun9311.github.io/chat-edited labeled
++ k patch clusterrole grpc-release-api-20261222211217-27828 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get"]}]
+clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 patched
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
++ k patch clusterrole grpc-release-api-20261222211217-27828 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]
+clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 patched
+  forbidden_update_recorded_at_once: true
++ k apply -f <work>/no-answer.yaml
+validatingwebhookconfiguration.admissionregistration.k8s.io/no-answer created
+Error from server (InternalError): Internal error occurred: failed calling webhook "no-answer.grpc-rehearse.lkhun9311.github.io": failed to call webhook: Post "https://no-answer.relrh-serving.svc:443/?timeout=2s": service "no-answer" not found
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
++ k delete validatingwebhookconfiguration no-answer
+validatingwebhookconfiguration.admissionregistration.k8s.io "no-answer" deleted
+inferencedeployment.platform.lkhun9311.github.io/chat-edited patched
+
+===== 16. the reconciler completes the three open calls from the objects (21:16:42) =====
+  killed_call_settled_as: "APPLIED"
+  refused_update_settled_as: "NOT_APPLIED"
+  edited_object_settled_as: "UNDECIDABLE"
+  every_call_completed_once: true
+
+===== 17. verdict and cleanup (21:17:58) =====
+{
+  "target": "throwaway",
+  "commit": "2e58a47e73950cf1d3eecf9e8d0ef1c7c71f940d",
+  "webhooks_answer": true,
+  "refused_writes_left_the_object_unchanged": true,
+  "unowned_object_read_and_not_written": true,
+  "owner_label_moved_no_generation": true,
+  "tenant_read_matches_controller": true,
+  "release_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "release_ready_at_generation": 2,
+  "rollback_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "rollback_ready_at_generation": 3,
+  "second_rollback_refused": true,
+  "stale_release_aborted": true,
+  "retry_after_crash_wrote_once": true,
+  "reused_id_refused": true,
+  "killed_call_had_been_answered": true,
+  "retry_of_a_killed_call_wrote_once": true,
+  "two_replicas_wrote_once": true,
+  "every_call_recorded_once": true,
+  "killed_call_left_only_its_intent": true,
+  "retry_after_a_lost_answer_wrote_once": true,
+  "forbidden_update_recorded_at_once": true,
+  "killed_call_settled_as": "APPLIED",
+  "refused_update_settled_as": "NOT_APPLIED",
+  "edited_object_settled_as": "UNDECIDABLE",
+  "every_call_completed_once": true
+}
++ kc --request-timeout=20s delete clusterrolebinding.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 --ignore-not-found --wait=false
+clusterrolebinding.rbac.authorization.k8s.io "grpc-release-api-20261222211217-27828" deleted
++ kc --request-timeout=20s delete clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261222211217-27828 --ignore-not-found --wait=false
+clusterrole.rbac.authorization.k8s.io "grpc-release-api-20261222211217-27828" deleted
++ kc --request-timeout=20s delete namespace/grpc-release-api-20261222211217-27828 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261222211217-27828" deleted
++ kc --request-timeout=20s delete namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io -l grpc-rehearse.lkhun9311.github.io/run=20261222211217-27828 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261222211217-27828" deleted
+6a4e242c5d570d101a374ce4f63a0a8228da96771c99b9c94bc3db1b6f1d8d89
+cluster grpc-release-20261222211217-27828 deleted
+PASS: hack/model-release/grpc-runs/20261222211217-27828-tenant

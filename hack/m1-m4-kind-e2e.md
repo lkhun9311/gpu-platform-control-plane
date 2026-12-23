@@ -76,8 +76,9 @@ worth naming because none is obvious from the manifests:
   independent of a dependency and still need it installed to be observed at all.
 
 - **The operator image is overridden on the live Deployment.**
-  `config/manager/kustomization.yaml` pins the operator to an ECR digest that `ci.yml`
-  rewrites on every publish, and `kind` has no credentials for that registry. The pin's
+  `config/manager/kustomization.yaml` carries a placeholder image, which the `deploy`
+  branch replaces with an ECR digest, and `kind` can pull neither (until 2026-12-22 the
+  digest was pinned on this branch, by `ci.yml` on every publish). The pin's
   own comment says the local path is meant to override it — via `make deploy`, which
   rewrites the committed kustomization, and this run must not do that, because the tree
   it installs from is the thing being evidenced. `kubectl set image` on the live object

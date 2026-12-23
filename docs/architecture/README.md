@@ -50,5 +50,5 @@ Illustrates the usage and billing part of [docs/19_PROJECT_RECORD.md](../19_PROJ
 
 [![GitOps delivery and cost safety](E-gitops-delivery-and-cost-safety.png)](E-gitops-delivery-and-cost-safety.svg)
 
-Delivery from main through image scan, ECR and a digest pin to Argo CD, rollback by revert, the Terraform roots, and the guards that stop every paid GPU.
+Delivery from main through image scan, ECR and a digest pin on the `deploy` branch to Argo CD, rollback by revert, the Terraform roots, and the guards that stop every paid GPU.
 Illustrates [docs/09_AWS_INFRA_ARCHITECTURE.md](../09_AWS_INFRA_ARCHITECTURE.md).

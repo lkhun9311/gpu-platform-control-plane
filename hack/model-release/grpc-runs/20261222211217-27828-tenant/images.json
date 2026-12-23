@@ -1,0 +1,17 @@
+[
+  {
+    "name": "control-api",
+    "image": "docker.io/library/control-api:grpc-release-rh-2e58a47e7395",
+    "imageID": "docker.io/library/import-2026-12-22@sha256:96507e3217821cbee26c347143b0ef28d338fc98a27c00256fe0beea41c18144"
+  },
+  {
+    "name": "manager",
+    "image": "docker.io/library/controller:grpc-release-rh-2e58a47e7395",
+    "imageID": "docker.io/library/import-2026-12-22@sha256:99a91ea3b07512bfec20ccf9a300b0ac010b9a0d0d65b9f10fa901e6877c519d"
+  },
+  {
+    "name": "postgres",
+    "image": "docker.io/library/postgres:16-alpine",
+    "imageID": "docker.io/library/postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
+  }
+]

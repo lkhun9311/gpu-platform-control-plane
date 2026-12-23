@@ -71,7 +71,7 @@ class KubernetesAdaptersTest {
         objects.resource(changed).update()
 
         val next = ModelRelease("r2", "stub://chat/r2", "engine:v1", "b".repeat(40))
-        assertThatThrownBy { adapter.write(read, next, read.serving()) {} }.isInstanceOf(ConcurrentReleaseException::class.java)
+        assertThatThrownBy { adapter.write(read, next, read.serving(), null, "attempt-1") {} }.isInstanceOf(ConcurrentReleaseException::class.java)
     }
 
     /**
@@ -125,7 +125,7 @@ class KubernetesAdaptersTest {
                 val read = adapter.find("serving-a", "chat").orElseThrow()
                 val before = busy.requestCount
                 val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
-                assertThatThrownBy { adapter.write(read, next, read.serving()) {} }
+                assertThatThrownBy { adapter.write(read, next, read.serving(), null, "attempt-1") {} }
                     .isInstanceOf(ClusterUnavailableException::class.java)
                 // One GET re-reads the object, and one PUT is the write itself.
                 assertThat(busy.requestCount - before).isEqualTo(2)
@@ -165,7 +165,7 @@ class KubernetesAdaptersTest {
                 val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
                 val started = System.nanoTime()
                 val deadline = started + TimeUnit.MILLISECONDS.toNanos(500)
-                assertThatThrownBy { CallDeadline.within(deadline) { adapter.write(read, next, read.serving()) {} } }
+                assertThatThrownBy { CallDeadline.within(deadline) { adapter.write(read, next, read.serving(), null, "attempt-1") {} } }
                 val tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                 // Well under the apiserver's five seconds, with room for a slow test machine past the half second.
                 assertThat(tookMillis).isLessThan(2_500)
@@ -209,7 +209,7 @@ class KubernetesAdaptersTest {
                     // Drains the read.
                 }
                 val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
-                assertThatThrownBy { adapter.write(read, next, read.serving()) {} }
+                assertThatThrownBy { adapter.write(read, next, read.serving(), null, "attempt-1") {} }
                 val puts = mutableListOf<String?>()
                 while (true) {
                     val req = busy.takeRequest(500, TimeUnit.MILLISECONDS) ?: break
@@ -249,7 +249,7 @@ class KubernetesAdaptersTest {
         val next = ModelRelease("r2", "stub://chat/r2", "engine:v1", "")
         try {
             // ClusterCalls reads an interrupt anywhere in the cause chain as the deadline, so that is what is asserted.
-            assertThatThrownBy { adapter.write(read, next, read.serving()) { Thread.currentThread().interrupt() } }
+            assertThatThrownBy { adapter.write(read, next, read.serving(), null, "attempt-1") { Thread.currentThread().interrupt() } }
                 .satisfies({ t -> assertThat(generateSequence(t) { it.cause }.any { it is InterruptedException }).isTrue() })
         } finally {
             // The flag is cleared so it does not reach the next test on this thread.

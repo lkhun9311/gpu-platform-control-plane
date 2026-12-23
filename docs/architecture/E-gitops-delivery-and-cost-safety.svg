@@ -312,7 +312,7 @@
 <text id="t15" x="848" y="207" text-anchor="middle" style="font-size:12px;fill:#545B64">immutable tags</text>
 <use href="#i-5" x="1016" y="128" width="48" height="48"/>
 <text id="t16" x="1040" y="191" text-anchor="middle">Digest pin</text>
-<text id="t17" x="1040" y="207" text-anchor="middle" style="font-size:12px;fill:#545B64">commit to main</text>
+<text id="t17" x="1040" y="207" text-anchor="middle" style="font-size:12px;fill:#545B64">commit to deploy</text>
 <use href="#i-6" x="1208" y="128" width="48" height="48"/>
 <text id="t18" x="1232" y="191" text-anchor="middle">Argo CD</text>
 <text id="t19" x="1232" y="207" text-anchor="middle" style="font-size:12px;fill:#545B64">root app</text>
