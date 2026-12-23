@@ -130,3 +130,81 @@ deploy_pin_holds_main() {
   esac
   return "$rc"
 }
+
+# deploy_launch_gate HEAD: origin's deploy branch deploys main's tip and runs HEAD's images and CRDs, or the reason not.
+# A paid study calls it before it buys anything, from the checkout it launches.
+# Argo CD deploys the operator, the gateway and the CRDs from deploy, which CI moves only once a main commit's images
+# exist, so a launch soon after a promotion would otherwise buy cards for a cluster running the build before.
+# Image inputs and CRDs are compared rather than commits, so a launch from a documentation commit above main still passes.
+# The deployed CRD must carry spec.routing, which every routing and pool study sets, and which their runners could
+# otherwise only read from the cluster after the cards were billing.
+deploy_launch_gate() {
+  local head="$1" main deploy why rc=0 crd=config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml
+  head="$(git rev-parse --verify -q "$head^{commit}")" || {
+    echo "the launching commit '$1' is not in this checkout"
+    return 1
+  }
+  why="$(timeout 60 git ls-remote --heads origin main deploy 2>&1)" || {
+    echo "could not read origin's main and deploy: ${why:0:200}"
+    return 1
+  }
+  main="$(awk '$2 == "refs/heads/main" { print $1 }' <<<"$why")"
+  deploy="$(awk '$2 == "refs/heads/deploy" { print $1 }' <<<"$why")"
+  [[ -n "$main" ]] || {
+    echo "origin has no main branch"
+    return 1
+  }
+  [[ -n "$deploy" ]] || {
+    echo "origin has no deploy branch, so Argo CD has no images to run; promote to main and let CI record a deployment first"
+    return 1
+  }
+  # This fetches the advertised tip, which every read of the branch below needs, since ls-remote names it without its objects.
+  why="$(deploy_pin_holds_main "$main" "$deploy" 2>&1)" || {
+    echo "the deploy branch at $deploy: $why"
+    return 1
+  }
+  # A deploy branch seeded at main holds main and matches its source, yet pins the .invalid placeholders.
+  # Argo CD would then pull no image at all, so the branch's own two pins must be digests.
+  local file
+  for file in "$DEPLOY_PIN_OPERATOR_FILE" "$DEPLOY_PIN_GATEWAY_FILE"; do
+    why="$(git show "$deploy:$file" 2>&1 | deploy_pin_read 2>&1)" || {
+      echo "the deploy branch at $deploy pins no deployable image in $file: ${why:0:200}"
+      return 1
+    }
+  done
+  git diff --quiet "$deploy" "$head" -- "${DEPLOY_IMAGE_INPUTS[@]}" config/crd || rc=$?
+  ((rc <= 1)) || {
+    echo "could not compare the deploy branch with $head"
+    return 1
+  }
+  ((rc == 0)) || {
+    echo "the deploy branch's images and CRDs are not built from this checkout's source ($head); launch from what main deployed"
+    return 1
+  }
+  git show "$deploy:$crd" 2>/dev/null | python3 -c '
+import sys, yaml
+props = yaml.safe_load(sys.stdin)["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
+sys.exit(0 if "routing" in props else 1)' || {
+    echo "the InferenceDeployment CRD on the deploy branch at $deploy has no spec.routing, or could not be read"
+    return 1
+  }
+  echo "the deploy branch at $deploy deploys main's $main and runs this checkout's images and CRDs"
+}
+
+# deploy_still_at SHA: origin's deploy branch still points at SHA, the commit deploy_launch_gate passed, or the reason not.
+# The gate runs before the cluster is built, and Argo CD follows the branch rather than that commit, so a promotion or a
+# rollback recorded while the cluster comes up would have the cards measure a build nobody checked.
+# A session calls this just before each GPU purchase and refuses when the branch moved or could not be read.
+deploy_still_at() {
+  local out now
+  out="$(timeout 60 git ls-remote --heads origin deploy 2>&1)" || {
+    echo "could not read origin's deploy branch: ${out:0:200}"
+    return 1
+  }
+  now="$(awk '$2 == "refs/heads/deploy" { print $1 }' <<<"$out")"
+  [[ "$now" == "$1" ]] || {
+    echo "the deploy branch moved from $1 to ${now:-nothing} after the launch gate passed; launch again so the gate reads it"
+    return 1
+  }
+  echo "the deploy branch still points at $1, the commit the launch gate passed"
+}

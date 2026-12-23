@@ -9,11 +9,19 @@ Sessions 2 and 3 are included, so the contract's minimum of two is met.
 Both sessions: one g5.xlarge (one A10G 24 GB) Spot instance in ap-northeast-2d, `Qwen/Qwen2.5-3B-Instruct` at the pinned revision, the pinned vLLM v0.27.1 image, the `v0.27.1-a10g` profile with prefix caching off, 512 input tokens and exactly 128 output tokens per request, open-loop Poisson arrivals, a 60 s request timeout (CONTRACT.md section 1).
 The engine ran without the gateway; nothing here is a latency through the gateway.
 
+**Correction, 2026-12-23.**
+The two columns headed "Completed req/s" and "Output tok/s" in the pilot and cycle tables are by arrival, as the conventions below already said, and were headed as if they were the card's throughput.
+For the 10 req/s rung and the overload and recovery stages they are not: the overload row's 12.03 req/s and 1,540.3 tok/s are the arrivals of a 90 s window whose requests kept finishing after it, while the client received about 1,080 tok/s inside it (at most 1,170.5 counting every request with any content in the window), and that stage's p99 TTFT of about 37 s shows the requests were queued.
+The columns are now headed "by arrival" with their values unchanged, and an "Emitted tok/s" column is added beside them.
+No verdict, latency figure, R_sat or recovery time depends on these columns, so none changes.
+
 Conventions:
 
 - Latency is TTFT in milliseconds, **p99 first**, each percentile with the number of completed requests it is computed over, `(n=...)`, by the nearest-rank method.
 - Latency populations are completed requests whose intended arrival lies in the measured window: a pilot rung's last 50 s (its first 10 s excluded), a baseline or saturation stage's last 135 s (its first 15 s excluded), the whole overload (90 s) and recovery (240 s) stages.
-- Completed req/s and output tok/s use the same population, divided by the same window length; a request counts toward the stage it arrived in even if it completed later (CONTRACT.md section 2).
+- Completed req/s and output tok/s **by arrival** use the same population, divided by the same window length; a request counts toward the stage it arrived in even if it completed later (CONTRACT.md section 2).
+  While a step keeps up with its arrivals this is the card's output; when it does not, it is the offered load that eventually completed, and it exceeds what the card produced in the window.
+- **Emitted tok/s** is an estimate of the tokens emitted inside the measured window, from every completed request of the replay, each request's tokens placed evenly between its first and last content event as the replay client received them; requests crossing the window's edges make it differ from the by-arrival rate by a few percent even in a stable rung; it is computed by [`cost/cost_per_token.py`](cost/cost_per_token.py) and listed with its bounds in [`cost/REPORT.md`](cost/REPORT.md).
 - Engine and GPU peaks are the largest of the 1 s samples inside the stage's span, so a spike shorter than a second can be missed; the sample count is given.
 - KV usage is the engine's `vllm:kv_cache_usage_perc` gauge, shown as a percentage.
 
@@ -22,20 +30,20 @@ Conventions:
 The ladder is 3, 4, 5, 6, 8, 10, ... req/s, 60 s per rung, and stops at the first unstable rung.
 A rung is stable when S1 (completed / sent >= 0.99), S2 (p99 TTFT <= 2,000 ms with n >= 100) and S3 (no TTFT growth from the first to the last third of the window) all hold.
 
-| Rung | Rate | Session | Sent = completed | Completion | TTFT p99 | TTFT p90 | TTFT p50 | Completed req/s | Output tok/s | Stable |
-|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | 3 req/s | S2 | 122 | 1.0 | 230.5 (n=122) | 148.5 (n=122) | 98.7 (n=122) | 2.44 | 312.3 | yes |
-| 1 | 3 req/s | S3 | 122 | 1.0 | 228.0 (n=122) | 144.9 (n=122) | 99.0 (n=122) | 2.44 | 312.3 | yes |
-| 2 | 4 req/s | S2 | 189 | 1.0 | 279.0 (n=189) | 179.1 (n=189) | 124.1 (n=189) | 3.78 | 483.8 | yes |
-| 2 | 4 req/s | S3 | 189 | 1.0 | 276.5 (n=189) | 182.6 (n=189) | 125.3 (n=189) | 3.78 | 483.8 | yes |
-| 3 | 5 req/s | S2 | 235 | 1.0 | 232.5 (n=235) | 177.1 (n=235) | 119.2 (n=235) | 4.70 | 601.6 | yes |
-| 3 | 5 req/s | S3 | 235 | 1.0 | 230.4 (n=235) | 182.1 (n=235) | 116.4 (n=235) | 4.70 | 601.6 | yes |
-| 4 | 6 req/s | S2 | 318 | 1.0 | 292.2 (n=318) | 223.9 (n=318) | 150.1 (n=318) | 6.36 | 814.1 | yes |
-| 4 | 6 req/s | S3 | 318 | 1.0 | 297.5 (n=318) | 220.8 (n=318) | 150.6 (n=318) | 6.36 | 814.1 | yes |
-| 5 | 8 req/s | S2 | 385 | 1.0 | 1,688.9 (n=385) | 947.0 (n=385) | 197.7 (n=385) | 7.70 | 985.6 | yes |
-| 5 | 8 req/s | S3 | 385 | 1.0 | 1,643.6 (n=385) | 898.6 (n=385) | 193.3 (n=385) | 7.70 | 985.6 | yes |
-| 6 | 10 req/s | S2 | 533 | 1.0 | 15,142.3 (n=533) | 14,510.6 (n=533) | 7,549.2 (n=533) | 10.66 | 1,364.5 | no: S2, S3 |
-| 6 | 10 req/s | S3 | 533 | 1.0 | 15,239.9 (n=533) | 14,616.0 (n=533) | 7,572.1 (n=533) | 10.66 | 1,364.5 | no: S2, S3 |
+| Rung | Rate | Session | Sent = completed | Completion | TTFT p99 | TTFT p90 | TTFT p50 | Completed req/s by arrival | Output tok/s by arrival | Emitted tok/s | Stable |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | 3 req/s | S2 | 122 | 1.0 | 230.5 (n=122) | 148.5 (n=122) | 98.7 (n=122) | 2.44 | 312.3 | 315.5 | yes |
+| 1 | 3 req/s | S3 | 122 | 1.0 | 228.0 (n=122) | 144.9 (n=122) | 99.0 (n=122) | 2.44 | 312.3 | 315.5 | yes |
+| 2 | 4 req/s | S2 | 189 | 1.0 | 279.0 (n=189) | 179.1 (n=189) | 124.1 (n=189) | 3.78 | 483.8 | 479.8 | yes |
+| 2 | 4 req/s | S3 | 189 | 1.0 | 276.5 (n=189) | 182.6 (n=189) | 125.3 (n=189) | 3.78 | 483.8 | 479.6 | yes |
+| 3 | 5 req/s | S2 | 235 | 1.0 | 232.5 (n=235) | 177.1 (n=235) | 119.2 (n=235) | 4.70 | 601.6 | 615.1 | yes |
+| 3 | 5 req/s | S3 | 235 | 1.0 | 230.4 (n=235) | 182.1 (n=235) | 116.4 (n=235) | 4.70 | 601.6 | 615.1 | yes |
+| 4 | 6 req/s | S2 | 318 | 1.0 | 292.2 (n=318) | 223.9 (n=318) | 150.1 (n=318) | 6.36 | 814.1 | 840.4 | yes |
+| 4 | 6 req/s | S3 | 318 | 1.0 | 297.5 (n=318) | 220.8 (n=318) | 150.6 (n=318) | 6.36 | 814.1 | 840.2 | yes |
+| 5 | 8 req/s | S2 | 385 | 1.0 | 1,688.9 (n=385) | 947.0 (n=385) | 197.7 (n=385) | 7.70 | 985.6 | 1,008.6 | yes |
+| 5 | 8 req/s | S3 | 385 | 1.0 | 1,643.6 (n=385) | 898.6 (n=385) | 193.3 (n=385) | 7.70 | 985.6 | 1,008.2 | yes |
+| 6 | 10 req/s | S2 | 533 | 1.0 | 15,142.3 (n=533) | 14,510.6 (n=533) | 7,549.2 (n=533) | 10.66 | 1,364.5 | 1,082.6 | no: S2, S3 |
+| 6 | 10 req/s | S3 | 533 | 1.0 | 15,239.9 (n=533) | 14,616.0 (n=533) | 7,572.1 (n=533) | 10.66 | 1,364.5 | 1,080.7 | no: S2, S3 |
 
 No request was rejected or failed in any rung of either session; every sent request completed.
 At 10 req/s S2 failed (p99 TTFT 15,142.3 ms in S2 and 15,239.9 ms in S3, over 2,000 ms) and S3 failed (last-third median TTFT 13,409.1 ms against a limit of 2.0 x 4,629.6 + 100 ms in S2; 13,512.4 ms against 2.0 x 4,647.0 + 100 ms in S3).
@@ -64,16 +72,16 @@ The cycle that followed ran baseline and recovery at `R_low` 2 req/s, saturation
 
 One replay of one trace (seed 6750), the rate changing at the stage boundaries with no gap.
 
-| Stage | Rate | Session | Planned = sent = completed | Completion | TTFT p99 | TTFT p90 | TTFT p50 | Completed req/s | Output tok/s |
-|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
-| Baseline | 2 req/s | S2 | 261 | 1.0 | 245.6 (n=261) | 141.1 (n=261) | 96.7 (n=261) | 1.93 | 247.5 |
-| Baseline | 2 req/s | S3 | 261 | 1.0 | 235.6 (n=261) | 139.9 (n=261) | 96.7 (n=261) | 1.93 | 247.5 |
-| Saturation | 8 req/s | S2 | 1,095 | 1.0 | 3,698.1 (n=1,095) | 3,134.4 (n=1,095) | 541.9 (n=1,095) | 8.11 | 1,038.2 |
-| Saturation | 8 req/s | S3 | 1,095 | 1.0 | 3,547.6 (n=1,095) | 2,991.1 (n=1,095) | 499.7 (n=1,095) | 8.11 | 1,038.2 |
-| Overload | 12 req/s | S2 | 1,083 | 1.0 | 36,833.2 (n=1,083) | 33,604.2 (n=1,083) | 18,629.4 (n=1,083) | 12.03 | 1,540.3 |
-| Overload | 12 req/s | S3 | 1,083 | 1.0 | 36,968.1 (n=1,083) | 33,636.2 (n=1,083) | 18,647.7 (n=1,083) | 12.03 | 1,540.3 |
-| Recovery | 2 req/s | S2 | 477 | 1.0 | 30,527.9 (n=477) | 10,071.6 (n=477) | 100.3 (n=477) | 1.99 | 254.4 |
-| Recovery | 2 req/s | S3 | 477 | 1.0 | 30,586.7 (n=477) | 10,254.6 (n=477) | 100.2 (n=477) | 1.99 | 254.4 |
+| Stage | Rate | Session | Planned = sent = completed | Completion | TTFT p99 | TTFT p90 | TTFT p50 | Completed req/s by arrival | Output tok/s by arrival | Emitted tok/s |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline | 2 req/s | S2 | 261 | 1.0 | 245.6 (n=261) | 141.1 (n=261) | 96.7 (n=261) | 1.93 | 247.5 | 249.5 |
+| Baseline | 2 req/s | S3 | 261 | 1.0 | 235.6 (n=261) | 139.9 (n=261) | 96.7 (n=261) | 1.93 | 247.5 | 249.6 |
+| Saturation | 8 req/s | S2 | 1,095 | 1.0 | 3,698.1 (n=1,095) | 3,134.4 (n=1,095) | 541.9 (n=1,095) | 8.11 | 1,038.2 | 1,048.1 |
+| Saturation | 8 req/s | S3 | 1,095 | 1.0 | 3,547.6 (n=1,095) | 2,991.1 (n=1,095) | 499.7 (n=1,095) | 8.11 | 1,038.2 | 1,050.0 |
+| Overload | 12 req/s | S2 | 1,083 | 1.0 | 36,833.2 (n=1,083) | 33,604.2 (n=1,083) | 18,629.4 (n=1,083) | 12.03 | 1,540.3 | 1,080.0 |
+| Overload | 12 req/s | S3 | 1,083 | 1.0 | 36,968.1 (n=1,083) | 33,636.2 (n=1,083) | 18,647.7 (n=1,083) | 12.03 | 1,540.3 | 1,077.1 |
+| Recovery | 2 req/s | S2 | 477 | 1.0 | 30,527.9 (n=477) | 10,071.6 (n=477) | 100.3 (n=477) | 1.99 | 254.4 | 437.2 |
+| Recovery | 2 req/s | S3 | 477 | 1.0 | 30,586.7 (n=477) | 10,254.6 (n=477) | 100.2 (n=477) | 1.99 | 254.4 | 437.4 |
 
 No request was rejected or failed in any stage of either session, the overload stage included: every request sent at 12 req/s completed within the 60 s timeout, with the latency shown.
 The recovery stage's p99 and p90 include the requests that arrived while the overload's queue was still draining; the recovery rule below reads that stage by 20 s windows instead.
@@ -151,12 +159,17 @@ The GPU's utilization peaked at 95 to 97% at every rate, including 3 req/s, so t
 
 `$ per 1M = hourly price / (completed output tok/s x 3,600) x 1,000,000`, for the baseline stage and the 8 req/s saturation stage.
 
-| Session | Stage | Output tok/s | At the recorded Spot price, $0.5895/h | At the runner's all-in cap, $0.7683/h |
-|---|---|---:|---:|---:|
-| S2 | Baseline, 2 req/s | 247.47 | $0.6617 | $0.8624 |
-| S2 | Saturation, 8 req/s | 1,038.22 | $0.1577 | $0.2056 |
-| S3 | Baseline, 2 req/s | 247.47 | $0.6617 | $0.8624 |
-| S3 | Saturation, 8 req/s | 1,038.22 | $0.1577 | $0.2056 |
+| Session | Stage | Output tok/s by arrival | At the recorded Spot price, $0.5895/h | At the runner's all-in cap, $0.7683/h | Emitted tok/s | Emitted, Spot | Emitted, all-in cap |
+|---|---|---:|---:|---:|---:|---:|---:|
+| S2 | Baseline, 2 req/s | 247.47 | $0.6617 | $0.8624 | 249.5 | $0.6562 | $0.8552 |
+| S2 | Saturation, 8 req/s | 1,038.22 | $0.1577 | $0.2056 | 1,048.1 | $0.1562 | $0.2036 |
+| S3 | Baseline, 2 req/s | 247.47 | $0.6617 | $0.8624 | 249.6 | $0.6561 | $0.8551 |
+| S3 | Saturation, 8 req/s | 1,038.22 | $0.1577 | $0.2056 | 1,050.0 | $0.1560 | $0.2033 |
+
+**Correction, 2026-12-23.**
+The three "emitted" columns are new, from [`cost/REPORT.md`](cost/REPORT.md); the by-arrival figures are unchanged.
+For these two stages the two differ by 1% or less ($0.6617 against $0.6562 and $0.6561, $0.1577 against $0.1562 and $0.1560), so neither row's reading changes.
+They differ where a step did not keep up: the cost report's overload row was $0.1063 by arrival and is $0.1516 (S2) and $0.1520 (S3) as emitted, its 10 req/s rung $0.1200 against $0.1513 and $0.1515, and its recovery row $0.6437 against $0.3745 and $0.3744, because the recovery window emitted the overload's backlog.
 
 - **Population.** The output tokens are the engine's `completion_tokens` of the completed requests whose intended arrival lies in the stage's 135 s measured window (261 requests in baseline, 1,095 in saturation, 128 tokens each, in both sessions), divided by 135 s.
   A request that arrived in the window and completed after it, during the next stage or the final drain, is attributed to the stage it arrived in, so these are tokens per second of the stage's arrivals, not of the GPU's wall-clock output inside the window (CONTRACT.md section 2).

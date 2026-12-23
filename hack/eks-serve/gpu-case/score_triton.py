@@ -45,6 +45,15 @@ def cells(r, sweeps):
             for k in range(1, sweeps + 1)]
 
 
+def figure(j, key, spec):
+    """One figure of a result file for the table, or "-" when the client did not write it.
+
+    A NaN default would print as "nan", which reads as a figure that was measured.
+    """
+    v = j.get(key)
+    return "-" if not isinstance(v, (int, float)) or math.isnan(v) else format(v, spec)
+
+
 def interval(xs):
     """Mean and 95% t interval of xs, or the mean alone when there is one value."""
     m = statistics.fmean(xs)
@@ -152,8 +161,8 @@ def main(d, sweeps=1):
                             results[(label, t, c)] = j
                     print(
                         f"{label} | {t} | {c} | {completed} | {failed} | {j.get('total_input_tokens', '-')} | "
-                        f"{j.get('total_output_tokens', '-')} | {j.get('p50_ttft_ms', float('nan')):.1f} | "
-                        f"{j.get('p99_ttft_ms', float('nan')):.1f} | {j.get('output_throughput', float('nan')):.1f} | "
+                        f"{j.get('total_output_tokens', '-')} | {figure(j, 'p50_ttft_ms', '.1f')} | "
+                        f"{figure(j, 'p99_ttft_ms', '.1f')} | {figure(j, 'output_throughput', '.1f')} | "
                         f"{ready.get(t, '?')} | {'; '.join(notes)}"
                     )
                 # Both clients use the same seed and tokenizer, so the two servers must have been sent the same prompts.
