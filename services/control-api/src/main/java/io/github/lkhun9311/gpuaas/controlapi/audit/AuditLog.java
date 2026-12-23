@@ -33,9 +33,10 @@ public class AuditLog {
 
     /**
      * The advisory lock every append takes: the bytes of "auditlog" as a number, so it is stable and names its use.
-     * Any other writer of audit_log must take it before its insert, or the order below does not hold.
+     * Any other writer of audit_log must take it in its insert the same way, or the order below does not hold;
+     * AuditPagingTest reads the sources for an insert that does not.
      */
-    static final long APPEND_LOCK = 0x61756469746c6f67L;
+    public static final long APPEND_LOCK = 0x61756469746c6f67L;
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
