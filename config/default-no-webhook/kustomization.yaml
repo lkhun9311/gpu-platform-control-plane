@@ -39,6 +39,9 @@ resources:
 components:
 - ../metrics-component
 
+# The optional patches below need this key once any of them is uncommented.
+# Without it they would read as entries of the components list above.
+#patches:
 # Uncomment the patches line if you enable Metrics and CertManager
 # [METRICS-WITH-CERTS] To enable metrics protected with certManager, uncomment the following line.
 # This patch will protect the metrics with certManager self-signed certs.
