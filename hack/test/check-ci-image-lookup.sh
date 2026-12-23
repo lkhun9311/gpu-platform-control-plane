@@ -78,7 +78,11 @@ step() {
 pushed() { grep -qE '^(make docker-push|docker push)' "$CALLS"; }
 for id in build build_gateway; do
   [[ -s "$work/$id.sh" ]] || { bad "$id: the step was not found in the workflow"; continue; }
+  # Each step must ask about its own repository: the operator's digest reused for the gateway would publish the wrong image.
+  case "$id" in build) repo=op ;; build_gateway) repo=gw ;; esac
   step "$id" found
+  grep -q -- "--repository-name $repo --image-ids imageTag=abc123" "$CALLS" \
+    && ok "$id: the lookup asks about $repo at this commit" || bad "$id: the lookup asked: $(cat "$CALLS")"
   [[ $rc == 0 ]] && ! pushed && grep -qx "digest=$DIGEST" "$work/output" \
     && ok "$id: a commit already in ECR is reused and nothing is pushed" || bad "$id found: rc=$rc pushed=$(pushed && echo yes || echo no) output=$(cat "$work/output") log=$log"
   step "$id" absent
@@ -92,14 +96,34 @@ for id in build build_gateway; do
     && ok "$id: a lookup that failed for another reason stops before the push" || bad "$id throttled: rc=$rc pushed=$(pushed && echo yes || echo no) log=$log"
 done
 
-# Every ECR call the build makes with the push role must be one the role's policy grants.
-granted=$(awk '/^data "aws_iam_policy_document" "ci_image_push" \{/,/^}/' infra/aws/bootstrap/oidc.tf | grep -oE '"ecr:[A-Za-z]+"' | tr -d '"' | sort -u)
-[[ -n "$granted" ]] || bad "could not read the push role's policy from infra/aws/bootstrap/oidc.tf"
-used=$(grep -hoE '\baws ecr [a-z-]+' hack/ci-image-digest.sh .github/workflows/ci.yml | awk '{print $3}' | sort -u)
+# Every ECR call the build makes with the push role must be one the role's policy allows on both repositories.
+# The policy is read statement by statement with its comments removed, so a grant that is commented out, or that sits
+# in a statement naming one repository, is not counted.
+used=$(grep -hoE '^[^#]*\baws ecr [a-z-]+' hack/ci-image-digest.sh .github/workflows/ci.yml | grep -oE 'aws ecr [a-z-]+' | awk '{print $3}' | sort -u)
 [[ -n "$used" ]] || bad "found no aws ecr call to check, so this check checked nothing"
 for sub in $used; do
   action="ecr:$(sed -E 's/(^|-)([a-z])/\U\2/g' <<<"$sub")"
-  grep -qx "$action" <<<"$granted" && ok "the push role is granted $action" || bad "the build calls aws ecr $sub and the push role is not granted $action"
+  if why=$(python3 - infra/aws/bootstrap/oidc.tf "$action" 2>&1 <<'PY'
+import re, sys
+text = re.sub(r"(#|//).*", "", open(sys.argv[1]).read())
+doc = re.search(r'data "aws_iam_policy_document" "ci_image_push" \{(.*?)\n\}', text, re.S)
+if not doc:
+    sys.exit("the push role's policy document was not found")
+need = {"aws_ecr_repository.operator.arn", "aws_ecr_repository.gateway.arn"}
+for st in re.findall(r"statement \{(.*?)\n  \}", doc.group(1), re.S):
+    actions = re.search(r"actions\s*=\s*\[(.*?)\]", st, re.S)
+    resources = re.search(r"resources\s*=\s*\[(.*?)\]", st, re.S)
+    if not actions or not resources or not re.search(r'effect\s*=\s*"Allow"', st):
+        continue
+    if f'"{sys.argv[2]}"' not in actions.group(1):
+        continue
+    named = {r.strip().strip('"') for r in resources.group(1).split(",") if r.strip()}
+    if need <= named or "*" in named:
+        sys.exit(0)
+    sys.exit(f"it is allowed on {sorted(named)}, not on both repositories")
+sys.exit("no Allow statement names it")
+PY
+  ); then ok "the push role is allowed $action on both repositories"; else bad "the build calls aws ecr $sub and the push role's policy does not cover it: $why"; fi
 done
 # A lookup whose error is thrown away is how the missing grant stayed hidden.
 if grep -nE '^[^#]*aws ecr .*2>/dev/null' .github/workflows/ci.yml hack/ci-image-digest.sh; then bad "an aws ecr call discards its error"; else ok "no aws ecr call discards its error"; fi
