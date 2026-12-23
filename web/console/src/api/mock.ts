@@ -1,11 +1,11 @@
 import type { AuditEvent, DataSource } from "./types";
 
-// No component of this repository records key issue, key revoke or deploy events today.
-// Gateway API keys are entries in a Secret that is edited directly, and the InferenceDeployment controller emits no Kubernetes Events.
-// So the Audit screen has nothing real to read until the Spring management API serves GET /api/v1/audit-events.
+// The control API records key issue, key revoke and tenant creation in its audit_log and serves them to an admin at GET /api/v1/audit.
+// The console does not read it: that endpoint has another row shape and no deploy events, and the console has no control API source yet.
+// So the Audit screen shows example rows until GET /api/v1/audit-events of openapi.yaml is served.
 export const MOCK_AUDIT_SOURCE: DataSource = {
   kind: "mock",
-  via: "No audit store exists yet. These example rows stand in until the management API serves GET /api/v1/audit-events.",
+  via: "The console is not connected to the control API's audit log yet. These example rows stand in until GET /api/v1/audit-events is served.",
 };
 
 // Fixed timestamps keep the fixture from looking like it changes, which a live feed would.
