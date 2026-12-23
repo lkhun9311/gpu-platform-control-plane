@@ -79,7 +79,7 @@ PY
 
 self_test() {
   # An asset that does not match its checksum must fail, or a corrupted download would pass.
-  local tmp b
+  local tmp b compared
   tmp=$(mktemp -d)
   TMPS+=("$tmp")
   for b in 1 2 3; do printf 'not the archive\n' > "$tmp/$ASSET$b.tgz"; done
@@ -94,6 +94,10 @@ self_test() {
   # Any refusal would satisfy the line above, a missing checksum list or verdict included, so the reason is asserted
   # (codex review of ec213973).
   grep -q "does not match $SUMS" "$tmp/out" || fail "self-test: refused for another reason: $(tail -1 "$tmp/out")"
+  # The verifier's one refusal line also covers a list it could not read, so the comparison is read here by itself.
+  # Only a line that names a file and ends in FAILED says that a checksum was compared and differed.
+  compared=$( (cd "$tmp" && sha256sum --check --strict "$OLDPWD/$SUMS") 2>&1 ) || true
+  grep -q ': FAILED$' <<<"$compared" || fail "self-test: no asset was compared with its checksum and found different: $(tail -n 1 <<<"$compared")"
   [ -s "$VERDICT" ] || fail "self-test: the committed verdict $VERDICT is missing"
   say "self-test: altered assets are refused by their checksums -- the check can fail"
 }

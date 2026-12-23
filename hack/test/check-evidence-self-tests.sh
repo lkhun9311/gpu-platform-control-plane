@@ -31,7 +31,15 @@ for s in verify-admission-evidence.sh verify-c3-evidence.sh verify-c3-main-evide
   # A sha256sum that accepts everything: the altered asset passes, and the self-test must say so.
   printf '#!/usr/bin/env bash\nexit 0\n' >"$W/$s/bin/sha256sum"
   out=$(PATH="$W/$s/bin:$PATH" bash "hack/$s" --self-test 2>&1); rc=$?
-  [[ $rc != 0 ]] && ok "$s --self-test fails when the altered asset is accepted" || bad "$s --self-test with a comparison that accepts everything: exit $rc: $(tail -n 1 <<<"$out")"
+  # The altered asset then fails further on, at its unpacking, so the exit status alone would not show that the self-test noticed.
+  [[ $rc != 0 && ( "$out" == *"passed the checksum check"* || "$out" == *"refused for another reason"* ) ]] && ok "$s --self-test fails when the altered asset is accepted, and says the checksum did not refuse it" || bad "$s --self-test with a comparison that accepts everything: exit $rc: $(tail -n 1 <<<"$out")"
+  # A checksum list that is there and cannot be read as one: nothing is compared, and the verifier's refusal reads the same.
+  list=$(sed -n 's/^SUMS=//p' "hack/$s")
+  mkdir -p "$W/$s/garbled/hack" "$W/$s/garbled/$(dirname "$list")"; cp "hack/$s" "$W/$s/garbled/hack/"
+  echo "this is not a checksum list" >"$W/$s/garbled/$list"
+  out=$(cd "$W/$s/garbled" && bash "hack/$s" --self-test 2>&1); rc=$?
+  # The third verifier reads the list's names before it compares, and refuses a garbled one there.
+  [[ $rc != 0 && ( "$out" == *"no asset was compared"* || "$out" == *"refused for another reason"* ) ]] && ok "$s --self-test fails on a checksum list that holds no checksum" || bad "$s --self-test with a garbled list: exit $rc: $(tail -n 1 <<<"$out")"
 done
 [[ $fails == 0 ]] || { echo "$fails check(s) failed"; exit 1; }
 echo "all checks passed"

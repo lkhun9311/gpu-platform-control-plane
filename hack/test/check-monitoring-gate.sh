@@ -14,6 +14,8 @@ PROMTOOL=${PROMTOOL:-./bin/promtool}
 # Not skipped when promtool is absent: a gate that passes without its tool has checked nothing.
 PROMTOOL=$(realpath "$(command -v "$PROMTOOL")" 2>/dev/null) && [[ -x "$PROMTOOL" ]] || { echo "FAIL: promtool not found; set PROMTOOL=/path/to/promtool or run make promtool"; exit 1; }
 export PROMTOOL
+# A DASH or PROM left in the environment would point the checks below at another file or at a running Prometheus.
+unset DASH PROM
 W=$(mktemp -d) && [[ -n "$W" ]] || { echo "FAIL: no scratch directory"; exit 1; }
 trap 'rm -rf "$W"' EXIT
 
@@ -25,6 +27,7 @@ done
 # Read whole into a variable: grep -q would close the pipe at its first match and make would die of it under pipefail.
 whole=$(make -n infra-validate 2>/dev/null)
 grep -q "hack/check-gpu-monitoring.sh" <<<"$whole" && ok "make infra-validate reaches the monitoring target" || bad "make infra-validate does not run the monitoring checks"
+grep -q 'DASH=config/prometheus/operator_dashboard.json .*hack/check-dashboard.sh' <<<"$plan" && ok "the dashboard check is told which dashboard to read" || bad "the dashboard check can inherit DASH and read another dashboard"
 grep -q 'env -u PROM ' <<<"$plan" && ok "the rules check is run with PROM cleared, so the gate asks no running Prometheus" || bad "the rules check can inherit PROM and ask a running Prometheus"
 
 # copy NAME: a copy of what the checks read, to break one thing in.
@@ -64,16 +67,31 @@ PY
 (cd "$W/dash" && bash hack/check-dashboard.sh) >"$W/out" 2>&1 && bad "check-dashboard.sh passes with a metric the source does not export" || ok "check-dashboard.sh fails on a metric the source does not export"
 
 # A rule test whose expectation no longer holds.
+# The file stays a valid rule test: promtool decodes it strictly, and an unknown field would be refused before any rule ran.
 copy unit
 python3 - "$W/unit/config/prometheus/gpu_rules_test.yaml" <<'PY'
-import re, sys
+import sys
+import yaml
 p = sys.argv[1]
-s = open(p).read()
-t, n = re.subn(r"(\n\s+- eval_time: )(\S+)(\n\s+alertname: \S+\n\s+exp_alerts:)(?! \[\])", r"\1\2\3 []\n        ignored:", s, count=1)
-assert n == 1, "no firing expectation found to empty"
-open(p, "w").write(t)
+doc = yaml.safe_load(open(p))
+emptied = 0
+for test in doc["tests"]:
+    for case in test.get("alert_rule_test", []):
+        if case.get("exp_alerts") and not emptied:
+            case["exp_alerts"] = []
+            emptied += 1
+assert emptied == 1, "no firing expectation found to empty"
+yaml.safe_dump(doc, open(p, "w"), sort_keys=False)
 PY
-(cd "$W/unit" && bash hack/check-gpu-monitoring.sh) >"$W/out" 2>&1 && bad "check-gpu-monitoring.sh passes with a rule test that expects no alert where one fires" || ok "check-gpu-monitoring.sh fails when a rule test's expectation is emptied"
+if (cd "$W/unit" && bash hack/check-gpu-monitoring.sh) >"$W/out" 2>&1; then
+  bad "check-gpu-monitoring.sh passes with a rule test that expects no alert where one fires"
+elif grep -q 'exp:\[' "$W/out" && grep -q 'got:\[' "$W/out"; then
+  ok "check-gpu-monitoring.sh fails when a rule test expects no alert where one fires, and promtool names the difference"
+else
+  bad "check-gpu-monitoring.sh failed on the emptied expectation for another reason: $(tail -n 3 "$W/out" | tr '\n' ' ')"
+fi
+# The same holds for the two cases above: the failure must be promtool's or the dashboard check's own, not a broken copy.
+grep -q "gpuplatform_renamed_" <(cd "$W/dash" && bash hack/check-dashboard.sh 2>&1) && ok "the dashboard check names the metric it does not find" || bad "the dashboard check failed without naming the renamed metric"
 
 [[ $fails == 0 ]] || { echo "$fails check(s) failed"; exit 1; }
 echo "all checks passed"
