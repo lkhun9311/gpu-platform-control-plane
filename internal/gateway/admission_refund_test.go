@@ -46,9 +46,9 @@ var _ = Describe("static-cap tokens of a request that is refused after admission
 		a := newStaticCapAdmitter(0, 4096, 4096)
 		Expect(fits(a)).To(BeTrue())
 		Expect(fits(a)).To(BeFalse(), "the bucket should be empty after one long request")
-		refundAdmission(a, long, backend, reasonWithinBudget)
+		refundAdmission(a, long, backend, reasonWithinBudget, time.Now())
 		// A second refund of the same request must not leave room for two.
-		refundAdmission(a, long, backend, reasonWithinBudget)
+		refundAdmission(a, long, backend, reasonWithinBudget, time.Now())
 		Expect(fits(a)).To(BeTrue(), "the refund did not return the tokens")
 		Expect(fits(a)).To(BeFalse(), "the bucket held more than its burst after a refund")
 	})
@@ -59,9 +59,36 @@ var _ = Describe("static-cap tokens of a request that is refused after admission
 		a := newStaticCapAdmitter(0, 8192, 4096)
 		Expect(fits(a)).To(BeTrue())
 		Expect(fits(a)).To(BeTrue())
-		refundAdmission(a, long, backend, reasonWithinBudget)
+		refundAdmission(a, long, backend, reasonWithinBudget, time.Now())
 		Expect(fits(a)).To(BeTrue())
 		Expect(fits(a)).To(BeFalse(), "one refund made room for two requests")
+	})
+
+	// A full bucket spent and refilled while the request waited has its tokens again, and another request may have used them.
+	// Mutation that turns this red: give the whole charge back whatever time has passed.
+	It("keeps back what the bucket regained while the request waited", func() {
+		a := newStaticCapAdmitter(1024, 8192, 4096)
+		now := time.Now()
+		a.now = func() time.Time { return now }
+		spentAt := now
+		Expect(fits(a)).To(BeTrue())
+		// The refill of 4s is the whole charge, so the bucket is full again and serves two requests.
+		now = now.Add(4 * time.Second)
+		Expect(fits(a)).To(BeTrue())
+		Expect(fits(a)).To(BeTrue())
+		refundAdmission(a, long, backend, reasonWithinBudget, spentAt)
+		Expect(fits(a)).To(BeFalse(), "a late refund let more through than the burst")
+	})
+
+	It("gives back the rest of a charge the bucket regained in part", func() {
+		a := newStaticCapAdmitter(1024, 8192, 4096)
+		now := time.Now()
+		a.now = func() time.Time { return now }
+		spentAt := now
+		Expect(fits(a)).To(BeTrue())
+		now = now.Add(time.Second)
+		refundAdmission(a, long, backend, reasonWithinBudget, spentAt)
+		Expect(a.limiterFor(backendKey(backend)).TokensAt(now)).To(BeNumerically("~", 8192, 0.01))
 	})
 
 	// Mutation that turns this red: refund whatever the admit reason was.
@@ -70,13 +97,13 @@ var _ = Describe("static-cap tokens of a request that is refused after admission
 		Expect(fits(a)).To(BeTrue())
 		Expect(fits(a)).To(BeTrue())
 		for _, reason := range []string{reasonBelowThreshold, reasonPremiumTier, ""} {
-			refundAdmission(a, long, backend, reason)
+			refundAdmission(a, long, backend, reason, time.Now())
 		}
 		Expect(fits(a)).To(BeFalse(), "an admit that left the bucket alone was refunded")
 	})
 
 	It("does nothing for an admitter that spends nothing", func() {
-		Expect(func() { refundAdmission(offAdmitter{}, long, backend, reasonWithinBudget) }).NotTo(Panic())
+		Expect(func() { refundAdmission(offAdmitter{}, long, backend, reasonWithinBudget, time.Now()) }).NotTo(Panic())
 	})
 
 	// Two tenants share one backend and so one bucket.

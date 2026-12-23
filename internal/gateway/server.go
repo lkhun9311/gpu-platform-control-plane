@@ -938,7 +938,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// The picker or the in-flight cap refused, so no backend is asked and the head's bucket gets its tokens back.
 		// A reservation needs nothing here, because the deferred release above already returns it.
-		refundAdmission(admitter, meta, targets[0], reason)
+		refundAdmission(admitter, meta, targets[0], reason, start)
 		return
 	}
 	targets = pl.targets
