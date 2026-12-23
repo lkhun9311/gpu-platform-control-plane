@@ -274,6 +274,30 @@ func (a *staticCapAdmitter) Admit(_ context.Context, meta RequestMeta, backend *
 	return false, reasonInputRateLimit
 }
 
+// Refund gives back the tokens Admit spent on a request that was then refused before any backend was asked.
+//
+// Tenants that share a backend share its bucket, so tokens kept by a request nobody served are refused to another
+// tenant's request for nothing.
+// A negative AllowN is how the bucket takes tokens back: its reservation's Cancel restores nothing once the time it
+// was made at has passed, which is always the case here.
+// The bucket caps itself at burst the next time it is read, so a refund never leaves more than a full bucket.
+func (a *staticCapAdmitter) Refund(meta RequestMeta, backend *BackendRef) {
+	a.limiterFor(backendKey(backend)).AllowN(a.now(), -meta.EstInputTokens)
+}
+
+// admissionRefunder is an admitter whose admit spends something a request that is never sent should give back.
+type admissionRefunder interface {
+	Refund(meta RequestMeta, backend *BackendRef)
+}
+
+// refundAdmission returns what the admission of a request spent on the head backend, when it spent anything.
+// Only within_budget is a spend: every other admit reason of the static cap left the bucket alone.
+func refundAdmission(admitter Admitter, meta RequestMeta, head *BackendRef, reason string) {
+	if rf, ok := admitter.(admissionRefunder); ok && reason == reasonWithinBudget {
+		rf.Refund(meta, head)
+	}
+}
+
 // NewStaticCapAdmitter returns the Admitter behind AdmissionStaticCap, built from newStaticCapAdmitter.
 //
 // Why an exported wrapper: staticCapAdmitter is unexported, so cmd/gateway/main.go needs this to assemble one from its own admission-mode flags.
