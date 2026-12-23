@@ -1506,18 +1506,21 @@ gpu_up() {
     bad "could not register the GPU deadline; no card is bought without one"
     return 1
   fi
+  # Marked and recorded here, before the lease is asked: the schedule exists from this line on, whatever fails next.
+  # The lease write used to stand between the two, and its failure left a schedule that the teardown did not remove
+  # and that no file named as this session's, so a clean teardown counted it as something still charging.
+  GPU_ARMED=1
+  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
+    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
+    return 1
+  fi
   # The cloud-side copy of the same deadline, which holds the group at zero until no instance is left; the schedule
   # above asks once.
   if ! lease_set_gpu "$LEASE_KEY" "$REGION" $(($(date +%s) + gpu_min * 60)) "$NODEGROUP" 2>>"$EXDIR/session.log"; then
     bad "could not add the GPU deadline to the session lease; no node is bought without it"
     return 1
   fi
-  GPU_ARMED=1
   GPU_DEADLINE=$(($(date +%s) + gpu_min * 60))
-  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
-    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
-    return 1
-  fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
 
   log "scaling $NODEGROUP to $SERVE_CARDS -- the card(s) start billing here"
@@ -1812,15 +1815,18 @@ train_run() {
     bad "could not register the GPU deadline; no node is bought without one"
     return 1
   fi
+  # Marked and recorded here, before the lease is asked: the schedule exists from this line on, whatever fails next.
+  # The lease write used to stand between the two, and its failure left a schedule that the teardown did not remove
+  # and that no file named as this session's, so a clean teardown counted it as something still charging.
+  GPU_ARMED=1
+  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
+    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
+    return 1
+  fi
   # The cloud-side copy of the same deadline, which holds the group at zero until no instance is left; the schedule
   # above asks once.
   if ! lease_set_gpu "$LEASE_KEY" "$REGION" $(($(date +%s) + gpu_min * 60)) "$TRAIN_GROUP" 2>>"$EXDIR/session.log"; then
     bad "could not add the GPU deadline to the session lease; no node is bought without it"
-    return 1
-  fi
-  GPU_ARMED=1
-  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
-    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
     return 1
   fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
@@ -2179,18 +2185,21 @@ print(f"the collector requests {need}m: {report}")
     bad "could not register the GPU deadline; no node is bought without one"
     return 1
   fi
+  # Marked and recorded here, before the lease is asked: the schedule exists from this line on, whatever fails next.
+  # The lease write used to stand between the two, and its failure left a schedule that the teardown did not remove
+  # and that no file named as this session's, so a clean teardown counted it as something still charging.
+  GPU_ARMED=1
+  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
+    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
+    return 1
+  fi
   # The cloud-side copy of the same deadline, which holds the group at zero until no instance is left; the schedule
   # above asks once.
   if ! lease_set_gpu "$LEASE_KEY" "$REGION" $(($(date +%s) + gpu_min * 60)) "$TRAIN_GROUP" 2>>"$EXDIR/session.log"; then
     bad "could not add the GPU deadline to the session lease; no node is bought without it"
     return 1
   fi
-  GPU_ARMED=1
   GPU_DEADLINE=$(($(date +%s) + gpu_min * 60))
-  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
-    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
-    return 1
-  fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
   log "scaling $TRAIN_GROUP to $PREFIX_NODES -- the nodes start billing here"
   : >>"$GPU_INSTANCES_FILE"
