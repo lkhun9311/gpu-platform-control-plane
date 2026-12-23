@@ -751,6 +751,9 @@ func Summarize(arm string, rows []RawRow) ArmSummary {
 		t, okT := r.TTFTNanos()
 		e, okE := r.E2ENanos()
 		if !okT || !okE {
+			// A premium request that carries no error and no usable latency is a lost observation like the two above.
+			// The sender names no error for a stream that ended with no content frame, so skipping the row here kept it out of the censoring fraction and the tail looked whole.
+			premiumLost++
 			continue
 		}
 		ttft = append(ttft, nanosToMs(t))

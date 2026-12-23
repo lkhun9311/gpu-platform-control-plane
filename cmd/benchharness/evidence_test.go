@@ -214,3 +214,29 @@ func TestReportRefusesCurrentEvidenceWithoutACompleteRecord(t *testing.T) {
 		t.Fatal("evidence recorded as incomplete was read")
 	}
 }
+
+// An empty raw file carries no row that asks for a completion record, so the reader accepts it and the report used to skip it.
+// The arm then lost a repetition, or vanished, with nothing printed, while check-replay refused the same file.
+// Mutation that turns it red: continue past a file with no rows in loadArmEvidence.
+func TestReportRefusesARawFileWithNoRows(t *testing.T) {
+	var probes atomic.Int64
+	engine := stubEngine(t, &probes, nil)
+	defer engine.Close()
+	dir := t.TempDir()
+	m := pilotManifest(t, dir, "off", engine.URL)
+	raw := filepath.Join(dir, "raw-off-1.jsonl")
+	if err := replay(pilotReplayArgs(m, engine.URL, raw)); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "raw-off-2.jsonl")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadArmEvidence([]string{raw, empty})
+	if err == nil || !strings.Contains(err.Error(), empty) || !strings.Contains(err.Error(), "no rows") {
+		t.Fatalf("an empty raw file beside a whole one: %v", err)
+	}
+	if err := checkReplay([]string{"-raw", empty}); err == nil {
+		t.Fatal("check-replay accepted the same empty file")
+	}
+}

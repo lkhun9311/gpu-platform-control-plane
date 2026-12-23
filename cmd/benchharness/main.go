@@ -1196,10 +1196,8 @@ func report(args []string) error {
 		}
 	}
 	if pop != nil {
-		for _, r := range pop.Readings {
-			if r.Fired && (r.ID == "4" || r.ID == "4b") {
-				return fmt.Errorf("run invalid: reading %s fired -- %s", r.ID, r.Detail)
-			}
+		if err := popRunInvalid(*pop); err != nil {
+			return err
 		}
 	}
 	// The ladder's L0 is its only INVALID reading, and the distinction it draws is the one the runner acts
@@ -1478,7 +1476,8 @@ func loadArmEvidence(rawFiles []string) (*armEvidence, error) {
 			return nil, err
 		}
 		if len(rows) == 0 {
-			continue
+			// An empty file needs no completion record, so skipping it dropped a repetition, or a whole arm, with nothing printed.
+			return nil, fmt.Errorf("%s recorded no rows at all, so the repetition it stands for is missing rather than empty", path)
 		}
 		// Two studies in one report is not a comparison, it is a category error.
 		//
@@ -2532,6 +2531,24 @@ func armNames(summaries []bench.ArmSummary) []string {
 		names = append(names, s.Arm)
 	}
 	return names
+}
+
+// popRunInvalid is the error a price-of-protection report exits with when one of its two load gates fired or could not be read.
+//
+// A gate that could not be read stops the readings below it, so the run has no answer and a wrapper must not take it for one.
+func popRunInvalid(pop bench.PoPResult) error {
+	for _, r := range pop.Readings {
+		if r.ID != "4" && r.ID != "4b" {
+			continue
+		}
+		if r.Fired {
+			return fmt.Errorf("run invalid: reading %s fired -- %s", r.ID, r.Detail)
+		}
+		if r.NotEvaluable {
+			return fmt.Errorf("run not scorable: reading %s could not be evaluated -- %s", r.ID, r.Detail)
+		}
+	}
+	return nil
 }
 
 // sharingRunInvalid reports the error that must end the process, or nil when the run stands.
