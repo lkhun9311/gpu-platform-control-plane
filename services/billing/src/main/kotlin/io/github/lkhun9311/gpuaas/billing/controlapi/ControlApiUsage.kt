@@ -73,28 +73,30 @@ class RowStream internal constructor(private val context: Context.CancellableCon
 }
 
 /**
- * Billing's only view of the control API: its usage over gRPC, with Basic credentials and a deadline on every call.
+ * Billing's only view of the control API: its usage over gRPC, with billing's token and a deadline on every call.
  * It never opens the control API's database.
  */
 @Component
-class ControlApiUsage(channel: ManagedChannel, private val props: BillingProperties) {
+class ControlApiUsage(private val channel: ManagedChannel, private val props: BillingProperties) {
 
-    private val authed: Channel = ClientInterceptors.intercept(
+    /** The channel with this call's credential, read anew because the kubelet replaces the token before it expires. */
+    private fun authed(): Channel = ClientInterceptors.intercept(
         channel,
-        MetadataUtils.newAttachHeadersInterceptor(
-            Metadata().apply {
-                val token = Base64.getEncoder().encodeToString("${props.controlApi.user}:${props.controlApi.password}".toByteArray())
-                put(AUTHORIZATION, "Basic $token")
-            },
-        ),
+        MetadataUtils.newAttachHeadersInterceptor(Metadata().apply { put(AUTHORIZATION, credential(props.controlApi)) }),
     )
+
+    private fun credential(api: BillingProperties.ControlApi): String = if (api.tokenFile.isNotBlank()) {
+        "Bearer " + File(api.tokenFile).readText().trim()
+    } else {
+        "Basic " + Base64.getEncoder().encodeToString("${api.user}:${api.password}".toByteArray())
+    }
 
     /**
      * The ledger's own totals for the window, the figure an invoice must reconcile to, with how far the ledger is
      * complete.
      */
     fun totals(key: InvoiceKey): MeteredTotals {
-        val u = UsageServiceGrpc.newBlockingStub(authed)
+        val u = UsageServiceGrpc.newBlockingStub(authed())
             .withDeadlineAfter(props.controlApi.callDeadline.toMillis(), TimeUnit.MILLISECONDS)
             .getTenantUsage(GetTenantUsageRequest.newBuilder().setTenantId(key.tenant).setWindow(window(key)).build())
         check(u.tenantId == key.tenant) { "asked for ${key.tenant}, answered for ${u.tenantId}" }
@@ -119,7 +121,7 @@ class ControlApiUsage(channel: ManagedChannel, private val props: BillingPropert
         }
         val ctx = Context.current().withCancellation()
         val rows = ctx.call {
-            UsageServiceGrpc.newBlockingStub(authed)
+            UsageServiceGrpc.newBlockingStub(authed())
                 .withDeadlineAfter(props.controlApi.streamDeadline.toMillis(), TimeUnit.MILLISECONDS)
                 .streamUsageRecords(request.build())
         }

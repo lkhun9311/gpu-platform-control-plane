@@ -21,8 +21,10 @@ data class BillingProperties(
     data class User(val name: String, val password: String, val role: Role, val tenant: String? = null)
 
     /**
-     * @param user the control API account billing reads as; a USAGE_READER, which reads every tenant's usage and
-     *   nothing else
+     * @param tokenFile the signed token billing calls with; its subject is bound to USAGE_READER at the control API,
+     *   which reads every tenant's usage and nothing else
+     * @param user the control API account whose password is sent instead of a token, for local development against a
+     *   control API that accepts passwords
      * @param streamDeadline the whole StreamUsageRecords call, from open to the last row
      * @param callDeadline one GetTenantUsage call
      * @param caFile the CA that signed the control API's certificate; empty for the JVM's own trust store
@@ -30,13 +32,21 @@ data class BillingProperties(
      */
     data class ControlApi(
         val target: String,
-        val user: String,
-        val password: String,
+        val user: String = "",
+        val password: String = "",
         val streamDeadline: Duration = Duration.ofMinutes(5),
         val callDeadline: Duration = Duration.ofSeconds(10),
         val caFile: String = "",
         val plaintext: Boolean = false,
-    )
+        val tokenFile: String = "",
+    ) {
+        init {
+            // One of the two would silently lose, and a caller would be known by an identity nobody chose.
+            require(tokenFile.isBlank() || password.isBlank()) {
+                "billing.control-api names a token-file and a password; set one of them"
+            }
+        }
+    }
 
     /**
      * @param chunkSize rows per committed chunk, which is also how far a restart may have to re-read

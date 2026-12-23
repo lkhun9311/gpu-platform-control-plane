@@ -23,6 +23,7 @@ private val APISERVER_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(60)
  * @param releaseReconcileInterval how often the reconciler looks; a setting, not a measurement
  * @param tls the certificate the port serves with; the port does not start without one unless [plaintext] is on
  * @param plaintext true serves plaintext on the loopback address only, for local development
+ * @param basicAuth true also accepts the REST accounts' passwords, for local development
  */
 @ConfigurationProperties(prefix = "control-api.grpc")
 data class GrpcProperties(
@@ -36,6 +37,7 @@ data class GrpcProperties(
     val releaseReconcileInterval: Duration = Duration.ofSeconds(30),
     val tls: Tls = Tls(),
     val plaintext: Boolean = false,
+    val basicAuth: Boolean = false,
 ) {
     /**
      * @param certificateFile the PEM chain, leaf first

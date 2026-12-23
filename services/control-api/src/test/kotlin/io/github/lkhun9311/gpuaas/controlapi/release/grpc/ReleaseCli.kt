@@ -18,7 +18,6 @@ import io.grpc.TlsChannelCredentials
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
 import java.io.File
 import java.time.Duration
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
@@ -26,17 +25,17 @@ import kotlinx.coroutines.runBlocking
 /**
  * The kind rehearsal's client for ModelReleaseService, run with ./gradlew releaseCli --args="...".
  *
- *   <host:port> <user> create <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
- *   <host:port> <user> rollback <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
- *   <host:port> <user> stream <namespace> <name> <generation>
- *   <host:port> <user> create-follow <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
- *   <host:port> <user> rollback-follow <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> create <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> rollback <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> stream <namespace> <name> <generation>
+ *   <host:port> create-follow <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> rollback-follow <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
  *
  * The -follow verbs print the answer, then stream the generation it names from the same process.
  * A second process would start a JVM first, and a stub rollout can finish within that time, so its stream would see
  * only the end.
  *
- * The password is read from RELEASE_CLI_PASSWORD, so it is not on the command line for ps to show.
+ * The caller's signed token is read from RELEASE_CLI_TOKEN, so it is not on the command line for ps to show.
  * RELEASE_CLI_CA_FILE names the CA that signed the server's certificate, and without it the JVM's trust store decides.
  * RELEASE_CLI_SERVER_NAME is the name the certificate must carry when it is not the host dialled.
  * Each answer, or each streamed message, is one JSON line on stdout.
@@ -45,18 +44,16 @@ import kotlinx.coroutines.runBlocking
  * It lives in the test source set so the service's image does not carry a client.
  */
 fun main(args: Array<String>) {
-    if (args.size < 5) {
-        System.err.println("usage: <host:port> <user> create|rollback|stream <namespace> <name> [...]")
+    if (args.size < 4) {
+        System.err.println("usage: <host:port> create|rollback|stream <namespace> <name> [...]")
         exitProcess(2)
     }
-    val password = System.getenv("RELEASE_CLI_PASSWORD") ?: run {
-        System.err.println("RELEASE_CLI_PASSWORD is not set")
+    val token = System.getenv("RELEASE_CLI_TOKEN") ?: run {
+        System.err.println("RELEASE_CLI_TOKEN is not set")
         exitProcess(2)
     }
-    val (target, user) = args
-    val headers = Metadata().apply {
-        put(AUTHORIZATION, "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray()))
-    }
+    val target = args[0]
+    val headers = Metadata().apply { put(AUTHORIZATION, "Bearer $token") }
     val channel = releaseChannel(
         target,
         System.getenv("RELEASE_CLI_CA_FILE")?.let(::File),
@@ -113,7 +110,7 @@ internal suspend fun runVerb(
     streamDeadline: Duration = STREAM_DEADLINE,
     print: (MessageOrBuilder) -> Unit,
 ) {
-    val (_, _, verb, namespace, name) = args
+    val (_, verb, namespace, name) = args
     // A deadline is fixed when the stub is made, so each call takes a fresh one and a follow does not inherit what
     // the create before it spent.
     fun call() = stub.withDeadlineAfter(callDeadline.toMillis(), TimeUnit.MILLISECONDS)
@@ -135,16 +132,16 @@ internal suspend fun runVerb(
     when (verb) {
         "create", "create-follow" -> {
             // Counted before any argument is read, so a missing one prints the usage and exits 2 rather than throwing.
-            require(args.size == 7 || args.size in 9..10) {
-                "usage: <host:port> <user> $verb <namespace> <name> <release id> <storage uri> $EXPECTED_USAGE"
+            require(args.size == 6 || args.size in 8..9) {
+                "usage: <host:port> $verb <namespace> <name> <release id> <storage uri> $EXPECTED_USAGE"
             }
-            val expected = expected(args, 7)
+            val expected = expected(args, 6)
             val r = call().createRelease(
                 createReleaseRequest {
                     deployment = ref
                     release = releaseSpec {
-                        releaseId = args[5]
-                        storageUri = args[6]
+                        releaseId = args[4]
+                        storageUri = args[5]
                     }
                     expected?.let {
                         expectedUid = it.uid
@@ -160,8 +157,8 @@ internal suspend fun runVerb(
             }
         }
         "rollback", "rollback-follow" -> {
-            require(args.size == 5 || args.size in 7..8) { "usage: <host:port> <user> $verb <namespace> <name> $EXPECTED_USAGE" }
-            val expected = expected(args, 5)
+            require(args.size == 4 || args.size in 6..7) { "usage: <host:port> $verb <namespace> <name> $EXPECTED_USAGE" }
+            val expected = expected(args, 4)
             val r = call().rollbackRelease(
                 rollbackReleaseRequest {
                     deployment = ref
@@ -179,11 +176,11 @@ internal suspend fun runVerb(
             }
         }
         "stream" -> {
-            require(args.size == 6) { "usage: <host:port> <user> $verb <namespace> <name> <generation>" }
+            require(args.size == 5) { "usage: <host:port> $verb <namespace> <name> <generation>" }
             stream().streamRollout(
                 streamRolloutRequest {
                     deployment = ref
-                    generation = args[5].toLong()
+                    generation = args[4].toLong()
                 },
                 headers,
             ).collect { print(it) }

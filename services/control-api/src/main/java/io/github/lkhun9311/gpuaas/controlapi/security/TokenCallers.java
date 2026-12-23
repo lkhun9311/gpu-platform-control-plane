@@ -1,0 +1,214 @@
+package io.github.lkhun9311.gpuaas.controlapi.security;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.KeySourceException;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.jwk.source.RateLimitReachedException;
+import com.nimbusds.jose.proc.JWSVerificationKeySelector;
+import com.nimbusds.jose.proc.SecurityContext;
+import com.nimbusds.jose.util.DefaultResourceRetriever;
+import com.nimbusds.jose.util.ResourceRetriever;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.JWTParser;
+import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import io.github.lkhun9311.gpuaas.controlapi.config.TokenProperties;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URL;
+import java.nio.file.Path;
+import java.text.ParseException;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.stereotype.Component;
+
+/**
+ * Turns a signed bearer token into the {@link Caller} it was configured to act as.
+ *
+ * <p>The tenant is never read from the token.
+ * A CI platform and a Kubernetes apiserver say who a workload is and know nothing of tenants, so the control API's own
+ * configuration says which tenant that workload acts for, and {@link Caller#bound} checks the pair as it does for a
+ * password account.
+ */
+@Component
+public class TokenCallers {
+
+    private static final Logger log = LoggerFactory.getLogger(TokenCallers.class);
+
+    /** How far the issuer's clock and this one may disagree; a setting, not a measurement. */
+    static final Duration CLOCK_SKEW = Duration.ofSeconds(30);
+
+    /**
+     * Asymmetric only, and never taken from the token: the keys are public, so an algorithm that signs with what it
+     * verifies with would let anyone holding them issue a token.
+     */
+    private static final Set<JWSAlgorithm> ALGORITHMS = Set.of(JWSAlgorithm.RS256, JWSAlgorithm.ES256);
+
+    private static final int FETCH_TIMEOUT_MILLIS = 2_000;
+
+    private final Map<String, Issuer> byName = new HashMap<>();
+
+    @Autowired
+    public TokenCallers(TokenProperties props) {
+        this(props, new DefaultResourceRetriever(
+                FETCH_TIMEOUT_MILLIS, FETCH_TIMEOUT_MILLIS, JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT));
+    }
+
+    /** With the fetch of a key set given, so a test can stand in for an issuer that answers over the network. */
+    TokenCallers(TokenProperties props, ResourceRetriever fetch) {
+        for (TokenProperties.Issuer i : props.issuers()) {
+            if (byName.put(i.issuer(), new Issuer(decoder(i, fetch), callers(i))) != null) {
+                throw new IllegalStateException("token issuer " + i.issuer() + " is listed twice");
+            }
+        }
+    }
+
+    private record Issuer(NimbusJwtDecoder decoder, Map<String, Bound> bySubject) {}
+
+    private record Bound(Caller caller, List<TokenProperties.RequiredClaim> claims) {}
+
+    /** False when no token can be accepted, because no issuer is configured. */
+    public boolean configured() {
+        return !byName.isEmpty();
+    }
+
+    /**
+     * The caller a token stands for.
+     *
+     * @throws BadCredentialsException when the token does not prove who sent it
+     * @throws AccessDeniedException when it does, and that identity is no caller of this API
+     * @throws AuthenticationServiceException when the issuer's keys cannot be read, so nothing can be said of the token
+     */
+    public Caller authenticate(String token) {
+        // Read before the signature is checked and used only to choose whose keys to check it with; the decoder then
+        // compares the issuer again, on the verified claims.
+        Issuer issuer = byName.get(claimedIssuer(token));
+        if (issuer == null) {
+            throw new BadCredentialsException("the token names no configured issuer");
+        }
+        Jwt jwt = verified(issuer, token);
+        Bound bound = issuer.bySubject().get(jwt.getSubject());
+        if (bound == null || !bound.claims().stream().allMatch(c -> c.value().equals(jwt.getClaims().get(c.name())))) {
+            // An operator who has to add the caller needs the subject; it is the issuer's word by now and not a guess.
+            log.warn("a valid token of {} for subject {} is bound to no caller", jwt.getClaimAsString("iss"), jwt.getSubject());
+            throw new AccessDeniedException("this identity is bound to no caller");
+        }
+        return bound.caller();
+    }
+
+    private static String claimedIssuer(String token) {
+        try {
+            JWTClaimsSet claims = JWTParser.parse(token).getJWTClaimsSet();
+            return claims == null ? null : claims.getIssuer();
+        } catch (ParseException | IllegalArgumentException e) {
+            throw new BadCredentialsException("the token is not a JWT", e);
+        }
+    }
+
+    private static Jwt verified(Issuer issuer, String token) {
+        try {
+            return issuer.decoder().decode(token);
+        } catch (BadJwtException e) {
+            throw new BadCredentialsException(e.getMessage(), e);
+        } catch (JwtException e) {
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                if (t instanceof RateLimitReachedException) {
+                    // The keys were fetched moments ago and this one was not among them.
+                    throw new BadCredentialsException("the token's key is not among the issuer's", e);
+                }
+            }
+            throw new AuthenticationServiceException("the issuer's keys cannot be read", e);
+        }
+    }
+
+    private static NimbusJwtDecoder decoder(TokenProperties.Issuer i, ResourceRetriever fetch) {
+        DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
+        processor.setJWSKeySelector(new JWSVerificationKeySelector<>(ALGORITHMS, keys(i, fetch)));
+        // Nimbus checks times with a tolerance of its own; the validators below are the one place that decides.
+        processor.setJWTClaimsSetVerifier((claims, context) -> {});
+        NimbusJwtDecoder decoder = new NimbusJwtDecoder(processor);
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                new JwtTimestampValidator(CLOCK_SKEW),
+                // The timestamp validator accepts a token that carries no expiry, which would be good for ever.
+                new JwtClaimValidator<>("exp", Objects::nonNull),
+                new JwtIssuerValidator(i.issuer()),
+                new JwtAudienceValidator(i.audience())));
+        return decoder;
+    }
+
+    private static JWKSource<SecurityContext> keys(TokenProperties.Issuer i, ResourceRetriever fetch) {
+        boolean uri = i.jwkSetUri() != null && !i.jwkSetUri().isBlank();
+        boolean file = i.jwkSetFile() != null && !i.jwkSetFile().isBlank();
+        if (uri == file) {
+            throw new IllegalStateException(
+                    "token issuer " + i.issuer() + " needs a jwk-set-uri or a jwk-set-file, and not both");
+        }
+        if (file) {
+            Path path = Path.of(i.jwkSetFile());
+            JWKSource<SecurityContext> source = (selector, context) -> selector.select(load(path));
+            try {
+                load(path);
+            } catch (KeySourceException e) {
+                throw new IllegalStateException("token issuer " + i.issuer() + ": " + e.getMessage(), e);
+            }
+            return source;
+        }
+        // Keys fetched in plaintext could be replaced on the way, and with them every identity they vouch for.
+        if (!i.jwkSetUri().startsWith("https://")) {
+            throw new IllegalStateException("token issuer " + i.issuer() + ": jwk-set-uri must be https");
+        }
+        // Cached, and fetched again for a key ID it does not hold, so a rotation at the issuer needs nothing here.
+        // The refresh ahead of expiry is off, because it runs on a thread of its own that nothing here would stop.
+        return JWKSourceBuilder.<SecurityContext>create(url(i), fetch).refreshAheadCache(false).retrying(true).build();
+    }
+
+    private static URL url(TokenProperties.Issuer i) {
+        try {
+            return URI.create(i.jwkSetUri()).toURL();
+        } catch (IOException | IllegalArgumentException e) {
+            throw new IllegalStateException("token issuer " + i.issuer() + ": jwk-set-uri is not a URL", e);
+        }
+    }
+
+    /** Read for every token: the set is small, and a rotated file then needs neither a restart nor a watcher. */
+    private static JWKSet load(Path path) throws KeySourceException {
+        try {
+            return JWKSet.load(path.toFile());
+        } catch (IOException | ParseException e) {
+            throw new KeySourceException("the key set " + path + " cannot be read", e);
+        }
+    }
+
+    private static Map<String, Bound> callers(TokenProperties.Issuer i) {
+        Map<String, Bound> bySubject = new HashMap<>();
+        for (TokenProperties.TokenCaller c : i.callers()) {
+            // The issuer is part of the name, because the audit log must say which of two equal subjects it was, and a
+            // subject must not pass for a password account of the same name.
+            Caller caller = Caller.bound(i.issuer() + "#" + c.subject(), null, c.role(), c.tenant());
+            if (bySubject.put(c.subject(), new Bound(caller, c.claims())) != null) {
+                throw new IllegalStateException("token caller " + caller.name() + " is listed twice");
+            }
+        }
+        return bySubject;
+    }
+}

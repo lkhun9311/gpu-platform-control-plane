@@ -29,6 +29,11 @@ Billing dials `BILLING_CONTROL_API_TARGET` over TLS and verifies that the certif
 `BILLING_CONTROL_API_PLAINTEXT=true` is for local development against a plaintext control API, and is refused beside a
 CA file.
 
+It calls with the signed token in `BILLING_CONTROL_API_TOKEN_FILE`, read again for every call because the kubelet
+replaces it before it expires.
+`BILLING_CONTROL_API_USER` and `BILLING_CONTROL_API_PASSWORD` are for local development against a control API that
+accepts passwords, and a password beside a token file is refused.
+
 ## Rules
 
 - **Rounding.** A line is exact: prices have at most six decimal places per million tokens, so a line has at most twelve
@@ -49,8 +54,8 @@ CA file.
 - **Completeness.** Matching totals finalize an invoice only when the control API vouches that its ledger is complete
   through the window's end (`ingested_through`); both sides of the comparison read that ledger, so a match alone cannot
   show it was whole.
-- **Account.** Billing reads the control API as a `USAGE_READER` account, which reads every tenant's usage and nothing
-  else.
+- **Account.** Billing's token is bound to `USAGE_READER` at the control API, which reads every tenant's usage and
+  nothing else.
 - **No live calls.** Rating fetches no exchange rate and calls no AWS API; both are read from stored records.
 
 ## Running
@@ -68,7 +73,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-47 tests: `ControlApiChannelTest` (5, the channel against a real TLS port), `RateUsageJobTest` (11), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+49 tests: `ControlApiChannelTest` (7, the channel against a real TLS port), `RateUsageJobTest` (11), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

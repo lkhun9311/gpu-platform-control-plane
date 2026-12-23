@@ -64,8 +64,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.security.core.userdetails.UserDetailsService
-import org.springframework.security.crypto.password.PasswordEncoder
 
 // The label the tenant bundle puts on a tenant's namespace, written out here so a rename in the code fails this test.
 private const val TENANT_LABEL = "platform.lkhun9311.github.io/tenant"
@@ -295,11 +293,9 @@ class ModelReleaseGrpcTest : PostgresTest() {
         @Autowired usage: TenantUsageQuery,
         @Autowired releases: ModelReleaseUseCase,
         @Autowired access: Access,
-        @Autowired users: UserDetailsService,
-        @Autowired encoder: PasswordEncoder,
         @Autowired calls: DomainCalls,
     ) {
-        val services = GrpcServerConfig().grpcServices(resolving, usage, releases, journal, access, users, encoder, calls, GrpcProperties())
+        val services = GrpcServerConfig().grpcServices(resolving, usage, releases, journal, access, production.auth, calls, GrpcProperties())
         assertThat(services.services).noneMatch { it is ModelReleaseGrpcService }
         assertThat(services.services).anyMatch { it is KeyGrpcService }
     }

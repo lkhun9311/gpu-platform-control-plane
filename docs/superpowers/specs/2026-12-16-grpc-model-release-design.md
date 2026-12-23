@@ -177,6 +177,7 @@ to act as any user.
 **Rejected: an OIDC or token-scoped identity now.**
 `SecurityConfig` says an OIDC resource server would replace only the user lookup, because every decision is made on
 the `Caller`; this design keeps that property, so the change can come later without touching the rule.
+It came with #964 for the gRPC port, and the rule was not touched.
 
 The API's ServiceAccount needs `get` and `update` on `inferencedeployments` and cluster-wide `list` on
 `gpuquotapolicies`; the rehearsal grants exactly those.
@@ -439,6 +440,6 @@ sent only when the status changes; the run at `bb8929e1` held two states for the
 - Each poll checks the namespace rule before and after it reads the object, and each check lists the cluster's
   GPUQuotaPolicies; that is two lists per poll per stream, and one more read of the namespace to see whether it is
   being deleted, acceptable for a release pipeline and not for a dashboard of many streams.
-- The gRPC port was Basic authentication over plaintext when this was written; TLS came with #963, and
-  `2026-12-23-grpc-identity-design.md` describes it.
+- The gRPC port was Basic authentication over plaintext when this was written; TLS came with #963 and
+  signed tokens with #964 (`2026-12-23-grpc-identity-design.md`).
 - The CI-driven release and rollback job of #944 is not built; this change is the API it would call.

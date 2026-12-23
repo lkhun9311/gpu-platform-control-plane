@@ -1,7 +1,7 @@
 package io.github.lkhun9311.gpuaas.billing.controlapi
 
 import io.github.lkhun9311.gpuaas.billing.batch.FakeControlApi
-import io.github.lkhun9311.gpuaas.billing.batch.RequireBasic
+import io.github.lkhun9311.gpuaas.billing.batch.RequireCredential
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.grpc.InsecureServerCredentials
@@ -38,6 +38,8 @@ class ControlApiChannelTest {
 
     private var server: Server? = null
 
+    private val required = RequireCredential()
+
     @AfterEach
     fun stop() {
         server?.shutdownNow()
@@ -62,7 +64,7 @@ class ControlApiChannelTest {
 
     private fun serve(credentials: ServerCredentials): String {
         val s = NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0), credentials)
-            .addService(ServerInterceptors.intercept(FakeControlApi(), RequireBasic())).build().start()
+            .addService(ServerInterceptors.intercept(FakeControlApi(), required)).build().start()
         server = s
         return "dns:///localhost:${s.port}"
     }
@@ -125,5 +127,34 @@ class ControlApiChannelTest {
     fun plaintextBesideACaIsRefusedRatherThanChosen() {
         assertThatThrownBy { read(props("dns:///localhost:1", "/ca.crt", plaintext = true)) }
             .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("plaintext")
+    }
+
+    /** The kubelet replaces a projected token in place, so a run longer than one token's life must send the new one. */
+    @Test
+    fun theTokenIsReadForEveryCall() {
+        val target = serve("localhost")
+        val token = pem("token", "first\n")
+        val api = BillingProperties.ControlApi(target, caFile = pem("ca.crt", ca.certificatePem()), tokenFile = token)
+        val props = BillingProperties(controlApi = api)
+        val channel = ControlApiChannelConfig().controlApiChannel(props)
+        try {
+            val usage = ControlApiUsage(channel, props)
+            val from = Instant.parse("2026-11-01T00:00:00Z")
+            val key = InvoiceKey("team-a", from, from.plusSeconds(86_400))
+            required.expected = "Bearer first"
+            assertThat(usage.totals(key).totals.requests).isZero()
+            required.expected = "Bearer second"
+            pem("token", "second\n")
+            assertThat(usage.totals(key).totals.requests).isZero()
+            assertThat(usage.open(key).use { it.hasNext() }).isFalse()
+        } finally {
+            channel.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aTokenBesideAPasswordIsRefusedRatherThanChosen() {
+        assertThatThrownBy { BillingProperties.ControlApi("dns:///localhost:1", "billing", "pw", tokenFile = "/token") }
+            .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("token-file")
     }
 }

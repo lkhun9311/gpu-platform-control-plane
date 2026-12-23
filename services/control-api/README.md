@@ -64,14 +64,14 @@ The gateway never calls the API, so the API being down only delays its copy.
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
 | Read usage totals and records (REST and gRPC) | any tenant | own tenant | own tenant | any tenant |
 
-The usage-reader (`USAGE_READER`) is the account billing reads as: it rates every tenant, and an admin account would
+The usage-reader (`USAGE_READER`) is the role billing reads as: it rates every tenant, and an admin account would
 also let it issue and revoke keys and create tenants.
 Like an admin it names no tenant; an account list that gives it one is refused at startup.
 
 A 401 carries no `WWW-Authenticate: Basic` challenge, so a browser never caches the credential and a forged
 cross-site POST has nothing to ride on; that is why CSRF tokens are off on this stateless API.
-Authentication is HTTP Basic over a configured account list; every decision is made in `security/Access.java` on
-the resolved caller, so an OIDC resource server would replace only the lookup.
+REST authentication is HTTP Basic over a configured account list, and gRPC callers send signed tokens.
+Every decision is made in `security/Access.java` on the resolved caller, whichever way it was authenticated.
 
 ## API
 
@@ -153,7 +153,8 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   The service is served only with `control-api.grpc.releases-enabled: true`, so a deployment without that RBAC does not
   offer RPCs that would fail.
 
-Calls carry the REST accounts as `authorization: Basic ...` metadata and get the same permissions.
+Calls carry a signed token as `authorization: Bearer ...` metadata (see "Callers" below) and get the permissions of the
+role it is bound to, which are the REST accounts' own.
 Domain refusals map to `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION` (a revoked key, a rollout not yet
 Ready, nothing to roll back to), `ALREADY_EXISTS` (the release is already served), `ABORTED` (the object changed during
 the write, or a newer generation superseded a followed one) and `PERMISSION_DENIED`;
@@ -161,6 +162,40 @@ a call with no deadline is capped at `CONTROL_API_GRPC_MAX_CALL_DURATION` (10s b
 measurement), and a whole stream, each page still under that cap, at `CONTROL_API_GRPC_MAX_STREAM_DURATION` (5m by
 default, also a setting); at the stream cap the rows already sent arrive, then `DEADLINE_EXCEEDED`.
 The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
+
+### Callers
+
+A gRPC caller proves itself with a token signed by an issuer the control API is configured to trust.
+The issuer says who the caller is, and this configuration alone says which tenant it acts for:
+
+```yaml
+control-api:
+  tokens:
+    issuers:
+      - issuer: https://kubernetes.default.svc.cluster.local   # the token's exact iss
+        audience: control-api                                   # an aud the token must carry
+        jwk-set-file: /etc/control-api/jwks.json                # or jwk-set-uri, https only
+        callers:
+          - {subject: "system:serviceaccount:billing:billing", role: USAGE_READER}
+          - subject: "system:serviceaccount:release:pipeline"
+            role: TENANT_ADMIN
+            tenant: team-a
+            claims: []                                          # {name, value} pairs the token must also carry
+```
+
+- The signature (RS256 or ES256), issuer, audience and expiry are checked; a token that fails any of them, or carries no
+  expiry, ends the call `UNAUTHENTICATED`, and the log says which check failed.
+- A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`, and the log names its issuer and subject.
+- `UNAVAILABLE` means the issuer's keys could not be read.
+- The audit log's actor is `<issuer>#<subject>`.
+- `hack/lib/kube-token-issuer.sh` reads a cluster's issuer and public keys, and
+  `kubectl create token NAME --audience=control-api` makes a token; on EKS use the cluster's OIDC issuer URL and its
+  public key set.
+- `CONTROL_API_GRPC_BASIC_AUTH=true` also accepts the REST accounts' passwords, for local development.
+
+**Upgrading a deployment whose callers send a password:** bind each caller's token first, and finish or drop retries that
+carry an operation ID, because an ID is remembered with the caller's name.
+A client that still sends a password gets `UNAUTHENTICATED`, "a valid bearer token is required".
 
 ### TLS
 
@@ -214,11 +249,13 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-275 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+295 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2),
-`GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (8,
+`GrpcTokenTest` (14, signed, spoiled and unbound tokens on the usage and release services), `TokenCallersTest` (6, the
+issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by
+trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (8,
 the transport settings, the refused starts and the rotation), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner

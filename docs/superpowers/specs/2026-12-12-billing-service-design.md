@@ -325,14 +325,16 @@ The billing CI workflow runs on a change to the `.proto` as well as to billing.
 `billing-rate` that runs the image as a run-to-completion Job.
 Its settings: daily at 02:30 UTC, `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 3600`,
 `activeDeadlineSeconds: 1800`, `backoffLimit: 2`, `ttlSecondsAfterFinished: 86400`, non-root (uid 65532), read-only root
-filesystem with an `emptyDir` at `/tmp`, all capabilities dropped, no service-account token.
+filesystem with an `emptyDir` at `/tmp`, all capabilities dropped, no token for the Kubernetes API.
 It is created suspended, so a cluster left running does not start billing by itself.
 It is a separate file in a separate namespace because `hack/control-api-kind.sh` requires the `control-api` namespace to
 hold no Pod at all after it kills the control API and its Postgres; a billing Postgres there would fail that check.
 None of the rehearsal scripts applies it yet, and it has not been run on kind.
-The control API account in its `billing-control-api` Secret is a `USAGE_READER`: it reads every tenant's usage totals
-and records and nothing else, so billing holds no credential that can issue or revoke keys or create tenants.
-The manifest's header has the one account-list entry the control API needs for it.
+Billing calls the control API with the token of its own ServiceAccount, which is bound to `USAGE_READER` there: it reads
+every tenant's usage totals and records and nothing else, so billing holds no credential that can issue or revoke keys
+or create tenants.
+The manifest's header has the one caller entry the control API needs for it.
+Until #964 it was a password account in a Secret.
 
 ## Switch signals
 
@@ -359,7 +361,7 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-47 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+49 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
 Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
 credentials required.
 
