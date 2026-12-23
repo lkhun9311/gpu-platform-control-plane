@@ -1449,9 +1449,11 @@ func discardedIterations(events []queuelab.LifecycleEvent) *int {
 		}
 	}
 	// The one attempt per credited row whose work was kept: its last stop.
+	// The last stop is taken over every stop, counted or not.
+	// Choosing among counted stops only made a preempted attempt the kept one whenever the successful attempt left no count, and its discarded work read as 0.
 	lastStop := make(map[string]int)
 	for i, e := range events {
-		if e.Type != queuelab.EventAttemptStopped || e.Iterations == nil || !credited[e.Job] {
+		if e.Type != queuelab.EventAttemptStopped || !credited[e.Job] {
 			continue
 		}
 		if prev, ok := lastStop[e.Job]; !ok || e.ElapsedNs >= events[prev].ElapsedNs {
@@ -1459,6 +1461,23 @@ func discardedIterations(events []queuelab.LifecycleEvent) *int {
 		}
 	}
 	total, seen := 0, false
+	for _, kept := range lastStop {
+		e := events[kept]
+		if e.Iterations == nil {
+			// Whether the kept attempt restored the earlier work or began again is not in the ledger, so the row's discarded work has no figure.
+			for _, o := range events {
+				if o.Type == queuelab.EventAttemptStopped && o.Job == e.Job && o.Iterations != nil {
+					return nil
+				}
+			}
+			continue
+		}
+		// What the kept attempt restored was performed by an earlier attempt and credited with the row, so it was not discarded.
+		// Without this the figure is the same whether the row resumed or began again, and that difference is what the resume arm exists to move.
+		if e.Resumed != nil {
+			total -= *e.Resumed
+		}
+	}
 	for i, e := range events {
 		if e.Type != queuelab.EventAttemptStopped || e.Iterations == nil {
 			continue
@@ -1493,7 +1512,8 @@ func discardedIterations(events []queuelab.LifecycleEvent) *int {
 		}
 		total += did
 	}
-	if !seen {
+	if !seen || total < 0 {
+		// A kept attempt that restored more than the earlier attempts performed would pull the figure under zero, and resumeSupportedByLedger refuses that record.
 		return nil
 	}
 	return &total
