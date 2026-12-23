@@ -400,3 +400,39 @@ func TestPruneDeletesOnlyOldRecords(t *testing.T) {
 		t.Fatalf("after prune: %+v", got)
 	}
 }
+
+// Two adjacent windows of the hourly report must never share a record, so the window is closed at its start and open
+// at its end.
+// Mutation that turns this red: select ended_at <= to in Store.Hourly.
+func TestHourlyLeavesARecordThatEndsAtTheWindowEndToTheNextWindow(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	edge := t0.Truncate(time.Hour).Add(time.Hour)
+	if _, err := s.Append([]Record{
+		rec("before", "a", OutcomeCompleted, 1, 1, edge.Add(-time.Nanosecond)),
+		rec("edge", "a", OutcomeCompleted, 10, 10, edge),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requests := func(from, to time.Time) int64 {
+		t.Helper()
+		rows, err := s.Hourly(ctx, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		for _, r := range rows {
+			n += r.Requests
+		}
+		return n
+	}
+	if got := requests(edge.Add(-time.Hour), edge); got != 1 {
+		t.Fatalf("the window that ends at the record's end holds %d records, want only the one before it", got)
+	}
+	if got := requests(edge, edge.Add(time.Hour)); got != 1 {
+		t.Fatalf("the window that starts at the record's end holds %d records, want the one on the edge", got)
+	}
+	if got := requests(edge.Add(-time.Hour), edge.Add(time.Hour)); got != 2 {
+		t.Fatalf("the two windows together hold %d records, want 2", got)
+	}
+}
