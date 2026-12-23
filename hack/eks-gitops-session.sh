@@ -814,7 +814,9 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   [[ -n "$DEPLOY_GATED_SHA" ]] || die "STUDY=$STUDY: the launch gate passed but named no deploy commit: $why"
 fi
 
-# deploy_recheck: before a GPU purchase, the deploy branch still points at the commit the launch gate passed.
+# deploy_recheck: before a GPU purchase, the deploy branch still points at the commit the launch gate passed, and the
+# cluster still runs it.
+# The cluster is read once without waiting, because the deadline about to be armed was sized before this call.
 # A session without the gate has nothing to compare and passes.
 deploy_recheck() {
   [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
@@ -824,6 +826,34 @@ deploy_recheck() {
     return 1
   }
   log "$why"
+  deploy_cluster_wait 0
+}
+
+# How long a gated study waits for Argo CD to run the gated commit before its first purchase gate, and how often it reads.
+# The cluster bills while it waits, and Argo CD reads a branch every three minutes by default, so ten minutes is three reads.
+DEPLOY_SYNC_WAIT="${DEPLOY_SYNC_WAIT:-600}"
+DEPLOY_SYNC_POLL="${DEPLOY_SYNC_POLL:-15}"
+[[ "$DEPLOY_SYNC_WAIT" =~ ^[0-9]+$ && "$DEPLOY_SYNC_POLL" =~ ^[1-9][0-9]*$ ]] ||
+  die "DEPLOY_SYNC_WAIT and DEPLOY_SYNC_POLL are whole seconds, not '$DEPLOY_SYNC_WAIT' and '$DEPLOY_SYNC_POLL'"
+# deploy_cluster_wait WAIT: the cluster runs DEPLOY_GATED_SHA, read until it does or WAIT seconds have passed.
+# The baseline's runbook only warns when an Application is behind or rolled back, so a gated study decides it here.
+# A session without the gate has nothing to compare and passes.
+deploy_cluster_wait() {
+  [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
+  local deadline=$((SECONDS + $1)) why
+  while :; do
+    why="$( { timeout 30 kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
+      echo --- &&
+      timeout 30 kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
+      deploy_cluster_runs "$DEPLOY_GATED_SHA")" && {
+      ok "P0: $why"
+      return 0
+    }
+    ((SECONDS + DEPLOY_SYNC_POLL <= deadline)) || break
+    sleep "$DEPLOY_SYNC_POLL"
+  done
+  bad "P0: after $1 s, $why; no GPU is bought"
+  return 1
 }
 
 # --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------
@@ -2052,6 +2082,8 @@ fi
 # It buys the two nodes with the training session's gates and releases them through train_down, whose group is gpu.
 prefix_run() {
   local why vcpu left_min gpu_min ids
+  # P0: Argo CD runs the gated commit, waited for here, before the watchdog's remaining minutes are read below.
+  deploy_cluster_wait "$DEPLOY_SYNC_WAIT" || return 1
   # The GPU case is bought on Spot only, so its price gate reads the Spot price in every zone instead of On-Demand.
   if [[ "$STUDY" == gpucase ]]; then
     why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$GPUCASE_MAX_SPOT")" || { bad "P1: $why"; return 1; }

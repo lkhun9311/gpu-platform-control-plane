@@ -180,6 +180,134 @@ missing="$(awk '/deploy_recheck \|\|/ { last = NR } /if ! ttl_arm "\$CLUSTER"/ {
 grep -q 'DEPLOY_GATED_SHA="$(sed -nE' "$SESSION" && ok "the session keeps the commit the gate passed" ||
 	bad "the session does not keep the commit the gate passed"
 
+say "the cluster runs the gated commit before a GPU is bought"
+# The branch staying put says what Argo CD should run, not what it runs: an Application can be OutOfSync, Degraded, or
+# synced at an older commit, and a Pod of the previous build can still be serving.
+# The session's GitOps baseline only warns about those, so deploy_cluster_runs decides them for the gated studies.
+# Mutations that turn it red: drop the revision comparison; drop the gateway's image comparison; judge Ready Pods only.
+record main
+sha="$(git -C "$R" rev-parse deploy)"
+cat >"$WORK/cluster.py" <<'PY'
+import json, sys
+sha, digest, edits = sys.argv[1], "sha256:%064d" % int(sys.argv[2]), sys.argv[3:]
+if "unreadable" in edits:
+    print('error: You must be logged in to the server (Unauthorized)')
+    sys.exit(0)
+apps = {n: {"sync": "Synced", "health": "Healthy", "revision": sha}
+        for n in ("gpu-platform-root", "gpu-platform-crds", "gpu-platform-operator", "gpu-platform-gateway")}
+pods = [("gateway", "gateway", {"app.kubernetes.io/component": "gateway"}, digest, "True"),
+        ("operator", "manager", {"control-plane": "controller-manager"}, digest, "True")]
+for e in edits:
+    kind, rest = e.split(":", 1)
+    if kind == "drop":
+        del apps[rest]
+    elif kind == "app":
+        name, kv = rest.split(":", 1)
+        k, v = kv.split("=", 1)
+        apps[name][k] = v
+    elif kind in ("pod", "extra"):
+        which, kv = rest.split(":", 1)
+        k, v = kv.split("=", 1)
+        i = [p[0] for p in pods].index(which)
+        p = list(pods[i])
+        if k == "old":
+            p[3], p[4] = "sha256:%064d" % int(v), "False"
+        elif k == "digest":
+            p[3] = "sha256:%064d" % int(v)
+        else:
+            p[4] = v
+        if kind == "pod":
+            pods[i] = tuple(p)
+        else:
+            pods.append(tuple(p))
+items = [{"metadata": {"name": n}, "status": {"sync": {"status": a["sync"], "revision": a["revision"]},
+          "health": {"status": a["health"]}}} for n, a in apps.items()]
+pod_items = [{"metadata": {"name": f"{w}-{i}", "labels": labels},
+              "status": {"phase": "Running",
+                         "conditions": [{"type": "Ready", "status": ready}],
+                         "containerStatuses": [{"name": c, "imageID": f"registry.example/gpu-platform-{w}@{d}"}]}}
+             for i, (w, c, labels, d, ready) in enumerate(pods)]
+print(json.dumps({"items": items}))
+print("---")
+print(json.dumps({"items": pod_items}))
+PY
+# judge NAME WANT_RC WANT [EDITS...]: deploy_cluster_runs for the deploy tip on a cluster the edits describe.
+judge() {
+	local name="$1" want_rc="$2" want="$3" out rc
+	shift 3
+	out="$(python3 "$WORK/cluster.py" "$sha" "$RECORDS" "$@" |
+		(cd "$R" && bash -c '. "$1"; deploy_cluster_runs "$2"' _ "$LIB" "$sha") 2>&1)"
+	rc=$?
+	if [[ "$rc" == "$want_rc" && "$out" == *"$want"* ]]; then
+		ok "$name: $(tail -1 <<<"$out" | cut -c1-150)"
+	else
+		bad "$name: wanted $want_rc with '$want', got $rc: $(head -3 <<<"$out")"
+	fi
+}
+judge "synced at the gated commit and running its images" 0 "runs the images $sha pins"
+judge "the gateway Application synced at another commit" 1 "gpu-platform-gateway is Synced/Healthy at 0123" \
+	app:gpu-platform-gateway:revision=0123456789012345678901234567890123456789
+judge "the operator Application OutOfSync" 1 "gpu-platform-operator is OutOfSync/Healthy" app:gpu-platform-operator:sync=OutOfSync
+judge "the CRD Application Degraded" 1 "gpu-platform-crds is Synced/Degraded" app:gpu-platform-crds:health=Degraded
+judge "the CRD Application missing" 1 "gpu-platform-crds is absent" drop:gpu-platform-crds
+judge "the gateway running the previous build" 1 "gateway-0 runs registry.example/gpu-platform-gateway@sha256:$(printf '%064d' 3)" pod:gateway:digest=3
+judge "the operator running the previous build" 1 "operator-1 runs" pod:operator:digest=3
+judge "a gateway Pod of the previous build beside the new one" 1 "gateway-2 runs" extra:gateway:digest=3
+judge "a gateway Pod of the previous build, no longer Ready, beside the new one" 1 "gateway-2 runs" extra:gateway:old=3
+judge "no Ready operator Pod" 1 "no Ready manager container" pod:operator:ready=False
+judge "a cluster that could not be read" 1 "could not read" unreadable
+
+say "the session waits for the cluster, bounded, and reads it again at each purchase"
+# The wait is bounded because the cluster bills while it waits; the purchase's own read does not wait, because the
+# deadline it arms was sized before it.
+# Mutations that turn it red: return before the deadline is checked; drop the call from deploy_recheck or prefix_run.
+stub="$WORK/stubbin"
+mkdir -p "$stub"
+cat >"$stub/kubectl" <<'SH'
+#!/usr/bin/env bash
+# Serves the cluster that the next line of $STUB_PLAN names, one line per read of the Applications.
+# The Pods' read that follows answers from the same line.
+n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
+if [[ " $* " == *" applications.argoproj.io "* ]]; then
+	n=$((n + 1))
+	echo "$n" >"$STUB_COUNT"
+fi
+edits="$(sed -n "${n}p" "$STUB_PLAN")"
+[[ -n "$edits" ]] || edits="$(tail -1 "$STUB_PLAN")"
+# shellcheck disable=SC2086
+out="$(python3 "$STUB_PY" "$STUB_SHA" "$STUB_DIGEST" $edits)"
+if [[ " $* " == *" applications.argoproj.io "* ]]; then sed -n 1p <<<"$out"; else sed -n 3p <<<"$out"; fi
+SH
+chmod +x "$stub/kubectl"
+# waits PLAN WAIT: deploy_cluster_wait from the session against a cluster that answers each read with PLAN's next line.
+waits() {
+	printf '%s\n' "$1" >"$WORK/plan"
+	rm -f "$WORK/count"
+	(cd "$R" && PATH="$stub:$PATH" STUB_PLAN="$WORK/plan" STUB_COUNT="$WORK/count" STUB_PY="$WORK/cluster.py" STUB_SHA="$sha" \
+		STUB_DIGEST="$RECORDS" DEPLOY_SYNC_POLL=1 bash -c '
+		. "$1"
+		ok() { echo "ok $*"; }
+		bad() { echo "bad $*"; }
+		log() { echo "log $*"; }
+		eval "$(awk "/^deploy_cluster_wait\\(\\)/,/^}/" "$2")"
+		CLUSTER=stub DEPLOY_GATED_SHA="$3"
+		deploy_cluster_wait "$4"' _ "$LIB" "$SESSION" "$sha" "$2" 2>&1)
+}
+out="$(waits $'app:gpu-platform-gateway:sync=OutOfSync\nok:x' 20)" && [[ "$out" == *"ok P0:"* ]] &&
+	[[ "$(cat "$WORK/count")" == 2 ]] && ok "converges on the second read: $(tail -1 <<<"$out" | cut -c1-120)" ||
+	bad "a cluster that converged on its second read was not accepted after two reads: $out"
+out="$(waits 'pod:gateway:digest=3' 2)" && bad "a cluster that never converged was accepted: $out" ||
+	{ [[ "$out" == *"after 2 s"*"gateway-0 runs"* ]] && ok "bounded: $(tail -1 <<<"$out" | cut -c1-150)" ||
+		bad "the refusal does not give the wait and the reason: $out"; }
+out="$(waits $'pod:gateway:digest=3\nok:x' 0)" && bad "a read without a wait accepted a cluster still on the previous build: $out" ||
+	{ [[ "$(cat "$WORK/count")" == 1 ]] && ok "a purchase's read reads once: $(tail -1 <<<"$out" | cut -c1-120)" ||
+		bad "a read without a wait read $(cat "$WORK/count") times"; }
+awk '/^deploy_recheck\(\)/,/^}/' "$SESSION" | grep -q 'deploy_cluster_wait 0' &&
+	ok "deploy_recheck reads the cluster once before each purchase" || bad "deploy_recheck does not read the cluster"
+first="$(awk '/^prefix_run\(\)/,/^}/' "$SESSION" | grep -n 'deploy_cluster_wait "\$DEPLOY_SYNC_WAIT"\|train_spot_price_gate' | head -1)"
+[[ "$first" == *deploy_cluster_wait* ]] && ok "prefix_run waits for the cluster before its first gate" ||
+	bad "prefix_run does not wait for the cluster before its price gate: ${first:-no call}"
+
 echo
 if ((failures)); then
 	echo "check-deploy-launch-gate: $failures failure(s)"
