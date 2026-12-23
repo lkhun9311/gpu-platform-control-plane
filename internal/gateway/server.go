@@ -107,6 +107,7 @@ type Server struct {
 	inflight InflightLimiter
 	// pickers asks the endpoint pickers of delegated deployments, and picked is the transport to the engines they name.
 	pickers    endpointPickers
+	pickerLook pickerLooks
 	picked     http.RoundTripper
 	pickedOnce sync.Once
 	// inflightLimits is the cap per tenant that inflight enforces.

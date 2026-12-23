@@ -637,6 +637,31 @@ var _ = Describe("delegated traffic", func() {
 			Expect(rr.Body.String()).To(Equal("the-service"))
 		})
 
+		// A look walks every EndpointSlice of the namespace, and a busy picker that stalls has many requests waiting.
+		// Mutation that turns this red: have every waiting request look for itself.
+		It("is watched once for all the requests that wait for it", func() {
+			start(startPicker(silent))
+			var looks atomic.Int64
+			s.Client = interceptor.NewClient(s.Client.(client.WithWatch), interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					// Only the look that runs while the picker is waited for has the budget's deadline.
+					if _, ok := ctx.Deadline(); ok {
+						looks.Add(1)
+					}
+					return c.List(ctx, list, opts...)
+				},
+			})
+			var wg sync.WaitGroup
+			for range 20 {
+				wg.Go(func() {
+					defer GinkgoRecover()
+					Expect(send().Code).To(Equal(http.StatusServiceUnavailable))
+				})
+			}
+			wg.Wait()
+			Expect(looks.Load()).To(And(BeNumerically(">", 0), BeNumerically("<=", int64(pickBudget/pickLookAge))))
+		})
+
 		// Mutation that turns this red: give the only picker no more time than one of two gets.
 		It("is told from one that is slow, which is asked once and waited for", func() {
 			p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {

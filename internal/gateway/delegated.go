@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -55,6 +56,8 @@ const (
 	pickRetryDelay = 50 * time.Millisecond
 	// pickPatience is how long one picker is waited for before another that is ready, or a mode turned off, ends the wait.
 	pickPatience = pickBudget / 4
+	// pickLookAge is how old a look at a deployment's pickers may be for the requests waiting there to share it.
+	pickLookAge = pickRetryDelay / 2
 	// placeRounds is how often a request is placed again because its engine went or the mode changed while it waited for an in-flight slot.
 	placeRounds = 3
 )
@@ -358,7 +361,7 @@ func (s *Server) leavePicker(wait context.Context, leave context.CancelCauseFunc
 	for {
 		var d platformv1.InferenceDeployment
 		if s.Client.Get(wait, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d) == nil {
-			pickers, err := s.endpointsOf(wait, b.Namespace, b.Name+platformv1.EndpointPickerSuffix)
+			pickers, err := s.pickerLook.at(wait, s, b.Namespace, b.Name+platformv1.EndpointPickerSuffix)
 			elsewhere := slices.ContainsFunc(behind(pickers, d.Status.EndpointPickerServiceUID), func(e endpoint) bool {
 				return e.ready && e.addr != at && !failed[e.addr]
 			})
@@ -373,6 +376,43 @@ func (s *Server) leavePicker(wait context.Context, leave context.CancelCauseFunc
 		case <-time.After(pickRetryDelay):
 		}
 	}
+}
+
+// pickerLooks is the last look at each deployment's pickers, for the requests waiting there to share.
+//
+// Listing walks every cached EndpointSlice of the namespace, and a busy picker that stalls has many requests waiting for it at once.
+type pickerLooks struct {
+	mu   sync.Mutex
+	last map[types.NamespacedName]pickerLook
+}
+
+type pickerLook struct {
+	taken   time.Time
+	pickers []endpoint
+}
+
+// at is the endpoints of a picker Service, at most pickLookAge old.
+// The lock is held while listing, so requests that come at once wait for one look.
+func (l *pickerLooks) at(ctx context.Context, s *Server, namespace, service string) ([]endpoint, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Dropped for every deployment and not only this one, so a deleted one is not kept for good.
+	maps.DeleteFunc(l.last, func(_ types.NamespacedName, k pickerLook) bool { return time.Since(k.taken) > pickLookAge })
+	key := types.NamespacedName{Namespace: namespace, Name: service}
+	look, ok := l.last[key]
+	if !ok {
+		look.taken = time.Now()
+		var err error
+		if look.pickers, err = s.endpointsOf(ctx, namespace, service); err != nil {
+			return nil, err
+		}
+		if l.last == nil {
+			l.last = map[types.NamespacedName]pickerLook{}
+		}
+		l.last[key] = look
+	}
+	// A copy, because behind filters in place.
+	return slices.Clone(look.pickers), nil
 }
 
 // choosePicker is the ready picker to ask, or none.
