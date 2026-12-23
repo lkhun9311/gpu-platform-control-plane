@@ -412,6 +412,23 @@ $(PROMTOOL): $(LOCALBIN)
 gateway-monitoring: promtool ## Check the gateway's alert rules with promtool, and run their firing and resolved tests.
 	PROMTOOL="$(PROMTOOL)" ./hack/check-gateway-monitoring.sh
 
+.PHONY: monitoring
+monitoring: promtool gateway-monitoring ## Check every alert rule file, the rule tests and both dashboards.
+	@# These three checks existed and no target or workflow ran them, so a renamed metric or a broken GPU alert
+	@# expression reached main with every gate green.
+	PROMTOOL="$(PROMTOOL)" ./hack/check-gpu-monitoring.sh
+	@# The dashboard is named, so a DASH left in the environment cannot point this check at another file.
+	DASH=config/prometheus/operator_dashboard.json PROMTOOL="$(PROMTOOL)" ./hack/check-dashboard.sh
+	@# PROM is cleared, so the rules check asks no running Prometheus and the gate stays offline.
+	env -u PROM PROMTOOL="$(PROMTOOL)" ./hack/check-prometheus-rules.sh
+	@# A check that is wired in and cannot fail is the state this target replaces, so each one is broken once.
+	PROMTOOL="$(PROMTOOL)" bash hack/test/check-monitoring-gate.sh
+	@# The evidence verifiers' self-tests passed on any refusal, and nothing ran them either.
+	bash hack/test/check-evidence-self-tests.sh
+
+# A second prerequisite line and not an edit of the long one below, which open pull requests also change.
+infra-validate: monitoring
+
 .PHONY: actionlint
 actionlint: $(ACTIONLINT) ## Download actionlint locally if necessary.
 $(ACTIONLINT): $(LOCALBIN)
