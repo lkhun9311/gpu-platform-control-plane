@@ -325,6 +325,10 @@ start=$SECONDS
 out="$(STUB_SLEEP=20 waits 'ok:x' 2)" && bad "a cluster read that hung past the wait was accepted: $out" ||
 	{ ((SECONDS - start < 10)) && ok "a hanging read ends with the wait, in $((SECONDS - start)) s" ||
 		bad "a hanging read held the wait of 2 s for $((SECONDS - start)) s"; }
+# Two reads of 1.5 s each fit one cut of 2 s apiece but not one wait of 2 s, so the Pods' read must get what is left.
+# Mutation that turns it red: compute the cut once for both reads.
+out="$(STUB_SLEEP=1.5 waits 'ok:x' 2)" && bad "two reads that together outlasted the wait were accepted: $out" ||
+	ok "the Pods' read gets only what the Applications' read left: $(tail -1 <<<"$out" | cut -c1-100)"
 awk '/^deploy_recheck\(\)/,/^}/' "$SESSION" | grep -q 'deploy_cluster_wait 0' &&
 	ok "deploy_recheck reads the cluster once before each purchase" || bad "deploy_recheck does not read the cluster"
 first="$(awk '/^prefix_run\(\)/,/^}/' "$SESSION" | grep -n 'deploy_cluster_wait "\$DEPLOY_SYNC_WAIT"\|train_spot_price_gate' | head -1)"

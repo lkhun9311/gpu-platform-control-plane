@@ -850,18 +850,17 @@ DEPLOY_SYNC_POLL="${DEPLOY_SYNC_POLL:-15}"
 # A session without the gate has nothing to compare and passes.
 deploy_cluster_wait() {
   [[ -n "${DEPLOY_GATED_SHA:-}" ]] || return 0
-  local deadline=$((SECONDS + $1)) why cut
+  local deadline=$((SECONDS + $1)) why
+  # deploy_read_cut: a read gets 30 s, or what the wait has left when that is less, since the cluster bills while it hangs.
+  # It is asked before each read, so the second read does not get the time the first one spent.
+  deploy_read_cut() {
+    local left=$((deadline - SECONDS))
+    if (($1 == 0 || left >= 30)); then echo 30; elif ((left >= 1)); then echo "$left"; else echo 1; fi
+  }
   while :; do
-    # A read gets 30 s, or what the wait has left when that is less, because the cluster bills while a read hangs.
-    cut=30
-    if (($1 > 0)); then
-      cut=$((deadline - SECONDS))
-      ((cut <= 30)) || cut=30
-      ((cut >= 1)) || cut=1
-    fi
-    why="$( { timeout "$cut" kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
+    why="$( { timeout "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n argocd get applications.argoproj.io -o json &&
       echo --- &&
-      timeout "$cut" kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
+      timeout "$(deploy_read_cut "$1")" kubectl --context "$CLUSTER" --request-timeout=20s -n gpu-platform-control-plane-system get pods -o json; } 2>&1 |
       deploy_cluster_runs "$DEPLOY_GATED_SHA")" && {
       ok "P0: $why"
       return 0
