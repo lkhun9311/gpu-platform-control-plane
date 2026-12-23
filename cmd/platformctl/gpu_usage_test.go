@@ -201,7 +201,7 @@ func TestGPUUsageWarnsWhenOpenPodsAreCountedPastAnOldList(t *testing.T) {
 	}
 	for _, want := range []string{
 		"last complete list of the meter: 2026-12-10T00:01:35Z",
-		"WARNING: 1 open pod(s) are counted up to 2026-12-10T23:53:20Z, and the meter last listed 23h51m45s before that",
+		"WARNING: 1 open pod(s) are counted up to 2026-12-10T23:53:20Z, and the oldest was last listed as running 23h51m45s before that",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
@@ -225,5 +225,28 @@ func TestGPUUsageWarnsWhenOpenPodsAreCountedPastAnOldList(t *testing.T) {
 		if strings.Contains(out.String(), "WARNING") {
 			t.Errorf("to %s now %ds warned:\n%s", c.to, c.now, out.String())
 		}
+	}
+}
+
+// A list can be complete for every pod but one whose status the meter cannot use, and that pod is still counted to now.
+// Mutation that must turn this red: judge staleness by the ledger's last complete list.
+func TestGPUUsageWarnsForAnOpenPodThatLaterListsDidNotRecord(t *testing.T) {
+	path := meterLedger(t)
+	s, err := gpumeter.Open(path, gpumeter.DefaultResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pod is still listed, so its row stays open, and the list gives no observation of it.
+	if _, err := s.Apply(context.Background(), meterAt(85990), nil, map[string]bool{"u2": true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	var out bytes.Buffer
+	args := []string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", "2026-12-11T00:00:00Z", "-tenant", "team-a"}
+	if err := gpuUsage(args, &out, clocktesting.NewFakePassiveClock(meterAt(86000))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "WARNING: 1 open pod(s)") {
+		t.Errorf("no warning for a pod last seen a day ago:\n%s", out.String())
 	}
 }

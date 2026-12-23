@@ -478,13 +478,13 @@ func (r *InferenceDeploymentReconciler) unmeteredTenantGPUs(ctx context.Context,
 	return unmetered(&ns), nil
 }
 
-// shrinkRefused applies a lower spec.replicas to the child this object already owns, and changes nothing else.
+// shrinkRefused applies a lower spec.replicas, or a lower autoscaling.maxReplicas, to the child this object already owns, and changes nothing else.
 //
 // A refusal renders nothing, which would also hold back the one change that gives devices up: without this a tenant
 // could not stop the GPU Pods of a deployment that was rendered before the refusal applied to it.
 // Each patch carries the version ownership was read at, so it cannot land on another owner's object that took the name since.
 func (r *InferenceDeploymentReconciler) shrinkRefused(ctx context.Context, infd *platformv1.InferenceDeployment) error {
-	if infd.Spec.Autoscaling != nil || infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
+	if infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
 		return nil
 	}
 	if kserveBackend(infd) {
@@ -497,11 +497,16 @@ func (r *InferenceDeploymentReconciler) shrinkRefused(ctx context.Context, infd 
 	if owned, err := controlledBy(&dep, infd, r.Scheme); err != nil || !owned {
 		return err
 	}
-	if dep.Spec.Replicas == nil || *dep.Spec.Replicas <= infd.Spec.Replicas {
+	// Under autoscaling spec.replicas is only the starting count, and the ceiling is what the spec can lower.
+	most := infd.Spec.Replicas
+	if infd.Spec.Autoscaling != nil {
+		most = infd.Spec.Autoscaling.MaxReplicas
+	}
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas <= most {
 		return nil
 	}
 	base := dep.DeepCopy()
-	dep.Spec.Replicas = new(infd.Spec.Replicas)
+	dep.Spec.Replicas = new(most)
 	if err := r.Patch(ctx, &dep, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("scale down refused deployment %s/%s: %w", infd.Namespace, infd.Name, err)
 	}

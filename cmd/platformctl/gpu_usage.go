@@ -101,16 +101,22 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	} else {
 		fmt.Fprintf(&b, "last complete list of the meter: not recorded in this ledger\n")
 	}
-	// PROVISIONAL runs to now on the word of the last list alone, so a meter that stopped keeps adding to it.
+	// PROVISIONAL runs to now on the word of the last list that showed the pod running, so a meter that stopped, or
+	// one that cannot record the pod any more, keeps adding to it.
 	// The figure is left as the design defines it; what is added is the one fact that lets a reader doubt it.
-	open := 0
-	for _, u := range usage {
-		open += u.Open
+	// Each open pod is judged by its own last sighting, because a later list can be complete for every pod but it.
+	end := earlier(now, to)
+	stale, oldest := 0, end
+	for _, iv := range ivs {
+		if iv.State == gpumeter.StateOpen && end.Sub(iv.LastSeenRunning) > *staleAfter {
+			stale++
+			oldest = earlier(oldest, iv.LastSeenRunning)
+		}
 	}
-	if end := earlier(now, to); open > 0 && haveLastList && end.Sub(lastList) > *staleAfter {
-		fmt.Fprintf(&b, "WARNING: %d open pod(s) are counted up to %s, and the meter last listed %s before that; "+
-			"PROVISIONAL after the last list is not backed by any list\n",
-			open, end.UTC().Format(time.RFC3339Nano), end.Sub(lastList).Round(time.Second))
+	if stale > 0 {
+		fmt.Fprintf(&b, "WARNING: %d open pod(s) are counted up to %s, and the oldest was last listed as running %s before that; "+
+			"PROVISIONAL after a pod's last list is not backed by any list\n",
+			stale, end.UTC().Format(time.RFC3339Nano), end.Sub(oldest).Round(time.Second))
 	}
 	if len(usage) == 0 {
 		// Said out loud, because empty output reads the same as a command that did not run.

@@ -193,6 +193,33 @@ func TestARefusedKServeDeploymentCanStillBeScaledDown(t *testing.T) {
 	}
 }
 
+// Under autoscaling the ceiling is what a tenant lowers, and a refused deployment must still follow it down.
+// Mutation that must turn this red: leave autoscaled deployments out of shrinkRefused.
+func TestARefusedAutoscaledDeploymentFollowsALowerCeiling(t *testing.T) {
+	r, c, infd := quotaRefusalFixture(t, "")
+	ctx := context.Background()
+	infd.Spec.Autoscaling = &platformv1.InferenceAutoscaling{MinReplicas: 1, MaxReplicas: 2}
+	if err := c.Update(ctx, infd); err != nil {
+		t.Fatal(err)
+	}
+	dep := &appsv1.Deployment{Name: infd.Name, Namespace: infd.Namespace, Spec: appsv1.DeploymentSpec{Replicas: new(int32(8))}}
+	if err := controllerutil.SetControllerReference(infd, dep, r.Scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(infd)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(infd), dep); err != nil {
+		t.Fatal(err)
+	}
+	if *dep.Spec.Replicas != 2 {
+		t.Fatalf("replicas = %d, want the lowered ceiling of 2", *dep.Spec.Replicas)
+	}
+}
+
 // A cache behind the API server must not let the GPUs through.
 // Mutation that must turn this red: answer from the cached read alone.
 func TestAStaleCacheOfTheNamespaceDoesNotLetGPUsThrough(t *testing.T) {
