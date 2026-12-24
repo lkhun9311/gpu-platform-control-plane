@@ -1,0 +1,21 @@
+commit=e9f4570782a186e59d97bac3fb8fa657b1f1abe2
+dirty_files=0
+train_py_sha256=9c923d9a97ce5e4b90db93d46bb552da554e2640e3216c267377e9c06c56a09e
+approved_train_py_sha256=9c923d9a97ce5e4b90db93d46bb552da554e2640e3216c267377e9c06c56a09e
+workload_image=docker.io/pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc24249141b15ff622755
+steps=300
+step_sleep=0.25
+ballast_mb=0
+collective_timeout=60
+rendezvous_timeout=600
+case_budget=720
+stage=realtrain
+group_size=2
+workload_env=export CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=10 CKPT_DATA=/state/corpus/input.txt CKPT_GPT_LAYERS=6 CKPT_GPT_HEADS=6 CKPT_GPT_WIDTH=384 CKPT_GPT_CONTEXT=256 CKPT_GPT_BATCH=32
+fault_window=100-250
+gpu_budget_s=11220
+efs=fs-redacted1
+train_az=ap-northeast-2a
+nodes=node-a i-redacted1 node-b i-redacted2
+node_zones=node-a ap-northeast-2a node-b ap-northeast-2a
+cases=reference reference-2 no-rng-control rank-kill-1 hang-1 terminate-wait-1 rank-kill-2 hang-2 terminate-wait-2 rank-kill-3 hang-3 terminate-wait-3
