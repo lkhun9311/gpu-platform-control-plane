@@ -1,0 +1,195 @@
+[
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "Topology",
+  "metadata": {
+   "name": "racks"
+  },
+  "spec": {
+   "levels": [
+    {
+     "nodeLabel": "rack"
+    },
+    {
+     "nodeLabel": "kubernetes.io/hostname"
+    }
+   ]
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "ResourceFlavor",
+  "metadata": {
+   "name": "a"
+  },
+  "spec": {
+   "nodeLabels": {
+    "card-type": "a"
+   },
+   "topologyName": "racks"
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "ResourceFlavor",
+  "metadata": {
+   "name": "b"
+  },
+  "spec": {
+   "nodeLabels": {
+    "card-type": "b"
+   },
+   "topologyName": "racks"
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "Cohort",
+  "metadata": {
+   "name": "pool"
+  },
+  "spec": {
+   "resourceGroups": [
+    {
+     "coveredResources": [
+      "nvidia.com/gpu"
+     ],
+     "flavors": [
+      {
+       "name": "a",
+       "resources": [
+        {
+         "name": "nvidia.com/gpu",
+         "nominalQuota": "0"
+        }
+       ]
+      },
+      {
+       "name": "b",
+       "resources": [
+        {
+         "name": "nvidia.com/gpu",
+         "nominalQuota": "4"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "ClusterQueue",
+  "metadata": {
+   "name": "x"
+  },
+  "spec": {
+   "cohortName": "pool",
+   "namespaceSelector": {},
+   "queueingStrategy": "BestEffortFIFO",
+   "resourceGroups": [
+    {
+     "coveredResources": [
+      "nvidia.com/gpu"
+     ],
+     "flavors": [
+      {
+       "name": "a",
+       "resources": [
+        {
+         "name": "nvidia.com/gpu",
+         "nominalQuota": "4"
+        }
+       ]
+      },
+      {
+       "name": "b",
+       "resources": [
+        {
+         "name": "nvidia.com/gpu",
+         "nominalQuota": "2"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "preemption": {
+    "reclaimWithinCohort": "Any",
+    "withinClusterQueue": "LowerPriority"
+   },
+   "fairSharing": {
+    "weight": "1"
+   }
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "LocalQueue",
+  "metadata": {
+   "name": "jobs",
+   "namespace": "tenant-x"
+  },
+  "spec": {
+   "clusterQueue": "x"
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "ClusterQueue",
+  "metadata": {
+   "name": "y"
+  },
+  "spec": {
+   "cohortName": "pool",
+   "namespaceSelector": {},
+   "queueingStrategy": "BestEffortFIFO",
+   "resourceGroups": [
+    {
+     "coveredResources": [
+      "nvidia.com/gpu"
+     ],
+     "flavors": [
+      {
+       "name": "a",
+       "resources": [
+        {
+         "name": "nvidia.com/gpu",
+         "nominalQuota": "4"
+        }
+       ]
+      },
+      {
+       "name": "b",
+       "resources": [
+        {
+         "name": "nvidia.com/gpu",
+         "nominalQuota": "2"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "preemption": {
+    "reclaimWithinCohort": "Any",
+    "withinClusterQueue": "LowerPriority"
+   },
+   "fairSharing": {
+    "weight": "3"
+   }
+  }
+ },
+ {
+  "apiVersion": "kueue.x-k8s.io/v1beta2",
+  "kind": "LocalQueue",
+  "metadata": {
+   "name": "jobs",
+   "namespace": "tenant-y"
+  },
+  "spec": {
+   "clusterQueue": "y"
+  }
+ }
+]
