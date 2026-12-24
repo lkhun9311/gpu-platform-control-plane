@@ -31,13 +31,14 @@ cat >"$repo/lookalikes.txt" <<EOF
 account key: arn:aws:kms:ap-northeast-2:111122223333:key/$uuid
 the AWS docs' example account 123456789012 and instance i-0123456789abcdef0
 image sha256:639209c4b3c1f16f${acct}ac889e92db0d4dd4facf5a6987c6d54ef8ac on an account line
-nvidia-cudnn-cu12==$(dq 9 1 0 70), a floor of somepkg>=$(dq 1 2 3 4), CUDA_VERSION=$(dq 13 4 3 001) and "version": "$(dq 12 2 0 1)"
+nvidia-cudnn-cu12==$(dq 9 1 0 70), a floor of somepkg>=$(dq 1 2 3 4), CUDA_VERSION=$(dq 13 4 3 001) and "version": "$(dq 12 2 0 1)", using Java $(dq 21 0 13 1) with PID 1
 a five-part build number $(dq 1 2 3 4 5) and a six-part one $(dq 10 1 22 33 44 55)
 the subnet $(dq 172 31 16 0)/20 and the route $(dq 0 0 0 0)/0
 the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169.254.169.254, loopback 127.0.0.1
 /home/runner/work and /home/alice/slurm-1.out
 the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
 a token count of $acct in a benchmark row
+go_gc_heap_allocs_by_size_bytes_bucket{le="6528.$acct"} 47131
 EOF
 commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm "$1" --allow-empty; }
 commit base
@@ -65,6 +66,10 @@ refused() {
 refused "an account in an ARN" "role arn:aws:iam::$acct:role/x" "aws account" "$acct"
 refused "an account as a bucket suffix" "s3 cp x s3://gpufault-gpu-$acct/y" "aws account" "$acct"
 refused "an account beside the word account" "ACCOUNT_WANT=$acct" "aws account" "$acct"
+refused "an account that is a bucket label's whole value" "x_bucket{le=\"$acct\"} 1" "aws account" "$acct"
+refused "an account after a point outside a bound" "x_bucket{le=\"1.5\"} 1 account 1.$acct" "aws account" "$acct"
+refused "an account shaped like a bound outside a bucket sample" "bucket policy {le=\"1.$acct\"}" "aws account" "$acct"
+refused "an account that only begins a bucket label" "x_bucket{le=\"1.$acct-logs\"} 1" "aws account" "$acct"
 refused "an instance id" "launched $inst" "aws resource id" "$inst"
 refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
 # A hyphen or an underscore joins a resource id to a name, as in node-<instance-id>.log, so it is a boundary like a space.
@@ -86,6 +91,7 @@ refused "an address after a hyphen" "wrote run-$(dq 10 1 22 33).log" "ipv4 addre
 # A prefix after a host address is the interface's netmask, as ip addr prints it, so only a network address is excused.
 refused "an interface address with its prefix" "inet $(dq 10 1 22 33)/24 scope global eth0" "ipv4 address" "22.33"
 # A version name excuses only the numbers on its own line, so an address on the next line is still read.
+refused "an address after the word java alone" "the java 10.1.""22.33 host" "ipv4 address" "22.33"
 refused "an address on the line after a version name" "CUDA_VERSION="$'\n'"10.1.""22.33" "ipv4 address" "22.33"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
 # hack/check-evidence-identifiers.sh refuses any SSO role name, so this check and its redactor handle the same names.

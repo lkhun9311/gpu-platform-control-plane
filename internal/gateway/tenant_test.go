@@ -77,6 +77,42 @@ var _ = Describe("resolveTenant", func() {
 	})
 })
 
+// A key entry whose value is empty names no tenant, so it is not a credential.
+// Mutation that turns both specs red: accept a plaintext entry whatever the length of its value.
+var _ = Describe("resolveTenant with an entry whose tenant is empty", func() {
+	secret := func() *corev1.Secret {
+		return &corev1.Secret{Name: testSecret, Namespace: testGatewayNS,
+			Data: map[string][]byte{testKey: []byte(testTenant), "blank": []byte("")}}
+	}
+
+	It("returns ok=false and no error", func() {
+		s := &Server{Client: fake.NewClientBuilder().WithObjects(secret()).Build(), Namespace: testGatewayNS, APIKeySecret: testSecret}
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.Header.Set("Authorization", "Bearer blank")
+		tenant, ok, err := s.resolveTenant(context.Background(), r)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse(), "an entry that names no tenant authenticated")
+		Expect(tenant).To(BeEmpty())
+	})
+
+	// 403 would say the key is known and its tenant has no policy, which sends the caller to the wrong fix.
+	It("is answered 401 by the handler, as an unknown key is", func() {
+		s := &Server{Client: newRouterClient(secret()), Namespace: testGatewayNS, APIKeySecret: testSecret, buckets: newBucketRegistry()}
+		s.markReady()
+		send := func(key string) int {
+			r := authedRequest(`{"model":"` + testModel + `","messages":[{"role":"user","content":"hi"}]}`)
+			r.Header.Set("Authorization", "Bearer "+key)
+			rr := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rr, r)
+			return rr.Code
+		}
+		Expect(send("blank")).To(Equal(http.StatusUnauthorized))
+		Expect(send("unknown")).To(Equal(http.StatusUnauthorized))
+		// The control: a key that names a tenant gets past authentication, and this tenant has no policy.
+		Expect(send(testKey)).To(Equal(http.StatusForbidden))
+	})
+})
+
 // The control API stores a key by its hash, and the hash must not itself be a credential.
 //
 // Mutation that turns the last case red: drop the prefix check, so the entry's name resolves as a plaintext key.

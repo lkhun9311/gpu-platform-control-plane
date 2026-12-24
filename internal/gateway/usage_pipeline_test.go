@@ -17,6 +17,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
@@ -168,6 +169,34 @@ var _ = Describe("the usage ledger", func() {
 		})
 	}
 
+	// A lax boolean field reads 1 and "true" as true, so an engine would stream these bodies while the gateway, which
+	// reads only the literal, never asked it for its usage: the stream was served and recorded with no token count.
+	// Mutation that turns this red: forward a body whose stream field is not true, false or null.
+	for _, value := range []string{`1`, `"true"`, `"yes"`} {
+		It("refuses a stream field the engine could read differently, before any backend: "+value, func() {
+			var reached atomic.Int32
+			gw := serve(nil, backend(func(w http.ResponseWriter, r *http.Request) {
+				reached.Add(1)
+				vllmLike(37)(w, r)
+			}))
+			body := strings.Replace(streamBody, `"stream":true`, `"stream":`+value, 1)
+			Expect(send(gw, body, "").StatusCode).To(Equal(http.StatusBadRequest))
+			Expect(reached.Load()).To(BeZero())
+			// The literal still streams and is still recorded with the engine's counts.
+			Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
+			Eventually(func() int64 {
+				got, err := store.Hourly(context.Background(), time.Unix(0, 0), time.Now().Add(time.Hour))
+				Expect(err).NotTo(HaveOccurred())
+				var out int64
+				for _, r := range got {
+					Expect(r.Estimated).To(BeZero())
+					out += r.OutputTokens
+				}
+				return out
+			}).Should(BeNumerically("==", 37))
+		})
+	}
+
 	// An engine that sends its whole stream at once may declare its length, and that length counts the usage chunk.
 	// The caller who did not ask gets the stream without it, so a passed-on Content-Length promises bytes that never
 	// come, and the client reads an unexpected EOF.
@@ -275,6 +304,80 @@ var _ = Describe("the usage ledger", func() {
 		var n int
 		Expect(db.QueryRow(`SELECT length(request_id) FROM usage_records`).Scan(&n)).To(Succeed())
 		Expect(n).To(Equal(usage.MaxIDBytes))
+	})
+
+	// The row carries the trace id of a sampled request span, which is how a reader of the ledger finds its trace,
+	// and nothing for an unsampled one, whose id no backend would hold.
+	// Mutation that turns this red: drop the traceOf call in the handler, or the IsSampled condition.
+	for _, sampled := range []bool{true, false} {
+		It(fmt.Sprintf("stores the request's trace id only when its span is sampled (sampled: %v)", sampled), func() {
+			const callerTrace = "0af7651916cd43dd8448eb211c80319c"
+			gw := serve(func(s *Server) {
+				s.TrustClientTraceContext = true
+				sampler := sdktrace.ParentBased(sdktrace.AlwaysSample())
+				if !sampled {
+					sampler = sdktrace.NeverSample()
+				}
+				s.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler))
+			}, backend(vllmLike(1)))
+			req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(streamBody))
+			req.Header.Set("Authorization", "Bearer "+testKey)
+			req.Header.Set("Traceparent", "00-"+callerTrace+"-b7ad6b7169203331-01")
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			rows(1)
+			page, err := store.After(context.Background(), 0, 10)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.Records).To(HaveLen(1))
+			if sampled {
+				Expect(page.Records[0].TraceID).To(Equal(callerTrace))
+			} else {
+				Expect(page.Records[0].TraceID).To(BeEmpty())
+			}
+		})
+	}
+
+	// The model comes from a JSON body, which can spell any character, and a reader that copies the ledger into a text
+	// column of another store cannot hold a NUL.
+	// Every other character is kept, because a price is looked up by the name.
+	// Mutation that turns this red: record the bounded name without usage.StorableModel.
+	It("stores a model name in a form every reader of the export can hold", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, strings.Replace(streamBody, testModel, `x\u0000y\tz`, 1), "")
+		rows(1)
+		page, err := store.After(context.Background(), 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].Model).To(Equal("x\uFFFDy\tz"))
+		out, err := json.Marshal(page)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(out)).NotTo(ContainSubstring(`\u0000`))
+	})
+
+	// A replacement is three bytes where the character was one, so the bound is applied to what is stored.
+	// Mutation that turns this red: replace after the cut without cutting again.
+	It("keeps a model name within the bound after a replacement", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, strings.Replace(streamBody, testModel, strings.Repeat(`\u0000`, usage.MaxIDBytes+10), 1), "")
+		rows(1)
+		page, err := store.After(context.Background(), 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].Model).To(Equal(strings.Repeat("�", usage.MaxIDBytes/3)))
+	})
+
+	// The request id is what the caller and the upstream correlate on, so it is stored as it was sent.
+	// Mutation that turns this red: replace the tab of a request id.
+	It("stores a request id with a tab as the caller sent it", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, streamBody, "a\tb")
+		rows(1)
+		page, err := store.After(context.Background(), 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].RequestID).To(Equal("a\tb"))
 	})
 
 	// The engine served the model the caller named, so its price is that name's, however much of the name the record

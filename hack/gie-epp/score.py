@@ -18,6 +18,7 @@ cannot be read.
 
 from __future__ import annotations
 
+import collections
 import glob
 import json
 import math
@@ -130,7 +131,8 @@ def score_routing(cell, rows, lines):
     known = {r.get("requestId") for r in rows}
     unexpected = sum(1 for rid in ids if rid not in known)
     ok = sum(1 for r in rows if ok_row(r))
-    verdict = "pass" if ok and not (wrong or missing or dup or unexpected) else "fail"
+    # A request that did not complete was not shown to reach the endpoint chosen for it, so one completed row cannot carry the criterion.
+    verdict = "pass" if ok and ok == len(rows) and not (wrong or missing or dup or unexpected) else "fail"
     return {"verdict": verdict, "okRows": ok, "rows": len(rows), "wrongEndpoint": wrong, "notSeenByAnEngine": missing,
             "seenTwice": dup, "engineLinesWithoutARow": unexpected}
 
@@ -146,11 +148,16 @@ def score_sse(replays):
         return {"verdict": "unverifiable", "why": "fewer than two replay cells"}
     ref_name, ref_rows = replays[0]
     hashed = all(r.get("outputSHA256") for _, rows in replays for r in rows if ok_row(r))
-    ref = {r.get("index"): sse_tuple(r) for r in ref_rows}
+    # Only a completed row has events to compare: the same failure at one index in every arm is no stream at all, not an identical one.
+    ref = {r.get("index"): sse_tuple(r) for r in ref_rows if ok_row(r)}
+    ref_seen = {r.get("index") for r in ref_rows}
     diffs = {}
     for name, rows in replays[1:]:
-        mine = {r.get("index"): sse_tuple(r) for r in rows}
-        diffs[name] = sum(1 for i in set(ref) | set(mine) if ref.get(i) != mine.get(i))
+        mine = {r.get("index"): sse_tuple(r) for r in rows if ok_row(r)}
+        seen = ref_seen | {r.get("index") for r in rows}
+        # Two rows of one index would hide the second behind the first, whatever became of either.
+        twice = {i for part in (ref_rows, rows) for i, n in collections.Counter(r.get("index") for r in part).items() if n > 1}
+        diffs[name] = sum(1 for i in seen if i in twice or i not in ref or i not in mine or ref[i] != mine[i])
     verdict = "pass" if hashed and not any(diffs.values()) else ("fail" if any(diffs.values()) else "unverifiable")
     out = {"verdict": verdict, "reference": ref_name, "indicesDiffering": diffs}
     if not hashed:

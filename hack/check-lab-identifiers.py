@@ -54,6 +54,9 @@ FAKE_RESOURCE_SUFFIXES = {"0123456789abcdef0", "1234567890abcdef0", "01234567"}
 ACCOUNT_CONTEXT = re.compile(r"arn:aws|amazonaws\.com|account|tfstate|dkr\.ecr|s3://|bucket|\baws\b", re.IGNORECASE)
 # A run inside a longer word is part of a digest or a hash, so letters on either side end the match.
 TWELVE_DIGITS = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
+# A Prometheus histogram's upper bound, such as the Go runtime prints for its heap sizes, can have twelve decimals on a _bucket line.
+# Only the decimals that end the le label of a line that begins as a _bucket sample are excused, so an account anywhere else still counts.
+BUCKET_BOUND = re.compile(r'\A[a-zA-Z_:][a-zA-Z0-9_:]*_bucket\{(?:[^{}]*,)?le="[0-9]+\.\Z')
 NAME_SUFFIX = re.compile(r"[a-z][a-z0-9]*-$")
 # A Terraform file has no other use for a twelve-digit literal.
 TERRAFORM_SUFFIXES = (".tf", ".tfvars", ".hcl")
@@ -99,7 +102,8 @@ GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "e
 # The exception is tied to that name, since zero padding alone also appears in a fixed-width log column of real addresses.
 # Only spaces and tabs may stand between the name and the number, so a version on the line above excuses nothing.
 # It ends at \Z rather than $, because $ also matches before a final newline and let VERSION= on the line above through.
-VERSION_BEFORE = re.compile(r"version[\"']?[ \t]*[:=][ \t]*[\"']?v?\Z", re.IGNORECASE)
+# A Spring Boot service's first log line says which runtime it uses, as "using Java" and four dotted numbers, with no assignment.
+VERSION_BEFORE = re.compile(r"(?:version[\"']?[ \t]*[:=][ \t]*[\"']?v?|\busing java[ \t])\Z", re.IGNORECASE)
 
 
 def ipv4_names_a_host(m):
@@ -147,6 +151,9 @@ def account_hits(text, path):
         around, col = window_around(text, m.start())
         before = around[:col]
         if UUID_HEAD.search(before[-40:]):
+            continue
+        # A window cut before the line's start excuses nothing, because the sample's name is then not seen.
+        if BUCKET_BOUND.search(before) and around[col + 12 : col + 13] == '"' and m.start() - col == text.rfind("\n", 0, m.start()) + 1:
             continue
         if terraform or NAME_SUFFIX.search(before[-40:]) or ACCOUNT_CONTEXT.search(around):
             yield m.start(), m.group(0)

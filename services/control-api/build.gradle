@@ -127,6 +127,26 @@ tasks.named('test') {
     }
 }
 
+// The OpenTelemetry Java agent, copied beside the jar so the image carries it and the build of the image needs no network.
+// It is pinned here rather than fetched at deploy time, so the instrumentation that ran is the one this commit names.
+// The image only loads it when JAVA_TOOL_OPTIONS names it, so a deployment that does not ask for traces runs without it.
+configurations {
+    otelAgent {
+        transitive = false
+    }
+}
+dependencies {
+    otelAgent 'io.opentelemetry.javaagent:opentelemetry-javaagent:2.34.0'
+}
+def copyOtelAgent = tasks.register('copyOtelAgent', Copy) {
+    from configurations.otelAgent
+    into layout.buildDirectory.dir('otel')
+    rename { 'opentelemetry-javaagent.jar' }
+}
+tasks.named('bootJar') {
+    dependsOn copyOtelAgent
+}
+
 // The kind rehearsal's ModelReleaseService client (hack/model-release/grpc-rehearse-kind.sh), from the test source set
 // so the service's image carries no client.
 tasks.register('releaseCli', JavaExec) {

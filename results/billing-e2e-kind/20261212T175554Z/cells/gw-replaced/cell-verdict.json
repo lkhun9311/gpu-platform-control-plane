@@ -1,0 +1,35 @@
+{
+ "cell": "gw-replaced",
+ "checks": {
+  "fault": {
+   "gateway_pod": "gateway-7b87868587-bbz6q",
+   "ledger_after": "568efa27c21e8c9abf0ba2d066b683ad",
+   "ledger_before": "3a8b77bc9bf7db1c4f63d1bdfaa8ff0a",
+   "witnesses_in_control_api": 0,
+   "witnesses_in_gateway_file": 20
+  },
+  "invariants": {
+   "final": false,
+   "gaps_over_window": [
+    "replaced:3a8b77bc9bf7db1c4f63d1bdfaa8ff0a->568efa27c21e8c9abf0ba2d066b683ad"
+   ],
+   "lines": 1,
+   "mispriced_lines": 0,
+   "served_attempts": 20,
+   "served_attempts_without_a_line": 20,
+   "status": "OPEN",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 1,
+   "succeeded": 0
+  },
+  "replaced": {
+   "replaced_gaps_over_window": 1,
+   "served_attempts_lost": 20
+  }
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

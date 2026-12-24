@@ -27,7 +27,7 @@ IMG=cpu-ddp:torch251
 KUEUE_VERSION=v0.18.3
 CERT_MANAGER_VERSION=v1.21.1
 # The registered window per run, and when the `late` scenario frees the second worker's device.
-# Overridable only to rehearse the harness; analyze.py voids any run whose recorded window is not the registered one.
+# Overridable only to rehearse the harness; analyze.py reports every run of such a study as a rehearsal and scores none of them as the registered study.
 WINDOW=${WINDOW:-600}
 LATE_AT=${LATE_AT:-300}
 # Long enough that a stranded rank has no reason of its own to stop inside the window.

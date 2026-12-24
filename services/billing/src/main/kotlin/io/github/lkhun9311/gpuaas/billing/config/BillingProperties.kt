@@ -41,7 +41,8 @@ data class BillingProperties(
     /**
      * @param chunkSize rows per committed chunk, which is also how far a restart may have to re-read
      * @param settleAfter how long after a window ends before it may be rated, so rows the control API is still pulling
-     *   from the gateways are in the ledger by then; a row that arrives later shows up as a MISMATCH, not as a silent loss
+     *   from the gateways are in the ledger by then; a row that arrives before the job reconciles shows up as a MISMATCH,
+     *   and one that arrives after the invoice is final is not looked for again
      */
     data class Rating(val chunkSize: Int = 500, val settleAfter: Duration = Duration.ofHours(2))
 
@@ -54,11 +55,14 @@ data class BillingProperties(
      * @param staleAfter how old a STARTED execution must be before it is taken to have no live runner; it must exceed
      *   the CronJob Pod's activeDeadlineSeconds (see RateLauncher for why that is the condition relied on), which
      *   StaleAfterDeadlineTest checks against the shipped manifest with a 5-minute margin
+     * @param retryOpenFor how far back a scheduled run looks for windows whose invoice an earlier run left not final,
+     *   which it rates again after its own day; zero turns that off, and it is a setting, not a measurement
      */
     data class Run(
         val enabled: Boolean = false,
         val tenants: List<String> = emptyList(),
         val priceVersion: Long = 0,
         val staleAfter: Duration = Duration.ofMinutes(40),
+        val retryOpenFor: Duration = Duration.ofDays(7),
     )
 }

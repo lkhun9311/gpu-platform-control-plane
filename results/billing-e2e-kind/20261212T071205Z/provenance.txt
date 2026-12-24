@@ -1,0 +1,5 @@
+commit=41894ed2ce37e1dc6c14b89be8be09668587c663
+run_id=e2edb7e2 n=200 c=8
+stub=stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request
+other_kind_clusters=hcstudy platform 
+mem_available_kib=32845548

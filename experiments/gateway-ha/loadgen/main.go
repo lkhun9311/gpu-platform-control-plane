@@ -114,6 +114,8 @@ type Meta struct {
 	StepsRun     int     `json:"steps_run"`
 	StoppedWhy   string  `json:"stopped_why,omitempty"`
 	MaxTokens    int     `json:"max_tokens"`
+	IgnoreEOS    bool    `json:"ignore_eos,omitempty"`
+	Probe        bool    `json:"probe,omitempty"`
 	TimeoutS     float64 `json:"timeout_s"`
 	Interrupted  bool    `json:"interrupted"`
 	RowsWritten  int     `json:"rows_written"`
@@ -155,7 +157,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	step := fs.Duration("step", 30*time.Second, "how long each step sends for")
 	timeout := fs.Duration("timeout", 30*time.Second, "deadline for one request, stream included")
 	maxTokens := fs.Int("max-tokens", 16, "max_tokens in the request body")
+	ignoreEOS := fs.Bool("ignore-eos", false,
+		"ask the engine to ignore its end-of-sequence token, so a real model's stream runs to max_tokens and its length is "+
+			"set by the run rather than by what the model chose to answer")
 	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
+	probe := fs.Bool("probe", false,
+		"count a 200 read whole as completed rather than parse a stream, for a -url the engine never sees, such as "+
+			"the gateway's /readyz, so a stopping gateway's connection handling can be read at a rate the engine "+
+			"could not serve")
 	fresh := fs.Bool("fresh-conns", false,
 		"open a new connection for every request, "+
 			"so a Service spreads requests over its endpoints rather than its few idle connections")
@@ -209,12 +218,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}()
 
 	client := newClient(*maxIdle, *fresh, (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext)
-	body, _ := json.Marshal(map[string]any{
+	req := map[string]any{
 		"model": *model, "stream": true, "max_tokens": *maxTokens,
 		"messages": []map[string]string{{"role": "user", "content": "hello"}},
-	})
+	}
+	// Only when asked, so every earlier run's request body stays byte for byte what it was.
+	if *ignoreEOS {
+		req["ignore_eos"] = true
+	}
+	body, _ := json.Marshal(req)
 
 	meta := Meta{URL: *url, Model: *model, Rates: rs, StepSeconds: step.Seconds(), MaxTokens: *maxTokens,
+		IgnoreEOS: *ignoreEOS, Probe: *probe,
 		TimeoutS: timeout.Seconds()}
 	start := time.Now()
 	meta.StartUnixMs = unixMs(start)
@@ -241,7 +256,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			go func(si, i int, at time.Time) {
 				defer wg.Done()
 				defer stepWG.Done()
-				r := send(ctx, client, *url, *key, body, *timeout)
+				r := send(ctx, client, *url, *key, body, *timeout, *probe)
 				r.Step, r.Rate, r.Seq = si, rate, i
 				r.SchedUnix = unixMs(at)
 				r.LagMs = ms(r.sentAt.Sub(at))
@@ -348,7 +363,13 @@ func newClient(maxIdle int, fresh bool, dial func(context.Context, string, strin
 
 // send makes one request and classifies it.
 // The result is named so the deferred stamp of the latency and the reuse lands in what is returned.
-func send(ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration) (r sent) {
+// With probe a 200 whose body was read whole is completed, because the probe's target answers plain text, not a stream.
+// The probe sends the same POST with the same body as a chat request, because Go's transport resends a GET, or a POST
+// with no body, on its own when a reused connection turns out closed, and that resend would hide the very failure the
+// probe exists to count.
+func send(
+	ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration, probe bool,
+) (r sent) {
 	r = sent{}
 	r.TTFBMs, r.TTFTMs = -1, -1
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -418,6 +439,14 @@ func send(ctx context.Context, client *http.Client, url, key string, body []byte
 		default:
 			r.Outcome = outcomeHTTPOther
 		}
+		return r
+	}
+	if probe {
+		if _, readErr := io.Copy(io.Discard, resp.Body); readErr != nil {
+			r.Outcome, r.Err, r.ErrPhase = outcomeStreamCut, short(readErr.Error()), phase("body")
+			return r
+		}
+		r.Outcome = outcomeCompleted
 		return r
 	}
 	st, readErr := readStream(resp.Body, func() {

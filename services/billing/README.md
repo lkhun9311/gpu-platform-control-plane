@@ -14,7 +14,7 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | Restartable gRPC reader over `StreamUsageRecords`, cursor in the step ExecutionContext and sent back as the stream's `after` | `batch/UsageRowReader.kt` |
 | Exact money: BigDecimal only, one rounding rule | `rating/Money.kt` |
 | Idempotent invoice lines keyed by (tenant, window, entry id) | `persistence/BillingJdbc.kt`, `V1__billing.sql` |
-| Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end | `RateUsageJobConfig.reconcileInvoice` |
+| Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count | `RateUsageJobConfig.reconcileInvoice` |
 | Read-only REST `GET /invoices/{tenant}?window=<from>/<to>`, HTTP Basic | `web/` |
 | Instance-time cost of paid GPU sessions from recorded Spot price history | `infracost/InstanceTime.kt`, `infracost/aws/SessionEvidence.kt` |
 | Allocation of a shared GPU's cost by reserved GPU-seconds | `infracost/Allocation.kt` |
@@ -49,6 +49,12 @@ CA file.
 - **Completeness.** Matching totals finalize an invoice only when the control API vouches that its ledger is complete
   through the window's end (`ingested_through`); both sides of the comparison read that ledger, so a match alone cannot
   show it was whole.
+  `ingested_through` is the gateways' own watermark, so a record still queued in a gateway when the control API read it
+  holds it below that record's end.
+- **Accuracy.** Every line keeps the gateway's accuracy for its row.
+  An `engine_partial` line is priced as the lower bound it is, and a failed request the meter could not read is a zero
+  line; both may be finalized, and `byAccuracy` in the invoice response shows them.
+  A line with no engine count on a served request (`estimated`, `unknown`, or no accuracy sent) keeps the invoice OPEN.
 - **Account.** Billing reads the control API as a `USAGE_READER` account, which reads every tenant's usage and nothing
   else.
 - **No live calls.** Rating fetches no exchange rate and calls no AWS API; both are read from stored records.
@@ -63,12 +69,18 @@ cd services/billing && ./gradlew test     # Testcontainers Postgres 16 and an in
 A rating run is the same image with `BILLING_RUN_ENABLED=true` and `SPRING_MAIN_WEB_APPLICATION_TYPE=none`: it rates the
 previous UTC day for `BILLING_RUN_TENANTS` at `BILLING_RUN_PRICE_VERSION`, exits 0 only if every tenant completed, and
 treats an already-completed day as done.
+After that day it rates again every window of those tenants from the last `BILLING_RUN_RETRY_OPEN_FOR` (7d) whose
+invoice an earlier run left not final, so a night that failed is retried by the following nights.
+An invoice with no line yet follows the price version of the run, so a window that failed on a model without a price
+is rated once a version that lists the model is configured.
+An invoice that holds lines is retried at the version of those lines, and lines rated at one version are refused once
+the invoice names another.
 `--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
 run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-47 tests: `ControlApiChannelTest` (5, the channel against a real TLS port), `RateUsageJobTest` (11), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+64 tests: `ControlApiChannelTest` (5, the channel against a real TLS port), `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

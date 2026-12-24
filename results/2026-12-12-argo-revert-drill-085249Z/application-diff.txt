@@ -1,0 +1,8 @@
+14c14
+<     repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
+---
+>     repoURL: git://GIT-CONTAINER-ADDRESS/drill.git
+16c16
+<     path: config/gateway
+---
+>     path: config/gateway-ha

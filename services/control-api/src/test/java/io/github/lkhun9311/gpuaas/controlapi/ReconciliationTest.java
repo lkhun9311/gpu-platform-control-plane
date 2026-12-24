@@ -16,6 +16,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -73,11 +75,49 @@ class ReconciliationTest extends PostgresTest {
                 .isEqualTo(1);
     }
 
+    /**
+     * Each of the three compared quantities differing alone is a mismatch.
+     * The gap above differs in all three at once, so a comparison that dropped one of them still named it.
+     */
+    @ParameterizedTest
+    @CsvSource({"requests, 1, 0, 0", "input, 0, 1, 0", "output, 0, 0, 1"})
+    void aDifferenceInOneQuantityAloneIsAMismatch(String which, long requests, long input, long output)
+            throws Exception {
+        String tenant = "recon-one-" + which;
+        // A window of its own, a day per case away from the other test's rows.
+        OffsetDateTime from = T0.plusDays(1 + requests + 2 * input + 3 * output);
+        for (int i = 0; i < 10; i++) {
+            GW.add(tenant, 4, 9, from.plusSeconds(i));
+        }
+        assertThat(reconcile(from, from.plusHours(1)).at("/matched").asBoolean()).isTrue();
+
+        GW.reportSkew.put(tenant, new long[] {requests, input, output});
+        JsonNode r;
+        try {
+            r = reconcile(from, from.plusHours(1));
+        } finally {
+            GW.reportSkew.remove(tenant);
+        }
+
+        assertThat(r.at("/tenants").size()).isEqualTo(1);
+        JsonNode t = r.at("/tenants/0");
+        assertThat(t.at("/tenant").asText()).isEqualTo(tenant);
+        assertThat(t.at("/gatewayRequests").asLong() - t.at("/ledgerRequests").asLong()).isEqualTo(requests);
+        assertThat(t.at("/gatewayInputTokens").asLong() - t.at("/ledgerInputTokens").asLong()).isEqualTo(input);
+        assertThat(t.at("/gatewayOutputTokens").asLong() - t.at("/ledgerOutputTokens").asLong()).isEqualTo(output);
+        assertThat(t.at("/matched").asBoolean()).as("the tenant's row").isFalse();
+        assertThat(r.at("/matched").asBoolean()).as("the whole report").isFalse();
+    }
+
     private JsonNode reconcile() throws Exception {
+        return reconcile(T0.minusMinutes(1), T0.plusHours(1));
+    }
+
+    private JsonNode reconcile(OffsetDateTime from, OffsetDateTime to) throws Exception {
         String body = mvc.perform(get("/api/v1/usage/reconciliation")
                         .param("source", SRC.name())
-                        .param("from", T0.minusMinutes(1).toString())
-                        .param("to", T0.plusHours(1).toString())
+                        .param("from", from.toString())
+                        .param("to", to.toString())
                         .with(httpBasic("root", "root-pw")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

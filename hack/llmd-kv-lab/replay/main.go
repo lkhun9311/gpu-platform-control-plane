@@ -143,6 +143,10 @@ func sendOne(ctx context.Context, client *http.Client, url, model, prompt string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-request-id", rec.RequestID)
+	// bytes.NewReader gives the request a GetBody.
+	// With one, Go's transport resends by itself a request whose write to a reused connection failed.
+	// A row is one attempt, so a second one must not be folded into its times.
+	req.GetBody = nil
 	rec.SentNanos = time.Now().UnixNano()
 	resp, err := client.Do(req)
 	if err != nil {

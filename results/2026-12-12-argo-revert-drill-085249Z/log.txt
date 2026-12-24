@@ -1,0 +1,605 @@
+08:52:49 argo-revert-drill: cluster argo-revert, run directory results/2026-12-12-argo-revert-drill-085249Z, Argo CD chart 7.7.0, REFRESH=annotate, PROFILE=ha, REPS=3
+08:52:49 == images X and Y
++ docker build -f Dockerfile.gateway -t argo-revert-drill/gateway:x-20261212T085249Z .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 ...
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.4s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 DONE 1.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#5 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 13.86kB done
+#7 DONE 0.0s
+
+#8 [builder 3/7] COPY go.mod go.mod
+#8 CACHED
+
+#9 [builder 4/7] COPY go.sum go.sum
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 6/7] COPY . .
+#11 CACHED
+
+#12 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
+#12 CACHED
+
+#13 [builder 2/7] WORKDIR /workspace
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:227a3f88682ff34f1e9badbd0d64c670e809218c7a70120ec7f689db3811f618 done
+#15 exporting config sha256:887f854d7b86fd17c215d5e22544161d7e50f4cfa53aeb357abb6fc98ed13cf9 done
+#15 exporting attestation manifest sha256:4cee40e5d6308df1d74b0e134c989a53844e3a0a4bcbaa9241484ba9854fbfe6 0.1s done
+#15 exporting manifest list sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f
+#15 exporting manifest list sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f 0.0s done
+#15 naming to docker.io/argo-revert-drill/gateway:x-20261212T085249Z done
+#15 unpacking to docker.io/argo-revert-drill/gateway:x-20261212T085249Z
+#15 unpacking to docker.io/argo-revert-drill/gateway:x-20261212T085249Z 0.2s done
+#15 DONE 0.3s
++ docker build -t argo-revert-drill/gateway:y-20261212T085249Z -
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 109B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/argo-revert-drill/gateway:x-20261212T085249Z
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [1/1] FROM docker.io/argo-revert-drill/gateway:x-20261212T085249Z@sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f
+#4 resolve docker.io/argo-revert-drill/gateway:x-20261212T085249Z@sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f 0.0s done
+#4 CACHED
+
+#5 exporting to image
+#5 exporting layers done
+#5 exporting manifest sha256:93aa4c662aa4dbf1f724dae459fa56af24d2baf925cbcd6d2c81dac2d8d633ea done
+#5 exporting config sha256:6c8df35d3403886e29f6f4ebe214a1fa6bd875056e23e744a3334b9ebaeda620 done
+#5 exporting attestation manifest sha256:049371c38877c857a3a2c96d1fa13bee3d55d3ab75ac2fe6e620c0b92797b307
+#5 exporting attestation manifest sha256:049371c38877c857a3a2c96d1fa13bee3d55d3ab75ac2fe6e620c0b92797b307 0.1s done
+#5 exporting manifest list sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1 0.0s done
+#5 naming to docker.io/argo-revert-drill/gateway:y-20261212T085249Z done
+#5 unpacking to docker.io/argo-revert-drill/gateway:y-20261212T085249Z done
+#5 DONE 0.2s
++ docker build -f Dockerfile.benchharness -t argo-revert-drill/stub:s-20261212T085249Z .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#6 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 13.86kB done
+#5 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 5/7] RUN go mod download
+#9 CACHED
+
+#10 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#10 CACHED
+
+#11 [builder 3/7] COPY go.mod go.mod
+#11 CACHED
+
+#12 [builder 4/7] COPY go.sum go.sum
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:490455de36d9f117d4b18a4a71b9fa38d028ddd51ff7a4b40e7de7bc9950ace8 done
+#15 exporting config sha256:575822d0f74eb48009c8f8412e3d4afab01cc399b53f8ed880cceab68756fc1a done
+#15 exporting attestation manifest sha256:57850854cf8d87c9f1f42c7209e764f426712f28ffe3e2b7f686e086931b342c 0.1s done
+#15 exporting manifest list sha256:b9cb4c56f3c12915b1bb4762936842df19477788ca79654687e7c061386e0e15
+#15 exporting manifest list sha256:b9cb4c56f3c12915b1bb4762936842df19477788ca79654687e7c061386e0e15 0.0s done
+#15 naming to docker.io/argo-revert-drill/stub:s-20261212T085249Z done
+#15 unpacking to docker.io/argo-revert-drill/stub:s-20261212T085249Z
+#15 unpacking to docker.io/argo-revert-drill/stub:s-20261212T085249Z 0.2s done
+#15 DONE 0.3s
++ go build -buildvcs=false -o ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/loadgen ./experiments/gateway-ha/loadgen
+08:52:52 == cluster argo-revert
++ ko_create argo-revert ~/workspace/temp/tmp-disk/kind-owned-20261212T085249Z-3569458-30373 --config ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/kind.yaml --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/kubeconfig --wait 120s
+Creating cluster "argo-revert" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 15s 💚
+Set kubectl context to "kind-argo-revert"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-argo-revert --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/kubeconfig
+
+Have a nice day! 👋
++ docker update --memory 5g --memory-swap 5g argo-revert-control-plane
+argo-revert-control-plane
+08:53:16 == registry argo-revert-registry
++ docker run -d --restart=no --name argo-revert-registry --label argo-revert-drill.run=20261212T085249Z-3569458-30373 --network kind -p 127.0.0.1:5055:5000 registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
+e1724127956f39a05c36f9919b0bdd3c104952dcee63820d66521c3f47e74fe0
++ docker exec argo-revert-control-plane mkdir -p /etc/containerd/certs.d/localhost:5055
++ docker exec -i argo-revert-control-plane cp /dev/stdin /etc/containerd/certs.d/localhost:5055/hosts.toml
++ docker tag argo-revert-drill/gateway:x-20261212T085249Z localhost:5055/gateway-drill:x-20261212T085249Z
++ docker push localhost:5055/gateway-drill:x-20261212T085249Z
+The push refers to repository [localhost:5055/gateway-drill]
+777e9d0975e4: Waiting
+d6b1b89eccac: Waiting
+7c12895b777b: Waiting
+e00fa489c3ce: Waiting
+c172f21841df: Waiting
+b839dfae01f6: Waiting
+3214acf345c0: Waiting
+c3c9c2f21e6c: Waiting
+dd64bf2dd177: Waiting
+ec1b04bf2eb2: Waiting
+47022ed985f7: Waiting
+b839dfae01f6: Pushed
+3214acf345c0: Pushed
+c3c9c2f21e6c: Pushed
+dd64bf2dd177: Pushed
+ec1b04bf2eb2: Pushed
+d6b1b89eccac: Pushed
+52630fc75a18: Pushed
+7c12895b777b: Pushed
+fc4330146a1c: Pushed
+e00fa489c3ce: Pushed
+c172f21841df: Pushed
+e9dfbf4d12e1: Pushed
+47022ed985f7: Pushed
+777e9d0975e4: Pushed
+2780920e5dbf: Pushed
+x-20261212T085249Z: digest: sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f size: 856
++ docker tag argo-revert-drill/gateway:y-20261212T085249Z localhost:5055/gateway-drill:y-20261212T085249Z
++ docker push localhost:5055/gateway-drill:y-20261212T085249Z
+The push refers to repository [localhost:5055/gateway-drill]
+dd64bf2dd177: Layer already exists
+52630fc75a18: Layer already exists
+777e9d0975e4: Layer already exists
+2780920e5dbf: Layer already exists
+7c12895b777b: Layer already exists
+b839dfae01f6: Layer already exists
+d6b1b89eccac: Layer already exists
+e00fa489c3ce: Layer already exists
+c3c9c2f21e6c: Layer already exists
+fc4330146a1c: Layer already exists
+5682fb3ce5fa: Pushed
+3214acf345c0: Layer already exists
+c172f21841df: Layer already exists
+ec1b04bf2eb2: Layer already exists
+47022ed985f7: Layer already exists
+y-20261212T085249Z: digest: sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1 size: 856
+08:53:18 X=sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f Y=sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1
++ docker exec argo-revert-control-plane crictl pull localhost:5055/gateway-drill@sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f
+Image is up to date for sha256:887f854d7b86fd17c215d5e22544161d7e50f4cfa53aeb357abb6fc98ed13cf9
++ docker exec argo-revert-control-plane crictl pull localhost:5055/gateway-drill@sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1
+Image is up to date for sha256:6c8df35d3403886e29f6f4ebe214a1fa6bd875056e23e744a3334b9ebaeda620
++ docker tag argo-revert-drill/stub:s-20261212T085249Z localhost:5055/stub-drill:s-20261212T085249Z
++ docker push localhost:5055/stub-drill:s-20261212T085249Z
+The push refers to repository [localhost:5055/stub-drill]
+c172f21841df: Mounted from gateway-drill
+c3c9c2f21e6c: Mounted from gateway-drill
+fc4330146a1c: Mounted from gateway-drill
+ec1b04bf2eb2: Mounted from gateway-drill
+e713f0c6cdf7: Pushed
+dd64bf2dd177: Mounted from gateway-drill
+d6b1b89eccac: Mounted from gateway-drill
+7c12895b777b: Mounted from gateway-drill
+47022ed985f7: Mounted from gateway-drill
+777e9d0975e4: Mounted from gateway-drill
+b839dfae01f6: Mounted from gateway-drill
+52630fc75a18: Mounted from gateway-drill
+2780920e5dbf: Mounted from gateway-drill
+3214acf345c0: Mounted from gateway-drill
+936d06ec64f2: Pushed
+s-20261212T085249Z: digest: sha256:b9cb4c56f3c12915b1bb4762936842df19477788ca79654687e7c061386e0e15 size: 856
++ docker exec argo-revert-control-plane crictl pull localhost:5055/stub-drill@sha256:b9cb4c56f3c12915b1bb4762936842df19477788ca79654687e7c061386e0e15
+Image is up to date for sha256:575822d0f74eb48009c8f8412e3d4afab01cc399b53f8ed880cceab68756fc1a
++ docker exec argo-revert-control-plane crictl pull docker.io/library/redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+Image is up to date for sha256:e08bd8d5a6774025cff22e5db8361f6a5d023811e84d77d0033e47d44970cc94
+08:53:26 == local git repository
++ git init -q --bare -b main ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/srv/drill.git
++ git clone -q ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/srv/drill.git ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/clone
+warning: You appear to have cloned an empty repository.
++ g config user.name argo-revert-drill
++ g config user.email argo-revert-drill@localhost
++ g add -A
++ g commit -q -m chore: seed the gateway manifests from 655773d41fa0
++ g push -q origin main
++ docker run -d --restart=no --name argo-revert-git --label argo-revert-drill.run=20261212T085249Z-3569458-30373 --network kind --user 1000:1000 -e HOME=/tmp -v ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/srv:/srv/git:ro --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 daemon --export-all --reuseaddr --base-path=/srv/git --listen=0.0.0.0 --port=9418 /srv/git
+6e0468427b8fce0209b6b87431b16d28f2939b54d8c9c39ab770c0131f6cd9ab
++ docker run --rm --label argo-revert-drill.run=20261212T085249Z-3569458-30373 --network kind --user 1000:1000 -e HOME=/tmp --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 ls-remote git://GIT-CONTAINER-ADDRESS/drill.git main
+02f28160deea4e8979defd0733c13ea52058e4a5	refs/heads/main
++ docker exec argo-revert-control-plane timeout 5 bash -c exec 3<>/dev/tcp/GIT-CONTAINER-ADDRESS/9418
+08:53:27 == Argo CD (argo-cd chart 7.7.0), CRDs, prober
++ helm --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/kubeconfig --kube-context kind-argo-revert install argo-cd argo-cd --repo https://argoproj.github.io/argo-helm --version 7.7.0 -n argocd --create-namespace --wait --timeout 10m
+NAME: argo-cd
+LAST DEPLOYED: Sat Dec 12 17:53:28 2026
+NAMESPACE: argocd
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+NOTES:
+In order to access the server UI you have the following options:
+
+1. kubectl port-forward service/argo-cd-argocd-server -n argocd 8080:443
+
+    and then open the browser on http://localhost:8080 and accept the certificate
+
+2. enable ingress in the values file `server.ingress.enabled` and either
+      - Add the annotation for ssl passthrough: https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#option-1-ssl-passthrough
+      - Set the `configs.params."server.insecure"` in the values file and terminate SSL at your ingress: https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#option-2-multiple-ingress-objects-and-hosts
+
+
+After reaching the UI the first time you can login with username: admin and the random password generated during the installation. You can find the password by running:
+
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+
+(You should delete the initial secret afterwards as suggested by the Getting Started Guide: https://argo-cd.readthedocs.io/en/stable/getting_started/#4-login-using-the-cli)
++ k apply --server-side -f -
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
++ k create namespace argo-revert-probe
+namespace/argo-revert-probe created
+pod/prober created
++ k -n argo-revert-probe wait --for=condition=Ready pod/prober --timeout=180s
+pod/prober condition met
+08:54:12 == ha profile: Redis, stub backend, tenant, load client
++ k create namespace gpu-platform-control-plane-system
+namespace/gpu-platform-control-plane-system created
++ k create namespace argo-revert-serving
+namespace/argo-revert-serving created
++ k -n gpu-platform-control-plane-system create secret generic gateway-api-keys --from-literal=key-drill=tenant-drill
+secret/gateway-api-keys created
+deployment.apps/gateway-redis created
+service/gateway-redis created
+deployment.apps/stub created
+service/stub created
+inferencedeployment.platform.lkhun9311.github.io/stub created
+gpuquotapolicy.platform.lkhun9311.github.io/argo-revert-drill-tenant created
+pod/client created
++ k -n gpu-platform-control-plane-system rollout status deploy/gateway-redis --timeout=180s
+Waiting for deployment "gateway-redis" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway-redis" successfully rolled out
++ k -n argo-revert-serving rollout status deploy/stub --timeout=180s
+Waiting for deployment "stub" rollout to finish: 1 of 2 updated replicas are available...
+deployment "stub" successfully rolled out
++ k -n argo-revert-probe wait --for=condition=Ready pod/client --timeout=180s
+pod/client condition met
++ k -n argo-revert-probe cp ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/loadgen client:/tmp/loadgen
++ k -n argo-revert-probe exec client -- sh -c chmod +x /tmp/loadgen && mkdir -p /tmp/runs
+08:54:15 == step A: pin X and create the Application
++ g add config/gateway/kustomization.yaml
++ g commit -q -m chore: pin gateway image to digest d411c5c07a26
++ g push -q origin main
++ k apply -f ~/workspace/temp/tmp-disk/argo-revert-drill.y4RL7M/gateway-app.yaml
+Warning: metadata.finalizers: "resources-finalizer.argocd.argoproj.io": prefer a domain-qualified finalizer name including a path (/) to avoid accidental conflicts with other finalizer writers
+application.argoproj.io/gpu-platform-gateway created
+08:54:28 A: seen 1.065 s, synced 1.065 s, converged 12.829 s; running sha256:d411c5c07a26, want sha256:d411c5c07a26
+08:54:28 A: smoke readyz 200, chat 401, challenge yes, attempts 1
++ k -n argo-revert-probe exec client -- /tmp/loadgen -url http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions -key key-drill -model stub -rates 5 -step 4s -timeout 10s -fresh-conns -out /tmp/runs/precheck.jsonl
+steps_run=1 rows=20 stopped="" interrupted=false
++ k -n argo-revert-probe cp client:/tmp/runs/precheck.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/precheck.jsonl
+tar: removing leading '/' from member names
+08:54:32 precheck: 20 requests, 20 not completed
+08:54:32 precheck: attempt 1 refused only as inflight_recovering; waiting 15s for the recovery hold to end
++ k -n argo-revert-probe exec client -- /tmp/loadgen -url http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions -key key-drill -model stub -rates 5 -step 4s -timeout 10s -fresh-conns -out /tmp/runs/precheck.jsonl
+steps_run=1 rows=20 stopped="" interrupted=false
++ k -n argo-revert-probe cp client:/tmp/runs/precheck.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/precheck.jsonl
+tar: removing leading '/' from member names
+08:54:51 precheck: 20 requests, 0 not completed
+08:54:51 == step B1: pin Y
++ g add config/gateway/kustomization.yaml
++ g commit -q -m chore: pin gateway image to digest 857f22bc9ab4
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+08:55:39 B1: seen 1.096 s, synced 1.096 s, converged 42.901 s; running sha256:857f22bc9ab4, want sha256:857f22bc9ab4
+08:55:39 B1: smoke readyz 200, chat 401, challenge yes, attempts 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
++ k -n argo-revert-probe cp client:/tmp/runs/B1.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/B1.jsonl
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/B1.meta.json results/2026-12-12-argo-revert-drill-085249Z/load/B1.meta.json
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/B1.log results/2026-12-12-argo-revert-drill-085249Z/load/B1.log
+tar: removing leading '/' from member names
++ k -n argo-revert-probe exec client -- rm -f /tmp/runs/B1.jsonl
+08:57:25 B1: load steps_run=1 rows=7500 stopped="" interrupted=false
+08:57:25 == step revert1: git revert B1
++ g revert --no-edit e84d15be72bb26047ea96e87dcc0649bc5bd40b8
+[main 4aa239a] Revert "chore: pin gateway image to digest 857f22bc9ab4"
+ Date: Sat Dec 12 17:57:30 2026 +0900
+ 1 file changed, 1 insertion(+), 1 deletion(-)
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+08:58:13 revert1: seen 1.112 s, synced 1.112 s, converged 42.957 s; running sha256:d411c5c07a26, want sha256:d411c5c07a26
+08:58:13 revert1: smoke readyz 200, chat 401, challenge yes, attempts 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
++ k -n argo-revert-probe cp client:/tmp/runs/revert1.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/revert1.jsonl
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/revert1.meta.json results/2026-12-12-argo-revert-drill-085249Z/load/revert1.meta.json
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/revert1.log results/2026-12-12-argo-revert-drill-085249Z/load/revert1.log
+tar: removing leading '/' from member names
++ k -n argo-revert-probe exec client -- rm -f /tmp/runs/revert1.jsonl
+08:59:59 revert1: load steps_run=1 rows=7500 stopped="" interrupted=false
+08:59:59 == step B2: pin Y
++ g add config/gateway/kustomization.yaml
++ g commit -q -m chore: pin gateway image to digest 857f22bc9ab4
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+09:00:48 B2: seen 1.110 s, synced 1.110 s, converged 42.958 s; running sha256:857f22bc9ab4, want sha256:857f22bc9ab4
+09:00:48 B2: smoke readyz 200, chat 401, challenge yes, attempts 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
++ k -n argo-revert-probe cp client:/tmp/runs/B2.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/B2.jsonl
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/B2.meta.json results/2026-12-12-argo-revert-drill-085249Z/load/B2.meta.json
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/B2.log results/2026-12-12-argo-revert-drill-085249Z/load/B2.log
+tar: removing leading '/' from member names
++ k -n argo-revert-probe exec client -- rm -f /tmp/runs/B2.jsonl
+09:02:34 B2: load steps_run=1 rows=7500 stopped="" interrupted=false
+09:02:34 == step revert2: git revert B2
++ g revert --no-edit d6dbf41110217651bb69046ffcb57af7afb4ccba
+[main da4a523] Revert "chore: pin gateway image to digest 857f22bc9ab4"
+ Date: Sat Dec 12 18:02:39 2026 +0900
+ 1 file changed, 1 insertion(+), 1 deletion(-)
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+09:03:22 revert2: seen 1.111 s, synced 1.111 s, converged 42.918 s; running sha256:d411c5c07a26, want sha256:d411c5c07a26
+09:03:22 revert2: smoke readyz 200, chat 401, challenge yes, attempts 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
++ k -n argo-revert-probe cp client:/tmp/runs/revert2.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/revert2.jsonl
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/revert2.meta.json results/2026-12-12-argo-revert-drill-085249Z/load/revert2.meta.json
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/revert2.log results/2026-12-12-argo-revert-drill-085249Z/load/revert2.log
+tar: removing leading '/' from member names
++ k -n argo-revert-probe exec client -- rm -f /tmp/runs/revert2.jsonl
+09:05:08 revert2: load steps_run=1 rows=7500 stopped="" interrupted=false
+09:05:08 == step B3: pin Y
++ g add config/gateway/kustomization.yaml
++ g commit -q -m chore: pin gateway image to digest 857f22bc9ab4
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+09:05:56 B3: seen 1.115 s, synced 1.115 s, converged 42.932 s; running sha256:857f22bc9ab4, want sha256:857f22bc9ab4
+09:05:56 B3: smoke readyz 200, chat 401, challenge yes, attempts 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
++ k -n argo-revert-probe cp client:/tmp/runs/B3.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/B3.jsonl
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/B3.meta.json results/2026-12-12-argo-revert-drill-085249Z/load/B3.meta.json
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/B3.log results/2026-12-12-argo-revert-drill-085249Z/load/B3.log
+tar: removing leading '/' from member names
++ k -n argo-revert-probe exec client -- rm -f /tmp/runs/B3.jsonl
+09:07:43 B3: load steps_run=1 rows=7500 stopped="" interrupted=false
+09:07:43 == step revert3: git revert B3
++ g revert --no-edit a83e2150e6ad2e09b2f3e011fae4b801891dfff1
+[main 0010a9d] Revert "chore: pin gateway image to digest 857f22bc9ab4"
+ Date: Sat Dec 12 18:07:48 2026 +0900
+ 1 file changed, 1 insertion(+), 1 deletion(-)
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+09:08:31 revert3: seen 1.116 s, synced 1.116 s, converged 42.929 s; running sha256:d411c5c07a26, want sha256:d411c5c07a26
+09:08:31 revert3: smoke readyz 200, chat 401, challenge yes, attempts 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
++ k -n argo-revert-probe cp client:/tmp/runs/revert3.jsonl results/2026-12-12-argo-revert-drill-085249Z/load/revert3.jsonl
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/revert3.meta.json results/2026-12-12-argo-revert-drill-085249Z/load/revert3.meta.json
+tar: removing leading '/' from member names
++ k -n argo-revert-probe cp client:/tmp/runs/revert3.log results/2026-12-12-argo-revert-drill-085249Z/load/revert3.log
+tar: removing leading '/' from member names
++ k -n argo-revert-probe exec client -- rm -f /tmp/runs/revert3.jsonl
+09:10:17 revert3: load steps_run=1 rows=7500 stopped="" interrupted=false
+09:10:17 steps converged: 7 of 7
+09:10:17 == evidence
++ g bundle create ~/workspace/temp/wt-ha-rollback/results/2026-12-12-argo-revert-drill-085249Z/drill-repo.bundle main
+6e0468427b8f
+e1724127956f
+afee9ec70a3cfb8088b3ce672290d5a6c00f449d6abd5c7307aa4bbcc1066697
+Untagged: argo-revert-drill/gateway:x-20261212T085249Z
+Untagged: argo-revert-drill/gateway:y-20261212T085249Z
+Untagged: localhost:5055/gateway-drill:x-20261212T085249Z
+Deleted: sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f
+Untagged: localhost:5055/gateway-drill:y-20261212T085249Z
+Deleted: sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1
+Untagged: argo-revert-drill/stub:s-20261212T085249Z
+Untagged: localhost:5055/stub-drill:s-20261212T085249Z
+Deleted: sha256:b9cb4c56f3c12915b1bb4762936842df19477788ca79654687e7c061386e0e15

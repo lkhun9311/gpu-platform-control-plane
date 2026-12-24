@@ -122,7 +122,10 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
 - `KeyService.ResolveKey`: whose key a secret is.
   It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
 - `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`, plus `ingested_through`: the
-  earliest time at which each configured gateway ledger was last read to its end, unset while any has never been.
+  earliest of the watermarks each configured gateway sent with the last page that read its ledger to its end, unset
+  while any has never sent one.
+  A gateway's watermark stays below every record still queued in its recorder, so a record that lands in its ledger
+  after the read cannot end before it.
   A caller that must not undercount, such as billing, waits until it passes the window's end.
 - `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
@@ -214,10 +217,10 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-275 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
-fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2),
+304 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
+`RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
 `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (8,
 the transport settings, the refused starts and the rotation), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
@@ -251,7 +254,13 @@ unique key.
 
 ## Limits
 
-- The Secret is limited to about 1MiB, roughly 10000 keys at about 90 bytes an entry.
+- The Secret holds every active key, and Kubernetes bounds a Secret's size.
+  An entry is its 71-byte name (`sha256-` and 64 hex characters) and the tenant name, at most 63 bytes, as its value.
+  An issue is refused with 409 once a tenant holds `CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT` active keys (1000) or all
+  tenants together hold `CONTROL_API_KEYS_MAX_ACTIVE` (7000); both are settings, and 7000 entries of the longest
+  tenant name are 938000 bytes of names and values.
+  A total above 7825 is refused at the start, because that many entries of the longest name fill the 1MiB of a Secret.
+  Entries added to the Secret by hand are not counted.
 - If the database is restored to a version older than the Secret's annotation, publishing stops and reports
   `secret is at version N and the database at M` until an operator clears the annotation; it never rolls keys back.
 - The rehearsal exposes the gateway's metrics port through a rehearsal-only Service; in production, reach it with a

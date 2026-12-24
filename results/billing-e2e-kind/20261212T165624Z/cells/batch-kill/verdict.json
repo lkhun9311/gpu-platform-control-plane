@@ -1,0 +1,96 @@
+{
+ "checks": {
+  "caught_up_at_launch": true,
+  "client": {
+   "answered": 600,
+   "input_tokens": 77550,
+   "output_tokens": 19200,
+   "planned": 600,
+   "statuses": {
+    "200": 600
+   }
+  },
+  "client_vs_invoice": {
+   "client": {
+    "input_tokens": 77550,
+    "output_tokens": 19200,
+    "requests": 600
+   },
+   "first_problems": [],
+   "invoice_header": {
+    "input_tokens": 77550,
+    "output_tokens": 19200,
+    "requests": 600
+   },
+   "invoice_lines": {
+    "input_tokens": 77550,
+    "output_tokens": 19200,
+    "requests": 600
+   },
+   "lines_no_client_request_explains": 0,
+   "requests_without_a_matching_line": 0
+  },
+  "control_api_ledger": {
+   "entry_ids_equal_gateway": true,
+   "in_window": 600,
+   "rows_whose_tokens_differ_from_gateway": 0,
+   "tenant_rows": 1222
+  },
+  "gateway_ledger": {
+   "after_window": 0,
+   "before_window": 622,
+   "client_requests_without_a_row": 0,
+   "in_window": 600,
+   "in_window_not_sent_by_client": 0,
+   "request_ids_with_more_than_one_row": 0,
+   "rows_read": 1222,
+   "tenant_rows": 1222
+  },
+  "invoice": {
+   "amount_usd_exact": "0.520650000000",
+   "created_at": "2026-12-12T17:04:07.835832+00:00",
+   "final": true,
+   "finalized_at": "2026-12-12T17:06:57.794977+00:00",
+   "fx_rate_id": 1,
+   "input_tokens": 77550,
+   "output_tokens": 19200,
+   "price_version": 1,
+   "requests": 600,
+   "status": "RECONCILED",
+   "tenant_id": "load",
+   "total_krw": 728,
+   "total_usd": "0.52",
+   "window_from": "2026-12-12T17:03:40+00:00",
+   "window_to": "2026-12-12T17:03:53+00:00"
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  },
+  "money": {
+   "expected_exact_usd": "0.520650",
+   "expected_total_krw": "728",
+   "expected_total_usd": "0.52",
+   "invoice_exact_usd": "0.520650000000",
+   "invoice_total_krw": "728",
+   "invoice_total_usd": "0.52"
+  },
+  "reconciliation": {
+   "billed_input_tokens": 77550,
+   "billed_output_tokens": 19200,
+   "billed_requests": 600,
+   "checked_at": "2026-12-12T17:06:57.817073+00:00",
+   "id": 6,
+   "metered_input_tokens": 77550,
+   "metered_output_tokens": 19200,
+   "metered_requests": 600,
+   "outcome": "RECONCILED",
+   "reason": null,
+   "tenant_id": "load",
+   "window_from": "2026-12-12T17:03:40+00:00",
+   "window_to": "2026-12-12T17:03:53+00:00"
+  }
+ },
+ "reasons": [],
+ "verdict": "PASS"
+}

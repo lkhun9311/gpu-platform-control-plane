@@ -12,3 +12,8 @@ namePrefix: gpu-platform-control-plane-
 resources:
   - ../rbac
   - ../manager
+
+# The same metrics Service and flag `make deploy` installs.
+# Without them the ServiceMonitor in config/prometheus has nothing to scrape on a GitOps cluster.
+components:
+  - ../metrics-component

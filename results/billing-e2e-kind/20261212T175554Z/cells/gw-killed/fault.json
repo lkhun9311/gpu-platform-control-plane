@@ -1,0 +1,8 @@
+{
+  "ledger_before": "568efa27c21e8c9abf0ba2d066b683ad",
+  "streams_with_content_at_fault": 4,
+  "gateway_pod": "gateway-7b87868587-gn859",
+  "restarts_before": 0,
+  "restarts_after": 1,
+  "ledger_after": "568efa27c21e8c9abf0ba2d066b683ad"
+}
