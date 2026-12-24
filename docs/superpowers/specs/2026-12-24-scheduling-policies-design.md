@@ -1,7 +1,7 @@
 # What quota, weighted sharing and rack placement each give up: registration
 
 Issue #1011.
-Status: **registered, not run.**
+Status: **run twice on 2026-12-24**; predictions 3, 4 and 8 were refuted, see [the results](../../../results/2026-12-24-scheduling-policies/README.md).
 Two pilots ran before this text was frozen, and what they showed is listed under "What the pilots showed", so no prediction below may be read as blind to them.
 
 ## Question
