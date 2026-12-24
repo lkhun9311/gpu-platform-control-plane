@@ -1,0 +1,5 @@
+commit=de16c8ac30ec3299b77cd40e43d8359c4801e36a
+dirty=0
+target=eks mode=dcgm
+operator_image=<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller@sha256:6e010945010220a9896ca8b4abe50eb39507b6ebb2d34868f5edf668413569d1
+engine_image=vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
