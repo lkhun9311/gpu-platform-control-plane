@@ -8,6 +8,7 @@ interface RawInferenceDeployment {
     model?: { name?: string };
     replicas?: number;
     replicasOwner?: string;
+    autoscaling?: object;
     engine?: { vllm?: { profile?: string } };
     routing?: { policy?: string };
   };
@@ -31,8 +32,10 @@ export function toDeployment(raw: RawInferenceDeployment): Deployment {
     generation: raw.metadata.generation ?? 0,
     // A missing observedGeneration means the controller has never written status, which is 0 and not "caught up".
     observedGeneration: status.observedGeneration ?? 0,
-    // Under an External owner spec.replicas is only the starting count, so showing it as the target would misstate the rollout.
-    desiredReplicas: raw.spec?.replicasOwner === "External" ? null : (raw.spec?.replicas ?? 0),
+    // Under an External owner or spec.autoscaling, spec.replicas is only the starting count, so showing it as the target would misstate the rollout.
+    // The controller judges both against the rendered Deployment's own count (replicaTarget in internal/controller/inferencedeployment_controller.go).
+    desiredReplicas:
+      raw.spec?.replicasOwner === "External" || raw.spec?.autoscaling != null ? null : (raw.spec?.replicas ?? 0),
     readyReplicas: status.readyReplicas ?? 0,
     engineProfile: raw.spec?.engine?.vllm?.profile ?? null,
     routingPolicy: raw.spec?.routing?.policy ?? null,
