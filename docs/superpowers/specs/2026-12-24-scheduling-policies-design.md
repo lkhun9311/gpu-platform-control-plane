@@ -86,8 +86,20 @@ A prediction holds only when it holds in both.
 For the fifth question of the issue, the order of admissions of each segment is compared between the runs, and every difference is listed whether or not it changes a result.
 The order is the one the watch delivered. Jobs of one moment are separate creates and Kueue breaks their ties by a random identifier, so a difference among them is expected and says nothing about the policy.
 
-A segment is no result when a watch broke or heard nothing, when a job did not end within 420 s, or when an arrival was sent more than 1 s late.
+A segment is no result when a watch broke or heard nothing, or when a job did not end within 420 s.
 The runner stops there; the run is started again whole in a new directory, and the broken one is kept and named.
+
+A segment is disturbed when the host was late: an arrival was begun more than 1 s after its time, its create took more than 5 s, or a container's time was heard outside the 3 s above.
+It is replayed at once, at most three times, and each disturbed recording is kept beside the good one.
+
+### Amendment after the first start
+
+The first start, on 2026-12-24 at 13:59 KST, stopped in `quota` after two segments, and its recordings are named `sp-run1-disturbed`.
+As first registered, an arrival was late when its create had not ended after 1 s.
+`share` creates 72 jobs in one list, which took 2.0 s, and no pilot had replayed it, so that rule could never have been met.
+In `fragmented`, both nodes reported the end of a container 4.8 s late at the same moment, on a host that also ran builds.
+The two rules above replace it, and no prediction or bound was changed.
+Neither segment had been scored: only the times of arrivals and containers were read.
 
 ## Controls
 

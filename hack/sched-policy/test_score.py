@@ -7,8 +7,10 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import arrivals
+import replay
 import score
 
 RACK = 'couldn\'t assign flavors to pod set main: topology "racks" allows to fit only 1 out of 2 pod(s)'
@@ -99,7 +101,7 @@ class Scorer(unittest.TestCase):
         for p in (*arrivals.POLICIES, *arrivals.STRICT):
             os.makedirs(os.path.join(root, p))
             for n in arrivals.segments(p):
-                head = {"segment": n, "policy": p, "end": 260, "stuck": False, "broken_watches": [], "sent": [{"planned": 0, "sent": 0.1, "jobs": []}]}
+                head = {"segment": n, "policy": p, "end": 260, "stuck": False, "broken_watches": [], "sent": [{"planned": 0, "begun": 0.0, "sent": 2.0, "jobs": []}]}
                 head, events = change(p, n, head, copy.deepcopy(recording(p, n)))
                 with open(os.path.join(root, p, n + ".jsonl"), "w", encoding="utf-8") as f:
                     f.write("\n".join(json.dumps(x) for x in [head, *sorted(events, key=lambda e: e["t"])]) + "\n")
@@ -120,12 +122,46 @@ class Scorer(unittest.TestCase):
         self.assertEqual((rc, text.splitlines()[-1]), (0, "predictions refuted: none"), text)
 
     def test_a_segment_that_is_no_result_is_never_scored(self):
-        for name, bad in (("stuck", {"stuck": True}), ("a watch broke", {"broken_watches": ["Pod"]}), ("an arrival was late", {"sent": [{"planned": 0, "sent": 1.2, "jobs": []}]})):
+        for name, bad in (("stuck", {"stuck": True}), ("a watch broke", {"broken_watches": ["Pod"]}), ("an arrival was late", {"sent": [{"planned": 0, "begun": 1.2, "sent": 1.3, "jobs": []}]}),
+                          ("a create was slow", {"sent": [{"planned": 0, "begun": 0, "sent": 5.2, "jobs": []}]})):
             with self.subTest(name):
                 rc, last = self.refuted(lambda p, n, h, e: ({**h, **bad} if (p, n) == ("fair", "share") else h, e))
                 self.assertEqual(rc, 2, last)
                 self.dir.cleanup()
                 os.makedirs(self.dir.name)
+
+    def settled(self, *faults):
+        """Runs replay.settle on recordings that carry these faults in turn, and returns what it kept."""
+        out, faults = os.path.join(self.dir.name, "settled", "fair"), list(faults)
+        os.makedirs(out)
+
+        def replayed(context, policy, segment, image, out_dir):
+            with open(os.path.join(self.run_dir, policy, segment + ".jsonl"), encoding="utf-8") as f:
+                head, rest = f.read().split("\n", 1)
+            with open(os.path.join(out_dir, segment + ".jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({**json.loads(head), **faults.pop(0)}) + "\n" + rest)
+        ended = None
+        with mock.patch.object(replay, "replay", replayed), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                replay.settle("c", "fair", "share", "i", out)
+            except SystemExit as e:
+                ended = str(e)
+        return ended, sorted(os.listdir(out)), len(faults)
+
+    LATE = {"sent": [{"planned": 0, "begun": 3, "sent": 3.1, "jobs": []}]}
+
+    def test_a_disturbed_segment_is_replayed_and_kept(self):
+        self.assertEqual(self.settled(self.LATE, {}, {}), (None, ["share.disturbed-1.jsonl", "share.jsonl"], 1))
+
+    def test_a_segment_disturbed_every_time_stops_the_run(self):
+        ended, kept, _ = self.settled(self.LATE, self.LATE, self.LATE)
+        self.assertIn("disturbed 3 times", ended)
+        self.assertEqual(kept, [f"share.disturbed-{i}.jsonl" for i in (1, 2, 3)])
+
+    def test_a_stuck_segment_is_not_replayed(self):
+        ended, _, left = self.settled({"stuck": True}, {})
+        self.assertIn("stuck=True", ended)
+        self.assertEqual(left, 1)
 
     def test_a_share_without_work_waiting_is_no_result(self):
         rc, last = self.refuted(lambda p, n, h, e: (h, [x if x["kind"] == "Pod" or not x["job"].startswith("y") or n != "share" else {**x, "t": min(x["t"], 24)} for x in e]))

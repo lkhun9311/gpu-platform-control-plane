@@ -16,6 +16,14 @@ class NoResult(Exception):
     pass
 
 
+class Disturbed(NoResult):
+    """The host was late, which says nothing about the policy, so the replay may repeat the segment."""
+
+
+# Creating the longest list, 72 jobs, takes the API server about 2 s, and the first window opens 25 s in.
+CREATE_LIMIT = 5
+
+
 def overlap(a, b, lo, hi):
     return max(0.0, min(b, hi) - max(a, lo))
 
@@ -28,9 +36,11 @@ class Segment:
                 head, *events = [json.loads(line) for line in f]
         except (OSError, ValueError) as e:
             raise NoResult(f"{self.where}: {type(e).__name__}") from None
-        late = [s for s in head["sent"] if s["sent"] - s["planned"] > 1]
-        if head["stuck"] or head["broken_watches"] or late or (head["policy"], head["segment"]) != (policy, name):
-            raise NoResult(f"{self.where}: stuck={head['stuck']} broken={head['broken_watches']} late={late}")
+        if head["stuck"] or head["broken_watches"] or (head["policy"], head["segment"]) != (policy, name):
+            raise NoResult(f"{self.where}: stuck={head['stuck']} broken={head['broken_watches']}")
+        late = [s["planned"] for s in head["sent"] if s["begun"] - s["planned"] > 1 or s["sent"] - s["begun"] > CREATE_LIMIT]
+        if late:
+            raise Disturbed(f"{self.where}: the arrivals of {late} s were sent late")
         self.jobs = {a[1]: {"tenant": a[2], "card": a[3], "cards": a[4] * a[5], "seen": None, "admitted": [], "evicted": None, "reasons": []} for a in arrivals.SEGMENTS[name]}
         self.pods, self.end, self.start = {}, head["end"], head.get("start")
         self.shares = [(e["t"], e["name"], int(e["share"] or 0)) for e in events if e["kind"] == "ClusterQueue"]
@@ -84,7 +94,7 @@ class Segment:
                 p[key] = datetime.datetime.fromisoformat(said.replace("Z", "+00:00")).timestamp() - self.start
                 heard = p["run"] if name == "running" else p["end"]
                 if heard is not None and not -1 <= heard - p[key] <= 3:
-                    raise NoResult(f"{self.where}: a container of {e['job']} was heard {heard - p[key]:.1f} s away from its own time")
+                    raise Disturbed(f"{self.where}: a container of {e['job']} was heard {heard - p[key]:.1f} s away from its own time")
 
     def of(self, job):
         return [p for p in self.pods.values() if p["job"] == job]

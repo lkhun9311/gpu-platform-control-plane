@@ -14,7 +14,9 @@ import threading
 import time
 
 import arrivals
+import score
 
+ATTEMPTS = 3
 LIMIT = 420  # seconds a segment may take before the replay calls it stuck
 
 
@@ -84,8 +86,9 @@ def replay(context, policy, segment, image, out_dir):
         time.sleep(max(0, start + a[0] - time.time()))
         batch = [b for b in plan if b[0] == a[0]]
         body = {"apiVersion": "v1", "kind": "List", "items": [arrivals.job(segment, b, policy, image) for b in batch]}
+        begun = round(time.time() - start, 3)
         must(kubectl(context, "create", "-f", "-", stdin=json.dumps(body)), f"{segment} at {a[0]} s")
-        sent.append({"planned": a[0], "sent": round(time.time() - start, 3), "jobs": [b[1] for b in batch]})
+        sent.append({"planned": a[0], "begun": begun, "sent": round(time.time() - start, 3), "jobs": [b[1] for b in batch]})
     stuck = False
     while True:
         left = [j for j in json.loads(must(kubectl(context, "get", "jobs", "-A", "-l", f"segment={segment}", "-o", "json"), "read the jobs"))["items"]
@@ -116,14 +119,27 @@ def replay(context, policy, segment, image, out_dir):
         if not json.loads(must(kubectl(context, "get", "workloads.kueue.x-k8s.io", "-A", "-o", "json"), "read the workloads"))["items"] and \
                 not json.loads(must(kubectl(context, "get", "pods", "-A", "-l", "segment", "-o", "json"), "read the pods"))["items"]:
             print(f"{policy} {segment}: {end - start:.0f} s, {len(events)} events", flush=True)
-            late = [s["planned"] for s in sent if s["sent"] - s["planned"] > 1]
-            if late:
-                raise SystemExit(f"replay: {segment} is no result: the arrivals of {late} s were sent late")
             if stuck or broken:
                 raise SystemExit(f"replay: {segment} is no result: {'it did not end; ' if stuck else ''}{'nothing heard of ' + ', '.join(broken) if broken else ''}")
             return
         time.sleep(1)
     raise SystemExit(f"replay: {segment} left workloads or pods behind")
+
+
+def settle(context, policy, segment, image, out_dir):
+    """Replays a segment until the host was on time, and keeps every disturbed attempt under a name of its own."""
+    path = os.path.join(out_dir, segment + ".jsonl")
+    for attempt in range(1, ATTEMPTS + 1):
+        replay(context, policy, segment, image, out_dir)
+        try:
+            score.Segment(os.path.dirname(out_dir), policy, segment)
+            return
+        except score.Disturbed as e:
+            print(f"replay: attempt {attempt} is no result: {e}", flush=True)
+            os.rename(path, os.path.join(out_dir, f"{segment}.disturbed-{attempt}.jsonl"))
+        except score.NoResult as e:
+            raise SystemExit(f"replay: no result: {e}") from None
+    raise SystemExit(f"replay: {segment} was disturbed {ATTEMPTS} times")
 
 
 def main(context, policy, out_dir, image, *only):
@@ -136,7 +152,7 @@ def main(context, policy, out_dir, image, *only):
         for t in arrivals.WEIGHTS:
             must(kubectl(context, "wait", f"clusterqueue/{t}", "--for=condition=Active", "--timeout=60s"), f"queue {t} is not active")
         for s in only or arrivals.segments(policy):
-            replay(context, policy, s, image, out_dir)
+            settle(context, policy, s, image, out_dir)
     finally:
         # A cohort and its queues outlive a policy otherwise, and create would then refuse the next one.
         kubectl(context, "delete", "-f", "-", "--wait=true", stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": built[::-1]}))
