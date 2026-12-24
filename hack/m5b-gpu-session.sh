@@ -296,7 +296,12 @@ export TTL_ROLE_ARN
 # Asked before the deadline is registered, since a refusal after it has already written a schedule for a card nobody bought.
 # A run that finds the card up buys nothing and is not asked.
 gpu_nodes=$(k get nodes -l 'platform.lkhun9311.github.io/gpu=true' -o name 2>/dev/null | wc -l)
-[ "$gpu_nodes" -gt 0 ] || [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
+if [ "$gpu_nodes" -eq 0 ] && [ "${SESSION_CONFIRM:-}" != yes ]; then
+  # This run started nothing, so its cleanup has nothing of its own to remove, and a node group on its way up is another run's.
+  CLEANED=1
+  rm -rf "$WORK"
+  fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one. Nothing was changed; a node group you scaled up yourself is still up"
+fi
 . "$(dirname "$0")/lib/gpu-ttl.sh"
 ttl_arm "$CLUSTER" "$NODEGROUP" "${TTL_MINUTES:-120}" \
   || fail "could not register the TTL scale-down; refusing to start a card with no deadline"

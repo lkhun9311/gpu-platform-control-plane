@@ -128,12 +128,29 @@ fi
 
 # The two cluster runners register a scale-down deadline before they buy, and a refusal after it leaves that schedule behind.
 for t in hack/m5c-matrix.sh hack/m5b-gpu-session.sh; do
-  asked=$(grep -nE '^\s*\[ "\$(shared|gpu)_nodes" -gt 0 \] \|\| \[ "\$\{SESSION_CONFIRM:-\}" = yes \] \|\| fail ' "$t" | head -n 1 | cut -d: -f1)
+  asked=$(grep -nE '^\s*if \[ "\$(shared|gpu)_nodes" -eq 0 \] && \[ "\$\{SESSION_CONFIRM:-\}" != yes \]; then$' "$t" | head -n 1 | cut -d: -f1)
   armed=$(grep -nE '^\s*ttl_arm ' "$t" | head -n 1 | cut -d: -f1)
   if [[ -n "$asked" && -n "$armed" && "$asked" -lt "$armed" ]]; then
     ok "$t asks for the approval at line $asked, before it registers the deadline at line $armed"
   else
     bad "$t registers its deadline at line ${armed:-none} and asks for the approval at line ${asked:-none}"
+  fi
+  # The refusal runs with the runner's EXIT trap set, and that trap scales the node group down and deletes the study's namespaces.
+  # A group another run has just scaled up has no node yet, so this run would end it.
+  # Neither runner starts on stubs this far, so the refusal itself is taken out and run under a trap of the same shape.
+  block=$(sed -n "${asked:-1},/^ *fi\$/p" "$t")
+  said=$(WORK=$(mktemp -d "$W/work.XXXX") bash -c '
+    CLEANED=0; shared_nodes=0; gpu_nodes=0
+    cleanup() { [ "$CLEANED" = 1 ] && return 0; echo "SCALED DOWN"; }
+    trap cleanup EXIT
+    fail() { echo "refused: $*"; exit 1; }
+    unset SESSION_CONFIRM
+    eval "$1"
+    echo "went on"' _ "$block" 2>&1)
+  if [[ "$said" == "refused: SESSION_CONFIRM=yes is required"* && "$said" != *"SCALED DOWN"* ]]; then
+    ok "$t refuses without the approval and leaves the node group and namespaces of another run alone"
+  else
+    bad "$t without the approval: $said"
   fi
 done
 
