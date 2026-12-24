@@ -145,7 +145,9 @@ type evidence struct {
 	Request map[string]Test `json:"request"`
 	// Ignored is the test that shows HoldCap leaving a routing policy out of force.
 	Ignored Test `json:"ignored"`
-	Tested  []struct {
+	// Replaced is the test that shows HoldCap admitting a request the gateway's own admission mode would refuse.
+	Replaced Test `json:"replaced"`
+	Tested   []struct {
 		A    string `json:"a"`
 		B    string `json:"b"`
 		What string `json:"what"`
@@ -266,7 +268,7 @@ func Build(root string, crd []byte) ([]Pair, error) {
 			return nil, fmt.Errorf("%s lists %q with %q, which is no pair of this page in that order", EvidencePath, t.A, t.B)
 		}
 	}
-	tests := []Test{ev.CRD, ev.Start, ev.Ignored}
+	tests := []Test{ev.CRD, ev.Start, ev.Ignored, ev.Replaced}
 	for _, t := range ev.Request {
 		tests = append(tests, t)
 	}
@@ -314,6 +316,10 @@ func answer(rules *Validator, a, b Feature, ev evidence) Pair {
 		p.Status, p.Why, p.Where = Ignored, "the gateway keeps its own order for a model with a HoldCap backend, so "+both.Routing+" has no effect", ev.Ignored.String()
 		return p
 	}
+	if a.admission == gateway.AdmissionHoldCap && b.perProcess {
+		p.Status, p.Why, p.Where = Ignored, "HoldCap replaces the gateway's own mode for the requests of its backend, and the two never stack", ev.Replaced.String()
+		return p
+	}
 	if b.redis {
 		target := &gateway.BackendRef{Name: "one", Admission: a.admission, Routing: a.routing}
 		if feature := gateway.SharedStoreRefusal([]*gateway.BackendRef{target, {Name: "two", Admission: a.admission, Routing: a.routing}}); feature != "" {
@@ -353,6 +359,10 @@ What was tested together is listed in ` + "`" + EvidencePath + "`" + `, and each
 
 Each pair is judged on an ` + "`InferenceDeployment`" + ` with the measured engine on one card, and on nothing else set.
 A pair without a refusal says nothing about three features at once.
+
+What the gateway does with HoldCap holds while HoldCap is in force, which is when the controller's status reports it for the current generation.
+Until then the gateway treats the deployment as one without HoldCap: its own admission mode and the routing policy apply, and the shared store refuses nothing because of HoldCap.
+What the CRD refuses does not wait for the status.
 
 `)
 	b.WriteString("| |")

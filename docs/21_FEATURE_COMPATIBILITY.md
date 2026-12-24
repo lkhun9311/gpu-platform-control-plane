@@ -18,9 +18,13 @@ What was tested together is listed in `internal/featurematrix/evidence.json`, an
 Each pair is judged on an `InferenceDeployment` with the measured engine on one card, and on nothing else set.
 A pair without a refusal says nothing about three features at once.
 
+What the gateway does with HoldCap holds while HoldCap is in force, which is when the controller's status reports it for the current generation.
+Until then the gateway treats the deployment as one without HoldCap: its own admission mode and the routing policy apply, and the shared store refuses nothing because of HoldCap.
+What the CRD refuses does not wait for the status.
+
 | | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 HoldCap | | I | I | I | I | R | R | R | R | R | R | Q | ? | N |
+| 1 HoldCap | | I | I | I | I | R | R | R | R | R | R | Q | I | N |
 | 2 RoundRobin | I | | = | = | = | ? | ? | ? | ? | ? | ? | T | ? | N |
 | 3 LeastQueue | I | = | | = | = | ? | ? | ? | ? | ? | ? | ? | ? | N |
 | 4 PrefixAffinity | I | = | = | | = | R | R | R | ? | ? | ? | Q | ? | N |
@@ -32,7 +36,7 @@ A pair without a refusal says nothing about three features at once.
 | 10 surge rollout | R | ? | ? | ? | ? | ? | ? | ? | ? | | R | ? | ? | N |
 | 11 KServe backend | R | ? | ? | ? | ? | ? | R | R | R | R | | ? | ? | N |
 | 12 gateway Redis store | Q | T | ? | Q | Q | ? | ? | ? | ? | ? | ? | | S | = |
-| 13 gateway admission mode | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? | S | | N |
+| 13 gateway admission mode | I | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? | S | | N |
 | 14 2+ gateways, memory store | N | N | N | N | N | N | N | N | N | N | N | = | N | |
 
 ## Refused by the CRD
@@ -83,6 +87,7 @@ Each row is sent by the test "TestInstallRateLimiterRedisRefusesPerProcessAdmiss
 | HoldCap | LeastQueue | the gateway keeps its own order for a model with a HoldCap backend, so LeastQueue has no effect | "TestRoutingPolicyNeedsEveryCandidate" in `internal/gateway/routing_test.go` |
 | HoldCap | PrefixAffinity | the gateway keeps its own order for a model with a HoldCap backend, so PrefixAffinity has no effect | "TestRoutingPolicyNeedsEveryCandidate" in `internal/gateway/routing_test.go` |
 | HoldCap | PendingPrefill | the gateway keeps its own order for a model with a HoldCap backend, so PendingPrefill has no effect | "TestRoutingPolicyNeedsEveryCandidate" in `internal/gateway/routing_test.go` |
+| HoldCap | gateway admission mode | HoldCap replaces the gateway's own mode for the requests of its backend, and the two never stack | "admits through HoldCap a request the process-wide mode would refuse" in `internal/gateway/holdcap_pipeline_test.go` |
 
 ## Tested together
 
