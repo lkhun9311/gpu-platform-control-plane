@@ -6,7 +6,7 @@
 # cleanly, the webhook worked, and the operator stopped exposing metrics entirely. Nothing reported it until
 # Prometheus was pointed at the endpoint and could not connect.
 #
-# config/default-no-webhook/manager_metrics_patch.yaml uses the same form for the same reason.
+# config/metrics-component/manager_metrics_patch.yaml uses the same form for the same reason.
 - op: add
   path: /spec/template/spec/containers/0/args/-
   value: --webhook-cert-path=/tmp/k8s-webhook-server/serving-certs

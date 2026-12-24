@@ -268,6 +268,9 @@ func (p Protocol) CheckCampaign(records []CellRecord) error {
 					"one cell ends the campaign with the history published instead",
 					key, len(got), 1+p.Matrix.ReplacementsPerInvalidCell)
 			}
+			// The attempt number orders a cell's records.
+			// Their slice order is the order the files were read in, so a rerun whose file sorts first would otherwise read as the earlier attempt.
+			sort.SliceStable(got, func(i, j int) bool { return got[i].Attempt < got[j].Attempt })
 			// Every attempt before the last must be invalid, and the last must stand.
 			// A valid attempt followed by another is a cell that was run again after it had already produced a
 			// figure.
@@ -282,6 +285,18 @@ func (p Protocol) CheckCampaign(records []CellRecord) error {
 				return fmt.Errorf("cell %s ends with an invalid attempt (%s) and has no replacement left; the "+
 					"campaign ends here with the attempt history published rather than with a comparison",
 					key, last.InvalidatedBecause)
+			}
+			// The attempts must be 1 to n, each once.
+			// This comes after the outcome checks because a standing attempt followed by another record is refused as a rerun whatever the second one is numbered.
+			// A cell that begins at attempt 2 has lost the record of a failed attempt, which is what this check exists to catch.
+			for i, r := range got {
+				switch {
+				case i > 0 && r.Attempt == got[i-1].Attempt:
+					return fmt.Errorf("cell %s holds attempt %d twice; two records cannot both be that attempt", key, r.Attempt)
+				case r.Attempt != i+1:
+					return fmt.Errorf("cell %s holds attempt %d and attempt %d is missing; every attempt is published, "+
+						"so a gap is a record that was dropped", key, r.Attempt, i+1)
+				}
 			}
 		}
 	}

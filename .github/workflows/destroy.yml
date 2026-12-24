@@ -31,10 +31,9 @@ jobs:
     # Skip cleanly until the bootstrap state bucket exists, so the nightly cron does not fail before AWS is provisioned.
     # The teardown gets its own switch, separate from INFRA_ENABLED.
     #
-    # INFRA_ENABLED also arms ci.yml's build-push, which pushes two images and then opens a digest-bump PR
-    # with github.token -- and this repository has "Allow GitHub Actions to create and approve pull requests"
-    # turned off, so that job pushes the images and then fails on the PR. Arming the cost backstop should not
-    # depend on settling that.
+    # INFRA_ENABLED also arms ci.yml's build-push, which pushes two images, and record-deployment, which moves
+    # the deploy branch Argo CD reads.
+    # Arming the cost backstop should not depend on whether main is being deployed.
     #
     # One value doing two jobs is the defect shape this repository keeps finding, and the two jobs here are
     # unrelated: one stops spend, the other publishes images.
@@ -59,10 +58,22 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
 
       - name: Configure AWS credentials via OIDC (apply role)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.CI_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+
+      # allowed_account_ids has no default in this public repository; hack/ci-lab-env.sh says where each value comes from.
+      #
+      # A missing LAB_ACCOUNT_ID fails this step by name, so the nightly run goes red and its failure notice fires.
+      # The account is never taken from the assumed role, which would make the account check agree with any role.
+      # A missing TF_STATE_KMS_KEY fails it too, since the state bucket refuses the lock file's write without the key.
+      - name: Set the lab's coordinates
+        env:
+          LAB_ACCOUNT_ID: ${{ secrets.LAB_ACCOUNT_ID }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          TF_STATE_KMS_KEY: ${{ secrets.TF_STATE_KMS_KEY }}
+        run: hack/ci-lab-env.sh
 
       # A re-run after the cluster is gone should no-op, not fail into break-glass.
       #
@@ -168,8 +179,8 @@ jobs:
           ENDPOINT=$(aws eks describe-cluster --name "$CLUSTER_NAME" --query 'cluster.endpoint' --output text)
           CA=$(aws eks describe-cluster --name "$CLUSTER_NAME" --query 'cluster.certificateAuthority.data' --output text)
           terraform init -input=false \
-            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
-            -backend-config="kms_key_id=${{ secrets.TF_STATE_KMS_KEY }}"
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="kms_key_id=$TF_STATE_KMS_KEY"
           terraform destroy -input=false -auto-approve \
             -var "cluster_endpoint=$ENDPOINT" \
             -var "cluster_ca=$CA"
@@ -190,8 +201,8 @@ jobs:
         working-directory: infra/aws/cluster
         run: |
           terraform init -input=false \
-            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
-            -backend-config="kms_key_id=${{ secrets.TF_STATE_KMS_KEY }}"
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="kms_key_id=$TF_STATE_KMS_KEY"
           terraform destroy -input=false -auto-approve
 
       # Inventory what commonly lingers, so a failed destroy is visible rather than silent.

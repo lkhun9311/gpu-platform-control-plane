@@ -12,7 +12,8 @@ spec:
   project: default
   source:
     repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
-    targetRevision: main
+    # The branch CI moves once a main commit's images exist, as config/argocd/operator.yaml says.
+    targetRevision: deploy
     path: config/gateway
   destination:
     server: https://kubernetes.default.svc

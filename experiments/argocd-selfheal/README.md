@@ -17,7 +17,7 @@ of this:
 | fact | consequence |
 |---|---|
 | All seven Applications are `automated=none` and `OutOfSync`, 37 resources in total | a sync is not a no-op; it is 37 changes |
-| `config/gateway` resolves to an ECR digest (`007635145730.dkr.ecr...`) | this kind node has no ECR credentials and cannot pull it |
+| `config/gateway` resolves to an ECR digest (`<lab-account>.dkr.ecr...`) | this kind node has no ECR credentials and cannot pull it |
 | The running gateway is a side-loaded `gateway:ttfb-3c68d3a` | a sync would replace a working pod with one that cannot start |
 | `config/argocd/root.yaml` declares `prune: true` and `selfHeal: true` | syncing the root would restore automation to all seven at once |
 

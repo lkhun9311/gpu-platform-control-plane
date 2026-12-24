@@ -278,6 +278,16 @@ spec:
                   healthy AFTER being observed unhealthy.
                 format: int32
                 type: integer
+              relapsedAtSeconds:
+                description: |-
+                  relapsedAtSeconds is when the target was first observed unhealthy again AFTER recoveredAtSeconds.
+
+                  The verdict judges the first return to health against the declared deadline and nothing after it.
+                  A target that came back in time and went down again is therefore Recovered, and without this field the
+                  only trace of the second failure is a line in the trail that a reader of the verdict has no reason to open.
+                  It does not change the verdict: how long a recovery has to hold is not something the spec declares.
+                format: int32
+                type: integer
               startedAt:
                 description: startedAt is when observation began. Every elapsedSeconds
                   is relative to it.

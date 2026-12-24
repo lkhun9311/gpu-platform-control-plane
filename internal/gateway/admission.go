@@ -19,6 +19,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -272,6 +273,41 @@ func (a *staticCapAdmitter) Admit(_ context.Context, meta RequestMeta, backend *
 		return true, reasonWithinBudget
 	}
 	return false, reasonInputRateLimit
+}
+
+// Refund gives back the tokens Admit spent on a request that was then refused before any backend was asked.
+//
+// Tenants that share a backend share its bucket, so tokens kept by a request nobody served are refused to another
+// tenant's request for nothing.
+// A negative AllowN is how the bucket takes tokens back: its reservation's Cancel restores nothing once the time it
+// was made at has passed, which is always the case here.
+// The bucket caps itself at burst the next time it is read, so a refund never leaves more than a full bucket.
+//
+// What the bucket can have regained since spentAt is kept back.
+// A bucket that was full would have gained nothing in that time without the spend, so giving those tokens back as well
+// would let more through than the bucket's rate and burst allow.
+// A bucket that was not full loses them, which errs towards refusing.
+// They are rounded down, because a refund short by a fraction of a token would refuse a request as large as the burst.
+func (a *staticCapAdmitter) Refund(meta RequestMeta, backend *BackendRef, spentAt time.Time) {
+	now := a.now()
+	regained := math.Floor(a.rate * max(0, now.Sub(spentAt).Seconds()))
+	if back := float64(meta.EstInputTokens) - regained; back > 0 {
+		a.limiterFor(backendKey(backend)).AllowN(now, -int(back))
+	}
+}
+
+// admissionRefunder is an admitter whose admit spends something a request that is never sent should give back.
+type admissionRefunder interface {
+	Refund(meta RequestMeta, backend *BackendRef, spentAt time.Time)
+}
+
+// refundAdmission returns what the admission of a request spent on the head backend, when it spent anything.
+// Only within_budget is a spend: every other admit reason of the static cap left the bucket alone.
+// spentAt is a time no later than the spend.
+func refundAdmission(admitter Admitter, meta RequestMeta, head *BackendRef, reason string, spentAt time.Time) {
+	if rf, ok := admitter.(admissionRefunder); ok && reason == reasonWithinBudget {
+		rf.Refund(meta, head, spentAt)
+	}
 }
 
 // NewStaticCapAdmitter returns the Admitter behind AdmissionStaticCap, built from newStaticCapAdmitter.

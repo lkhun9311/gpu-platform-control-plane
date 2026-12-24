@@ -176,9 +176,9 @@ warning: You appear to have cloned an empty repository.
 + g push -q origin main
 + docker run -d --restart=no --name argo-revert-git --label argo-revert-drill.run=20261212T073224Z-2715335-8655 --network kind --user 1000:1000 -e HOME=/tmp -v ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/srv:/srv/git:ro --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 daemon --export-all --reuseaddr --base-path=/srv/git --listen=0.0.0.0 --port=9418 /srv/git
 2bdc74536f57db9448548a187c2cf0d011353b78b12e06c7bee67d19fed24952
-+ docker run --rm --label argo-revert-drill.run=20261212T073224Z-2715335-8655 --network kind --user 1000:1000 -e HOME=/tmp --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 ls-remote git://172.18.0.13/drill.git main
++ docker run --rm --label argo-revert-drill.run=20261212T073224Z-2715335-8655 --network kind --user 1000:1000 -e HOME=/tmp --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 ls-remote git://<ip>/drill.git main
 6185902b2d4439b271d5044f73a6fd65845d0036	refs/heads/main
-+ docker exec argo-revert-control-plane timeout 5 bash -c exec 3<>/dev/tcp/172.18.0.13/9418
++ docker exec argo-revert-control-plane timeout 5 bash -c exec 3<>/dev/tcp/<ip>18
 07:32:55 == Argo CD (argo-cd chart 7.7.0), CRDs, prober
 + helm --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/kubeconfig --kube-context kind-argo-revert install argo-cd argo-cd --repo https://argoproj.github.io/argo-helm --version 7.7.0 -n argocd --create-namespace --wait --timeout 10m
 NAME: argo-cd

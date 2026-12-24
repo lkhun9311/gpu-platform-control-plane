@@ -1,0 +1,21 @@
+gpu case: pool: verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks; 
+verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks
+descriptive: one run per block, no interval and no p-value
+block | arm | premium TTFT p99 ms | premium served | premium SLO | contender p50 ms | contender p95 ms | contender within 25 s | contender SLO
+851 | Dedicated2 | 59.2 | 1.0000 | met | 2308.6 | 6332.9 | 1.0000 | met
+851 | Pooled2 | 1149.3 | 1.0000 | missed | 1536.2 | 3286.5 | 1.0000 | met
+852 | Dedicated2 | 58.5 | 1.0000 | met | 2424.0 | 4689.6 | 1.0000 | met
+852 | Pooled2 | 1143.0 | 1.0000 | missed | 1533.5 | 2784.7 | 1.0000 | met
+853 | Dedicated2 | 60.0 | 1.0000 | met | 2341.7 | 5104.1 | 1.0000 | met
+853 | Pooled2 | 1125.5 | 1.0000 | missed | 1532.3 | 2999.6 | 1.0000 | met
+block | Pooled2 less Dedicated2: premium TTFT p99 ms | contender p95 ms
+851 | +1090.1 | -3046.4
+852 | +1084.5 | -1904.8
+853 | +1065.5 | -2104.4
+spread | block | arm | tenant on backend: answered rows
+spread | 851 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3833; standard-noisy on pool-contender/qwen-contender: 186
+spread | 851 | Pooled2 | premium-1 on pool-shared/qwen-a: 1914; premium-1 on pool-shared/qwen-b: 1919; standard-noisy on pool-shared/qwen-a: 95; standard-noisy on pool-shared/qwen-b: 91
+spread | 852 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3911; standard-noisy on pool-contender/qwen-contender: 232
+spread | 852 | Pooled2 | premium-1 on pool-shared/qwen-a: 1956; premium-1 on pool-shared/qwen-b: 1955; standard-noisy on pool-shared/qwen-a: 115; standard-noisy on pool-shared/qwen-b: 117
+spread | 853 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3917; standard-noisy on pool-contender/qwen-contender: 185
+spread | 853 | Pooled2 | premium-1 on pool-shared/qwen-a: 1960; premium-1 on pool-shared/qwen-b: 1957; standard-noisy on pool-shared/qwen-a: 91; standard-noisy on pool-shared/qwen-b: 94

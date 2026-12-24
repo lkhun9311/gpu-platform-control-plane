@@ -3,8 +3,8 @@
 Registered 2026-12-12, before any card for it is bought.
 Study ID `pooled-vs-dedicated-2026-12-12` (`internal/bench/study.go`, `StudyPooledDedicated`).
 Scorer `hack/eks-serve/pool-study/score_pool.py`, tested by `test_score_pool.py` and `test_manifest.py` beside it.
-Status: registered, not approved, not run.
-The runner and the GPU case phase are built, and the kind rehearsal has run on an unpublished build; section 8 records them as gates 1 to 3.
+Status: run once on 2026-12-23, all six cells complete; the result is on [its page](../../../results/2026-12-23-pooled-vs-dedicated/README.md), and sections 1 to 7 are as registered before it.
+The runner and the GPU case phase are built, and the kind rehearsal has run on a commit of this branch; section 8 records them as gates 1 to 3.
 
 ## 1. Why this study
 
@@ -97,10 +97,19 @@ These are estimates, not a bill.
 
 | item | expected | deadline-bound |
 |---|---:|---:|
-| two cards: setup 15 min, first start 10 min, six cells of about 11 min, scale-down 6 min, 1.6 h each | 3.2 card-h, $2.00 | node, plugin and setup 2,400 s, first start 1,500 s, six cells of 1,200 s, scale-down 900 s: 3.3 h each, 6.7 card-h at the $0.80 Spot gate, $5.33 |
-| cluster | 2.3 h, $0.70 | 4.0 h, $1.24 |
+| two cards: setup 15 min, first start 10 min, six cells of about 11 min, scale-down 6 min, 1.6 h each | 3.2 card-h, $2.00 | the GPU deadline the session arms, 229 min each (below): 7.6 card-h at the $0.80 Spot gate, $6.11 |
+| cluster | 2.3 h, $0.70 | the kill switch at `TTL_MINUTES=300` and the 40 min the session allows its destroy: 5.7 h, $1.76 |
 | NAT: image on two nodes 19.5 GB, model at 14 engine starts 86.8 GB, other 3 GB | $6.45 | $6.45 |
-| **total** | **about $9.2, 12,800 KRW** | **about $13.0, 18,200 KRW** |
+| **total** | **about $9.2, 12,800 KRW** | **about $14.3, 20,000 KRW** |
+
+The cards' bound is the session's `PREFIX_GPU_BUDGET` for `GPUCASE_PHASES=pool`, 13,410 s: node 900 s, plugin 600 s, setup 900 s, the cards' scale-down 600 s and its requests 300 s, the phase's 60 s guard and 600 s stop reserve, the release before the study 300 s, its engines' first start 1,500 s, six cells of 1,200 s, the release after it 300 s and the collector's deletion 150 s.
+The session arms the GPU deadline at that budget rounded up to whole minutes plus five, 224 + 5 = 229 min, and refuses a `TTL_MINUTES` below (13,410 + 3,600) / 60, rounded up: 284.
+
+**Amendment, 2026-12-22, before any card for this study was bought and before any data exists.**
+The deadline-bound column above replaces the registered 6.7 card-h and $5.33, the cluster's 4.0 h and $1.24, and the total of about $13.0 and 18,200 KRW.
+The cards' figure was 2,400 s of node, plugin and setup and 900 s of scale-down around the study; the code that was built also keeps the phase's guard, its stop reserve, a release on each side of the study, the collector's deletion and the five minutes the session adds, so the deadline it arms is 229 min, not 3.3 h.
+The cluster's figure was not the kill switch's bound; 5.7 h is.
+The expected column, the load, the arms, the endpoints and every threshold are unchanged.
 
 The operator's opt-in node weight cache (`--engine-weight-cache-dir`) would cut the model's NAT share to the two first starts, about $0.73, but it changes the operator's arguments, which is the owner's decision.
 
@@ -118,8 +127,8 @@ It cannot say:
 ## 8. Gates before purchase
 
 1. **Built:** `hack/eks-serve/pool-study/run.sh` with its engines in `hack/eks-serve/pool-study/study.yaml`: the cell loop of section 2, the runner's checks of section 5, and the scorer's row checks run after each cell so a failing cell stops before the next is paid for.
-2. **Built:** the `pool` phase in `hack/eks-serve/gpu-case/run.sh` and its GPU budget in `hack/eks-gitops-session.sh`; `hack/test/check-train-session-refusals.sh` pins the phase name and the 265-minute minimum for the phase alone.
-3. **Run:** a kind rehearsal of the runner against stub engines from the clean tree at 807ea632, a local build that was not published; this branch carries the same change as 52c88b2db, rebased onto a `dev` that had moved beneath it, including in `hack/eks-gitops-session.sh` and `hack/eks-serve/gpu-case/run.sh`, so the rehearsal has not run on a published tree: six cells complete, each tenant on its own engine under `Dedicated2` and both tenants on both engines under `Pooled2`, the scorer's verdict produced; the vLLM argument checks and Argo identity run only on EKS.
+2. **Built:** the `pool` phase in `hack/eks-serve/gpu-case/run.sh` and its GPU budget in `hack/eks-gitops-session.sh`; `hack/test/check-train-session-refusals.sh` pins the phase name and the 284-minute minimum for the phase alone (section 6).
+3. **Run:** a kind rehearsal of the runner against stub engines from a clean detached worktree at 6898f8b6a, a commit of this branch, on 2026-12-23 (earlier ones ran at 807ea632, an unpublished build, and at c53dfecd8, stopped in its fourth cell): six cells complete with 4,019 to 4,143 rows and 84 samples each, each tenant on its own engine under `Dedicated2` and both tenants on both engines under `Pooled2`, the harness built and checked from 6898f8b6a, the scorer's verdict produced; the vLLM argument checks and Argo identity run only on EKS.
 4. The owner approves this registration and the spend.
 5. `go test ./internal/bench/` and `bash hack/python-ci.sh` pass at the commit that runs.
 6. The Spot gate reads at most $0.80 and two g5.xlarge can be bought.
@@ -130,4 +139,10 @@ The launch, once every gate holds:
 STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 hack/eks-gitops-session.sh
 ```
 
-300 minutes is the 265-minute minimum the session computes for this phase alone, with half an hour to spare.
+300 minutes is the 284-minute minimum the session computes for this phase alone, with 16 minutes to spare; the registration said 265, which section 6's amendment corrects.
+The session builds `benchharness` before it buys anything and the runner replays with that build, refusing one that was not built from the checked-out commit.
+
+Before the launch, the operator and gateway the cluster runs must be the ones this study needs.
+Since #1003, Argo deploys both from the `deploy` branch, where CI records the image digests of each `main` commit it built, and `main` and `dev` carry placeholders on a `.invalid` host that nothing can pull.
+So the first `main` CI run after the promotion that carries this study must have recorded a deployment on `deploy`.
+The session refuses before any purchase when `deploy` is missing, behind `main`, rolled back, built from other source than the launching checkout, or carries an InferenceDeployment CRD without `spec.routing` (`deploy_launch_gate` in `hack/lib/deploy-pin.sh`).

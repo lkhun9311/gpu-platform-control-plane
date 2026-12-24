@@ -91,7 +91,7 @@ A validator refuses a window that has not settled — one ending less than `bill
 
 | Step | What it does |
 |---|---|
-| `openInvoice` | Creates the invoice row if absent; refuses a final invoice, a different price version, or an unknown or empty one |
+| `openInvoice` | Creates the invoice row if absent; refuses a final invoice, a different price version once the invoice holds a line, or an unknown or empty one; an invoice with no line follows the version asked for |
 | `rateUsage` | Chunk step (`billing.rating.chunk-size`, a setting, 500): gRPC reader → price processor → idempotent writer |
 | `reconcileInvoice` | Compares the lines' totals with `GetTenantUsage`; RECONCILED finalizes the invoice, MISMATCH fails the job |
 
@@ -217,7 +217,8 @@ The margin is a setting, chosen for the kubelet's enforcement, the Pod's termina
 the runner that created an execution and the one that releases it.
 
 The CronJob's run treats an already-completed day as done, so a repeated trigger is harmless.
-With no arguments it rates the previous UTC day; `--from`/`--to` (both or neither) and `--tenant` rate another window,
+With no arguments it rates the previous UTC day, and then again every window of the last `retry-open-for` (7d) whose
+invoice an earlier run left not final; `--from`/`--to` (both or neither) and `--tenant` rate another window,
 which is how a day the schedule missed is recovered (the manifest's comment has the command).
 Re-rating a final invoice is not possible: the database refuses any change to a final invoice or its lines.
 
@@ -446,8 +447,10 @@ Each break was applied to the committed code, the whole suite run, and the file 
   The highest advertised watermark is kept in the ledger file before the page carrying it is sent, and a restarted
   recorder starts from it, so a clock stepped back across a restart does not place a record below a mark the control
   API holds; the cost is one small write to the ledger file per page that carries a watermark.
-- A replaced ledger file (a new volume) starts with no floor, while the control API keeps the larger mark for that
-  source; a gateway whose new file comes up with its clock behind the old mark can still stamp a record below it.
+- A replaced ledger file (a new volume) starts with no floor, and its process may stamp records with a clock behind the
+  old mark, so the control API drops the source's mark when it meets the new file and waits for that file's own.
+  A file replaced again before it gave a mark leaves a gap from the beginning of time, so every window rated after that
+  needs an operator.
 - A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process
   restarts, and records a previous process left hold back any watermark until they are written, so a damaged or
   backlogged spool keeps every invoice after it OPEN.
@@ -461,8 +464,8 @@ Each break was applied to the committed code, the whole suite run, and the file 
 - A failed request with `unknown` accuracy is finalized as a zero line.
   The meter reads `unknown` only when the response carried nothing it could read, so nothing it could count was
   served, but that is the meter's reading, not a proof that the engine did no work.
-- An invoice left OPEN by an INCOMPLETE ledger is rated again only by a later launch with the same window; the daily
-  run rates the previous day only, so a day refused this way needs the manual `--from`/`--to` run, as a missed day does.
+- An invoice left OPEN by an INCOMPLETE ledger is rated again by the daily runs of the following `retry-open-for`
+  (7d); after that, and for a day no run attempted, it needs the manual `--from`/`--to` run.
 - Reserved GPU-seconds per tenant have no source in the platform's contract yet; the allocator takes them as input.
 - The instance-time rating has been run only on a test fixture: no session has yet recorded `instances.tsv` and
   `spot-price-history.json`, so the session script change is untested against AWS, and it was exercised only against a

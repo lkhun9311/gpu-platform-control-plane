@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,5 +202,57 @@ func TestFitPilotRateRefusesAnIDWithoutABlock(t *testing.T) {
 	c := raw + ":" + rec
 	if err := fitPilotRate(fitArgs(c, c, c), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no block prefix") {
 		t.Fatalf("want a refusal, got %v", err)
+	}
+}
+
+// R is fitted from the client rows, so a recording its own completion record calls incomplete has to be refused as report refuses it.
+// Mutation that turns it red: read the rows without readRawEvidence in loadFitCell.
+func TestFitPilotRateRefusesARecordingMarkedIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	admits := []bool{true, true, true, true, false}
+	var cells []string
+	for _, n := range []string{"pp-A-prospective-1", "pp-A-prospective-2", "pp-A-prospective-3"} {
+		cells = append(cells, writeFitCell(t, dir, n, []int64{0, 0, 0, 1000, 2000}, admits))
+	}
+	if err := fitPilotRate(fitArgs(cells...), io.Discard); err != nil {
+		t.Fatalf("the whole blocks were refused: %v", err)
+	}
+	raw, _, _ := strings.Cut(cells[1], ":")
+	b, err := os.ReadFile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(b), "\n")
+	if err := os.WriteFile(raw, []byte(strings.Join(lines[:len(lines)-2], "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status := `{"status":"incomplete","reasons":["1 request(s) scheduled but not recorded"],"scheduled":6,"recorded":5}`
+	if err := os.WriteFile(raw+statusSuffix, []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fitPilotRate(fitArgs(cells...), io.Discard); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("a block recorded incomplete was fitted: %v", err)
+	}
+}
+
+// A contender row written twice would be offered, admitted and replayed through the simulated bucket twice.
+// Mutation that turns it red: drop the seen check in loadFitCell.
+func TestFitPilotRateRefusesAContenderRowWrittenTwice(t *testing.T) {
+	dir := t.TempDir()
+	var cells []string
+	for _, n := range []string{"pp-A-prospective-1", "pp-A-prospective-2", "pp-A-prospective-3"} {
+		cells = append(cells, writeFitCell(t, dir, n, []int64{0, 0, 0, 1000}, []bool{true, true, true, false}))
+	}
+	raw, _, _ := strings.Cut(cells[0], ":")
+	b, err := os.ReadFile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(b), "\n")
+	if err := os.WriteFile(raw, []byte(string(b)+lines[1]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fitPilotRate(fitArgs(cells...), io.Discard); err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Fatalf("a contender row written twice was fitted: %v", err)
 	}
 }

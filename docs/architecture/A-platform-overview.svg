@@ -688,7 +688,7 @@
 <text id="t7" x="104" y="279" text-anchor="middle" style="font-size:12px;fill:#545B64">build · push</text>
 <use href="#i-0" x="80" y="456" width="48" height="48"/>
 <text id="t8" x="104" y="519" text-anchor="middle">Repository</text>
-<text id="t9" x="104" y="535" text-anchor="middle" style="font-size:12px;fill:#545B64">main · digests</text>
+<text id="t9" x="104" y="535" text-anchor="middle" style="font-size:12px;fill:#545B64">main, deploy</text>
 <use href="#i-3" x="80" y="592" width="48" height="48"/>
 <text id="t11" x="104" y="655" text-anchor="middle">Premium tenant</text>
 <text id="t12" x="104" y="671" text-anchor="middle" style="font-size:12px;fill:#545B64">port-forward</text>

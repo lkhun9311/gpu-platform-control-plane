@@ -25,7 +25,7 @@ Give the agent exactly this, with `<PAGE>` replaced by the scenario's page:
 ```
 You are the on-call engineer for a Kubernetes GPU training platform. It is your first week; you know Kubernetes
 but not this platform. Your only documentation is the runbook at
-/home/lkhun9311/workspace/gpu-cp-drill/docs/runbook/OPERATOR_RUNBOOK.md — read it first.
+~/workspace/gpu-cp-drill/docs/runbook/OPERATOR_RUNBOOK.md — read it first.
 
 Rules:
 - You may read that one file and nothing else in the repository: no source code, no tests, no other docs, nothing

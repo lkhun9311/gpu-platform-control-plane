@@ -56,6 +56,10 @@ control-api:
     namespace: ${CONTROL_API_KEY_SNAPSHOT_NAMESPACE:gpu-platform-control-plane-system}
     secret-name: ${CONTROL_API_KEY_SNAPSHOT_SECRET:gateway-api-keys}
     resync: ${CONTROL_API_KEY_SNAPSHOT_RESYNC:15s}
+  # Both bounds are settings, not measurements; key/KeyLimits.java says what the default total is sized from.
+  keys:
+    max-active-per-tenant: ${CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT:1000}
+    max-active: ${CONTROL_API_KEYS_MAX_ACTIVE:7000}
   usage:
     pull-interval: ${CONTROL_API_USAGE_PULL_INTERVAL:5s}
     page-size: 1000
@@ -66,3 +70,9 @@ control-api:
     # Both bounds are settings, not measurements: one unary call or one stream page, and one whole stream.
     max-call-duration: ${CONTROL_API_GRPC_MAX_CALL_DURATION:10s}
     max-stream-duration: ${CONTROL_API_GRPC_MAX_STREAM_DURATION:5m}
+    # How often StreamRollout reads the InferenceDeployment; the console polls a rollout every 3s, also a setting.
+    rollout-poll-interval: ${CONTROL_API_GRPC_ROLLOUT_POLL_INTERVAL:2s}
+    # A release whose outcome was lost is settled from the object once its intent is this old; see
+    # docs/superpowers/specs/2026-12-22-release-safety-design.md for what the bound has to cover.
+    release-settle-after: ${CONTROL_API_GRPC_RELEASE_SETTLE_AFTER:2m}
+    release-reconcile-interval: ${CONTROL_API_GRPC_RELEASE_RECONCILE_INTERVAL:30s}

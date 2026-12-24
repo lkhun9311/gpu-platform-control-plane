@@ -115,8 +115,9 @@ does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
 
 ## gRPC
 
-A second, read-only front end in Kotlin on port 9090 (`CONTROL_API_GRPC_PORT`, off with `CONTROL_API_GRPC_ENABLED=false`),
+A second front end in Kotlin on port 9090 (`CONTROL_API_GRPC_PORT`, off with `CONTROL_API_GRPC_ENABLED=false`),
 for control-path callers on the model-serving side; the schema is `src/main/proto/gpuaas/controlapi/v1/control_api.proto`.
+Key and usage RPCs only read; the release RPCs write one thing, the model an InferenceDeployment serves.
 
 - `KeyService.ResolveKey`: whose key a secret is.
   It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
@@ -129,9 +130,36 @@ for control-path callers on the model-serving side; the schema is `src/main/prot
 - `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
   does not read the window again.
+- `ModelReleaseService.CreateRelease`, `StreamRollout`, `RollbackRelease`: a release is a write of
+  `spec.model.storageUri` (and optionally `spec.image`, `spec.engine.vllm.modelRevision`) that the InferenceDeployment
+  controller rolls out as it does any spec change; the replaced release is kept in an annotation as the one rollback
+  target, and the stream reports the controller's own phase and `Available` condition for one generation.
+  A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, whose
+  `platform.lkhun9311.github.io/tenant` label names the same tenant, and may write only where no other tenant's policy
+  targets it.
+  Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
+  and the API never does; label the objects the API already releases before upgrading to this version, because an
+  unlabelled one is refused, its rollback included.
+  Each write call, refused or not, ends as one `release.outcome` row in the audit log, and a write is announced there by
+  a `release.intent` row before it is sent, so a release is refused `UNAVAILABLE` while Postgres is down.
+  When the process dies in between, or the apiserver's answer is lost, a reconciler completes the row from the object
+  after `CONTROL_API_GRPC_RELEASE_SETTLE_AFTER` (2m), as `APPLIED`, `NOT_APPLIED`, or `UNDECIDABLE` when the object no
+  longer says.
+  Writes are refused on an object Argo CD tracks, labelled or not, and on a deployment with no replica to serve.
+  A write may name the UID and generation it was decided on, and is `ABORTED` when another release came in between.
+  With those it may also carry an `operation_id`: the same request sent again returns the first result and writes
+  nothing, also after a restart or on another replica, because the operation is remembered on the object by the write
+  itself; `docs/superpowers/specs/2026-12-22-release-safety-design.md` has the retention and the crash points.
+  `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
+  The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
+  `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  The service is served only with `control-api.grpc.releases-enabled: true`, so a deployment without that RBAC does not
+  offer RPCs that would fail.
 
 Calls carry the REST accounts as `authorization: Basic ...` metadata and get the same permissions.
-Domain refusals map to `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION` (a revoked key) and `PERMISSION_DENIED`;
+Domain refusals map to `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION` (a revoked key, a rollout not yet
+Ready, nothing to roll back to), `ALREADY_EXISTS` (the release is already served), `ABORTED` (the object changed during
+the write, or a newer generation superseded a followed one) and `PERMISSION_DENIED`;
 a call with no deadline is capped at `CONTROL_API_GRPC_MAX_CALL_DURATION` (10s by default, a setting, not a
 measurement), and a whole stream, each page still under that cap, at `CONTROL_API_GRPC_MAX_STREAM_DURATION` (5m by
 default, also a setting); at the stream cap the rows already sent arrive, then `DEADLINE_EXCEEDED`.
@@ -144,10 +172,17 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-118 tests: `PermissionTest` (36), `UsageLedgerTest` (21), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
-fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2).
+291 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
+`RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
+CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
+release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
+label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
+answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
+`KubernetesAdaptersTest` (7, an unreachable or throttling apiserver, a change between read and write, a refused write
+the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
+deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results
@@ -172,7 +207,13 @@ unique key.
 
 ## Limits
 
-- The Secret is limited to about 1MiB, roughly 10000 keys at about 90 bytes an entry.
+- The Secret holds every active key, and Kubernetes bounds a Secret's size.
+  An entry is its 71-byte name (`sha256-` and 64 hex characters) and the tenant name, at most 63 bytes, as its value.
+  An issue is refused with 409 once a tenant holds `CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT` active keys (1000) or all
+  tenants together hold `CONTROL_API_KEYS_MAX_ACTIVE` (7000); both are settings, and 7000 entries of the longest
+  tenant name are 938000 bytes of names and values.
+  A total above 7825 is refused at the start, because that many entries of the longest name fill the 1MiB of a Secret.
+  Entries added to the Secret by hand are not counted.
 - If the database is restored to a version older than the Secret's annotation, publishing stops and reports
   `secret is at version N and the database at M` until an operator clears the annotation; it never rolls keys back.
 - The rehearsal exposes the gateway's metrics port through a rehearsal-only Service; in production, reach it with a

@@ -392,6 +392,42 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(out["cells"]["X"]["evidence"]["infraFailureRecords"], 1)
 
+    def test_one_completed_row_among_failures_does_not_pass_routing(self):
+        run = Run()
+        rows_a, rows_b = good_replays(run)
+        d = os.path.join(run.dir, "cells", "B", "raw.jsonl")
+        failed = [rows_b[0]] + [row("B", i, status=503) for i in range(1, 4)]
+        with open(d, "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in failed)
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        routing = out["cells"]["B"]["routing"]
+        self.assertEqual((routing["verdict"], routing["okRows"], routing["rows"]), ("fail", 1, 4))
+
+    def test_the_same_failure_in_every_arm_is_not_an_identical_stream(self):
+        run = Run()
+        good_replays(run)
+        for name in ("A-LeastQueue", "B"):
+            d = os.path.join(run.dir, "cells", name, "raw.jsonl")
+            with open(d) as f:
+                rows = [json.loads(x) for x in f]
+            rows[2] = row(name, 2, status=503)
+            with open(d, "w") as f:
+                f.writelines(json.dumps(r) + "\n" for r in rows)
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["sseIdentity"]["verdict"], "fail")
+        self.assertEqual(out["sseIdentity"]["indicesDiffering"], {"B": 1})
+
+    # Mutation that turns it red: compare the rows of an index without counting them.
+    def test_a_failed_row_beside_a_good_one_of_its_index_is_not_an_identical_stream(self):
+        good = [row("A-LeastQueue", 0), row("A-LeastQueue", 1)]
+        mine = [row("B", 0), row("B", 1)]
+        bad = dict(mine[1], httpStatus=503)
+        self.assertEqual(score.score_sse([("A-LeastQueue", good), ("B", mine)])["verdict"], "pass")
+        out = score.score_sse([("A-LeastQueue", good), ("B", mine + [bad])])
+        self.assertEqual((out["verdict"], out["indicesDiffering"]["B"]), ("fail", 1))
+
     def test_a_complete_cell_reports_complete_evidence(self):
         run = Run()
         good_replays(run)
@@ -402,6 +438,24 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(score.pct([1, 2, 3, 4], 50), 2)
         self.assertEqual(score.pct([1, 2, 3, 4], 99), 4)
         self.assertIsNone(score.pct([], 50))
+
+
+class PublishedRuns(unittest.TestCase):
+    """The verdict file each published run is read by is what the scorer prints from the committed rows."""
+
+    RUNS = {"20261205T050253Z": "verdict-rescored-20261223.txt", "20261205T060757Z": "verdict-rescored-20261223.txt",
+            "20261206T020755Z": "verdict.txt"}
+
+    def test_each_run_rescored_matches_its_verdict_file(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for name, verdict in self.RUNS.items():
+            run = os.path.join(here, "runs", name)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = score.main(["score.py", run])
+            with open(os.path.join(run, verdict)) as f:
+                self.assertEqual(buf.getvalue(), f.read(), name)
+            self.assertEqual(rc, 1, name)
 
 
 if __name__ == "__main__":

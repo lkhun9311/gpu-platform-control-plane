@@ -1,0 +1,14 @@
+{
+  "commit": "ab1ae93773eb73d92a213731db31e30e15bb44b1",
+  "cross_tenant_refused": true,
+  "tenant_read_matches_controller": true,
+  "release_states": ["PROGRESSING",
+  "PROGRESSING",
+  "READY"],
+  "release_ready_at_generation": 2,
+  "rollback_states": ["PROGRESSING",
+  "PROGRESSING",
+  "READY"],
+  "rollback_ready_at_generation": 3,
+  "second_rollback_refused": true
+}

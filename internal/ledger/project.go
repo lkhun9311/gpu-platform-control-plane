@@ -52,6 +52,15 @@ type Projection struct {
 	// It is counted rather than silent because "nothing changed, the ledger was already ahead" and "nothing
 	// changed, there was nothing to do" are different facts about the run being projected.
 	RunsStale int
+	// RunsNotStarted is how many runs had no status.phase yet and were left out.
+	//
+	// The phase has no default, so a run the controller has not reconciled carries none, and the table has no row shape for it.
+	// It is counted so that a run missing from the ledger has a stated reason.
+	RunsNotStarted int
+	// RunsUnchanged is how many runs were fresh enough to write and changed no row.
+	//
+	// A snapshot without lastObservedAt may create its row and never replace it, so its replay lands here and not in RunsWritten.
+	RunsUnchanged int
 }
 
 // isAtLeastAsFresh reports whether this snapshot may advance the stored row.
@@ -125,6 +134,17 @@ func (s *Store) ProjectWorkloadRuns(runs []platformv1.WorkloadRun, projectedAt t
 				run.Namespace, run.Name)
 		}
 
+		if run.Status.Phase == "" {
+			// A run with no phase and a trail is not one the controller has yet to reach, and leaving it out would drop its evidence without a word.
+			if len(run.Status.Observations) > 0 {
+				return Projection{}, fmt.Errorf("run %s/%s reports %d observations but no phase; the ledger has no row shape for it",
+					run.Namespace, run.Name, len(run.Status.Observations))
+			}
+			// Skipped rather than refused: the write is one transaction, so refusing this run would roll back every finished run beside it.
+			p.RunsNotStarted++
+			continue
+		}
+
 		var startedAt any
 		if run.Status.StartedAt != nil {
 			startedAt = run.Status.StartedAt.UnixNano()
@@ -174,7 +194,7 @@ func (s *Store) ProjectWorkloadRuns(runs []platformv1.WorkloadRun, projectedAt t
 		//
 		// A NULL stored value loses to anything, and a run with no lastObservedAt at all can still be
 		// written once and then only replaced by a snapshot that has one.
-		if _, err := tx.Exec(`INSERT INTO workload_runs
+		res, err := tx.Exec(`INSERT INTO workload_runs
 			(uid, namespace, name, scenario, target_kind, target_name, target_namespace,
 			 phase, verdict, reason, started_at_unix_nanos, last_observed_at_unix_nanos,
 			 observed_generation, projected_at_unix_nanos)
@@ -194,10 +214,20 @@ func (s *Store) ProjectWorkloadRuns(runs []platformv1.WorkloadRun, projectedAt t
 			run.Spec.Target.Kind, run.Spec.Target.Name, run.Spec.Target.Namespace,
 			string(run.Status.Phase), emptyToNil(string(run.Status.Verdict)), emptyToNil(run.Status.Reason),
 			startedAt, lastObserved, run.Status.ObservedGeneration, projectedAt.UnixNano(),
-		); err != nil {
+		)
+		if err != nil {
 			return Projection{}, fmt.Errorf("record run %s/%s: %w", run.Namespace, run.Name, err)
 		}
-		p.RunsWritten++
+		// The WHERE can leave the stored row as it was, and the count is of rows that changed.
+		changed, err := res.RowsAffected()
+		if err != nil {
+			return Projection{}, fmt.Errorf("record run %s/%s: %w", run.Namespace, run.Name, err)
+		}
+		if changed > 0 {
+			p.RunsWritten++
+		} else {
+			p.RunsUnchanged++
+		}
 
 		for ordinal, obs := range run.Status.Observations {
 			written, err := insertObservation(tx, string(run.UID), ordinal, obs)

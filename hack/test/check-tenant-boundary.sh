@@ -41,7 +41,7 @@ else
 fi
 
 # Orphaned children outlive their parent's count, so each kind the controllers create must be counted itself.
-for key in pods count/services count/deployments.apps count/replicasets.apps count/jobs.batch count/workloads.kueue.x-k8s.io limits.ephemeral-storage; do
+for key in pods count/services count/serviceaccounts count/rolebindings.rbac.authorization.k8s.io count/deployments.apps count/replicasets.apps count/jobs.batch count/workloads.kueue.x-k8s.io limits.ephemeral-storage; do
   if grep -Fq "    $key: " config/tenant/bundle.yaml.tmpl; then ok "the baseline quota sets $key"; else bad "the baseline quota does not set $key"; fi
 done
 

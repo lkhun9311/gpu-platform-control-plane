@@ -1,0 +1,12 @@
+2026-12-23T13:41:13.348Z  context: gpu-platform
+2026-12-23T13:41:13.798Z  applying config/argocd/root.yaml -- the step that was missing
+Warning: metadata.finalizers: "resources-finalizer.argocd.argoproj.io": prefer a domain-qualified finalizer name including a path (/) to avoid accidental conflicts with other finalizer writers
+application.argoproj.io/gpu-platform-root created
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-23T13:42:04.174Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-23T13:43:08.272Z  root resolved revision: 7454c0be21894ecf267ff59ef46c7a8f699a5de4 (targetRevision is the mutable branch main)
+2026-12-23T13:43:09.618Z  gpu-platform-root deploys 7454c0be21894ecf267ff59ef46c7a8f699a5de4; its history includes main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+2026-12-23T13:43:10.518Z  gpu-platform-operator deploys b5d543f1074aadab1e04fc2f9d455658e6537d4e; its history includes main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+2026-12-23T13:43:11.405Z  gpu-platform-gateway deploys b5d543f1074aadab1e04fc2f9d455658e6537d4e; its history includes main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+2026-12-23T13:43:11.407Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
