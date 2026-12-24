@@ -113,6 +113,15 @@ def round_means(pairs):
     return [statistics.fmean(by[r]) for r in sorted(by)]
 
 
+def figure(j, key, spec):
+    """One figure of a result file for the table, or "-" when it is absent or not a number.
+
+    Such a row is already refused by its note, and a NaN default would still print as "nan", which reads as measured.
+    """
+    v = j.get(key)
+    return "-" if not isinstance(v, (int, float)) or math.isnan(v) else format(v, spec)
+
+
 def interval(xs):
     """(mean, low, high) with a 95% t interval; low and high are None for fewer than two values."""
     m = statistics.fmean(xs)
@@ -372,9 +381,9 @@ def main(d, rounds, sweeps):
                     j["_incomplete"] = bool(inc) or not figures_finite(j)
                     rows[t] = j
                     print(f"{label} | {t} | {shape} | {c} | {j.get('completed')} | {j.get('failed')} | "
-                          f"{j.get('output_throughput', float('nan')):.2f} | {j.get('mean_ttft_ms', float('nan')):.2f} | "
-                          f"{j.get('mean_tpot_ms', float('nan')):.3f} | {j.get('p99_ttft_ms', float('nan')):.1f} | "
-                          f"{j.get('mean_e2el_ms', float('nan')):.1f} | {'; '.join(notes)}")
+                          f"{figure(j, 'output_throughput', '.2f')} | {figure(j, 'mean_ttft_ms', '.2f')} | "
+                          f"{figure(j, 'mean_tpot_ms', '.3f')} | {figure(j, 'p99_ttft_ms', '.1f')} | "
+                          f"{figure(j, 'mean_e2el_ms', '.1f')} | {'; '.join(notes)}")
                 if len(rows) == 2:
                     v, t = rows["vllm"], rows["triton"]
                     # The same seed and client send the same prompts, so the lists must match request by request.

@@ -350,3 +350,54 @@ func TestTheStoppingRuleIsCheckedAcrossTheCampaign(t *testing.T) {
 		t.Errorf("the refusal does not say what happens instead: %v", err)
 	}
 }
+
+// The attempt number is what orders a cell's records, and the slice order is only the order the files were read in.
+// Mutation that turns it red: leave a cell's records in slice order in CheckCampaign.
+func TestCheckCampaignReadsTheAttemptNumber(t *testing.T) {
+	p := loadedProtocol(t)
+	full := func() []CellRecord {
+		var out []CellRecord
+		for rep := 1; rep <= p.Matrix.RepetitionsPerArm; rep++ {
+			ref := validReferenceCell(p)
+			ref.Repetition = rep
+			out = append(out, ref, validTreatmentCell(p, rep))
+		}
+		return out
+	}
+	invalid := func(attempt int) CellRecord {
+		r := validReferenceCell(p)
+		r.Attempt = attempt
+		r.InvalidatedBecause = "scheduler_restart_during_the_cell"
+		r.ArmQualification.Qualified = false
+		return r
+	}
+	refused := func(name string, records []CellRecord, want string) {
+		t.Helper()
+		if err := p.CheckCampaign(records); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want a refusal naming %q", name, err, want)
+		}
+	}
+
+	lost := full()
+	lost[0].Attempt = 2
+	refused("a cell whose only record is attempt 2", lost, "attempt 1 is missing")
+
+	// The same two records in either order: the verdict must not depend on which file was read first.
+	refused("attempt 2 read before a standing attempt 1", append([]CellRecord{invalid(2)}, full()...), "choosing between figures")
+	refused("attempt 2 read after a standing attempt 1", append(full(), invalid(2)), "choosing between figures")
+
+	refused("two records numbered attempt 1, the invalid one read first", append([]CellRecord{invalid(1)}, full()...), "attempt 1 twice")
+	// Read the other way round the standing record comes first, and the campaign is refused as a rerun, which an older test pins.
+	refused("two records numbered attempt 1, the standing one read first", append(full(), invalid(1)), "choosing between figures")
+
+	// An invalid attempt 1 and a standing attempt 2 is the one retake the protocol allows, in either order.
+	retake := full()
+	retake[0].Attempt = 2
+	for name, records := range map[string][]CellRecord{
+		"read in order": append([]CellRecord{invalid(1)}, retake...), "read out of order": append(retake, invalid(1)),
+	} {
+		if err := p.CheckCampaign(records); err != nil {
+			t.Errorf("an honest retake %s was refused: %v", name, err)
+		}
+	}
+}

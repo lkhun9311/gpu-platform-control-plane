@@ -45,6 +45,9 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     /** What GetTenantUsage reports as ingested_through; null leaves it unset, as a control API that cannot say would. */
     @Volatile var ingestedThrough: Instant? = CAUGHT_UP
 
+    /** Runs after GetTenantUsage has read its rows and before it answers, as another run between the two would. */
+    @Volatile var onTotals: (() -> Unit)? = null
+
     val streamsOpened = AtomicInteger()
     val rowsSent = AtomicInteger()
 
@@ -57,6 +60,7 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
         stallAfter = null
         inputTokensSkew = 0
         ingestedThrough = CAUGHT_UP
+        onTotals = null
         streamsOpened.set(0)
         rowsSent.set(0)
     }
@@ -98,6 +102,7 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
 
     override fun getTenantUsage(request: GetTenantUsageRequest, out: StreamObserver<TenantUsage>) {
         val rs = inWindow(request.tenantId, request.window.from, request.window.to)
+        onTotals?.invoke()
         out.onNext(
             TenantUsage.newBuilder()
                 .setTenantId(request.tenantId)

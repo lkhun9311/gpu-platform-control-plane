@@ -21,7 +21,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
-: "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
+# `run.sh preflight` runs only the checks that need no cluster, so the session can run them before it buys the cards.
+[[ "${1:-}" == preflight ]] ||
+  : "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
 GW_NS="${GW_NS:-gpu-platform-control-plane-system}"
 WAIT_ENGINE="${WAIT_ENGINE:-900}"
 FIRST_START="${FIRST_START:-1500}"
@@ -33,11 +35,38 @@ COLLECTOR_NS=pool-study-collector
 # The CPU request is the one the session's P4 gate checks before it buys the GPUs, from the same file.
 # shellcheck source=hack/eks-serve/prefix-route-study/collector.env
 . "$REPO/hack/eks-serve/prefix-route-study/collector.env"
+# shellcheck source=hack/eks-serve/harness-bin.sh
+. "$REPO/hack/eks-serve/harness-bin.sh"
 COLLECTOR_IMAGE="busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
 SEEDS=(851 852 853)
 ARMS="Dedicated2 Pooled2"
 # The registration's order, sha256("<seed>/<arm>") ascending; the computed one is compared with it before anything runs.
 REGISTERED_ORDER="851:Dedicated2 851:Pooled2 852:Pooled2 852:Dedicated2 853:Dedicated2 853:Pooled2"
+
+order() {
+  local seed=$1 arm
+  for arm in $ARMS; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
+    sort | cut -d' ' -f2
+}
+
+# pool_preflight: the frozen traces match their digests and the computed arm order is the registered one, or the reason.
+pool_preflight() {
+  local computed="" seed arm
+  (cd "$DIAG" && sha256sum -c --quiet SHA256SUMS) >/dev/null 2>&1 || {
+    echo "the diagnostic traces do not match their SHA256SUMS"
+    return 1
+  }
+  for seed in "${SEEDS[@]}"; do for arm in $(order "$seed"); do computed+="$seed:$arm "; done; done
+  [[ "${computed% }" == "$REGISTERED_ORDER" ]] || {
+    echo "the computed order '$computed' is not the registered '$REGISTERED_ORDER'"
+    return 1
+  }
+  echo "the traces match their SHA256SUMS and the arm order is the registered one"
+}
+if [[ "${1:-}" == preflight ]]; then
+  pool_preflight
+  exit
+fi
 # Which engines each arm runs, and which namespace each tenant's policy names under it.
 declare -A ARM_ENGINES=([Dedicated2]="pool-premium/qwen-premium pool-contender/qwen-contender" [Pooled2]="pool-shared/qwen-a pool-shared/qwen-b")
 declare -A ARM_PREMIUM_NS=([Dedicated2]=pool-premium [Pooled2]=pool-shared)
@@ -47,6 +76,13 @@ ALL_ENGINES="pool-premium/qwen-premium pool-contender/qwen-contender pool-shared
 # about 420 s of replay, the idle waits and the export; that session's cells took 638 to 654 s against 1,200.
 CELL_BUDGET=1200
 CELL_AFTER_FRESH=800
+# A stop's cancel of the replay probes and signals it for at most CANCEL_S, each call bounded by `within`.
+# The longest stop is a failed cell's whose replay ignores its signal and whose live rows cannot be copied out:
+# the cancel (CANCEL_S, one 31 s probe round past it, a 60 s copy), the cell's two 60 s copies, six 30 s reads of the
+# failure state and the stop's 60 s copy, about 540 s inside the 600 s teardown reserve the session passes.
+# A cancel that deletes the collector skips the copies after it, since nothing is left to copy.
+# The earlier 30 attempts of two calls of up to 30 s each could spend half an hour on a stalled API.
+CANCEL_S=90
 OUT="$EXDIR/pool-study"
 mkdir -p "$OUT"
 if [[ -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then
@@ -56,11 +92,110 @@ fi
 mkdir -p "$OUT/cells"
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# Work outside a cell ends by the teardown reserve, a cell's work by the cell's end, and a stop's by STUDY_DEADLINE.
+CALL_END=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  # --request-timeout, measured with kubectl v1.36.3 on kind at 5 s: it does not cut an exec, busy or silent, or a
+  # port-forward, and wait --for=condition and --for=delete keep their own --timeout, but logs -f is cut at it.
+  # So nothing follows logs through k, and check-bounded-calls.sh refuses a call that would.
+  timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
+# stop_sampler ends the cell's background sampler, if one runs, after its current sample, and waits for it.
+# A sampler left running on a TERM or an unexpected error would keep calling kubectl after teardown and append samples
+# while the stopped run is scored.
+stop_sampler() {
+  [[ -n "${SAMPLER:-}" ]] || return 0
+  touch "$D/.stop-sampling"
+  wait "$SAMPLER" || true
+  rm -f "$D/.stop-sampling"
+  SAMPLER=""
+}
+# within SECS ARGS... runs k ARGS with its cap lowered to SECS, so k's own timeout ends the kubectl after SECS.
+# A second timeout around k would kill only the shell, and leave the kubectl running and holding its output open.
+within() {
+  local secs=$1
+  shift
+  ((secs < K_CAP)) || secs=$K_CAP
+  K_CAP=$secs k "$@"
+}
+# save_live_rows copies the cell's live rows out of the collector as live-raw.partial.jsonl, when a replay was started.
+# The replay appends each request's row there as it ends and writes raw.jsonl only when it finishes, so a replay cut short
+# leaves its completed requests only in the live file, and the collector is deleted after the study.
+# The partial name keeps every reader of raw.jsonl from counting these rows as a cell's.
+# A copy that fails leaves an earlier one in place rather than an empty file.
+save_live_rows() {
+  [[ -n "${REPLAY_NAME:-}" ]] || return 0
+  if within 60 -n "$COLLECTOR_NS" cp "collector:/study/live-raw-$REPLAY_NAME.jsonl" "$D/.live-raw.copy" >>"$OUT/run.log" 2>&1 &&
+    [[ -s "$D/.live-raw.copy" ]]; then
+    # A copy that is not renamed is not saved, so it fails like one that never arrived.
+    mv "$D/.live-raw.copy" "$D/live-raw.partial.jsonl" && return 0
+    rm -f "$D/.live-raw.copy"
+    log "could not rename the copy of live-raw-$REPLAY_NAME.jsonl"
+    return 1
+  else
+    rm -f "$D/.live-raw.copy"
+    log "could not copy live-raw-$REPLAY_NAME.jsonl out of the collector"
+    return 1
+  fi
+}
+# cancel_replay ends the cell's replay in the collector, if one was started, and waits until none runs there.
+# The replay runs under nohup, so a runner that stops without this leaves it sending the cell's requests, with the
+# premium tenant's key, into whatever phase runs next.
+# The pattern's bracket keeps pgrep from matching the shell that runs it.
+# It returns 0 once the replay is confirmed stopped, and 2 when it outlived every signal, with the collector kept.
+# Deleting the collector would end such a replay, but would also take every row it wrote after the copy below, so the
+# collector stays for the GPU case, whose export confirms the replay stopped before its final copy or marks it PARTIAL.
+cancel_replay() {
+  [[ "${REPLAY_STARTED:-0}" == 1 ]] || return 0
+  local probe="command -v pgrep >/dev/null || exit 2; pgrep -f '[b]enchharness replay' >/dev/null && echo running || echo stopped"
+  local deadline=$((SECONDS + CANCEL_S)) sig
+  while ((SECONDS < deadline)); do
+    # Only an explicit "stopped" counts, so a collector without pgrep or an exec that fails is never read as no replay.
+    if [[ "$(within 15 -n "$COLLECTOR_NS" exec collector -- sh -c "$probe" 2>>"$OUT/run.log")" == stopped ]]; then
+      REPLAY_STARTED=0
+      return 0
+    fi
+    # TERM first lets the replay end its rows cleanly; KILL in the second half ends one that ignores TERM.
+    sig=TERM
+    ((deadline - SECONDS < CANCEL_S / 2)) && sig=KILL
+    within 15 -n "$COLLECTOR_NS" exec collector -- pkill "-$sig" -f '[b]enchharness replay' >>"$OUT/run.log" 2>&1 || true
+    sleep 1
+  done
+  save_live_rows || log "the live rows could not be copied out; they stay in the kept collector"
+  [[ -e "$D/cell.json" ]] && python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+if not str(d.get("outcome", "")).startswith("failed"):
+    d["outcome"] = "failed: the replay outlived its signals, so the collector was kept with it"
+json.dump(d, open(sys.argv[1], "w"), indent=1, sort_keys=True)' "$D/cell.json"
+  # Marked so the stop after a fail_cell says so too, rather than spending another CANCEL_S on the same replay.
+  REPLAY_STARTED=0
+  REPLAY_KEPT=1
+  return 2
+}
 stop() {
+  CALL_END=$STUDY_DEADLINE
   log "STOP: $*"
-  printf '%s\n' "$*" >"$OUT/STOPPED"
+  stop_sampler
+  local why="$*" rc=0
+  cancel_replay || rc=$?
+  [[ "${REPLAY_KEPT:-}" == 1 ]] && rc=2
+  case "$rc" in
+    2) why+="; the replay outlived its signals, so the collector was kept with the replay in it for the GPU case's export" ;;
+  esac
+  save_live_rows || true
+  printf '%s\n' "$why" >"$OUT/STOPPED"
   # Scored even so, because the scorer names every cell that is missing and the rows already written stay evidence.
   python3 "$HERE/score_pool.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
   exit 1
@@ -76,11 +211,6 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
 
-order() {
-  local seed=$1 arm
-  for arm in $ARMS; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
-    sort | cut -d' ' -f2
-}
 
 # pods_json NS/NAME lists one engine's Pods; live_one prints the one live Pod as "name uid ip restarts ready node".
 pods_json() { k -n "${1%%/*}" get pod -l "app.kubernetes.io/instance=${1##*/}" -o json; }
@@ -103,7 +233,8 @@ print(p["metadata"]["name"], p["metadata"]["uid"], p.get("status", {}).get("podI
 live_count() {
   pods_json "$1" | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["items"] if p.get("status",{}).get("phase") not in ("Succeeded","Failed")))'
 }
-metrics_of() { timeout 12 kubectl --context "$CONTEXT" -n "$COLLECTOR_NS" exec collector -- wget -qO- -T 10 "http://$1/metrics"; }
+# metrics_of HOST:PORT reads an engine's /metrics through the collector, within 12 s and before CALL_END.
+metrics_of() { within 12 -n "$COLLECTOR_NS" exec collector -- wget -qO- -T 10 "http://$1/metrics"; }
 # engine_idle IP LIMIT succeeds once the engine reports nothing running or waiting for ten reads in a row.
 engine_idle() {
   local ip=$1 limit=$2 quiet=0 t0=$SECONDS
@@ -205,6 +336,59 @@ print(t.get("premium-1") == [(sys.argv[1], "premium")] and t.get("standard-noisy
     "${ARM_PREMIUM_NS[$1]}" "${ARM_CONTENDER_NS[$1]}")" == True ]]
 }
 
+# topology_ok ARM UID1 NODE1 UID2 NODE2 succeeds when the arm's two engines still run the one live Pod each the cell
+# started with, on the same nodes, no other Pod runs in the study namespaces, and each tenant resolves to one policy
+# in the arm's namespaces; otherwise it prints what differs.
+# The registration requires these after the replay as before it, because any of them can change while the replay runs.
+topology_ok() {
+  local arm=$1 e line uid node ns extra i=0
+  local want=("$2 $3" "$4 $5")
+  for e in ${ARM_ENGINES[$arm]}; do
+    line="$(pods_json "$e" | live_one)" || { echo "$e does not have exactly one live Pod"; return 1; }
+    read -r _ uid _ _ _ node <<<"$line"
+    [[ "$uid $node" == "${want[$i]}" ]] || { echo "$e runs Pod $uid on $node, not the cell's ${want[$i]}"; return 1; }
+    i=$((i + 1))
+  done
+  # Every live Pod of the study namespaces is listed, so an engine the study never registered is seen too.
+  for ns in pool-premium pool-contender pool-shared; do
+    extra="$(k -n "$ns" get pod -o json | python3 -c '
+import json, sys
+arm = sys.argv[1].split()
+for p in json.load(sys.stdin)["items"]:
+    if p.get("status", {}).get("phase") in ("Succeeded", "Failed"):
+        continue
+    inst = (p["metadata"].get("labels") or {}).get("app.kubernetes.io/instance", "")
+    if sys.argv[2] + "/" + inst not in arm:
+        print(p["metadata"]["name"] + " (" + (inst or "no instance label") + ")")' "${ARM_ENGINES[$arm]}" "$ns")" ||
+      { echo "could not list the Pods of $ns"; return 1; }
+    [[ -z "$extra" ]] || { echo "$ns runs Pods that are not this arm's engines: ${extra//$'\n'/, }"; return 1; }
+  done
+  policies_ok "$arm" || { echo "the tenants do not resolve to one policy each in the arm's namespaces"; return 1; }
+}
+
+# engine_restarts ARM prints the container restart count of each of the arm's engines, in ARM_ENGINES order.
+# The samples show no restart only up to the replay's last return, so the runner compares these counts at the two
+# boundaries around the replay to cover the time after the last sample too.
+engine_restarts() {
+  local e line restarts out=""
+  for e in ${ARM_ENGINES[$1]}; do
+    line="$(pods_json "$e" | live_one)" || return 1
+    read -r _ _ _ restarts _ _ <<<"$line"
+    out+="${out:+ }$restarts"
+  done
+  echo "$out"
+}
+
+# gateway_state prints the gateway's live Pod UID and its container restart count.
+# A container restart keeps the Pod and its IP but resets the fallback counter the cell compares, and the samples show
+# it only up to the replay's last return, so the runner compares this at both boundaries around the replay.
+gateway_state() {
+  local line uid restarts
+  line="$(gateway_pods_json | live_one)" || return 1
+  read -r _ uid _ restarts _ _ <<<"$line"
+  echo "$uid $restarts"
+}
+
 # set_arm ARM scales the other arm's engines to zero, waits until their Pods are gone so the two cards are free, writes
 # the arm's policies, and asks for fresh engines: an engine already at one replica has its Pod deleted, the others
 # are scaled to one.
@@ -223,7 +407,11 @@ set_arm() {
   deadline=$((SECONDS + 300))
   for e in $ALL_ENGINES; do
     [[ " ${ARM_ENGINES[$arm]} " == *" $e "* ]] && continue
-    while n="$(live_count "$e")" && ((n > 0)); do
+    # Only a read that succeeded and found none frees the cards: a failed read says nothing, so it is retried.
+    while :; do
+      if n="$(live_count "$e")" && [[ "$n" =~ ^[0-9]+$ ]] && ((n == 0)); then
+        break
+      fi
       ((SECONDS < deadline)) || return 1
       sleep 5
     done
@@ -267,25 +455,40 @@ wait_fresh() {
   return 1
 }
 
+# SAMPLE_READ_S bounds each of a tick's reads, and the three run at once, so a tick plus its 5 s sleep stays well under
+# the scorer's 15 s gap.
+# Read one after another, three slow API calls of 4 s each would have made a 17 s gap and voided a paid cell.
+SAMPLE_READ_S=4
 # sample_tick records each engine's and the gateway's live Pod every 5 s, so score_pool.py can show the Pods that
 # answered were the ones the cell started with, with no gap over 15 s across the replay.
 sample_tick() {
-  local t e1 e2 gw
+  local t w="$D/.tick" e1 e2 gw
   t="$(date +%s%N)"
-  e1="$(pods_json "$E1" | live_one 2>/dev/null || echo "- - - - - -")"
-  e2="$(pods_json "$E2" | live_one 2>/dev/null || echo "- - - - - -")"
-  gw="$(gateway_pods_json | live_one 2>/dev/null || echo "- - - - - -")"
+  rm -rf "$w"
+  mkdir -p "$w"
+  # Each read lowers K_CAP for its own k, so k's one timeout ends the kubectl and the pipe to live_one with it.
+  (K_CAP=$SAMPLE_READ_S; pods_json "$E1" | live_one) >"$w/e1" 2>/dev/null &
+  (K_CAP=$SAMPLE_READ_S; pods_json "$E2" | live_one) >"$w/e2" 2>/dev/null &
+  (K_CAP=$SAMPLE_READ_S; gateway_pods_json | live_one) >"$w/gw" 2>/dev/null &
+  wait
+  # A read that failed or was cut off leaves an empty file, which is written as unread.
+  e1="$(cat "$w/e1")"; [[ -n "$e1" ]] || e1="- - - - - -"
+  e2="$(cat "$w/e2")"; [[ -n "$e2" ]] || e2="- - - - - -"
+  gw="$(cat "$w/gw")"; [[ -n "$gw" ]] || gw="- - - - - -"
   python3 -c 'import json,sys; t,a,b,g=sys.argv[1:5]; a,b,g=a.split(),b.split(),g.split()
 print(json.dumps({"t": int(t), "engine1UID": a[1], "engine1Restarts": a[3], "engine2UID": b[1], "engine2Restarts": b[3],
                   "gatewayUID": g[1], "gatewayRestarts": g[3]}))' "$t" "$e1" "$e2" "$gw" >>"$D/samples.jsonl"
 }
 fail_cell() {
   local why=$1 e
+  CALL_END=$STUDY_DEADLINE
   python3 -c 'import json,sys; json.dump({"cell": sys.argv[1], "outcome": "failed: " + sys.argv[2]}, open(sys.argv[3], "w"), indent=1)' \
     "$name" "$why" "$D/cell.json" || true
   if [[ "${REPLAY_STARTED:-0}" == 1 ]]; then
+    stop_sampler
+    cancel_replay || log "cell $name: the replay could not be confirmed stopped before its rows were copied"
     for f in "raw-$name.jsonl:raw.jsonl" "replay-$name.log:replay.log"; do
-      k -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
+      within 60 -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
     done
   fi
   {
@@ -299,10 +502,7 @@ fail_cell() {
 # ---------------------------------------------------------------------------------------------------------------
 log "study $STUDY_ID on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
 git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
-(cd "$DIAG" && sha256sum -c --quiet SHA256SUMS) || stop "the diagnostic traces do not match their SHA256SUMS"
-computed=""
-for seed in "${SEEDS[@]}"; do for arm in $(order "$seed"); do computed+="$seed:$arm "; done; done
-[[ "${computed% }" == "$REGISTERED_ORDER" ]] || stop "the computed order '$computed' is not the registered '$REGISTERED_ORDER'"
+why="$(pool_preflight)" || stop "$why"
 
 # The product must carry the routing field, or no answer would name its backend and the scorer could check nothing.
 k get crd inferencedeployments.platform.lkhun9311.github.io -o json | python3 -c '
@@ -310,8 +510,9 @@ import json, sys
 spec = json.load(sys.stdin)["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
 sys.exit(0 if "routing" in spec else 1)' || stop "the cluster's InferenceDeployment CRD has no spec.routing"
 
-log "building the harness"
-(cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/benchharness" ./cmd/benchharness) || stop "harness build"
+# The session built the harness before buying the cards; only a run without that build, a rehearsal, makes one here.
+why="$(harness_take "$REPO" "$OUT/benchharness" "$CALL_END")" || stop "the harness: $why"
+log "the harness: $why"
 sha256sum "$OUT/benchharness" | cut -d' ' -f1 >"$OUT/benchharness.sha256"
 for chars in 200 40000; do
   "$OUT/benchharness" print-prompt --chars "$chars" >"$OUT/.prompt-$chars.txt" || stop "print-prompt $chars"
@@ -356,7 +557,7 @@ spec:
         requests: {cpu: "${COLLECTOR_CPU_M}m", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}
 EOF
-if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
+if ! K_CAP=330 k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
   k -n "$COLLECTOR_NS" describe pod collector >"$OUT/collector-describe.txt" 2>&1 || true
   k get events -A --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1 || true
   stop "collector not Ready"
@@ -401,11 +602,13 @@ for seed in "${SEEDS[@]}"; do
     name="$seed-$arm"
     D="$OUT/cells/$name"
     REPLAY_STARTED=0
+    REPLAY_NAME=""
     if (($(date +%s) + CELL_BUDGET + TEARDOWN_RESERVE > STUDY_DEADLINE)); then
       stop "cell $name would not finish before the teardown reserve; the remaining cells are not started"
     fi
     mkdir -p "$D"
     CELL_END=$(($(date +%s) + CELL_BUDGET))
+    CALL_END=$CELL_END
     log "== cell $CELL_NO of 6: $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
     read -r E1 E2 <<<"${ARM_ENGINES[$arm]}"
     set_arm "$arm" || fail_cell "could not set the topology"
@@ -457,6 +660,16 @@ for seed in "${SEEDS[@]}"; do
       --study "$STUDY_ID" >>"$OUT/run.log" 2>&1 || fail_cell "derive manifest"
     k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$name.json" >>"$OUT/run.log" 2>&1 || fail_cell "copy manifest"
 
+    # The full check runs again here, so a Pod that arrived during the warm-ups cannot share a card with the replay.
+    why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "before the replay: $why"
+    RESTARTS_BEFORE="$(engine_restarts "$arm")" || fail_cell "could not read the engines' restart counts before the replay"
+    GATEWAY_BEFORE="$(gateway_state)" || fail_cell "could not read the gateway's Pod before the replay"
+    [[ "$GATEWAY_BEFORE" == "$GU "* ]] || fail_cell "the gateway's Pod is no longer the cell's $GU"
+    # The registration checks the product's identity before the replay as well as after it, so a change between cells
+    # stops the study before this replay's card time is spent.
+    # Its two reads are held to 30 s each, inside the cell's budget, which the measured cells left more than 500 s of.
+    K_CAP=30 identity >"$D/identity-before.json" || fail_cell "could not read the product's identity before the replay"
+    cmp -s "$D/identity-before.json" "$OUT/identity-start.json" || stop "the product's identity changed before cell $name's replay"
     : >"$D/samples.jsonl"
     (while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &
     SAMPLER=$!
@@ -464,20 +677,24 @@ for seed in "${SEEDS[@]}"; do
         engine1=sys.argv[3], engine1UID=sys.argv[4], engine1Node=sys.argv[5], engine2=sys.argv[6], engine2UID=sys.argv[7],
         engine2Node=sys.argv[8], gatewayUID=sys.argv[9]), open(sys.argv[10], "w"), indent=1, sort_keys=True)' \
       "$name" "$(date +%s%N)" "$E1" "$U1" "$N1" "$E2" "$U2" "$N2" "$GU" "$D/cell.json"
+    # Written before the launch, so the GPU case can tell a collector that never ran a replay, and so holds no rows,
+    # from one whose launch stalled or whose runner was killed.
+    touch "$OUT/replay-launched"
     REPLAY_STARTED=1
-    in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
+    REPLAY_NAME="$name"
+    # Bounded, since the exec stream can stall after the replay started; REPLAY_STARTED already lets fail_cell cancel it.
+    within 30 -n "$COLLECTOR_NS" exec collector -- sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||
-      { touch "$D/.stop-sampling"; wait "$SAMPLER" || true; fail_cell "could not start the replay"; }
+      { stop_sampler; fail_cell "could not start the replay"; }
     rc=""
     while (($(date +%s) < CELL_END - 240)); do
       sleep 10
-      rc="$(in_collector cat "/study/replay-$name.rc" 2>/dev/null || true)"
+      # Bounded, since a stalled exec stream would otherwise hold the poll past CELL_END and into the teardown reserve.
+      rc="$(within 15 -n "$COLLECTOR_NS" exec collector -- cat "/study/replay-$name.rc" 2>/dev/null || true)"
       [[ -n "$rc" ]] && break
     done
-    touch "$D/.stop-sampling"
-    wait "$SAMPLER" || true
-    rm -f "$D/.stop-sampling"
+    stop_sampler
     [[ "$rc" == 0 ]] || fail_cell "the replay exited '${rc:-without finishing}'"
     engine_idle "$IP1" 60 || log "cell $name: engine 1 was not idle 60 s after the replay; the after metrics are read anyway"
     engine_idle "$IP2" 60 || log "cell $name: engine 2 was not idle 60 s after the replay; the after metrics are read anyway"
@@ -492,6 +709,9 @@ for seed in "${SEEDS[@]}"; do
     fb_before="$(fallbacks "$D/metrics-gateway-before.prom" 2>&1)" || fail_cell "gateway metrics before: $fb_before"
     fb_after="$(fallbacks "$D/metrics-gateway-after.prom" 2>&1)" || fail_cell "gateway metrics after: $fb_after"
     [[ "$fb_before" == "$fb_after" ]] || fail_cell "the gateway fell back to another backend during the replay ($fb_before, then $fb_after)"
+    why="$(topology_ok "$arm" "$U1" "$N1" "$U2" "$N2")" || fail_cell "after the replay: $why"
+    [[ "$(engine_restarts "$arm")" == "$RESTARTS_BEFORE" ]] || fail_cell "an engine's container restarted during the replay"
+    [[ "$(gateway_state)" == "$GATEWAY_BEFORE" ]] || fail_cell "the gateway's Pod was replaced or its container restarted during the replay"
     identity >"$D/identity-after.json" || fail_cell "identity after"
     cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
     # The scorer's checks of the rows and samples, before the next cell's engines are paid for; the cell is not yet
@@ -506,6 +726,7 @@ sp.Cell(sys.argv[2], int(sys.argv[3]), sys.argv[4], sp.DEFAULT_DIAGNOSTIC, requi
       "$D/cell.json" "$(date +%s%N)"
     (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom engine-*-args.txt manifest.json identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
+    CALL_END=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
   done
 done
 

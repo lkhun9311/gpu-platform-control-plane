@@ -24,8 +24,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Paging by cursor returns every row once, in insert order, and a duplicate append adds no row to page.
@@ -205,3 +207,32 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 
 // noWatermark is a recorder that cannot vouch for anything, for tests about the rows rather than the watermark.
 func noWatermark() (time.Time, bool) { return time.Time{}, false }
+
+// A row an earlier gateway wrote is in the file as it was, so the export gives its name in a form a reader can store.
+// Mutation that turns this red: drop StorableModel from After.
+func TestExportGivesAStoredModelNameInAFormAReaderCanStore(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":     "plain",
+		"tab\tkept": "tab\tkept",
+		"a\x00b":    "a�b",
+		"é\x00":     "é�",
+	} {
+		if got := StorableModel(in); got != want {
+			t.Errorf("StorableModel(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := StorableModel(strings.Repeat("\x00", MaxIDBytes)); len(got) > MaxIDBytes || !utf8.ValidString(got) {
+		t.Errorf("a replaced name is %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+	s := openTemp(t)
+	stored := rec("a", "t", OutcomeCompleted, 1, 2, t0)
+	stored.Model = "a\x00b"
+	mustAppend(t, s, stored)
+	page, err := s.After(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Records) != 1 || page.Records[0].Model != "a\uFFFDb" {
+		t.Errorf("the export gave %+v, want one row of model %q", page.Records, "a\uFFFDb")
+	}
+}

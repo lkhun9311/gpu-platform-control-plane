@@ -63,7 +63,12 @@ func (m *Meter) Start(ctx context.Context) error {
 		if err != nil {
 			log.Error(err, "GPU meter poll failed; nothing from this list was recorded")
 		} else {
-			log.V(1).Info("GPU meter poll", "upserted", res.Upserted, "gone", res.Gone, "skipped", res.Skipped)
+			log.V(1).Info("GPU meter poll", "upserted", res.Upserted, "gone", res.Gone, "skipped", res.Skipped,
+				"unstartedRuns", res.UnstartedRuns)
+			if len(res.Refused) > 0 {
+				// Louder than the poll line, because a refused row is a pod whose time is missing from the ledger.
+				log.Error(nil, "GPU meter ledger refused pods; the rest of the list was recorded", "pods", res.Refused)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -78,6 +83,8 @@ type PollResult struct {
 	ApplyResult
 	// Skipped counts listed pods that produced no observation, by reason.
 	Skipped map[Skip]int
+	// UnstartedRuns counts the container runs of GPU pods that ended without starting, which carry no time.
+	UnstartedRuns int
 }
 
 // Poll lists the policies and the pods once and records what they show.
@@ -115,6 +122,10 @@ func (m *Meter) Poll(ctx context.Context) (PollResult, error) {
 			p := &pods.Items[i]
 			listed[string(p.UID)] = true
 			o, skip := Observe(p, resource, attr)
+			// Counted for a skipped pod too: one whose every run failed to start is skipped as not started.
+			if skip != SkipNoGPU {
+				res.UnstartedRuns += unstartedRuns(p)
+			}
 			if skip != SkipNone {
 				res.Skipped[skip]++
 				continue

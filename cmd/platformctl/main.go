@@ -167,8 +167,9 @@ func project(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("seen=%d written=%d stale=%d without-start=%d events-new=%d events-already=%d\n",
-		p.RunsSeen, p.RunsWritten, p.RunsStale, p.RunsWithoutStart, p.EventsWritten, p.EventsAlreadyPresent)
+	fmt.Printf("seen=%d written=%d unchanged=%d stale=%d not-started=%d without-start=%d events-new=%d events-already=%d\n",
+		p.RunsSeen, p.RunsWritten, p.RunsUnchanged, p.RunsStale, p.RunsNotStarted, p.RunsWithoutStart,
+		p.EventsWritten, p.EventsAlreadyPresent)
 	if p.RunsSeen == 0 {
 		// Distinguished from a projection that matched everything already: this one found nothing to read.
 		fmt.Println("the cluster reported no WorkloadRuns; nothing was recorded")

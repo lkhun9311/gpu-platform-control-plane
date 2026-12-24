@@ -1,0 +1,6 @@
+2026-12-23T13:43:12.278Z  context: gpu-platform
+2026-12-23T13:43:12.672Z  probing gateway-7d9c5fdcc4-29277 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-23T13:43:13.204Z     forwarding 127.0.0.1:41681 -> 8080 and 127.0.0.1:40057 -> 8081
+2026-12-23T13:43:13.713Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving

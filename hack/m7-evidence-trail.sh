@@ -212,7 +212,8 @@ if [ -z "$ADOPTED" ]; then
   say "build and load the operator"
   make docker-build IMG=controller:m7 >/dev/null 2>&1 || fail "build the operator image"
   kind load docker-image controller:m7 --name "$CLUSTER" >/dev/null 2>&1 || fail "load the operator image"
-  # The manifests pin an ECR digest, and this cluster has no credentials for it. Repointing at the
+  # The manifests carry a placeholder image that nothing can pull.
+  # Repointing at the
   # side-loaded tag is the same fix hack/queuelab-gpu-session.sh makes, for the same reason.
   # Two spaces, and a digest that lives on the list-item line.
   #
@@ -223,7 +224,7 @@ if [ -z "$ADOPTED" ]; then
   sed -i -e 's|^  newName: .*|  newName: controller|' \
          -e 's|^- digest: .*|- newTag: m7|' config/manager/kustomization.yaml
   grep -q '^  newName: controller$' config/manager/kustomization.yaml \
-    || fail "the image repointing did not apply; config/operator would deploy the ECR digest this cluster cannot pull"
+    || fail "the image repointing did not apply; config/operator would deploy the placeholder image, which nothing can pull"
   grep -q '^- newTag: m7$' config/manager/kustomization.yaml \
     || fail "the digest was not replaced by the side-loaded tag; see above"
   say "deploy the operator"

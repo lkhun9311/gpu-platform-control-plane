@@ -79,7 +79,7 @@ components:
         model: { type: string }
         generation: { type: integer }
         observedGeneration: { type: integer }
-        desiredReplicas: { type: integer, nullable: true, description: "spec.replicas; null when spec.replicasOwner is External, because the controller then judges against the autoscaler's count, which the InferenceDeployment does not carry." }
+        desiredReplicas: { type: integer, nullable: true, description: "spec.replicas; null when spec.replicasOwner is External or spec.autoscaling is set, because the controller then judges against the autoscaler's count, which the InferenceDeployment does not carry." }
         readyReplicas: { type: integer }
         engineProfile: { type: string, nullable: true, description: "spec.engine.vllm.profile." }
         routingPolicy: { type: string, nullable: true, description: "spec.routing.policy." }

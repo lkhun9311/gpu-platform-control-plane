@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.billing.run
 import io.github.lkhun9311.gpuaas.billing.batch.RateLauncher
 import io.github.lkhun9311.gpuaas.billing.batch.RateParams
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
+import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import java.time.Clock
 import java.time.Instant
@@ -22,6 +23,9 @@ import org.springframework.stereotype.Component
  * The CronJob's entry: rate one window for each tenant, then exit.
  *
  * With no arguments the window is the previous whole UTC day and the tenants are billing.run.tenants.
+ * Such a run then rates again every window of those tenants from the last billing.run.retry-open-for whose invoice an
+ * earlier run left not final, because the schedule gives a day only its own night and a failed night was otherwise
+ * never rated; a day with no invoice at all, which no run attempted, is still rated by hand.
  * `--from=<instant> --to=<instant>` rate another window, so a day the schedule missed can be rated by hand, and
  * `--tenant=<name>` (repeatable) narrows the run to those tenants.
  * A tenant whose window is already rated counts as done, so a repeated or overlapping trigger is harmless.
@@ -35,13 +39,29 @@ class RateCommand(
     private val launcher: RateLauncher,
     private val props: BillingProperties,
     private val clock: Clock,
+    private val store: InvoiceStore,
 ) : ApplicationRunner, ExitCodeGenerator {
 
     private val log = LoggerFactory.getLogger(javaClass)
     private var failed = 0
 
     override fun run(args: ApplicationArguments) {
-        for (params in plan(args, props, clock)) {
+        val planned = plan(args, props, clock)
+        // The run's own day goes first, so a backlog of earlier windows cannot use up the Pod's deadline before it, and a
+        // failure to read that backlog cannot keep the day from being rated.
+        launch(planned)
+        val earlier = try {
+            owed(args, planned)
+        } catch (e: Exception) {
+            log.error("the earlier windows that are still open could not be read", e)
+            failed++
+            emptyList()
+        }
+        launch(earlier)
+    }
+
+    private fun launch(jobs: List<RateParams>) {
+        for (params in jobs) {
             try {
                 val exec = launcher.launch(params)
                 log.info("rateUsageJob {} ended {}", params, exec.status)
@@ -58,6 +78,21 @@ class RateCommand(
     }
 
     override fun getExitCode(): Int = if (failed == 0) 0 else 1
+
+    /**
+     * The earlier windows a scheduled run rates again after its own day, oldest first: those of the planned tenants whose invoice is not
+     * final.
+     * A run with an explicit window rates that window only, so an operator's repair does what it was asked and no more.
+     */
+    private fun owed(args: ApplicationArguments, planned: List<RateParams>): List<RateParams> {
+        if (args.containsOption("from") || props.run.retryOpenFor.isZero) {
+            return emptyList()
+        }
+        val day = planned.first().key
+        return store.notFinal(planned.map { it.key.tenant }, day.from.minus(props.run.retryOpenFor), day.from)
+            // Lines stay at the version they were rated at, so a window that holds some is finished at that version.
+            .map { (key, ratedAt) -> RateParams(key, ratedAt ?: props.run.priceVersion) }
+    }
 
     companion object {
         /**

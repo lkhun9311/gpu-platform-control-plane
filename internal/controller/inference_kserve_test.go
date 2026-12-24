@@ -114,6 +114,7 @@ var _ = Describe("the KServe backend", func() {
 		dep.Spec.Template.Spec.Volumes = pod.Volumes
 		dep.Spec.Template.Spec.Tolerations = pod.Tolerations
 		dep.Spec.Template.Spec.Affinity = pod.Affinity
+		dep.Spec.Template.Spec.TerminationGracePeriodSeconds = pod.TerminationGracePeriodSeconds
 		// KServe carries the InferenceService's labels and the predictor's annotations onto the Pod template.
 		labels := map[string]string{"app": "isvc." + dep.Name}
 		maps.Copy(labels, isvc.GetLabels())

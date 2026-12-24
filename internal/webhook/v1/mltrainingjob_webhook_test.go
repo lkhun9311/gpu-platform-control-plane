@@ -568,3 +568,21 @@ func blockClaim() *corev1.PersistentVolumeClaim {
 	c.Spec.VolumeMode = &block
 	return c
 }
+
+// A name longer than a label value can never get its Job, so it is refused when the job is created.
+// Mutation that turns this red: return nil from jobName.
+func TestAJobNeedsANameItsJobCanCarry(t *testing.T) {
+	v := validatorWith(t)
+	if _, err := v.ValidateCreate(context.Background(), job(func(m *platformv1.MLTrainingJob) { m.Name = strings.Repeat("a", 63) })); err != nil {
+		t.Fatalf("refused a 63 character name: %v", err)
+	}
+	_, err := v.ValidateCreate(context.Background(), job(func(m *platformv1.MLTrainingJob) { m.Name = strings.Repeat("a", 64) }))
+	if err == nil || !strings.Contains(err.Error(), "metadata.name") || !strings.Contains(err.Error(), "at most 63 characters") {
+		t.Fatalf("a 64 character name: err = %v, want metadata.name refused with the limit", err)
+	}
+	// An object stored before this rule can still be updated, or its finalizer could never be removed.
+	long := job(func(m *platformv1.MLTrainingJob) { m.Name = strings.Repeat("a", 64) })
+	if _, err := v.ValidateUpdate(context.Background(), long, long.DeepCopy()); err != nil {
+		t.Fatalf("an update of a stored long-named job was refused: %v", err)
+	}
+}
