@@ -160,6 +160,16 @@ else
   bad "a truncated copy was accepted or not retried (exit $rc, $(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls") copies): $(ls "$CELL_DIR")"
 fi
 
+# A whole copy that cannot be moved to its place is not an export, or the runner would delete the collector over a missing file.
+rm -f "$CELL_DIR/raw.jsonl"
+(mv() { return 1; }; export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))" || exit 1)
+rc=$?
+if [[ "$rc" != 0 && ! -e "$CELL_DIR/raw.jsonl" ]] && ! ls "$CELL_DIR" | grep -q part && grep -q 'could not be moved' "$OUT/run.log"; then
+  ok "a copy that could not be renamed into place is reported as failed"
+else
+  bad "a failed rename was reported with exit $rc: $(ls "$CELL_DIR")"
+fi
+
 # Every copy shares the one deadline it is given, so stalled copies cannot run past the cell's end one timeout each.
 CELL_DIR="$OUT/cells/851-HoldCap"
 mkdir -p "$CELL_DIR"
@@ -356,12 +366,19 @@ fi
 # The collector asks for a whole CPU, and on 2026-12-12 it kept running after the study stopped, into the phases that
 # shared the node; the runner removes it on every exit and waits until it is gone.
 : >"$work/kubectl-calls"
-(release_collector)
-if grep -q -- "-n holdcap-study delete pod collector" "$work/kubectl-calls" &&
-  grep -q -- "-n holdcap-study wait --for=delete pod/collector" "$work/kubectl-calls"; then
-  ok "release_collector deletes the collector Pod and waits for it to be gone"
+(COLLECTOR_RUN=mine release_collector)
+if grep -q -- "-n holdcap-study delete pod -l holdcap-run=mine" "$work/kubectl-calls" &&
+  grep -q -- "-n holdcap-study wait --for=delete pod -l holdcap-run=mine" "$work/kubectl-calls" && ! grep -q "pod.collector" "$work/kubectl-calls"; then
+  ok "release_collector deletes only the Pod that carries this run's label and waits for it to be gone"
 else
   bad "release_collector did not delete and wait: $(cat "$work/kubectl-calls")"
+fi
+# The label is on the Pod it creates, and the Pod is created and not applied, so one of another run is never taken over.
+pod="$(sed -n '/^cat <<EOF | k .* "collector Pod/,/^EOF$/p' hack/eks-serve/holdcap-study/run.sh)"
+if [[ "$pod" == 'cat <<EOF | k create -f -'* && "$pod" == *'labels: {holdcap-run: "$COLLECTOR_RUN"}'* ]]; then
+  ok "the collector is created under this run's label and never applied over another's"
+else
+  bad "the collector Pod is made by: $(head -n 9 <<<"$pod")"
 fi
 if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; then
   ok "run.sh releases the collector on every exit, a stop included"

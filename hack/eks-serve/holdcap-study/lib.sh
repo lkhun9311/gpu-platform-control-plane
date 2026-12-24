@@ -168,10 +168,12 @@ copy_verified() {
         exec collector -- sha256sum "/study/$src" 2>>"$OUT/run.log" | cut -d' ' -f1)"
       got="$(sha256sum <"$dest.part" | cut -d' ' -f1)"
       if [[ -n "$want" && "$want" == "$got" ]]; then
-        mv -f "$dest.part" "$dest"
-        return 0
+        # The callers use || lists, which switch set -e off in here, so the rename answers for itself.
+        mv -f "$dest.part" "$dest" && return 0
+        log "copy of $src, attempt $attempt: the whole copy could not be moved to $dest"
+      else
+        log "copy of $src, attempt $attempt: sha256 ${got:0:12} against the collector's ${want:-unreadable}"
       fi
-      log "copy of $src, attempt $attempt: sha256 ${got:0:12} against the collector's ${want:-unreadable}"
     else
       log "copy of $src, attempt $attempt: kubectl cp failed"
     fi
@@ -230,12 +232,12 @@ sys.exit(0 if a == b else 1)
 ' "$1" "$2"
 }
 
-# release_collector deletes the collector Pod and waits up to 90 s for it to be gone, and never fails.
+# release_collector deletes this run's collector Pod, found by the run's own label, and waits up to 90 s for it to be gone, and never fails.
 # It holds a whole CPU of the node, and on 2026-12-12 it kept running after the study stopped, into the phases that
 # shared that node; run.sh calls it on every exit, after any failed cell has copied its files off.
 release_collector() {
-  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod collector --ignore-not-found \
+  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod -l "holdcap-run=$COLLECTOR_RUN" --ignore-not-found \
     --wait=false >>"$OUT/run.log" 2>&1 || true
-  timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
+  timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod -l "holdcap-run=$COLLECTOR_RUN" \
     --timeout=90s >>"$OUT/run.log" 2>&1 || true
 }
