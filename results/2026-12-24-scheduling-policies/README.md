@@ -32,6 +32,11 @@ Kueue takes candidates off one by one in a fixed order and tries the placement a
 A tenant may be reclaimed from only down to its own quota, which is four cards here.
 When the first four candidates are on both nodes, the search stops at that limit with two free cards on each node, and it does not try the four that share a node.
 
+This is not an unlucky order.
+Of candidates with one priority the most recently admitted goes first, by a time kept in whole seconds, and ties are broken by the Workload's random UID.
+The eight jobs were admitted within one or two seconds, four per node, and in all four recordings the first four candidates were on both nodes.
+With all eight tied, only 2 of the 70 possible sets of four are the jobs of one node.
+
 A unit test against Kueue main of 2026-12-23 (e79c27d20) gives the same split: with the first four candidates on one node all four are chosen, and with candidates alternating between the nodes none is.
 The upstream pull request [kubernetes-sigs/kueue#17834](https://github.com/kubernetes-sigs/kueue/pull/17834) describes the same cause and changes the search without fair sharing.
 It was open and not merged on 2026-12-24.

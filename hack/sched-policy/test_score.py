@@ -276,6 +276,19 @@ class Scorer(unittest.TestCase):
         self.assertEqual((rc, text.splitlines()[-1]), (1, "predictions refuted: 7"), text)
         self.assertIn("the loan was never called back", text)
 
+    def test_a_long_wait_nobody_passed_is_not_overtaking(self):
+        with mock.patch.object(score.Segment, "overtakers", lambda s, job: 0):
+            rc, text = self.score(self.run_dir)
+        self.assertEqual((rc, text.splitlines()[-1]), (1, "predictions refuted: 5"), text)
+
+    def test_only_the_first_pods_of_the_loan_are_the_loan(self):
+        def outlived(e):
+            fine = [{**x, "state": {"terminated": {"exitCode": 0}}} if x["job"] == "borrower" and x["kind"] == "Pod" and (x["state"] or {}).get("terminated") else x for x in e]
+            again = [q for i in range(2) for q in pod(f"again-{i}", "borrower", 4, "r1", 200, 201, 202, 210, code=1)]
+            return fine + again
+        rc, text = self.score(self.write("outlived", self.one("quota", "give-back", outlived)))
+        self.assertEqual((rc, text.splitlines()[-1]), (1, "predictions refuted: 7"), text)
+
 
 if __name__ == "__main__":
     unittest.main()

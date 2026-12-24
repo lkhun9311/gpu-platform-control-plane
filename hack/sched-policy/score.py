@@ -191,13 +191,14 @@ def score(run):
             say(n, f"{p} {name}: x had {got:.3f} of the card time, {100 * used:.0f}% of the cards in use, weighted share {told}", abs(got - (on if fair[p] else off)) <= 0.05)
         s = Segment(run, p, "overtake-five")
         w, could = s.wait("whole"), s.could_have_run_after("whole")
-        say(5, f"{p}: the overtaken job waited {w:.1f} s behind {s.overtakers('whole')} later jobs, and four cards of one node would have been free after {could:.1f} s", w > 80 and could < 40)
+        say(5, f"{p}: the overtaken job waited {w:.1f} s behind {s.overtakers('whole')} later jobs, and four cards of one node would have been free after {could:.1f} s", w > 80 and could < 40 and s.overtakers("whole") > 0)
         s = Segment(run, p, "give-back")
-        ended, runs = [q for q in s.of("borrower") if not q["ok"]], s.runs_after("owner")
+        # The loan is the borrower's first two pods; those Kubernetes makes when it runs again are not part of it.
+        ended, runs = [q for q in sorted(s.of("borrower"), key=lambda q: q["seen"])[:2] if not q["ok"]], s.runs_after("owner")
         called = s.jobs["borrower"]["evicted"]
         told = "the loan was never called back" if called is None else f"the loan was called back after {called - s.jobs['owner']['seen']:.1f} s"
         say(7, f"{p}: {told}, the owner ran after {runs:.1f} s, "
-               f"and {len(ended)} pod(s) of the borrower lost {s.lost():.0f} card-seconds", runs <= 5 and len(ended) == 2)
+               f"and {len(ended)} pod(s) of the borrower lost {s.lost():.0f} card-seconds", called is not None and runs <= 5 and len(ended) == 2)
         s = Segment(run, p, "give-back-singles")
         ended, runs = [q for q in s.pods.values() if not q["ok"]], s.runs_after("owner")
         say(8, f"{p}: the owner was admitted after {s.wait('owner'):.1f} s and ran after {runs:.1f} s, and {len(ended)} one-card job(s) lost {s.lost():.0f} card-seconds",
