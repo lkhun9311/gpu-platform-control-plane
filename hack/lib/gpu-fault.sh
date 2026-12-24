@@ -171,6 +171,14 @@ gf_taint_word() {
   case $rc in 0) echo present ;; 1) echo absent ;; *) echo unreadable ;; esac
 }
 
+# gf_latched_word NODE: the latched fingerprint as the word a record carries: the fingerprint, none, or unreadable.
+# A record once took the annotation as it came, so a failed read and a node with nothing latched were the same empty line.
+gf_latched_word() {
+  local fp
+  fp=$(gf_nh_field "$1" ann:fingerprint) || { echo unreadable; return 0; }
+  echo "${fp:-none}"
+}
+
 # gf_wait_until SECONDS CMD... polls CMD every half second until it succeeds or SECONDS pass, and never past GF_DEADLINE
 # (epoch seconds) when the caller sets one.
 # The last call after the wait is skipped once GF_DEADLINE has passed, because it can be several kubectl calls and the
@@ -477,7 +485,7 @@ gf_record_during() {
     echo "during_signal_reason=$(gf_nh_field "$GF_TARGET" cond:GPUSignal.reason)"
     echo "during_healthy_status=$(gf_nh_field "$GF_TARGET" cond:GPUHealthy.status)"
     echo "during_taint=$(gf_taint_word "$GF_TARGET")"
-    echo "during_latched=$(gf_nh_field "$GF_TARGET" ann:fingerprint)"
+    echo "during_latched=$(gf_latched_word "$GF_TARGET")"
   } >>"$file"
 }
 
@@ -499,6 +507,8 @@ gf_stale_checks() {
   local d
   d="$GF_OUT/checks/stale-healthy"
   mkdir -p "$d"
+  # Tells the scorer that this record writes none and unreadable, so an empty fingerprint in it is a read that did not happen.
+  echo "latched_words=yes" >>"$d/check.env"
   gf_log "check stale-healthy"
   if gf_is_clear && gf_exporter_state down; then
     sleep "$GF_STALE_WAIT_S"
@@ -511,10 +521,11 @@ gf_stale_checks() {
 
   d="$GF_OUT/checks/stale-latched"
   mkdir -p "$d"
+  echo "latched_words=yes" >>"$d/check.env"
   gf_log "check stale-latched"
   gf_inject 230 79 >>"$d/inject.log" 2>&1
   gf_wait_until "$GF_LATCH_WAIT_S" gf_tainted "$GF_TARGET" || gf_log "stale-latched: no taint within ${GF_LATCH_WAIT_S}s"
-  echo "before_latched=$(gf_nh_field "$GF_TARGET" ann:fingerprint)" >>"$d/check.env"
+  echo "before_latched=$(gf_latched_word "$GF_TARGET")" >>"$d/check.env"
   # The recovery check asks whether the exporter that returned is a new Pod, so the one about to leave is named here.
   echo "before_exporter_pod=${GF_POD:-}" >>"$d/check.env"
   if gf_exporter_state down; then
@@ -528,7 +539,7 @@ gf_stale_checks() {
   gf_reset || rc=$?
   {
     echo "zero_given=$([ "$rc" -ne 2 ] && echo yes || echo no)"
-    echo "after_latched=$(gf_nh_field "$GF_TARGET" ann:fingerprint)"
+    echo "after_latched=$(gf_latched_word "$GF_TARGET")"
     echo "after_taint=$(gf_taint_word "$GF_TARGET")"
   } >>"$d/check.env"
 }

@@ -222,8 +222,8 @@ func TestNoDocumentClaimsThisRepositorySetsTheGracePeriod(t *testing.T) {
 				return nil
 			}
 			for line := range strings.SplitSeq(string(b), "\n") {
-				// An assignment TO the field, not a read of it.
-				if regexp.MustCompile(`\.TerminationGracePeriodSeconds\s*=`).MatchString(line) {
+				// An assignment TO the field, not a read of it or a comparison with it.
+				if regexp.MustCompile(`\.TerminationGracePeriodSeconds\s*=[^=]`).MatchString(line) {
 					setters = append(setters, path)
 				}
 			}
@@ -233,6 +233,7 @@ func TestNoDocumentClaimsThisRepositorySetsTheGracePeriod(t *testing.T) {
 	// The canary sets it on its own probes, which is not the victim's path.
 	// The serving autoscaler sets it on an autoscaled InferenceDeployment's engine Pods for the scale-down drain.
 	// docs/20_SLO_AUTOSCALING.md says why.
+	// inference_kserve.go carries that value into a KServe predictor.
 	// Those are serving Pods the queuelab never creates, so the victim still runs on the API server default.
 	var victimSetters []string
 	for _, s := range setters {

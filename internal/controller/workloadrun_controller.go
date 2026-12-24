@@ -238,6 +238,11 @@ func (r *WorkloadRunReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 				workloadRunHealthyPhase, *at, run.Spec.RecoversWithinSeconds)
 		}
 	}
+	// The verdict stands on the first return to health, so a later failure is said beside it and not folded into it.
+	// How long a recovery must hold is not declared in the spec, and judging it here would be a rule made up after the run.
+	if at := run.Status.RelapsedAtSeconds; at != nil {
+		run.Status.Reason += fmt.Sprintf("; observed unhealthy again at %ds, which the verdict does not judge", *at)
+	}
 	if err := r.Status().Update(ctx, &run); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -286,14 +291,40 @@ func (r *WorkloadRunReconciler) record(run *platformv1.WorkloadRun, now time.Tim
 	// The first end-to-end run against a real cluster reported exactly that, verdict Recovered at 0s, while
 	// its own trail showed the failure arriving ten seconds later. envtest missed it because those specs
 	// start the target already degraded, which is the one shape where the two readings agree.
-	if !healthy {
+	switch {
+	case !healthy:
 		run.Status.ObservedUnhealthy = true
-		return
-	}
-	if run.Status.ObservedUnhealthy && run.Status.RecoveredAtSeconds == nil {
+	case run.Status.ObservedUnhealthy && run.Status.RecoveredAtSeconds == nil:
 		at := elapsed
 		run.Status.RecoveredAtSeconds = &at
 	}
+	// On every sample, healthy ones included, so a trail that already held a relapse gets it named even if the target never fails again.
+	run.Status.RelapsedAtSeconds = firstRelapse(run)
+}
+
+// firstRelapse is when the trail first shows the target unhealthy after the recovery the verdict judges, or nil.
+//
+// It is read from the trail and not kept as the samples arrive, so a run that began under a controller without the
+// field gets the relapse its trail already holds and not the time of whichever poll came after the upgrade.
+// A sample taken after the window closed is left out: the poll that closes a run lands a little past the window,
+// and a failure there is outside what the run declared it would watch.
+func firstRelapse(run *platformv1.WorkloadRun) *int32 {
+	recovered := run.Status.RecoveredAtSeconds
+	if recovered == nil {
+		return nil
+	}
+	back := false
+	for _, o := range run.Status.Observations {
+		switch {
+		case o.ElapsedSeconds > run.Spec.ObservationWindowSeconds:
+			return nil
+		case o.Healthy && o.ElapsedSeconds >= *recovered:
+			back = true
+		case !o.Healthy && back:
+			return new(o.ElapsedSeconds)
+		}
+	}
+	return nil
 }
 
 // refuse ends the run without a verdict and says which part of the observation is missing.

@@ -28,9 +28,12 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install the latest version of kind
+      # The version the release workflows pin, and -f so a failed download stops here instead of installing an error page.
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
         run: |
-          curl -Lo ./kind "https://kind.sigs.k8s.io/dl/latest/kind-linux-$(go env GOARCH)"
+          curl -fsSLo ./kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-$(go env GOARCH)"
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
 

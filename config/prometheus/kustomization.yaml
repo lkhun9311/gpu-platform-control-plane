@@ -1,3 +1,9 @@
+# The files below carry the scaffold's placeholder `namespace: system`, and nothing here replaced it.
+# The gpu-platform-observability Application renders this directory as it is, so every object asked for a namespace no
+# Application creates, and a monitor placed there would select nothing.
+# The operator and the gateway run in this namespace; the Kueue monitor names kueue-system itself.
+namespace: gpu-platform-control-plane-system
+
 resources:
 - monitor.yaml
 - gateway_podmonitor.yaml
