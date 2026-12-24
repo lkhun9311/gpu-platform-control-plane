@@ -17,7 +17,7 @@ has verified, unless both ends were told to speak plaintext by a setting named f
 | `CONTROL_API_GRPC_TLS_CERTIFICATE_FILE`, `CONTROL_API_GRPC_TLS_PRIVATE_KEY_FILE` | none | the PEM chain and the PKCS#8 key the port serves with |
 | `CONTROL_API_GRPC_TLS_RELOAD_INTERVAL` | 1m | how often the two files are read again; a setting, not a measurement |
 | `CONTROL_API_GRPC_PLAINTEXT` | false | local development: plaintext, and on the loopback address only |
-| `BILLING_CONTROL_API_CA_FILE` | none | the CA billing trusts for the control API; without it the JVM's trust store decides |
+| `BILLING_CONTROL_API_CA_FILE` | none | the CA billing trusts for the control API; without it, or plaintext, billing does not start |
 | `BILLING_CONTROL_API_PLAINTEXT` | false | local development: billing speaks plaintext |
 
 **With no certificate and no plaintext setting, the control API does not start.**
@@ -37,6 +37,16 @@ A pair read halfway through a rotation is therefore skipped and read again at th
 leaves the previous certificate in service with an error in the log.
 grpc-java's own file watcher (`AdvancedTlsX509KeyManager` with an executor) does not compare the key with the
 certificate and enforces an interval of at least a minute, so only its key manager is used.
+A certificate that expires while nothing replaces it is logged as an error at every interval, because no reload fails
+then and only the clients would notice.
+
+**TLS 1.2 is the floor.**
+It is the gRPC library's own, for HTTP/2 needs it, and `GrpcTransportTest.tlsBelow12IsRefused` keeps an upgrade from
+lowering it unseen.
+
+**Billing names its CA.**
+Without one the JVM's trust store would decide, which never holds a private CA, so a forgotten setting would surface as
+`UNAVAILABLE` in the nightly run; billing refuses to start instead and names the setting.
 
 | Alternative | Why not |
 |---|---|
@@ -61,6 +71,7 @@ is not there gives.
 ### Limits of the transport
 
 - The REST port is still plaintext.
+- There is no metric for the certificate's expiry; the error in the log is the only sign.
 - Issue and rotation through cert-manager on EKS are documented and have not been run.
 - A connection that is already open keeps the certificate it was made with until it closes.
 - The client reads its CA file when it starts, so replacing the CA needs a period in which clients trust both.

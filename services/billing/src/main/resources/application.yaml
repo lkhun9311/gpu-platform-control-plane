@@ -40,7 +40,7 @@ billing:
     password: ${BILLING_CONTROL_API_PASSWORD:}
     stream-deadline: ${BILLING_STREAM_DEADLINE:5m}
     call-deadline: ${BILLING_CALL_DEADLINE:10s}
-    # The CA that signed the control API's certificate; empty leaves it to the JVM's trust store.
+    # The PEM CA that signed the control API's certificate; billing does not start without it.
     ca-file: ${BILLING_CONTROL_API_CA_FILE:}
     # Local development only: the credentials then cross the network unencrypted.
     plaintext: ${BILLING_CONTROL_API_PLAINTEXT:false}

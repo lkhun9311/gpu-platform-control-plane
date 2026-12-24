@@ -25,7 +25,8 @@ data class BillingProperties(
      *   nothing else
      * @param streamDeadline the whole StreamUsageRecords call, from open to the last row
      * @param callDeadline one GetTenantUsage call
-     * @param caFile the CA that signed the control API's certificate; empty for the JVM's own trust store
+     * @param caFile the PEM CA that signed the control API's certificate; billing does not start without it unless
+     *   [plaintext] is on
      * @param plaintext true sends the credentials unencrypted, for local development against a plaintext control API
      */
     data class ControlApi(

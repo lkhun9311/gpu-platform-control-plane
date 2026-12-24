@@ -390,7 +390,7 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-64 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+65 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
 Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
 credentials required.
 

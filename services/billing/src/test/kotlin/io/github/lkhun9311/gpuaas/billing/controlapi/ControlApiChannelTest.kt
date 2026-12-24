@@ -102,8 +102,6 @@ class ControlApiChannelTest {
     fun aControlApiSignedByAnotherCaIsRefused() {
         val target = serve("localhost")
         assertHandshakeRefused(props(target, pem("other.crt", authority().certificatePem())), "PKIX path")
-        // Without a CA file the JVM's trust store decides, and it does not know a private CA.
-        assertHandshakeRefused(props(target), "PKIX path")
     }
 
     @Test
@@ -116,9 +114,22 @@ class ControlApiChannelTest {
     @Test
     fun plaintextIsSpokenOnlyWhenAskedFor() {
         val target = serve(InsecureServerCredentials.create())
-        assertThatThrownBy { read(props(target)) }.isInstanceOf(StatusRuntimeException::class.java)
-            .hasMessageStartingWith("UNAVAILABLE")
+        assertThatThrownBy { read(props(target, pem("ca.crt", ca.certificatePem()))) }
+            .isInstanceOf(StatusRuntimeException::class.java).hasMessageStartingWith("UNAVAILABLE")
         assertThat(read(props(target, plaintext = true)).totals.requests).isZero()
+    }
+
+    /** A run that would fail at its first call says at startup which setting is missing instead. */
+    @Test
+    fun withoutACaBillingDoesNotStart() {
+        assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(props("dns:///localhost:1")) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("billing.control-api.ca-file").hasMessageContaining("plaintext=true")
+        val empty = pem("empty.crt", "")
+        assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(props("dns:///localhost:1", empty)) }
+            .hasMessageContaining("empty.crt")
+        assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(props("dns:///localhost:1", "$dir/none.crt")) }
+            .hasMessageContaining("none.crt")
     }
 
     @Test
