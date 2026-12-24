@@ -85,20 +85,21 @@ type Pair struct {
 	Where string
 }
 
-// Status is one of the page's five answers.
+// Status is one of the page's answers.
 type Status string
 
 const (
 	RefusedByCRD     Status = "refused by the CRD"
 	RefusedAtStart   Status = "refused at gateway start"
 	RefusedByRequest Status = "refused per request"
+	Ignored          Status = "one is ignored"
 	Tested           Status = "tested together"
 	NotSupported     Status = "possible, not supported"
 	NotTested        Status = "not tested"
 	oneField         Status = "one field"
 )
 
-var marks = map[Status]string{RefusedByCRD: "R", RefusedAtStart: "S", RefusedByRequest: "Q", Tested: "T", NotSupported: "N", NotTested: "?", oneField: "="}
+var marks = map[Status]string{RefusedByCRD: "R", RefusedAtStart: "S", RefusedByRequest: "Q", Ignored: "I", Tested: "T", NotSupported: "N", NotTested: "?", oneField: "="}
 
 // Test names a test by its file and either its Go function or the text of its Ginkgo case, or a run by its folder.
 type Test struct {
@@ -116,6 +117,9 @@ func (t Test) String() string {
 // find fails when the repository does not hold the test or the run.
 func (t Test) find(root string) error {
 	path := filepath.Join(root, filepath.FromSlash(t.File))
+	if t.File == "" {
+		return errors.New("a test or a run is named by nothing")
+	}
 	if t.Name == "" {
 		_, err := os.Stat(path)
 		return err
@@ -139,6 +143,8 @@ type evidence struct {
 	Start Test `json:"start"`
 	// Request holds, by feature name, the test that sends a request the gateway on the shared store refuses.
 	Request map[string]Test `json:"request"`
+	// Ignored is the test that shows HoldCap leaving a routing policy out of force.
+	Ignored Test `json:"ignored"`
 	Tested  []struct {
 		A    string `json:"a"`
 		B    string `json:"b"`
@@ -260,11 +266,15 @@ func Build(root string, crd []byte) ([]Pair, error) {
 			return nil, fmt.Errorf("%s lists %q with %q, which is no pair of this page in that order", EvidencePath, t.A, t.B)
 		}
 	}
-	tests := []Test{ev.CRD, ev.Start}
+	tests := []Test{ev.CRD, ev.Start, ev.Ignored}
 	for _, t := range ev.Request {
 		tests = append(tests, t)
 	}
 	for _, t := range tests {
+		// Only a test can send a refused pair; a folder of a run cannot.
+		if t.Name == "" {
+			return nil, fmt.Errorf("%s: %q names no test", EvidencePath, t.File)
+		}
 		if err := t.find(root); err != nil {
 			return nil, err
 		}
@@ -299,6 +309,11 @@ func answer(rules *Validator, a, b Feature, ev evidence) Pair {
 		}
 		return p
 	}
+	both := &gateway.BackendRef{Admission: a.admission + b.admission, Routing: a.routing + b.routing}
+	if both.Routing != "" && gateway.RoutingPolicyInForce([]*gateway.BackendRef{both, both}) == "" {
+		p.Status, p.Why, p.Where = Ignored, "the gateway keeps its own order for a model with a HoldCap backend, so "+both.Routing+" has no effect", ev.Ignored.String()
+		return p
+	}
 	if b.redis {
 		target := &gateway.BackendRef{Name: "one", Admission: a.admission, Routing: a.routing}
 		if feature := gateway.SharedStoreRefusal([]*gateway.BackendRef{target, {Name: "two", Admission: a.admission, Routing: a.routing}}); feature != "" {
@@ -330,6 +345,7 @@ What was tested together is listed in ` + "`" + EvidencePath + "`" + `, and each
 | R | refused by the CRD on create |
 | S | refused when the gateway starts |
 | Q | refused per request with 503 |
+| I | accepted, and one of the two has no effect |
 | T | tested together |
 | N | possible, not supported |
 | ? | not tested: nothing refuses it and nothing shows that it works |
@@ -358,12 +374,12 @@ A pair without a refusal says nothing about three features at once.
 		}
 		b.WriteString("\n")
 	}
-	for _, s := range []Status{RefusedByCRD, RefusedAtStart, RefusedByRequest, Tested, NotSupported} {
+	for _, s := range []Status{RefusedByCRD, RefusedAtStart, RefusedByRequest, Ignored, Tested, NotSupported} {
 		var rows []string
 		for _, p := range pairs {
 			if p.Status == s {
 				row := fmt.Sprintf("| %s | %s | %s |", p.A.Name, p.B.Name, p.Why)
-				if s == RefusedByRequest || s == Tested {
+				if s == RefusedByRequest || s == Ignored || s == Tested {
 					row += " " + p.Where + " |"
 				}
 				rows = append(rows, row)
@@ -381,7 +397,7 @@ A pair without a refusal says nothing about three features at once.
 				}
 			}
 		}
-		if s == RefusedByRequest || s == Tested {
+		if s == RefusedByRequest || s == Ignored || s == Tested {
 			b.WriteString("| One | Other | What happens | Shown by |\n|---|---|---|---|\n")
 		} else {
 			b.WriteString("| One | Other | Reason |\n|---|---|---|\n")

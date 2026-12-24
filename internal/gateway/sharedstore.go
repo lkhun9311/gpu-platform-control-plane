@@ -6,3 +6,8 @@ package gateway
 func SharedStoreRefusal(targets []*BackendRef) string {
 	return (&Server{sharedStore: true}).singleGatewayFeature(targets)
 }
+
+// RoutingPolicyInForce returns the policy the gateway applies to these backends, or empty when it keeps its own order.
+func RoutingPolicyInForce(targets []*BackendRef) string {
+	return routingPolicyFor(targets)
+}

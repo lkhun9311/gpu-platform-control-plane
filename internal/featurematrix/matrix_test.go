@@ -91,6 +91,7 @@ func TestATestThatIsNotThereIsRefused(t *testing.T) {
 		"a missing function": {File: "internal/gateway/routing_pending_test.go", Name: "TestPendingPrefillIsSelect"},
 		"a missing case":     {File: "internal/gateway/ratelimit_shared_pipeline_test.go", Name: "refuses a HoldCap backend"},
 		"a missing run":      {File: "results/none"},
+		"nothing":            {},
 	} {
 		if err := tt.find(root); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -115,6 +116,7 @@ func TestEvidenceThatFitsNoPairIsRefused(t *testing.T) {
 	for name, edit := range map[string][2]string{
 		"a pair in the other order": {`"a": "RoundRobin", "b": "gateway Redis store"`, `"a": "gateway Redis store", "b": "RoundRobin"`},
 		"a refused pair":            {`"a": "RoundRobin", "b": "gateway Redis store"`, `"a": "HoldCap", "b": "autoscaling"`},
+		"a refusal shown by a run":  {`"name": "refuses PendingPrefill with 503 under the shared store"`, `"name": ""`},
 		"an unnamed refusal":        {`"PendingPrefill": {`, `"PendingPrefil": {`},
 	} {
 		text := strings.Replace(string(raw), edit[0], edit[1], 1)

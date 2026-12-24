@@ -6,7 +6,8 @@
     "PrefixAffinity": {"file": "internal/gateway/ratelimit_shared_pipeline_test.go", "name": "refuses PrefixAffinity with 503 under the shared store and leaves the index untouched"},
     "PendingPrefill": {"file": "internal/gateway/sharedstore_test.go", "name": "refuses PendingPrefill with 503 under the shared store"}
   },
+  "ignored": {"file": "internal/gateway/routing_test.go", "name": "TestRoutingPolicyNeedsEveryCandidate"},
   "tested": [
-    {"a": "RoundRobin", "b": "gateway Redis store", "what": "requests are served on both backends", "test": {"file": "internal/gateway/ratelimit_shared_pipeline_test.go", "name": "serves plain and RoundRobin backends under the shared store"}}
+    {"a": "RoundRobin", "b": "gateway Redis store", "what": "a request is answered 200 with RoundRobin set on both backends and a stub in place of Redis; the test does not show the turns", "test": {"file": "internal/gateway/ratelimit_shared_pipeline_test.go", "name": "serves plain and RoundRobin backends under the shared store"}}
   ]
 }
