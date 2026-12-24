@@ -402,6 +402,42 @@ func TestPruneDeletesOnlyOldRecords(t *testing.T) {
 	}
 }
 
+// Two adjacent windows of the hourly report must never share a record, so the window is closed at its start and open
+// at its end.
+// Mutation that turns this red: select ended_at <= to in Store.Hourly.
+func TestHourlyLeavesARecordThatEndsAtTheWindowEndToTheNextWindow(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	edge := t0.Truncate(time.Hour).Add(time.Hour)
+	if _, err := s.Append([]Record{
+		rec("before", "a", OutcomeCompleted, 1, 1, edge.Add(-time.Nanosecond)),
+		rec("edge", "a", OutcomeCompleted, 10, 10, edge),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requests := func(from, to time.Time) int64 {
+		t.Helper()
+		rows, err := s.Hourly(ctx, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		for _, r := range rows {
+			n += r.Requests
+		}
+		return n
+	}
+	if got := requests(edge.Add(-time.Hour), edge); got != 1 {
+		t.Fatalf("the window that ends at the record's end holds %d records, want only the one before it", got)
+	}
+	if got := requests(edge, edge.Add(time.Hour)); got != 1 {
+		t.Fatalf("the window that starts at the record's end holds %d records, want the one on the edge", got)
+	}
+	if got := requests(edge.Add(-time.Hour), edge.Add(time.Hour)); got != 2 {
+		t.Fatalf("the two windows together hold %d records, want 2", got)
+	}
+}
+
 // A tenant is served one priced request a day through a 31-day month, and the gateway's default 30-day retention has
 // run by the time the invoice is built, ten minutes after the month ends.
 // The invoice summed the 30 rows left and returned no error, so it read as the whole month.
