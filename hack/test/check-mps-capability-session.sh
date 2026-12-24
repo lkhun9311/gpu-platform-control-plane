@@ -82,12 +82,12 @@ scene() {
   mkdir -p "$STUB/fixtures"
   : >"$STUB/rules"
   : >"$STUB/calls.log"
-  put account "007635145730"
+  put account "111122223333"
   put ami "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016	available"
   put prices $'ap-northeast-2a\t0.683000\nap-northeast-2c\t0.675900'
   put quota "48.0"
   put active "Active"; put enabled $'ENABLED\trate(5 minutes)'
-  put target "arn:aws:lambda:ap-northeast-2:007635145730:function:gpu-platform-study-sweeper"
+  put target "arn:aws:lambda:ap-northeast-2:111122223333:function:gpu-platform-study-sweeper"
   put runs "6.0"; put errors "0.0"
   put creds "{\"Expiration\": \"$(date -u -d '+3 hours' +%Y-%m-%dT%H:%M:%SZ)\"}"
   put none ""
@@ -131,9 +131,10 @@ passing_journal() {
   echo nonce >"$STUB/fixtures/DONE"
 }
 # session NAME [VAR=VALUE...]: the session from the copy, under the stubs, with the caller's environment emptied.
+# The lab account is a documented fake and the lab file a missing one, so a real lab file in HOME cannot reach the stub.
 session() {
   shift
-  out="$(cd "$REPO" && env -i HOME="$HOME" PATH="$work/bin:$PATH" STUB="$STUB" GOCACHE="${GOCACHE:-$HOME/.cache/go-build}" \
+  out="$(cd "$REPO" && env -i HOME="$HOME" LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$work/no-lab.env" PATH="$work/bin:$PATH" STUB="$STUB" GOCACHE="${GOCACHE:-$HOME/.cache/go-build}" \
     GOPATH="${GOPATH:-$HOME/go}" GOFLAGS=-mod=mod SESSION_CONFIRM=yes MPSCAP_AMI_ID="$AMI" OUT="$STUB/out" \
     SPOT_TERMINATE_WAIT=0 SPOT_TERMINATE_TRIES=2 "$@" timeout 600 bash hack/mps-capability-session.sh 2>&1)"
   rc=$?
@@ -194,7 +195,7 @@ lt_epoch=$(date -u -d "$LT" +%s)
 want_tag=$(date -u -d "@$(( lt_epoch + 2070 ))" +%Y-%m-%dT%H:%M:%SZ)
 grep -q "^ec2 create-tags .*--resources i-0capability --tags Key=study-deadline,Value=$want_tag" "$STUB/calls.log" &&
   ok "the tag is rewritten to LaunchTime plus 2,070 s ($want_tag)" || bad "the tag rewrite was: $(grep create-tags "$STUB/calls.log")"
-grep -q '^s3 cp --only-show-errors .*launch-time.txt s3://mpscap-gpu-007635145730/.*/launch-time.txt' "$STUB/calls.log" &&
+grep -q '^s3 cp --only-show-errors .*launch-time.txt s3://mpscap-gpu-111122223333/.*/launch-time.txt' "$STUB/calls.log" &&
   ok "LaunchTime is handed to the instance through the run's prefix" || bad "LaunchTime was not uploaded: $(grep launch-time "$STUB/calls.log")"
 [[ "$(cat "$STUB/out/launch-time.txt")" == "$LT" ]] && ok "the session kept the LaunchTime EC2 returned" || bad "launch-time.txt holds $(cat "$STUB/out/launch-time.txt")"
 grep -q '^ec2 run-instances .*--image-id ami-097edab977037f65f --instance-type g5.2xlarge .*--instance-initiated-shutdown-behavior terminate' "$STUB/calls.log" &&

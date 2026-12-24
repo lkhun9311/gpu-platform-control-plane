@@ -36,8 +36,13 @@ import (
 const usageCommandsHelp = `platformctl reads the gateway's usage ledger.
 
   platformctl usage invoice -tenant T -from RFC3339 -to RFC3339 (-ledger PATH | -export PATH)... [-format text|json]
+        [-allow-partial]
         one tenant's records that ended in [from, to), by model, accuracy and price source.
         -ledger and -export may each be given more than once, one per gateway replica.
+        A period that starts before the time a -ledger file was pruned to is refused, because its early records may
+        be deleted, and so is any period of a file that does not record pruning; -allow-partial prints it anyway,
+        marked partial.
+        An -export carries no such mark, so export it before the gateway's --usage-retention reaches the period.
 
   platformctl usage reconcile (-ledger PATH | -export PATH) -metrics SCRAPE [-metrics-baseline SCRAPE]
         [-after-seq N] [-through-seq N] [-tenant T] [-format text|json]
@@ -83,6 +88,8 @@ func invoice(out io.Writer, args []string) error {
 	fromS := fs.String("from", "", "start of the period, inclusive, RFC 3339 (required)")
 	toS := fs.String("to", "", "end of the period, exclusive, RFC 3339 (required)")
 	format := fs.String("format", formatText, "text or json")
+	allowPartial := fs.Bool("allow-partial", false,
+		"build the invoice even when retention has deleted records of the period, and mark it partial")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}
@@ -105,7 +112,11 @@ func invoice(out io.Writer, args []string) error {
 	if err != nil {
 		return err
 	}
-	inv, err := usageledger.BuildInvoice(in, *tenant, from, to)
+	build := usageledger.BuildInvoice
+	if *allowPartial {
+		build = usageledger.BuildPartialInvoice
+	}
+	inv, err := build(in, *tenant, from, to)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,15 @@ public class JdbcIngestMarks implements IngestMarks {
     }
 
     @Override
+    public boolean claimSource(String source, String ledgerId) {
+        return jdbc.sql("""
+                INSERT INTO ingest_cursors (source, ledger_id, last_seq, resets, updated_at) VALUES (?, ?, 0, 0, now())
+                ON CONFLICT (source) DO NOTHING""")
+                .params(source, ledgerId)
+                .update() == 1;
+    }
+
+    @Override
     public void markCaughtUp(String source, OffsetDateTime watermark) {
         // GREATEST ignores a NULL, so a first mark is written, and a pass that brought an earlier watermark, as after a
         // gateway clock stepped back across a restart, cannot move the mark back.
@@ -35,6 +44,11 @@ public class JdbcIngestMarks implements IngestMarks {
                 WHERE source = ? AND to_at IS NULL""")
                 .params(watermark, source)
                 .update();
+    }
+
+    @Override
+    public void forgetMark(String source) {
+        jdbc.sql("UPDATE ingest_cursors SET caught_up_at = NULL WHERE source = ?").param(source).update();
     }
 
     @Override

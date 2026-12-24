@@ -34,6 +34,20 @@ rules:
   - get
   - list
   - watch
+# Where a delegated deployment's endpoint picker and engines are, so the gateway asks the one and checks its answer against the others.
+#
+# Cluster-wide, because the cache behind it is built once at start and tenants arrive later.
+# A RoleBinding in each tenant's namespace would need an informer started and stopped per tenant, and one missing binding would keep the whole cache from syncing.
+# What it exposes to a compromised gateway is the Pod addresses, Pod names and node names behind every Service; no Secret, no Pod spec, and nothing it can change.
+# The gateway itself caches only the slices of Services the operator renders (NewCache in server.go).
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - get
+  - list
+  - watch
 ---
 # Role: reads only the api-keys Secret, by name.
 #

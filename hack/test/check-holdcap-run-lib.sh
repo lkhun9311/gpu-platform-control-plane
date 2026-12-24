@@ -716,7 +716,7 @@ metrics_of() {
 }
 : >"$work/metrics-calls"
 metrics_reset=""
-if PATH="$work/failbin:$PATH" metrics_whole 10.0.0.1:8000 "$work/engine.prom" && [[ "$(cat "$work/engine.prom")" == "vllm:num_requests_running 0" ]] &&
+if PATH="$work/failbin:$PATH" metrics_whole 192.0.2.1:8000 "$work/engine.prom" && [[ "$(cat "$work/engine.prom")" == "vllm:num_requests_running 0" ]] &&
   [[ "$(wc -l <"$work/metrics-calls")" == 2 && ! -e "$work/engine.prom.part" ]]; then
   ok "a metrics read cut off once is retried and the whole page kept"
 else
@@ -728,7 +728,7 @@ metrics_of() {
 }
 : >"$work/metrics-calls"
 rm -f "$work/gw.prom"
-if ! metrics_whole 10.0.0.2:8081 "$work/gw.prom" && [[ ! -e "$work/gw.prom" && ! -e "$work/gw.prom.part" ]] &&
+if ! metrics_whole 192.0.2.2:8081 "$work/gw.prom" && [[ ! -e "$work/gw.prom" && ! -e "$work/gw.prom.part" ]] &&
   [[ "$(wc -l <"$work/metrics-calls")" == 3 ]]; then
   ok "a metrics read that never succeeds fails after three attempts and leaves no page"
 else

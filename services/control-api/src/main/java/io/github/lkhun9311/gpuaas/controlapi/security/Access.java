@@ -10,7 +10,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>admin: everything, including creating tenants, reading the audit log and reconciling usage.
  *   <li>tenant-admin: read its own tenant, and issue and revoke that tenant's keys.
- *   <li>viewer: read its own tenant's keys and usage, and change nothing.
+ *   <li>viewer: read its own tenant's keys, usage and rollout status, and change nothing.
+ *   <li>tenant-admin and admin also release and roll back models, in the namespace of the tenant they act on.
  *   <li>usage-reader: see below.
  * </ul>
  *
@@ -47,6 +48,15 @@ public class Access {
             return false;
         }
         return c.role() == Role.ADMIN || c.role() == Role.TENANT_ADMIN && tenant != null && tenant.equals(c.tenant());
+    }
+
+    /**
+     * The release rule: an admin, or a tenant-admin of the tenant.
+     * It is the key-management rule, because a release changes what a tenant serves as a key changes who it serves.
+     */
+    public static boolean mayManageReleases(Caller c, String tenant) {
+        return c != null
+                && (c.role() == Role.ADMIN || c.role() == Role.TENANT_ADMIN && tenant != null && tenant.equals(c.tenant()));
     }
 
     private static Object caller(Authentication auth) {

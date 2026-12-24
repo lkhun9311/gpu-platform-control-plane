@@ -56,6 +56,10 @@ jobs:
         run: python3 -I hack/model-release/release.py verify-ref config/model-release/models/*/*.json
       - name: Cluster ownership with a kind stand-in
         run: bash hack/test/check-model-release-cluster.sh
+      - name: gRPC rehearsal checks against stubs
+        run: |
+          bash hack/model-release/test-grpc-rehearse-signals.sh
+          bash hack/model-release/test-grpc-rehearse-checks.sh
 
   release:
     if: github.event_name == 'workflow_dispatch'

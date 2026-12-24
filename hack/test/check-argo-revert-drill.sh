@@ -302,13 +302,13 @@ case "$1" in
     [ -z "$name" ] && exit "${LSREMOTE_RC:-0}"
     printf 'id=reg-%s\nlabel=%s\n' "$name" "$label" >"$REGS/$name"
     echo "reg-$name" ;;
-  inspect) echo 172.18.0.9 ;;
+  inspect) echo 192.0.2.9 ;;
   exec) case " $* " in *"/dev/tcp/"*) [ "${NODE_TCP_FAIL:-0}" = 1 ] && exit 1 ;; esac ;;
   rm)
     id=${!#}
     f=$(grep -lx "id=$id" "$REGS"/* 2>/dev/null | head -1)
     if [ -n "$f" ]; then rm -f "$f"; elif [ -f "$NODES/$id" ]; then rm -f "$NODES/$id"; else exit 1; fi ;;
-  network) echo "172.18.0.1 " ;;
+  network) echo "192.0.2.1 " ;;
 esac
 exit 0
 EOF
@@ -504,7 +504,7 @@ torn_down() {
 
 # Case 3: the node cannot reach the git server, which is how the daemon on the host failed.
 reset; drill "$STUBS" NODE_TCP_FAIL=1
-if [ "$rc" = 2 ] && grep -qF "SETUP FAILED at: the node cannot reach the git server at 172.18.0.9:9418" <<<"$out"; then
+if [ "$rc" = 2 ] && grep -qF "SETUP FAILED at: the node cannot reach the git server at 192.0.2.9:9418" <<<"$out"; then
   ok "an unreachable git server is a setup failure named before Argo CD is installed"
 else
   bad "unreachable git server: rc $rc: $(tail -3 <<<"$out" | tr '\n' ';')"
@@ -519,7 +519,7 @@ else
 fi
 
 reset; drill "$STUBS" LSREMOTE_RC=1
-if [ "$rc" = 2 ] && grep -qF "SETUP FAILED at: the git server does not serve git://172.18.0.9/drill.git" <<<"$out"; then
+if [ "$rc" = 2 ] && grep -qF "SETUP FAILED at: the git server does not serve git://192.0.2.9/drill.git" <<<"$out"; then
   ok "a git server that does not serve the repository is a setup failure"
 else
   bad "a git server that does not serve: rc $rc: $(tail -3 <<<"$out" | tr '\n' ';')"
@@ -528,7 +528,7 @@ torn_down "a git server that does not serve"
 
 # Case 4: the Application holds the error the host daemon produced, and the step ends after ERROR_GRACE, not STEP_TIMEOUT.
 reset
-echo '{"status":{"sync":{"status":"Unknown"},"health":{"status":"Healthy"},"conditions":[{"type":"ComparisonError","message":"failed to generate manifest: dial tcp 172.18.0.1:9419: connect: connection timed out"}]}}' >"$APP_JSON"
+echo '{"status":{"sync":{"status":"Unknown"},"health":{"status":"Healthy"},"conditions":[{"type":"ComparisonError","message":"failed to generate manifest: dial tcp 192.0.2.1:9419: connect: connection timed out"}]}}' >"$APP_JSON"
 start=$SECONDS
 drill "$STUBS" ERROR_GRACE=2 STEP_TIMEOUT=50
 took=$((SECONDS - start))

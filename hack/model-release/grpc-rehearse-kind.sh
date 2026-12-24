@@ -1,0 +1,942 @@
+#!/usr/bin/env bash
+#
+# One model release and one rollback on kind, driven only through the control API's ModelReleaseService.
+#
+#   bash hack/model-release/grpc-rehearse-kind.sh      a cluster of its own; writes .../grpc-runs/<UTC>-tenant/
+#
+# The run uses a cluster of its own, because the code under review then runs against its own controller, and the API's
+# ClusterRoleBinding, which may update every InferenceDeployment, exists only on a cluster nothing else uses.
+# An earlier TARGET=platform mode ran on the shared kind-platform cluster; it was removed, because that cluster's
+# namespaces carry no tenant label, which the API now requires, and that cluster is not changed for a rehearsal.
+#
+# It creates its own cluster with the operator, its webhooks and the stub engine built from this tree,
+# checks that the webhooks answer, and then makes the release and the rollback as the tenant's own admin, in the
+# namespace the tenant's GPUQuotaPolicy targets; the tenant's viewer and another tenant's admin are refused there.
+# The cluster is deleted at the end, through hack/lib/kind-owned.sh, so only a cluster this run created is removed.
+#
+# Kubectl is used to set up, to read the controller's status for comparison, and to clean up; every release, rollback
+# and status the run reports comes from the gRPC API.
+#
+# What it checks, each written to result.json and each failing the script when false:
+#   unowned        the tenant admin's release is FAILED_PRECONDITION until the object carries the release owner label,
+#                  while a read of it answers; setting the label moves no generation
+#   refused        the writes the tenant rule forbids are PERMISSION_DENIED, and the object is not changed
+#   tenant-read    a tenant's viewer streams a deployment in its namespace and gets READY, equal to the controller's status
+#   release        create r2 answers a generation above the one before, and its stream ends READY at that generation
+#   rollback       rollback answers r1 at a newer generation, and its stream ends READY there
+#   matches        each stream's last message equals the controller's status and Available condition read after it
+#   consistent     every streamed message's state is the one its phase maps to, at the condition's own generation
+#   rendered       after each, the Deployment's Pod template carries that release's storage URI and the rollout is done
+#   one-deep       a second rollback is FAILED_PRECONDITION
+#   stale          a release that expects a generation the object has left is ABORTED, and the object is not changed
+#   crash-retry    a release retried under its operation ID after the API was killed with SIGKILL returns the first
+#                  answer and writes nothing; so does one whose process was killed as soon as the write was seen
+#   id-reuse       the same operation ID with another storage URI is INVALID_ARGUMENT
+#   two-replicas   one operation sent six times at once to two API Pods writes once and gives six equal answers
+#   audit          every call above left one completed record, refusals and replays included
+#   lost-outcome   the API is killed after the write and before its outcome is recorded, so its caller gets no answer;
+#                  a retry answers, and the reconciler records the dead call as APPLIED from the object
+#   forbidden      an update refused with 403 is INTERNAL to its caller and NOT_APPLIED in the log at once
+#   not-applied    an update the apiserver answered with a 500 is recorded as NOT_APPLIED, by the release record
+#   undecidable    the same, followed by an edit outside the API, is recorded as UNDECIDABLE and not guessed
+#   webhooks       (throwaway) the operator's webhook configuration is registered and admits a Pod in a guarded namespace
+set -uo pipefail
+# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
+# shellcheck source=hack/lib/kube-list.sh
+. "$(dirname "$0")/../lib/kube-list.sh" || exit 2
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+cd "$(dirname "$0")/../.." || exit 1
+if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
+
+if [ "${TARGET:-throwaway}" != throwaway ]; then
+  echo "TARGET=$TARGET is no longer supported; the rehearsal runs only on a cluster of its own" >&2
+  exit 2
+fi
+TARGET=throwaway
+# A suffix of this run, so every cluster-scoped object it creates has a name no other run uses.
+RUN=$(date -u +%Y%m%d%H%M%S)-$RANDOM
+# Every object own_create makes carries this label, so teardown finds one whose create returned no name.
+RUN_LABEL=grpc-rehearse.lkhun9311.github.io/run
+CNS=grpc-release-api-$RUN
+ROLE=grpc-release-api-$RUN
+NAME=chat-rh
+OWNER_LABEL=platform.lkhun9311.github.io/release-owner
+MODEL=grpc-release-rh
+STUB_PORT=8090
+R1="stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2"
+R2="stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2"
+GRPC_PORT=${GRPC_PORT:-39091}
+TAG=grpc-release-rh-$(git rev-parse --short=12 HEAD)
+CERT_MANAGER_VERSION=v1.17.0
+KUEUE_VERSION=v0.18.3
+OPNS=gpu-platform-control-plane-system
+ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+TENANT_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+# The run's ID in the name makes a clash with another run unlikely; teardown still removes only the nodes ko_create recorded.
+KIND_CLUSTER=grpc-release-$RUN
+KCTX=kind-$KIND_CLUSTER
+STUB_IMAGE=benchharness:$TAG
+RNS=relrh-serving
+# The run's own suffix is in the name, so two runs started in one second do not write over each other's evidence.
+REC=hack/model-release/grpc-runs/$RUN-tenant
+OWN_CLUSTER=0
+OWNED=()
+CREATE_TRIED=0
+# The kinds own_create is given, which teardown also deletes by the run's label.
+OWNED_KINDS=namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io
+# Every cleanup step that fails is counted, and a count above zero fails the run even after every check passed,
+# because a role binding left behind would outlive the run that granted it if the cluster deletion failed.
+CLEANUP_FAILED=0
+PF=""
+mkdir -p "$REC" || exit 1
+LOG=$REC/log.txt
+# The script runs without set -e, so a failed mktemp would leave WORK empty and every path below would start at /.
+# The run stops here instead, before the kubeconfig and the generated credentials are written anywhere.
+WORK=$(mktemp -d) && [ -n "$WORK" ] && [ -d "$WORK" ] \
+  || { echo "FAILED at: setup, could not create a private work directory" | tee -a "$LOG" >&2; exit 1; }
+KCFG=$WORK/kubeconfig
+
+# scrub keeps this machine's temporary paths out of the record, which kind and the kubeconfig flag would print.
+# It drops service addresses too, which the apiserver prints when a webhook is not up yet.
+scrub() { sed -E -e "s#$WORK#<work>#g" -e "s#$KO_MARK#<marker>#g" -e 's#\b10(\.[0-9]{1,3}){3}\b#<cluster-ip>#g'; }
+log()  { echo -e "$*" | scrub | tee -a "$LOG"; }
+step() { echo -e "\n===== $* ($(date -u +%H:%M:%S)) =====" | tee -a "$LOG"; }
+run()  { echo "+ $*" | scrub | tee -a "$LOG"; "$@" 2>&1 | scrub >>"$LOG"; return "${PIPESTATUS[0]}"; }
+kc()   { kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" "$@"; }
+k()    { kc "$@"; }
+# own_create FILE: creates the objects in FILE, never updates one, and remembers each one it created.
+# Teardown deletes only what is remembered here, so an object of the same name made by someone else is neither
+# changed nor removed: create refuses it, and it is never recorded.
+# A signal that arrives while the create runs is held until its output is recorded.
+# Bash runs the trap as soon as the create returns, which is before the names are read, so teardown would otherwise
+# miss a ClusterRoleBinding that was just made.
+# A kubectl killed after the apiserver committed a create prints no name at all, so every object must also carry the
+# run's label, and a file with an object that does not is refused before anything is created.
+own_create() {
+  local out rc o
+  if [ "$(grep -c '^kind:' "$1")" != "$(grep -c "$RUN_LABEL: \"$RUN\"" "$1")" ]; then
+    log "own_create: an object in $1 does not carry $RUN_LABEL"
+    return 1
+  fi
+  CREATE_TRIED=1
+  HOLD=1
+  out=$(kc create -f "$1" -o name 2>>"$LOG")
+  rc=$?
+  while read -r o; do
+    [ -n "$o" ] && OWNED+=("$o")
+  done <<<"$out"
+  HOLD=0
+  [ -z "$HELD" ] || die "interrupted ($HELD)"
+  return $rc
+}
+HOLD=0
+HELD=""
+PFS=()
+on_signal() {
+  if [ "$HOLD" = 1 ]; then HELD=$1; else die "interrupted ($1)"; fi
+}
+# An apiserver that accepts a connection and then stops answering would hold an unbounded kubectl forever.
+# The failure record and the deletes are bounded, so teardown always reaches the cluster delete.
+CLEANUP_TIMEOUT=20s
+teardown() {
+  # kubectl was started directly, so $PF is the forwarder itself and not a subshell around it.
+  [ -n "$PF" ] && kill "$PF" 2>/dev/null
+  # The step with two replicas forwards to each Pod on its own, and an interrupt there would leave both running.
+  [ -z "${PFS[*]:-}" ] || kill "${PFS[@]}" 2>/dev/null
+  local i
+  for ((i = ${#OWNED[@]} - 1; i >= 0; i--)); do
+    if ! run kc --request-timeout="$CLEANUP_TIMEOUT" delete "${OWNED[$i]}" --ignore-not-found --wait=false; then
+      log "teardown: could not delete ${OWNED[$i]}"
+      CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+    fi
+  done
+  # What was created but never named is found by the run's label; every kind own_create makes is listed here.
+  if [ "$CREATE_TRIED" = 1 ] && ! run kc --request-timeout="$CLEANUP_TIMEOUT" delete "$OWNED_KINDS" -l "$RUN_LABEL=$RUN" --ignore-not-found --wait=false; then
+    log "teardown: could not delete what carries $RUN_LABEL=$RUN"
+    CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+  fi
+  if [ "$OWN_CLUSTER" = 1 ]; then
+    # Only nodes in the marker ko_create wrote are removed, so nodes under the name with no marker are left up.
+    # Seeing the name free before the create does not make them this run's: another run can take it in between.
+    if [ ! -f "$KO_MARK" ] && [ -n "$(ko_nodes "$KIND_CLUSTER")" ]; then
+      log "teardown: nodes labelled $KIND_CLUSTER have no ownership marker of this run, so they are left up; remove them by hand if this run made them"
+      CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+    fi
+    if ! ko_delete "$KIND_CLUSTER" "$KO_MARK" "$KCFG" 2>&1 | scrub >>"$LOG"; then
+      log "teardown: could not delete cluster $KIND_CLUSTER"
+      CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+    fi
+  fi
+  rm -rf "$WORK"
+}
+die() {
+  log "FAILED at: $*"
+  { k --request-timeout="$CLEANUP_TIMEOUT" -n "$CNS" logs deploy/control-api --tail=300
+    k --request-timeout="$CLEANUP_TIMEOUT" -n "$RNS" get inferencedeployment,deploy,rs,pods
+    k --request-timeout="$CLEANUP_TIMEOUT" -n "$RNS" get events --sort-by=.lastTimestamp | tail -30; } > "$REC/failure-cluster.txt" 2>&1
+  teardown
+  [ "$CLEANUP_FAILED" = 0 ] || log "teardown: $CLEANUP_FAILED cleanup step(s) failed; remove what is left by hand"
+  exit 1
+}
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+
+# cli USER PASSWORD ARGS...: one ModelReleaseService call; prints its JSON lines.
+# Gradle turns every non-zero exit into 1, so a refusal is told from a broken client by the JSON it printed.
+cli() {
+  local user=$1 pw=$2
+  shift 2
+  (cd services/control-api && RELEASE_CLI_PASSWORD=$pw ./gradlew -q releaseCli --args="127.0.0.1:$GRPC_PORT $user $*") \
+    2>>"$LOG"
+}
+# cli_at PORT USER PASSWORD ARGS...: the same call without Gradle, so several can run at once.
+cli_at() {
+  local port=$1 user=$2 pw=$3
+  shift 3
+  RELEASE_CLI_PASSWORD=$pw "$CLI_JAVA" -cp "$CLI_CP" \
+    io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt "127.0.0.1:$port" "$user" "$@" 2>>"$LOG"
+}
+# forward: the port-forward to the control API, replacing the one before it, which stays bound to a Pod that is gone.
+forward() {
+  [ -z "$PF" ] || { kill "$PF" 2>/dev/null; wait "$PF" 2>/dev/null; }
+  # kubectl is started directly, not through k, so $! is the kubectl process and teardown stops it.
+  # Started through a shell function, $! was a subshell, and the orphaned forwarder held the port into the next run.
+  kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" -n "$CNS" port-forward svc/control-api "$GRPC_PORT:9090" \
+    >>"$LOG" 2>&1 &
+  PF=$!
+}
+# answers: waits until the gRPC port streams a status.
+# It passes only on a status message: a refusal or an UNAVAILABLE line is valid JSON too, and once read as an answer
+# from a stale forwarder.
+answers() {
+  for _ in $(seq 1 30); do
+    cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$WORK/probe.jsonl"
+    jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/probe.jsonl" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
+# restarts: how often the kubelet restarted the control API's container.
+restarts() { k -n "$CNS" get pods -l app=control-api -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}'; }
+# api_pid: the JVM's process ID on the node, looked up before a crash so the kill itself takes no lookup.
+api_pid() {
+  local cid
+  cid=$(docker exec "$KIND_CLUSTER-control-plane" crictl ps -q --state Running --name '^control-api$') || return 1
+  docker exec "$KIND_CLUSTER-control-plane" crictl inspect --output go-template --template '{{.info.pid}}' "$cid"
+}
+# crash PID: kills the JVM with SIGKILL on the node, so no shutdown hook and no finally block runs, as an OOM kill does.
+crash() { docker exec "$KIND_CLUSTER-control-plane" kill -9 "$1" >>"$LOG" 2>&1; }
+# back_after BEFORE: waits until the kubelet has started the container again and the new process answers.
+back_after() {
+  for _ in $(seq 1 60); do
+    [ "$(restarts)" -gt "$1" ] && break
+    sleep 1
+  done
+  [ "$(restarts)" -gt "$1" ] || return 1
+  k -n "$CNS" wait --for=condition=Ready pod -l app=control-api --timeout=180s >>"$LOG" 2>&1 || return 1
+  forward
+  answers
+}
+# generation: the released object's generation now.
+generation() { infd "$RNS" "$NAME" | jq -r .metadata.generation; }
+# sql QUERY: one query on the control API's database, unaligned and without headers.
+sql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -qAtc "$1" 2>>"$LOG"; }
+# settled ID: waits for the completed record of the call whose release was named ID, and prints it.
+settled() {
+  local row
+  for _ in $(seq 1 50); do
+    row=$(sql "SELECT detail FROM audit_log WHERE action = 'release.outcome' AND detail->>'settledBy' = 'reconciler'
+               AND detail->'to'->>'releaseId' = '$1'") || return 1
+    [ -n "$row" ] && { printf '%s\n' "$row"; return 0; }
+    sleep 3
+  done
+  return 1
+}
+# expect_refused CODE FILE: the call's one line is a refusal with CODE.
+expect_refused() {
+  [ "$(jq -r '.error // empty' "$2" 2>/dev/null)" = "$1" ] || die "expected $1, got: $(cat "$2")"
+}
+# infd NS NAME: the controller's view of the object.
+infd() { k -n "$1" get inferencedeployment "$2" -o json; }
+# matches STREAM NS NAME: the stream's last message equals the controller's status read after it ended.
+matches() {
+  infd "$2" "$3" > "$WORK/obj.json" || return 1
+  python3 -I - "$1" "$WORK/obj.json" <<'EOF'
+import json, sys
+last = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+obj = json.load(open(sys.argv[2]))
+st = obj["status"]
+cond = next(c for c in st["conditions"] if c["type"] == "Available")
+want = {
+    "generation": str(obj["metadata"]["generation"]),
+    "observedGeneration": str(st["observedGeneration"]),
+    "phase": st["phase"],
+    "readyReplicas": st.get("readyReplicas", 0),
+    "uid": obj["metadata"]["uid"],
+    "available": {"type": "Available", "status": cond["status"], "reason": cond["reason"],
+                  "message": cond["message"], "observedGeneration": str(cond.get("observedGeneration", 0))},
+}
+got = {k: last[k] for k in want}
+if got != want:
+    print("stream:", json.dumps(got, sort_keys=True))
+    print("object:", json.dumps(want, sort_keys=True))
+    sys.exit(1)
+EOF
+}
+# consistent STREAM: every message's state follows from its own phase and generations, as the controller wrote them.
+# The intermediate messages cannot be compared with a later kubectl read, so each is checked against itself.
+consistent() {
+  python3 -I - "$1" <<'PY'
+import json, sys
+phase_state = {"Ready": "ROLLOUT_STATE_READY", "Degraded": "ROLLOUT_STATE_FAILED",
+               "Pending": "ROLLOUT_STATE_PENDING", "Progressing": "ROLLOUT_STATE_PROGRESSING"}
+for n, line in enumerate(open(sys.argv[1]).read().splitlines(), 1):
+    m = json.loads(line)
+    target, observed = int(m["targetGeneration"]), int(m["observedGeneration"])
+    want = "ROLLOUT_STATE_NOT_OBSERVED" if observed < target else phase_state.get(m["phase"], "ROLLOUT_STATE_NOT_OBSERVED")
+    ok = m["state"] == want
+    if observed >= target:
+        cond = m.get("available") or {}
+        ok = ok and int(cond.get("observedGeneration", -1)) == observed
+        ok = ok and (cond.get("status") == "True") == (m["phase"] == "Ready")
+    if not ok:
+        print(f"message {n} is inconsistent: {line}")
+        sys.exit(1)
+PY
+}
+# states STREAM: the sequence of states streamed, as a JSON list.
+states() { jq -s -c '[.[].state | sub("ROLLOUT_STATE_"; "")]' "$1"; }
+# rendered NS NAME URI: the Deployment's Pod template runs URI and its rollout has finished.
+rendered() {
+  local dep
+  dep=$(k -n "$1" get deploy "$2" -o json) || return 1
+  printf '%s' "$dep" | jq -e --arg u "$3" '
+    (.spec.template.spec.containers[0].args | index($u)) != null
+    and .status.observedGeneration == .metadata.generation
+    and .status.updatedReplicas == .spec.replicas and .status.readyReplicas == .spec.replicas
+    and (.status.replicas // 0) == .spec.replicas' >/dev/null
+}
+# ready_at_generation NS NAME: waits up to three minutes for Ready at the object's own generation.
+ready_at_generation() {
+  local obj
+  for _ in $(seq 1 90); do
+    obj=$(infd "$1" "$2" 2>/dev/null) || { sleep 2; continue; }
+    printf '%s' "$obj" | jq -e '.status.phase == "Ready" and .status.observedGeneration == .metadata.generation' \
+      >/dev/null && return 0
+    sleep 2
+  done
+  return 1
+}
+# apply_retry FILE_OR_DASH: an apply retried for a minute, because a webhook answers a little after its Deployment is
+# Available, and the first apply after it was refused with "connection refused".
+apply_retry() {
+  local i
+  for i in $(seq 1 12); do
+    k apply --server-side -f "$1" 2>&1 | scrub >>"$LOG"
+    [ "${PIPESTATUS[0]}" = 0 ] && return 0
+    log "  apply $1 failed (attempt $i), retrying"
+    sleep 5
+  done
+  return 1
+}
+RESULTS=()
+record() { RESULTS+=("\"$1\": $2"); log "  $1: $2"; }
+
+step "0. preflight"
+for tool in docker kind kubectl jq python3 git ss; do command -v "$tool" >/dev/null || die "missing $tool"; done
+# The Makefile's pinned kustomize, installed into bin/ when absent.
+[ -x bin/kustomize ] || make kustomize >>"$WORK/build.log" 2>&1 || die "make kustomize"
+KUSTOMIZE=$PWD/bin/kustomize
+[ -z "$(git status --porcelain -- services/control-api hack/model-release/grpc-rehearse-kind.sh cmd internal api config)" ] \
+  || die "uncommitted changes under services/control-api, cmd, internal, api, config or this script; the rehearsed code must be a commit"
+# The step with two replicas forwards the next port too, and a port found taken there would waste the whole run.
+listening=$(ss -ltn | awk '{print $4}')
+for port in "$GRPC_PORT" "$((GRPC_PORT + 1))"; do
+  if grep -qE "[:.]$port\$" <<<"$listening"; then die "port $port is already in use; set GRPC_PORT"; fi
+done
+{
+  echo "target=$TARGET"
+  echo "commit=$(git rev-parse HEAD)"
+  echo "go_and_config_diff_from_origin_dev=$(git diff --name-only origin/dev -- cmd internal api config | wc -l) files"
+  echo "release_namespace=$RNS"
+  echo "r1=$R1"
+  echo "r2=$R2"
+} > "$REC/settings.txt"
+
+# Other runs may have clusters of their own beside this one, so what is asked for is room and not an empty machine.
+avail=$(awk '/^MemAvailable:/{print int($2 / 1048576)}' /proc/meminfo)
+[ "$avail" -ge "${MIN_FREE_GIB:-12}" ] || die "only $avail GiB of memory is available; this run wants ${MIN_FREE_GIB:-12}"
+echo "operator=controller:$TAG built from this commit" >> "$REC/settings.txt"
+cat "$REC/settings.txt" | tee -a "$LOG"
+
+step "1. build the images"
+# Build output stays out of the record, because Gradle prints absolute paths of the machine that ran it.
+(cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >"$WORK/build.log" 2>&1 || die "bootJar"
+# The client is also started by java directly, because two Gradle runs in one project wait for each other, and a call
+# sent twice at once must not.
+cat > "$WORK/cli.gradle" <<'EOF_GRADLE'
+allprojects {
+  tasks.register('cliCommand') {
+    dependsOn 'testClasses'
+    doLast {
+      def cli = project.tasks.named('releaseCli').get()
+      println cli.javaLauncher.get().executablePath
+      println cli.classpath.asPath
+    }
+  }
+}
+EOF_GRADLE
+(cd services/control-api && ./gradlew -q --init-script "$WORK/cli.gradle" cliCommand) >"$WORK/cli.txt" 2>>"$WORK/build.log" \
+  || die "the client's class path"
+CLI_JAVA=$(sed -n 1p "$WORK/cli.txt")
+CLI_CP=$(sed -n 2p "$WORK/cli.txt")
+[ -x "$CLI_JAVA" ] && [ -n "$CLI_CP" ] || die "the client's class path is empty"
+docker build -t "control-api:$TAG" services/control-api >"$WORK/docker.log" 2>&1 || die "docker build control-api"
+make docker-build IMG="controller:$TAG" >>"$WORK/docker.log" 2>&1 || die "operator image"
+make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" >>"$WORK/docker.log" 2>&1 || die "stub image"
+log "built the images tagged $TAG"
+
+step "1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks"
+# Ownership is taken only for a name kind lists as free, so teardown never records a cluster that was there before.
+listed=0
+ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
+[ "$listed" = 1 ] || die "cluster $KIND_CLUSTER already exists or kind could not list (code $listed)"
+# Set before the create, so a signal between the create and this line cannot leave the cluster unowned.
+OWN_CLUSTER=1
+run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
+for img in "control-api:$TAG" "controller:$TAG" "$STUB_IMAGE"; do
+  run kind load docker-image "$img" --name "$KIND_CLUSTER" || die "kind load $img"
+done
+run k apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" \
+  || die "cert-manager"
+run k -n cert-manager wait --for=condition=Available deploy --all --timeout=300s || die "cert-manager Available"
+# The operator's controllers watch Kueue kinds and do not start their caches without these CRDs.
+run k apply --server-side -f "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml" \
+  || die "kueue"
+run k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s || die "kueue Available"
+"$KUSTOMIZE" build config/crd > "$WORK/crd.yaml" || die "build CRDs"
+apply_retry "$WORK/crd.yaml" || die "CRDs"
+k create namespace "$OPNS" >>"$LOG" 2>&1 || die "operator namespace"
+"$KUSTOMIZE" build config/operator-webhook > "$WORK/operator.yaml" || die "build operator"
+apply_retry "$WORK/operator.yaml" || die "operator"
+OPDEP=$(k -n "$OPNS" get deploy -o name | grep controller-manager | head -1)
+[ -n "$OPDEP" ] || die "no operator Deployment"
+# The kustomization pins a registry digest a kind node cannot pull, so the local build is set explicitly.
+run k -n "$OPNS" set image "$OPDEP" "*=controller:$TAG" || die "operator image set"
+run k -n "$OPNS" rollout status "$OPDEP" --timeout=300s || die "operator rollout"
+
+step "1c. two tenants, each with its own namespace"
+cat > "$WORK/tenants.yaml" <<EOF
+apiVersion: v1
+kind: Namespace
+metadata: {name: $RNS, labels: {platform.lkhun9311.github.io/tenant: relrh}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: other-serving, labels: {platform.lkhun9311.github.io/tenant: other}}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: relrh-quota}
+spec: {tenant: relrh, targetNamespace: $RNS, gpuClass: l40s, limits: {gpuCount: 4}}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: other-quota}
+spec: {tenant: other, targetNamespace: other-serving, gpuClass: l40s, limits: {gpuCount: 4}}
+EOF
+apply_retry "$WORK/tenants.yaml" || die "tenants"
+# The policy controller labels each namespace it guards, which is what puts the Pod webhook in front of it.
+labelled=""
+for _ in $(seq 1 60); do
+  [ "$(k get namespace "$RNS" -o jsonpath='{.metadata.labels.platform\.lkhun9311\.github\.io/gpu-quota-enforced}')" = true ] \
+    && { labelled=1; break; }
+  sleep 2
+done
+[ -n "$labelled" ] || die "$RNS was never labelled gpu-quota-enforced"
+k get validatingwebhookconfigurations -o json \
+  | jq -r '.items[].webhooks[].name' > "$REC/webhooks.txt" || die "list webhooks"
+grep -qx 'vgpupod.kb.io' "$REC/webhooks.txt" || die "the Pod webhook is not registered"
+# A server-side dry run goes through admission, so it reaches the Pod webhook the namespace label selects.
+# On kind-platform this same call answers "connection refused"; here the webhook must answer and admit it.
+admitted=""
+for _ in $(seq 1 30); do
+  if k -n "$RNS" run webhook-probe --image="$STUB_IMAGE" --restart=Never --dry-run=server -o name >>"$LOG" 2>&1; then
+    admitted=1
+    break
+  fi
+  sleep 4
+done
+[ -n "$admitted" ] || die "the Pod webhook did not admit a dry-run Pod in $RNS"
+record webhooks_answer true
+
+step "2. deploy the control API with its RBAC"
+USERS="    - {name: root, password: \"{noop}$ADMIN_PW\", role: ADMIN}
+    - {name: t-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: relrh}
+    - {name: t-viewer, password: \"{noop}$TENANT_PW\", role: VIEWER, tenant: relrh}
+    - {name: o-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: other}"
+cat > "$WORK/application.yaml" <<EOF
+control-api:
+  users:
+$USERS
+  grpc:
+    rollout-poll-interval: 200ms
+    releases-enabled: true
+    # The shortest age the service accepts beside its 10 s calls, so the run does not wait for the default 2 minutes.
+    release-settle-after: 70s
+    release-reconcile-interval: 5s
+EOF
+cat > "$WORK/cluster-scoped.yaml" <<EOF
+apiVersion: v1
+kind: Namespace
+metadata: {name: $CNS, labels: {$RUN_LABEL: "$RUN"}}
+---
+# What the release RPCs need and nothing more: read and write InferenceDeployments, list the policies that say which
+# namespace a tenant is routed to, and read the namespace's tenant label that says who owns it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: $ROLE, labels: {$RUN_LABEL: "$RUN"}}
+rules:
+  - apiGroups: [platform.lkhun9311.github.io]
+    resources: [inferencedeployments]
+    verbs: [get, update]
+  - apiGroups: [platform.lkhun9311.github.io]
+    resources: [gpuquotapolicies]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: $ROLE, labels: {$RUN_LABEL: "$RUN"}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $ROLE}
+subjects:
+  - {kind: ServiceAccount, name: control-api, namespace: $CNS}
+EOF
+own_create "$WORK/cluster-scoped.yaml" || die "create the namespaces and RBAC; an object of the same name already exists"
+k -n "$CNS" create serviceaccount control-api >>"$LOG" 2>&1 || die "service account"
+# The secrets are created without echoing the command, so no password reaches the record.
+head -c 12 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-password"
+k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-password" >>"$LOG" 2>&1 || die "db secret"
+k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 \
+  || die "config secret"
+cat > "$WORK/control-api.yaml" <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: $CNS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: POSTGRES_DB, value: control_api}
+            - {name: POSTGRES_USER, value: control_api}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: control-api-db, key: password}}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, control_api, -d, control_api]}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: $CNS}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: control-api, namespace: $CNS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: control-api}}
+  template:
+    metadata: {labels: {app: control-api}}
+    spec:
+      serviceAccountName: control-api
+      containers:
+        - name: control-api
+          image: control-api:$TAG
+          imagePullPolicy: Never
+          env:
+            - {name: CONTROL_API_DB_URL, value: "jdbc:postgresql://postgres:5432/control_api"}
+            - {name: CONTROL_API_DB_USER, value: control_api}
+            - name: CONTROL_API_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: control-api-db, key: password}}
+            - {name: CONTROL_API_KEY_SNAPSHOT_ENABLED, value: "false"}
+            - {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/control-api/"}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: grpc, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: config, mountPath: /etc/control-api, readOnly: true}
+      volumes:
+        - name: config
+          secret: {secretName: control-api-config}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: control-api, namespace: $CNS}
+spec:
+  selector: {app: control-api}
+  ports: [{name: grpc, port: 9090, targetPort: grpc}]
+EOF
+k apply -f "$WORK/control-api.yaml" >>"$LOG" 2>&1 || die "apply control API"
+run k -n "$CNS" rollout status deploy/postgres --timeout=300s || die "postgres not ready"
+run k -n "$CNS" rollout status deploy/control-api --timeout=300s || die "control API not ready"
+
+# What actually runs, by content: the tag names a commit, and the image ID is what the kubelet started.
+k get pods -A -o json | jq --arg api "$CNS" --arg op "$OPNS" '[.items[] | select(.metadata.namespace == $api or .metadata.namespace == $op)
+  | .status.containerStatuses[]? | {name, image, imageID}] | unique' > "$REC/images.json" || die "read the running images"
+
+step "3. the deployment to release, serving r1 (set up with kubectl, not through the API)"
+cat > "$WORK/infd.yaml" <<EOF
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: $NAME, namespace: $RNS}
+spec:
+  model: {name: $MODEL, storageUri: "$R1"}
+  image: $STUB_IMAGE
+  port: $STUB_PORT
+  gpuCount: 0
+  replicas: 1
+EOF
+k apply -f "$WORK/infd.yaml" >>"$LOG" 2>&1 || die "apply the InferenceDeployment"
+ready_at_generation "$RNS" "$NAME" || die "$NAME never became Ready serving r1"
+rendered "$RNS" "$NAME" "$R1" || die "the Deployment does not run r1"
+G1=$(infd "$RNS" "$NAME" | jq -r .metadata.generation)
+log "r1 Ready at generation $G1"
+
+forward
+READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin WRITER_PW=$TENANT_PW
+answers || die "the gRPC port does not answer through the port-forward: $(tail -1 "$WORK/probe.jsonl")"
+
+step "4. writes the tenant rule refuses"
+cli t-viewer "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-viewer-create.json"
+expect_refused PERMISSION_DENIED "$REC/refused-viewer-create.json"
+cli t-viewer "$TENANT_PW" rollback "$RNS" "$NAME" > "$REC/refused-viewer-rollback.json"
+expect_refused PERMISSION_DENIED "$REC/refused-viewer-rollback.json"
+cli o-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-other-tenant-create.json"
+expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-create.json"
+[ "$(infd "$RNS" "$NAME" | jq -r .metadata.generation)" = "$G1" ] || die "a refused write changed the object"
+record refused_writes_left_the_object_unchanged true
+# Read and write are asked of the same unlabelled object, so the refusal is the label's and not the caller's.
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" > "$REC/refused-unowned-create.json"
+expect_refused FAILED_PRECONDITION "$REC/refused-unowned-create.json"
+[[ "$(jq -r .description "$REC/refused-unowned-create.json")" == *"$OWNER_LABEL=control-api"* ]] \
+  || die "the refusal does not name the label: $(cat "$REC/refused-unowned-create.json")"
+cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/unowned-read-stream.jsonl"
+[ "$(tail -1 "$REC/unowned-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "an unowned object could not be read"
+[ "$(generation)" = "$G1" ] || die "a refused release changed the unowned object"
+record unowned_object_read_and_not_written true
+run k -n "$RNS" label inferencedeployment "$NAME" "$OWNER_LABEL=control-api" || die "label the object"
+[ "$(generation)" = "$G1" ] || die "the owner label moved the generation"
+record owner_label_moved_no_generation true
+
+step "5. tenant-read: $READER in $READ_NS"
+cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/tenant-read-stream.jsonl"
+[ "$(tail -1 "$REC/tenant-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "tenant read did not end READY"
+matches "$REC/tenant-read-stream.jsonl" "$READ_NS" "$READ_NAME" || die "tenant read disagrees with the controller"
+consistent "$REC/tenant-read-stream.jsonl" || die "tenant read has an inconsistent message"
+record tenant_read_matches_controller true
+
+step "6. release r2 through the API as $WRITER and follow it"
+# One process writes and then follows, so the stream starts within milliseconds of the write.
+cli "$WRITER" "$WRITER_PW" create-follow "$RNS" "$NAME" r2 "$R2" > "$WORK/release.out"
+head -1 "$WORK/release.out" > "$REC/release.json"
+tail -n +2 "$WORK/release.out" > "$REC/release-stream.jsonl"
+jq -e '.error' "$REC/release.json" >/dev/null 2>&1 && die "release refused: $(cat "$REC/release.json")"
+G2=$(jq -r .generation "$REC/release.json")
+[ "$G2" -gt "$G1" ] || die "release generation $G2 is not above $G1"
+[ "$(jq -r .current.releaseId "$REC/release.json")" = r2 ] || die "release did not answer r2"
+[ "$(jq -r .previous.storageUri "$REC/release.json")" = "$R1" ] || die "release did not keep r1"
+[ "$(tail -1 "$REC/release-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
+  || die "release stream did not end READY: $(tail -1 "$REC/release-stream.jsonl")"
+[ "$(tail -1 "$REC/release-stream.jsonl" | jq -r .observedGeneration)" = "$G2" ] || die "release stream ended off its generation"
+matches "$REC/release-stream.jsonl" "$RNS" "$NAME" || die "release stream disagrees with the controller"
+consistent "$REC/release-stream.jsonl" || die "release stream has an inconsistent message"
+rendered "$RNS" "$NAME" "$R2" || die "the Deployment does not run r2"
+infd "$RNS" "$NAME" | jq '{generation: .metadata.generation, status: .status}' > "$REC/after-release-object.json"
+record release_states "$(states "$REC/release-stream.jsonl")"
+record release_ready_at_generation "$G2"
+
+step "7. roll back through the API as $WRITER and follow it"
+# The rollback names the release it reverts, as a pipeline would, so a release made since by anyone is not reverted.
+cli "$WRITER" "$WRITER_PW" rollback-follow "$RNS" "$NAME" "$(jq -r .uid "$REC/release.json")" "$G2" > "$WORK/rollback.out"
+head -1 "$WORK/rollback.out" > "$REC/rollback.json"
+tail -n +2 "$WORK/rollback.out" > "$REC/rollback-stream.jsonl"
+jq -e '.error' "$REC/rollback.json" >/dev/null 2>&1 && die "rollback refused: $(cat "$REC/rollback.json")"
+G3=$(jq -r .generation "$REC/rollback.json")
+[ "$G3" -gt "$G2" ] || die "rollback generation $G3 is not above $G2"
+[ "$(jq -r .current.storageUri "$REC/rollback.json")" = "$R1" ] || die "rollback did not return to r1"
+[ "$(tail -1 "$REC/rollback-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
+  || die "rollback stream did not end READY: $(tail -1 "$REC/rollback-stream.jsonl")"
+# The other checks compare the stream with the controller's status, which a later generation serving the same URI also
+# satisfies, so only this one ties the READY the run records to the generation the rollback answered.
+[ "$(tail -1 "$REC/rollback-stream.jsonl" | jq -r .observedGeneration)" = "$G3" ] || die "rollback stream ended off its generation"
+matches "$REC/rollback-stream.jsonl" "$RNS" "$NAME" || die "rollback stream disagrees with the controller"
+consistent "$REC/rollback-stream.jsonl" || die "rollback stream has an inconsistent message"
+rendered "$RNS" "$NAME" "$R1" || die "the Deployment does not run r1 after the rollback"
+infd "$RNS" "$NAME" | jq '{generation: .metadata.generation, status: .status}' > "$REC/after-rollback-object.json"
+record rollback_states "$(states "$REC/rollback-stream.jsonl")"
+record rollback_ready_at_generation "$G3"
+
+step "8. the history is one deep"
+cli "$WRITER" "$WRITER_PW" rollback "$RNS" "$NAME" > "$REC/second-rollback.json"
+expect_refused FAILED_PRECONDITION "$REC/second-rollback.json"
+record second_rollback_refused true
+
+step "9. a release decided on a generation the object has left"
+OBJ_UID=$(jq -r .uid "$REC/rollback.json")
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" stale "$R2" "$OBJ_UID" "$G1" > "$REC/stale-create.json"
+expect_refused ABORTED "$REC/stale-create.json"
+[ "$(generation)" = "$G3" ] || die "a stale release changed the object"
+record stale_release_aborted true
+
+step "10. a retry after the API was killed"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G3" op-1 > "$REC/op1-first.json"
+G4=$(jq -r .generation "$REC/op1-first.json")
+[ "$G4" = "$((G3 + 1))" ] || die "op-1 did not write generation $((G3 + 1)): $(cat "$REC/op1-first.json")"
+[ "$(jq -r .operationId "$REC/op1-first.json")" = op-1 ] || die "the server did not echo op-1"
+BEFORE=$(restarts)
+PID=$(api_pid) || die "find the API's process"
+crash "$PID" || die "kill the API"
+back_after "$BEFORE" || die "the API did not come back"
+log "  the container was restarted: $BEFORE -> $(restarts)"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G3" op-1 > "$REC/op1-retry.json"
+cmp "$REC/op1-first.json" "$REC/op1-retry.json" || die "the retry did not return the first answer: $(cat "$REC/op1-retry.json")"
+[ "$(generation)" = "$G4" ] || die "the retry wrote again"
+record retry_after_crash_wrote_once true
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R1" "$OBJ_UID" "$G3" op-1 > "$REC/op1-other-request.json"
+expect_refused INVALID_ARGUMENT "$REC/op1-other-request.json"
+record reused_id_refused true
+
+step "11. the API is killed as soon as the write is seen"
+ready_at_generation "$RNS" "$NAME" || die "r2 never became Ready"
+BEFORE=$(restarts)
+PID=$(api_pid) || die "find the API's process"
+cli_at "$GRPC_PORT" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-first.json" &
+CALL=$!
+SEEN=""
+for _ in $(seq 1 200); do
+  [ "$(generation)" -gt "$G4" ] && { SEEN=1; break; }
+done
+# Without this, a call that never arrived would leave the retry to make the first write and pass every check below.
+[ -n "$SEEN" ] || die "op-2 was never written: $(cat "$REC/op2-first.json")"
+crash "$PID" || die "kill the API"
+wait "$CALL"
+back_after "$BEFORE" || die "the API did not come back"
+# The kill races the answer, so which of the two happened is recorded and not assumed.
+if [ -n "$(jq -r '.generation // empty' "$REC/op2-first.json")" ]; then ANSWERED=true; else ANSWERED=false; fi
+record killed_call_had_been_answered "$ANSWERED"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-retry.json"
+[ "$(jq -r .generation "$REC/op2-retry.json")" = "$((G4 + 1))" ] || die "the retry of op-2 answered $(cat "$REC/op2-retry.json")"
+[ "$(jq -r .current.storageUri "$REC/op2-retry.json")" = "$R1" ] || die "the retry of op-2 did not answer its release"
+[ "$(generation)" = "$((G4 + 1))" ] || die "op-2 was written twice"
+record retry_of_a_killed_call_wrote_once true
+
+step "12. one operation sent to two replicas at once"
+ready_at_generation "$RNS" "$NAME" || die "r1 never became Ready again"
+run k -n "$CNS" scale deploy/control-api --replicas=2 || die "scale to two"
+run k -n "$CNS" rollout status deploy/control-api --timeout=180s || die "two replicas"
+G5=$(generation)
+kill "$PF" 2>/dev/null
+wait "$PF" 2>/dev/null
+PF=""
+PFS=()
+PORT=$GRPC_PORT
+for pod in $(k -n "$CNS" get pods -l app=control-api -o name); do
+  kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" -n "$CNS" port-forward "$pod" "$PORT:9090" >>"$LOG" 2>&1 &
+  PFS+=($!)
+  PORT=$((PORT + 1))
+done
+[ "${#PFS[@]}" = 2 ] || { kill "${PFS[@]}"; die "expected two API Pods, got ${#PFS[@]}"; }
+# Both must answer before the race starts, because a forward that is not up yet refuses its calls as UNAVAILABLE.
+for p in 0 1; do
+  up=""
+  for _ in $(seq 1 30); do
+    cli_at "$((GRPC_PORT + p))" "$READER" "$TENANT_PW" stream "$RNS" "$NAME" 0 > "$WORK/up.jsonl"
+    jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/up.jsonl" >/dev/null 2>&1 && { up=1; break; }
+    sleep 1
+  done
+  [ -n "$up" ] || { kill "${PFS[@]}"; die "the API Pod behind port $((GRPC_PORT + p)) does not answer"; }
+done
+CALLS=()
+for n in 1 2 3; do
+  for p in 0 1; do
+    cli_at "$((GRPC_PORT + p))" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G5" op-3 \
+      > "$WORK/op3-$p-$n.json" &
+    CALLS+=($!)
+  done
+done
+wait "${CALLS[@]}"
+kill "${PFS[@]}" 2>/dev/null
+PFS=()
+cat "$WORK"/op3-*.json > "$REC/op3-answers.jsonl"
+[ "$(wc -l < "$REC/op3-answers.jsonl")" = 6 ] || die "op-3 got $(wc -l < "$REC/op3-answers.jsonl") answers, not 6"
+[ "$(sort -u "$REC/op3-answers.jsonl" | wc -l)" = 1 ] || die "op-3 was answered differently: $(sort -u "$REC/op3-answers.jsonl")"
+[ "$(jq -r .generation "$WORK/op3-0-1.json")" = "$((G5 + 1))" ] || die "op-3 answered $(cat "$WORK/op3-0-1.json")"
+[ "$(generation)" = "$((G5 + 1))" ] || die "op-3 was written more than once"
+record two_replicas_wrote_once true
+
+step "13. every call so far has one completed record"
+# Counted from the rows and compared with what the steps above were answered.
+[ "$(sql "SELECT detail->>'effect', count(*) FROM audit_log WHERE action = 'release.outcome'
+          AND detail->>'operationId' = 'op-3' GROUP BY 1 ORDER BY 1" | tr '\n' ' ')" = "APPLIED|1 REPLAYED|5 " ] \
+  || die "op-3 was not recorded as one write and five replays"
+[ "$(sql "SELECT actor, detail->>'code' FROM audit_log WHERE action = 'release.outcome'
+          AND detail->>'code' = 'PERMISSION_DENIED' ORDER BY id" | tr '\n' ' ')" \
+  = "t-viewer|PERMISSION_DENIED t-viewer|PERMISSION_DENIED o-admin|PERMISSION_DENIED " ] || die "the refused writes were not recorded"
+# The kill in step 11 can fall before op-2's outcome, and then the reconciler has to complete it first.
+closed=""
+for _ in $(seq 1 50); do
+  [ "$(sql "SELECT count(*) FROM (SELECT detail->>'attempt' FROM audit_log WHERE action LIKE 'release.%'
+            GROUP BY 1 HAVING count(*) FILTER (WHERE action = 'release.outcome') <> 1) AS open")" = 0 ] && { closed=1; break; }
+  sleep 3
+done
+[ -n "$closed" ] || die "a call has no completed record"
+record every_call_recorded_once true
+
+step "14. the API is killed between the write and its outcome"
+run k -n "$CNS" scale deploy/control-api --replicas=1 || die "scale to one"
+gone=""
+for _ in $(seq 1 60); do
+  [ "$(k -n "$CNS" get pods -l app=control-api -o name | wc -l)" = 1 ] && { gone=1; break; }
+  sleep 1
+done
+[ -n "$gone" ] || die "the second API Pod did not go away"
+forward
+answers || die "the API does not answer after the scale down"
+ready_at_generation "$RNS" "$NAME" || die "r2 never became Ready"
+G6=$(generation)
+# The outcome waits in the database, so the process is killed with the write done and the outcome not recorded.
+sql "CREATE FUNCTION hold_outcome() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN PERFORM pg_sleep(8); RETURN NEW; END \$\$;
+     CREATE TRIGGER hold_outcome BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = 'release.outcome')
+     EXECUTE FUNCTION hold_outcome()" || die "hold the outcome"
+BEFORE=$(restarts)
+PID=$(api_pid) || die "find the API's process"
+cli_at "$GRPC_PORT" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-first.json" &
+CALL=$!
+SEEN=""
+for _ in $(seq 1 200); do
+  [ "$(generation)" -gt "$G6" ] && { SEEN=1; break; }
+done
+[ -n "$SEEN" ] || die "op-4 was never written: $(cat "$REC/op4-first.json")"
+# The API answers a second after the write whether or not its record is there, so the answer is held on its way: the
+# forwarder is stopped at once, and what it still carries is lost with the process behind it.
+kill -STOP "$PF" || die "hold the answer"
+crash "$PID"
+CRASHED=$?
+kill -CONT "$PF"
+[ "$CRASHED" = 0 ] || die "kill the API"
+wait "$CALL"
+sql "DROP TRIGGER hold_outcome ON audit_log; DROP FUNCTION hold_outcome()" || die "release the outcome"
+expect_refused UNAVAILABLE "$REC/op4-first.json"
+[ "$(sql "SELECT string_agg(action, ' ' ORDER BY id) FROM audit_log WHERE detail->>'operationId' = 'op-4'")" = release.intent ] \
+  || die "the killed call left more than its intent"
+record killed_call_left_only_its_intent true
+back_after "$BEFORE" || die "the API did not come back"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-retry.json"
+[ "$(jq -r .generation "$REC/op4-retry.json")" = "$((G6 + 1))" ] || die "the retry of op-4 answered $(cat "$REC/op4-retry.json")"
+[ "$(generation)" = "$((G6 + 1))" ] || die "op-4 was written twice"
+record retry_after_a_lost_answer_wrote_once true
+
+step "15. updates that did not land, and one that cannot be told"
+ready_at_generation "$RNS" "$NAME" || die "r1 never became Ready"
+sed -e "s/name: $NAME,/name: chat-edited,/" "$WORK/infd.yaml" > "$WORK/infd-edited.yaml"
+k apply -f "$WORK/infd-edited.yaml" >>"$LOG" 2>&1 || die "apply the second InferenceDeployment"
+run k -n "$RNS" label inferencedeployment chat-edited "$OWNER_LABEL=control-api" || die "label the second object"
+ready_at_generation "$RNS" chat-edited || die "chat-edited never became Ready"
+# Without its update right the API is refused with a 403, which is a fault to its caller and a definite answer to the log.
+run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get"]}]' || die "take the right"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" forbidden "$R2" > "$REC/forbidden.json"
+run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]' || die "give it back"
+expect_refused INTERNAL "$REC/forbidden.json"
+[ "$(sql "SELECT detail->>'effect', detail->>'settledBy' FROM audit_log WHERE action = 'release.outcome'
+          AND detail->'to'->>'releaseId' = 'forbidden'")" = "NOT_APPLIED|call" ] || die "the forbidden update was not recorded as refused"
+record forbidden_update_recorded_at_once true
+# A webhook nobody answers makes the apiserver fail the update with a 500, after which the API cannot know whether it
+# was written.
+cat > "$WORK/no-answer.yaml" <<EOF
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: no-answer}
+webhooks:
+  - name: no-answer.grpc-rehearse.lkhun9311.github.io
+    clientConfig: {service: {name: no-answer, namespace: $RNS, path: /, port: 443}}
+    rules: [{apiGroups: [platform.lkhun9311.github.io], apiVersions: [v1], operations: [UPDATE], resources: [inferencedeployments]}]
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    timeoutSeconds: 2
+EOF
+run k apply -f "$WORK/no-answer.yaml" || die "register the webhook nobody answers"
+# The apiserver learns of a webhook a little after it is stored, so an update must fail before the calls are made.
+failing=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" label --overwrite inferencedeployment "$NAME" probe=x --dry-run=server >>"$LOG" 2>&1 || { failing=1; break; }
+  sleep 1
+done
+[ -n "$failing" ] || die "the webhook nobody answers was never called"
+cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" refused "$R2" > "$REC/unsettled-refused.json"
+cli "$WRITER" "$WRITER_PW" create "$RNS" chat-edited edited "$R2" > "$REC/unsettled-edited.json"
+run k delete validatingwebhookconfiguration no-answer || die "remove the webhook"
+expect_refused UNAVAILABLE "$REC/unsettled-refused.json"
+expect_refused UNAVAILABLE "$REC/unsettled-edited.json"
+edited=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" patch inferencedeployment chat-edited --type=merge -p '{"spec":{"port":8091}}' >>"$LOG" 2>&1 && { edited=1; break; }
+  sleep 1
+done
+[ -n "$edited" ] || die "edit the second object"
+
+step "16. the reconciler completes the three open calls from the objects"
+settled lost > "$REC/settled-lost.json" || die "the killed call was never settled"
+settled refused > "$REC/settled-refused.json" || die "the refused update was never settled"
+settled edited > "$REC/settled-edited.json" || die "the edited object's call was never settled"
+[ "$(jq -r '[.effect, .seenAtGeneration, .code] | @csv' "$REC/settled-lost.json")" = "\"APPLIED\",$((G6 + 1))," ] \
+  || die "the killed call was settled as $(cat "$REC/settled-lost.json")"
+record killed_call_settled_as "$(jq .effect "$REC/settled-lost.json")"
+[ "$(jq -r '.effect + " " + .code' "$REC/settled-refused.json")" = "NOT_APPLIED UNAVAILABLE" ] \
+  || die "the refused update was settled as $(cat "$REC/settled-refused.json")"
+record refused_update_settled_as "$(jq .effect "$REC/settled-refused.json")"
+[ "$(jq -r .effect "$REC/settled-edited.json")" = UNDECIDABLE ] || die "the edited object's call was settled as $(cat "$REC/settled-edited.json")"
+record edited_object_settled_as "$(jq .effect "$REC/settled-edited.json")"
+[ "$(sql "SELECT count(*) FROM (SELECT detail->>'attempt' FROM audit_log WHERE action LIKE 'release.%'
+          GROUP BY 1 HAVING count(*) FILTER (WHERE action = 'release.outcome') <> 1) AS open")" = 0 ] \
+  || die "a call has no completed record, or more than one"
+record every_call_completed_once true
+sql "SELECT json_build_object('id', id, 'actor', actor, 'action', action, 'tenant', tenant_id, 'target', target_id, 'detail', detail)
+     FROM audit_log WHERE action LIKE 'release.%' ORDER BY id" > "$REC/audit.jsonl" || die "read the audit log"
+
+step "17. verdict and cleanup"
+# jq assembles the verdict, so the file is JSON by construction and each value keeps its own type.
+(IFS=,; printf '{"target": "%s", "commit": "%s", %s}' "$TARGET" "$(git rev-parse HEAD)" "${RESULTS[*]}") \
+  | jq . > "$REC/result.json" || die "result.json is not JSON"
+cat "$REC/result.json" | tee -a "$LOG"
+teardown
+if [ "$CLEANUP_FAILED" != 0 ]; then
+  log "FAILED at: cleanup, $CLEANUP_FAILED step(s) failed although every check passed"
+  exit 1
+fi
+# Only an explicit "not listed" counts, so a kind that cannot list its clusters does not read as a deletion.
+listed=0
+ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
+if [ "$listed" != 1 ]; then
+  log "FAILED at: cluster $KIND_CLUSTER is still listed after teardown, or kind could not list (code $listed)"
+  exit 1
+fi
+log "cluster $KIND_CLUSTER deleted"
+log "PASS: $REC"

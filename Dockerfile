@@ -1,7 +1,7 @@
 # Build the manager binary
 # Both bases are pinned by digest: a tag lets two builds of one commit differ (issue 323).
 # Dependabot raises the digests (.github/dependabot.yml), so the pin is moved on purpose, never by drift.
-FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS builder
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
 ARG TARGETOS
 ARG TARGETARCH
 

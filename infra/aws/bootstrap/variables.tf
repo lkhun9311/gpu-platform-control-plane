@@ -45,19 +45,6 @@ variable "github_repo" {
   type        = string
 }
 
-# job_workflow_ref is not an AWS IAM trust condition key.
-#
-# Workflow identity, if it must be pinned, is encoded through GitHub's customized sub template, not here.
-#
-# Immutable owner/repo-ID sub claims require opt-in for repos created before 2026-07-15 (this one).
-#
-# This toggle stays off until that opt-in is enabled.
-variable "use_immutable_sub" {
-  description = "Whether the OIDC sub uses immutable owner/repo IDs (requires GitHub opt-in)."
-  type        = bool
-  default     = false
-}
-
 variable "gateway_repo_name" {
   description = "ECR repository name for the gateway image."
   type        = string
@@ -96,7 +83,8 @@ variable "mirrored_images" {
 variable "allowed_account_ids" {
   description = "The only AWS accounts this root may plan or apply in: gpu-lab."
   type        = list(string)
-  default     = ["007635145730"]
+  # No default: this repository is public, so the account comes from TF_VAR_allowed_account_ids.
+  # hack/lib/lab-env.sh exports it from LAB_ACCOUNT, and CI builds it from the LAB_ACCOUNT_ID secret.
 
   validation {
     condition     = length(var.allowed_account_ids) > 0 && alltrue([for a in var.allowed_account_ids : can(regex("^[0-9]{12}$", a))])

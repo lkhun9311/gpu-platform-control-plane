@@ -139,7 +139,14 @@ class RateUsageJobConfig(
             val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             // Refused here, before any row is read, rather than discovered at the first unpriced row.
             check(prices.prices(p.priceVersion).isNotEmpty()) { "price table version ${p.priceVersion} lists no model" }
-            val inv = store.open(p.key, p.priceVersion)
+            var inv = store.open(p.key, p.priceVersion)
+            // The invoice row is written before any line, so an attempt that failed before its first line, such as one
+            // that met a model the version does not list, leaves the window bound to a version nothing was rated at.
+            // That version can no longer gain the price and no other version would be accepted, so an invoice with no
+            // line follows the version asked for; one with a line keeps its version, because its lines are priced by it.
+            if (inv.priceVersion != p.priceVersion && store.repin(p.key, inv.priceVersion, p.priceVersion)) {
+                inv = store.find(p.key) ?: error("invoice ${p.key} vanished after it was moved to version ${p.priceVersion}")
+            }
             if (inv.priceVersion != p.priceVersion) {
                 throw InvoiceNotOpenException("invoice ${p.key} is rated with price version ${inv.priceVersion}, not ${p.priceVersion}")
             }
@@ -194,14 +201,15 @@ class RateUsageJobConfig(
     @Bean
     @StepScope
     fun invoiceLineWriter(store: InvoiceStore, @Value("#{stepExecution}") step: StepExecution): ItemWriter<RatedLine> {
-        val key = RateParams.of(step.jobParameters).key
-        return ItemWriter { chunk -> store.upsertLines(key, chunk.items) }
+        val p = RateParams.of(step.jobParameters)
+        return ItemWriter { chunk -> store.upsertLinesAt(p.key, p.priceVersion, chunk.items) }
     }
 
     @Bean
     fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step = StepBuilder("reconcileInvoice", jobs)
         .tasklet({ _, chunk ->
-            val key = RateParams.of(chunk.stepContext.stepExecution.jobParameters).key
+            val params = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
+            val key = params.key
             val billed = store.billedTotals(key)
             val answer = usage.totals(key)
             val metered = answer.totals
@@ -213,6 +221,7 @@ class RateUsageJobConfig(
                 // Recorded on its own, as a MISMATCH is, and the invoice stays OPEN: the job fails without a terminal
                 // state, so a later launch with the same parameters re-rates the window once the ledger has caught up.
                 TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.lockReconciled(key, params.priceVersion, billed)
                     store.recordIncomplete(key, billed, metered, incomplete)
                     store.setStatus(key, ReconcileStatus.OPEN)
                 }
@@ -234,12 +243,16 @@ class RateUsageJobConfig(
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.
             TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                // A comparison another run has overtaken says nothing about the invoice as it is now, so it is not recorded.
+                store.lockReconciled(key, params.priceVersion, billed)
                 store.recordReconciliation(key, outcome, billed, metered)
                 store.setStatus(key, outcome)
             }
             if (outcome == ReconcileStatus.MISMATCH) {
                 throw InvoiceMismatchException(key, billed, metered)
             }
+            // Checked again, because the lock above ended with its own transaction.
+            store.lockReconciled(key, params.priceVersion, billed)
             val exact = store.exactAmount(key)
             val payable = Money.payable(exact)
             val date = Krw.rateDateFor(key.to)

@@ -16,12 +16,14 @@ cat >"$work/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 echo "aws $*" >>"$CALLS"
 case "$1 $2" in
-  "sts get-caller-identity") echo "${STUB_ACCOUNT:-007635145730}" ;;
+  "sts get-caller-identity") echo "${STUB_ACCOUNT:-111122223333}" ;;
   "ec2 run-instances") echo i-0stub ;;
 esac
 EOF
 chmod +x "$work/bin/aws"
 export CALLS="$work/calls"
+# The lab account is read from outside the repository, so the test names a documented fake one and no lab file.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$work/no-lab.env"
 # guard NAME CODE...: runs CODE with the library sourced and the stub first on PATH, the environment's credentials
 # removed unless CODE sets them, and prints its output and status.
 guard() {
@@ -34,7 +36,10 @@ past="$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
 tags="ResourceType=instance,Tags=[{Key=Name,Value=x},{Key=purpose,Value=y}]"
 
 out="$(guard 'spot_account')"
-[[ "$out" == "007635145730rc=0" ]] && ok "the lab account is accepted" || bad "the lab account: $out"
+[[ "$out" == "111122223333rc=0" ]] && ok "the lab account is accepted" || bad "the lab account: $out"
+out="$(LAB_ACCOUNT='' guard 'spot_account')"
+[[ "$out" == *"LAB_ACCOUNT is not set"*"rc=1" && "$(cat "$CALLS")" != *sts* ]] &&
+  ok "no lab account refuses before the credentials are read" || bad "no lab account: $out"
 out="$(STUB_ACCOUNT=123456789012 guard 'spot_account')"
 [[ "$out" == *"account 123456789012; paid runs launch only in gpu-lab"*"rc=1" ]] && ok "another account is refused" || bad "another account: $out"
 out="$(guard 'AWS_ACCESS_KEY_ID=AKIASTUB spot_account')"
@@ -85,5 +90,25 @@ for f in $(grep -l 'IID=$(spot_launch' hack/*.sh hack/holdcap-conformance/*.sh o
     bad "$f launches without a study-deadline"
   fi
 done
+
+# Fixtures copy spot-run.sh alone (the vLLM session harnesses, this repository's mutant sessions), so only spot_account
+# may need lab-env.sh, and every other helper must load and work without it.
+mkdir -p "$work/alone/hack/lib"
+cp hack/lib/spot-run.sh "$work/alone/hack/lib/"
+alone() {
+  : >"$CALLS"
+  env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN PATH="$work/bin:$PATH" bash -c \
+    '. "$1/hack/lib/spot-run.sh"; '"$1"'; echo " rc=$?"' _ "$work/alone" 2>&1
+}
+out="$(tags="$tags" alone 'spot_tags_with_deadline "$tags" 600')"
+[[ "$out" == *"Key=study-deadline,Value="*" rc=0" ]] && ok "spot-run.sh copied without lab-env.sh still loads its other helpers" ||
+  bad "alone, helpers: $out"
+out="$(alone 'spot_account')"
+[[ "$out" == *"lab-env.sh"*" rc=1" && "$(cat "$CALLS")" != *sts* ]] &&
+  ok "spot_account without lab-env.sh refuses by naming it, before any AWS call" || bad "alone, account: $out"
+# Runners source the library by a relative path, so its directory is fixed when it is sourced, before any cd.
+out="$(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN PATH="$work/bin:$PATH" bash -c \
+  '. hack/lib/spot-run.sh; cd /; spot_account; echo " rc=$?"' 2>&1)"
+[[ "$out" == "$LAB_ACCOUNT rc=0" ]] && ok "spot_account loads lab-env.sh after the caller changes directory" || bad "cd: $out"
 
 if ((fails == 0)); then echo "check-spot-run-guards: all checks passed"; else echo "check-spot-run-guards: $fails check(s) failed"; exit 1; fi

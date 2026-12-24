@@ -49,6 +49,11 @@ public final class FakeGateway implements AutoCloseable {
     volatile int failAfterPages = -1;
     /** Run once, before the next page is read, as another reader acting while this one waits for its page. */
     volatile Runnable beforePage;
+    /**
+     * Per tenant, what the report adds to requests, input tokens and output tokens beyond the rows it exports.
+     * A gateway whose two outputs disagree in one quantity is what a reconciliation exists to find.
+     */
+    final Map<String, long[]> reportSkew = new java.util.concurrent.ConcurrentHashMap<>();
     /** Each request's path and the traceparent it carried, or null, so a test can see what was propagated. */
     final List<String[]> traceparents = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -116,6 +121,14 @@ public final class FakeGateway implements AutoCloseable {
                     }
                 }
             }
+            reportSkew.forEach((k, d) -> {
+                long[] a = t.get(k);
+                if (a != null) {
+                    for (int i = 0; i < 3; i++) {
+                        a[i] += d[i];
+                    }
+                }
+            });
             List<GatewayLedger.TenantTotals> out = new ArrayList<>();
             t.forEach((k, a) -> out.add(new GatewayLedger.TenantTotals(k, a[0], a[1], a[2])));
             send(ex, json.writeValueAsBytes(new GatewayLedger.Report(0, out)));
@@ -194,6 +207,12 @@ public final class FakeGateway implements AutoCloseable {
                     r.outcome(), r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(), r.contentEvents(),
                     r.costUSD(), r.priceSource(), r.startedAt(), r.endedAt()));
         }
+    }
+
+    /** Serves an empty file under an id given, as a volume brought back would. */
+    public synchronized void switchLedger(String id) {
+        replaceLedger(List.of());
+        ledgerId = id;
     }
 
     public ControlApiProperties.Source source(String name, Path dir) {

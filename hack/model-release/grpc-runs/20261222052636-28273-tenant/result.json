@@ -1,0 +1,27 @@
+{
+  "target": "throwaway",
+  "commit": "cbb2adaa4217afcd62e42272de1deda01fb3cfd7",
+  "webhooks_answer": true,
+  "refused_writes_left_the_object_unchanged": true,
+  "tenant_read_matches_controller": true,
+  "release_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "release_ready_at_generation": 2,
+  "rollback_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "rollback_ready_at_generation": 3,
+  "second_rollback_refused": true,
+  "stale_release_aborted": true,
+  "retry_after_crash_wrote_once": true,
+  "reused_id_refused": true,
+  "killed_call_had_been_answered": true,
+  "retry_of_a_killed_call_wrote_once": true,
+  "two_replicas_wrote_once": true
+}

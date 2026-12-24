@@ -1054,6 +1054,10 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			snap := stats.snapshot()
 			_, _ = fmt.Fprintf(w, "# HELP vllm:request_success_total Requests this stub began serving.\n"+
 				"# TYPE vllm:request_success_total counter\nvllm:request_success_total %d\n", snap.RequestsServed)
+			// vLLM's HTTP counter, which the pool and routing scorers reconcile with the rows routed to each engine.
+			// Every request the handler began is one that reached the engine, which is what that counter counts.
+			_, _ = fmt.Fprintf(w, "http_requests_total{handler=\"/v1/chat/completions\",method=\"POST\",status=\"2xx\"} %d\n",
+				snap.RequestsServed)
 			// The three series the hold-cap product study reads to decide an engine is idle and to count preemptions.
 			// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
 			// are zero by construction, which makes them a check of the reader, not of any engine.

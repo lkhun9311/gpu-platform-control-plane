@@ -51,8 +51,13 @@ make_repo() {
   local repo="$1"
   mkdir -p "$repo/hack/lib" "$repo/hack/eks-serve/holdcap-study"
   cp hack/eks-gitops-session.sh "$repo/hack/"
-  cp hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
+  cp hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
     hack/lib/train-session.sh hack/lib/gpu-ttl.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+  # The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
+  mkdir -p "$work/home/.config/gpuaas" &&
+    printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
+      STATE_KMS=arn:aws:kms:ap-northeast-2:111122223333:key/00000000-0000-0000-0000-000000000000 >"$work/home/.config/gpuaas/lab.env" &&
+    chmod 600 "$work/home/.config/gpuaas/lab.env" || return 1
   cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
   printf 'ex/\n' >"$repo/.gitignore"
   git -C "$repo" init -q && git -C "$repo" add -A &&

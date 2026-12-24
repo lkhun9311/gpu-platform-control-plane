@@ -203,6 +203,19 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("INCOMPLETE: 0 of 200 completed", out)
 
+    def test_an_absent_figure_is_refused_and_printed_as_absent_not_nan(self):
+        # The row already carries the refusal, and a nan beside it would still read as a measured figure.
+        # Mutation that turns this red: format an absent figure from a NaN default again.
+        with open(os.path.join(self.d, "round2-s1-vllm-i1024o128-c4.json")) as f:
+            j = json.load(f)
+        j.pop("mean_tpot_ms")
+        with open(os.path.join(self.d, "round2-s1-vllm-i1024o128-c4.json"), "w") as f:
+            json.dump(j, f)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("NOT A FINITE POSITIVE NUMBER: mean_tpot_ms", out)
+        self.assertIsNone(re.search(r"\bnan\b", out), out)
+
     def test_idle_engine_cpu_is_summarised(self):
         with open(os.path.join(self.d, "round1-s1-triton-i1024o128-c4.idle-cpu.txt"), "w") as f:
             f.write("vllm 1000000 3500000\n")

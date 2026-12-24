@@ -22,7 +22,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 REGION=ap-northeast-2
-ACCOUNT_WANT=007635145730
+# The expected account comes from the environment or the lab file outside this public repository (hack/lib/lab-env.sh).
+# It is what the caller's account is compared with below, so it is never read from that caller.
+# shellcheck source=hack/lib/lab-env.sh
+. hack/lib/lab-env.sh || exit 1
+lab_env_load LAB_ACCOUNT || exit 1
+ACCOUNT_WANT=$LAB_ACCOUNT
 INSTANCE_TYPE_FIXED=g5.2xlarge
 # The Spot cap, which is a compute price: zones are chosen by it and EC2 is given it as MaxPrice.
 # The repository's worst-case rate, $1.1324, adds 200 GB gp3 and a public IPv4 to it

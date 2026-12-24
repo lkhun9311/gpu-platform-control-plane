@@ -52,7 +52,7 @@ kind: NodeHealth
 metadata:
   name: gpu-node-01
 spec:
-  nodeName: ip-10-0-1-10
+  nodeName: ip-<ip>
   gpuClass: a10g
   intakeProfile: standard-gpu-node
 status:

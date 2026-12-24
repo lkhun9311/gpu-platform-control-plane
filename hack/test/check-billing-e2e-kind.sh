@@ -239,7 +239,7 @@ dump("settings.json", settings)
 raw = os.path.join(out, "client-raw", "out")
 for i in range(4):
     # busybox wget -S writes the response's status line to stderr, indented.
-    open(os.path.join(raw, "%d.hdr" % i), "w").write("Connecting to gateway (10.96.0.10:8080)\n  HTTP/1.1 200 OK\n  Content-Type: text/event-stream\n")
+    open(os.path.join(raw, "%d.hdr" % i), "w").write("Connecting to gateway (192.0.2.10:8080)\n  HTTP/1.1 200 OK\n  Content-Type: text/event-stream\n")
     events = ['data: {"choices":[{"delta":{"content":"x"}}]}']
     if not (defect == "client-no-usage" and i == 2):
         events.append('data: {"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d}}' % (prompt[i], completion[i]))

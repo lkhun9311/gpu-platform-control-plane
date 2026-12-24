@@ -2,7 +2,13 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException
+import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimitException
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException
+import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
+import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseStateException
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseUnchangedException
 import io.grpc.Status
 import io.grpc.StatusException
 import java.sql.SQLException
@@ -28,6 +34,14 @@ fun toStatus(e: Throwable): Status = when (e) {
     is NotFoundException -> Status.NOT_FOUND.withDescription(e.message)
     // The key exists and is known to the caller, but is no longer good: a state, not an absence.
     is KeyRevokedException -> Status.FAILED_PRECONDITION.withDescription(e.message)
+    // No RPC issues a key today; the code is the one a full key set would map to.
+    is KeyLimitException -> Status.RESOURCE_EXHAUSTED.withDescription(e.message)
+    // The description is fixed, so a refusal tells nothing about the namespace or the object.
+    is ReleaseDeniedException -> Status.PERMISSION_DENIED.withDescription("not permitted for this caller")
+    is ReleaseStateException -> Status.FAILED_PRECONDITION.withDescription(e.message)
+    is ReleaseUnchangedException -> Status.ALREADY_EXISTS.withDescription(e.message)
+    is ConcurrentReleaseException -> Status.ABORTED.withDescription(e.message)
+    is ClusterUnavailableException -> Status.UNAVAILABLE.withDescription(e.message)
     is TimeoutCancellationException -> Status.DEADLINE_EXCEEDED.withDescription("the server's call limit was reached")
     // Postgres cancelled the statement at the timeout DomainCalls set from the call's deadline.
     // It is matched before the transient branch below, because Spring translates it to a QueryTimeoutException, which

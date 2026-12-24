@@ -188,10 +188,33 @@ func earliestStart(cs *corev1.ContainerStatus, start *time.Time) {
 		case st.Terminated != nil:
 			s = st.Terminated.StartedAt
 		}
-		if !s.IsZero() && (start.IsZero() || s.Time.Before(*start)) {
+		if held(s) && (start.IsZero() || s.Time.Before(*start)) {
 			*start = s.Time
 		}
 	}
+}
+
+// held reports whether a start time says the container held its devices from that moment.
+//
+// A container the runtime could not start is reported terminated with a start at the Unix epoch, not with none.
+// That is a time before any pod existed, and read as a start it would date the pod's interval from 1970, which the
+// ledger refuses for the whole list.
+func held(t metav1.Time) bool { return t.UnixNano() > 0 }
+
+// unstartedRuns counts the runs a pod's status reports as terminated without ever having started.
+// They hold no time, and the count is reported so that a pod left out for this reason is not left out silently.
+func unstartedRuns(pod *corev1.Pod) int {
+	n := 0
+	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for i := range list {
+			for _, st := range []corev1.ContainerState{list[i].LastTerminationState, list[i].State} {
+				if st.Terminated != nil && !st.Terminated.StartedAt.IsZero() && !held(st.Terminated.StartedAt) {
+					n++
+				}
+			}
+		}
+	}
+	return n
 }
 
 // runsLost reports whether a container has had more runs than its status still shows with a start time.

@@ -275,6 +275,69 @@ grep -q '"image":"'"'"'"$TRITON_IMAGE"'"'"'","command":\["vllm","serve"\]' "$SRC
 	ok "both engines import the hook" || bad "the hook is not mounted and on PYTHONPATH in both engines"
 grep -q '^  local image=$CLIENT_IMAGE$' "$SRC" && ok "the client runs CLIENT_IMAGE" || bad "the client image"
 
+say "the phase reports complete only once a read finds none of its Pods left"
+# The phase's end as triton.sh has it, from the line after the round loop, with k failing every deletion and read.
+# The scorer passes, so only the release can stop the phase.
+awk '/^done$/ { start = NR } { line[NR] = $0 } END { for (i = start + 1; i <= NR; i++) print line[i] }' "$SRC" >"$WORK/tail.sh"
+extract release_cards >"$WORK/release.sh"
+grep -q "^release_cards() {" "$WORK/release.sh" || bad "release_cards was not extracted from $SRC; a release is not confirmed"
+for c in "fail:1" "left:1" "gone:0"; do
+	mode=${c%%:*} want=${c#*:}
+	mkdir -p "$WORK/rel-$mode"
+	MODE=$mode OUT="$WORK/rel-$mode" timeout 60 bash -c '
+		. "$1"
+		NS=gpu-case-engines
+		NODES=(n0 n1)
+		RELEASE_S=4
+		CALL_END=0
+		k() {
+			case "$MODE:$*" in
+				fail:*) return 1 ;;
+				left:*" get pod "*) echo pod/triton ;;
+				*) : ;;
+			esac
+		}
+		log() { echo "$*" >>"$OUT/log"; }
+		python3() { :; }
+		stop() { echo "$*" >"$OUT/STOPPED"; exit 1; }
+		eval "$(cat "$2")"
+	' _ "$WORK/release.sh" "$WORK/tail.sh" >/dev/null 2>&1
+	rc=$?
+	if [[ "$want" == 1 ]]; then
+		((rc != 0)) && [[ -s "$WORK/rel-$mode/STOPPED" ]] && ! grep -q "phase complete" "$WORK/rel-$mode/log" 2>/dev/null &&
+			ok "$mode: the phase stopped and said why: $(head -1 "$WORK/rel-$mode/STOPPED")" ||
+			bad "$mode: the phase ended $rc and logged: $(cat "$WORK/rel-$mode/log" 2>/dev/null)"
+	else
+		((rc == 0)) && grep -q "phase complete" "$WORK/rel-$mode/log" 2>/dev/null &&
+			ok "$mode: a release a read confirmed lets the phase complete" || bad "$mode: the phase ended $rc after a confirmed release"
+	fi
+done
+
+say "a scorer refusal after a confirmed release does not release the cards a second time"
+# stop() releases the cards, and a second release would open another RELEASE_S window past DEADLINE for nothing.
+extract stop >"$WORK/stop.sh"
+grep -q "^stop() {" "$WORK/stop.sh" || bad "stop was not extracted from $SRC"
+mkdir -p "$WORK/rel-score"
+OUT="$WORK/rel-score" timeout 60 bash -c '
+	. "$1"
+	. "$2"
+	NS=gpu-case-engines
+	NODES=(n0 n1)
+	RELEASE_S=4
+	CALL_END=0
+	k() { echo "$*" >>"$OUT/calls"; }
+	log() { echo "$*" >>"$OUT/log"; }
+	python3() { echo "refused: a gate failed" >&2; return 3; }
+	eval "$(cat "$3")"
+' _ "$WORK/release.sh" "$WORK/stop.sh" "$WORK/tail.sh" >/dev/null 2>&1
+rc=$?
+deletes="$(grep -c " delete pod " "$WORK/rel-score/calls" 2>/dev/null)"
+if ((rc != 0)) && grep -q "score_triton_isolate.py exited" "$WORK/rel-score/STOPPED" 2>/dev/null && [[ "$deletes" == 1 ]]; then
+	ok "the refusal stops the phase with the cards released once: $(head -1 "$WORK/rel-score/STOPPED")"
+else
+	bad "after a confirmed release the scorer's refusal ended $rc with $deletes deletion(s): $(cat "$WORK/rel-score/calls" 2>/dev/null)"
+fi
+
 say "the budgets the session and run.sh plan with are the runner's"
 for f in hack/eks-serve/gpu-case/run.sh hack/eks-gitops-session.sh; do
 	if grep -q 'TRITON_ROUNDS' "$f" && grep -q 'triton_const WAIT_READY' "$f" && grep -q 'triton_const ROUND_SETUP' "$f" &&
