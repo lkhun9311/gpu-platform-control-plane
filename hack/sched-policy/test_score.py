@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""The scorer on made-up recordings: what the registration predicts passes, and each way to miss it fails."""
+import contextlib
+import copy
+import io
+import json
+import os
+import tempfile
+import unittest
+
+import arrivals
+import score
+
+RACK = 'couldn\'t assign flavors to pod set main: topology "racks" allows to fit only 1 out of 2 pod(s)'
+OTHER = "couldn't assign flavors to pod set main: flavor b doesn't match node affinity"
+
+
+def workload(t, job, admitted=None, message=None, finished=False, evicted=False, change="MODIFIED"):
+    c = [{"type": "Evicted", "status": "True", "reason": "Preempted", "message": ""}] if evicted else []
+    if admitted is not None:
+        c.append({"type": "Admitted", "status": str(admitted), "reason": "", "message": ""})
+    if message:
+        c.append({"type": "QuotaReserved", "status": "False", "reason": "Pending", "message": message})
+    if finished:
+        c.append({"type": "Finished", "status": "True", "reason": "", "message": ""})
+    return {"t": t, "change": change, "kind": "Workload", "name": job, "job": job, "conditions": c}
+
+
+def pod(uid, job, cards, node, seen, placed, run, end, code=0):
+    e = {"change": "MODIFIED", "kind": "Pod", "uid": uid, "job": job, "cards": cards, "conditions": []}
+    full = [{"type": "PodScheduled", "status": "False", "reason": "", "message": "0/5 nodes are available: 1 Insufficient nvidia.com/gpu"}] if placed - seen > 5 else []
+    return [{**e, "t": seen, "node": None, "state": None, "conditions": full}, {**e, "t": placed, "node": node, "state": None}, {**e, "t": run, "node": node, "state": {"running": {}}},
+            {**e, "t": end, "node": node, "state": {"terminated": {"exitCode": code}}}]
+
+
+def ran(job, seen, admitted, cards, nodes, seconds, placed=1):
+    out = [workload(seen, job)]
+    if admitted > seen:
+        out.append(workload(seen + 0.01, job, message=OTHER))
+    out.append(workload(admitted, job, admitted=True))
+    for i, n in enumerate(nodes):
+        out += pod(f"{job}-{i}", job, cards, n, admitted, admitted + placed, admitted + placed + 1, admitted + placed + 1 + seconds)
+    return out + [workload(admitted + placed + seconds + 2, job, admitted=True, finished=True)]
+
+
+def share(x, y, start=0):
+    """Both tenants keep x and y one-card jobs of 20 s running from START, and the rest wait behind them."""
+    out, n = [], {"x": x, "y": y}
+    for t in "xy":
+        for i in range(36):
+            at = start + 20 * (i // n[t])
+            out += ran(f"{t}{i:02d}", start, at + (0.05 if at == start else 0), 1, [f"b{i % 2}"], 18, placed=0)
+    return out
+
+
+def recording(policy, name):
+    fair, racks, strict = "fair" in policy or policy == "both", policy.startswith(("topology", "both")), policy.endswith("strict")
+    if name == "fragmented":
+        pair = ran("pair", 10, 65 if racks else 10.02, 1, ["r1", "r1"] if racks else ["r1", "r2"], 30)
+        if racks:
+            pair[1:2] = [workload(10.01, "pair", message=RACK), workload(10.02, "pair", message=OTHER)]
+        return ran("wide", 0, 0.02, 3, ["r1", "r2"], 60) + pair + ran("single", 20, 20.02 if racks else 43, 1, ["r1"], 20)
+    if name.startswith("share"):
+        loan = "loan" in name
+        split = ((2, 6) if loan else (3, 5)) if fair else (4, 4)
+        return share(*split, start=10 if loan else 0) + (ran("loan", 0, 0.02, 4, ["r1", "r2"], 150) if loan else [])
+    if name.startswith("overtake"):
+        wait = 30 if strict else 110 if name == "overtake-five" else 20
+        out = ran("whole", 30, 30 + wait, 4, ["r1"], 20, placed=15 if name == "overtake-four" and policy == "quota" else 1)
+        for i, (at, job, *_) in enumerate(arrivals.SEGMENTS[name]):
+            if job != "whole":
+                # In strict order the small jobs that came after the whole one wait behind it.
+                out += ran(job, at, at + 0.02 if not strict or at < 30 else max(at, 61), 1, [f"r{i % 2}"], 24)
+        return out
+    if name == "give-back-singles":
+        out = ran("owner", 30, 30.1, 4, ["r1"], 20, placed=2 if racks else 63)
+        for i in range(8):
+            job, gone = f"b{i}", i < 4
+            out += [workload(0, job), workload(0.1, job, admitted=True), workload(30.1 if gone else 93, job, admitted=not gone, finished=not gone, evicted=gone)]
+            out += pod(job, job, 1, f"r{i // 4 if racks else i % 2}", 0.1, 1, 2, 31 if gone else 92, code=143 if gone else 0)
+            if gone:
+                out += [workload(120, job, admitted=True), workload(215, job, admitted=True, finished=True)] + pod(job + "x", job, 1, "r1", 120, 121, 122, 212)
+        return out
+    out = ran("owner", 30, 30.1, 4, ["r1"], 20) + [workload(0, "borrower"), workload(0.1, "borrower", admitted=True), workload(30.1, "borrower", admitted=False, evicted=True),
+                                                    workload(56, "borrower", admitted=True), workload(150, "borrower", admitted=True, finished=True)]
+    for i in (0, 1):
+        out += pod(f"b{i}", "borrower", 4, f"r{i}", 0.1, 1, 2, 31, code=143) + pod(f"c{i}", "borrower", 4, f"r{i}", 56, 57, 58, 148)
+    return out
+
+
+class Scorer(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.run_dir = self.write("run", lambda p, n, head, events: (head, events))
+
+    def write(self, name, change):
+        root = os.path.join(self.dir.name, name)
+        for p in (*arrivals.POLICIES, *arrivals.STRICT):
+            os.makedirs(os.path.join(root, p))
+            for n in arrivals.segments(p):
+                head = {"segment": n, "policy": p, "end": 260, "stuck": False, "broken_watches": [], "sent": [{"planned": 0, "sent": 0.1, "jobs": []}]}
+                head, events = change(p, n, head, copy.deepcopy(recording(p, n)))
+                with open(os.path.join(root, p, n + ".jsonl"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(json.dumps(x) for x in [head, *sorted(events, key=lambda e: e["t"])]) + "\n")
+        return root
+
+    def score(self, *runs):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = score.main(list(runs))
+        return rc, out.getvalue()
+
+    def refuted(self, change):
+        rc, text = self.score(self.write("changed", change))
+        return rc, text.splitlines()[-1]
+
+    def test_what_is_predicted_holds(self):
+        rc, text = self.score(self.run_dir)
+        self.assertEqual((rc, text.splitlines()[-1]), (0, "predictions refuted: none"), text)
+
+    def test_a_segment_that_is_no_result_is_never_scored(self):
+        for name, bad in (("stuck", {"stuck": True}), ("a watch broke", {"broken_watches": ["Pod"]}), ("an arrival was late", {"sent": [{"planned": 0, "sent": 1.2, "jobs": []}]})):
+            with self.subTest(name):
+                rc, last = self.refuted(lambda p, n, h, e: ({**h, **bad} if (p, n) == ("fair", "share") else h, e))
+                self.assertEqual(rc, 2, last)
+                self.dir.cleanup()
+                os.makedirs(self.dir.name)
+
+    def test_a_share_without_work_waiting_is_no_result(self):
+        rc, last = self.refuted(lambda p, n, h, e: (h, [x if x["kind"] == "Pod" or not x["job"].startswith("y") or n != "share" else {**x, "t": min(x["t"], 24)} for x in e]))
+        self.assertEqual(rc, 2, last)
+        self.assertIn("no job waiting", last)
+
+    def one(self, policy, segment, make):
+        return lambda p, n, h, e: (h, make(e) if (p, n) == (policy, segment) else e)
+
+    def test_each_prediction_can_be_refuted(self):
+        def swap(job, new):
+            return lambda e: [x for x in e if x["job"] != job] + new
+        lasting = ran("pair", 10, 65, 1, ["r1", "r1"], 30)
+        lasting[1:2] = [workload(10.01, "pair", message=RACK), workload(40, "pair", message=OTHER)]
+        cases = {
+            1: self.one("topology", "fragmented", swap("single", ran("single", 20, 40, 1, ["r1"], 20))),
+            2: self.one("both", "fragmented", swap("pair", lasting)),
+            3: self.one("fair", "share", lambda e: share(4, 4)),
+            4: self.one("both", "share-with-idle-loan", lambda e: [x for x in e if x["job"] == "loan"] + share(4, 4, start=10)),
+            5: self.one("fair", "overtake-five", swap("whole", ran("whole", 30, 60, 4, ["r1"], 20))),
+            6: self.one("topology", "overtake-four", swap("whole", ran("whole", 30, 50, 4, ["r1"], 20, placed=9))),
+            7: self.one("quota", "give-back", swap("owner", ran("owner", 30, 45, 4, ["r1"], 20))),
+            8: self.one("fair", "give-back-singles", swap("owner", ran("owner", 30, 30.1, 4, ["r1"], 20))),
+        }
+        for n, change in cases.items():
+            with self.subTest(prediction=n):
+                rc, last = self.score(self.write(f"case{n}", change))[0], None
+                text = self.score(os.path.join(self.dir.name, f"case{n}"))[1]
+                last = text.splitlines()[-1]
+                self.assertEqual((rc, last), (1, f"predictions refuted: {n}"), text)
+
+    def test_the_charge_without_a_place_is_asked_of_one_run_in_two(self):
+        quick = self.one("quota", "overtake-four", lambda e: [x for x in e if x["job"] != "whole"] + ran("whole", 30, 50, 4, ["r1"], 20))
+        once, twice = self.write("once", quick), self.write("twice", quick)
+        self.assertEqual(self.score(self.run_dir, once)[0], 0)
+        self.assertEqual(self.score(once, twice)[0], 1)
+
+    def test_the_overtaken_job_must_have_been_servable(self):
+        """Four small jobs that hold both nodes for long would keep it waiting in any order, and that is no starvation."""
+        long = self.one("both", "overtake-five", lambda e: [{**x, "t": x["t"] + 60} if x["kind"] == "Pod" and x["job"] in ("s04", "s05") and (x["state"] or {}).get("terminated") else x for x in e])
+        rc, text = self.score(self.write("held", long))
+        self.assertEqual((rc, text.splitlines()[-1]), (1, "predictions refuted: 5"), text)
+
+    def test_a_recording_with_a_gap_is_no_result(self):
+        rc, last = self.refuted(self.one("quota", "give-back", lambda e: [x for x in e if not (x["kind"] == "Pod" and x["job"] == "owner" and (x["state"] or {}).get("terminated"))]))
+        self.assertEqual(rc, 2, last)
+        rc, text = self.score(self.write("unheard", self.one("quota", "give-back", lambda e: [x for x in e if x["kind"] != "Pod" or x["job"] != "owner"])))
+        self.assertEqual(rc, 2, text)
+
+    def test_an_event_heard_far_from_its_own_time_is_no_result(self):
+        def late(p, n, h, e):
+            for x in e:
+                if (p, n) == ("fair", "fragmented") and x["kind"] == "Pod" and x["job"] == "wide" and (x["state"] or {}).get("running") is not None:
+                    x["state"] = {"running": {"startedAt": "1970-01-01T00:16:40Z"}}
+                    x["t"] = 9
+            return {**h, "start": 1000.0}, e
+        rc, last = self.refuted(late)
+        self.assertEqual(rc, 2, last)
+
+    def test_the_share_kueue_reports_is_shown(self):
+        shares = [{"t": 1, "change": "MODIFIED", "kind": "ClusterQueue", "name": n, "share": v, "usage": None} for n, v in (("x", 63), ("y", 42))]
+        text = self.score(self.write("shares", self.one("fair", "share", lambda e: e + shares)))[1]
+        self.assertRegex(text, r"fair share: x had 0\.375 of the card time, \d+% of the cards in use, weighted share 63 for x and 42 for y")
+
+    def test_a_changed_order_is_listed(self):
+        def later(e):
+            return [x for x in e if x["job"] != "s05"] + ran("s05", 30, 37, 1, ["r2"], 24)
+        other = self.write("other", self.one("quota", "overtake-four", later))
+        text = self.score(self.run_dir, other)[1]
+        self.assertIn("quota overtake-four: ", text)
+        self.assertIn("places differ", text)
+        self.assertIn("fair overtake-four: the same", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
