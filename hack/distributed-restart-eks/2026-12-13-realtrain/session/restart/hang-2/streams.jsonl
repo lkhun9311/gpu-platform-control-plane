@@ -1,0 +1,4 @@
+{"uid": "d9ae877b-7d40-4cb7-be8b-7a334451dc6c", "stream": 1, "exit": 0, "at": "2026-12-13T03:05:46.490436310Z", "container": "terminated", "exit_code": 134, "reason": "Error", "started_at": "2026-12-13T03:03:54Z", "finished_at": "2026-12-13T03:05:45Z"}
+{"uid": "c39bd348-c773-4de2-b205-3c008e867eaf", "stream": 1, "exit": 0, "at": "2026-12-13T03:05:49.303059575Z", "container": "gone"}
+{"uid": "b770aa94-9830-4d1f-8991-ee3dd6b087cb", "stream": 1, "exit": 0, "at": "2026-12-13T03:06:52.053028461Z", "container": "terminated", "exit_code": 0, "reason": "Completed", "started_at": "2026-12-13T03:05:51Z", "finished_at": "2026-12-13T03:06:51Z"}
+{"uid": "0b005cc0-4097-41b1-8eb3-8698d060cff4", "stream": 1, "exit": 0, "at": "2026-12-13T03:06:52.090118027Z", "container": "terminated", "exit_code": 0, "reason": "Completed", "started_at": "2026-12-13T03:05:51Z", "finished_at": "2026-12-13T03:06:51Z"}
