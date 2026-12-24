@@ -317,14 +317,18 @@ k -n "$SERVE_NS" get resourcequota -o yaml >"$OUT/resourcequotas.yaml"
 log "collector"
 # The collector is the study's own Pod, so the study removes it on every exit, a stop included, rather than leaving a
 # whole CPU taken on the node for whatever runs after it.
+# It carries this run's label, because another study may own a Pod of this name, and that one is not ours to delete.
+COLLECTOR_RUN="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 trap release_collector EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
-cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod"
+# Created and not applied: apply would take over a collector that is already there.
+cat <<EOF | k create -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod (one of that name may belong to another study)"
 apiVersion: v1
 kind: Pod
 metadata:
   name: collector
   namespace: $COLLECTOR_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 spec:
   restartPolicy: Never
   terminationGracePeriodSeconds: 1
