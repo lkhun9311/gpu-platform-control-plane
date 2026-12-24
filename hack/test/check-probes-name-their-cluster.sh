@@ -187,6 +187,9 @@ probe "$N" KCTX=kind-alt NODE=alt-worker2 STUB_NODE_CLUSTER=alt
 execs=$(grep -c '^docker exec' "$CALLS"); ours=$(grep -c '^docker exec alt-worker2 ' "$CALLS")
 [[ "$execs" -gt 0 && "$execs" == "$ours" ]] && ok "with another kind context every docker exec goes to the node named, and none to a node of the default cluster" || bad "another context: $ours of $execs docker exec call(s) name alt-worker2: $(grep '^docker exec' "$CALLS" | tr '\n' ';')"
 
+probe "$N" KCTX=kind-alt CLUSTER=platform STUB_NODE_CLUSTER=platform
+[[ $rc != 0 ]] && ! grep -q '^docker' "$CALLS" && ok "the node probe refuses a CLUSTER that is not the context's" || bad "CLUSTER against the context: exit $rc, docker: $(grep '^docker' "$CALLS" | tr '\n' ';')"
+
 # --- the SLO lab reads the reused cluster's kubeconfig before it writes to it
 mkdir -p "$W/slo/hack"; cp -r hack/slo-autoscaling.sh hack/lib "$W/slo/hack/"
 CALLS="$W/calls"; : >"$CALLS"

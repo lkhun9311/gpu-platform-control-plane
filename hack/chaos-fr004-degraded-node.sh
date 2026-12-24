@@ -34,7 +34,9 @@ NODE=${NODE:-platform-worker2}
 # kind names a cluster's context kind-<cluster> and each node's container after the node.
 # The fault used to go to <CLUSTER>-worker2 first, so with another context it could stop a kubelet in a cluster
 # other than the one every check here reads.
-CLUSTER=${CLUSTER:-${KCTX#kind-}}
+# So the name comes from the context alone, and a CLUSTER that says otherwise is refused.
+[ -z "${CLUSTER:-}" ] || [ "$CLUSTER" = "${KCTX#kind-}" ] || { echo "ABORT: CLUSTER is $CLUSTER and the context is $KCTX" >&2; exit 1; }
+CLUSTER=${KCTX#kind-}
 SYS=${SYS:-gpu-platform-control-plane-system}
 TAINT_KEY=${TAINT_KEY:-platform.lkhun9311.github.io/unhealthy}
 OUT=${OUT:-./ex/chaos-fr004.json}

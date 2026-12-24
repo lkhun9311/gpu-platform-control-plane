@@ -33,6 +33,7 @@ printf '#!/usr/bin/env bash\necho "kubectl $*" >>"%s/calls"\nexit 0\n' "$W" >"$F
 cat >"$F/bin/terraform" <<STUB
 #!/usr/bin/env bash
 echo "terraform \$*" >>"$W/calls"
+[[ -n "\${STUB_NO_INIT:-}" && " \$* " == *" init "* ]] && exit 1
 case " \$* " in *" destroy "*) : >"$W/destroyed" ;; esac
 exit 0
 STUB
@@ -41,6 +42,7 @@ cat >"$F/bin/aws" <<STUB
 echo "aws \$*" >>"$W/calls"
 case "\$1" in
   resourcegroupstaggingapi)
+    [[ -n "\${STUB_NO_TAGS:-}" ]] && exit 254
     printf 'arn:aws:lambda:stub:function:kept-by-bootstrap'
     [[ -n "\${STUB_LEFTOVER:-}" && -e "$W/destroyed" ]] && printf '\tarn:aws:ec2:stub:natgateway/left-behind'
     echo ;;
@@ -73,6 +75,16 @@ runbook() {
   (cd "$F" && env -u M5A_TTL_MINUTES -u M5A_CLUSTER -u AWS_REGION LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV=/nonexistent M5A_CONFIRM=yes \
     M5A_EVIDENCE_DIR="$W/evidence" PATH="$F/bin:$PATH" bash hack/m5a-ephemeral-runbook.sh >"$W/run.log" 2>&1)
 }
+# A run that stops before its apply has nothing to destroy, so it must leave no destroy waiting either.
+for stop in STUB_NO_TAGS STUB_NO_INIT; do
+  rm -f "$W/killswitch-program"
+  export "$stop=1"; runbook; rc=$?; unset "$stop"
+  if [[ $rc != 0 && ! -e "$W/killswitch-program" ]] && ! grep -q ' apply ' "$W/calls"; then
+    ok "a runbook stopped by $stop applied nothing and armed no kill switch"
+  else
+    bad "a runbook stopped by $stop exited $rc, kill switch armed: $([[ -e "$W/killswitch-program" ]] && echo yes || echo no)"
+  fi
+done
 # The leftover scenario runs first, so the call log and the kill switch's program read below are the clean run's.
 STUB_LEFTOVER=1 runbook; rc=$?
 if [[ $rc != 0 ]] && grep -q 'left-behind' "$W/evidence/tagged-resources-left-over.txt" && ! grep -q 'kept-by-bootstrap' "$W/evidence/tagged-resources-left-over.txt"; then

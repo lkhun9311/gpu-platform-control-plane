@@ -79,12 +79,25 @@ git archive "$DEPLOYED_REV" config | tar -x -C "$DEPLOYED" || die "could not rea
 OPERATOR_IMAGE="$(deploy_pin_read <"$DEPLOYED/$DEPLOY_PIN_OPERATOR_FILE")" || die "the deploy branch pins no operator image"
 log "preflight: deploying $DEPLOYED_REV, operator ${OPERATOR_IMAGE#*@}"
 
+# Every step that can fail before the apply comes before the kill switch is armed.
+# A run that stopped in between would leave a destroy waiting for whatever cluster the shared state holds by then.
+mkdir -p "$EVIDENCE_DIR"
+# What already carries the project tag, read before anything is created.
+# The bootstrap root stays, and its resources carry the same tag, so an empty list afterwards is not what a clean teardown looks like.
+tagged() {
+  aws resourcegroupstaggingapi get-resources --region "$REGION" \
+    --tag-filters "Key=project,Values=gpu-platform-control-plane" \
+    --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n' | sed '/^$/d' | LC_ALL=C sort
+}
+tagged > "$EVIDENCE_DIR/tagged-resources-before-apply.txt" || die "could not list the tagged resources that exist before the apply"
+
+terraform -chdir="$CLUSTER_DIR" init -input=false || die "cluster init"
+
 # --- Independent TTL kill switch ------------------------------------------------------------------
 #
 # A detached watchdog destroys the cluster after TTL_MINUTES no matter what happens to this script.
 
 KILL_LOG="$EVIDENCE_DIR/ttl-kill-switch.log"
-mkdir -p "$EVIDENCE_DIR"
 log "arming independent TTL kill switch: force-destroy in ${TTL_MINUTES}m (log: $KILL_LOG)"
 nohup bash -c "
   sleep $(( TTL_MINUTES * 60 ))
@@ -98,18 +111,8 @@ cleanup_killswitch() { kill "$KILL_PID" 2>/dev/null && log "disarmed TTL kill sw
 
 # --- Apply ----------------------------------------------------------------------------------------
 
-# What already carries the project tag, read before anything is created.
-# The bootstrap root stays, and its resources carry the same tag, so an empty list afterwards is not what a clean teardown looks like.
-tagged() {
-  aws resourcegroupstaggingapi get-resources --region "$REGION" \
-    --tag-filters "Key=project,Values=gpu-platform-control-plane" \
-    --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n' | sed '/^$/d' | LC_ALL=C sort
-}
-tagged > "$EVIDENCE_DIR/tagged-resources-before-apply.txt" || die "could not list the tagged resources that exist before the apply"
-
 start=$(date +%s)
 log "apply: cluster (VPC, EKS, CPU node group)"
-terraform -chdir="$CLUSTER_DIR" init -input=false || die "cluster init"
 terraform -chdir="$CLUSTER_DIR" apply -auto-approve -var="region=$REGION" || die "cluster apply"
 apply_secs=$(( $(date +%s) - start ))
 log "apply complete in ${apply_secs}s"
