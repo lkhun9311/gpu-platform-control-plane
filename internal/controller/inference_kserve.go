@@ -175,6 +175,50 @@ func (r *InferenceDeploymentReconciler) reconcileKServe(ctx context.Context, inf
 	return reconcile.Result{}, nil
 }
 
+// setPredictorReplicas writes a fixed replica count into a predictor.
+func setPredictorReplicas(pred map[string]any, n int32) {
+	// min equal to max with no autoscaler is a fixed count, so KServe never scales the engine to zero on its own.
+	pred["minReplicas"] = int64(n)
+	// KServe's webhook decodes maxReplicas into an int with omitempty, so a zero is stored as absent.
+	// Written back as zero it would differ from the stored copy on every reconcile, and with no autoscaler minReplicas alone sets the count.
+	if n > 0 {
+		pred["maxReplicas"] = int64(n)
+	} else {
+		delete(pred, "maxReplicas")
+	}
+}
+
+// shrinkRefusedKServe is shrinkRefused for the InferenceService of the KServe backend.
+func (r *InferenceDeploymentReconciler) shrinkRefusedKServe(ctx context.Context, infd *platformv1.InferenceDeployment) error {
+	// Without the flag the manager does not watch InferenceServices, and the cluster may not have the type.
+	if !r.KServeEnabled {
+		return nil
+	}
+	isvc := newInferenceService()
+	if err := r.Get(ctx, client.ObjectKeyFromObject(infd), isvc); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if owned, err := controlledBy(isvc, infd, r.Scheme); err != nil || !owned {
+		return err
+	}
+	pred, ok, err := unstructured.NestedMap(isvc.Object, "spec", "predictor")
+	if err != nil || !ok {
+		return err
+	}
+	if have, ok, err := unstructured.NestedInt64(pred, "minReplicas"); err != nil || !ok || have <= int64(infd.Spec.Replicas) {
+		return err
+	}
+	base := isvc.DeepCopy()
+	setPredictorReplicas(pred, infd.Spec.Replicas)
+	if err := unstructured.SetNestedMap(isvc.Object, pred, "spec", "predictor"); err != nil {
+		return err
+	}
+	if err := r.Patch(ctx, isvc, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("scale down refused inferenceservice %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	return nil
+}
+
 // mutateInferenceService sets only the fields this controller manages on the InferenceService.
 //
 // The Pod is rendered by mutateDeployment onto a scratch Deployment and moved into the predictor, so both backends run the same container, arguments, probes and GPU request.
@@ -214,15 +258,7 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 	_, hasRenderedAdmission := storedAnnotations[admissionAnnotation]
 	// Engine-sized memory is residue only while stored engine markers prove this reconcile is removing an engine rendering.
 	engineResidue := infd.Spec.Engine == nil && (hasRenderedEngine || hasRenderedAdmission)
-	// min equal to max with no autoscaler is a fixed count, so KServe never scales the engine to zero on its own.
-	pred["minReplicas"] = int64(infd.Spec.Replicas)
-	// KServe's webhook decodes maxReplicas into an int with omitempty, so a zero is stored as absent.
-	// Written back as zero it would differ from the stored copy on every reconcile, and with no autoscaler minReplicas alone sets the count.
-	if infd.Spec.Replicas > 0 {
-		pred["maxReplicas"] = int64(infd.Spec.Replicas)
-	} else {
-		delete(pred, "maxReplicas")
-	}
+	setPredictorReplicas(pred, infd.Spec.Replicas)
 	// The engine's template annotations reach the Pod, where engineInForce reads the admission it was rendered for.
 	if len(tpl.Annotations) > 0 {
 		ann := map[string]any{}
@@ -245,6 +281,14 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 		pred["affinity"] = toUnstructured(tpl.Spec.Affinity)
 	} else {
 		delete(pred, "affinity")
+	}
+	// The container below carries the drain's preStop sleep, and the sleep runs inside the Pod's grace period.
+	// Without the longer grace the template sets beside it, the default 30s ends with the sleep and the server is
+	// killed with no time to finish its requests.
+	if g := tpl.Spec.TerminationGracePeriodSeconds; g != nil {
+		pred["terminationGracePeriodSeconds"] = *g
+	} else {
+		delete(pred, "terminationGracePeriodSeconds")
 	}
 
 	c := tpl.Spec.Containers[0]
@@ -404,6 +448,11 @@ func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.Infere
 		}
 	}
 	gs := dep.Spec.Template.Spec
+	// A predictor still on the default grace would be killed at the end of its drain, so it is not the rendering.
+	if w := want.Spec.TerminationGracePeriodSeconds; w != nil &&
+		(gs.TerminationGracePeriodSeconds == nil || *gs.TerminationGracePeriodSeconds != *w) {
+		return false
+	}
 	if !equality.Semantic.DeepEqual(gs.Tolerations, want.Spec.Tolerations) || !equality.Semantic.DeepEqual(gs.Affinity, want.Spec.Affinity) {
 		return false
 	}

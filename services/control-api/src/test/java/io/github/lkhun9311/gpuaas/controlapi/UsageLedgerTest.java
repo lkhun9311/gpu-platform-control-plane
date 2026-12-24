@@ -316,6 +316,20 @@ class UsageLedgerTest extends PostgresTest {
         return new UsagePuller(props, client, ledger, marks, Clock.fixed(now.toInstant(), ZoneOffset.UTC));
     }
 
+    /**
+     * A window is half-open: a record that ended exactly at its end belongs to the next window and to that one only.
+     * With a closed end two adjacent windows would both count it, and a tenant's hours would sum to more than its day.
+     */
+    @Test
+    void aRecordEndingExactlyAtAWindowsEndCountsInTheNextWindowOnly() {
+        String tenant = "edge-" + UUID.randomUUID();
+        OffsetDateTime edge = T0.plusDays(40);
+        ledger.append("edge-src", UUID.randomUUID().toString(), List.of(row(1, tenant, 3, 5, edge)));
+
+        assertThat(ledger.totals(tenant, edge.minusHours(1), edge).requests()).isEqualTo(0);
+        assertThat(ledger.totals(tenant, edge, edge.plusHours(1)).requests()).isEqualTo(1);
+    }
+
     static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {
         return new GatewayLedger.Row(seq, UUID.randomUUID().toString(), "rid-" + seq, tenant, "m", 200, "completed", "",
                 "engine_final", in, out, 0, null, "", ended.minusSeconds(1).toString(), ended.toString());

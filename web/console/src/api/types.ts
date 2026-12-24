@@ -15,7 +15,7 @@ export interface Deployment {
   model: string;
   generation: number;
   observedGeneration: number;
-  // Null under an External replicas owner, whose target lives on the Deployment the autoscaler scales and not here.
+  // Null under an External replicas owner or spec.autoscaling, whose target lives on the Deployment the autoscaler scales and not here.
   desiredReplicas: number | null;
   readyReplicas: number;
   engineProfile: string | null;

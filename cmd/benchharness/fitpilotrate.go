@@ -170,6 +170,16 @@ func simulateStaticAdmitted(cs []fitContender, r float64) int64 {
 	return admitted
 }
 
+// eachRow calls fn on every row and stops at the first error.
+func eachRow(rows []bench.RawRow, fn func(bench.RawRow) error) error {
+	for _, r := range rows {
+		if err := fn(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // loadFitCell joins a P cell's contender rows to its gateway record.
 func loadFitCell(rawPath, recordPath string) (fitCell, error) {
 	fc := fitCell{name: rawPath}
@@ -200,18 +210,25 @@ func loadFitCell(rawPath, recordPath string) (fitCell, error) {
 	if dup > 0 {
 		return fc, fmt.Errorf("%s holds %d request ID(s) with more than one done line, so a contender's decision is ambiguous", recordPath, dup)
 	}
+	// The reader report uses, so a recording its own completion record calls incomplete, or one changed after it was finalized, is refused here too.
+	rows, err := readRawEvidence(rawPath)
+	if err != nil {
+		return fc, err
+	}
 	var missing, undecided []string
-	if err := eachJSONLine(rawPath, func(b []byte) error {
-		var row bench.RawRow
-		if err := json.Unmarshal(b, &row); err != nil {
-			return err
-		}
+	seen := map[string]bool{}
+	if err := eachRow(rows, func(row bench.RawRow) error {
 		if row.Tenant == pilotPremiumTenant {
 			return nil
 		}
 		if row.RequestID == "" || row.PromptLenChars <= 0 || row.ExactInputTokens <= 0 {
 			return fmt.Errorf("contender row %d lacks its request ID, prompt length or exact token count", row.Index)
 		}
+		// A row written twice would be offered, admitted and replayed through the simulated bucket twice.
+		if seen[row.RequestID] {
+			return fmt.Errorf("contender request ID %q occurs more than once", row.RequestID)
+		}
+		seen[row.RequestID] = true
 		g, ok := dones[row.RequestID]
 		switch {
 		case !ok:

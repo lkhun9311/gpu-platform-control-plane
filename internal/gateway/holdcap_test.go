@@ -58,12 +58,42 @@ var _ = Describe("readRequestMeta's stream and choices", func() {
 		Entry("both absent", ``, false, 1),
 		Entry("streaming, two choices", `,"stream":true,"n":2`, true, 2),
 		Entry("stream false", `,"stream":false`, false, 1),
-		Entry("stream as a string", `,"stream":"true"`, false, 1),
+		Entry("stream null", `,"stream":null`, false, 1),
 		Entry("n null", `,"n":null`, false, 1),
 		Entry("n written as a float", `,"n":2.0`, false, 2),
 		Entry("n fractional", `,"n":1.5`, false, 0),
 		Entry("n as a string", `,"n":"2"`, false, 0),
 	)
+})
+
+// A lax boolean field reads 1, "true" and "yes" as true, so an engine could stream what the gateway took for a single response.
+// Mutation that turns this red: drop the isJSONBoolOrNull check in readRequestMeta.
+var _ = Describe("readRequestMeta's refusal of a stream field that is not a boolean", func() {
+	DescribeTable("refuses the body",
+		func(value string) {
+			body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":` + value + `}`
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+			_, _, err := readRequestMeta(r, false)
+			Expect(err).To(MatchError(ErrStreamNotBoolean))
+			Expect(requestMetaStatus(err)).To(Equal(http.StatusBadRequest))
+		},
+		Entry("a number", `1`),
+		Entry("a float", `1.0`),
+		Entry("a string", `"true"`),
+		Entry("another string", `"yes"`),
+		Entry("an array", `[true]`),
+		Entry("an object", `{}`),
+	)
+
+	// internal/bench reads 422 as a refusal before admission, so the profile's answer to the same body must not become 400.
+	// Mutation that turns this red: run the stream check ahead of checkBenchmarkProfile.
+	It("leaves the benchmark profile's own refusal in place", func() {
+		body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":1,"stream_options":{"include_usage":true}}`
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		_, _, err := readRequestMeta(r, true)
+		Expect(err).To(MatchError(ErrProfileViolation))
+		Expect(requestMetaStatus(err)).To(Equal(http.StatusUnprocessableEntity))
+	})
 })
 
 var _ = Describe("the backend admission gauge", func() {

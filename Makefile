@@ -303,6 +303,8 @@ GOVULNCHECK_VERSION ?= v1.8.0
 # when it drifts. It drifted once already: this line sat at 1.9.8 while the roots moved to
 # `required_version = ">= 1.10"` for use_lockfile, and `make infra-validate` refused every root in CI.
 TERRAFORM_VERSION ?= 1.16.0
+# From the release's terraform_$(TERRAFORM_VERSION)_SHA256SUMS; a version bump changes both lines.
+TERRAFORM_SHA256 ?= 41d05b927aa174f15d1228c4eba832a323b716c68b415ef5a00179f46cc602d3
 ACTIONLINT_VERSION ?= v1.7.7
 # The release tarball's sha256, from that release's sha256sums.txt, so a replaced asset fails the download.
 PROMETHEUS_VERSION ?= 2.55.1
@@ -388,8 +390,10 @@ $(TERRAFORM): $(LOCALBIN)
 	@# existing bin/terraform at 1.9.8, so `make infra-validate` kept refusing every root locally while CI --
 	@# which starts with an empty bin/ -- passed.
 	@"$(TERRAFORM)" version 2>/dev/null | head -1 | grep -qx "Terraform v$(TERRAFORM_VERSION)" || { \
+		set -e; \
 		echo "Downloading terraform $(TERRAFORM_VERSION)"; \
 		curl -fsSL "https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_linux_amd64.zip" -o "$(LOCALBIN)/terraform.zip"; \
+		echo "$(TERRAFORM_SHA256)  $(LOCALBIN)/terraform.zip" | sha256sum -c --quiet -; \
 		unzip -o "$(LOCALBIN)/terraform.zip" -d "$(LOCALBIN)" >/dev/null; \
 		rm -f "$(LOCALBIN)/terraform.zip"; \
 	}
@@ -428,6 +432,12 @@ monitoring: promtool gateway-monitoring ## Check every alert rule file, the rule
 
 # A second prerequisite line and not an edit of the long one below, which open pull requests also change.
 infra-validate: monitoring
+
+.PHONY: gitops-monitoring
+gitops-monitoring: kustomize ## Check by rendering that the operator Argo CD deploys can be scraped and that no Application path renders into the placeholder namespace.
+	@# hack/check-webhook-overlay.sh ran from no target, and had stopped starting once the render outgrew one argument.
+	@# This runs it for both overlays, and holds the GitOps operator to the manager and metrics Service of config/default.
+	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-gitops-monitoring.sh
 
 .PHONY: actionlint
 actionlint: $(ACTIONLINT) ## Download actionlint locally if necessary.
@@ -491,6 +501,8 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	python3 -m unittest experiments/gateway-replica-limit/test_score.py
 	python3 -m unittest hack/gateway-ha/test_score.py
 	python3 -m unittest experiments/mlops-lineage/test_score.py
+	python3 -m unittest experiments/checkpoint-resume/test_score.py
+	python3 -m unittest hack/slo-autoscaling/test_analyze.py
 	python3 -m unittest hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
 	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py hack/eks-serve/gpu-case/test_score_triton_isolate.py \
 		hack/eks-serve/gpu-case/test_bench_client_patch.py hack/eks-serve/gpu-case/test_score_triton.py
@@ -538,6 +550,9 @@ session-refusals: ## Check what gpu-session.sh refuses before it spends anything
 	bash hack/test/check-lost-launch-record.sh
 	@# The README count gate took a skipped test for an executed one, and only the real suite ever reached it.
 	bash hack/test/check-control-api-test-count.sh
+	@# Two more runners had the same kind of test and no target ran it; both drive their session against a fake aws.
+	bash hack/gpu-kit-session-test.sh
+	bash hack/version-readiness-session-test.sh
 
 .PHONY: session-manifest
 session-manifest: ## Check that a campaign leaves an attempt history.
@@ -547,7 +562,7 @@ session-manifest: ## Check that a campaign leaves an attempt history.
 	bash hack/test/check-gpu-deadline-is-released.sh
 
 .PHONY: spot-lifecycle
-spot-lifecycle: ## Replay every paid runner against recording stubs and diff the call transcripts.
+spot-lifecycle: kustomize ## Replay every paid runner against recording stubs and diff the call transcripts.
 	@# Four golden suites existed and nothing ran them, which is how the thing they guard came back.
 	@#
 	@# They pin the parts of a paid session that spend money when they break -- launch arguments, zone retry,
@@ -568,6 +583,9 @@ spot-lifecycle: ## Replay every paid runner against recording stubs and diff the
 	if [ "$$fail" != "0" ]; then echo "spot-lifecycle: a runner's recorded behaviour changed" >&2; exit 1; fi
 	@# The transcripts pin that the bucket calls name an owner, and this pins what the helpers do with a wrong one.
 	bash hack/test/check-session-secrets-and-bucket.sh
+	@# The goldens pin the bring-up's text, not whether it works: they held a sed that matched no line of the file it edits.
+	@# This runs the queuelab runner's repointing block against the committed kustomization and renders the result.
+	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-queuelab-repoint.sh
 
 .PHONY: harness-check
 harness-check: terraform kustomize ## Run the self-contained test harnesses under hack/test/ that need no cluster.
@@ -630,7 +648,7 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 	bash hack/test/check-buyers-need-confirmation.sh
 
 .PHONY: infra-validate
-infra-validate: terraform kustomize actionlint shell-check gateway-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
+infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gitops-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
 	@# Each root is validated in a throwaway TF_DATA_DIR, and the loop stops at the first failure.
 	@#
 	@# Two defects lived in the previous three lines. The first: `-backend=false` does not mean "no backend".
@@ -690,6 +708,9 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring sc
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
 	"$(ACTIONLINT)" -color
+	@# The image build's lookup before it pushes an immutable tag, against stubs, and the push role's grant for it.
+	@# actionlint reads the workflow's syntax; this runs the two build steps it holds.
+	bash hack/test/check-ci-image-lookup.sh
 
 .PHONY: docs-check
 docs-check: ## Check that every name the published docs put in backticks exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.

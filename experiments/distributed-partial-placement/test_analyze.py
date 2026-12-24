@@ -7,7 +7,9 @@ The fixtures are a rehearsal on a 200 s window, so they are scored with window=2
     python3 -m unittest experiments/distributed-partial-placement/test_analyze.py
 """
 
+import contextlib
 import gzip
+import io
 import json
 import os
 import shutil
@@ -797,6 +799,62 @@ class AfterFix(Fixture):
                      if (r.get("object") or {}).get("metadata", {}).get("uid") == "witness-wl"
                      and r["arrived"].startswith("2026-10-21T06:43:52.491") else r)
         self.assertTrue(any("held quota with the job" in p for p in self.run_(self.RT).witness_problems()))
+
+
+class RegisteredRuns(unittest.TestCase):
+    """A registered run that is absent is void, because the loop over runs/ has no rule an absent run can fail."""
+
+    STUDY = os.path.join(HERE, "..", "..", "hack", "distributed-partial-placement-20261021T065335Z")
+
+    def score(self, out):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = analyze.main([out])
+        return rc, buf.getvalue()
+
+    def study(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "study")
+        shutil.copytree(self.STUDY, out)
+        return out
+
+    def test_the_committed_study_has_all_eight(self):
+        rc, text = self.score(self.STUDY)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("VOID", text)
+
+    def test_a_missing_registered_run_is_void(self):
+        out = self.study()
+        gone = [d for d in sorted(os.listdir(os.path.join(out, "runs")))
+                if slurp(os.path.join(out, "runs", d, "run.txt")).split()[:3] == ["off", "late", "2"]]
+        self.assertEqual(len(gone), 1)
+        shutil.rmtree(os.path.join(out, "runs", gone[0]))
+        rc, text = self.score(out)
+        self.assertEqual(rc, 1)
+        self.assertIn("== off late 2\nVOID: the registered run is absent", text)
+        self.assertIn("1 registered run(s) void", text)
+
+    def test_a_witness_run_the_study_planned_is_expected(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "study")
+        shutil.copytree(os.path.join(HERE, "..", "..", "hack", "distributed-partial-placement-20261023T011849Z"), out)
+        for d in sorted(os.listdir(os.path.join(out, "runs"))):
+            if slurp(os.path.join(out, "runs", d, "run.txt")).split()[1] == "witness":
+                shutil.rmtree(os.path.join(out, "runs", d))
+        rc, text = self.score(out)
+        self.assertEqual(rc, 1)
+        self.assertIn("== ready-timeout witness 1\nVOID: the registered run is absent", text)
+        self.assertIn("2 registered run(s) void", text)
+
+    def test_no_run_at_all_is_void(self):
+        out = self.study()
+        shutil.rmtree(os.path.join(out, "runs"))
+        os.makedirs(os.path.join(out, "runs"))
+        rc, text = self.score(out)
+        self.assertEqual(rc, 1)
+        self.assertIn("holds no run", text)
 
 
 if __name__ == "__main__":

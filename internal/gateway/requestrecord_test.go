@@ -15,10 +15,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("contentWatcher", func() {
+var _ = Describe("deltaWatcher", func() {
 	// Mutation that turns this red: drop the closing-quote check, so the role frame's empty content counts.
 	It("does not count the role frame's empty content", func() {
-		var c contentWatcher
+		var c deltaWatcher
 		Expect(c.observe([]byte(`data: {"choices":[{"delta":{"role":"assistant","content":""}}]}` + "\n\n"))).To(BeFalse())
 		Expect(c.observe([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))).To(BeTrue())
 		Expect(c.observe([]byte(`data: {"choices":[{"delta":{"content":"again"}}]}`+"\n\n"))).To(BeFalse(), "only the first one")
@@ -28,7 +28,7 @@ var _ = Describe("contentWatcher", func() {
 	It("finds a marker split across chunks, at every split point", func() {
 		frame := `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"
 		for i := 1; i < len(frame); i++ {
-			var c contentWatcher
+			var c deltaWatcher
 			first := c.observe([]byte(frame[:i]))
 			second := c.observe([]byte(frame[i:]))
 			Expect(first || second).To(BeTrue(), "split at %d", i)
@@ -40,12 +40,12 @@ var _ = Describe("contentWatcher", func() {
 	It("finds content written with JSON whitespace around the colon, across every split", func() {
 		frame := `data: {"choices": [{"delta": {"content" :  "x"}}]}` + "\n\n"
 		for i := 1; i < len(frame); i++ {
-			var c contentWatcher
+			var c deltaWatcher
 			first := c.observe([]byte(frame[:i]))
 			second := c.observe([]byte(frame[i:]))
 			Expect(first || second).To(BeTrue(), "split at %d", i)
 		}
-		var c contentWatcher
+		var c deltaWatcher
 		Expect(c.observe([]byte(`{"delta": {"role": "assistant", "content": ""}}`))).To(BeFalse())
 		Expect(c.observe([]byte(`{"delta": {"content": null}}`))).To(BeFalse())
 	})
@@ -56,7 +56,7 @@ var _ = Describe("contentWatcher", func() {
 		for _, end := range []string{"\r\n\r\n", "\r\r", "\r\n\n", "\n\r\n"} {
 			frame := `data: {"choices":[{"delta":{"content":"x"}}]}` + end
 			for i := 1; i < len(frame); i++ {
-				var c contentWatcher
+				var c deltaWatcher
 				first := c.observe([]byte(frame[:i]))
 				second := c.observe([]byte(frame[i:]))
 				Expect(first || second).To(BeTrue(), "ending %q split at %d", end, i)
@@ -68,17 +68,60 @@ var _ = Describe("contentWatcher", func() {
 	// One line ending is the end of a line, not of the event: the frame may go on with another field.
 	It("does not end the event at a single line ending", func() {
 		for _, end := range []string{"\r\n", "\n", "\r"} {
-			var c contentWatcher
+			var c deltaWatcher
 			Expect(c.observe([]byte(`data: {"choices":[{"delta":{"content":"x"}}]}`+end))).To(BeFalse(), "ending %q", end)
 			Expect(c.observe([]byte(`id: 7`+end+end))).To(BeTrue(), "ending %q", end)
 		}
 	})
 
 	It("does not count an empty content split exactly after the marker", func() {
-		var c contentWatcher
+		var c deltaWatcher
 		Expect(c.observe([]byte(`{"delta":{"content":"`))).To(BeFalse())
 		Expect(c.observe([]byte(`"}}`))).To(BeFalse())
 	})
+})
+
+// A stream of reasoning or tool calls is generating as much as one of text, so each releases the turn.
+// Mutation that turns this red: watch for the content key only.
+var _ = Describe("deltaWatcher on deltas that are not content", func() {
+	frames := map[string]string{
+		"a tool call":              `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"f","arguments":""}}]}}]}`,
+		"a spaced tool call":       `data: {"choices": [{"delta": {"content": null, "tool_calls" : [ {"index": 0}]}}]}`,
+		"a tool call over lines":   "data: {\"choices\":[{\"delta\":{\"tool_calls\":[\ndata: {\"index\":0}]}}]}",
+		"a tool call over crlf":    "data: {\"choices\":[{\"delta\":{\"tool_calls\":\r\ndata: [\r\ndata:{\"index\":0}]}}]}",
+		"reasoning_content":        `data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}`,
+		"reasoning":                `data: {"choices":[{"delta":{"reasoning":"hm"}}]}`,
+		"reasoning beside content": `data: {"choices":[{"delta":{"content":"","reasoning_content":"hm"}}]}`,
+	}
+	for name, frame := range frames {
+		It("finds "+name+", at every split point", func() {
+			whole := frame + "\n\n"
+			for i := 1; i < len(whole); i++ {
+				var c deltaWatcher
+				first := c.observe([]byte(whole[:i]))
+				second := c.observe([]byte(whole[i:]))
+				Expect(first || second).To(BeTrue(), "split at %d", i)
+				Expect(first && second).To(BeFalse(), "split at %d", i)
+			}
+		})
+	}
+
+	// An engine may write every delta field on every chunk, so an empty or null one must not release.
+	DescribeTable("does not count a delta that generated nothing",
+		func(frame string) {
+			whole := frame + "\n\n"
+			for i := 1; i < len(whole); i++ {
+				var c deltaWatcher
+				Expect(c.observe([]byte(whole[:i])) || c.observe([]byte(whole[i:]))).To(BeFalse(), "split at %d", i)
+			}
+		},
+		Entry("the role frame with every field empty", `data: {"choices":[{"delta":{"role":"assistant","content":"","reasoning_content":null,"tool_calls":[]}}]}`),
+		Entry("an empty tool_calls array with whitespace", `data: {"choices":[{"delta":{"tool_calls": [ ]}}]}`),
+		Entry("an empty tool_calls array over two data lines", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[\ndata: ]}}]}"),
+		Entry("null reasoning", `data: {"choices":[{"delta":{"reasoning":null,"reasoning_content":""}}]}`),
+		Entry("a usage chunk", `data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}}`),
+		Entry("an SSE comment", `: keep-alive`),
+	)
 })
 
 // watchedStream hands the trace the content timing of a 2xx event stream, as the proxy stage does.

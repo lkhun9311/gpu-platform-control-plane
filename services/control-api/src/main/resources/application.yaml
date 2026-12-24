@@ -56,6 +56,10 @@ control-api:
     namespace: ${CONTROL_API_KEY_SNAPSHOT_NAMESPACE:gpu-platform-control-plane-system}
     secret-name: ${CONTROL_API_KEY_SNAPSHOT_SECRET:gateway-api-keys}
     resync: ${CONTROL_API_KEY_SNAPSHOT_RESYNC:15s}
+  # Both bounds are settings, not measurements; key/KeyLimits.java says what the default total is sized from.
+  keys:
+    max-active-per-tenant: ${CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT:1000}
+    max-active: ${CONTROL_API_KEYS_MAX_ACTIVE:7000}
   usage:
     pull-interval: ${CONTROL_API_USAGE_PULL_INTERVAL:5s}
     page-size: 1000

@@ -4,6 +4,7 @@ import { toDeployment } from "./kubernetes";
 import { parseValue, readHistogram } from "./prometheus";
 import { createSampleApi } from "./sample";
 import { DEFAULT_BASES, createSourcesApi } from "./sources";
+import { rolloutState } from "../screens/Deployments";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -17,6 +18,17 @@ describe("toDeployment", () => {
   it("leaves the target empty under an External replicas owner", () => {
     const d = toDeployment({ metadata: { name: "x" }, spec: { replicas: 1, replicasOwner: "External" } });
     expect(d.desiredReplicas).toBeNull();
+  });
+  // The CRD refuses autoscaling together with an External owner, so this is the only shape an autoscaled deployment has.
+  // Mutation that turns this red: test only replicasOwner in toDeployment.
+  it("leaves the target empty under spec.autoscaling, so a scaled-in deployment does not read as rolling out", () => {
+    const d = toDeployment({
+      metadata: { name: "x", generation: 4 },
+      spec: { replicas: 3, autoscaling: { minReplicas: 1, maxReplicas: 4 } },
+      status: { phase: "Ready", observedGeneration: 4, readyReplicas: 1 },
+    });
+    expect(d.desiredReplicas).toBeNull();
+    expect(rolloutState(d)).toBe("ready");
   });
   it("takes the transition time from the Available condition the controller stamps", () => {
     const d = toDeployment({

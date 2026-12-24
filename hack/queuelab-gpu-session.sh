@@ -387,9 +387,13 @@ kubectl apply --server-side -f config/crd/bases/ || exit 1
 # ImagePullBackOff -- while every command above it reported success.
 #
 # /src is a throwaway checkout of the archive, so editing it here changes nothing a reader will later read.
-sed -i -e 's|^    newName: .*|    newName: controller|' \
-       -e 's|^    digest: .*|    newTag: latest|' config/manager/kustomization.yaml
-grep -q '^    newName: controller$' config/manager/kustomization.yaml \
+#
+# The file writes its entry as `- digest:` with `newName:` two spaces in.
+# These patterns wanted four spaces and a bare `digest:`, matched no line, and the check below stopped every bring-up.
+# hack/test/check-queuelab-repoint.sh runs this block against the committed file, so the two cannot drift apart again.
+sed -i -e 's|^  newName: .*|  newName: controller|' \
+       -e 's|^- digest: .*|- newTag: latest|' config/manager/kustomization.yaml
+grep -q '^  newName: controller$' config/manager/kustomization.yaml && grep -q '^- newTag: latest$' config/manager/kustomization.yaml \
   || { echo "PREFLIGHT FAILED: could not repoint the operator image at the locally built one"; exit 1; }
 
 kubectl kustomize config/operator | kubectl apply --server-side -f - || exit 1
