@@ -87,6 +87,8 @@ spot_fail() { fail "$@"; }
 # Before the account is asked, so a refused run has made no AWS call.
 # The nonce makes the prefix this run's alone, and an OUT that holds files is refused, since both let a
 # second run collect the first run's results.
+# The tree is read first, because the claim below is a file of this run and OUT may lie inside the checkout.
+TREE_STATE=$(git status --porcelain) || fail "git could not say whether the working tree is clean"
 RUN_NONCE=$(spot_run_scope "$OUT") || fail "this run could not be given records of its own; the reason is above"
 RUN_ID="$(basename "$OUT")-$RUN_NONCE"
 
@@ -133,7 +135,7 @@ COMMIT=$(git rev-parse HEAD)
 # include them either. A tree carrying a new script somebody is about to add passed this guard and shipped
 # an archive without it, which is precisely the mismatch the guard exists to refuse. Found because the
 # characterization scenario that asserts this refusal could not make it fire.
-if [ -z "$(git status --porcelain)" ]; then
+if [ -z "$TREE_STATE" ]; then
   say "source $COMMIT, working tree clean"
 elif [ "$REQUIRE_CLEAN_TREE" = "1" ]; then
   fail "the working tree is dirty. This session records a commit as the provenance of its numbers, and a build from uncommitted changes is provenance that names nothing. Commit, or set REQUIRE_CLEAN_TREE=0 and accept that the archive will not match the tree you are looking at"

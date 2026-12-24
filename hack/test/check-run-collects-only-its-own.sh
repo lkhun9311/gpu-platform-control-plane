@@ -60,6 +60,17 @@ run() {
     timeout 600 bash "$RUNNER" >"$W/$label/stdout.txt" 2>"$W/$label/stderr.txt"
 }
 
+# A run into the checkout writes its own claim there, and that file must not make a clean tree read as a dirty one.
+git clone -q --no-hardlinks . "$W/clone" 2>/dev/null
+cp hack/queuelab-gpu-session.sh hack/lib/spot-run.sh "$W/clone/" && mv "$W/clone/queuelab-gpu-session.sh" "$W/clone/hack/" && mv "$W/clone/spot-run.sh" "$W/clone/hack/lib/"
+git -C "$W/clone" -c user.name=t -c user.email=t@t commit -qam "the scripts under test" >/dev/null 2>&1
+(cd "$W/clone" && RUNNER=hack/queuelab-gpu-session.sh && run inside "results-here" REQUIRE_CLEAN_TREE=1 STUB_DONE_AFTER=1)
+if [[ -e "$W/clone/results-here/.run-claim" ]] && grep -q 'working tree clean' "$W/inside/stdout.txt"; then
+  ok "a run whose OUT is a new folder of the checkout still finds the tree clean"
+else
+  bad "a run into the checkout: $(tail -n 1 "$W/inside/stderr.txt" | cut -c1-200)"
+fi
+
 for RUNNER in hack/m5b-scheduler-microtest.sh hack/m5b-price-of-protection.sh hack/queuelab-gpu-session.sh; do
   n=$(basename "$RUNNER" .sh)
   # Run 1 finishes, and run 2 is started into the directory run 1 filled.
