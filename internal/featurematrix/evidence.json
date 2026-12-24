@@ -1,0 +1,14 @@
+{
+  "crd": {"file": "internal/controller/feature_matrix_envtest_test.go", "name": "refuses every pair of features the compatibility page calls refused, and creates the others"},
+  "start": {"file": "cmd/gateway/ratelimit_store_test.go", "name": "TestInstallRateLimiterRedisRefusesPerProcessAdmission"},
+  "request": {
+    "HoldCap": {"file": "internal/gateway/ratelimit_shared_pipeline_test.go", "name": "refuses a HoldCap backend with 503 under the shared store"},
+    "PrefixAffinity": {"file": "internal/gateway/ratelimit_shared_pipeline_test.go", "name": "refuses PrefixAffinity with 503 under the shared store and leaves the index untouched"},
+    "PendingPrefill": {"file": "internal/gateway/sharedstore_test.go", "name": "refuses PendingPrefill with 503 under the shared store"}
+  },
+  "ignored": {"file": "internal/gateway/routing_test.go", "name": "TestRoutingPolicyNeedsEveryCandidate"},
+  "replaced": {"file": "internal/gateway/holdcap_pipeline_test.go", "name": "admits through HoldCap a request the process-wide mode would refuse"},
+  "tested": [
+    {"a": "RoundRobin", "b": "gateway Redis store", "what": "a request is answered 200 with RoundRobin set on both backends and a stub in place of Redis; the test does not show the turns", "test": {"file": "internal/gateway/ratelimit_shared_pipeline_test.go", "name": "serves plain and RoundRobin backends under the shared store"}}
+  ]
+}
