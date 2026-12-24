@@ -634,6 +634,41 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * The mark and the end of an open gap belong to the ledger the page was read from.
+     * A replica that paused after its page was committed, while another met the source's replacement ledger, must not
+     * move that ledger's mark or close its gap with the old file's watermark, or a window over rows not yet read from
+     * the new file is reported complete.
+     *
+     * <p>Mutation that turns this red: move the mark after the append has committed, outside its transaction.
+     */
+    @Test
+    void aReplacedLedgersGapIsNotClosedByTheOldLedgersWatermark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "overtaken-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            gw.add("overtaken-t", 1, 2, T0);
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+            gw.add("overtaken-t", 1, 2, T0.plusHours(1));
+            UsagePageAppender pausing = new UsagePageAppender(ledger, marks) {
+                @Override
+                public java.util.Optional<UsageLedger.Appended> append(String source, UsageLedger.Cursor expected,
+                        GatewayLedger.Page page, boolean reset, List<Gap> gaps, End end) {
+                    java.util.Optional<UsageLedger.Appended> a = appender.append(source, expected, page, reset, gaps, end);
+                    UsageLedger.Cursor now = ledger.cursor(source).orElseThrow();
+                    appender.append(source, now, new GatewayLedger.Page("replacement", 5, List.of(), null, List.of(),
+                                    "2000-01-01T00:00:00Z"), true,
+                            List.of(new Gap("replaced:" + now.ledgerId() + "->replacement", T0, null, null, "replaced")), null);
+                    return a;
+                }
+            };
+            puller(gw, name, 100, T0.plusHours(2), marks, pausing).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().ledgerId()).isEqualTo("replacement");
+            OffsetDateTime later = OffsetDateTime.now().plusDays(1);
+            assertThat(marks.gapStart(List.of(name), later, later.plusHours(1))).contains(T0);
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
         return puller(gw, name, pageSize, T0);
     }
@@ -644,6 +679,13 @@ class UsageLedgerTest extends PostgresTest {
 
     /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks) {
+        // The appender writes the marks, so one over the caller's marks is needed for a test that watches them.
+        return puller(gw, name, pageSize, now, marks,
+                marks == this.marks ? appender : new UsagePageAppender(ledger, marks));
+    }
+
+    private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks,
+            UsagePageAppender appender) {
         gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),

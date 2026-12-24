@@ -116,7 +116,14 @@ public class UsagePuller {
                 prev = Math.max(prev, seq);
             }
             pages++;
-            Optional<UsageLedger.Appended> a = appender.append(source.name(), cursor, page, reset, gaps);
+            // A short page is the ledger's end, so the mark may move with it.
+            // A pass that fails, or stops at its page bound, sends no end and leaves the mark where it was.
+            // The mark is the gateway's watermark, not this service's clock: a record still queued in the gateway when
+            // this page was read lands later with an earlier end time, and only the gateway knows it is there.
+            boolean atEnd = page.records().size() < props.usage().pageSize();
+            UsagePageAppender.End end =
+                    atEnd ? new UsagePageAppender.End(watermark(source, page).orElse(null)) : null;
+            Optional<UsageLedger.Appended> a = appender.append(source.name(), cursor, page, reset, gaps, end);
             if (a.isEmpty()) {
                 // Another reader moved the cursor; start again from where it left it.
                 continue;
@@ -125,23 +132,7 @@ public class UsagePuller {
             duplicates += a.get().duplicates();
             conflicts += a.get().conflicts();
             resets += reset ? 1 : 0;
-            if (page.records().size() < props.usage().pageSize()) {
-                // A short page is the ledger's end, and its rows are committed, so the mark may now move.
-                // A pass that fails, or stops at its page bound, never gets here and leaves the mark where it was.
-                // The mark is the gateway's watermark, not this service's clock: a record still queued in the gateway
-                // when this page was read lands later with an earlier end time, and only the gateway knows it is there.
-                // The page's loss rows are recorded first, so a reader that sees the new mark also sees what it skips.
-                // Every page carries the file's whole loss history, and loss ids only grow within a file, so only losses
-                // past the highest one already recorded are written.
-                long recorded = marks.lossesRecordedThrough(source.name(), page.ledgerId()).orElse(0);
-                for (GatewayLedger.Loss l : page.losses()) {
-                    if (l.id() <= recorded) {
-                        continue;
-                    }
-                    marks.recordGap(source.name(), page.ledgerId() + ":" + l.id(), OffsetDateTime.parse(l.from()),
-                            OffsetDateTime.parse(l.to()), l.records() < 0 ? null : l.records(), l.reason());
-                }
-                watermark(source, page).ifPresent(w -> marks.markCaughtUp(source.name(), w));
+            if (atEnd) {
                 break;
             }
         }
