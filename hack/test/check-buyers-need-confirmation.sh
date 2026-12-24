@@ -135,6 +135,9 @@ for t in hack/m5c-matrix.sh hack/m5b-gpu-session.sh; do
   else
     bad "$t registers its deadline at line ${armed:-none} and asks for the approval at line ${asked:-none}"
   fi
+  # The second refusal, inside the scale-up, runs after a look that may have failed, so it leaves the group alone too.
+  second=$(awk '/^ *if \[ "\$\{SESSION_CONFIRM:-\}" != yes \]; then$/{on=1} on{print} on&&/^ *fi$/{exit}' "$t")
+  [[ "$second" == *CLEANED=1*fail* ]] && ok "$t leaves the node group alone when its second look finds no card" || bad "$t: the second refusal is: $second"
   # The refusal runs with the runner's EXIT trap set, and that trap scales the node group down and deletes the study's namespaces.
   # A group another run has just scaled up has no node yet, so this run would end it.
   # Neither runner starts on stubs this far, so the refusal itself is taken out and run under a trap of the same shape.
