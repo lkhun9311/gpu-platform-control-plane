@@ -15,6 +15,10 @@ SCRATCH="${SCRATCH:-$HOME/.cache/gpu-kit}"
 mkdir -p "$SCRATCH"
 WORK=$(mktemp -d -p "$SCRATCH")
 [ -n "${KEEP_WORK:-}" ] || trap 'rm -rf "$WORK"' EXIT
+# The suite's own lock, so no case takes or waits for the lock of a session that is really running on this machine.
+# Before this the cases outside the lock section used the runner's default under $HOME, and wrote their pid into its holder note.
+SUITE_LOCK="$WORK/suite.lock"
+export GPU_KIT_LOCK="$SUITE_LOCK"
 failures=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; failures=$((failures + 1)); fi; }
 # A mutant check whose mutant could not be made fails, rather than passing on an empty path.
@@ -45,11 +49,13 @@ case "$1 $2" in
   "ec2 terminate-instances") [ -z "${FAKE_TERMINATE_FAIL:-}" ] || { echo "An error occurred (UnauthorizedOperation)" >&2; exit 254; } ;;
   "ec2 describe-instances") [ -z "${FAKE_DESCRIBE_FAIL:-}" ] || { echo "An error occurred (RequestExpired) when calling DescribeInstances" >&2; exit 254; }
     case "$*" in *State.Name\'*|*"State.Name --output"*) echo "${FAKE_STATE:-terminated}" ;; *) printf '%s\tx\tx\tx\tx\n' "${FAKE_STATE:-terminated}" ;; esac ;;
-  "sts get-caller-identity") echo 007635145730 ;;
+  "sts get-caller-identity") echo 111122223333 ;;
 esac
 EOF
 chmod +x "$WORK/awsbin/aws"
 export AWS_CALLS="$WORK/aws-calls"
+# The lab account comes from outside the repository, so the fake EC2's documented fake account is named here.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$WORK/no-lab.env"
 fake() { : >"$AWS_CALLS"; env -u SESSION_CONFIRM PATH="$WORK/awsbin:$PATH" SCRATCH="$SCRATCH" "$@"; }
 
 check "the session parses" "bash -n '$S'"
@@ -245,12 +251,12 @@ fake env OUT="$WORK/end-locked" FAKE_STATE=terminated SPOT_TERMINATE_WAIT=0 SPOT
 check "--end-instance still terminates while another session holds the lock" \
   "[ $rc = 0 ] && command grep -qx 'termination=confirmed' '$WORK/end-locked.out'"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-unset GPU_KIT_LOCK
+export GPU_KIT_LOCK="$SUITE_LOCK"
 
 # The launch must hold the lock itself until it exits, not only refuse while someone else holds it.
 # launch_repo SCRIPT DIR: a clean git checkout of SCRIPT and its library in DIR, since a launch refuses a dirty tree.
 launch_repo() {
-  mkdir -p "$2/hack/lib" && cp "$1" "$2/hack/gpu-kit-session.sh" && cp "$ROOT/hack/lib/spot-run.sh" "$2/hack/lib/" &&
+  mkdir -p "$2/hack/lib" && cp "$1" "$2/hack/gpu-kit-session.sh" && cp "$ROOT/hack/lib/spot-run.sh" "$ROOT/hack/lib/lab-env.sh" "$2/hack/lib/" &&
     git -C "$2" init -q && git -C "$2" add hack && git -C "$2" -c user.name=t -c user.email=t@t commit -qm s
 }
 mkdir -p "$WORK/kit2/kit" && git -C "$WORK/kit2" init -q && echo 'echo hi' >"$WORK/kit2/kit/run.sh" &&
@@ -277,6 +283,30 @@ mcheck "mutant: a launch that releases the lock right after taking it is caught"
 
 check "the launch asks EC2 to terminate, not stop, on the instance's own shutdown" \
   "command grep -qF -- '--instance-initiated-shutdown-behavior terminate' '$ROOT/hack/lib/spot-run.sh'"
+
+# A lab file others can read loads with a warning on stderr, and an account line that took stderr in put the warning into ACCOUNT.
+# The sweeper's ARN check then compared against warning text and refused valid credentials.
+# The fake EC2's account, assembled at run time so this check adds no twelve-digit literal.
+fake_acct="1111""22223333"
+# account_of SCRIPT: ACCOUNT as SCRIPT's own account line sets it, from a lab file of mode 644 with no LAB_ACCOUNT in the environment.
+account_of() {
+  local line
+  line=$(command grep -m1 '^ACCOUNT=$(spot_account' "$1") || return 1
+  printf 'LAB_ACCOUNT=%s\n' "$fake_acct" >"$WORK/lab644.env" && chmod 644 "$WORK/lab644.env"
+  (
+    unset LAB_ACCOUNT
+    export GPUAAS_LAB_ENV="$WORK/lab644.env" PATH="$WORK/awsbin:$PATH"
+    fail() { echo "refused: $*"; exit 1; }
+    . "$ROOT/hack/lib/spot-run.sh" || exit 1
+    eval "$line"
+    printf '%s' "$ACCOUNT"
+  ) 2>"$WORK/account.err"
+}
+check "a lab file others can read is warned about and still yields the bare account" \
+  "[ \"\$(account_of '$S')\" = $fake_acct ] && command grep -qF 'has mode 644' '$WORK/account.err'"
+m=$(mutant accountstderr 's/^ACCOUNT=$(spot_account) /ACCOUNT=$(spot_account 2>\&1) /')
+mcheck "mutant: an account line that takes stderr in carries the warning into the account, and the check catches it" \
+  "[ \"\$(account_of '$m')\" != $fake_acct ]"
 
 # ---------------------------------------------------------------- the termination path
 mkdir -p "$WORK/end"

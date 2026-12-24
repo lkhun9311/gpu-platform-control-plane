@@ -4,7 +4,7 @@
     "metadata": {
         "annotations": {
             "argocd.argoproj.io/sync-wave": "0",
-            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"argoproj.io/v1alpha1\",\"kind\":\"Application\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\"},\"finalizers\":[\"resources-finalizer.argocd.argoproj.io\"],\"name\":\"gpu-platform-gateway\",\"namespace\":\"argocd\"},\"spec\":{\"destination\":{\"namespace\":\"gpu-platform-control-plane-system\",\"server\":\"https://kubernetes.default.svc\"},\"project\":\"default\",\"source\":{\"path\":\"config/gateway\",\"repoURL\":\"git://172.18.0.13/drill.git\",\"targetRevision\":\"main\"},\"syncPolicy\":{\"automated\":{\"prune\":true,\"selfHeal\":true},\"syncOptions\":[\"CreateNamespace=true\"]}}}\n"
+            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"argoproj.io/v1alpha1\",\"kind\":\"Application\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\"},\"finalizers\":[\"resources-finalizer.argocd.argoproj.io\"],\"name\":\"gpu-platform-gateway\",\"namespace\":\"argocd\"},\"spec\":{\"destination\":{\"namespace\":\"gpu-platform-control-plane-system\",\"server\":\"https://kubernetes.default.svc\"},\"project\":\"default\",\"source\":{\"path\":\"config/gateway\",\"repoURL\":\"git://<ip>/drill.git\",\"targetRevision\":\"main\"},\"syncPolicy\":{\"automated\":{\"prune\":true,\"selfHeal\":true},\"syncOptions\":[\"CreateNamespace=true\"]}}}\n"
         },
         "creationTimestamp": "2026-12-12T07:33:39Z",
         "finalizers": [
@@ -24,7 +24,7 @@
         "project": "default",
         "source": {
             "path": "config/gateway",
-            "repoURL": "git://172.18.0.13/drill.git",
+            "repoURL": "git://<ip>/drill.git",
             "targetRevision": "main"
         },
         "syncPolicy": {
@@ -53,7 +53,7 @@
                 "revision": "47e104368098ef11fadb5de72670154b03ab37ae",
                 "source": {
                     "path": "config/gateway",
-                    "repoURL": "git://172.18.0.13/drill.git",
+                    "repoURL": "git://<ip>/drill.git",
                     "targetRevision": "main"
                 }
             },
@@ -67,7 +67,7 @@
                 "revision": "9d12842b7a8e383718d7ecb30e8e8ba26f058fc5",
                 "source": {
                     "path": "config/gateway",
-                    "repoURL": "git://172.18.0.13/drill.git",
+                    "repoURL": "git://<ip>/drill.git",
                     "targetRevision": "main"
                 }
             }
@@ -175,7 +175,7 @@
                 "revision": "9d12842b7a8e383718d7ecb30e8e8ba26f058fc5",
                 "source": {
                     "path": "config/gateway",
-                    "repoURL": "git://172.18.0.13/drill.git",
+                    "repoURL": "git://<ip>/drill.git",
                     "targetRevision": "main"
                 }
             }
@@ -255,7 +255,7 @@
                 },
                 "source": {
                     "path": "config/gateway",
-                    "repoURL": "git://172.18.0.13/drill.git",
+                    "repoURL": "git://<ip>/drill.git",
                     "targetRevision": "main"
                 }
             },

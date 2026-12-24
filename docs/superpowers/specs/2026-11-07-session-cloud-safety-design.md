@@ -96,7 +96,7 @@ One invocation every five minutes of about a second (8,640 a month, inside Lambd
 
 ## P3: every root refuses another account
 
-`allowed_account_ids = ["007635145730"]` in the AWS provider of `infra/aws/cluster`, `infra/aws/argo-bootstrap` and `infra/aws/bootstrap`, as a variable with a validation that refuses an empty list.
+`allowed_account_ids = ["<lab-account>"]` in the AWS provider of `infra/aws/cluster`, `infra/aws/argo-bootstrap` and `infra/aws/bootstrap`, as a variable with a validation that refuses an empty list.
 A plan or apply with credentials for any other account then fails before it reads or changes anything.
 The Argo root's only resource is a Helm release, and terraform does not configure a provider nothing uses, so it gains a `data "aws_caller_identity"` read whose only job is to make the pinned provider configured; the Helm provider's own token comes from the AWS CLI with the same profile.
 The nightly destroy and the CI plan/apply workflows assume roles created by `infra/aws/bootstrap` in that same account (`oidc.tf`), so they are inside the pin; the main session confirms this at the first plan, which fails at once if not.

@@ -100,6 +100,8 @@ run_scenario() {
     # says WHERE to look; the check still runs and still refuses. HOME is left alone because the runners
     # build Go binaries and the build cache lives under it.
     export AWS_CLI_CACHE_DIR="$work/awscache"
+    # The lab account comes from outside the repository, so the stub's documented fake one is named and no lab file is read.
+    export LAB_ACCOUNT="${STUB_ACCOUNT:-111122223333}" GPUAAS_LAB_ENV="$work/no-lab.env"
     mkdir -p "$AWS_CLI_CACHE_DIR"
     # The entry carries an AccountId, because an entry without one is deliberately not trusted.
     #
@@ -113,7 +115,7 @@ run_scenario() {
     # STUB_CACHE_EXPIRES_IN sets that expiry, so a scenario can make the guard refuse rather than pass.
     printf '{"Credentials":{"Expiration":"%s","AccountId":"%s"}}\n' \
       "$(date -u -d "+${STUB_CACHE_EXPIRES_IN:-12 hours}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+12H +%Y-%m-%dT%H:%M:%SZ)" \
-      "${STUB_ACCOUNT:-007635145730}" \
+      "${STUB_ACCOUNT:-111122223333}" \
       > "$AWS_CLI_CACHE_DIR/stub.json"
     "$@" >"$work/stdout.txt" 2>"$work/stderr.txt"
   ) || rc=$?

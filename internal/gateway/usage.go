@@ -219,7 +219,7 @@ func (u *usageTrace) tenant(t string) {
 
 func (u *usageTrace) model(m string) {
 	if u != nil {
-		u.rec.Model, u.servedModel = boundID(m), m
+		u.rec.Model, u.servedModel = usage.StorableModel(boundID(m)), m
 	}
 }
 

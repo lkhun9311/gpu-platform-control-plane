@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,6 +319,11 @@ type redisInflight struct {
 	prefix  string
 	timeout time.Duration
 	ttl     time.Duration
+
+	// late is the reservations of failed acquires still to be removed, and cleaning whether removeLate is running.
+	lateMu   sync.Mutex
+	late     []lateReservation
+	cleaning bool
 }
 
 func newRedisInflight(cfg RedisInflightConfig) (*redisInflight, error) {
@@ -395,6 +402,9 @@ func (r *redisInflight) Acquire(ctx context.Context, tenant string, limit int) (
 	res, err := acquireScript.Run(callCtx, r.client, keys, member, strconv.Itoa(limit),
 		strconv.FormatInt(r.ttl.Microseconds(), 10)).Int64Slice()
 	if err != nil {
+		if mayHaveReserved(err) {
+			r.takeBack(keys[0], member)
+		}
 		if ctx.Err() != nil {
 			return nil, 0, 0, ctx.Err()
 		}
@@ -420,6 +430,108 @@ func (r *redisInflight) Acquire(ctx context.Context, tenant string, limit int) (
 	}
 	inflightRedisErrors.WithLabelValues("acquire").Inc()
 	return nil, 0, 0, fmt.Errorf("in-flight acquire script answered %d", res[0])
+}
+
+// mayHaveReserved reports whether a failed acquire could still have run in Redis.
+//
+// It could not when no connection was had to send it on: a dial error, ErrPoolTimeout, or the context's error by itself, which is the end of the wait for a connection.
+// A deadline that ends a call already on the wire is a context error too, and carries the socket's own.
+// A handshake that timed out looks like that as well, and is looked for in vain.
+//
+// An error Redis answered with says that it refused the call, unless the script raised it.
+// Redis keeps what a script wrote before it failed, so that one may have reserved.
+func mayHaveReserved(err error) bool {
+	if refused, ok := errors.AsType[redis.Error](err); ok {
+		return strings.Contains(refused.Error(), "@user_script") && !refusesFirstWrite(refused)
+	}
+	if op, ok := errors.AsType[*net.OpError](err); ok {
+		return op.Op != "dial"
+	}
+	return !errors.Is(err, redis.ErrPoolTimeout) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// refusesFirstWrite reports whether err is one Redis gives a script only before it has written anything.
+// It lets a script that has written finish, whatever state the server is in by then.
+func refusesFirstWrite(err error) bool {
+	return slices.ContainsFunc([]string{"OOM", "READONLY", "NOREPLICAS", "MISCONF"}, func(code string) bool {
+		return redis.HasErrorPrefix(err, code)
+	})
+}
+
+const (
+	// takeBackAttempts is how often a reservation of a failed acquire is looked for, one call timeout apart.
+	// The first can find Redis still out of reach, or arrive before the acquire that is waiting in front of it.
+	takeBackAttempts = 10
+	// takeBackPending bounds the reservations waiting for that; one more is left to expire.
+	takeBackPending = 1024
+)
+
+// lateReservation is one a failed acquire may have left in Redis.
+type lateReservation struct {
+	key, member string
+	attempts    int
+}
+
+// takeBack has the reservation a failed acquire may have left removed, which no request is served under.
+//
+// Its reply was lost, so without this it would count against the tenant for one TTL and requests under the cap would be refused.
+// The id was minted for that one acquire, so removing it can free no slot in use, and the cap still holds.
+// If every attempt fails the reservation expires by itself, as a dead replica's does.
+//
+// One goroutine removes them all in one round trip at a time.
+// A slow Redis fails many acquires at once, and a cleanup for each would take the connections that renewals of live leases need.
+func (r *redisInflight) takeBack(key, member string) {
+	r.lateMu.Lock()
+	defer r.lateMu.Unlock()
+	if len(r.late) >= takeBackPending {
+		return
+	}
+	r.late = append(r.late, lateReservation{key: key, member: member})
+	if !r.cleaning {
+		r.cleaning = true
+		go r.removeLate()
+	}
+}
+
+// removeLate runs until no late reservation is left to look for.
+func (r *redisInflight) removeLate() {
+	for {
+		r.lateMu.Lock()
+		batch := r.late
+		r.late = nil
+		if len(batch) == 0 {
+			r.cleaning = false
+			r.lateMu.Unlock()
+			return
+		}
+		r.lateMu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
+		pipe := r.client.Pipeline()
+		removed := make([]*redis.IntCmd, len(batch))
+		for i, l := range batch {
+			removed[i] = pipe.ZRem(ctx, l.key, l.member)
+		}
+		_, err := pipe.Exec(ctx)
+		cancel()
+
+		again := batch[:0]
+		for i, l := range batch {
+			l.attempts++
+			// Nothing removed is no proof there was nothing: the acquire may still be on its way.
+			if (err != nil || removed[i].Val() == 0) && l.attempts < takeBackAttempts {
+				again = append(again, l)
+			}
+		}
+		if len(again) > 0 {
+			r.lateMu.Lock()
+			// Those that came meanwhile stay, because an older one has had its chances and is nearer to expiring.
+			room := max(0, takeBackPending-len(r.late))
+			r.late = append(r.late, again[:min(room, len(again))]...)
+			r.lateMu.Unlock()
+			time.Sleep(r.timeout)
+		}
+	}
 }
 
 // redisLease is one held reservation and the goroutine that keeps it.

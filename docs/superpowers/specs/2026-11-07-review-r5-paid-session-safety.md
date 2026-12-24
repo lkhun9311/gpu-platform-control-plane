@@ -73,7 +73,7 @@ The first test of "none recorded" unset the variable, which the shell's `set -u`
 ### 8. The account
 
 The EKS session required only a non-empty profile; the Spot runners read an account and used it.
-Fixed: the EKS session refuses credentials in the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, which take precedence over a profile) and any account but gpu-lab (`007635145730`), before it arms the kill switch; `spot_account` does the same for every Spot runner.
+Fixed: the EKS session refuses credentials in the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, which take precedence over a profile) and any account but gpu-lab (`<lab-account>`), before it arms the kill switch; `spot_account` does the same for every Spot runner.
 Not done: Terraform's `allowed_account_ids`. Proposal P3.
 
 ### 9. The region SCP
@@ -102,7 +102,7 @@ Fixed: it sources the library's census, extracts the session's current disarm de
 
 - **P1 — a cloud-side whole-session cleanup (finding 3).** Before the first billed resource, register an EventBridge schedule that invokes a small Lambda in gpu-lab, authenticated by its own role, which at the session's TTL plus the destroy allowance deletes the EKS node groups and cluster, the NAT gateway and its address, and the EFS file system carrying this session's tags, and is removed only by a verified teardown. It needs `terraform apply` in the bootstrap root and an IAM role; nothing here applies it.
 - **P2 — a scale-down that reconciles (finding 5).** Replace the one-shot schedule target with a Lambda that calls `UpdateNodegroupConfig`, follows the update to `Successful`, re-checks the desired size and instances, and retries until then, keeping the schedule until it has. Bootstrap root change; needs apply.
-- **P3 — `allowed_account_ids` in every root's provider (finding 8).** `["007635145730"]` in `infra/aws/cluster`, `infra/aws/argo-bootstrap` and `infra/aws/bootstrap`. Safe to merge only after checking the nightly destroy workflow's role is in that account; not changed here because no plan was run.
+- **P3 — `allowed_account_ids` in every root's provider (finding 8).** `["<lab-account>"]` in `infra/aws/cluster`, `infra/aws/argo-bootstrap` and `infra/aws/bootstrap`. Safe to merge only after checking the nightly destroy workflow's role is in that account; not changed here because no plan was run.
 - **P4 — narrow the region SCP to `ap-northeast-2` (finding 9).** Remove `us-east-1` from `aws:RequestedRegion` in `deny-region.json`, keeping the `NotAction` list. Apply only after `simulate.sh` passes on a week of recorded calls and a full non-GPU apply/destroy cycle under the new policy, as the README already requires for any change.
 
 ## Which engine established what

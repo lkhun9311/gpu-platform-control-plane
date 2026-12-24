@@ -145,7 +145,8 @@ func JudgeMPSProcessTable(in MPSProcessTableInput) MPSBarJudgement {
 	return MPSBarJudgement{"pass", read}
 }
 
-// The two tenants the frozen trace generates; B5 requires rows from both, so that both engines served.
+// The two tenants the frozen trace generates; B5 requires a row from each.
+// A row is written for every scheduled request whether or not it was answered, so this shows that the replay scheduled both tenants and not that both engines served.
 var mpsReplayTenants = []string{"premium-1", "standard-noisy"}
 
 // JudgeMPSReplay decides B5 from the replay's exit status and its raw rows: the replay exited 0, every row parses as

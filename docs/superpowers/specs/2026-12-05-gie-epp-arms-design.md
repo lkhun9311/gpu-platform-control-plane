@@ -119,6 +119,12 @@ which is what the second run exists for.
 Two earlier runs stopped during setup (a missing namespace, then a Gateway that was never Programmed) and are not
 published; their fixes are `249ebc59` and `de66ce02`.
 `verdict.txt` in the first run is the scorer at its own tooling commit; `verdict-rescored.txt` is the one to read.
+Correction, 2026-12-23: the two `verdict-rescored.txt` files were written on 2026-12-05, and the scorer changed on 2026-12-06 (`36680d966`, `ce155ed24`), so they are no longer what the committed scorer prints from those rows.
+They say `21 pass, 0 fail, 10 unverifiable, 6 recorded` and `8 pass, 0 fail, 2 unverifiable, 3 recorded`.
+The committed scorer prints `27 pass, 4 fail, 11 unverifiable, 0 incomplete, 5 recorded` and `10 pass, 2 fail, 3 unverifiable, 0 incomplete, 2 recorded`, kept beside them as `verdict-rescored-20261223.txt`.
+Every failure is the EPP recovery criterion of a B or C cell, which these two runs recorded no rollout check for.
+Neither run's verdict changes: both files of each run say `not every criterion passed`, and the third run is the one that shows recovery.
+`hack/gie-epp/test_score.py` now rescores the three runs and fails when a run's current verdict file and the scorer disagree.
 Each run's `tooling-commit.txt` names the commit it ran before this branch was rewritten (`d8ba3d7f` and `d285af5c`).
 The rewrite only renamed `GATEWAY_API_SHA256` to `GATEWAY_CRDS_SHA256`, which a secret scan read as a key, so the
 commits in the table above are those two with that name changed, and the published `versions.env` copies carry the

@@ -84,7 +84,7 @@ elif args[:2] == ["exec", "probe"] and namespace == "failover-preflight":
     print("exec-ok")
 elif args == ["get", "--raw", "/api/v1/namespaces/failover-preflight/pods/probe:9400/proxy/"]:
     if bad == "proxy-transient" and attempt("proxy") <= 2:
-        sys.exit("Error from server: dial tcp 10.0.0.1:9400: connect: connection refused")
+        sys.exit("Error from server: dial tcp 192.0.2.1:9400: connect: connection refused")
     if bad != "exec-proxy":
         print("directory listing")
 elif args[:2] == ["get", "nodes"]:

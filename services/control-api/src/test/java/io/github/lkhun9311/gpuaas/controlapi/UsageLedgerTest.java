@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The ledger's counting guarantees, measured on a real Postgres.
@@ -41,6 +43,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
     @Autowired UsagePageAppender appender;
+    @Autowired PlatformTransactionManager transactions;
     @TempDir Path tmp;
 
     /**
@@ -482,6 +485,8 @@ class UsageLedgerTest extends PostgresTest {
             java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
             IngestMarks counting = new IngestMarks() {
                 public void markCaughtUp(String source, OffsetDateTime w) { marks.markCaughtUp(source, w); }
+                public boolean claimSource(String source, String id) { return marks.claimSource(source, id); }
+                public void forgetMark(String source) { marks.forgetMark(source); }
                 public java.util.Optional<OffsetDateTime> ingestedThrough(List<String> s) { return marks.ingestedThrough(s); }
                 public java.util.Optional<OffsetDateTime> caughtUp(String source) { return marks.caughtUp(source); }
                 public java.util.OptionalLong lossesRecordedThrough(String source, String ledgerId) {
@@ -634,6 +639,108 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * The process behind a replacement ledger may have a clock behind the old one's, and then its records end below the
+     * old mark; a mark kept from the old file would vouch for them before they were read.
+     *
+     * <p>Mutation that turns this red: keep the source's mark when its ledger was replaced.
+     */
+    @Test
+    void aReplacementLedgerWithAnEarlierClockIsNotVouchedForByTheOldMark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "behind-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            gw.add("behind-t", 1, 2, T0);
+            puller(gw, name, 100, T0.plusHours(2)).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(T0.plusHours(2));
+
+            gw.replaceLedger(List.of());
+            gw.add("behind-t", 1, 2, T0.plusMinutes(10));
+            puller(gw, name, 100, T0.plusMinutes(30)).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(T0.plusMinutes(30));
+        }
+    }
+
+    /**
+     * Before a source's first page there is no cursor row to lock, so two replicas can both have read it as unknown.
+     * Only one may write, or the second page's cursor stands beside the first page's mark.
+     *
+     * <p>Mutation that turns this red: append without claiming the source's row first.
+     */
+    @Test
+    void onlyOneOfTwoFirstPagesOfASourceIsAccepted() throws Exception {
+        String name = "first-" + UUID.randomUUID();
+        GatewayLedger.Page one = new GatewayLedger.Page("one", 0, List.of(), null, List.of(), "2000-01-01T00:00:00Z");
+        GatewayLedger.Page two = new GatewayLedger.Page("two", 0, List.of(), null, List.of(), "2000-01-01T00:00:00Z");
+        try (var other = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var second = new TransactionTemplate(transactions).execute(status -> {
+                assertThat(appender.append(name, null, one, false, List.of(), null)).isPresent();
+                var f = other.submit(() -> appender.append(name, null, two, false, List.of(), null));
+                // The second waits on this transaction's row, so it cannot have answered while this one is open.
+                assertThatThrownBy(() -> f.get(1, java.util.concurrent.TimeUnit.SECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                return f;
+            });
+            assertThat(second.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEmpty();
+        }
+        assertThat(ledger.cursor(name).orElseThrow().ledgerId()).isEqualTo("one");
+    }
+
+    /**
+     * A source can go back to a file it had left, as when a volume is brought back, and each switch loses rows of its own.
+     *
+     * <p>Mutation that turns this red: name a replacement's gap by the two files alone.
+     */
+    @Test
+    void aSwitchBetweenTheSameTwoLedgersLeavesAGapEachTime() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "back-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            for (String id : List.of("a", "b", "a", "b")) {
+                gw.switchLedger(id + name);
+                puller(gw, name, 100, T0).pull(src);
+            }
+            assertThat(jdbc.sql("SELECT count(*) FROM ingest_gaps WHERE source = ? AND gap_key LIKE 'replaced:%'")
+                    .param(name).query(Long.class).single()).isEqualTo(3);
+        }
+    }
+
+    /**
+     * The mark and the end of an open gap belong to the ledger the page was read from.
+     * A replica that paused after its page was committed, while another met the source's replacement ledger, must not
+     * move that ledger's mark or close its gap with the old file's watermark, or a window over rows not yet read from
+     * the new file is reported complete.
+     *
+     * <p>Mutation that turns this red: move the mark after the append has committed, outside its transaction.
+     */
+    @Test
+    void aReplacedLedgersGapIsNotClosedByTheOldLedgersWatermark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "overtaken-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            gw.add("overtaken-t", 1, 2, T0);
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+            gw.add("overtaken-t", 1, 2, T0.plusHours(1));
+            UsagePageAppender pausing = new UsagePageAppender(ledger, marks) {
+                @Override
+                public java.util.Optional<UsageLedger.Appended> append(String source, UsageLedger.Cursor expected,
+                        GatewayLedger.Page page, boolean reset, List<Gap> gaps, End end) {
+                    java.util.Optional<UsageLedger.Appended> a = appender.append(source, expected, page, reset, gaps, end);
+                    UsageLedger.Cursor now = ledger.cursor(source).orElseThrow();
+                    appender.append(source, now, new GatewayLedger.Page("replacement", 5, List.of(), null, List.of(),
+                                    "2000-01-01T00:00:00Z"), true,
+                            List.of(new Gap("replaced:" + now.ledgerId() + "->replacement", T0, null, null, "replaced")), null);
+                    return a;
+                }
+            };
+            puller(gw, name, 100, T0.plusHours(2), marks, pausing).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().ledgerId()).isEqualTo("replacement");
+            OffsetDateTime later = OffsetDateTime.now().plusDays(1);
+            assertThat(marks.gapStart(List.of(name), later, later.plusHours(1))).contains(T0);
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
         return puller(gw, name, pageSize, T0);
     }
@@ -644,11 +751,32 @@ class UsageLedgerTest extends PostgresTest {
 
     /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks) {
+        // The appender writes the marks, so one over the caller's marks is needed for a test that watches them.
+        return puller(gw, name, pageSize, now, marks,
+                marks == this.marks ? appender : new UsagePageAppender(ledger, marks));
+    }
+
+    private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks,
+            UsagePageAppender appender) {
         gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
                 new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
         return new UsagePuller(props, client, ledger, marks, appender);
+    }
+
+    /**
+     * A window is half-open: a record that ended exactly at its end belongs to the next window and to that one only.
+     * With a closed end two adjacent windows would both count it, and a tenant's hours would sum to more than its day.
+     */
+    @Test
+    void aRecordEndingExactlyAtAWindowsEndCountsInTheNextWindowOnly() {
+        String tenant = "edge-" + UUID.randomUUID();
+        OffsetDateTime edge = T0.plusDays(40);
+        ledger.append("edge-src", UUID.randomUUID().toString(), List.of(row(1, tenant, 3, 5, edge)));
+
+        assertThat(ledger.totals(tenant, edge.minusHours(1), edge).requests()).isEqualTo(0);
+        assertThat(ledger.totals(tenant, edge, edge.plusHours(1)).requests()).isEqualTo(1);
     }
 
     static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {

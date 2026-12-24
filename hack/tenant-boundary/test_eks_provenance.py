@@ -20,7 +20,7 @@ LAB_RUN = os.path.join(HERE, "2026-11-07-run1")
 ATTACK_RUN = os.path.join(HERE, "2026-12-04-attacks")
 WORKERS = ["ip-10-0-1-11.ap-northeast-2.compute.internal", "ip-10-0-1-12.ap-northeast-2.compute.internal"]
 DIGEST = "sha256:" + "a" * 64
-PREFIX = "007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e"
+PREFIX = "111122223333.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e"
 ENDPOINT = "https://0123456789ABCDEF.gr7.ap-northeast-2.eks.amazonaws.com"
 
 

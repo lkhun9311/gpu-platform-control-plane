@@ -30,7 +30,7 @@ SCRIPTS=(
   hack/test/rehearse-train-session.sh hack/usage-ledger-kind.sh hack/gateway-alert-delivery.sh hack/gpu-alert-delivery.sh
   hack/tracing-kind.sh hack/kserve-backend-kind.sh hack/test/rehearse-four-gpu.sh hack/eks-serve/gpu-case/rehearse-triton-kind.sh
   hack/e2e-kind/run.sh hack/control-api-tracing-kind.sh hack/engine-weight-cache-kind.sh hack/argo-revert-drill.sh
-  hack/billing-e2e-kind.sh hack/serving-failover/rehearse-kind.sh
+  hack/billing-e2e-kind.sh hack/serving-failover/rehearse-kind.sh hack/model-release/grpc-rehearse-kind.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
@@ -42,10 +42,11 @@ declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engi
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work"
-  [hack/argo-revert-drill.sh]=MIN_AVAIL_GIB=0)
+  [hack/argo-revert-drill.sh]=MIN_AVAIL_GIB=0 [hack/model-release/grpc-rehearse-kind.sh]=MIN_FREE_GIB=0)
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.
 # The GitOps revert drill gates on free memory too, which the stubbed kind never uses.
+# The gRPC release rehearsal gates on free memory too.
 : >"$TMP/chart.tgz"
 
 # Scripts that create or delete a kind cluster and are not run above, each for a stated reason.
@@ -108,7 +109,9 @@ names >"$TMP/names"
 # control-api-kind.sh and billing-e2e-kind.sh build through ./gradlew, which PATH does not reach, so the copy's
 # wrappers are stubs too.
 # They are committed in the copy, so the scripts that refuse a dirty tree still see a clean one.
-printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
+# The gRPC release rehearsal reads its client's java and class path from the wrapper, so for that task it prints both.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' \
+  'case "$*" in *cliCommand*) printf "%s\n" /bin/true stub.jar ;; esac' 'exit 0' >"$R/services/control-api/gradlew"
 cp "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 chmod +x "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 git -C "$R" -c user.name=t -c user.email=t@t commit -qam "stub gradlew"

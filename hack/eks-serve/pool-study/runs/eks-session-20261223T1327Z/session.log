@@ -1,0 +1,110 @@
+13:27:51Z  [session] API endpoint will admit this machine's address only (/32)
+13:27:52Z  [session] STUDY=gpucase: 2 x g5.xlarge on Spot
+13:27:52Z  [session] the credential expires in 664 minutes, at least the 340 the session needs
+13:27:53Z  [session] cluster gpu-platform does not exist
+13:27:53Z  [session] STUDY=gpucase: deadline-bound total $14.62 for pool: 2 cards for 229 min at the $0.80 gate $6.11, the cluster for 340 min $2.06, NAT data 109.3 GB $6.45, within the case's cap of $25
+13:27:53Z  [session] STUDY=gpucase: the pool study's preflight: the traces match their SHA256SUMS and the arm order is the registered one
+13:27:58Z  [session] STUDY=gpucase: the harness is built before anything is bought: ~/workspace/temp/runs/pool-20261223T1327Z/benchharness
+13:27:59Z  [session] STUDY=gpucase: the deploy branch at b5d543f1074aadab1e04fc2f9d455658e6537d4e deploys main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4 and runs this checkout's images and CRDs
+13:27:59Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+13:28:03Z  [session] the credential expires in 664 minutes, at least the 340 the session needs; that credential is now the session's, in its environment and no profile
+13:28:07Z  [session] session lease armed: /gpu-platform/session-lease/pool-20261223T1327Z-20261223T132804Z, reaped from 2026-12-23T19:23:04Z if nothing tears down first
+13:28:07Z  [session] TTL kill switch armed: PID 374450, fires in 300m, log ~/workspace/temp/runs/pool-20261223T1327Z/ttl-kill-switch.log
+13:28:07Z  [session] terraform init (cluster)
+13:28:27Z  [session] terraform apply (cluster) -- this is where the billing starts
+13:39:56Z  [session] cluster up in 689s
+13:40:00Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+13:41:13Z  [session] runbook: apply
+2026-12-23T13:41:13.348Z  context: gpu-platform
+2026-12-23T13:41:13.798Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-23T13:42:04.174Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-23T13:43:08.272Z  root resolved revision: 7454c0be21894ecf267ff59ef46c7a8f699a5de4 (targetRevision is the mutable branch main)
+2026-12-23T13:43:09.618Z  gpu-platform-root deploys 7454c0be21894ecf267ff59ef46c7a8f699a5de4; its history includes main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+2026-12-23T13:43:10.518Z  gpu-platform-operator deploys b5d543f1074aadab1e04fc2f9d455658e6537d4e; its history includes main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+2026-12-23T13:43:11.405Z  gpu-platform-gateway deploys b5d543f1074aadab1e04fc2f9d455658e6537d4e; its history includes main's 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+2026-12-23T13:43:11.407Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+13:43:11Z  [session] runbook: seed-key
+2026-12-23T13:43:11.440Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+13:43:12Z  [session] runbook: verify
+2026-12-23T13:43:12.278Z  context: gpu-platform
+2026-12-23T13:43:12.672Z  probing gateway-7d9c5fdcc4-29277 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-23T13:43:13.204Z     forwarding 127.0.0.1:41681 -> 8080 and 127.0.0.1:40057 -> 8081
+2026-12-23T13:43:13.713Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+   ok   P0: Argo CD has the CRDs, the operator and the gateway Synced and Healthy at b5d543f1074aadab1e04fc2f9d455658e6537d4e, and the cluster runs the images b5d543f1074aadab1e04fc2f9d455658e6537d4e pins
+   ok   P1: g5.xlarge Spot at most $0.6246 an hour over every zone, ceiling $0.80 (ap-northeast-2a $0.6090, ap-northeast-2c $0.6246, ap-northeast-2d $0.5986)
+   ok   P2: the Spot G and VT quota is 64.0 vCPU, 0 in use (none), 8 more fit
+   ok   P4: the collector requests 250m: node-a 910m unrequested
+13:43:17Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+13:43:17Z  [session] the deploy branch still points at b5d543f1074aadab1e04fc2f9d455658e6537d4e, the commit the launch gate passed
+   ok   P0: Argo CD has the CRDs, the operator and the gateway Synced and Healthy at b5d543f1074aadab1e04fc2f9d455658e6537d4e, and the cluster runs the images b5d543f1074aadab1e04fc2f9d455658e6537d4e pins
+TTL armed: gpu-platform/gpu goes to desiredSize=0 at 2026-12-23T17:32:20Z (in 229m), schedule gpu-ttl-gpu-platform-gpu-20261223134320
+   ok   GPU deadline armed for 229 min: gpu-ttl-gpu-platform-gpu-20261223134320
+13:43:22Z  [session] scaling gpu to 2 -- the nodes start billing here
+{
+    "update": {
+        "id": "20db49d8-7f8a-32af-ba19-336183d02109",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "2"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "2"
+            }
+        ],
+        "createdAt": "2026-12-23T22:43:22.745000+09:00",
+        "errors": []
+    }
+}
+   ok   P3: node-b i-redacted1;node-c i-redacted2
+13:45:31Z  [session] study: gpucase, until 17:32:22Z less a 10 min margin
+2026-12-23T13:45:33Z  pool: six cells of the pooled-against-dedicated study
+2026-12-23T15:04:07Z  pool: the six cells ran
+gpu case: pool: verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks; 
+verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks
+descriptive: one run per block, no interval and no p-value
+block | arm | premium TTFT p99 ms | premium served | premium SLO | contender p50 ms | contender p95 ms | contender within 25 s | contender SLO
+851 | Dedicated2 | 59.2 | 1.0000 | met | 2308.6 | 6332.9 | 1.0000 | met
+851 | Pooled2 | 1149.3 | 1.0000 | missed | 1536.2 | 3286.5 | 1.0000 | met
+852 | Dedicated2 | 58.5 | 1.0000 | met | 2424.0 | 4689.6 | 1.0000 | met
+852 | Pooled2 | 1143.0 | 1.0000 | missed | 1533.5 | 2784.7 | 1.0000 | met
+853 | Dedicated2 | 60.0 | 1.0000 | met | 2341.7 | 5104.1 | 1.0000 | met
+853 | Pooled2 | 1125.5 | 1.0000 | missed | 1532.3 | 2999.6 | 1.0000 | met
+block | Pooled2 less Dedicated2: premium TTFT p99 ms | contender p95 ms
+851 | +1090.1 | -3046.4
+852 | +1084.5 | -1904.8
+853 | +1065.5 | -2104.4
+spread | block | arm | tenant on backend: answered rows
+spread | 851 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3833; standard-noisy on pool-contender/qwen-contender: 186
+spread | 851 | Pooled2 | premium-1 on pool-shared/qwen-a: 1914; premium-1 on pool-shared/qwen-b: 1919; standard-noisy on pool-shared/qwen-a: 95; standard-noisy on pool-shared/qwen-b: 91
+spread | 852 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3911; standard-noisy on pool-contender/qwen-contender: 232
+spread | 852 | Pooled2 | premium-1 on pool-shared/qwen-a: 1956; premium-1 on pool-shared/qwen-b: 1955; standard-noisy on pool-shared/qwen-a: 115; standard-noisy on pool-shared/qwen-b: 117
+spread | 853 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3917; standard-noisy on pool-contender/qwen-contender: 185
+spread | 853 | Pooled2 | premium-1 on pool-shared/qwen-a: 1960; premium-1 on pool-shared/qwen-b: 1957; standard-noisy on pool-shared/qwen-a: 91; standard-noisy on pool-shared/qwen-b: 94
+   ok   gpu case: gpu case: pool: verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks; 
+15:04:15Z  [session] scaling gpu to 0
+   ok   S6 (GPU half): gpu scaled to 0 and i-redacted1 i-redacted2 terminated
+2026-12-23T15:10:38Z  export-left: prefix-route-collector: no collector is left, so nothing was copied; ~/workspace/temp/runs/pool-20261223T1327Z/prefix-route-study holds what the case exported before
+2026-12-23T15:10:39Z  export-left: pool-study-collector: no collector is left, so nothing was copied; ~/workspace/temp/runs/pool-20261223T1327Z/pool-study holds what the case exported before
+TTL disarmed: gpu-ttl-gpu-platform-gpu-20261223134320
+15:10:41Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+15:22:38Z  [session] session lease removed
+15:22:38Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+15:22:38Z  [session] evidence in ~/workspace/temp/runs/pool-20261223T1327Z

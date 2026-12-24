@@ -1,0 +1,77 @@
+2026-12-23T13:45:33Z  pool: six cells of the pooled-against-dedicated study
+2026-12-23T13:45:34.413Z  study pooled-vs-dedicated-2026-12-12 on gpu-platform; tooling at 7454c0be21894ecf267ff59ef46c7a8f699a5de4, dirty files 0
+2026-12-23T13:45:34.551Z  the harness: the session's preflight build of 7454c0be21894ecf267ff59ef46c7a8f699a5de4 (vcs.modified=false)
+2026-12-23T13:45:34.626Z  study objects
+2026-12-23T13:45:36.446Z  collector
+2026-12-23T13:46:00.122Z  first start of the first arm's engines, outside every cell
+2026-12-23T13:53:57.929Z  first start done: 040da18c-c0ca-4c75-b73e-96a274f93d3f <ip-1> node-b 6aaca67e-eecc-46d1-836e-ce372bf86d6f <ip-2> node-c 8ee0a535-e848-426d-9642-cf14969bd993 <ip-3>
+2026-12-23T13:53:57.940Z  == cell 1 of 6: 851-Dedicated2, to end by 14:13:57Z
+2026-12-23T13:57:04.488Z  cell 851-Dedicated2: engines on node-b and node-c, ready 187 s after the cell start
+2026-12-23T14:05:40.232Z  cell 851-Dedicated2 complete: 4019 rows, 79 samples
+2026-12-23T14:05:40.239Z  == cell 2 of 6: 851-Pooled2, to end by 14:25:40Z
+2026-12-23T14:08:52.687Z  cell 851-Pooled2: engines on node-b and node-c, ready 192 s after the cell start
+2026-12-23T14:17:32.219Z  cell 851-Pooled2 complete: 4019 rows, 79 samples
+2026-12-23T14:17:32.230Z  == cell 3 of 6: 852-Pooled2, to end by 14:37:32Z
+2026-12-23T14:20:36.401Z  cell 852-Pooled2: engines on node-c and node-b, ready 184 s after the cell start
+2026-12-23T14:29:12.355Z  cell 852-Pooled2 complete: 4143 rows, 79 samples
+2026-12-23T14:29:12.362Z  == cell 4 of 6: 852-Dedicated2, to end by 14:49:12Z
+2026-12-23T14:32:21.296Z  cell 852-Dedicated2: engines on node-b and node-c, ready 189 s after the cell start
+2026-12-23T14:40:55.151Z  cell 852-Dedicated2 complete: 4143 rows, 79 samples
+2026-12-23T14:40:55.162Z  == cell 5 of 6: 853-Dedicated2, to end by 15:00:55Z
+2026-12-23T14:43:47.777Z  cell 853-Dedicated2: engines on node-b and node-c, ready 172 s after the cell start
+2026-12-23T14:52:20.996Z  cell 853-Dedicated2 complete: 4102 rows, 79 samples
+2026-12-23T14:52:21.365Z  == cell 6 of 6: 853-Pooled2, to end by 15:12:21Z
+2026-12-23T14:55:29.814Z  cell 853-Pooled2: engines on node-b and node-c, ready 188 s after the cell start
+2026-12-23T15:04:05.253Z  cell 853-Pooled2 complete: 4102 rows, 79 samples
+2026-12-23T15:04:05.255Z  every cell complete; scoring
+verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks
+descriptive: one run per block, no interval and no p-value
+block | arm | premium TTFT p99 ms | premium served | premium SLO | contender p50 ms | contender p95 ms | contender within 25 s | contender SLO
+851 | Dedicated2 | 59.2 | 1.0000 | met | 2308.6 | 6332.9 | 1.0000 | met
+851 | Pooled2 | 1149.3 | 1.0000 | missed | 1536.2 | 3286.5 | 1.0000 | met
+852 | Dedicated2 | 58.5 | 1.0000 | met | 2424.0 | 4689.6 | 1.0000 | met
+852 | Pooled2 | 1143.0 | 1.0000 | missed | 1533.5 | 2784.7 | 1.0000 | met
+853 | Dedicated2 | 60.0 | 1.0000 | met | 2341.7 | 5104.1 | 1.0000 | met
+853 | Pooled2 | 1125.5 | 1.0000 | missed | 1532.3 | 2999.6 | 1.0000 | met
+block | Pooled2 less Dedicated2: premium TTFT p99 ms | contender p95 ms
+851 | +1090.1 | -3046.4
+852 | +1084.5 | -1904.8
+853 | +1065.5 | -2104.4
+spread | block | arm | tenant on backend: answered rows
+spread | 851 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3833; standard-noisy on pool-contender/qwen-contender: 186
+spread | 851 | Pooled2 | premium-1 on pool-shared/qwen-a: 1914; premium-1 on pool-shared/qwen-b: 1919; standard-noisy on pool-shared/qwen-a: 95; standard-noisy on pool-shared/qwen-b: 91
+spread | 852 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3911; standard-noisy on pool-contender/qwen-contender: 232
+spread | 852 | Pooled2 | premium-1 on pool-shared/qwen-a: 1956; premium-1 on pool-shared/qwen-b: 1955; standard-noisy on pool-shared/qwen-a: 115; standard-noisy on pool-shared/qwen-b: 117
+spread | 853 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3917; standard-noisy on pool-contender/qwen-contender: 185
+spread | 853 | Pooled2 | premium-1 on pool-shared/qwen-a: 1960; premium-1 on pool-shared/qwen-b: 1957; standard-noisy on pool-shared/qwen-a: 91; standard-noisy on pool-shared/qwen-b: 94
+2026-12-23T15:04:07Z  pool: the six cells ran
+inferencedeployment.platform.lkhun9311.github.io/qwen-premium patched (no change)
+inferencedeployment.platform.lkhun9311.github.io/qwen-contender patched (no change)
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched (no change)
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched (no change)
+gpuquotapolicy.platform.lkhun9311.github.io "pool-premium-1" deleted
+gpuquotapolicy.platform.lkhun9311.github.io "pool-standard-noisy" deleted
+pod "collector" deleted from pool-study-collector namespace
+gpu case: pool: verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks; 
+verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; contender p95 to last token lower in 3 of 3 blocks
+descriptive: one run per block, no interval and no p-value
+block | arm | premium TTFT p99 ms | premium served | premium SLO | contender p50 ms | contender p95 ms | contender within 25 s | contender SLO
+851 | Dedicated2 | 59.2 | 1.0000 | met | 2308.6 | 6332.9 | 1.0000 | met
+851 | Pooled2 | 1149.3 | 1.0000 | missed | 1536.2 | 3286.5 | 1.0000 | met
+852 | Dedicated2 | 58.5 | 1.0000 | met | 2424.0 | 4689.6 | 1.0000 | met
+852 | Pooled2 | 1143.0 | 1.0000 | missed | 1533.5 | 2784.7 | 1.0000 | met
+853 | Dedicated2 | 60.0 | 1.0000 | met | 2341.7 | 5104.1 | 1.0000 | met
+853 | Pooled2 | 1125.5 | 1.0000 | missed | 1532.3 | 2999.6 | 1.0000 | met
+block | Pooled2 less Dedicated2: premium TTFT p99 ms | contender p95 ms
+851 | +1090.1 | -3046.4
+852 | +1084.5 | -1904.8
+853 | +1065.5 | -2104.4
+spread | block | arm | tenant on backend: answered rows
+spread | 851 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3833; standard-noisy on pool-contender/qwen-contender: 186
+spread | 851 | Pooled2 | premium-1 on pool-shared/qwen-a: 1914; premium-1 on pool-shared/qwen-b: 1919; standard-noisy on pool-shared/qwen-a: 95; standard-noisy on pool-shared/qwen-b: 91
+spread | 852 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3911; standard-noisy on pool-contender/qwen-contender: 232
+spread | 852 | Pooled2 | premium-1 on pool-shared/qwen-a: 1956; premium-1 on pool-shared/qwen-b: 1955; standard-noisy on pool-shared/qwen-a: 115; standard-noisy on pool-shared/qwen-b: 117
+spread | 853 | Dedicated2 | premium-1 on pool-premium/qwen-premium: 3917; standard-noisy on pool-contender/qwen-contender: 185
+spread | 853 | Pooled2 | premium-1 on pool-shared/qwen-a: 1960; premium-1 on pool-shared/qwen-b: 1957; standard-noisy on pool-shared/qwen-a: 91; standard-noisy on pool-shared/qwen-b: 94
+2026-12-23T15:10:38Z  export-left: prefix-route-collector: no collector is left, so nothing was copied; ~/workspace/temp/runs/pool-20261223T1327Z/prefix-route-study holds what the case exported before
+2026-12-23T15:10:39Z  export-left: pool-study-collector: no collector is left, so nothing was copied; ~/workspace/temp/runs/pool-20261223T1327Z/pool-study holds what the case exported before

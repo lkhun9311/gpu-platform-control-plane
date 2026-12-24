@@ -2939,7 +2939,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 REGION=ap-northeast-2
-ACCOUNT_WANT=007635145730
+ACCOUNT_WANT=<lab-account>
 INSTANCE_TYPE_FIXED=g5.2xlarge
 # The repository's worst-case rate for this instance: Spot cap $1.10, 200 GB gp3, a public IPv4
 # (docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md).
@@ -5594,12 +5594,12 @@ scene() {
   mkdir -p "$STUB/fixtures"
   : >"$STUB/rules"
   : >"$STUB/calls.log"
-  put account "007635145730"
+  put account "<lab-account>"
   put ami "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016	available"
   put prices $'ap-northeast-2a\t0.683000\nap-northeast-2c\t0.675900'
   put quota "48.0"
   put active "Active"; put enabled $'ENABLED\trate(5 minutes)'
-  put target "arn:aws:lambda:ap-northeast-2:007635145730:function:gpu-platform-study-sweeper"
+  put target "arn:aws:lambda:ap-northeast-2:<lab-account>:function:gpu-platform-study-sweeper"
   put runs "6.0"; put errors "0.0"
   put creds "{\"Expiration\": \"$(date -u -d '+4 hours' +%Y-%m-%dT%H:%M:%SZ)\"}"
   put none ""
@@ -5684,13 +5684,13 @@ lt_epoch=$(date -u -d "$LT" +%s)
 want_tag=$(date -u -d "@$(( lt_epoch + 6970 ))" +%Y-%m-%dT%H:%M:%SZ)
 grep -q "^ec2 create-tags .*--resources i-0gpufault --tags Key=study-deadline,Value=$want_tag" "$STUB/calls.log" &&
   ok "the tag is rewritten to LaunchTime plus 6,970 s ($want_tag)" || bad "the tag rewrite was: $(grep create-tags "$STUB/calls.log")"
-grep -q '^s3 cp --only-show-errors .*launch-time.txt s3://gpufault-gpu-007635145730/.*/launch-time.txt' "$STUB/calls.log" &&
+grep -q '^s3 cp --only-show-errors .*launch-time.txt s3://gpufault-gpu-<lab-account>/.*/launch-time.txt' "$STUB/calls.log" &&
   ok "LaunchTime is handed to the instance through the run's prefix" || bad "LaunchTime was not uploaded"
 grep -q '^ec2 run-instances .*--image-id ami-097edab977037f65f --instance-type g5.2xlarge .*--instance-initiated-shutdown-behavior terminate' "$STUB/calls.log" &&
   grep -q 'MaxPrice\\\?":\\\?"1.1324' "$STUB/calls.log" &&
   ok "the launch is the pinned AMI on a g5.2xlarge at the \$1.1324 cap, terminating on shutdown" || bad "the launch was: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-300)"
 for n in controller gpu-simulator job; do
-  grep -q "^s3 cp --only-show-errors .*/images/$n.tar.gz s3://gpufault-gpu-007635145730/.*/images/$n.tar.gz" "$STUB/calls.log" ||
+  grep -q "^s3 cp --only-show-errors .*/images/$n.tar.gz s3://gpufault-gpu-<lab-account>/.*/images/$n.tar.gz" "$STUB/calls.log" ||
     bad "the $n image was not uploaded"
 done
 grep -q '^make docker-build IMG=controller:gpufault' "$STUB/calls.log" && grep -q '^make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:gpufault' "$STUB/calls.log" &&
@@ -6325,7 +6325,7 @@ Run on both, before the operator is deployed so that nothing can react, and reco
 
 ## The paid session
 
-One g5.2xlarge Spot instance (one A10G), the `gpu-lab` account (`007635145730`), `ap-northeast-2`, the AMI pinned by ID: the Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) that run 3 of the MPS capability study used, `ami-097edab977037f65f`, unless the owner names another at approval.
+One g5.2xlarge Spot instance (one A10G), the `gpu-lab` account (`<lab-account>`), `ap-northeast-2`, the AMI pinned by ID: the Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) that run 3 of the MPS capability study used, `ami-097edab977037f65f`, unless the owner names another at approval.
 Runner: `hack/gpu-fault-session.sh`. It reuses rather than copies: the EC2 lifecycle of `hack/lib/spot-run.sh`, and the instance bring-up of `hack/m5c-gpu-session.sh` spliced between its two anchor lines, exactly as `hack/mps-capability-session.sh` does; the cell procedure is `hack/lib/gpu-fault.sh`, the same file the rehearsal runs; the instance side is `hack/gpu-fault-instance.sh`.
 The operator, `gpu-simulator` and job images are built on the laptop from the committed tree, shipped as checksummed tarballs and loaded into kind; Kueue comes from `config/kueue-controller/manifests.yaml`, the pinned v0.18.3.
 
@@ -7152,7 +7152,7 @@ resources:
 images:
 - digest: sha256:be59a44c952539c662edb16cc4cf751fe044d101b912036e95b3c0f1d506da03
   name: controller
-  newName: 007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-operator
+  newName: <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-operator
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 123:			"webhook-cert-path", webhookCertPath, "webhook-cert-name", webhookCertName, "webhook-cert-key", webhookCertKey)

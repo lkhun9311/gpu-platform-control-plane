@@ -98,7 +98,7 @@ mkdir -p "$(dirname "$LOCK")" && exec 9>>"$LOCK" || fail "cannot open the probe 
 flock -n 9 || fail "another mig probe holds $LOCK; one probe runs at a time, in either market"
 # The probe's provenance is a commit, so the files that decide what it does must be that commit's.
 # git's own failure is a refusal: outside a repository it prints nothing, and nothing would read as clean.
-dirty=$(git status --porcelain -- hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh hack/lib/spot-run.sh hack/lib/train-session.sh 2>&1) ||
+dirty=$(git status --porcelain -- hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh hack/lib/spot-run.sh hack/lib/lab-env.sh hack/lib/train-session.sh 2>&1) ||
   fail "git could not read the probe's scripts, so their commit cannot be shown: $dirty"
 [ -z "$dirty" ] || fail "the probe's scripts differ from the commit; commit them first"
 COMMIT=$(git rev-parse --verify HEAD 2>&1) || fail "git could not name the commit: $COMMIT"
