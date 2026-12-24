@@ -196,8 +196,13 @@ type observation struct {
 	// WantUID is the UID this run recorded for the target, carried on the observation so that residual can
 	// classify a batch without a second lookup structure the caller could populate inconsistently.
 	WantUID string
+	// UndecidedTx is the transaction to decide ownership with, set while no read of the target has succeeded yet.
+	//
+	// The recovery pass decides ownership from its read, and a read that failed decides nothing.
+	// Carrying the transaction lets the first later read that succeeds make the same decision, after which this is empty.
+	UndecidedTx string
 	// Foreign records that the object at this name carries somebody else's create-time stamp, and is set only
-	// by recoverTargets, only on a read that succeeded.
+	// where ownership is decided, only on a read that succeeded.
 	//
 	// It exists because the other route to absenceForeign is a UID comparison, and there is no UID to compare
 	// for an object this run never created.
