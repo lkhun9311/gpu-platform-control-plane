@@ -1,0 +1,21 @@
+{
+  "commit": "71ef81414661d547286c201188ccc91467675b49",
+  "clean": true,
+  "tenant": "load",
+  "model": "qwen-long-stub",
+  "n": 8,
+  "c": 8,
+  "window_from": "2026-12-12T17:07:35Z",
+  "window_to": "2026-12-12T17:07:44Z",
+  "request_id_prefix": "billing-e2e-ea822b22-client-cancel",
+  "price_version": 1,
+  "stub_uri": "CPU stub (stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request; long streams stub://profile?tokens=2000&ttft-ms=5&itl-ms=5&usage=request), no GPU",
+  "settle_after": "10s",
+  "smoke_tries": 1,
+  "caught_up_at_launch": true,
+  "accept_not_caught_up": [],
+  "cell": "client-cancel",
+  "target": "kind",
+  "dup_pairs": false,
+  "max_tokens": 2000
+}

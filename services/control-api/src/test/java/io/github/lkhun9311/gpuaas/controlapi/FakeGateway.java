@@ -22,6 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * A gateway metrics port serving /usage/records and /usage from an in-memory ledger, with the same cursor and window
  * semantics as internal/usage.
+ *
+ * <p>It also stands in for the gateway's recorder queue: a row given to {@link #queue} is not in the file yet, and holds
+ * the page's watermark at its end time, as internal/usage's Recorder.Watermark does, until {@link #commitQueued}.
  */
 public final class FakeGateway implements AutoCloseable {
 
@@ -30,12 +33,22 @@ public final class FakeGateway implements AutoCloseable {
     private final HttpServer server;
     private final ObjectMapper json = new ObjectMapper();
     private final List<GatewayLedger.Row> rows = new ArrayList<>();
+    /** Records the recorder was given and has not written: invisible to a page, and holding the watermark. */
+    private final List<GatewayLedger.Row> queued = new ArrayList<>();
+    /** The gateway's clock, which the watermark is when nothing is queued; null serves no watermark at all. */
+    volatile OffsetDateTime now = OffsetDateTime.now(java.time.ZoneOffset.UTC);
     private String ledgerId = UUID.randomUUID().toString();
+    /** When the file was first opened; early by default, so a test's first pull leaves no gap in its own times. */
+    volatile String createdAt = "2000-01-01T00:00:00Z";
+    /** The loss rows the file carries, served on every page as the gateway's export does. */
+    final List<GatewayLedger.Loss> losses = new java.util.concurrent.CopyOnWriteArrayList<>();
     final AtomicInteger pageRequests = new AtomicInteger();
     /** When set, every page is served with its rows reversed and each row twice, as a misbehaving reader might see. */
     volatile boolean scramble;
     /** When not negative, page requests past this many are answered 503, as a gateway dying mid-pull would. */
     volatile int failAfterPages = -1;
+    /** Run once, before the next page is read, as another reader acting while this one waits for its page. */
+    volatile Runnable beforePage;
     /**
      * Per tenant, what the report adds to requests, input tokens and output tokens beyond the rows it exports.
      * A gateway whose two outputs disagree in one quantity is what a reconciliation exists to find.
@@ -62,6 +75,11 @@ public final class FakeGateway implements AutoCloseable {
                 ex.close();
                 return;
             }
+            Runnable before = beforePage;
+            beforePage = null;
+            if (before != null) {
+                before.run();
+            }
             Map<String, String> q = query(ex.getRequestURI());
             long after = Long.parseLong(q.getOrDefault("after", "0"));
             int limit = Integer.parseInt(q.getOrDefault("limit", "500"));
@@ -81,7 +99,8 @@ public final class FakeGateway implements AutoCloseable {
                     }
                     out = s;
                 }
-                page = new GatewayLedger.Page(ledgerId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq(), out);
+                page = new GatewayLedger.Page(ledgerId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq(), out,
+                        watermark(), List.copyOf(losses), createdAt);
             }
             send(ex, json.writeValueAsBytes(page));
         });
@@ -119,24 +138,81 @@ public final class FakeGateway implements AutoCloseable {
 
     /** Appends a completed request the way the gateway's recorder would, with the next rowid. */
     public synchronized GatewayLedger.Row add(String tenant, long in, long out, OffsetDateTime endedAt) {
+        return add(UUID.randomUUID().toString(), tenant, in, out, endedAt);
+    }
+
+    private GatewayLedger.Row add(String entryId, String tenant, long in, long out, OffsetDateTime endedAt) {
         long seq = rows.isEmpty() ? 1 : rows.get(rows.size() - 1).seq() + 1;
-        GatewayLedger.Row r = new GatewayLedger.Row(seq, UUID.randomUUID().toString(), "rid-" + seq, tenant, "m", 200,
+        GatewayLedger.Row r = new GatewayLedger.Row(seq, entryId, "rid-" + seq, tenant, "m", 200,
                 "completed", "", "engine_final", in, out, 0, null, "", endedAt.minusSeconds(1).toString(),
                 endedAt.toString());
         rows.add(r);
         return r;
     }
 
+    /** Hands a completed request to the recorder without writing it, as a record still waiting in the queue is. */
+    public synchronized GatewayLedger.Row queue(String tenant, long in, long out, OffsetDateTime endedAt) {
+        GatewayLedger.Row r = new GatewayLedger.Row(0, UUID.randomUUID().toString(), "rid-q" + queued.size(), tenant, "m",
+                200, "completed", "", "engine_final", in, out, 0, null, "", endedAt.minusSeconds(1).toString(),
+                endedAt.toString());
+        queued.add(r);
+        return r;
+    }
+
+    /** Writes every queued record to the file, after whatever is there, as the recorder's writer eventually does. */
+    public synchronized void commitQueued() {
+        for (GatewayLedger.Row q : queued) {
+            add(q.entryId(), q.tenant(), q.inputTokens(), q.outputTokens(), OffsetDateTime.parse(q.endedAt()));
+        }
+        queued.clear();
+    }
+
+    private synchronized String watermark() {
+        OffsetDateTime w = now;
+        if (w == null) {
+            return null;
+        }
+        for (GatewayLedger.Row q : queued) {
+            OffsetDateTime e = OffsetDateTime.parse(q.endedAt());
+            if (e.isBefore(w)) {
+                w = e;
+            }
+        }
+        return w.toString();
+    }
+
+    /** The file's identity, as its pages carry it. */
+    public synchronized String ledgerId() {
+        return ledgerId;
+    }
+
+    /** The rows with seq in [from, to], as a page holding exactly those would carry them. */
+    public synchronized List<GatewayLedger.Row> rows(long from, long to) {
+        return rows.stream().filter(r -> r.seq() >= from && r.seq() <= to).toList();
+    }
+
+    /** Deletes the rows with seq in [from, to], as retention would, keeping the numbering of the rest. */
+    public synchronized void prune(long from, long to) {
+        rows.removeIf(r -> r.seq() >= from && r.seq() <= to);
+    }
+
     /** Replaces the ledger file: a new identity, and rows numbered from 1 again. */
     public synchronized void replaceLedger(List<GatewayLedger.Row> keep) {
         ledgerId = UUID.randomUUID().toString();
         rows.clear();
+        losses.clear();
         long seq = 1;
         for (GatewayLedger.Row r : keep) {
             rows.add(new GatewayLedger.Row(seq++, r.entryId(), r.requestId(), r.tenant(), r.model(), r.status(),
                     r.outcome(), r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(), r.contentEvents(),
                     r.costUSD(), r.priceSource(), r.startedAt(), r.endedAt()));
         }
+    }
+
+    /** Serves an empty file under an id given, as a volume brought back would. */
+    public synchronized void switchLedger(String id) {
+        replaceLedger(List.of());
+        ledgerId = id;
     }
 
     public ControlApiProperties.Source source(String name, Path dir) {

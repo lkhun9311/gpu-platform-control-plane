@@ -104,8 +104,11 @@ gated() {
     log "  $name: skipped, the arm failed its health gate (runs/$name.gate.json)"
     return 0
   fi
-  "$@"
+  local rc=0
+  "$@" || rc=$?
   pods_json "$target" | pod_summary >"$OUT/runs/$name.pods-after.json" || die "pod record $name"
+  # The drill's own status is returned, not the Pod record's, so a drill that failed to run is not counted as run.
+  return "$rc"
 }
 
 # RUN_LABEL_KEY marks every cluster-scoped object one run creates with that run's own id.

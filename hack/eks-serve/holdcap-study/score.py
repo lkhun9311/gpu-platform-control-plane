@@ -65,7 +65,9 @@ BOUND = {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTEN
 # The GPU-hours-saved study (score_saved.py) builds its cells with this class on the same bound product, so its rows
 # carry the same priorities; it is not one of this registration's runs and is not in STUDIES.
 SAVED = "gpu-hours-saved-2026-12-12"
-PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, **{s: BOUND for s in SPLIT}}
+# The capacity study (score_capacity.py) builds its HoldCap and Off cells with this class on the same bound product too.
+CAPACITY = "holdcap-capacity-2026-12-12"
+PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, CAPACITY: BOUND, **{s: BOUND for s in SPLIT}}
 
 
 def expected_priority(study: str, arm: str, tenant: str) -> str:
@@ -188,10 +190,14 @@ class Cell:
     """One cell's evidence, checked for completeness on construction."""
 
     def __init__(self, run: str, seed: int, arm: str, trace_dir: str, study: str = STUDY,
-                 name: str | None = None, trace_file: str | None = None):
+                 name: str | None = None, trace_file: str | None = None,
+                 tolerated_refusals: dict[str, frozenset[str]] | None = None):
         # arm is the engine's admission mode, which every validity check reads; name and trace_file let another
         # study's cell run in a mode under a name of its own and replay a trace other than the block's full one.
+        # tolerated_refusals names, per tenant, the refusal reasons a study registers as its treatment's own outcome
+        # rather than as a sign the arm did not run; none is tolerated unless a study names it.
         self.seed, self.arm, self.study = seed, arm, study
+        self.tolerated_refusals = tolerated_refusals or {}
         self.name = name or cell_name(seed, arm)
         self.dir = os.path.join(run, "cells", self.name)
         if not os.path.isdir(self.dir):
@@ -332,12 +338,15 @@ class Cell:
         if caps != (["384"] if self.arm == "HoldCap" else []):
             problems.append(f"the cap is {caps or 'absent'} in the engine's non-default args")
         # Every row the gateway answered, failures included, as the registration says; a row with no status was never answered.
-        for row in self.rows:
-            if (row.get("httpStatus") or 0) > 0 and row.get("enginePriority", "") != expected_priority(self.study, self.arm, row["tenant"]):
+        # A refusal the study registers as its treatment's own was decided before any priority was bound, so it carries
+        # neither the priority nor an admission reason of an admitted row, and is judged as not served instead.
+        answered = [row for row in self.rows if (row.get("httpStatus") or 0) > 0 and not self.tolerated(row)]
+        for row in answered:
+            if row.get("enginePriority", "") != expected_priority(self.study, self.arm, row["tenant"]):
                 problems.append(f"row {row['index']} carries engine priority {row.get('enginePriority', '')!r}")
                 break
-        for row in self.rows:
-            if (row.get("httpStatus") or 0) > 0 and row.get("admissionReason") not in ADMISSION_REASONS[self.arm][row["tenant"]]:
+        for row in answered:
+            if row.get("admissionReason") not in ADMISSION_REASONS[self.arm][row["tenant"]]:
                 problems.append(f"row {row['index']} carries admission reason {row.get('admissionReason')!r}")
                 break
         # The registration drains every cell, Off too, before its after metrics are read.
@@ -360,6 +369,10 @@ class Cell:
         if self.identity != identity_start:
             problems.append("the frozen identity changed")
         return problems
+
+    def tolerated(self, row: dict) -> bool:
+        """Whether a row is a refusal whose reason the study registers for the row's tenant."""
+        return refused(row) and row.get("admissionReason") in self.tolerated_refusals.get(row.get("tenant"), ())
 
     def premium_ttft_p99_ms(self) -> float:
         values = [(r["firstTokenUnixNanos"] - scheduled(r)) / 1e6 if succeeded(r) else math.inf

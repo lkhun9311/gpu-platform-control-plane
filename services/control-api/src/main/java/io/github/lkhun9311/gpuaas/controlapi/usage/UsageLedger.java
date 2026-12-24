@@ -96,13 +96,13 @@ public class UsageLedger {
             int n = jdbc.sql("""
                     INSERT INTO usage_ledger (entry_id, source, ledger_id, seq, request_id, tenant_id, model, status,
                         outcome, cut_short, accuracy, input_tokens, output_tokens, content_events, cost_usd,
-                        price_source, started_at, ended_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        price_source, started_at, ended_at, trace_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (entry_id) DO NOTHING""")
                     .params(r.entryId(), source, ledgerId, r.seq(), r.requestId(), r.tenant(), r.model(), r.status(),
                             r.outcome(), r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(),
                             r.contentEvents(), r.costUSD(), r.priceSource(), OffsetDateTime.parse(r.startedAt()),
-                            OffsetDateTime.parse(r.endedAt()))
+                            OffsetDateTime.parse(r.endedAt()), r.traceId())
                     .update();
             if (n == 1) {
                 inserted++;
@@ -153,10 +153,12 @@ public class UsageLedger {
                     AND cut_short = ? AND accuracy = ? AND input_tokens = ? AND output_tokens = ?
                     AND content_events = ? AND cost_usd IS NOT DISTINCT FROM CAST(? AS numeric(20, 12))
                     AND price_source = ? AND started_at = CAST(? AS timestamptz) AND ended_at = CAST(? AS timestamptz)
+                    AND trace_id = ?
                 FROM usage_ledger WHERE entry_id = ?""")
                 .params(r.requestId(), r.tenant(), r.model(), r.status(), r.outcome(), r.cutShort(), r.accuracy(),
                         r.inputTokens(), r.outputTokens(), r.contentEvents(), r.costUSD(), r.priceSource(),
-                        OffsetDateTime.parse(r.startedAt()), OffsetDateTime.parse(r.endedAt()), r.entryId())
+                        OffsetDateTime.parse(r.startedAt()), OffsetDateTime.parse(r.endedAt()), r.traceId(),
+                        r.entryId())
                 .query(Boolean.class)
                 .single();
     }

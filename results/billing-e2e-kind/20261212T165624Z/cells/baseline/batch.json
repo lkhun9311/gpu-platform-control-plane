@@ -1,0 +1,3 @@
+[{"job_execution_id":1,"job_status":"COMPLETED","create_time":"2026-12-12T17:00:17.783519","step_execution_id":1,"step_name":"openInvoice","status":"COMPLETED","commit_count":1,"read_count":0,"write_count":0,"rollback_count":0,"exit_code":"COMPLETED"}, 
+ {"job_execution_id":1,"job_status":"COMPLETED","create_time":"2026-12-12T17:00:17.783519","step_execution_id":2,"step_name":"rateUsage","status":"COMPLETED","commit_count":1,"read_count":200,"write_count":200,"rollback_count":0,"exit_code":"COMPLETED"}, 
+ {"job_execution_id":1,"job_status":"COMPLETED","create_time":"2026-12-12T17:00:17.783519","step_execution_id":3,"step_name":"reconcileInvoice","status":"COMPLETED","commit_count":1,"read_count":0,"write_count":0,"rollback_count":0,"exit_code":"COMPLETED"}]

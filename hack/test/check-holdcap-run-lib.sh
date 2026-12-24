@@ -169,6 +169,17 @@ if [[ "$(holdcap_arms holdcap-product-split-2026-12-07-r4)" == "Off HoldCap" &&
 else
   bad "study parameters: $(holdcap_arms gpu-hours-saved-2026-12-12) / $(holdcap_cell_budget gpu-hours-saved-2026-12-12) / $(arm_mode DedicatedPremium)"
 fi
+# The capacity study's seven arms per block, their modes and traces, and the limits its cost section was computed for.
+if [[ "$(holdcap_repeats holdcap-capacity-2026-12-12)" == 1 &&
+  "$(holdcap_arms holdcap-capacity-2026-12-12 | wc -w)" == 7 &&
+  "$(arm_mode SharedOff) $(arm_mode Shared-x150) $(arm_mode SharedOff-x150) $(arm_mode DedicatedContender-x150)" == "Off HoldCap Off Off" &&
+  "$(arm_trace Shared-x150 1) $(arm_trace SharedOff-x150 2) $(arm_trace DedicatedContender-x150 3)" == "trace-off-1-x150.jsonl trace-off-2-x150.jsonl trace-contender-3-x150.jsonl" &&
+  "$(holdcap_cell_budget holdcap-capacity-2026-12-12) $(holdcap_scorer holdcap-capacity-2026-12-12)" == "1200 score_capacity.py" &&
+  "$(holdcap_max_spot holdcap-capacity-2026-12-12) $(holdcap_max_ttl holdcap-capacity-2026-12-12)" == "0.68 560" ]]; then
+  ok "the capacity study gets its registered arms, modes, traces and limits"
+else
+  bad "capacity study parameters: $(holdcap_arms holdcap-capacity-2026-12-12) / $(arm_mode SharedOff) / $(holdcap_max_ttl holdcap-capacity-2026-12-12)"
+fi
 if ! holdcap_repeats no-such-study >/dev/null 2>&1; then
   ok "a study the runner does not know has no repetition count"
 else

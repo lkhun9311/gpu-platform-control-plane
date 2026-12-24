@@ -79,6 +79,38 @@ func (s *Store) ensureIdentity() error {
 	return nil
 }
 
+// watermarkFloorSchema keeps the highest watermark the export has advertised from this file.
+// It is additive and outside the versioned schema, as the identity table is, so an older binary ignores it.
+// It lives in the ledger file because a reader's cursor and mark belong to that file: a replaced file starts both again.
+const watermarkFloorSchema = `CREATE TABLE IF NOT EXISTS watermark_floor (
+	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+	unix_nanos INTEGER NOT NULL
+) STRICT`
+
+// WatermarkFloor is the highest watermark ever advertised from this file, or the zero time when none was.
+// A recorder starts from it, so a process whose clock is behind its predecessor's never stamps a record below a
+// watermark a reader already holds.
+func (s *Store) WatermarkFloor(ctx context.Context) (time.Time, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT unix_nanos FROM watermark_floor WHERE id = 1`).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read usage ledger %s watermark floor: %w", s.path, err)
+	}
+	return time.Unix(0, n).UTC(), nil
+}
+
+// raiseWatermarkFloor records w as advertised, keeping the larger of it and what is already there.
+func (s *Store) raiseWatermarkFloor(ctx context.Context, w time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO watermark_floor (id, unix_nanos) VALUES (1, ?)
+		ON CONFLICT (id) DO UPDATE SET unix_nanos = max(unix_nanos, excluded.unix_nanos)`, w.UnixNano()); err != nil {
+		return fmt.Errorf("record usage ledger %s watermark floor: %w", s.path, err)
+	}
+	return nil
+}
+
 // ID is the ledger file's identity.
 func (s *Store) ID() string { return s.id }
 
@@ -103,6 +135,8 @@ type ExportedRecord struct {
 	PriceSource   string   `json:"priceSource"`
 	StartedAt     string   `json:"startedAt"`
 	EndedAt       string   `json:"endedAt"`
+	// TraceID is left out when empty, so a page of rows without traces reads as it did before version 3.
+	TraceID string `json:"traceId,omitempty"`
 }
 
 // ExportPage is what the export endpoint answers.
@@ -113,6 +147,15 @@ type ExportPage struct {
 	// A reader whose cursor is above it is reading some other file, and must start over.
 	MaxSeq  int64            `json:"maxSeq"`
 	Records []ExportedRecord `json:"records"`
+	// Watermark is a time before which every record the gateway was given is in this file or counted lost, read before
+	// the page's snapshot.
+	// A reader that reaches the file's end with this page may therefore treat every row that ended before it as read.
+	// It is absent when the recorder cannot vouch for one, as after a restart with records of unknown age in the spool.
+	Watermark *string `json:"watermark,omitempty"`
+	// Losses are the spans of time this file cannot vouch for, read in the page's snapshot; see losses.go.
+	Losses []ExportedLoss `json:"losses"`
+	// CreatedAt is when the file was first opened: a reader meeting it for the first time cannot vouch for earlier.
+	CreatedAt string `json:"createdAt"`
 }
 
 // StorableModel returns m in a form every reader of the export can store, within MaxIDBytes.
@@ -129,8 +172,15 @@ func StorableModel(m string) string {
 	return m
 }
 
-// After returns up to limit records with Seq above after, in Seq order.
+// After returns up to limit records with Seq above after, in Seq order, with the file's losses and creation time.
 func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, error) {
+	return s.page(ctx, after, limit, true)
+}
+
+// page reads one export page; withLosses also reads the loss and creation tables in the same snapshot.
+// ReadStore passes false: the invoice and reconcile commands read only records, and a ledger written before those tables
+// existed is at the same schema version and has none, so requiring them would refuse a file they always could read.
+func (s *Store) page(ctx context.Context, after int64, limit int, withLosses bool) (ExportPage, error) {
 	page := ExportPage{LedgerID: s.id, Records: []ExportedRecord{}}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -143,19 +193,27 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, entry_id, request_id, tenant, model, status, outcome, cut_short,
 		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
-		started_at_unix_nanos, ended_at_unix_nanos
+		started_at_unix_nanos, ended_at_unix_nanos, trace_id
 		FROM usage_records WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, limit)
 	if err != nil {
 		return page, fmt.Errorf("usage export: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	if withLosses {
+		if page.Losses, err = losses(ctx, tx); err != nil {
+			return page, err
+		}
+		if page.CreatedAt, err = created(ctx, tx); err != nil {
+			return page, err
+		}
+	}
 	for rows.Next() {
 		var r ExportedRecord
 		var cost sql.NullFloat64
 		var started, ended int64
 		if err := rows.Scan(&r.Seq, &r.EntryID, &r.RequestID, &r.Tenant, &r.Model, &r.Status, &r.Outcome, &r.CutShort,
 			&r.Accuracy, &r.InputTokens, &r.OutputTokens, &r.ContentEvents, &cost, &r.PriceSource,
-			&started, &ended); err != nil {
+			&started, &ended, &r.TraceID); err != nil {
 			return page, fmt.Errorf("usage export row: %w", err)
 		}
 		// A row written before the gateway stored such a name in this form is still in the file as it was.
@@ -174,10 +232,15 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 	return page, nil
 }
 
-// ExportHandler serves GET /usage/records?after=N&limit=M.
+// ExportHandler serves GET /usage/records?after=N&limit=M, with the recorder's watermark beside the rows.
 // A bound that does not parse is refused rather than defaulted, because a cursor read from the wrong place would
 // silently skip or repeat rows.
-func ExportHandler(s *Store) http.Handler {
+func ExportHandler(s *Store, watermark func() (time.Time, bool)) http.Handler {
+	return exportHandler(s, nil, watermark)
+}
+
+// exportHandler runs before, when set, ahead of reading the watermark, and fails the request when it fails.
+func exportHandler(s *Store, before func(context.Context) error, watermark func() (time.Time, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
@@ -203,7 +266,28 @@ func ExportHandler(s *Store) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
+		// Losses go into the file first, so a watermark that moved past a lost record is never sent without them.
+		if before != nil {
+			if err := before(ctx); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		// Read before the snapshot, so every record settled by then is in it.
+		wm, wok := watermark()
+		if wok {
+			// Kept before it is sent, so a restarted process starts at or above every watermark a reader holds.
+			// A watermark that cannot be kept is not sent: the request fails, and the reader's mark stays put.
+			if err := s.raiseWatermarkFloor(ctx, wm); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		page, err := s.After(ctx, after, limit)
+		if wok {
+			v := wm.UTC().Format(time.RFC3339Nano)
+			page.Watermark = &v
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

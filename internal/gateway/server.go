@@ -690,6 +690,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.traceOf(span)
 	span.SetAttributes(boundedString("gateway.request_id", rid))
 	ut.identify(rid)
+	ut.traceOf(span.SpanContext())
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)

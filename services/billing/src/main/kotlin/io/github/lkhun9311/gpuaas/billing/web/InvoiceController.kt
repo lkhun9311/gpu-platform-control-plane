@@ -30,11 +30,18 @@ data class InvoiceView(
     val fx: FxView?,
     val vatIncluded: Boolean = false,
     val byModel: List<ModelView>,
+    val byAccuracy: List<AccuracyView>,
 )
 
 data class FxView(val rateDate: String, val version: Int, val krwPerUsd: String, val source: String, val sourceDate: String)
 
 data class ModelView(val model: String, val lines: Long, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
+
+/**
+ * The lines of one accuracy, so the amount priced from a lower bound (engine_partial) and the requests left unpriced
+ * (unknown, on a refused or failed request) are visible beside the total; null accuracy is a line that came without one.
+ */
+data class AccuracyView(val accuracy: String?, val lines: Long, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
 
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
@@ -67,6 +74,9 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             fx = rate?.let { FxView(it.rateDate.toString(), it.version, it.krwPerUsd.toPlainString(), it.source, it.sourceDate.toString()) },
             byModel = store.subtotals(key).map {
                 ModelView(it.model, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
+            },
+            byAccuracy = store.accuracySubtotals(key).map {
+                AccuracyView(it.accuracy, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
             },
         )
     }
