@@ -15,6 +15,10 @@ SCRATCH="${SCRATCH:-$HOME/.cache/gpu-kit}"
 mkdir -p "$SCRATCH"
 WORK=$(mktemp -d -p "$SCRATCH")
 [ -n "${KEEP_WORK:-}" ] || trap 'rm -rf "$WORK"' EXIT
+# The suite's own lock, so no case takes or waits for the lock of a session that is really running on this machine.
+# Before this the cases outside the lock section used the runner's default under $HOME, and wrote their pid into its holder note.
+SUITE_LOCK="$WORK/suite.lock"
+export GPU_KIT_LOCK="$SUITE_LOCK"
 failures=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; failures=$((failures + 1)); fi; }
 # A mutant check whose mutant could not be made fails, rather than passing on an empty path.
@@ -247,7 +251,7 @@ fake env OUT="$WORK/end-locked" FAKE_STATE=terminated SPOT_TERMINATE_WAIT=0 SPOT
 check "--end-instance still terminates while another session holds the lock" \
   "[ $rc = 0 ] && command grep -qx 'termination=confirmed' '$WORK/end-locked.out'"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-unset GPU_KIT_LOCK
+export GPU_KIT_LOCK="$SUITE_LOCK"
 
 # The launch must hold the lock itself until it exits, not only refuse while someone else holds it.
 # launch_repo SCRIPT DIR: a clean git checkout of SCRIPT and its library in DIR, since a launch refuses a dirty tree.

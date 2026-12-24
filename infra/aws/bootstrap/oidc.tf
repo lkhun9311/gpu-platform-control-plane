@@ -36,6 +36,9 @@ data "aws_iam_policy_document" "ci_plan_trust" {
     # repository_id and repository_owner_id are the numeric identities GitHub never reuses. They pin the trust
     # to THIS repository under THIS account rather than to a name that happens to look the same. AWS documents
     # both as usable GitHub OIDC context keys.
+    #
+    # AWS lists job_workflow_ref among those keys too, and no trust here pins it.
+    # Each trust pins the event, the branch or the environment through `sub` instead.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:repository_id"
@@ -266,6 +269,9 @@ data "aws_iam_policy_document" "ci_image_push" {
       "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload",
       "ecr:PutImage",
+      # Read-only, and what lets a re-run find the image it already pushed.
+      # The repositories are IMMUTABLE, so without it a re-run pushes the same tag again and is refused.
+      "ecr:DescribeImages",
     ]
     # Both repositories, because the gateway is now published by CI too. Scoped to these two rather than
     # ecr:* so the push role cannot write to a repository nobody reviewed.

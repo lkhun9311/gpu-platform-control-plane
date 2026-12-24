@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -148,8 +149,8 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			if !jobExists {
 				if cond != nil {
 					// Pending, the phase a job is in before its Job exists, and deliberately not Failed: nothing has run, and the job starts by itself once the name is free.
-					if err := r.setMLTJPhase(ctx, &mltj, mltjPhasePending,
-						admittedCondition(metav1.ConditionFalse, "RendezvousServiceUnavailable"), nil, nil, cond); err != nil {
+					if err := r.setMLTJPending(ctx, &mltj,
+						admittedCondition(metav1.ConditionFalse, "RendezvousServiceUnavailable"), cond); err != nil {
 						return ctrl.Result{}, err
 					}
 				}
@@ -161,7 +162,7 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// A rendezvousRequeue is set exactly when the Service is not ready, which is the other verdict a create needs.
 	job, conflict, err := r.syncPlainJob(ctx, &mltj, rendezvousRequeue == 0)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
+		return r.syncFailed(ctx, &mltj, err)
 	}
 	if conflict {
 		return r.refuseForeignJob(ctx, &mltj)
@@ -189,11 +190,28 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if mltj.Spec.Distributed != nil && job.Status.Ready != nil {
 		readyRanks = new(*job.Status.Ready)
 	}
-	if err := r.setMLTJPhase(ctx, &mltj, phase, cond, admittedAt, readyRanks, rendezvous); err != nil {
+	if err := r.setMLTJPhaseOfJob(ctx, &mltj, phase, cond, admittedAt, readyRanks, rendezvous); err != nil {
 		return ctrl.Result{}, err
 	}
 
 	return ctrl.Result{RequeueAfter: rendezvousRequeue}, nil
+}
+
+// syncFailed reports a Job the API server refused as invalid in status, and returns every other error.
+//
+// A refused create is a property of the spec, and it does not change by retrying.
+// Returned as an error it would repeat on every pass with nothing on the object saying why no Job exists.
+// Only for the create, which syncPlainJob marks: a refused update leaves a Job that runs, and Failed would be false of it.
+func (r *MLTrainingJobReconciler) syncFailed(ctx context.Context, mltj *platformv1.MLTrainingJob, err error) (ctrl.Result, error) {
+	if errors.Is(err, errJobCreateRefused) {
+		msg := fmt.Sprintf("the API server refused the Job rendered from this spec: %v", err)
+		// The API server echoes the refused value, and a condition message has a length limit of its own.
+		if len(msg) > maxConditionMessage {
+			msg = msg[:maxConditionMessage] + "..."
+		}
+		return r.markFailed(ctx, mltj, mltjReasonJobInvalid, msg)
+	}
+	return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
 }
 
 // refuseForeignJob reports a Job of the same name this MLTrainingJob does not own.
@@ -203,7 +221,12 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 // created and run again.
 func (r *MLTrainingJobReconciler) refuseForeignJob(ctx context.Context, mltj *platformv1.MLTrainingJob) (ctrl.Result, error) {
 	logf.FromContext(ctx).Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
-	// A restartable job keeps the behaviour it had: its attempts decide whether it finished, not this status.
+	// A restartable job that ended is read by its own rule, because its last attempt stays Active in status after the
+	// Job completed and would be stopped and replaced once the foreign Job went away.
+	if restartable(mltj) && restartableEnded(mltj) {
+		// It still releases its held ranks, which nothing but a pass of this job would ever do.
+		return r.releaseFinished(ctx, mltj)
+	}
 	if !restartable(mltj) && mltjFinished(mltj) {
 		return ctrl.Result{}, nil
 	}
@@ -219,8 +242,10 @@ func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platfo
 	desired := BuildJob(mltj)
 	// A finished job is not run again, and a distributed one does not start before its rendezvous Service.
 	mayCreate := rendezvousReady && !mltjFinished(mltj)
+	// Which write was sent is known only inside the sync, which reads the Job again before it decides.
+	creating := false
 	// Ownership is decided again on the copy synced here, because the name can change hands after the check in Reconcile.
-	return syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, mltj, client.ObjectKeyFromObject(mltj), mayCreate,
+	job, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, mltj, client.ObjectKeyFromObject(mltj), mayCreate,
 		func() *batchv1.Job { return &batchv1.Job{} },
 		func(job *batchv1.Job, create bool) {
 			// Suspend and the pod template are set once, on create, and never touched again.
@@ -228,6 +253,7 @@ func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platfo
 			// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
 			//
 			// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
+			creating = create
 			if create {
 				job.Spec.Suspend = new(true)
 				job.Spec.Template = desired.Spec.Template
@@ -244,7 +270,17 @@ func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platfo
 			job.Spec.Parallelism = desired.Spec.Parallelism
 			job.Spec.Completions = desired.Spec.Completions
 		})
+	if creating && apierrors.IsInvalid(err) {
+		err = fmt.Errorf("%w: %w", errJobCreateRefused, err)
+	}
+	return job, conflict, err
 }
+
+// errJobCreateRefused marks a Job create the API server refused as invalid.
+var errJobCreateRefused = errors.New("job create refused as invalid")
+
+// maxConditionMessage keeps a condition message far inside the API's limit of 32768 characters.
+const maxConditionMessage = 1024
 
 // rendezvousRetry is how often a distributed job blocked by a Service it does not own checks whether the name is free.
 const rendezvousRetry = 30 * time.Second
@@ -457,7 +493,7 @@ func computeMLTJPhase(job *batchv1.Job, wl *kueuev1beta1.Workload, distributed b
 		return mltjPhaseFailed, admittedCondition(metav1.ConditionFalse, "JobFailed")
 	}
 	if isJobConditionTrue(job, batchv1.JobComplete) {
-		return mltjPhaseSucceeded, admittedCondition(metav1.ConditionTrue, "JobComplete")
+		return mltjPhaseSucceeded, admittedCondition(metav1.ConditionTrue, mltjReasonJobComplete)
 	}
 	// Running means at least one Pod reported Ready.
 	// Active cannot say even that a node took it.
@@ -542,7 +578,7 @@ func mltjFinished(mltj *platformv1.MLTrainingJob) bool {
 	if c == nil {
 		return false
 	}
-	if (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == "JobComplete") ||
+	if (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == mltjReasonJobComplete) ||
 		(mltj.Status.Phase == mltjPhaseFailed && c.Reason == "JobFailed") {
 		return true
 	}
@@ -554,7 +590,7 @@ func mltjFinished(mltj *platformv1.MLTrainingJob) bool {
 	}
 	synced := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced)
 	return mltj.Status.Phase == mltjPhaseFailed && synced != nil && synced.Reason == mltjReasonConflict &&
-		(c.Reason == "JobComplete" || c.Reason == "JobFailed")
+		(c.Reason == mltjReasonJobComplete || c.Reason == "JobFailed")
 }
 
 func admittedCondition(status metav1.ConditionStatus, reason string) metav1.Condition {
@@ -680,10 +716,15 @@ func countLabelled(items []kueuev1beta1.Workload, uid string) int {
 	return n
 }
 
-// setMLTJPhase writes the phase and the Admitted condition to status, but only when either actually changes.
-//
-// lastTransitionTime is stamped only on a phase transition, not on every reconcile that finds the same phase.
-func (r *MLTrainingJobReconciler) setMLTJPhase(
+// setMLTJPending writes Pending and why, for a pass that holds no Job of the job's own.
+func (r *MLTrainingJobReconciler) setMLTJPending(
+	ctx context.Context, mltj *platformv1.MLTrainingJob, cond metav1.Condition, rendezvous *metav1.Condition,
+) error {
+	return r.writeMLTJPhase(ctx, mltj, mltjPhasePending, cond, nil, nil, rendezvous, false)
+}
+
+// setMLTJPhaseOfJob writes the phase read from the job's own Job, which also ends a recorded conflict.
+func (r *MLTrainingJobReconciler) setMLTJPhaseOfJob(
 	ctx context.Context,
 	mltj *platformv1.MLTrainingJob,
 	phase string,
@@ -691,6 +732,22 @@ func (r *MLTrainingJobReconciler) setMLTJPhase(
 	kueueAdmittedAt *metav1.Time,
 	readyRanks *int32,
 	rendezvous *metav1.Condition,
+) error {
+	return r.writeMLTJPhase(ctx, mltj, phase, cond, kueueAdmittedAt, readyRanks, rendezvous, true)
+}
+
+// writeMLTJPhase writes the phase and the Admitted condition to status, but only when either actually changes.
+//
+// lastTransitionTime is stamped only on a phase transition, not on every reconcile that finds the same phase.
+func (r *MLTrainingJobReconciler) writeMLTJPhase(
+	ctx context.Context,
+	mltj *platformv1.MLTrainingJob,
+	phase string,
+	cond metav1.Condition,
+	kueueAdmittedAt *metav1.Time,
+	readyRanks *int32,
+	rendezvous *metav1.Condition,
+	jobOwned bool,
 ) error {
 	desired := mltj.Status.DeepCopy()
 	phaseChanged := desired.Phase != phase
@@ -701,6 +758,18 @@ func (r *MLTrainingJobReconciler) setMLTJPhase(
 
 	cond.ObservedGeneration = mltj.Generation
 	meta.SetStatusCondition(&desired.Conditions, cond)
+
+	// With the job's own Job in hand, a conflict or a refused Job on record is over.
+	// Left False it would contradict the phase written beside it for as long as the object lives.
+	// A pass without the Job, such as one waiting on a foreign rendezvous Service, cannot say so and leaves it.
+	// RestartsExhausted is the restart path's to keep, and is left alone.
+	if c := meta.FindStatusCondition(desired.Conditions, mltjCondSynced); jobOwned && c != nil &&
+		(c.Reason == mltjReasonConflict || c.Reason == mltjReasonJobInvalid) {
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type: mltjCondSynced, Status: metav1.ConditionTrue, Reason: mltjReasonJobSynced,
+			Message: "the Job is owned by this MLTrainingJob", ObservedGeneration: mltj.Generation,
+		})
+	}
 
 	// Nil leaves whatever the condition last said; a pass that could not yet tell whose the Service is has nothing to report.
 	if rendezvous != nil {

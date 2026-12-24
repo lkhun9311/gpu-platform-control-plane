@@ -316,6 +316,11 @@ func Assess(readings map[string]*GPUReading) (Assessment, error) {
 			if v < 0 || v != math.Trunc(v) {
 				return Assessment{}, fmt.Errorf("card %s: %s is %v, not a whole non-negative number", u, field, v)
 			}
+			// A conversion of a value outside int64 is left to the platform, and on amd64 it comes out negative.
+			// A double-bit count that large would then be read as no fault at all, so it is refused as the other values no count can have are.
+			if v >= 1<<63 {
+				return Assessment{}, fmt.Errorf("card %s: %s is %v, beyond what a 64-bit count can hold", u, field, v)
+			}
 			n := int64(v)
 			switch {
 			case field == FieldXid && n != 0 && !applicationXids[n]:

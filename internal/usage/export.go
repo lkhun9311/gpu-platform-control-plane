@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -114,6 +115,20 @@ type ExportPage struct {
 	Records []ExportedRecord `json:"records"`
 }
 
+// StorableModel returns m in a form every reader of the export can store, within MaxIDBytes.
+// A text column of PostgreSQL holds every character but NUL, so only a NUL is replaced, by U+FFFD.
+// Every other character stays, because the model name is what a reader looks a price up by.
+func StorableModel(m string) string {
+	if !strings.Contains(m, "\x00") {
+		return m
+	}
+	m = strings.ReplaceAll(m, "\x00", "\uFFFD")
+	if len(m) > MaxIDBytes {
+		m = strings.ToValidUTF8(m[:MaxIDBytes], "")
+	}
+	return m
+}
+
 // After returns up to limit records with Seq above after, in Seq order.
 func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, error) {
 	page := ExportPage{LedgerID: s.id, Records: []ExportedRecord{}}
@@ -143,6 +158,8 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 			&started, &ended); err != nil {
 			return page, fmt.Errorf("usage export row: %w", err)
 		}
+		// A row written before the gateway stored such a name in this form is still in the file as it was.
+		r.Model = StorableModel(r.Model)
 		if cost.Valid {
 			c := cost.Float64
 			r.CostUSD = &c

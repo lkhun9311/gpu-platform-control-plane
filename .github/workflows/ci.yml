@@ -131,15 +131,23 @@ jobs:
       #
       # So the tag is checked first. If ECR already has it, the digest comes from ECR rather than from a
       # second push, and the rest of the job proceeds exactly as it would on a first run.
+      #
+      # The lookup is hack/ci-image-digest.sh, which tells "ECR does not hold the tag" from "the lookup failed".
+      # It was inline with its error discarded, and the push role had no ecr:DescribeImages, so it never once found an image.
+      # A refused lookup now warns and pushes, because a first run must not wait for a Terraform apply; any other failure stops the step.
       - name: Build and push the operator image
         id: build
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
           IMG="$REGISTRY/$ECR_REPOSITORY:$GITHUB_SHA"
-          EXISTING=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
-            --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
-          if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
+          rc=0; EXISTING=$(hack/ci-image-digest.sh "$ECR_REPOSITORY" "$GITHUB_SHA") || rc=$?
+          case "$rc" in
+            0) ;;
+            3) echo "::warning::The push role may not call ecr:DescribeImages, so this run cannot tell whether $GITHUB_SHA was already pushed. If the push below fails with 'tag invalid', that is the cause." ;;
+            *) echo "::error::Could not ask ECR whether $ECR_REPOSITORY already holds $GITHUB_SHA."; exit 1 ;;
+          esac
+          if [ -n "$EXISTING" ]; then
             echo "::notice::$ECR_REPOSITORY already holds $GITHUB_SHA ($EXISTING); reusing it instead of pushing the immutable tag again."
             DIGEST="$EXISTING"
           else
@@ -168,9 +176,13 @@ jobs:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
           IMG="$REGISTRY/$ECR_GATEWAY_REPOSITORY:$GITHUB_SHA"
-          EXISTING=$(aws ecr describe-images --repository-name "$ECR_GATEWAY_REPOSITORY" \
-            --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
-          if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
+          rc=0; EXISTING=$(hack/ci-image-digest.sh "$ECR_GATEWAY_REPOSITORY" "$GITHUB_SHA") || rc=$?
+          case "$rc" in
+            0) ;;
+            3) echo "::warning::The push role may not call ecr:DescribeImages, so this run cannot tell whether $GITHUB_SHA was already pushed. If the push below fails with 'tag invalid', that is the cause." ;;
+            *) echo "::error::Could not ask ECR whether $ECR_GATEWAY_REPOSITORY already holds $GITHUB_SHA."; exit 1 ;;
+          esac
+          if [ -n "$EXISTING" ]; then
             echo "::notice::$ECR_GATEWAY_REPOSITORY already holds $GITHUB_SHA ($EXISTING); reusing it instead of pushing the immutable tag again."
             DIGEST="$EXISTING"
           else

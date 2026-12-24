@@ -102,9 +102,9 @@ kubectl -n kueue-system wait --for=condition=Available deploy/kueue-controller-m
 make docker-build IMG=controller:latest || exit 1
 kind load docker-image controller:latest --name qlgpu || exit 1
 kubectl apply --server-side -f config/crd/bases/ || exit 1
-sed -i -e 's|^    newName: .*|    newName: controller|' \
-       -e 's|^    digest: .*|    newTag: latest|' config/manager/kustomization.yaml
-grep -q '^    newName: controller$' config/manager/kustomization.yaml \
+sed -i -e 's|^  newName: .*|  newName: controller|' \
+       -e 's|^- digest: .*|- newTag: latest|' config/manager/kustomization.yaml
+grep -q '^  newName: controller$' config/manager/kustomization.yaml && grep -q '^- newTag: latest$' config/manager/kustomization.yaml \
   || { echo "PREFLIGHT FAILED: could not repoint the operator image at the locally built one"; exit 1; }
 kubectl kustomize config/operator | kubectl apply --server-side -f - || exit 1
 kubectl -n gpu-platform-control-plane-system patch deploy gpu-platform-control-plane-controller-manager \

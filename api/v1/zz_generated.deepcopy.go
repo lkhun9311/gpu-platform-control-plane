@@ -1053,6 +1053,11 @@ func (in *WorkloadRunStatus) DeepCopyInto(out *WorkloadRunStatus) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.RelapsedAtSeconds != nil {
+		in, out := &in.RelapsedAtSeconds, &out.RelapsedAtSeconds
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))

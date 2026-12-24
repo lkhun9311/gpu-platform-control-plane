@@ -1,0 +1,3 @@
+gpu-platform-root Synced Healthy 7454c0be21894ecf267ff59ef46c7a8f699a5de4
+gpu-platform-operator Synced Healthy b5d543f1074aadab1e04fc2f9d455658e6537d4e
+gpu-platform-gateway Synced Healthy b5d543f1074aadab1e04fc2f9d455658e6537d4e

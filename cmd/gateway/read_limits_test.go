@@ -20,6 +20,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -100,5 +101,57 @@ func TestAPIServerClosesAConnectionThatNeverFinishesItsHeaders(t *testing.T) {
 	_, err = io.ReadAll(conn)
 	if ne, ok := err.(net.Error); ok && ne.Timeout() {
 		t.Fatalf("the connection was still open after %v with its headers unfinished", time.Since(start))
+	}
+}
+
+// TestMetricsServerClosesAConnectionThatNeverFinishesItsHeaders is the same limit on the second listener.
+// The metrics port also serves the usage routes and the kubelet's probes, and it was built without any timeout.
+// Mutation that turns this red: build the metrics server as a bare http.Server.
+func TestMetricsServerClosesAConnectionThatNeverFinishesItsHeaders(t *testing.T) {
+	readHeader := 200 * time.Millisecond
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newMetricsServer("", http.NotFoundHandler(), readHeader, time.Minute)
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, "GET /metrics HTTP/1.1\r\nHost: gw\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(20 * readHeader)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = io.ReadAll(conn)
+	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatalf("the connection was still open after %v with its headers unfinished", time.Since(start))
+	}
+}
+
+// TestMainBuildsNoServerWithoutReadLimits pins the call sites, which the tests of the constructors cannot see.
+// The metrics server was a struct literal in main beside a constructor that set the limits, and nothing noticed.
+// Mutation that turns this red: build either server in main as an http.Server literal.
+func TestMainBuildsNoServerWithoutReadLimits(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "http.Server{"); n != 1 {
+		t.Fatalf("main.go holds %d http.Server literals, want the one inside newAPIServer", n)
+	}
+	for _, call := range []string{
+		`newAPIServer(":8080", s.Handler(), apiReadHeaderTimeout, apiReadTimeout)`,
+		`newMetricsServer(":8081", s.MetricsHandler(), apiReadHeaderTimeout, apiReadTimeout)`,
+	} {
+		if !strings.Contains(string(src), call) {
+			t.Fatalf("main.go no longer builds a server with %s", call)
+		}
 	}
 }
