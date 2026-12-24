@@ -16,9 +16,16 @@ public interface IngestMarks {
      * The watermark, not the time of the read, because a record still queued in the gateway then ends before the read
      * and lands in its ledger after it.
      * The caller writes it only after the page's rows committed, so a reader that sees the mark also sees those rows.
-     * The mark never moves back.
+     * The mark never moves back while the source reads one ledger file.
      */
     void markCaughtUp(String source, OffsetDateTime watermark);
+
+    /**
+     * Drops the source's mark, because the ledger file it was given for was replaced.
+     * The new file's process may stamp records with a clock behind the old one's, so the old mark says nothing about
+     * them, and the source counts as never caught up until the new file gives a mark of its own.
+     */
+    void forgetMark(String source);
 
     /**
      * The time before which every listed source's rows are in the ledger: the earliest of their marks.

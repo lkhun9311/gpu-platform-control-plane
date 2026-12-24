@@ -482,6 +482,7 @@ class UsageLedgerTest extends PostgresTest {
             java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
             IngestMarks counting = new IngestMarks() {
                 public void markCaughtUp(String source, OffsetDateTime w) { marks.markCaughtUp(source, w); }
+                public void forgetMark(String source) { marks.forgetMark(source); }
                 public java.util.Optional<OffsetDateTime> ingestedThrough(List<String> s) { return marks.ingestedThrough(s); }
                 public java.util.Optional<OffsetDateTime> caughtUp(String source) { return marks.caughtUp(source); }
                 public java.util.OptionalLong lossesRecordedThrough(String source, String ledgerId) {
@@ -631,6 +632,29 @@ class UsageLedgerTest extends PostgresTest {
             puller(gw, name, 100, t1.plusHours(1)).pull(src);
             assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(10);
             assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).isEmpty();
+        }
+    }
+
+    /**
+     * The process behind a replacement ledger may have a clock behind the old one's, and then its records end below the
+     * old mark; a mark kept from the old file would vouch for them before they were read.
+     *
+     * <p>Mutation that turns this red: keep the source's mark when its ledger was replaced.
+     */
+    @Test
+    void aReplacementLedgerWithAnEarlierClockIsNotVouchedForByTheOldMark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "behind-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            gw.add("behind-t", 1, 2, T0);
+            puller(gw, name, 100, T0.plusHours(2)).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(T0.plusHours(2));
+
+            gw.replaceLedger(List.of());
+            gw.add("behind-t", 1, 2, T0.plusMinutes(10));
+            puller(gw, name, 100, T0.plusMinutes(30)).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(T0.plusMinutes(30));
         }
     }
 

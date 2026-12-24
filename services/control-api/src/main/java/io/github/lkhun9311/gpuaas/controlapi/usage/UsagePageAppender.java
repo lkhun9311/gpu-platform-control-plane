@@ -47,6 +47,10 @@ public class UsagePageAppender {
             End end) {
         Optional<UsageLedger.Appended> a = ledger.appendPage(source, expected, page, reset);
         if (a.isPresent()) {
+            if (reset) {
+                // The gap below starts at the old mark, which its reader took before this.
+                marks.forgetMark(source);
+            }
             for (Gap g : gaps) {
                 marks.recordGap(source, g.key(), g.from(), g.to(), g.records(), g.reason());
             }

@@ -447,8 +447,10 @@ Each break was applied to the committed code, the whole suite run, and the file 
   The highest advertised watermark is kept in the ledger file before the page carrying it is sent, and a restarted
   recorder starts from it, so a clock stepped back across a restart does not place a record below a mark the control
   API holds; the cost is one small write to the ledger file per page that carries a watermark.
-- A replaced ledger file (a new volume) starts with no floor, while the control API keeps the larger mark for that
-  source; a gateway whose new file comes up with its clock behind the old mark can still stamp a record below it.
+- A replaced ledger file (a new volume) starts with no floor, and its process may stamp records with a clock behind the
+  old mark, so the control API drops the source's mark when it meets the new file and waits for that file's own.
+  A file replaced again before it gave a mark leaves a gap from the beginning of time, so every window rated after that
+  needs an operator.
 - A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process
   restarts, and records a previous process left hold back any watermark until they are written, so a damaged or
   backlogged spool keeps every invoice after it OPEN.

@@ -38,6 +38,11 @@ public class JdbcIngestMarks implements IngestMarks {
     }
 
     @Override
+    public void forgetMark(String source) {
+        jdbc.sql("UPDATE ingest_cursors SET caught_up_at = NULL WHERE source = ?").param(source).update();
+    }
+
+    @Override
     public Optional<OffsetDateTime> ingestedThrough(List<String> sources) {
         if (sources.isEmpty()) {
             return Optional.empty();
