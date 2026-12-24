@@ -1,6 +1,7 @@
 # Release gate on a real vLLM engine, one A10G: registration
 
-Status: **registered, not run.**
+Status of the one-card study: **registered, not run.**
+The two-card study below ran three times, and attempt 3 passed on 2026-12-10 on On-Demand cards.
 Written on 2026-12-09, before any paid session, and committed before the run it describes.
 On 2026-12-10 KST the owner approved the two-card purchase below.
 The one-card purchase is not the one being bought.
@@ -226,8 +227,8 @@ The evidence lands in `ex/eks-session-<UTC time>/release-study/`; `verdict.txt` 
 
 ## Two cards (`RELEASE_CARDS=2`): registration
 
-**Status: registered, not run.**
-The owner approved it on 2026-12-10 KST, and this commit precedes its run.
+**Status: run three times. Attempt 1 made no release, attempt 2 scored incomplete, and attempt 3 passed on 2026-12-10 on On-Demand cards, under the amendment written before it.**
+The owner approved it on 2026-12-10 KST, and the registration below was committed before the first run.
 It changes no rule of the one-card registration above, which stays as written.
 
 ### What a PASS would claim
