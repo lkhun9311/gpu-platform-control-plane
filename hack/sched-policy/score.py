@@ -47,17 +47,23 @@ class Segment:
         # Every admission in the order the watch gave it, a job admitted again included, since two events can share a millisecond.
         self.order = []
         self.shares = [(e["t"], e["name"], int(e["share"] or 0)) for e in events if e["kind"] == "ClusterQueue"]
-        for e in events:
+        for at, e in enumerate(events):
             if e["kind"] == "Workload" and e["job"] in self.jobs:
-                before = len(self.jobs[e["job"]]["admitted"])
-                self.workload(self.jobs[e["job"]], e)
-                self.order += [e["job"]] * (len(self.jobs[e["job"]]["admitted"]) - before)
+                j = self.jobs[e["job"]]
+                before = len(j["admitted"])
+                self.workload(j, e)
+                # The place in the recording settles which of two events of one moment came first.
+                j.setdefault("seen_at", at)
+                if len(j["admitted"]) > before:
+                    j.setdefault("admitted_at", at)
+                    self.order.append(e["job"])
             elif e["kind"] == "Pod":
                 self.pod(e)
         for n, j in self.jobs.items():
             if j["seen"] is None or not j["admitted"]:
                 raise NoResult(f"{self.where}: no admission of {n} was heard")
-            lost = [p for p in self.of(n) if p["run"] is not None and p["end"] is None]
+            # A pod may end before it ran only by being deleted.
+            lost = [p for p in self.of(n) if p["end"] is None and (p["run"] is not None or not p["gone"])]
             if not self.of(n) or lost:
                 raise NoResult(f"{self.where}: the pods of {n} were not heard to their end")
 
@@ -79,7 +85,7 @@ class Segment:
             j["reasons"].append([e["t"], text])
 
     def pod(self, e):
-        p = self.pods.setdefault(e["uid"], {"job": e["job"], "cards": e["cards"], "seen": e["t"], "placed": None, "run": None, "end": None, "ok": False, "node": None, "full": None})
+        p = self.pods.setdefault(e["uid"], {"job": e["job"], "cards": e["cards"], "seen": e["t"], "placed": None, "run": None, "end": None, "ok": False, "node": None, "full": None, "gone": False})
         # The scheduler's own words tell a pod no node can hold from one it has not looked at yet.
         if any(c["status"] == "False" and "Insufficient nvidia.com/gpu" in (c["message"] or "") for c in e.get("conditions", [])) and p["full"] is None:
             p["full"] = e["t"]
@@ -90,6 +96,7 @@ class Segment:
             p["run"] = e["t"]
         if ("terminated" in state or e["change"] == "DELETED") and p["run"] is not None and p["end"] is None:
             p["end"] = e["t"]
+        p["gone"] = p["gone"] or e["change"] == "DELETED"
         if state.get("terminated", {}).get("exitCode") == 0:
             p["ok"] = True
         for name, key in (("running", "startedAt"), ("terminated", "finishedAt")):
@@ -128,7 +135,7 @@ class Segment:
     def could_have_run_after(self, job):
         """Seconds until enough cards would have been free, had nothing been admitted once the job was there."""
         at, card, need = self.jobs[job]["seen"], self.jobs[job]["card"], self.jobs[job]["cards"]
-        held = [p for n, j in self.jobs.items() if j["card"] == card and n != job and j["admitted"][0][0] <= at for p in self.of(n) if (p["end"] or self.end) > at]
+        held = [p for n, j in self.jobs.items() if j["card"] == card and n != job and j["admitted_at"] < self.jobs[job]["seen_at"] for p in self.of(n) if (p["end"] or self.end) > at]
         # One node has to be empty for a job of four cards on one node, so the earliest node to empty decides.
         assert need == 4
         return min(max([p["end"] - at for p in held if p["node"] == n], default=0.0) for n in {p["node"] for p in self.pods.values() if p["node"]})
@@ -136,7 +143,7 @@ class Segment:
     def overtakers(self, job):
         """How many jobs of the same queue arrived later and were admitted while this one waited."""
         j, tenant = self.jobs[job], self.jobs[job]["tenant"]
-        return sum(k["tenant"] == tenant and k["seen"] > j["seen"] and k["admitted"][0][0] < j["admitted"][0][0] for k in self.jobs.values())
+        return sum(k["tenant"] == tenant and k["seen_at"] > j["seen_at"] and k["admitted_at"] < j["admitted_at"] for k in self.jobs.values())
 
     def mean_share(self, tenant, lo, hi):
         """The time average of the weighted share Kueue reported for the tenant's queue; None when it reports none."""

@@ -289,6 +289,21 @@ class Scorer(unittest.TestCase):
         rc, text = self.score(self.write("outlived", self.one("quota", "give-back", outlived)))
         self.assertEqual((rc, text.splitlines()[-1]), (1, "predictions refuted: 7"), text)
 
+    def test_a_pod_never_heard_to_run_is_no_result(self):
+        silent = self.one("fair", "share", lambda e: [x for x in e if not (x["kind"] == "Pod" and x["job"] == "x00" and x["state"])])
+        rc, text = self.score(self.write("silent", silent))
+        self.assertEqual(rc, 2, text)
+
+    def test_a_job_admitted_at_the_same_moment_but_later_is_not_in_the_way(self):
+        def tied(e):
+            s = ran("s05", 20, 30, 1, ["r1"], 60)
+            return [x for x in e if x["job"] != "s05"] + s
+        root = self.write("moment", self.one("quota", "overtake-five", tied))
+        seg = score.Segment(root, "quota", "overtake-five")
+        self.assertGreater(seg.jobs["s05"]["admitted_at"], seg.jobs["whole"]["seen_at"])
+        self.assertEqual(seg.jobs["s05"]["admitted"][0][0], seg.jobs["whole"]["seen"])
+        self.assertLess(seg.could_have_run_after("whole"), 40)
+
 
 if __name__ == "__main__":
     unittest.main()

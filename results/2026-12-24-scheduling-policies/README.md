@@ -57,7 +57,7 @@ It was open and not merged on 2026-12-24.
 - **3 and 4:** without fair sharing x got 0.500 to 0.625 of the cards, depending on the order in which jobs of one moment were taken.
 With fair sharing it got 0.377 to 0.380 and 0.253 to 0.258, so the weights took the chance out of it.
 - **5:** 17 later jobs passed the four-card job, which waited 94.7 to 111.4 s.
-One node would have been free after 12.0 to 22.7 s had nothing been admitted behind it.
+One node would have been free after 12.0 to 17.1 s had nothing been admitted behind it.
 Under strict order it waited 8.7 to 25.5 s.
 
 The order of admissions repeated where jobs came one at a time, except for 2 to 4 places in five of the overtaking segments.
