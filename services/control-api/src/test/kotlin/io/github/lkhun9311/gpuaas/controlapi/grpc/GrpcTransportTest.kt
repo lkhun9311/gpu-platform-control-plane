@@ -120,12 +120,13 @@ class GrpcTransportTest {
 
     /** The development setting serves this machine and nobody else, which the TLS port beside it shows is a choice. */
     @Test
-    fun plaintextIsServedOnTheLoopbackAddressOnly() {
+    fun plaintextIsServedOnTheLoopbackAddressOnly(output: CapturedOutput) {
         val outside = NetworkInterface.networkInterfaces().flatMap { it.inetAddresses() }
             .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }.findFirst().orElseThrow()
         val dev = start(GrpcProperties(port = 0, plaintext = true))
         assertThat(statusOver(plaintext(dev.port))).isEqualTo(Status.Code.UNIMPLEMENTED)
         assertThat(connects(outside, dev.port)).describedAs("plaintext reached at $outside").isFalse()
+        assertThat(output.all.lines()).anyMatch { it.contains("WARN") && it.contains("in plaintext") }
         dev.stop()
 
         TestPki.write(dir, TestPki.issue())
@@ -202,22 +203,71 @@ class GrpcTransportTest {
         assertThat(statusOver(trusted(port))).isEqualTo(Status.Code.UNIMPLEMENTED)
     }
 
+    /** Nothing replaced it, so no reload fails, and the clients' handshakes would be the only sign of it. */
+    @Test
+    fun aCertificateThatExpiresInServiceIsReported(output: CapturedOutput) {
+        TestPki.write(dir, TestPki.issue(Duration.ofDays(1).minusSeconds(3)))
+        start(GrpcProperties(port = 0, tls = tls()))
+        assertThat(output.all).doesNotContain("has expired")
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!output.all.contains("has expired") && System.nanoTime() < until) {
+            Thread.sleep(50)
+        }
+        assertThat(output.all.lines()).anyMatch { it.contains("ERROR") && it.contains("has expired") }
+    }
+
+    /**
+     * The floor is the gRPC library's, and an upgrade must not lower it unseen.
+     * The hello is written by hand because a JDK client refuses to offer TLS 1.1 and would fail without the server.
+     */
+    @Test
+    fun tlsBelow12IsRefused() {
+        TestPki.write(dir, TestPki.issue())
+        val port = start(GrpcProperties(port = 0, tls = tls())).port
+        assertThat(answerToHello(port, minor = 3)).describedAs("the same hello at TLS 1.2").startsWith(HANDSHAKE)
+        val refusal = answerToHello(port, minor = 2)
+        assertThat(refusal).startsWith(ALERT)
+        // Fatal, protocol_version.
+        assertThat(refusal.takeLast(2)).isEqualTo(listOf(2, 70))
+    }
+
+    /** The first seven bytes the port answers to a hello whose highest version is 3.[minor]. */
+    private fun answerToHello(port: Int, minor: Int): List<Int> {
+        fun u16(v: Int) = byteArrayOf((v shr 8).toByte(), v.toByte())
+        fun ext(type: Int, body: ByteArray) = u16(type) + u16(body.size) + body
+        // ECDHE-ECDSA with AES-128-GCM for 1.2 and with AES-128-CBC-SHA for 1.1, so neither lacks a cipher of its version.
+        val ciphers = u16(0xc02b) + u16(0xc009)
+        val extensions = ext(10, u16(2) + u16(23)) + ext(11, byteArrayOf(1, 0)) + ext(13, u16(2) + u16(0x0403))
+        val hello = byteArrayOf(3, minor.toByte()) + ByteArray(32) { 7 } + byteArrayOf(0) + u16(ciphers.size) + ciphers +
+            byteArrayOf(1, 0) + u16(extensions.size) + extensions
+        val handshake = byteArrayOf(1, 0) + u16(hello.size) + hello
+        return Socket("127.0.0.1", port).use {
+            it.soTimeout = 10_000
+            it.getOutputStream().write(byteArrayOf(22, 3, 1) + u16(handshake.size) + handshake)
+            it.getInputStream().readNBytes(7).map { b -> b.toInt() and 0xff }
+        }
+    }
+
     @Test
     fun anUnusablePairStopsTheStart() {
         TestPki.write(dir, TestPki.issue(), key = TestPki.issue())
         assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = tls())).start() }
             .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("is not the key of the certificate")
-        // PKCS#1 is what cert-manager writes unless told otherwise.
+        // PKCS#1 is what cert-manager writes unless told otherwise, so the refusal has to say what to change.
         val rsa = HeldCertificate.Builder().rsa2048().addSubjectAlternativeName(TestPki.SERVER_NAME).build()
         Files.writeString(dir.resolve("tls.crt"), rsa.certificatePem())
         Files.writeString(dir.resolve("tls.key"), rsa.privateKeyPkcs1Pem())
-        assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = tls())).start() }.isInstanceOf(Exception::class.java)
+        assertThatThrownBy { lifecycle(GrpcProperties(port = 0, tls = tls())).start() }
+            .hasMessageContaining("tls.key").hasMessageContaining("PKCS#8")
         // The same RSA key in PKCS#8 is served, so the refusal was the encoding's.
         Files.writeString(dir.resolve("tls.key"), rsa.privateKeyPkcs8Pem())
         assertThat(shown(start(GrpcProperties(port = 0, tls = tls())).port)).isEqualTo(rsa.certificate)
     }
 
     private companion object {
+        const val ALERT = 21
+        const val HANDSHAKE = 22
+
         val NO_ACCOUNTS = object : AuthenticationProvider {
             override fun authenticate(authentication: org.springframework.security.core.Authentication) = null
             override fun supports(authentication: Class<*>) = true

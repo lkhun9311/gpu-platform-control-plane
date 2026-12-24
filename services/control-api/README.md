@@ -175,6 +175,8 @@ The REST port is plaintext.
 - The files are read again every `CONTROL_API_GRPC_TLS_RELOAD_INTERVAL` (1m), so a rotated certificate needs no restart.
   A pair that cannot be read, is outside its dates, or whose key is not the certificate's, is logged as an error and the
   previous one stays in service.
+  A certificate that expires with no replacement is logged as an error at every interval.
+- TLS 1.2 is the lowest version served.
 - `CONTROL_API_GRPC_ENABLED=false` turns the port off, for a deployment that wants REST only.
 - `CONTROL_API_GRPC_PLAINTEXT=true` is for local development: it serves plaintext on the loopback address only, and is
   refused beside a certificate.
@@ -217,12 +219,12 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-304 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+306 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
-`GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (8,
-the transport settings, the refused starts and the rotation), `ModelReleaseGrpcTest` (48, fabric8
+`GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (10,
+the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost

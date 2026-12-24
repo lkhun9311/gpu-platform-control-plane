@@ -12,7 +12,9 @@ import java.nio.file.Path
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.cert.X509Certificate
+import java.security.spec.InvalidKeySpecException
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
@@ -98,10 +100,19 @@ class ServingCertificate(private val certificate: Path, private val privateKey: 
     private fun reload() {
         val chain = Files.newInputStream(certificate).use { CertificateUtils.getX509Certificates(it) }
         check(chain.isNotEmpty()) { "$certificate holds no certificate" }
-        val key = Files.newInputStream(privateKey).use { CertificateUtils.getPrivateKey(it) }
+        val key = try {
+            Files.newInputStream(privateKey).use { CertificateUtils.getPrivateKey(it) }
+        } catch (e: InvalidKeySpecException) {
+            // The parser's own message names neither the file nor the encoding, and PKCS#1 is cert-manager's default.
+            throw IllegalStateException("$privateKey holds no PKCS#8 RSA or EC key", e)
+        }
         // Both are compared, because a key replaced on its own leaves a pair that the next start would refuse.
         val pair = chain.toList() to key.encoded.toList()
         if (pair == served) {
+            // Nothing on disk is wrong in itself, so only this line says that a renewal never came.
+            if (Instant.now().isAfter(chain[0].notAfter.toInstant())) {
+                log.error("the gRPC certificate in {} has expired at {} and clients refuse it", certificate, chain[0].notAfter)
+            }
             return
         }
         check(belongs(key, chain[0])) { "$privateKey is not the key of the certificate in $certificate" }
