@@ -147,7 +147,15 @@ def main(context, policy, out_dir, image, *only):
     built = arrivals.objects(policy)
     with open(os.path.join(out_dir, "objects.json"), "w", encoding="utf-8") as f:
         json.dump(built, f, indent=1)
-    must(kubectl(context, "create", "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": built})), "create the queues")
+    queues = json.dumps({"apiVersion": "v1", "kind": "List", "items": built})
+    # A controller that just started can leave one of its webhooks unanswered, and create then stops part of the way.
+    for _ in range(10):
+        made = kubectl(context, "create", "-f", "-", stdin=queues)
+        if made.returncode == 0 or "failed calling webhook" not in made.stderr:
+            break
+        kubectl(context, "delete", "--ignore-not-found", "-f", "-", "--wait=true", stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": built[::-1]}))
+        time.sleep(3)
+    must(made, "create the queues")
     try:
         for t in arrivals.WEIGHTS:
             must(kubectl(context, "wait", f"clusterqueue/{t}", "--for=condition=Active", "--timeout=60s"), f"queue {t} is not active")

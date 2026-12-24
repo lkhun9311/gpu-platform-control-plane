@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -149,6 +150,31 @@ class Scorer(unittest.TestCase):
         return ended, sorted(os.listdir(out)), len(faults)
 
     LATE = {"sent": [{"planned": 0, "begun": 3, "sent": 3.1, "jobs": []}]}
+
+    def created(self, *answers):
+        """Runs replay.main against creates that answer in turn, and returns the verbs it used and how it ended."""
+        verbs, answers = [], list(answers)
+
+        def kubectl(context, verb, *args, stdin=None):
+            verbs.append(verb)
+            err = answers.pop(0) if verb == "create" else ""
+            return subprocess.CompletedProcess([], 1 if err else 0, "", err)
+        ended = None
+        with mock.patch.object(replay, "kubectl", kubectl), mock.patch.object(replay, "settle"), mock.patch.object(replay.time, "sleep"):
+            try:
+                replay.main("c", "fair", os.path.join(self.dir.name, "made"), "i")
+            except SystemExit as e:
+                ended = str(e)
+        return verbs, ended
+
+    def test_queues_are_made_again_when_a_webhook_does_not_answer(self):
+        verbs, ended = self.created("failed calling webhook x: deadline exceeded", "")
+        self.assertEqual((verbs[:3], ended), (["create", "delete", "create"], None))
+
+    def test_queues_that_are_refused_are_not_made_again(self):
+        verbs, ended = self.created("the quota is invalid", "")
+        self.assertEqual(verbs, ["create"])
+        self.assertIn("the quota is invalid", ended)
 
     def test_a_disturbed_segment_is_replayed_and_kept(self):
         self.assertEqual(self.settled(self.LATE, {}, {}), (None, ["share.disturbed-1.jsonl", "share.jsonl"], 1))

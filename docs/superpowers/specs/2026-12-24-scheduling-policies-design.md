@@ -101,6 +101,9 @@ In `fragmented`, both nodes reported the end of a container 4.8 s late at the sa
 The two rules above replace it, and no prediction or bound was changed.
 Neither segment had been scored: only the times of arrivals and containers were read.
 
+The first run then completed, and the second stopped before its first segment, because a webhook of the controller that had just started did not answer when the queues were created.
+The replay now makes the queues again in that case, and the second run was started again whole; the broken one is named `sp-run2-broken`.
+
 ## Controls
 
 - The weights are written under every policy, so `quota` against `fair` differs in the controller's configuration alone.
