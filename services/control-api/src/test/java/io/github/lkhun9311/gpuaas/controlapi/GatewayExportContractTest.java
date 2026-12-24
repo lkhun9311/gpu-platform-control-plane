@@ -29,5 +29,7 @@ class GatewayExportContractTest {
         JsonNode back = json.readTree(json.writeValueAsBytes(page));
         assertThat(back).isEqualTo(golden);
         assertThat(page.records()).hasSize(2);
+        assertThat(page.losses()).hasSize(1);
+        assertThat(page.losses().get(0).records()).isEqualTo(3);
     }
 }

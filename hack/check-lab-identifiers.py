@@ -102,7 +102,8 @@ GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "e
 # The exception is tied to that name, since zero padding alone also appears in a fixed-width log column of real addresses.
 # Only spaces and tabs may stand between the name and the number, so a version on the line above excuses nothing.
 # It ends at \Z rather than $, because $ also matches before a final newline and let VERSION= on the line above through.
-VERSION_BEFORE = re.compile(r"version[\"']?[ \t]*[:=][ \t]*[\"']?v?\Z", re.IGNORECASE)
+# A Spring Boot service's first log line says which runtime it uses, as "using Java" and four dotted numbers, with no assignment.
+VERSION_BEFORE = re.compile(r"(?:version[\"']?[ \t]*[:=][ \t]*[\"']?v?|\busing java[ \t])\Z", re.IGNORECASE)
 
 
 def ipv4_names_a_host(m):

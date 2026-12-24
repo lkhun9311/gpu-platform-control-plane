@@ -1,0 +1,63 @@
+{
+ "cell": "batch-kill",
+ "checks": {
+  "batch": {
+   "executions": [
+    6,
+    7
+   ],
+   "lines": 600,
+   "rate_steps": [
+    {
+     "commit_count": 72,
+     "create_time": "2026-12-12T18:03:10.18495",
+     "exit_code": "FAILED",
+     "job_execution_id": 6,
+     "job_status": "FAILED",
+     "read_count": 72,
+     "rollback_count": 0,
+     "status": "FAILED",
+     "step_execution_id": 17,
+     "step_name": "rateUsage",
+     "write_count": 72
+    },
+    {
+     "commit_count": 529,
+     "create_time": "2026-12-12T18:05:56.294419",
+     "exit_code": "COMPLETED",
+     "job_execution_id": 7,
+     "job_status": "COMPLETED",
+     "read_count": 528,
+     "rollback_count": 0,
+     "status": "COMPLETED",
+     "step_execution_id": 19,
+     "step_name": "rateUsage",
+     "write_count": 528
+    }
+   ],
+   "reads_summed": 600
+  },
+  "fault": {
+   "how": "sigkill",
+   "killed_at": "STARTED 20 20"
+  },
+  "invariants": {
+   "final": true,
+   "gaps_over_window": [],
+   "lines": 600,
+   "mispriced_lines": 0,
+   "served_attempts": 600,
+   "served_attempts_without_a_line": 0,
+   "status": "RECONCILED",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  },
+  "score.py": "PASS"
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

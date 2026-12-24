@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -287,11 +288,11 @@ func TestTheTransportNeverReplaysARequest(t *testing.T) {
 		return failSecondWrite{Conn: c, writes: &writes}, nil
 	})
 	body := []byte(`{"model":"m","stream":true}`)
-	first := send(context.Background(), client, srv.URL, "", body, 5*time.Second)
+	first := send(context.Background(), client, srv.URL, "", body, 5*time.Second, false)
 	if first.Outcome != outcomeCompleted || first.Attempts != 1 {
 		t.Fatalf("first request %+v", first.Row)
 	}
-	second := send(context.Background(), client, srv.URL, "", body, 5*time.Second)
+	second := send(context.Background(), client, srv.URL, "", body, 5*time.Second, false)
 	if second.Outcome != outcomeTransport || second.ErrPhase != "request" || dials.Load() != 1 || second.Attempts != 1 {
 		t.Fatalf("second request %+v after %d dial(s); a replay would complete it on a second connection",
 			second.Row, dials.Load())
@@ -310,7 +311,7 @@ func TestADialTimeoutIsATimeout(t *testing.T) {
 	client := newClient(4, false, func(context.Context, string, string) (net.Conn, error) {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: timeoutErr{}}
 	})
-	r := send(context.Background(), client, "http://192.0.2.1:9/v1", "", []byte(`{}`), 30*time.Second)
+	r := send(context.Background(), client, "http://192.0.2.1:9/v1", "", []byte(`{}`), 30*time.Second, false)
 	if r.Outcome != outcomeTimeout || r.ErrPhase != "dial" {
 		t.Fatalf("a dial i/o timeout was classified %q in phase %q", r.Outcome, r.ErrPhase)
 	}
@@ -356,12 +357,77 @@ func TestFreshConnsDialsPerRequest(t *testing.T) {
 	})
 	body := []byte(`{"model":"m","stream":true}`)
 	for range 3 {
-		r := send(context.Background(), client, srv.URL, "", body, 5*time.Second)
+		r := send(context.Background(), client, srv.URL, "", body, 5*time.Second, false)
 		if r.Outcome != outcomeCompleted || r.Reused {
 			t.Fatalf("request %+v", r.Row)
 		}
 	}
 	if dials.Load() != 3 {
 		t.Fatalf("%d dials for 3 requests", dials.Load())
+	}
+}
+
+// A probe reads a plain 200 as completed and, like a chat request, is never resent after a reused connection fails.
+// Mutation that turns this red: send the probe without a body, which Go's transport may resend on a new connection.
+func TestAProbeCompletesOnAPlain200AndIsNeverReplayed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+	var dials, writes atomic.Int32
+	d := &net.Dialer{}
+	client := newClient(4, false, func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		c, err := d.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return failSecondWrite{Conn: c, writes: &writes}, nil
+	})
+	body := []byte(`{"model":"probe"}`)
+	first := send(context.Background(), client, srv.URL, "", body, 5*time.Second, true)
+	if first.Outcome != outcomeCompleted || first.Status != http.StatusOK {
+		t.Fatalf("a plain 200 was classified %+v", first.Row)
+	}
+	second := send(context.Background(), client, srv.URL, "", body, 5*time.Second, true)
+	if second.Outcome != outcomeTransport || dials.Load() != 1 || second.Attempts != 1 {
+		t.Fatalf("second probe %+v after %d dial(s); a replay would complete it on a second connection",
+			second.Row, dials.Load())
+	}
+}
+
+// ignore_eos reaches the request body only when asked, so runs made without the flag send the body they always sent.
+// Mutation that turns this red: set ignore_eos whatever the flag says.
+func TestIgnoreEOSIsSentOnlyWhenAsked(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		var mu sync.Mutex
+		var bodies []map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var b map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			mu.Lock()
+			bodies = append(bodies, b)
+			mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		args := []string{"-url", srv.URL, "-model", "m", "-rates", "20", "-step", "100ms",
+			"-out", filepath.Join(t.TempDir(), "r.jsonl")}
+		if want {
+			args = append(args, "-ignore-eos")
+		}
+		if rc := run(args, io.Discard, io.Discard); rc != 0 {
+			t.Fatalf("exit %d", rc)
+		}
+		srv.Close()
+		mu.Lock()
+		if len(bodies) == 0 {
+			t.Fatal("no request reached the server")
+		}
+		for _, b := range bodies {
+			if got, ok := b["ignore_eos"]; ok != want || (want && got != true) {
+				t.Fatalf("with -ignore-eos %v the body carried ignore_eos %v (present %v)", want, got, ok)
+			}
+		}
+		mu.Unlock()
 	}
 }

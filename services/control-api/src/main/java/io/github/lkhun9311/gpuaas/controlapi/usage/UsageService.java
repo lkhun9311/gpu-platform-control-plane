@@ -52,9 +52,16 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     public MarkedUsage markedUsage(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
         // Every configured source, not only those that served this tenant before: any of them may hold its next row.
-        OffsetDateTime mark = marks.ingestedThrough(
-                props.usage().sources().stream().map(ControlApiProperties.Source::name).toList()).orElse(null);
-        return new MarkedUsage(usage(tenant, from, to), mark);
+        List<String> sources = props.usage().sources().stream().map(ControlApiProperties.Source::name).toList();
+        OffsetDateTime mark = marks.ingestedThrough(sources).orElse(null);
+        TenantUsage u = usage(tenant, from, to);
+        // A gap overlapping the window holds the answer at its start: rows of that span may be missing, and no later
+        // mark brings them back.
+        OffsetDateTime gap = marks.gapStart(sources, u.from(), u.to()).orElse(null);
+        if (mark != null && gap != null && gap.isBefore(mark)) {
+            mark = gap;
+        }
+        return new MarkedUsage(u, mark);
     }
 
     @Override

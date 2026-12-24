@@ -123,12 +123,42 @@ Matching totals do not show the ledger was whole: if the control API's puller fa
 Elapsed time since the window ended (`settle-after`) says nothing about whether the copy kept up.
 So `reconcileInvoice` reads `ingested_through` with the totals and refuses to finalize unless it is at or past the
 window's end.
-The control API reports it as the earliest time at which each configured gateway ledger was last read to its end, and
-a puller that stops succeeding stops moving it; unset means the control API cannot say, and is refused the same way.
+The control API reports it as the earliest of the watermarks each configured gateway sent with the last page that read
+its ledger to its end, and a puller that stops succeeding stops moving it; unset means the control API cannot say, and
+is refused the same way.
+The watermark is the gateway's, not the control API's clock.
+The gateway writes records asynchronously, so a record still in its queue or spool when the control API reads the file
+to its end lands there later with an earlier `ended_at`.
+A mark taken from the control API's clock at that read would pass it, and the invoice would be finalized without it.
+The gateway's recorder registers each record's `EndedAt` as it stamps it, under the lock its watermark is read under,
+and the watermark is the earlier of now and the oldest `EndedAt` not yet written or counted lost.
+The export reads it before its snapshot, so a reader that reaches the file's end has every row that ended before it.
+The gateway sends none while records of unknown age a previous process left in the spool are unwritten, and a page with
+none leaves the mark where it was.
 A refusal is recorded in `invoice_reconciliations` as INCOMPLETE with its reason, in its own transaction.
 The invoice stays OPEN, and the job ends FAILED, which is not terminal: the same parameters launched later re-rate the
 window and reconcile again.
-`settle-after` stays as the allowance for rows still in a gateway's own queue or spool, which the mark does not cover.
+`settle-after` is now only a scheduling delay, so the daily run seldom finds the mark short; it is no longer what stands
+in for a gateway's queue.
+
+### Accuracy
+
+The gateway records how its meter knew each row's tokens (`engine_final`, `engine_partial`, `estimated`, `unknown`), and
+the control API now streams it as `UsageRecord.accuracy` (field 12); an older server sends nothing, which billing reads
+as no accuracy, never as exact.
+Every invoice line keeps it, and the invoice response totals the lines by it (`byAccuracy`).
+The rule follows `docs/superpowers/specs/2026-12-10-usage-invoice-reconciliation.md`, which separates these cases:
+
+| line | rated | the invoice may be finalized |
+|---|---|---|
+| `engine_final` | at the price | yes |
+| `engine_partial` | at the price, a lower bound of what was served | yes, and `byAccuracy` shows how much of it is a lower bound |
+| refused, any accuracy | zero | yes |
+| `unknown` on a failed request | zero: the response carried nothing the meter could read | yes, and `byAccuracy` counts it |
+| `estimated`, `unknown` on any other outcome, or none sent | zero | **no**: the invoice stays OPEN, recorded INCOMPLETE with the count |
+
+A zero for a request that was served with no count is a plausible wrong number, and once final it could not be
+corrected, so those rows keep the invoice provisional rather than being finalized as free.
 
 ### Writer
 
@@ -315,8 +345,8 @@ A field billing reads that is removed fails billing's compilation.
 What compilation cannot catch — a renumbered field, a changed type, a removed field billing does not name — is caught by
 `ProtoContractTest`, which requires every line of a committed golden (`control-api-contract.txt`) to still hold in the
 generated descriptors and lets additions pass.
-The golden now also lists `StreamUsageRecordsRequest.after`, `StreamPosition` and `TenantUsage.ingested_through`, the
-fields billing started to read.
+The golden now also lists `StreamUsageRecordsRequest.after`, `StreamPosition`, `TenantUsage.ingested_through` and
+`UsageRecord.accuracy`, the fields billing started to read.
 `buf breaking` was not used because the repository pins no `buf`; the test needs nothing beyond the generated code.
 The billing CI workflow runs on a change to the `.proto` as well as to billing.
 
@@ -390,14 +420,50 @@ credentials required.
 | A refused `openInvoice` fails the job | its FAILED transition removed, so the catch-all carried it into rating | red: the other-price-version test |
 | A line cannot leave its invoice | the trigger back to checking the new parent only, with no key check | red: the line-move test |
 | `stale-after` above the Pod deadline by 5 min | the Pod's `activeDeadlineSeconds` set to 2400 in the manifest | red |
+| A record still queued in the gateway holds the control API's mark below it | the puller marks at its own clock again | red: 3 `UsageLedgerTest` tests, the late-arrival one included |
+| The gateway's watermark stays below an unwritten record | `Watermark` ignores the unsettled records | red: the late-record watermark test |
+| No watermark while a previous process's records are unwritten | the recovered count ignored | red: the recovered-spool watermark test |
+| The export carries the watermark | the handler no longer sets it | red: the export watermark test and the wire golden |
+| A late record is billed by the run after it lands, never left out | the `ingested_through` check skipped | red: the late-arrival job test and the completeness test |
+| Rows with no engine count keep the invoice OPEN | `needsEngineCount` always false | red: the uncounted-rows test |
+| A missing accuracy is never read as exact | an empty accuracy read as `engine_final` | red: the uncounted-rows test |
+| Every line keeps its accuracy | the line insert writes `engine_final` for every line | red: the line-accuracy test and the uncounted-rows test |
+| A restart with the clock behind never stamps below an advertised watermark | the recorder starts without the kept floor; the export stops keeping it | red, each: the restart-with-backward-clock test |
+| Lines with no engine count are counted in SQL, a missing accuracy included | `=` instead of `IS NOT DISTINCT FROM` in the free-failure exclusion | red: the counting test (10 against 11, the failed line with no accuracy dropped) |
+| The control API streams each row's accuracy | accuracy dropped from `toProto`; dropped from the reader's mapping | red, each: the streamed-accuracy test |
 
 Each break was applied to the committed code, the whole suite run, and the file restored with `git checkout`.
 
 ## Weak points
 
-- `ingested_through` covers rows a gateway had written to its own store when it was read; a row still in a gateway's
-  queue or spool is not covered, so `settle-after` remains a setting standing in for that lag, not derived from it.
-  The mark also compares the control API's clock with the gateways' `ended_at`, so it assumes the two agree.
+- `ingested_through` is the gateways' own watermark, chosen over a time bound added to the control API's mark because a
+  bound is a guess about queue lag that a stalled store or a long spool backlog can exceed without anyone seeing it.
+  The watermark covers every record the gateway's recorder was given; a record counted lost (a full queue, a store that
+  refused it, a spool tail torn before a restart) is passed by it, and is reported only by
+  `gpuaas_gateway_usage_records_lost_total`.
+  A request still being served is not covered and need not be: its record is stamped when it ends, after the watermark.
+  It assumes one gateway clock: every `ended_at` and the watermark come from it, and a stamp is never placed below a
+  watermark already advertised.
+  The highest advertised watermark is kept in the ledger file before the page carrying it is sent, and a restarted
+  recorder starts from it, so a clock stepped back across a restart does not place a record below a mark the control
+  API holds; the cost is one small write to the ledger file per page that carries a watermark.
+- A replaced ledger file (a new volume) starts with no floor, and its process may stamp records with a clock behind the
+  old mark, so the control API drops the source's mark when it meets the new file and waits for that file's own.
+  A file replaced again before it gave a mark leaves a gap from the beginning of time, so every window rated after that
+  needs an operator.
+- A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process
+  restarts, and records a previous process left hold back any watermark until they are written, so a damaged or
+  backlogged spool keeps every invoice after it OPEN.
+  That is the intended failure, but nothing alerts on a watermark that stopped moving yet.
+- A gateway older than the watermark sends none, so its control API mark never moves and every invoice stays OPEN until
+  the gateway is upgraded; the control API and gateway must be rolled out together.
+- An invoice holding a line with no engine count stays OPEN for good: the ledger row will not change, so re-rating
+  writes the same line, and there is no operator path yet to resolve one (write the line off, or bill an estimate).
+  A line written before billing stored accuracy has none and keeps its open invoice OPEN the same way; deleting the
+  open invoice's lines lets the next run rate them again with their accuracy.
+- A failed request with `unknown` accuracy is finalized as a zero line.
+  The meter reads `unknown` only when the response carried nothing it could read, so nothing it could count was
+  served, but that is the meter's reading, not a proof that the engine did no work.
 - An invoice left OPEN by an INCOMPLETE ledger is rated again by the daily runs of the following `retry-open-for`
   (7d); after that, and for a day no run attempted, it needs the manual `--from`/`--to` run.
 - Reserved GPU-seconds per tenant have no source in the platform's contract yet; the allocator takes them as input.

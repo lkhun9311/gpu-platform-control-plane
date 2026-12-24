@@ -443,6 +443,11 @@ const (
 	// Its arms are topologies, not admission modes: every engine runs Off, and the arm says which tenant reaches which
 	// engine, so a row filed under the saved study's ID could not say which of the two it came from.
 	StudyPooledDedicated = "pooled-vs-dedicated-2026-12-12"
+	// StudyHoldCapCapacity replays the same three traces on one card shared under HoldCap and under Off, and to each
+	// tenant alone, at 1x and at 1.5x the load by compressing each trace's offsets,
+	// docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md.
+	// It is the GPU-hours-saved study's registration with its own ID, so its rows can never be pooled with that run's.
+	StudyHoldCapCapacity = "holdcap-capacity-2026-12-12"
 
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
@@ -1359,6 +1364,13 @@ func init() {
 	pooled.Frozen = &pooledFrozen
 	pooled.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
 	studies[StudyPooledDedicated] = pooled
+	capacity := saved
+	capacity.ID = StudyHoldCapCapacity
+	capacity.Arms = slices.Clone(saved.Arms)
+	capFrozen := *saved.Frozen
+	capacity.Frozen = &capFrozen
+	capacity.FrozenExactTokens = maps.Clone(saved.FrozenExactTokens)
+	studies[StudyHoldCapCapacity] = capacity
 }
 
 // The two topologies of StudyPooledDedicated.

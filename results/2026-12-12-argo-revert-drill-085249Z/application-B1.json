@@ -1,0 +1,289 @@
+{
+    "apiVersion": "argoproj.io/v1alpha1",
+    "kind": "Application",
+    "metadata": {
+        "annotations": {
+            "argocd.argoproj.io/sync-wave": "0",
+            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"argoproj.io/v1alpha1\",\"kind\":\"Application\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\"},\"finalizers\":[\"resources-finalizer.argocd.argoproj.io\"],\"name\":\"gpu-platform-gateway\",\"namespace\":\"argocd\"},\"spec\":{\"destination\":{\"namespace\":\"gpu-platform-control-plane-system\",\"server\":\"https://kubernetes.default.svc\"},\"project\":\"default\",\"source\":{\"path\":\"config/gateway-ha\",\"repoURL\":\"git://GIT-CONTAINER-ADDRESS/drill.git\",\"targetRevision\":\"main\"},\"syncPolicy\":{\"automated\":{\"prune\":true,\"selfHeal\":true},\"syncOptions\":[\"CreateNamespace=true\"]}}}\n"
+        },
+        "creationTimestamp": "2026-12-12T08:54:15Z",
+        "finalizers": [
+            "resources-finalizer.argocd.argoproj.io"
+        ],
+        "generation": 31,
+        "name": "gpu-platform-gateway",
+        "namespace": "argocd",
+        "resourceVersion": "1273",
+        "uid": "c0973db0-be83-41d6-8ee5-3d9c682436df"
+    },
+    "spec": {
+        "destination": {
+            "namespace": "gpu-platform-control-plane-system",
+            "server": "https://kubernetes.default.svc"
+        },
+        "project": "default",
+        "source": {
+            "path": "config/gateway-ha",
+            "repoURL": "git://GIT-CONTAINER-ADDRESS/drill.git",
+            "targetRevision": "main"
+        },
+        "syncPolicy": {
+            "automated": {
+                "prune": true,
+                "selfHeal": true
+            },
+            "syncOptions": [
+                "CreateNamespace=true"
+            ]
+        }
+    },
+    "status": {
+        "controllerNamespace": "argocd",
+        "health": {
+            "status": "Healthy"
+        },
+        "history": [
+            {
+                "deployStartedAt": "2026-12-12T08:54:15Z",
+                "deployedAt": "2026-12-12T08:54:16Z",
+                "id": 0,
+                "initiatedBy": {
+                    "automated": true
+                },
+                "revision": "f603c16b4bd3d6cd72cc98d750b0f0c318663e54",
+                "source": {
+                    "path": "config/gateway-ha",
+                    "repoURL": "git://GIT-CONTAINER-ADDRESS/drill.git",
+                    "targetRevision": "main"
+                }
+            },
+            {
+                "deployStartedAt": "2026-12-12T08:54:56Z",
+                "deployedAt": "2026-12-12T08:54:56Z",
+                "id": 1,
+                "initiatedBy": {
+                    "automated": true
+                },
+                "revision": "e84d15be72bb26047ea96e87dcc0649bc5bd40b8",
+                "source": {
+                    "path": "config/gateway-ha",
+                    "repoURL": "git://GIT-CONTAINER-ADDRESS/drill.git",
+                    "targetRevision": "main"
+                }
+            }
+        ],
+        "operationState": {
+            "finishedAt": "2026-12-12T08:54:56Z",
+            "message": "successfully synced (all tasks run)",
+            "operation": {
+                "initiatedBy": {
+                    "automated": true
+                },
+                "retry": {
+                    "limit": 5
+                },
+                "sync": {
+                    "prune": true,
+                    "revision": "e84d15be72bb26047ea96e87dcc0649bc5bd40b8",
+                    "syncOptions": [
+                        "CreateNamespace=true"
+                    ]
+                }
+            },
+            "phase": "Succeeded",
+            "startedAt": "2026-12-12T08:54:56Z",
+            "syncResult": {
+                "resources": [
+                    {
+                        "group": "policy",
+                        "hookPhase": "Running",
+                        "kind": "PodDisruptionBudget",
+                        "message": "poddisruptionbudget.policy/gateway configured",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "",
+                        "hookPhase": "Running",
+                        "kind": "ServiceAccount",
+                        "message": "serviceaccount/gateway unchanged",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "ClusterRole",
+                        "message": "clusterrole.rbac.authorization.k8s.io/gateway-role reconciled. clusterrole.rbac.authorization.k8s.io/gateway-role unchanged",
+                        "name": "gateway-role",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "ClusterRoleBinding",
+                        "message": "clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding reconciled. clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding unchanged",
+                        "name": "gateway-rolebinding",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "Role",
+                        "message": "role.rbac.authorization.k8s.io/gateway-secret-reader reconciled. role.rbac.authorization.k8s.io/gateway-secret-reader unchanged",
+                        "name": "gateway-secret-reader",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "RoleBinding",
+                        "message": "rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding reconciled. rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding unchanged",
+                        "name": "gateway-secret-reader-binding",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "",
+                        "hookPhase": "Running",
+                        "kind": "Service",
+                        "message": "service/gateway unchanged",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "apps",
+                        "hookPhase": "Running",
+                        "kind": "Deployment",
+                        "message": "deployment.apps/gateway configured",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    }
+                ],
+                "revision": "e84d15be72bb26047ea96e87dcc0649bc5bd40b8",
+                "source": {
+                    "path": "config/gateway-ha",
+                    "repoURL": "git://GIT-CONTAINER-ADDRESS/drill.git",
+                    "targetRevision": "main"
+                }
+            }
+        },
+        "reconciledAt": "2026-12-12T08:54:56Z",
+        "resources": [
+            {
+                "health": {
+                    "status": "Healthy"
+                },
+                "kind": "Service",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "kind": "ServiceAccount",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "apps",
+                "health": {
+                    "status": "Healthy"
+                },
+                "kind": "Deployment",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "policy",
+                "health": {
+                    "message": "PodDisruptionBudget has SufficientPods",
+                    "status": "Healthy"
+                },
+                "kind": "PodDisruptionBudget",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "ClusterRole",
+                "name": "gateway-role",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "ClusterRoleBinding",
+                "name": "gateway-rolebinding",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "gateway-secret-reader",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "RoleBinding",
+                "name": "gateway-secret-reader-binding",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            }
+        ],
+        "sourceType": "Kustomize",
+        "summary": {
+            "images": [
+                "localhost:5055/gateway-drill@sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1"
+            ]
+        },
+        "sync": {
+            "comparedTo": {
+                "destination": {
+                    "namespace": "gpu-platform-control-plane-system",
+                    "server": "https://kubernetes.default.svc"
+                },
+                "source": {
+                    "path": "config/gateway-ha",
+                    "repoURL": "git://GIT-CONTAINER-ADDRESS/drill.git",
+                    "targetRevision": "main"
+                }
+            },
+            "revision": "e84d15be72bb26047ea96e87dcc0649bc5bd40b8",
+            "status": "Synced"
+        }
+    }
+}

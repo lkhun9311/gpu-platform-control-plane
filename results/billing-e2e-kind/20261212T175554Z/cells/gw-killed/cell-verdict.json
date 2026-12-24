@@ -1,0 +1,36 @@
+{
+ "cell": "gw-killed",
+ "checks": {
+  "fault": {
+   "gateway_pod": "gateway-7b87868587-gn859",
+   "ledger_after": "568efa27c21e8c9abf0ba2d066b683ad",
+   "ledger_before": "568efa27c21e8c9abf0ba2d066b683ad",
+   "restarts_after": 1,
+   "restarts_before": 0,
+   "streams_with_content_at_fault": 4
+  },
+  "invariants": {
+   "final": false,
+   "gaps_over_window": [
+    "568efa27c21e8c9abf0ba2d066b683ad:1"
+   ],
+   "lines": 1,
+   "mispriced_lines": 0,
+   "served_attempts": 4,
+   "served_attempts_without_a_line": 4,
+   "status": "OPEN",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 1,
+   "succeeded": 0
+  },
+  "killed": {
+   "loss_gaps_over_window": 1,
+   "served_attempts_lost": 4
+  }
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

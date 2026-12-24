@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.billing.batch
 import io.github.lkhun9311.gpuaas.billing.PostgresTest
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
 import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
+import io.github.lkhun9311.gpuaas.billing.rating.Accuracies
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
@@ -191,7 +192,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
         store.open(key, 1)
         versionWithNewModel(906)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
-        val lines = listOf(rater.rate(MeteredRow("race-0", QWEN, 10, 20, from.plusSeconds(1), "completed")))
+        val lines = listOf(rater.rate(MeteredRow("race-0", QWEN, 10, 20, from.plusSeconds(1), "completed", Accuracies.ENGINE_FINAL)))
         val tx = TransactionTemplate(txm)
         val wrote = CountDownLatch(1)
         val commit = CountDownLatch(1)
@@ -238,7 +239,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
         seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 907, "1400")
         versionWithNewModel(907)
         val rater = TokenRater(907, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
-        val late = listOf(rater.rate(MeteredRow("late-0", QWEN, 10, 20, from.plusSeconds(1), "completed")))
+        val late = listOf(rater.rate(MeteredRow("late-0", QWEN, 10, 20, from.plusSeconds(1), "completed", Accuracies.ENGINE_FINAL)))
         // The window is empty when this run compares it; the other run then moves the version and rates a late row.
         fake.set("overtaken", emptyList())
         fake.onTotals = {
@@ -287,7 +288,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
         store.open(key, 1)
         val compared = store.billedTotals(key)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
-        store.upsertLinesAt(key, 1, listOf(rater.rate(MeteredRow("grown-0", QWEN, 10, 20, from.plusSeconds(1), "completed"))))
+        store.upsertLinesAt(key, 1, listOf(rater.rate(MeteredRow("grown-0", QWEN, 10, 20, from.plusSeconds(1), "completed", Accuracies.ENGINE_FINAL))))
 
         assertThatThrownBy { TransactionTemplate(txm).executeWithoutResult { store.lockReconciled(key, 1, compared) } }
             .hasMessageContaining("another run wrote lines")
