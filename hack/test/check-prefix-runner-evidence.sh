@@ -36,6 +36,9 @@ bad() {
 }
 
 SRC=${SRC:-hack/eks-serve/prefix-route-study/run.sh}
+# A stop moves the runner's call deadline to STUDY_DEADLINE, which the session always sets, so the harness sets it too.
+STUDY_DEADLINE=$(($(date +%s) + 100000))
+export STUDY_DEADLINE
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 

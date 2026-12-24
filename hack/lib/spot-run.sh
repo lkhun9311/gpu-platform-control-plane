@@ -51,12 +51,20 @@ if ! declare -F spot_fail >/dev/null 2>&1; then
   spot_fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 fi
 
-# The one account every paid runner launches in, and the one Region its termination sweeper watches.
+# The one Region the termination sweeper watches.
 #
-# Constants, not parameters: a value a caller could pass is a value a caller could pass wrong, and both exist to refuse
+# A constant, not a parameter: a value a caller could pass is a value a caller could pass wrong, and it exists to refuse
 # exactly that (gpt-6-astra's review of 116092ef, r5 findings 4 and 8).
-SPOT_LAB_ACCOUNT=007635145730
 SPOT_SWEEPER_REGION=ap-northeast-2
+
+# The one account every paid runner launches in is read by spot_account from hack/lib/lab-env.sh.
+# It cannot be a constant here because this repository is public.
+# It is still never taken from the sts call it is compared with, so a wrong value refuses rather than adopts.
+# lab-env.sh is loaded by spot_account when it is first needed, not here.
+# Fixtures copy this file alone, and loading it eagerly broke every helper in them, the ones that never read the account included.
+# Its directory is kept now, so a caller that changes directory before the first spot_account still finds it.
+SPOT_RUN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SPOT_LAB_ACCOUNT=""
 
 # spot_account echoes the account id of the current credentials, and fails unless it is the lab account.
 #
@@ -73,6 +81,12 @@ spot_account() {
       return 1
     fi
   done
+  if ! declare -F lab_env_load >/dev/null; then
+    # shellcheck source=hack/lib/lab-env.sh
+    . "$SPOT_RUN_LIB_DIR/lab-env.sh" || { printf 'spot_account: could not load hack/lib/lab-env.sh beside spot-run.sh\n' >&2; return 1; }
+  fi
+  lab_env_load LAB_ACCOUNT || return 1
+  SPOT_LAB_ACCOUNT="$LAB_ACCOUNT"
   acct=$(aws sts get-caller-identity --query Account --output text) || return 1
   if [ "$acct" != "$SPOT_LAB_ACCOUNT" ]; then
     printf 'the credentials are for account %s; paid runs launch only in gpu-lab (%s)\n' "$acct" "$SPOT_LAB_ACCOUNT" >&2

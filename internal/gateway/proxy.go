@@ -68,6 +68,12 @@ var ErrProfileViolation = errors.New("request does not match the benchmark reque
 // It mirrors ErrNoPolicy in ratelimit.go and ErrNoRoute in router.go so callers can match on it exactly.
 var ErrNoModel = errors.New("request body has no model field")
 
+// ErrStreamNotBoolean is the sentinel reported when the body's stream field is present and is not JSON true, false or null.
+//
+// An engine may read such a value more loosely than the gateway does and stream a request the gateway took for a single response.
+// The gateway asks for the engine's usage only on a stream, so that request would be served and recorded with no token count.
+var ErrStreamNotBoolean = errors.New("request body's stream field is not true, false or null")
+
 // RequestMeta is the admission-relevant metadata extracted from a chat-completions request body.
 //
 // The admission guard (a later task) reads these fields to decide whether to admit a request.
@@ -93,7 +99,8 @@ type RequestMeta struct {
 	//
 	// A true value means EstInputTokens is a known-approximate lower bound rather than a byte-accurate estimate, since a non-string part's true token cost cannot be read off its byte length.
 	NonTextContent bool
-	// Stream is true only when the body's stream field is the JSON literal true, the one form the gateway can be sure the engine reads as streaming.
+	// Stream is true only when the body's stream field is the JSON literal true.
+	// A body whose stream field is anything but true, false or null is refused, so no forwarded request streams with this false.
 	Stream bool
 	// Choices is how many completions the request asks for: n when it is a whole JSON number, 1 when n is absent or null as the API defaults it.
 	// Any other n is 0, so a rule that must know the count refuses it instead of guessing.
@@ -171,7 +178,8 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 
 	// Every field is read by its exact key, because a struct field would also take "Model", "Messages", "N" or "Stream", which the engine ignores.
 	// A body carrying "n":2 and "N":1 read as one choice here and ran as two there, and a long "messages" followed by a short "Messages" was estimated by the short one and run on the long one.
-	// stream and n are read raw, so a body the engine would reject on its own is not refused here for a shape only the hold-cap rule cares about.
+	// n is read raw, so a body the engine would reject on its own is not refused here for a shape only the hold-cap rule cares about.
+	// stream is read raw too, and refused below unless it is a form the gateway and the engine cannot read differently.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(buf, &keys); err != nil {
 		return nil, RequestMeta{}, err
@@ -195,6 +203,10 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 		if err := checkBenchmarkProfile(buf); err != nil {
 			return nil, RequestMeta{}, err
 		}
+	}
+	// After the profile check, which already refuses such a field with its own 422 that the benchmark's report reads.
+	if raw, ok := keys["stream"]; ok && !isJSONBoolOrNull(raw) {
+		return nil, RequestMeta{}, ErrStreamNotBoolean
 	}
 
 	_, callerPriority := keys["priority"]
@@ -253,6 +265,13 @@ func renderedBytes(raw json.RawMessage) int {
 		return 0
 	}
 	return len(raw)
+}
+
+// isJSONBoolOrNull reports whether raw is exactly the JSON literal true, false or null.
+func isJSONBoolOrNull(raw json.RawMessage) bool {
+	// A pointer takes null, and encoding/json refuses to decode a number, string, array or object into a bool.
+	var b *bool
+	return json.Unmarshal(raw, &b) == nil
 }
 
 // requestedChoices reads n as RequestMeta.Choices defines it.
@@ -714,6 +733,17 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 
 	p.Transport = transport
 
+	// Only the gateway says who chose and who served; an engine that sends these names itself is not believed.
+	p.ModifyResponse = func(resp *http.Response) error {
+		dropEndpointHeaders(resp.Header)
+		dropEndpointHeaders(resp.Trailer)
+		// A protocol switch needs the body it was given, which is also writable, and has no trailers.
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			resp.Body = &trailerGuard{ReadCloser: resp.Body, resp: resp}
+		}
+		return nil
+	}
+
 	// ErrorHandler runs when the upstream could not be reached.
 	//
 	// Design rationale (design spec Error codes section): the default handler always writes 502, collapsing "connection refused" and "no response in time" into one code.
@@ -746,6 +776,27 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 	}
 
 	return p
+}
+
+// dropEndpointHeaders removes what only the gateway may say about who chose and who served.
+func dropEndpointHeaders(h http.Header) {
+	for _, name := range endpointHeaders {
+		h.Del(name)
+	}
+}
+
+// trailerGuard drops an engine's claims from its trailers, which net/http fills in as the body ends and ReverseProxy copies right after.
+type trailerGuard struct {
+	io.ReadCloser
+	resp *http.Response
+}
+
+func (g *trailerGuard) Read(p []byte) (int, error) {
+	n, err := g.ReadCloser.Read(p)
+	if err != nil {
+		dropEndpointHeaders(g.resp.Trailer)
+	}
+	return n, err
 }
 
 // publicUpstreamMessage is what a caller is told when a backend could not answer.
@@ -901,6 +952,8 @@ func (a *attemptWriter) promote() {
 
 func (a *attemptWriter) WriteHeader(c int) {
 	if informational(c) {
+		// ReverseProxy passes these on before ModifyResponse sees the response.
+		dropEndpointHeaders(a.scratch)
 		a.writeInformational(c)
 		return
 	}

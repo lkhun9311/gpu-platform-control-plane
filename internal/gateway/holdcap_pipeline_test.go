@@ -14,6 +14,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -262,4 +263,88 @@ var _ = Describe("HoldCap backends in the pipeline", func() {
 		Expect(rr.Code).To(Equal(http.StatusBadRequest))
 		Expect(rr.Header().Get(HeaderAdmissionReason)).To(Equal(reasonHoldCapRequiresStream))
 	})
+
+	// The turn serializes prefill, and a stream of tool calls or reasoning has finished its prefill as surely as one of text.
+	// Held to such a stream's end, the backend served one request at a time and refused the next tenant at maxHold.
+	// Mutation that must turn this red: release the turn at a content delta only.
+	for _, delta := range []string{
+		`{"tool_calls":[{"index":0,"function":{"arguments":"a"}}]}`,
+		`{"reasoning_content":"thinking"}`,
+		`{"reasoning":"thinking"}`,
+		`{"content":"x"}`,
+	} {
+		It("admits another tenant once the first request is generating: delta "+delta, func() {
+			const otherKey, otherTenant = "k2", "team-audio"
+			var reached atomic.Int32
+			stop := make(chan struct{})
+			var once sync.Once
+			end := func() { once.Do(func() { close(stop) }) }
+			// The first request generates one delta every 20ms until the spec ends it; every later one answers at once.
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := reached.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				for n == 1 {
+					_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":" + delta + "}]}\n\n"))
+					w.(http.Flusher).Flush()
+					select {
+					case <-stop:
+						n = 0
+					case <-r.Context().Done():
+						return
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: [DONE]\n\n"))
+			}))
+			defer up.Close()
+			defer end()
+
+			secret := &corev1.Secret{Name: testSecret, Namespace: testGatewayNS,
+				Data: map[string][]byte{testKey: []byte(testTenant), otherKey: []byte(otherTenant)}}
+			policy := func(name, tenant string) *platformv1.GPUQuotaPolicy {
+				return &platformv1.GPUQuotaPolicy{
+					Name: name, Annotations: map[string]string{tierAnnotation: tierStandard},
+					Spec: platformv1.GPUQuotaPolicySpec{Tenant: tenant, TargetNamespace: testTenantNS,
+						RateLimit: &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 6000, Burst: 100}},
+				}
+			}
+			s := &Server{
+				Client: newRouterClient(secret, policy("p1", testTenant), policy("p2", otherTenant),
+					newInfD("llama", testTenantNS, testModel, 8080, time.Now())),
+				Namespace: testGatewayNS, APIKeySecret: testSecret, buckets: newBucketRegistry(), mode: AdmissionOff, admitter: offAdmitter{},
+			}
+			s.markReady()
+			u, err := url.Parse(up.URL)
+			Expect(err).NotTo(HaveOccurred())
+			s.refsOverride = func(string) []*BackendRef {
+				return []*BackendRef{{Namespace: testTenantNS, Name: "capped", URL: u, Model: testModel, Admission: AdmissionHoldCap,
+					MaxHold: 500 * time.Millisecond}}
+			}
+			gw := httptest.NewServer(s.Handler())
+			defer gw.Close()
+			sendAs := func(key string) *http.Response {
+				req, _ := http.NewRequest(http.MethodPost, gw.URL+"/v1/chat/completions", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+key)
+				resp, err := http.DefaultClient.Do(req)
+				Expect(err).NotTo(HaveOccurred())
+				return resp
+			}
+
+			first := sendAs(testKey)
+			defer func() { _ = first.Body.Close() }()
+			Expect(first.StatusCode).To(Equal(http.StatusOK))
+			// The first delta has reached the client, so the first request is past its prefill.
+			_, err = first.Body.Read(make([]byte, 16))
+			Expect(err).NotTo(HaveOccurred())
+			second := sendAs(otherKey)
+			_, _ = io.ReadAll(second.Body)
+			_ = second.Body.Close()
+			Expect(second.StatusCode).To(Equal(http.StatusOK), "reason %s", second.Header.Get(HeaderAdmissionReason))
+			Expect(second.Header.Get(HeaderAdmissionReason)).To(Equal(reasonSerialPrefillFree))
+			end()
+			_, _ = io.ReadAll(first.Body)
+		})
+	}
 })

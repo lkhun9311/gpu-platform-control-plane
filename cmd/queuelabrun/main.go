@@ -1475,6 +1475,11 @@ func run(ctx context.Context, connect clusterClientFunc, arm queuelab.Arm, state
 			worker, closed.NodeVersionsObserved)
 	}
 
+	// The streams are closed, so a transition still waiting for its trace job will never get one.
+	if reason := col.unattributed(); reason != "" {
+		col.desync(reason)
+	}
+
 	// Reading the builder directly is safe only from here down: col.wait() above joined every watch
 	// goroutine, so nothing else can touch it again for the rest of the run.
 	events = col.builder.Events()

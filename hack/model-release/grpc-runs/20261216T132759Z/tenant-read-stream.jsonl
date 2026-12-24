@@ -1,0 +1,1 @@
+{"targetGeneration":"14","generation":"14","observedGeneration":"14","phase":"Ready","readyReplicas":1,"available":{"type":"Available","status":"True","reason":"MinimumReplicasAvailable","message":"all replicas ready","observedGeneration":"14"},"state":"ROLLOUT_STATE_READY"}

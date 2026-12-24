@@ -486,6 +486,11 @@ func TestTheStubServesVLLMNamedMetricsOnlyWhenAsked(t *testing.T) {
 	if !strings.Contains(after, "vllm:request_success_total 3") {
 		t.Errorf("after three requests the counter did not read 3:\n%s", after)
 	}
+	// The pool and routing scorers reconcile each engine's requests with the rows routed to it, in vLLM's HTTP counter.
+	// Mutation that turns this red: drop the line that prints it.
+	if want := `http_requests_total{handler="/v1/chat/completions",method="POST",status="2xx"} 3`; !strings.Contains(after, want) {
+		t.Errorf("after three requests the stub's metrics lack %q:\n%s", want, after)
+	}
 	// The hold-cap product study's idle and preemption reads; an idle stub must report every one of them at zero.
 	// Mutation that turns this red: drop the line that prints them.
 	for _, s := range []string{"vllm:num_requests_running 0", "vllm:num_requests_waiting 0", "vllm:num_preemptions_total 0"} {

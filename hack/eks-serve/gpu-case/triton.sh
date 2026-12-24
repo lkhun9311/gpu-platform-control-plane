@@ -89,13 +89,50 @@ mkdir -p "$OUT"
 [[ "$SWEEPS" =~ ^[1-5]$ ]] || { echo "TRITON_SWEEPS must be 1 to 5, not '$SWEEPS'" | tee "$OUT/STOPPED" >&2; exit 1; }
 # An odd count would leave one node assignment with an extra round, so the node effect would not cancel in the mean.
 [[ "$ROUNDS" =~ ^[246]$ ]] || { echo "TRITON_ROUNDS must be 2, 4 or 6, not '$ROUNDS'" | tee "$OUT/STOPPED" >&2; exit 1; }
-k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# CALL_END is the wall-clock second no cluster call may run past, and K_CAP the longest one call may take.
+# kubectl's --request-timeout bounds one request, not a stalled exec, cp or watch stream, so k kills the call itself.
+# The phase's work ends by DEADLINE, and a stop's release of the cards may take one bounded deletion past it.
+CALL_END=$DEADLINE
+K_CAP=300
+export CALL_END K_CAP
+k() {
+  local b=$((CALL_END - $(date +%s)))
+  ((b > K_CAP)) && b=$K_CAP
+  if ((b <= 0)); then
+    echo "k: no time left before $CALL_END for: $*" >&2
+    return 124
+  fi
+  # The one timeout that owns kubectl: in the caller's process group, and killed 3 s after a TERM it ignores.
+  # --request-timeout, measured with kubectl v1.36.3 on kind at 5 s: it does not cut an exec, busy or silent, or a
+  # port-forward, and wait --for=condition and --for=delete keep their own --timeout, but logs -f is cut at it.
+  # So nothing follows logs through k, and check-bounded-calls.sh refuses a call that would.
+  timeout --foreground -k 3 "$b" kubectl --context "$CONTEXT" --request-timeout=30s "$@"
+}
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
+# RELEASE_S is the release's own window, which may run past DEADLINE: the next phase needs the cards.
+RELEASE_S=330
+# release_cards deletes every Pod of the phase and succeeds only once a read finds none left, all within RELEASE_S.
+# A deletion that fails or times out says nothing about the cards, so only the read that finds no Pod counts.
+release_cards() {
+  local pods
+  CALL_END=$(($(date +%s) + RELEASE_S))
+  K_CAP=$RELEASE_S k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
+  while :; do
+    if pods="$(K_CAP=30 k -n "$NS" get pod -o name 2>>"$OUT/triton.log")" && [[ -z "$pods" ]]; then
+      return 0
+    fi
+    (($(date +%s) + 5 < CALL_END)) || return 1
+    sleep 5
+  done
+}
 # A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.
+# A release already confirmed is not repeated, since it would open a second RELEASE_S window past DEADLINE for nothing.
+CARDS_RELEASED=""
 stop() {
   log "STOP: $*"
   printf '%s\n' "$*" >"$OUT/STOPPED"
-  k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
+  [[ -n "$CARDS_RELEASED" ]] || release_cards ||
+    printf '%s\n' "and the phase's Pods were still there after ${RELEASE_S} s" >>"$OUT/STOPPED"
   exit 1
 }
 left() { echo $((DEADLINE - $(date +%s))); }
@@ -306,7 +343,9 @@ run_cell() {
   # On 2026-12-08 that failed all 600 Triton requests of round 1 with HTTP 500.
   # A completion takes the prompt as it is, with no chat template on either server, so both see the same tokens.
   # GPUCASE_PROMPT_LOG makes the patched client log each prompt's sha256, so the scorer can show both arms got the same.
-  timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- env GPUCASE_PROMPT_LOG="/tmp/bench/$cell.prompts" \
+  # The client's run goes through k, whose cap is raised to the cell's budget, so it ends by that budget and DEADLINE and
+  # is killed if it ignores its TERM.
+  K_CAP=$budget k -n "$NS" exec "client-$cnode" -- env GPUCASE_PROMPT_LOG="/tmp/bench/$cell.prompts" \
     "${BENCH[@]}" --backend openai --base-url "http://$target.$NS.svc:8000" \
     --endpoint /v1/completions --model "$served" --tokenizer "$tokenizer" --dataset-name random \
     --random-input-len "$input_len" --random-output-len "$output_len" --num-prompts "$prompts" --max-concurrency "$c" \
@@ -336,7 +375,7 @@ for round in $(seq 1 "$ROUNDS"); do
   # The Pod names its node, so no scheduler waited for the card, and the kubelet failed it at admission
   # (UnexpectedAdmissionError, requested 1, available 0).
   # Both engines are gone before either is created again.
-  k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
+  K_CAP=330 k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
     stop "round $round: the previous round's engines were not removed"
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"
@@ -449,7 +488,14 @@ print(snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir="/tmp/token
     k -n "$NS" logs "$p" >"$OUT/round$round-$p.log" 2>&1
   done
 done
-k -n "$NS" delete pod vllm triton "client-${NODES[0]}" "client-${NODES[1]}" --wait=true >>"$OUT/triton.log" 2>&1
+# The next phase may start only on cards Triton no longer holds, so a release that cannot be confirmed is a stop.
+# It does not go through stop(), whose own release would add a second RELEASE_S past DEADLINE.
+if ! release_cards; then
+  log "STOP: the phase's Pods were still there ${RELEASE_S} s after their deletion"
+  printf '%s\n' "the phase's Pods were still there ${RELEASE_S} s after their deletion" >"$OUT/STOPPED"
+  exit 1
+fi
+CARDS_RELEASED=1
 # The scorer's exit status is its verdict on the gates, so a refusal is a stop that names it, after the table is kept.
 python3 -I "$(dirname "$0")/score_triton_isolate.py" "$OUT" "$ROUNDS" "$SWEEPS" >"$OUT/triton-table.txt" 2>"$OUT/score-triton.err" ||
   stop "score_triton_isolate.py exited $?: $(tail -1 "$OUT/score-triton.err")"

@@ -109,6 +109,10 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
     systemProperty 'updateOpenApi', System.getProperty('updateOpenApi', 'false')
+    // Each answer of a JDK HttpServer otherwise waits about 40 ms for the client's delayed acknowledgement, and
+    // ReleaseIntentTest sends thousands of requests through one.
+    // It is read when the server class loads, so a test that set it would depend on running first.
+    systemProperty 'sun.net.httpserver.nodelay', 'true'
     // GatewayExportContractTest reads the gateway's export golden from outside this project.
     // Without declaring it, a changed golden leaves the test task up to date and its old pass stands.
     inputs.file('../../internal/usage/testdata/export-page.json')
@@ -136,4 +140,12 @@ def copyOtelAgent = tasks.register('copyOtelAgent', Copy) {
 }
 tasks.named('bootJar') {
     dependsOn copyOtelAgent
+}
+
+// The kind rehearsal's ModelReleaseService client (hack/model-release/grpc-rehearse-kind.sh), from the test source set
+// so the service's image carries no client.
+tasks.register('releaseCli', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt'
+    standardInput = System.in
 }

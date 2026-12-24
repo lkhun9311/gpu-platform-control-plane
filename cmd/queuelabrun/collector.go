@@ -532,6 +532,41 @@ func (col *collector) flush() {
 	col.pending = kept
 }
 
+// unattributed says which transitions inside the horizon were never given a trace job, or "" when none were.
+//
+// flush keeps a transition pending while its owner chain cannot be resolved, and resolves every object in one call.
+// One object that never resolves, a Pod no Job controls, therefore holds back every transition after it, and the ledger is rebuilt without them.
+// A transition observed after the horizon is outside what the run measures, so it is not counted.
+// The caller holds no stream open any more, so nothing can still arrive to attribute them.
+func (col *collector) unattributed() string {
+	col.mu.Lock()
+	defer col.mu.Unlock()
+	horizon := col.horizonNs()
+	n, first := 0, pendingEvent{}
+	for _, pe := range col.pending {
+		if pe.elapsed > horizon {
+			continue
+		}
+		if n == 0 {
+			first = pe
+		}
+		n++
+	}
+	if n == 0 {
+		return ""
+	}
+	objs := make([]queuelab.ObservedObject, 0, len(col.cache))
+	for _, o := range col.cache {
+		objs = append(objs, o)
+	}
+	why := "no trace job owns it"
+	if _, err := queuelab.ResolveTraceJobs(objs); err != nil {
+		why = err.Error()
+	}
+	return fmt.Sprintf("%d observed transition(s) inside the horizon were never attributed to a trace job, the first on %s %s: %s",
+		n, first.kind, first.uid, why)
+}
+
 // relistCheck used to live here, and it is gone rather than repaired, because the gap it audited no longer
 // exists and the audit could not be moved anywhere it would still be sound.
 //

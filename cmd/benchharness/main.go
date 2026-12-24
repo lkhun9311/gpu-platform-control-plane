@@ -842,9 +842,6 @@ func finishReplay(evidence *evidenceFile, live *liveRows, trace []bench.TraceRow
 	return nil
 }
 
-// report turns one raw file per arm into the design's pre-registered report.
-//
-// Each --raw file is one arm's evidence; multiple files for the same arm are treated as repetitions for the bootstrap.
 // ladderPlanCheck asks, of a trace that has been generated but not replayed, whether the cell it describes
 // could ever be scored.
 //
@@ -887,24 +884,13 @@ func ladderPlanCheck(args []string) error {
 }
 
 // ladderVerdictStop is the exit code that tells the runner to stop climbing.
-
-// ladderVerdictStop is the exit code that tells the runner to stop climbing.
 //
 // A distinct code rather than a non-zero, because the runner must tell "both topologies breached, which is
 // what we were climbing to find" apart from "something went wrong".
 // The first is the successful end of a ladder and the second must not be mistaken for it.
 const ladderVerdictStop = 10
 
-// ladderVerdict answers the one question the runner asks between rungs: climb again, or stop here?
-//
-// It exists so that the stopping rule lives in the same package as the criterion it applies.
-// The alternative was a shell script reading a p99 out of a table and comparing it to a threshold written
-// down twice -- and a threshold written down twice is a threshold that will eventually differ, in the
-// direction whoever edits it wants.
-//
-// It prints one line as well as setting an exit code.
-// The line is what the runner asserts on, so a change to either alone is caught rather than silently
-// obeyed. mpsCapabilityVerdict prints the MPS capability session's one outcome from its bar journal.
+// mpsCapabilityVerdict prints the MPS capability session's one outcome from its bar journal.
 //
 // A journal it cannot read prints MPS: UNREADABLE and exits non-zero, so the session cannot mistake a recorder fault
 // for any of the four registered outcomes.
@@ -996,6 +982,16 @@ func mpsCapabilityBar(args []string) error {
 	return nil
 }
 
+// ladderVerdict answers the one question the runner asks between rungs: climb again, or stop here?
+//
+// It exists so that the stopping rule lives in the same package as the criterion it applies.
+// The alternative was a shell script reading a p99 out of a table and comparing it to a threshold written
+// down twice -- and a threshold written down twice is a threshold that will eventually differ, in the
+// direction whoever edits it wants.
+//
+// It prints one line as well as setting an exit code.
+// The line is what the runner asserts on, so a change to either alone is caught rather than silently
+// obeyed.
 func ladderVerdict(args []string) error {
 	fs := flag.NewFlagSet("ladder-verdict", flag.ExitOnError)
 	var rawFiles multiFlag
@@ -1053,6 +1049,9 @@ func ladderVerdict(args []string) error {
 	return nil
 }
 
+// report turns one raw file per arm into the design's pre-registered report.
+//
+// Each --raw file is one arm's evidence; multiple files for the same arm are treated as repetitions for the bootstrap.
 func report(args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	var rawFiles multiFlag
@@ -1205,10 +1204,8 @@ func report(args []string) error {
 		}
 	}
 	if pop != nil {
-		for _, r := range pop.Readings {
-			if r.Fired && (r.ID == "4" || r.ID == "4b") {
-				return fmt.Errorf("run invalid: reading %s fired -- %s", r.ID, r.Detail)
-			}
+		if err := popRunInvalid(*pop); err != nil {
+			return err
 		}
 	}
 	// The ladder's L0 is its only INVALID reading, and the distinction it draws is the one the runner acts
@@ -1388,10 +1385,6 @@ func repIDFromPath(path, arm string) (int, error) {
 	return id, nil
 }
 
-// singleStudy returns the one study every row in a file belongs to, or refuses.
-//
-// Normalization is applied before comparing, so an unlabelled legacy file and one that names
-// m5b-gateway-v1 explicitly are the same study rather than two.
 // singleArm is singleStudy's twin: a raw file is ONE arm, and every row has to say so.
 //
 // It also checks the trace checksum, because the two travel together -- rows from another cell carry both a
@@ -1413,6 +1406,10 @@ func singleArm(path string, rows []bench.RawRow) (string, error) {
 	return arm, nil
 }
 
+// singleStudy returns the one study every row in a file belongs to, or refuses.
+//
+// Normalization is applied before comparing, so an unlabelled legacy file and one that names
+// m5b-gateway-v1 explicitly are the same study rather than two.
 func singleStudy(path string, rows []bench.RawRow) (canonical, recorded string, err error) {
 	recorded = rows[0].Study
 	canonical = bench.CanonicalStudyID(recorded)
@@ -1487,7 +1484,8 @@ func loadArmEvidence(rawFiles []string) (*armEvidence, error) {
 			return nil, err
 		}
 		if len(rows) == 0 {
-			continue
+			// An empty file needs no completion record, so skipping it dropped a repetition, or a whole arm, with nothing printed.
+			return nil, fmt.Errorf("%s recorded no rows at all, so the repetition it stands for is missing rather than empty", path)
 		}
 		// Two studies in one report is not a comparison, it is a category error.
 		//
@@ -2318,20 +2316,29 @@ func printPrompt(args []string) {
 	fmt.Print(bench.PromptText(*chars))
 }
 
-// evaluatePoP scores the price-of-protection readings, or returns nil when the arms they need are absent.
+// evaluatePoP scores the price-of-protection readings, or reports an uncomputable gate when the arms they need are absent.
 //
 // R1 and the control are not optional: every reading is a ratio against one or the other, and a report that
 // quietly scored the cells against a missing baseline would produce ratios against zero.
-// Saying so on stderr and returning nil puts the run in the "criteria not evaluated" state, which the report
-// already renders honestly, rather than inventing a verdict.
+// The absence is returned as reading 4 that could not be evaluated, as the sharing matrix does.
+// Returning nil with a warning left the verdict block unrun and `report` exiting zero, which a wrapper reads as a finished study.
 func evaluatePoP(summ map[string]bench.ArmSummary, summaries []bench.ArmSummary) *bench.PoPResult {
 	r1, haveR1 := summ[bench.ArmR1]
 	control, haveControl := summ[bench.ArmDefaultFCFS]
 	if !haveR1 || !haveControl {
-		fmt.Fprintf(os.Stderr,
-			"warning: the price-of-protection readings need both %s and %s and this evidence has %s; no criteria were evaluated\n",
-			bench.ArmR1, bench.ArmDefaultFCFS, strings.Join(armNames(summaries), ", "))
-		return nil
+		// Both absences are named at once, so a rerun that supplies one does not fail again on the other.
+		var missing []string
+		if !haveR1 {
+			missing = append(missing, fmt.Sprintf("no %s arm, which is the isolated baseline the price is measured from", bench.ArmR1))
+		}
+		if !haveControl {
+			missing = append(missing, fmt.Sprintf("no %s arm, which is the control every cell is compared with", bench.ArmDefaultFCFS))
+		}
+		return &bench.PoPResult{Readings: []bench.PoPReading{{
+			ID: "4", Name: "the load did not create contention -- INVALID", NotEvaluable: true,
+			Detail: fmt.Sprintf("this evidence carries %s and %s; nothing below can be scored without them",
+				strings.Join(armNames(summaries), ", "), strings.Join(missing, " and ")),
+		}}}
 	}
 	var cells []bench.ArmSummary
 	for _, s := range summaries {
@@ -2454,18 +2461,7 @@ func (e *armEvidence) tailCrossingReadings(summaries []bench.ArmSummary) string 
 	return ""
 }
 
-// evaluateSharingMatrix sorts the M5-c evidence into the roles its readings speak about.
-//
-// R1 and `shared` are required, and their absence is a warning with no readings rather than readings
-// computed against a zero ArmSummary.
-// R1 is the denominator of both bars and `shared` is the control every improvement is measured from; a
-// zero value for either would make every ratio meaningless in a way that still prints a number, which is
-// the failure this file's other evaluator was fixed for.
-//
-// The sharing arms are taken as whatever else is present, rather than looked up by name.
-// An operator running ARMS="shared timeSlicing" gets a matrix with one sharing arm and readings that say so,
-// instead of a lookup miss reported as a mode that did not engage. frozenOf returns the load tuple the named
-// study's registration froze, or nil when it froze none.
+// frozenOf returns the load tuple the named study's registration froze, or nil when it froze none.
 //
 // nil rather than an error: a study with no frozen tuple is an ordinary case, and reading 4e reports it as
 // an uncomputable gate.
@@ -2504,6 +2500,17 @@ func evaluateSharingMatrix(summ map[string]bench.ArmSummary, summaries []bench.A
 	return res
 }
 
+// sharingMatrixReadings sorts the M5-c evidence into the roles its readings speak about.
+//
+// R1 and `shared` are required, and their absence is reported as a gate that could not be computed rather
+// than as readings computed against a zero ArmSummary.
+// R1 is the denominator of both bars and `shared` is the control every improvement is measured from; a
+// zero value for either would make every ratio meaningless in a way that still prints a number, which is
+// the failure this file's other evaluator was fixed for.
+//
+// The sharing arms are taken as whatever else is present, rather than looked up by name.
+// An operator running ARMS="shared timeSlicing" gets a matrix with one sharing arm and readings that say so,
+// instead of a lookup miss reported as a mode that did not engage.
 func sharingMatrixReadings(summ map[string]bench.ArmSummary, summaries []bench.ArmSummary, refused map[string]string) *bench.SharingResult {
 	// A missing baseline or control is REPORTED as an uncomputable gate, not returned as nil.
 	//
@@ -2541,6 +2548,24 @@ func armNames(summaries []bench.ArmSummary) []string {
 		names = append(names, s.Arm)
 	}
 	return names
+}
+
+// popRunInvalid is the error a price-of-protection report exits with when one of its two load gates fired or could not be read.
+//
+// A gate that could not be read stops the readings below it, so the run has no answer and a wrapper must not take it for one.
+func popRunInvalid(pop bench.PoPResult) error {
+	for _, r := range pop.Readings {
+		if r.ID != "4" && r.ID != "4b" {
+			continue
+		}
+		if r.Fired {
+			return fmt.Errorf("run invalid: reading %s fired -- %s", r.ID, r.Detail)
+		}
+		if r.NotEvaluable {
+			return fmt.Errorf("run not scorable: reading %s could not be evaluated -- %s", r.ID, r.Detail)
+		}
+	}
+	return nil
 }
 
 // sharingRunInvalid reports the error that must end the process, or nil when the run stands.

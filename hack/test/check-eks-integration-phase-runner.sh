@@ -18,7 +18,7 @@ bad() { echo "FAIL: $*"; fail=1; }
 # shellcheck source=hack/eks-integration/lib.sh
 . "$REPO/hack/eks-integration/lib.sh" || exit 2
 # The archive lives under a path named like a home directory, so a line naming it is what redaction must catch.
-OUT=$TMP/home/someone/run
+OUT=$TMP/home/example/run
 mkdir -p "$OUT"
 LOG=$OUT/run.log
 exec 3>/dev/null
@@ -47,6 +47,8 @@ grep -q $'^hang\tfailed' "$OUT/phases.tsv" && ok "the hanging phase is recorded 
 grep -q $'^placeholder\tdone' "$OUT/phases.tsv" && ok "the zero-budget phase is recorded as done" ||
   bad "the zero-budget phase is recorded as: $(grep placeholder "$OUT/phases.tsv")"
 
+# An EC2 host name, assembled here so that this file holds none, for the runner's redaction to remove.
+node_host=$(printf 'ip-%s' 10-0-1-2)
 # A stand-in kubectl whose wait times out on a Pod the scheduler cannot place, as the client Pod's wait did on EKS.
 k() {
   case "$*" in
@@ -54,27 +56,27 @@ k() {
     *"describe pods"*) printf 'Name: stuck\nNode: <none>\nStatus: Pending\n' ;;
     *"get events"*) printf '%s\n' 'LAST SEEN TYPE REASON OBJECT MESSAGE' \
       '5s Warning FailedScheduling pod/stuck 0/2 nodes are available: 2 Insufficient cpu.' ;;
-    *"get nodes -o json"*) cat <<'J'
-{"items":[{"metadata":{"name":"ip-10-0-1-2.example.internal","labels":{"node.kubernetes.io/instance-type":"t3.large"}},
+    *"get nodes -o json"*) sed "s/NODE_HOST/$node_host/g" <<'J'
+{"items":[{"metadata":{"name":"NODE_HOST.example.internal","labels":{"node.kubernetes.io/instance-type":"t3.large"}},
  "spec":{},"status":{"allocatable":{"cpu":"1930m","memory":"7000Mi"},"conditions":[{"type":"Ready","status":"True"}]}}]}
 J
       ;;
     *"get pods -A -o json"*)
       # The shell opened the snapshot's file before this ran, so a snapshot inside the archive is visible here.
       find "$OUT" -name '*.json' >"$TMP/snapshots-in-archive"
-      cat <<'J'
-{"items":[{"metadata":{"namespace":"study","name":"collector"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+      sed "s/NODE_HOST/$node_host/g" <<'J'
+{"items":[{"metadata":{"namespace":"study","name":"collector"},"spec":{"nodeName":"NODE_HOST.example.internal",
  "containers":[{"resources":{"requests":{"cpu":"1","memory":"1Gi"}}}]},"status":{"phase":"Running"}},
- {"metadata":{"namespace":"study","name":"init-heavy"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ {"metadata":{"namespace":"study","name":"init-heavy"},"spec":{"nodeName":"NODE_HOST.example.internal",
  "overhead":{"cpu":"50m"},
  "initContainers":[{"name":"side","restartPolicy":"Always","resources":{"requests":{"cpu":"100m"}}},
   {"name":"prep","resources":{"requests":{"cpu":"400m"}}}],
  "containers":[{"resources":{"requests":{"cpu":"200m"}}}]},"status":{"phase":"Running"}},
- {"metadata":{"namespace":"study","name":"app-heavy"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ {"metadata":{"namespace":"study","name":"app-heavy"},"spec":{"nodeName":"NODE_HOST.example.internal",
  "initContainers":[{"name":"side","restartPolicy":"Always","resources":{"requests":{"cpu":"100m"}}},
   {"name":"prep","resources":{"requests":{"cpu":"50m"}}}],
  "containers":[{"resources":{"requests":{"cpu":"300m"}}}]},"status":{"phase":"Running"}},
- {"metadata":{"namespace":"done","name":"job"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ {"metadata":{"namespace":"done","name":"job"},"spec":{"nodeName":"NODE_HOST.example.internal",
  "containers":[{"resources":{"requests":{"cpu":"500m"}}}]},"status":{"phase":"Succeeded"}}]}
 J
       ;;
@@ -117,13 +119,13 @@ grep -q 'conditions: Ready=True' "$S/nodes.txt" && ok "the node view carries the
 echo "a line naming $OUT" >>"$LOG"
 if finish_run; then ok "the archive sealed"; else bad "the archive did not seal"; fi
 REHEARSE_LOG=$TMP/rehearse.log
-printf 'the operator ran from /home/someone/workspace\n' >"$REHEARSE_LOG"
+printf 'the operator ran from /home/example/workspace\n' >"$REHEARSE_LOG"
 if add_redacted_file_to_archive "$REHEARSE_LOG" "$OUT" rehearse.log; then
   ok "the late rehearsal log was added to the archive"
 else
   bad "the late rehearsal log could not be added to the archive"
 fi
-grep -q '/home/someone' "$OUT/rehearse.log" &&
+grep -q '/home/example' "$OUT/rehearse.log" &&
   bad "the copied rehearsal log names the operator home: $(head -1 "$OUT/rehearse.log")" ||
   ok "the copied rehearsal log names no operator home"
 # sha256sum -c checks only the files it lists, so the late log must be listed for the archive to vouch for it.
@@ -131,8 +133,8 @@ grep -q '  rehearse.log$' "$OUT/SHA256SUMS" && ok "SHA256SUMS lists the late reh
   bad "SHA256SUMS does not list the late rehearsal log"
 (cd "$OUT" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 && ok "the sealed archive verifies against SHA256SUMS" ||
   bad "the sealed archive fails its own SHA256SUMS: $(cd "$OUT" && sha256sum --quiet -c SHA256SUMS 2>&1 | head -2 | tr '\n' ';')"
-grep -rq '/home/someone' "$OUT" && bad "the sealed archive names a home path: $(grep -rh '/home/someone' "$OUT" | head -1)" ||
+grep -rq '/home/example' "$OUT" && bad "the sealed archive names a home path: $(grep -rh '/home/example' "$OUT" | head -1)" ||
   ok "the sealed archive names no home path"
-grep -rq 'ip-10-0-1-2' "$OUT" && bad "the sealed archive names a node: $(grep -rh 'ip-10-0-1-2' "$OUT" | head -1)" ||
+grep -rqF "$node_host" "$OUT" && bad "the sealed archive names a node: $(grep -rhF "$node_host" "$OUT" | head -1)" ||
   ok "the sealed archive names no node"
 exit "$fail"

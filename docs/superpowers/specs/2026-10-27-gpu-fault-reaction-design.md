@@ -182,7 +182,7 @@ Run on both, before the operator is deployed so that nothing can react, and reco
 
 ## The paid session
 
-One g5.2xlarge Spot instance (one A10G), the `gpu-lab` account (`007635145730`), `ap-northeast-2`, the AMI pinned by ID: the Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) that run 3 of the MPS capability study used, `ami-097edab977037f65f`, unless the owner names another at approval.
+One g5.2xlarge Spot instance (one A10G), the `gpu-lab` account (`<lab-account>`), `ap-northeast-2`, the AMI pinned by ID: the Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) that run 3 of the MPS capability study used, `ami-097edab977037f65f`, unless the owner names another at approval.
 Runner: `hack/gpu-fault-session.sh`. It reuses rather than copies: the EC2 lifecycle of `hack/lib/spot-run.sh`, and the instance bring-up of `hack/m5c-gpu-session.sh` spliced between its two anchor lines, exactly as `hack/mps-capability-session.sh` does; the cell procedure is `hack/lib/gpu-fault.sh`, the same file the rehearsal runs; the instance side is `hack/gpu-fault-instance.sh`.
 The operator, `gpu-simulator` and job images are built on the laptop from the committed tree, shipped as checksummed tarballs and loaded into kind; Kueue comes from `config/kueue-controller/manifests.yaml`, the pinned v0.18.3.
 
@@ -226,7 +226,7 @@ Expected: about 1.7 h at the $0.68/h measured for g5.2xlarge Spot on 2026-09-10 
 SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab GPU_FAULT_AMI_ID=ami-097edab977037f65f bash hack/gpu-fault-session.sh
 ```
 
-Credentials: an SSO session for the `gpu-lab` profile in account `007635145730` whose exported credential expires at least 155 minutes after the start (the 122 minutes to the end of the termination wait and 30 of headroom), with the rights `hack/mps-capability-session.sh` already uses: EC2 Spot launch, describe and terminate, tags, S3 on the study bucket, IAM instance-profile creation, Service Quotas, Lambda, EventBridge and CloudWatch reads.
+Credentials: an SSO session for the `gpu-lab` profile in account `<lab-account>` whose exported credential expires at least 155 minutes after the start (the 122 minutes to the end of the termination wait and 30 of headroom), with the rights `hack/mps-capability-session.sh` already uses: EC2 Spot launch, describe and terminate, tags, S3 on the study bucket, IAM instance-profile creation, Service Quotas, Lambda, EventBridge and CloudWatch reads.
 
 ## What it does not license
 

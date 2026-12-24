@@ -173,3 +173,5 @@ docs/operations.md	a document in llm-d/llm-d-router, not this repository; the 20
 source_file_dependencies	a key of vLLM's Buildkite step definitions (.buildkite/test_areas/misc.yaml); the 2026-12-11 lab roadmap names it as vLLM CI's
 test/e2e/disruption_test.go	a file in llm-d/llm-d-router, not this repository; the 2026-12-11 lab roadmap cites it as llm-d's e2e
 client-keepup.json	a file hack/eks-integration/run.sh writes beside each phase verdict at run time; it is run output, so no tracked file carries the bare name
+OperationSupport.waitForResult	Fabric8 7.3.1 client method cited in the grpc model release design as the reason a deadline cannot cancel an update; it lives in the library, not this repository
+RequestOptions.setTimeout	Vert.x 4.5 option cited in the same design row as what the per-request timeout sets; it lives in the library, not this repository

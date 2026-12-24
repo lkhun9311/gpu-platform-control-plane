@@ -590,6 +590,12 @@ func gpuConsumersOffNode(pods []corev1.Pod, node string) []gpuConsumer {
 	return out
 }
 
+// The labels config/manager/manager.yaml puts on this operator's manager Pod and on no other.
+const (
+	operatorNameLabel = "app.kubernetes.io/name"
+	operatorName      = "gpu-platform-control-plane"
+)
+
 // operatorImageID is the resolved digest of the image the controller-manager is running, or "" when no
 // single manager Pod can be identified.
 //
@@ -603,6 +609,11 @@ func operatorImageID(pods []corev1.Pod) string {
 	for i := range pods {
 		p := &pods[i]
 		if p.Labels["control-plane"] != "controller-manager" || p.Status.Phase != corev1.PodRunning {
+			continue
+		}
+		// Kueue's manager carries the same control-plane label and the same container name, and a run needs Kueue.
+		// Without the name label two digests were always found, the answer was always empty, and empty matches empty in the canary key.
+		if p.Labels[operatorNameLabel] != operatorName {
 			continue
 		}
 		for _, cs := range p.Status.ContainerStatuses {

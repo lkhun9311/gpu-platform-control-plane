@@ -211,6 +211,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.ensurePruning(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -356,6 +360,9 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 // SQLite numbers a new row one past the highest rowid present, so deleting that row would let the next rows reuse
 // numbers an export reader's cursor has already passed, and the reader would skip them.
 // Keeping it makes rowid strictly increasing for the life of the file, at the price of one row outliving the retention.
+//
+// The file itself records how far the delete reached, through the trigger ensurePruning installs.
+// Without that mark an invoice of a period retention had already reached summed the rows left and looked complete.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?
 		AND rowid < (SELECT MAX(rowid) FROM usage_records)`, before.UnixNano())

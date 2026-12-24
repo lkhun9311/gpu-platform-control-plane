@@ -16,3 +16,8 @@ control-api:
   grpc:
     # A free port, so that test contexts never collide on one; the gRPC tests use an in-process server instead.
     port: 0
+    # The release service is opt-in; the tests that pin the production server's services need it on.
+    releases-enabled: true
+    # Long enough that the timer never fires inside a test, where the default client could name a real cluster; the
+    # tests run the reconciler explicitly.
+    release-reconcile-interval: 1h

@@ -1818,7 +1818,10 @@ func TestARecordFromAnEarlierSchemaIsRefused(t *testing.T) {
 	// that the build could not measure it.
 	// The fields are pointers, so absence reads as absence rather than as a measured zero, and those are
 	// different claims: a full-duty attempt slept none of its service and now says so.
-	if recordSchemaVersion != 23 {
+	//
+	// Version 24 changes what `discardedIterations` counts and adds no field, so every version-23 record is readable:
+	// its stored figure is checked by the calculation of its own version, and the one reported is this version's.
+	if recordSchemaVersion != 24 {
 		t.Fatalf("recordSchemaVersion is %d; if the wire format changed again, bump this and say what changed",
 			recordSchemaVersion)
 	}

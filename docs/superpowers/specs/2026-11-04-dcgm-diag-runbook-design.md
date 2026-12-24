@@ -161,7 +161,7 @@ The directory is hack/dcgm-diag/<date>-run1/; the image archive and source archi
 
 ### Refusals before purchase
 
-The existing runner already refuses on these, and the new runner reuses them: `SESSION_CONFIRM=yes` absent, a dirty tree, credentials for an account other than `007635145730`, a Spot price above the cap in every zone, a "G and VT" Spot quota under 8 vCPU, the termination sweeper not Active and `ENABLED rate(5 minutes)` and aimed at itself, and an earlier instance with this study's `purpose` tag still live.
+The existing runner already refuses on these, and the new runner reuses them: `SESSION_CONFIRM=yes` absent, a dirty tree, credentials for an account other than `<lab-account>`, a Spot price above the cap in every zone, a "G and VT" Spot quota under 8 vCPU, the termination sweeper not Active and `ENABLED rate(5 minutes)` and aimed at itself, and an earlier instance with this study's `purpose` tag still live.
 
 **New work, not implemented anywhere today** (there is no diagnostic runner in this checkout):
 - the AMI ID must equal `ami-097edab977037f65f` (the existing check, `hack/gpu-fault-session.sh:62-80`, checks only the ID's syntax and the AMI's name);

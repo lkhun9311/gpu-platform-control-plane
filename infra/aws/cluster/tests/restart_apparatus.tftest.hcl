@@ -101,6 +101,8 @@ variables {
   gpu_node_instance_type = "g5.xlarge"
   gpu_max_nodes          = 3
   gpu_availability_zone  = "ap-northeast-2a"
+  # allowed_account_ids has no default, and the provider is mocked, so AWS's documented example account stands in.
+  allowed_account_ids = ["111122223333"]
 }
 
 run "efs_is_absent_unless_asked_for" {

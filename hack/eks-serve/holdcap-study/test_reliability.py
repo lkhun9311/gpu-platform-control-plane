@@ -21,7 +21,7 @@ def session(name, verdict="reproduced", p99=447.0, ratio=0.29):
 
 
 class FactorTest(unittest.TestCase):
-    # One-sided normal tolerance factors for 99% coverage at 95% confidence, as NIST/SEMATECH 7.2.6.3 tabulates them.
+    # One-sided normal tolerance factors for 99% coverage at 95% confidence, as NIST/SEMATECH section 7.2.6 tabulates them.
     def test_the_tolerance_factor_matches_the_published_table(self):
         for n, k in ((10, 3.981), (15, 3.520), (20, 3.295)):
             self.assertAlmostEqual(reliability.tolerance_factor(n, 0.99, 0.95), k, places=2, msg=n)

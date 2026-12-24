@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -41,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -55,6 +57,9 @@ const (
 	//
 	// It is set once and never changed, because a Deployment's selector is immutable.
 	instanceLabel = "app.kubernetes.io/instance"
+
+	// appNameLabel says what kind of Pod it is: a serving engine or an endpoint picker.
+	appNameLabel = "app.kubernetes.io/name"
 )
 
 // InferenceDeploymentReconciler reconciles an InferenceDeployment object.
@@ -75,6 +80,12 @@ type InferenceDeploymentReconciler struct {
 	// Even when set, a namespace gets the directory only as engineCacheFor allows.
 	EngineWeightCacheDir string
 
+	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
+	EndpointPickerImage string
+
+	// EndpointPickerVerbosity is every picker's log level; zero keeps the picker's own.
+	EndpointPickerVerbosity int
+
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
 	Signals EngineSignalReader
 
@@ -82,6 +93,9 @@ type InferenceDeploymentReconciler struct {
 	Now func() time.Time
 
 	// autoscaleMu guards lastAutoscale, because the controller may run reconciles concurrently.
+	// reads runs the engine readings off the reconcile workers; SetupWithManager creates it.
+	reads *engineReads
+
 	autoscaleMu sync.Mutex
 	// lastAutoscale is when each deployment's engines were last read, so a burst of reconciles reads them once.
 	lastAutoscale map[types.NamespacedName]time.Time
@@ -103,11 +117,14 @@ func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
 // +kubebuilder:rbac:groups=serving.kserve.io,resources=inferenceservices,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=delete
+// +kubebuilder:rbac:groups=inference.networking.k8s.io,resources=inferencepools,verbs=get;create;update;delete
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;create;update;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;create;update;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=bind,resourceNames=gpu-platform-control-plane-endpoint-picker
 
 // Reconcile syncs a Deployment and Service from the InferenceDeployment and reflects readiness into status.
 func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
 	var infd platformv1.InferenceDeployment
 	if err := r.Get(ctx, req.NamespacedName, &infd); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -117,16 +134,46 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	// Children of a deployment being deleted are the garbage collector's.
+	// A foreground delete holds the object until they are gone, so a child rendered again here is one more for the
+	// collector to remove, and the delete never finishes while this controller runs.
+	// Nothing else is owed to the object by then: this controller puts no finalizer on it, and its status is about to go with it.
+	if !infd.DeletionTimestamp.IsZero() {
+		r.forgetAutoscale(req.NamespacedName)
+		return ctrl.Result{}, nil
+	}
+
+	// The two halves share nothing but the object: a refused engine must not keep a pool that was turned off, and a missing pool kind must not stop an engine.
+	res, err := r.reconcileServing(ctx, &infd, req)
+	again, delegatedErr := r.reconcileDelegatedRouting(ctx, &infd)
+	if err != nil {
+		return ctrl.Result{}, errors.Join(err, delegatedErr)
+	}
+	// Retried on a schedule and not returned: an error would put the engines' own next look, an autoscaling reading among them, on an exponential backoff.
+	if delegatedErr != nil {
+		logf.FromContext(ctx).Error(delegatedErr, "Delegated routing is not in place", "name", infd.Name)
+		again = delegatedRetry
+	}
+	if again > 0 && (res.RequeueAfter == 0 || again < res.RequeueAfter) {
+		res.RequeueAfter = again
+	}
+	return res, nil
+}
+
+// reconcileServing syncs the engine Deployment and the same-name Service, or the KServe backend's InferenceService, and their status.
+func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, infd *platformv1.InferenceDeployment, req ctrl.Request) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
 	// The Service is read before anything else that can refuse, because the gateway routes by this name and drops
 	// only a deployment reporting ServiceConflict.
 	// A Deployment conflict or an ambiguous quota policy reported alone would overwrite that reason, and the gateway
 	// would start sending requests to the foreign Service again.
 	// It does not stop the owned Deployment from syncing, so a scale-down still lands while the Service is foreign.
-	svcConflict, err := r.ownedConflict(ctx, r.Client, &infd, &corev1.Service{})
-	if err == nil && !svcConflict && reportsServiceConflict(&infd) {
+	svcConflict, err := r.ownedConflict(ctx, r.Client, infd, &corev1.Service{})
+	if err == nil && !svcConflict && reportsServiceConflict(infd) {
 		// A recorded conflict is cleared only by a read that can be trusted to see the foreign Service gone.
 		// The cache may not have seen the Service the API server already refused a create over.
-		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), &infd, &corev1.Service{})
+		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), infd, &corev1.Service{})
 	}
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
@@ -135,22 +182,35 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// routing to the foreign Service.
 	// Skipped when ServiceConflict is already on record, so a combined refusal below does not rewrite its message
 	// back and forth on every reconcile.
-	if svcConflict && !reportsServiceConflict(&infd) {
-		if _, err := r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
+	if svcConflict && !reportsServiceConflict(infd) {
+		if _, err := r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
-	// Everything below renders the native Deployment, which a KServe-backed deployment never has.
-	if kserveBackend(&infd) {
-		return r.reconcileKServe(ctx, &infd, req, svcConflict)
+	// Checked before either backend renders, because both would put the devices into a Pod template.
+	if unmetered, err := r.unmeteredTenantGPUs(ctx, infd); err != nil {
+		return ctrl.Result{}, err
+	} else if unmetered {
+		if err := r.shrinkRefused(ctx, infd); err != nil {
+			return ctrl.Result{}, err
+		}
+		return r.refuse(ctx, infd, svcConflict, infdReasonQuotaPolicyMissing, fmt.Sprintf(
+			"no GPUQuotaPolicy has taken charge of tenant namespace %s, so the %d GPU(s) each replica asks for would be "+
+				"charged to no budget; nothing is rendered until a policy with targetNamespace %s has reconciled",
+			infd.Namespace, infd.Spec.GPUCount, infd.Namespace))
 	}
 
-	if conflict, err := r.ownedConflict(ctx, r.Client, &infd, &appsv1.Deployment{}); err != nil {
+	// Everything below renders the native Deployment, which a KServe-backed deployment never has.
+	if kserveBackend(infd) {
+		return r.reconcileKServe(ctx, infd, req, svcConflict)
+	}
+
+	if conflict, err := r.ownedConflict(ctx, r.Client, infd, &appsv1.Deployment{}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check deployment ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	} else if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.refuse(ctx, &infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+		return r.refuse(ctx, infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 
 	// Resolved before the mutation rather than inside it, because CreateOrUpdate's callback runs more than
@@ -165,13 +225,13 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// are: an error requeues forever and says nothing an operator can read on the object, while this writes
 	// the reason and the offending names into status and retries in a minute.
 	if len(claimants) > 1 {
-		return r.refuse(ctx, &infd, svcConflict, infdReasonQuotaPolicyAmbiguous,
+		return r.refuse(ctx, infd, svcConflict, infdReasonQuotaPolicyAmbiguous,
 			fmt.Sprintf("%d GPUQuotaPolicy objects claim namespace %s with trainingQuota: %s. "+
 				"Which LocalQueue this deployment's serving Pods are charged against would be decided by List order, so none is chosen",
 				len(claimants), infd.Namespace, strings.Join(claimants, ", ")))
 	}
 
-	scaling, requeue, err := r.autoscale(ctx, &infd)
+	scaling, requeue, err := r.autoscale(ctx, infd)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -182,10 +242,11 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
-	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
+	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, infd, req.NamespacedName, true,
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
 		func(d *appsv1.Deployment, _ bool) {
-			r.mutateDeployment(&infd, d, queue, cache)
+			r.mutateDeployment(infd, d, queue, cache)
+			writeContainerDefaults(d.Spec.Template.Spec.Containers)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
@@ -195,40 +256,40 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 	if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.refuse(ctx, &infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+		return r.refuse(ctx, infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 	if svcConflict {
 		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage)
+		return r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
-	_, conflict, err = syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
+	_, conflict, err = syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, infd, req.NamespacedName, true,
 		func() *corev1.Service { return &corev1.Service{} },
-		func(svc *corev1.Service, _ bool) { r.mutateService(&infd, svc) })
+		func(svc *corev1.Service, _ bool) { r.mutateService(infd, svc) })
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync service %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
 	if conflict {
 		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage)
+		return r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
 
-	phase, cond := computeInfDPhase(&infd, dep)
+	phase, cond := computeInfDPhase(infd, dep)
 	desired := infd.Status.DeepCopy()
 	desired.Phase = phase
 	desired.ReadyReplicas = dep.Status.ReadyReplicas
 	desired.ObservedGeneration = infd.Generation
 	meta.SetStatusCondition(&desired.Conditions, cond)
-	mode, admitCond := admissionInForce(&infd, dep)
-	setAdmissionStatus(desired, &infd, mode, admitCond)
-	setEngineStatus(desired, &infd, engineInForce(&infd, dep))
-	setAutoscalingStatus(desired, &infd, scaling)
+	mode, admitCond := admissionInForce(infd, dep)
+	setAdmissionStatus(desired, infd, mode, admitCond)
+	setEngineStatus(desired, infd, engineInForce(infd, dep))
+	setAutoscalingStatus(desired, infd, scaling)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
-		if err := r.Status().Update(ctx, &infd); err != nil {
+		if err := r.Status().Update(ctx, infd); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update inferencedeployment status %s/%s: %w", infd.Namespace, infd.Name, err)
 		}
 		log.Info("Updated InferenceDeployment status", "name", infd.Name, "phase", phase)
@@ -256,11 +317,48 @@ func (r *InferenceDeploymentReconciler) autoscale(ctx context.Context, infd *pla
 		return nil, autoscaleInterval, nil
 	}
 	now := r.now()
-	due, wait := r.autoscaleDue(types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, now)
-	if !due {
-		return nil, wait, nil
+	key := types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}
+	var rd autoscaleReading
+	var readErr error
+	if r.reads == nil {
+		// Only a reconciler driven by hand has no background readings, and it reads in place under the same budget.
+		due, wait := r.autoscaleDue(key, now)
+		if !due {
+			return nil, wait, nil
+		}
+		readCtx, cancel := context.WithTimeout(ctx, engineReadBudget)
+		rd, readErr = r.readEngines(readCtx, infd, &dep)
+		cancel()
+	} else {
+		done, ok := r.reads.take(key)
+		// A reading for an earlier Deployment of this name, for an earlier spec, whose port it read, or one that waited
+		// longer than an interval to be collected, no longer describes the engines.
+		if !ok || done.deployment != dep.UID || done.generation != infd.Generation || now.Sub(done.at) >= autoscaleInterval {
+			wait := engineReadRetry
+			if due, until := r.autoscaleDue(key, now); !due {
+				wait = until
+			} else {
+				// The reading works on copies, because this reconcile goes on to change both objects.
+				infdCopy, depCopy := infd.DeepCopy(), dep.DeepCopy()
+				if r.reads.start(key, dep.UID, infd.Generation, r.now, func(ctx context.Context) (autoscaleReading, error) {
+					return r.readEngines(ctx, infdCopy, depCopy)
+				}) {
+					wait = until
+				} else {
+					// No slot was free, so this deployment is due again as soon as one is.
+					r.forgetLastAutoscale(key)
+				}
+			}
+			// The bounds need no reading, so a count outside them is moved now and not when a slot is free.
+			if minR, maxR, _, _, _, _ := autoscaleBounds(infd.Spec.Autoscaling); *dep.Spec.Replicas < minR || *dep.Spec.Replicas > maxR {
+				d := decideReplicas(infd.Spec.Autoscaling, infd.Status.Autoscaling, *dep.Spec.Replicas, autoscaleReading{}, errReadingPending, now, infd.Generation)
+				return &d, wait, nil
+			}
+			return nil, wait, nil
+		}
+		rd, readErr = done.reading, done.err
 	}
-	rd, readErr := r.readEngines(ctx, infd, &dep)
+	wait := autoscaleInterval
 	d := decideReplicas(infd.Spec.Autoscaling, infd.Status.Autoscaling, *dep.Spec.Replicas, rd, readErr, now, infd.Generation)
 	if d.replicas != *dep.Spec.Replicas {
 		logf.FromContext(ctx).Info("Autoscaling", "from", *dep.Spec.Replicas, "to", d.replicas,
@@ -268,6 +366,9 @@ func (r *InferenceDeploymentReconciler) autoscale(ctx context.Context, infd *pla
 	}
 	return &d, wait, nil
 }
+
+// errReadingPending stands in for a reading that has not finished, where only the bounds are applied.
+var errReadingPending = errors.New("the engines' reading has not finished")
 
 // setAutoscalingStatus records the decision, keeps the last one between readings, and clears both without autoscaling.
 func setAutoscalingStatus(st *platformv1.InferenceDeploymentStatus, infd *platformv1.InferenceDeployment, d *autoscaleDecision) {
@@ -336,10 +437,86 @@ func (r *InferenceDeploymentReconciler) servingQueue(ctx context.Context, ns str
 	return queue, claimants, nil
 }
 
+// tenantNamespaceLabel marks a namespace as one tenant's, and the tenant bundle (config/tenant) sets it.
+const tenantNamespaceLabel = "platform.lkhun9311.github.io/tenant"
+
+// unmeteredTenantGPUs reports whether infd asks for GPUs in a tenant's namespace that no GPUQuotaPolicy has taken charge of.
+//
+// The admission guards on GPU Pods apply only to a namespace a policy's reconcile has labelled, and the tenant
+// bundle's own quota counts no GPUs.
+// So between a tenant's onboarding and its first policy nothing would charge or cap the devices this controller
+// renders, and the tenant role is allowed to ask for them.
+// The label is what is read, and not the list of policies: a policy can be listed before its reconcile has labelled
+// the namespace, and Pods created in that gap are never admitted again.
+// Once the label is there the guards refuse a Pod until the policy's quota or queue can charge it.
+// A namespace without the tenant label is left alone: the platform's own namespaces and the lab's are not a tenant's
+// to fill, and they have run GPU servers without a policy since before the label existed.
+func (r *InferenceDeploymentReconciler) unmeteredTenantGPUs(ctx context.Context, infd *platformv1.InferenceDeployment) (bool, error) {
+	if infd.Spec.GPUCount <= 0 {
+		return false, nil
+	}
+	unmetered := func(ns *corev1.Namespace) bool {
+		return ns.Labels[tenantNamespaceLabel] != "" && ns.Labels[platformv1.QuotaEnforcedLabel] != platformv1.QuotaEnforcedValue
+	}
+	key := types.NamespacedName{Name: infd.Namespace}
+	var cached corev1.Namespace
+	if err := r.Get(ctx, key, &cached); err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read namespace %s: %w", infd.Namespace, err)
+	} else if err == nil && unmetered(&cached) {
+		// A cache that has not yet seen the enforcement label refuses a little longer, which is the safe side.
+		return true, nil
+	}
+	// An answer that lets the GPUs through is read around the cache, which may not have seen the namespace yet, its
+	// tenant label, or the removal of the enforcement label.
+	var ns corev1.Namespace
+	if err := r.apiReader().Get(ctx, key, &ns); apierrors.IsNotFound(err) {
+		// A namespace that is gone admits no Pod, so there is nothing left to refuse.
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("read namespace %s: %w", infd.Namespace, err)
+	}
+	return unmetered(&ns), nil
+}
+
+// shrinkRefused applies a lower spec.replicas, or a lower autoscaling.maxReplicas, to the child this object already owns, and changes nothing else.
+//
+// A refusal renders nothing, which would also hold back the one change that gives devices up: without this a tenant
+// could not stop the GPU Pods of a deployment that was rendered before the refusal applied to it.
+// Each patch carries the version ownership was read at, so it cannot land on another owner's object that took the name since.
+func (r *InferenceDeploymentReconciler) shrinkRefused(ctx context.Context, infd *platformv1.InferenceDeployment) error {
+	if infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
+		return nil
+	}
+	if kserveBackend(infd) {
+		return r.shrinkRefusedKServe(ctx, infd)
+	}
+	var dep appsv1.Deployment
+	if err := r.Get(ctx, types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, &dep); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if owned, err := controlledBy(&dep, infd, r.Scheme); err != nil || !owned {
+		return err
+	}
+	// Under autoscaling spec.replicas is only the starting count, and the ceiling is what the spec can lower.
+	most := infd.Spec.Replicas
+	if infd.Spec.Autoscaling != nil {
+		most = infd.Spec.Autoscaling.MaxReplicas
+	}
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas <= most {
+		return nil
+	}
+	base := dep.DeepCopy()
+	dep.Spec.Replicas = new(most)
+	if err := r.Patch(ctx, &dep, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("scale down refused deployment %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	return nil
+}
+
 // infdLabels is the recommended label set applied to the owned Deployment and Service.
 func infdLabels(infd *platformv1.InferenceDeployment) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":              "inferencedeployment",
+		appNameLabel:                          "inferencedeployment",
 		instanceLabel:                         infd.Name,
 		"app.kubernetes.io/managed-by":        "gpu-platform-control-plane",
 		"platform.lkhun9311.github.io/tenant": infd.Namespace,
@@ -440,11 +617,91 @@ func (r *InferenceDeploymentReconciler) mutateService(infd *platformv1.Inference
 	svc.Labels = infdLabels(infd)
 	svc.Spec.Type = corev1.ServiceTypeClusterIP
 	svc.Spec.Selector = map[string]string{instanceLabel: infd.Name}
+	if infd.Spec.EndpointSelection == platformv1.EndpointSelectionDelegated {
+		// The gateway takes this Service's endpoints for the pool's, so the two select by the same labels.
+		// Every serving Pod carries them all, so narrowing the selector removes no engine.
+		svc.Spec.Selector = infdLabels(infd)
+	}
 	svc.Spec.Ports = []corev1.ServicePort{{
-		Name:       "http",
+		Name: "http",
+		// The API server stores TCP for an unset protocol, and a port written without it would differ from the stored copy on every reconcile.
+		Protocol:   corev1.ProtocolTCP,
 		Port:       port,
 		TargetPort: intstr.FromString("http"),
 	}}
+}
+
+// writeContainerDefaults fills in, on freshly rendered containers, the values the API server stores for fields left unset.
+//
+// The rendering replaces each container whole, so without them the rendered Deployment never equals the stored one.
+// syncOwnedChild then sends an update on every reconcile of an unchanged object, each one a request through admission
+// that changes nothing.
+// The values are the API server's own defaults and are written out rather than copied from the stored container, so a
+// value an earlier rendering chose, or one somebody edited into the Deployment, never survives a rendering that does
+// not name it.
+// Only the native Deployment gets them: the KServe predictor is stored by another API, which adds none of these.
+func writeContainerDefaults(rendered []corev1.Container) {
+	for i := range rendered {
+		c := &rendered[i]
+		if c.TerminationMessagePath == "" {
+			c.TerminationMessagePath = corev1.TerminationMessagePathDefault
+		}
+		if c.TerminationMessagePolicy == "" {
+			c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
+		}
+		if c.ImagePullPolicy == "" {
+			c.ImagePullPolicy = defaultPullPolicy(c.Image)
+		}
+		for j := range c.Ports {
+			if c.Ports[j].Protocol == "" {
+				c.Ports[j].Protocol = corev1.ProtocolTCP
+			}
+		}
+		for _, probe := range []*corev1.Probe{c.StartupProbe, c.ReadinessProbe, c.LivenessProbe} {
+			writeProbeDefaults(probe)
+		}
+	}
+}
+
+// defaultPullPolicy is the pull policy the API server stores for an image whose container names none.
+//
+// It is Always for the tag latest, which is also what an image with neither tag nor digest means, and IfNotPresent
+// for every other reference.
+// Written from the image and not read back from the stored container, so the policy follows the image as it did
+// while the field was left unset.
+func defaultPullPolicy(image string) corev1.PullPolicy {
+	name, _, digested := strings.Cut(image, "@")
+	tag := ""
+	// A colon before the last slash belongs to a registry's port, not to a tag.
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		tag = name[i+1:]
+	}
+	if tag == "latest" || (tag == "" && !digested) {
+		return corev1.PullAlways
+	}
+	return corev1.PullIfNotPresent
+}
+
+// writeProbeDefaults fills in what the API server stores for a probe's unset fields.
+func writeProbeDefaults(p *corev1.Probe) {
+	if p == nil {
+		return
+	}
+	if p.TimeoutSeconds == 0 {
+		p.TimeoutSeconds = 1
+	}
+	if p.PeriodSeconds == 0 {
+		p.PeriodSeconds = 10
+	}
+	if p.SuccessThreshold == 0 {
+		p.SuccessThreshold = 1
+	}
+	if p.FailureThreshold == 0 {
+		p.FailureThreshold = 3
+	}
+	if p.HTTPGet != nil && p.HTTPGet.Scheme == "" {
+		p.HTTPGet.Scheme = corev1.URISchemeHTTP
+	}
 }
 
 const (
@@ -464,6 +721,8 @@ const (
 	// Named as a conflict rather than a quota problem because that is what it is: the policies may each be
 	// valid, and what is broken is that nothing decides between them.
 	infdReasonQuotaPolicyAmbiguous = "QuotaPolicyAmbiguous"
+	// infdReasonQuotaPolicyMissing marks a GPU deployment in a tenant namespace that no GPUQuotaPolicy has taken charge of.
+	infdReasonQuotaPolicyMissing = "QuotaPolicyMissing"
 )
 
 // computeInfDPhase derives the phase and the Available condition from the Deployment status.
@@ -624,6 +883,9 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 			// KServe owns the predictor Deployment, so its replica counts reach this controller only through this watch.
 			Watches(&appsv1.Deployment{}, handler.EnqueueRequestsFromMapFunc(mapPredictorToInferenceDeployment))
 	}
+	// A reading runs in the background and wakes its deployment through this channel when it has finished.
+	r.reads = newEngineReads()
+	b = b.WatchesRawSource(source.Channel(r.reads.events, &handler.EnqueueRequestForObject{}))
 	return b.
 		Named("inferencedeployment").
 		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.

@@ -1,0 +1,201 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.grpc
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.google.protobuf.MessageOrBuilder
+import com.google.protobuf.util.JsonFormat
+import io.github.lkhun9311.gpuaas.controlapi.grpc.AUTHORIZATION
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.createReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.grpc.Metadata
+import io.grpc.StatusException
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import java.time.Duration
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import kotlin.system.exitProcess
+import kotlinx.coroutines.runBlocking
+
+/**
+ * The kind rehearsal's client for ModelReleaseService, run with ./gradlew releaseCli --args="...".
+ *
+ *   <host:port> <user> create <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> <user> rollback <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> <user> stream <namespace> <name> <generation>
+ *   <host:port> <user> create-follow <namespace> <name> <release id> <storage uri> [<expected uid> <expected generation> [<operation id>]]
+ *   <host:port> <user> rollback-follow <namespace> <name> [<expected uid> <expected generation> [<operation id>]]
+ *
+ * The -follow verbs print the answer, then stream the generation it names from the same process.
+ * A second process would start a JVM first, and a stub rollout can finish within that time, so its stream would see
+ * only the end.
+ *
+ * The password is read from RELEASE_CLI_PASSWORD, so it is not on the command line for ps to show.
+ * Each answer, or each streamed message, is one JSON line on stdout.
+ * A refusal is printed as {"error": CODE, "description": ...} and exits 3, so a script tells a refusal it expected from
+ * a client that could not run, which exits 2.
+ * It lives in the test source set so the service's image does not carry a client.
+ */
+fun main(args: Array<String>) {
+    if (args.size < 5) {
+        System.err.println("usage: <host:port> <user> create|rollback|stream <namespace> <name> [...]")
+        exitProcess(2)
+    }
+    val password = System.getenv("RELEASE_CLI_PASSWORD") ?: run {
+        System.err.println("RELEASE_CLI_PASSWORD is not set")
+        exitProcess(2)
+    }
+    val (target, user) = args
+    val headers = Metadata().apply {
+        put(AUTHORIZATION, "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray()))
+    }
+    val channel = NettyChannelBuilder.forTarget(target).usePlaintext().build()
+    val stub = ModelReleaseServiceCoroutineStub(channel)
+    val printer = JsonFormat.printer().omittingInsignificantWhitespace().includingDefaultValueFields()
+    val code = try {
+        runBlocking {
+            runVerb(stub, headers, args) { m ->
+                println(printer.print(m))
+                System.out.flush()
+            }
+        }
+        0
+    } catch (e: StatusException) {
+        println(errorLine(e))
+        3
+    } catch (e: IllegalArgumentException) {
+        System.err.println(e.message)
+        2
+    } finally {
+        channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
+    }
+    exitProcess(code)
+}
+
+// The client sets its own deadlines, a little past the server's 10 s call and 5 min stream limits.
+// The server's limits end the call on the server, and a port-forward that accepts the connection and then forwards
+// nothing would keep that end from the client, which would then wait for ever and hold the rehearsal cluster.
+internal val CALL_DEADLINE: Duration = Duration.ofSeconds(60)
+internal val STREAM_DEADLINE: Duration = Duration.ofMinutes(6)
+
+/**
+ * Runs one verb with [args] laid out as for main, printing each answer through [print].
+ * It is apart from main so a test can run it against a server that never answers.
+ */
+internal suspend fun runVerb(
+    stub: ModelReleaseServiceCoroutineStub,
+    headers: Metadata,
+    args: Array<String>,
+    callDeadline: Duration = CALL_DEADLINE,
+    streamDeadline: Duration = STREAM_DEADLINE,
+    print: (MessageOrBuilder) -> Unit,
+) {
+    val (_, _, verb, namespace, name) = args
+    // A deadline is fixed when the stub is made, so each call takes a fresh one and a follow does not inherit what
+    // the create before it spent.
+    fun call() = stub.withDeadlineAfter(callDeadline.toMillis(), TimeUnit.MILLISECONDS)
+    fun stream() = stub.withDeadlineAfter(streamDeadline.toMillis(), TimeUnit.MILLISECONDS)
+    val ref = deploymentRef {
+        this.namespace = namespace
+        this.name = name
+    }
+    // The write's UID goes with its generation, so an object deleted and created again before the first read is not
+    // followed as this release.
+    suspend fun follow(written: Release) = stream().streamRollout(
+        streamRolloutRequest {
+            deployment = ref
+            generation = written.generation
+            uid = written.uid
+        },
+        headers,
+    ).collect { print(it) }
+    when (verb) {
+        "create", "create-follow" -> {
+            // Counted before any argument is read, so a missing one prints the usage and exits 2 rather than throwing.
+            require(args.size == 7 || args.size in 9..10) {
+                "usage: <host:port> <user> $verb <namespace> <name> <release id> <storage uri> $EXPECTED_USAGE"
+            }
+            val expected = expected(args, 7)
+            val r = call().createRelease(
+                createReleaseRequest {
+                    deployment = ref
+                    release = releaseSpec {
+                        releaseId = args[5]
+                        storageUri = args[6]
+                    }
+                    expected?.let {
+                        expectedUid = it.uid
+                        expectedGeneration = it.generation
+                        operationId = it.operation
+                    }
+                },
+                headers,
+            )
+            print(r)
+            if (verb == "create-follow") {
+                follow(r)
+            }
+        }
+        "rollback", "rollback-follow" -> {
+            require(args.size == 5 || args.size in 7..8) { "usage: <host:port> <user> $verb <namespace> <name> $EXPECTED_USAGE" }
+            val expected = expected(args, 5)
+            val r = call().rollbackRelease(
+                rollbackReleaseRequest {
+                    deployment = ref
+                    expected?.let {
+                        uid = it.uid
+                        generation = it.generation
+                        operationId = it.operation
+                    }
+                },
+                headers,
+            )
+            print(r)
+            if (verb == "rollback-follow") {
+                follow(r)
+            }
+        }
+        "stream" -> {
+            require(args.size == 6) { "usage: <host:port> <user> $verb <namespace> <name> <generation>" }
+            stream().streamRollout(
+                streamRolloutRequest {
+                    deployment = ref
+                    generation = args[5].toLong()
+                },
+                headers,
+            ).collect { print(it) }
+        }
+        else -> {
+            System.err.println("unknown verb $verb")
+            exitProcess(2)
+        }
+    }
+}
+
+private const val EXPECTED_USAGE = "[<expected uid> <expected generation> [<operation id>]]"
+
+private class Expected(val uid: String, val generation: Long, val operation: String)
+
+/**
+ * The expected release given from [at] on, or null when none is.
+ * The UID and generation come as a pair or not at all, because one without the other would be dropped and the write
+ * sent unconditionally.
+ * An empty UID or a generation below 1 is refused for the same reason: the service reads either as not given.
+ */
+private fun expected(args: Array<String>, at: Int): Expected? {
+    if (args.size == at) {
+        return null
+    }
+    require(args[at].isNotBlank()) { "the expected uid is empty; leave both out to write unconditionally" }
+    val generation = args[at + 1].toLongOrNull() ?: 0
+    require(generation > 0) { "the expected generation is not a positive number; leave both out to write unconditionally" }
+    return Expected(args[at], generation, args.getOrElse(at + 2) { "" })
+}
+
+/** The refusal as one JSON line, which the rehearsal reads with jq. */
+// A serializer escapes every control character, so a description over several lines still prints as one line.
+internal fun errorLine(e: StatusException): String =
+    ObjectMapper().writeValueAsString(mapOf("error" to e.status.code.name, "description" to (e.status.description ?: "")))
