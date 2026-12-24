@@ -88,7 +88,8 @@ public class UsagePuller {
                 // will soon pass them; the gap from the old mark keeps every window it touches incomplete.
                 // A source that never caught up vouched for nothing yet, so its gap starts at the beginning of time.
                 // It is committed with the page, and only if the cursor is still the one it was inferred from.
-                gaps.add(new UsagePageAppender.Gap("replaced:" + cursor.ledgerId() + "->" + page.ledgerId(),
+                gaps.add(new UsagePageAppender.Gap(
+                        "replaced:" + cursor.ledgerId() + "->" + page.ledgerId() + ":" + cursor.resets(),
                         marks.caughtUp(source.name()).orElse(EPOCH), null, null,
                         "the gateway's usage ledger file was replaced, and rows it had not yet been read for are lost"));
             }
@@ -106,10 +107,13 @@ public class UsagePuller {
             // Retention deletes by end time while seq follows write order, so a hole can sit between two rows it kept.
             // They ended at or after the mark, which never passes an unread row, and the gap stays open until the next
             // mark.
+            // The keys count the resets, because a source can go back to a file it had left, and a gap found then is a
+            // new one that must not be dropped as a repeat.
+            int resetsNow = cursor == null ? 0 : cursor.resets() + (reset ? 1 : 0);
             long prev = below;
             for (long seq : page.records().stream().mapToLong(GatewayLedger.Row::seq).sorted().distinct().toArray()) {
                 if (seq > prev + 1) {
-                    gaps.add(new UsagePageAppender.Gap("pruned:" + page.ledgerId() + ":" + prev,
+                    gaps.add(new UsagePageAppender.Gap("pruned:" + page.ledgerId() + ":" + resetsNow + ":" + prev,
                             marks.caughtUp(source.name()).orElse(EPOCH), null, seq - prev - 1,
                             "rows " + (prev + 1) + " to " + (seq - 1) + " were deleted by retention before they were read"));
                 }

@@ -12,6 +12,12 @@ import java.util.OptionalLong;
 public interface IngestMarks {
 
     /**
+     * Writes the first cursor of a source, at the start of ledger file ledgerId, unless the source has one.
+     * It waits for another reader that is writing it, so of two readers that both met the source as new, one gets false.
+     */
+    boolean claimSource(String source, String ledgerId);
+
+    /**
      * Records that a pull read the source to its end, with the watermark the gateway sent on that last page.
      * The watermark, not the time of the read, because a record still queued in the gateway then ends before the read
      * and lands in its ledger after it.

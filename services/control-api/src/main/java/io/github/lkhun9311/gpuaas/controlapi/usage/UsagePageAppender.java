@@ -45,7 +45,15 @@ public class UsagePageAppender {
     public Optional<UsageLedger.Appended> append(
             String source, UsageLedger.Cursor expected, GatewayLedger.Page page, boolean reset, List<Gap> gaps,
             End end) {
-        Optional<UsageLedger.Appended> a = ledger.appendPage(source, expected, page, reset);
+        UsageLedger.Cursor from = expected;
+        if (expected == null) {
+            // A source met for the first time has no cursor row to lock, so its row is claimed before anything is written.
+            if (!marks.claimSource(source, page.ledgerId())) {
+                return Optional.empty();
+            }
+            from = new UsageLedger.Cursor(source, page.ledgerId(), 0, 0);
+        }
+        Optional<UsageLedger.Appended> a = ledger.appendPage(source, from, page, reset);
         if (a.isPresent()) {
             if (reset) {
                 // The gap below starts at the old mark, which its reader took before this.

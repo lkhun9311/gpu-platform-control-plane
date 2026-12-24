@@ -209,6 +209,12 @@ public final class FakeGateway implements AutoCloseable {
         }
     }
 
+    /** Serves an empty file under an id given, as a volume brought back would. */
+    public synchronized void switchLedger(String id) {
+        replaceLedger(List.of());
+        ledgerId = id;
+    }
+
     public ControlApiProperties.Source source(String name, Path dir) {
         try {
             Path token = dir.resolve(name + ".token");

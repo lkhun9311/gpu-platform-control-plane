@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The ledger's counting guarantees, measured on a real Postgres.
@@ -41,6 +43,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
     @Autowired UsagePageAppender appender;
+    @Autowired PlatformTransactionManager transactions;
     @TempDir Path tmp;
 
     /**
@@ -482,6 +485,7 @@ class UsageLedgerTest extends PostgresTest {
             java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
             IngestMarks counting = new IngestMarks() {
                 public void markCaughtUp(String source, OffsetDateTime w) { marks.markCaughtUp(source, w); }
+                public boolean claimSource(String source, String id) { return marks.claimSource(source, id); }
                 public void forgetMark(String source) { marks.forgetMark(source); }
                 public java.util.Optional<OffsetDateTime> ingestedThrough(List<String> s) { return marks.ingestedThrough(s); }
                 public java.util.Optional<OffsetDateTime> caughtUp(String source) { return marks.caughtUp(source); }
@@ -655,6 +659,50 @@ class UsageLedgerTest extends PostgresTest {
             gw.add("behind-t", 1, 2, T0.plusMinutes(10));
             puller(gw, name, 100, T0.plusMinutes(30)).pull(src);
             assertThat(marks.ingestedThrough(one)).contains(T0.plusMinutes(30));
+        }
+    }
+
+    /**
+     * Before a source's first page there is no cursor row to lock, so two replicas can both have read it as unknown.
+     * Only one may write, or the second page's cursor stands beside the first page's mark.
+     *
+     * <p>Mutation that turns this red: append without claiming the source's row first.
+     */
+    @Test
+    void onlyOneOfTwoFirstPagesOfASourceIsAccepted() throws Exception {
+        String name = "first-" + UUID.randomUUID();
+        GatewayLedger.Page one = new GatewayLedger.Page("one", 0, List.of(), null, List.of(), "2000-01-01T00:00:00Z");
+        GatewayLedger.Page two = new GatewayLedger.Page("two", 0, List.of(), null, List.of(), "2000-01-01T00:00:00Z");
+        try (var other = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var second = new TransactionTemplate(transactions).execute(status -> {
+                assertThat(appender.append(name, null, one, false, List.of(), null)).isPresent();
+                var f = other.submit(() -> appender.append(name, null, two, false, List.of(), null));
+                // The second waits on this transaction's row, so it cannot have answered while this one is open.
+                assertThatThrownBy(() -> f.get(1, java.util.concurrent.TimeUnit.SECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                return f;
+            });
+            assertThat(second.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEmpty();
+        }
+        assertThat(ledger.cursor(name).orElseThrow().ledgerId()).isEqualTo("one");
+    }
+
+    /**
+     * A source can go back to a file it had left, as when a volume is brought back, and each switch loses rows of its own.
+     *
+     * <p>Mutation that turns this red: name a replacement's gap by the two files alone.
+     */
+    @Test
+    void aSwitchBetweenTheSameTwoLedgersLeavesAGapEachTime() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "back-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            for (String id : List.of("a", "b", "a", "b")) {
+                gw.switchLedger(id + name);
+                puller(gw, name, 100, T0).pull(src);
+            }
+            assertThat(jdbc.sql("SELECT count(*) FROM ingest_gaps WHERE source = ? AND gap_key LIKE 'replaced:%'")
+                    .param(name).query(Long.class).single()).isEqualTo(3);
         }
     }
 
