@@ -478,6 +478,7 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	@# Both suites existed and nothing ran them: compiling a scorer says it parses, not that its rules read their input.
 	cd hack/eks-serve/holdcap-study && python3 -m unittest test_score
 	cd hack/eks-serve/prefix-route-study && python3 -m unittest test_score
+	cd hack/sched-policy && python3 -m unittest test_score
 	python3 -m unittest experiments/distributed-partial-placement/test_analyze.py
 	python3 -m unittest experiments/multi-pod-ddp/test_analyze.py
 	python3 -m unittest experiments/multi-gpu-throughput/test_analyze.py
