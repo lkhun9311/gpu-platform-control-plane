@@ -161,9 +161,10 @@ terraform -chdir="$CLUSTER_DIR" destroy -auto-approve -var="region=$REGION" || d
 
 log "verify: tagged resources remaining"
 # Left over is what carries the tag now and did not before the apply; the bootstrap root's own resources are in both lists.
-if tagged > "$EVIDENCE_DIR/tagged-resources-after-destroy.txt"; then
+# A comparison that could not be made leaves an empty file, which must not be read as nothing left over.
+if tagged > "$EVIDENCE_DIR/tagged-resources-after-destroy.txt" &&
   LC_ALL=C comm -13 "$EVIDENCE_DIR/tagged-resources-before-apply.txt" "$EVIDENCE_DIR/tagged-resources-after-destroy.txt" \
-    > "$EVIDENCE_DIR/tagged-resources-left-over.txt"
+    > "$EVIDENCE_DIR/tagged-resources-left-over.txt"; then
   leftover="$(wc -l < "$EVIDENCE_DIR/tagged-resources-left-over.txt")"
 else
   leftover=unknown

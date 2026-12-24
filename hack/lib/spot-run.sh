@@ -553,8 +553,13 @@ spot_instance_state() {
 # run's results as its own and terminated the instance it had just paid for.
 # The reason is on stderr and the status is 1, so the caller stops before any AWS call.
 spot_run_scope() {
-  local out="$1" nonce
-  if [ -e "$out" ] && [ -n "$(ls -A "$out" 2>/dev/null)" ]; then
+  local out="$1" nonce held
+  # A directory that cannot be listed is not an empty one, since it may hold an earlier run's records.
+  if [ -e "$out" ] && ! held=$(ls -A "$out" 2>/dev/null); then
+    echo "OUT $out cannot be listed, so it may hold another run's records; name a new OUT" >&2
+    return 1
+  fi
+  if [ -n "${held:-}" ]; then
     echo "OUT $out already holds files, and a run's records must all be its own; name a new OUT" >&2
     return 1
   fi

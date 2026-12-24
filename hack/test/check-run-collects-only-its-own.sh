@@ -28,6 +28,10 @@ trap 'rm -rf "$W"' EXIT
   [[ "$out" != deadbeef ]] || { echo "FAIL: a nonce from the environment was taken"; exit 1; }
   spot_run_scope "$W/a name; id" >/dev/null 2>&1 && { echo "FAIL: an OUT whose name carries shell characters was accepted"; exit 1; }
   spot_run_scope "$W/run-RUN_NONCE_PLACEHOLDER" >/dev/null 2>&1 && { echo "FAIL: an OUT whose name holds a placeholder was accepted"; exit 1; }
+  mkdir -p "$W/closed"; ls() { return 2; }
+  out=$(spot_run_scope "$W/closed" 2>&1) && { echo "FAIL: an OUT that cannot be listed was taken for an empty one"; exit 1; }
+  unset -f ls
+  [[ "$out" == *"cannot be listed"* && ! -e "$W/closed/.run-claim" ]] || { echo "FAIL: the unlistable OUT: $out"; exit 1; }
   # Two runs that both saw the directory empty: the second finds the first one's claim and nothing else.
   [[ "$(cat "$W/empty/.run-claim")" == "$a" ]] || { echo "FAIL: the claim does not hold the run's nonce"; exit 1; }
   mkdir -p "$W/raced"; ls() { :; }

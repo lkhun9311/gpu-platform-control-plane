@@ -34,7 +34,10 @@ cat >"$F/bin/terraform" <<STUB
 #!/usr/bin/env bash
 echo "terraform \$*" >>"$W/calls"
 [[ -n "\${STUB_NO_INIT:-}" && " \$* " == *" init "* ]] && exit 1
-case " \$* " in *" destroy "*) : >"$W/destroyed" ;; esac
+case " \$* " in *" destroy "*)
+  : >"$W/destroyed"
+  [[ -n "\${STUB_LOSE_BASELINE:-}" ]] && rm -f "$W/evidence/tagged-resources-before-apply.txt" ;;
+esac
 exit 0
 STUB
 cat >"$F/bin/aws" <<STUB
@@ -92,6 +95,8 @@ if [[ $rc != 0 ]] && grep -q 'left-behind' "$W/evidence/tagged-resources-left-ov
 else
   bad "the leftover scenario exited $rc: $(tail -n 2 "$W/run.log")"
 fi
+STUB_LOSE_BASELINE=1 runbook; rc=$?
+[[ $rc != 0 ]] && grep -q 'LEFTOVERS (unknown)' "$W/run.log" && ok "a teardown that cannot be compared with the baseline is not reported as clean" || bad "without a baseline the runbook exited $rc: $(tail -n 1 "$W/run.log")"
 runbook; rc=$?
 [[ $rc == 0 ]] && ok "the runbook ran to its end against the stubs" || bad "the runbook exited $rc: $(tail -n 3 "$W/run.log")"
 # Without these two the checks below would pass on a runbook that asked Terraform for nothing.
