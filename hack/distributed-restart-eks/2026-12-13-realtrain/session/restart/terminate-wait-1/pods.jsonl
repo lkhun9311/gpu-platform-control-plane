@@ -1,0 +1,4 @@
+{"uid": "3530974f-ca1d-4ad6-818a-0850671a1031", "pod": "rst-terminate-wait-1-025120-0-gxt2s", "node": "node-a", "index": "0", "attempt_token": "1", "observed": "2026-12-13T02:51:25.034534577Z"}
+{"uid": "8a532190-cc84-4734-933c-1c000703a938", "pod": "rst-terminate-wait-1-025120-1-nznq2", "node": "node-b", "index": "1", "attempt_token": "1", "observed": "2026-12-13T02:51:25.035990277Z"}
+{"uid": "8ff8e46b-4804-4eb7-85f8-358cb31ec798", "pod": "rst-terminate-wait-1-025120-0-5kp7t", "node": "node-a", "index": "0", "attempt_token": "2", "observed": "2026-12-13T02:57:44.506404830Z"}
+{"uid": "ea24b41c-1a85-4f3d-8eb1-84a2f71d044b", "pod": "rst-terminate-wait-1-025120-1-khgdl", "node": "node-c", "index": "1", "attempt_token": "2", "observed": "2026-12-13T02:58:53.705236150Z"}

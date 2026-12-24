@@ -1,0 +1,3 @@
+{"watch": "endpointslice", "start": 1797149007.9585946}
+{"deleting": false, "name": "failover-dtrzd", "ns": "serve-a", "ready_pods": ["failover-849696978d-4lhgm"], "service": "failover", "t": 1797149008.332707, "type": "ADDED", "uid": "2b906296-4ceb-41b8-a389-b468dd6362a6"}
+{"watch": "endpointslice", "end": 1797149356.522569}
