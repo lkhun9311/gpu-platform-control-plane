@@ -1,0 +1,4 @@
+{"node": "node-d", "pod": "dcgm-exporter-d4rww", "before": 1797132187.859232, "node_time": 1797132188.0333347, "after": 1797132188.0453079, "when": "before"}
+{"node": "node-a", "pod": "dcgm-exporter-tlrd2", "before": 1797132188.0641587, "node_time": 1797132188.2203481, "after": 1797132188.2317555, "when": "before"}
+{"node": "node-f", "pod": "dcgm-exporter-7mvj4", "before": 1797132633.6379762, "node_time": 1797132633.8577595, "after": 1797132633.8715918, "when": "after"}
+{"node": "node-a", "pod": "dcgm-exporter-tlrd2", "before": 1797132633.891211, "node_time": 1797132634.216348, "after": 1797132634.2293131, "when": "after"}
