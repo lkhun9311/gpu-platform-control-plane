@@ -3,7 +3,7 @@
 Registered 2026-12-12, before any card for it is bought.
 Study ID `pooled-vs-dedicated-2026-12-12` (`internal/bench/study.go`, `StudyPooledDedicated`).
 Scorer `hack/eks-serve/pool-study/score_pool.py`, tested by `test_score_pool.py` and `test_manifest.py` beside it.
-Status: registered, not approved, not run.
+Status: run once on 2026-12-23, all six cells complete; the result is on [its page](../../../results/2026-12-23-pooled-vs-dedicated/README.md), and sections 1 to 7 are as registered before it.
 The runner and the GPU case phase are built, and the kind rehearsal has run on a commit of this branch; section 8 records them as gates 1 to 3.
 
 ## 1. Why this study
