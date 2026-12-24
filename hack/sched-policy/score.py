@@ -5,6 +5,7 @@ Usage: score.py RUN_DIR [RUN_DIR]     two runs also compare their admission orde
 Prints every measure and one line per prediction, and exits 0 when all hold, 1 when one does not, and 2 when a segment is no result.
 """
 import datetime
+import itertools
 import json
 import os
 import sys
@@ -43,10 +44,14 @@ class Segment:
             raise Disturbed(f"{self.where}: the arrivals of {late} s were sent late")
         self.jobs = {a[1]: {"tenant": a[2], "card": a[3], "cards": a[4] * a[5], "seen": None, "admitted": [], "evicted": None, "reasons": []} for a in arrivals.SEGMENTS[name]}
         self.pods, self.end, self.start = {}, head["end"], head.get("start")
+        # Every admission in the order the watch gave it, a job admitted again included, since two events can share a millisecond.
+        self.order = []
         self.shares = [(e["t"], e["name"], int(e["share"] or 0)) for e in events if e["kind"] == "ClusterQueue"]
         for e in events:
             if e["kind"] == "Workload" and e["job"] in self.jobs:
+                before = len(self.jobs[e["job"]]["admitted"])
                 self.workload(self.jobs[e["job"]], e)
+                self.order += [e["job"]] * (len(self.jobs[e["job"]]["admitted"]) - before)
             elif e["kind"] == "Pod":
                 self.pod(e)
         for n, j in self.jobs.items():
@@ -55,7 +60,6 @@ class Segment:
             lost = [p for p in self.of(n) if p["run"] is not None and p["end"] is None]
             if not self.of(n) or lost:
                 raise NoResult(f"{self.where}: the pods of {n} were not heard to their end")
-        self.order = [n for _, n in sorted((j["admitted"][0][0], n) for n, j in self.jobs.items())]
 
     def workload(self, j, e):
         if j["seen"] is None:
@@ -190,7 +194,9 @@ def score(run):
         say(5, f"{p}: the overtaken job waited {w:.1f} s behind {s.overtakers('whole')} later jobs, and four cards of one node would have been free after {could:.1f} s", w > 80 and could < 40)
         s = Segment(run, p, "give-back")
         ended, runs = [q for q in s.of("borrower") if not q["ok"]], s.runs_after("owner")
-        say(7, f"{p}: the loan was called back after {s.jobs['borrower']['evicted'] - s.jobs['owner']['seen']:.1f} s, the owner ran after {runs:.1f} s, "
+        called = s.jobs["borrower"]["evicted"]
+        told = "the loan was never called back" if called is None else f"the loan was called back after {called - s.jobs['owner']['seen']:.1f} s"
+        say(7, f"{p}: {told}, the owner ran after {runs:.1f} s, "
                f"and {len(ended)} pod(s) of the borrower lost {s.lost():.0f} card-seconds", runs <= 5 and len(ended) == 2)
         s = Segment(run, p, "give-back-singles")
         ended, runs = [q for q in s.pods.values() if not q["ok"]], s.runs_after("owner")
@@ -224,10 +230,10 @@ def main(runs):
             for p in (*arrivals.POLICIES, *arrivals.STRICT):
                 for name in arrivals.segments(p):
                     a, b = (Segment(r, p, name) for r in runs)
-                    moved = [f"{i + 1}: {x}/{y}" for i, (x, y) in enumerate(zip(a.order, b.order)) if x != y]
+                    moved = [f"{i + 1}: {x}/{y}" for i, (x, y) in enumerate(itertools.zip_longest(a.order, b.order, fillvalue="-")) if x != y]
                     # A job admitted again after losing its cards is part of the history that has to repeat.
                     again = [n for n in a.jobs if len(a.jobs[n]["admitted"]) != len(b.jobs[n]["admitted"])]
-                    print(f"{p} {name}: " + ("the same" if not moved and not again else f"{len(moved)} of {len(a.order)} places differ"
+                    print(f"{p} {name}: " + ("the same" if not moved and not again else f"{len(moved)} of {max(len(a.order), len(b.order))} places differ"
                                              + (f" ({', '.join(moved)})" if moved else "") + (f"; admitted a different number of times: {', '.join(again)}" if again else "")))
     except NoResult as e:
         print(f"no result: {e}")

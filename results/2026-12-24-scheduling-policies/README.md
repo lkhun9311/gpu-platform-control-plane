@@ -55,6 +55,9 @@ With fair sharing it got 0.377 to 0.380 and 0.253 to 0.258, so the weights took 
 One node would have been free after 12.0 to 22.7 s had nothing been admitted behind it.
 Under strict order it waited 8.7 to 25.5 s.
 
+The order of admissions repeated where jobs came one at a time, except for 2 to 4 places in five of the overtaking segments.
+In the two segments where 72 jobs came at one moment, 61 to 70 places differed between the runs.
+
 The first run had one segment disturbed by a slow host, `overtake-four` under `fair`, which was replayed once; the disturbed recording is kept beside it.
 
 ## What an operator can take from this

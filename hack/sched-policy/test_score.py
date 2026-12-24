@@ -261,6 +261,21 @@ class Scorer(unittest.TestCase):
         self.assertIn("places differ", text)
         self.assertIn("fair overtake-four: the same", text)
 
+    def test_admissions_of_one_moment_keep_the_order_they_were_heard_in(self):
+        def tied(first, second):
+            both = {n: ran(n, 30, 37, 1, ["r2"], 24) for n in (first, second)}
+            return lambda e: [x for x in e if x["job"] not in both] + both[first] + both[second]
+        one = self.write("tied-1", self.one("quota", "overtake-four", tied("s05", "s06")))
+        two = self.write("tied-2", self.one("quota", "overtake-four", tied("s06", "s05")))
+        text = self.score(one, two)[1]
+        self.assertRegex(text, r"quota overtake-four: 2 of \d+ places differ .*s05/s06.*s06/s05")
+
+    def test_a_loan_that_is_never_called_back_refutes_and_does_not_break_the_scorer(self):
+        kept = self.one("quota", "give-back", lambda e: [x for x in e if x["job"] != "borrower"] + ran("borrower", 0, 0.1, 4, ["r1", "r2"], 90))
+        rc, text = self.score(self.write("kept", kept))
+        self.assertEqual((rc, text.splitlines()[-1]), (1, "predictions refuted: 7"), text)
+        self.assertIn("the loan was never called back", text)
+
 
 if __name__ == "__main__":
     unittest.main()
