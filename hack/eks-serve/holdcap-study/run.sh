@@ -280,18 +280,21 @@ k label namespace "$COLLECTOR_NS" --overwrite pod-security.kubernetes.io/enforce
   stop "label $COLLECTOR_NS restricted"
 # The sampler runs in the collector and reads the cell's state itself, so its account may only read what a sample
 # holds: the engine Pod and the InferenceDeployment in the serving namespace, and the gateway Pod in its own.
-cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "sampler account"
+# Created under this run's label like the collector, so two studies that start together cannot share or remove a grant.
+cat <<EOF | k create -f - >>"$OUT/run.log" 2>&1 || stop "sampler account (one of that name may belong to another study)"
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: holdcap-sampler
   namespace: $COLLECTOR_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: holdcap-sampler
   namespace: $SERVE_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 rules:
   - apiGroups: [""]
     resources: [pods]
@@ -306,6 +309,7 @@ kind: RoleBinding
 metadata:
   name: holdcap-sampler
   namespace: $SERVE_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: holdcap-sampler}
 subjects: [{kind: ServiceAccount, name: holdcap-sampler, namespace: $COLLECTOR_NS}]
 ---
@@ -314,6 +318,7 @@ kind: Role
 metadata:
   name: holdcap-sampler
   namespace: $GW_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 rules:
   - apiGroups: [""]
     resources: [pods]
@@ -324,6 +329,7 @@ kind: RoleBinding
 metadata:
   name: holdcap-sampler
   namespace: $GW_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: holdcap-sampler}
 subjects: [{kind: ServiceAccount, name: holdcap-sampler, namespace: $COLLECTOR_NS}]
 EOF

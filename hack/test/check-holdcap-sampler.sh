@@ -122,6 +122,7 @@ want='kind: Role
 metadata:
   name: holdcap-sampler
   namespace: $SERVE_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 rules:
   - apiGroups: [""]
     resources: [pods]
@@ -134,6 +135,7 @@ kind: Role
 metadata:
   name: holdcap-sampler
   namespace: $GW_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 rules:
   - apiGroups: [""]
     resources: [pods]

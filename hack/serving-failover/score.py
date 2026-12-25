@@ -221,10 +221,10 @@ class Rep:
                 return r
         return None
 
-    def bound_to(self, node, after, old_uid):
-        """Engine Pods other than the old one that were placed on node after the injection."""
+    def bound_to(self, node, after, until, old_uid):
+        """Engine Pods other than the old one that were placed on node while the fault was on it."""
         return sorted({r["name"] for r in self.engine_pods()
-                       if r["t"] >= after and r["uid"] != old_uid and r["node"] == node})
+                       if after <= r["t"] <= until and r["uid"] != old_uid and r["node"] == node})
 
     def displaced_at(self, node):
         for r in events(self.w["nodehealth"]):
@@ -232,11 +232,11 @@ class Rep:
                 return r["t"]
         return None
 
-    def reading_has(self, node, token, after):
+    def reading_has(self, node, token, after, until):
         for r in events(self.w["nodehealth"]):
             # The operator writes each value as UUID/FIELD=VALUE, so the token is matched after the card's UUID.
             parts = (r["ann"].get("reading") or "").split(",")
-            if r["t"] >= after and r["node"] == node and any(p == token or p.endswith("/" + token) for p in parts):
+            if after <= r["t"] <= until and r["node"] == node and any(p == token or p.endswith("/" + token) for p in parts):
                 return True
         return False
 
@@ -274,7 +274,7 @@ class Rep:
             return {**res, "verdict": "FAIL", "why": f"P2 the old engine Pod did not leave within {MOVE_BOUND_S} s"}
         if new is None or new["t"] - t0 > MOVE_BOUND_S:
             return {**res, "verdict": "FAIL", "why": "P2 no new engine became Ready on the other node in time"}
-        strays = self.bound_to(m["faulted"], t0, old["uid"])
+        strays = self.bound_to(m["faulted"], t0, m["t_clear0"] or m["t_window_end"], old["uid"])
         if strays:
             return {**res, "verdict": "FAIL", "why": f"P2 Pods were placed on the faulted node while it was tainted: {strays}"}
         res["displaced_s"] = None if self.displaced_at(m["faulted"]) is None else round(self.displaced_at(m["faulted"]) - t0, 3)
@@ -288,7 +288,15 @@ class Rep:
         recs = sorted((r for r in self.load if "seq" in r), key=lambda r: r["seq"])
         # A send within the clock's uncertainty of the handoff may have reached the old engine, so it is not counted.
         after = [r for r in recs if r["sent"] >= handoff + self.clock_u]
+        # The first one sent and not the first to complete: the run of 2026-12-13 was judged by this rule, and the other one
+        # would turn its third eviction repetition from a failure into a pass after the fact.
         first = next((r for r in after if r["ok"]), None)
+        if not after:
+            # Nothing tried the new engine, so only a surge's own dropped request can still be judged.
+            dropped = [r for r in exposed(recs, t0, handoff) if not r["ok"]]
+            if m["arm"] == "S" and dropped:
+                return {**res, "verdict": "FAIL", "why": f"P7 {len(dropped)} requests failed under make-before-break"}
+            return {**res, "verdict": "INVALID", "why": "V3 the load ended before the old engine was gone"}
         if first is None:
             return {**res, "verdict": "FAIL", "why": "P4 no request sent after the handoff succeeded"}
         res["serving_again_s"] = round(first["end"] - t0, 3)
@@ -311,6 +319,8 @@ class Rep:
             return {**res, "verdict": "FAIL", "why": f"P6 other Pods were deleted in the window: {others}"}
         if self.first_taint(m["other"], t0) is not None:
             return {**res, "verdict": "FAIL", "why": "P6 the other node was tainted"}
+        if m["arm"] == "S" and new["t"] > gone:
+            return {**res, "verdict": "FAIL", "why": f"P7 the old engine was deleted {new['t'] - gone:.1f} s before the new one was Ready"}
         if m["arm"] == "S" and failed:
             return {**res, "verdict": "FAIL", "why": f"P7 {len(failed)} of {len(judged)} requests failed under make-before-break"}
         ret = self.score_return(res)
@@ -389,7 +399,7 @@ class Rep:
         end = t0 + QUIET_S
         if m["t_window_end"] < end:
             return {**res, "verdict": "INVALID", "why": f"V4 the quiet window is shorter than {QUIET_S} s"}
-        if m["arm"] == "B" and not self.reading_has(m["faulted"], m["reading_token"], t0):
+        if m["arm"] == "B" and not self.reading_has(m["faulted"], m["reading_token"], t0, end):
             return {**res, "verdict": "INVALID", "why": "V7 the operator's reading never carried the benign value, so quiet shows nothing"}
         for n in (m["faulted"], m["other"]):
             if self.first_taint(n, t0) is not None:
