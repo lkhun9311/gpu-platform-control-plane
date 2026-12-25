@@ -30,6 +30,12 @@ A control API whose certificate a public CA signed needs that CA's file here too
 `BILLING_CONTROL_API_PLAINTEXT=true` is for local development against a plaintext control API; it logs a warning, and is
 refused beside a CA file.
 
+It calls with the signed token in `BILLING_CONTROL_API_TOKEN_FILE`, read again for every call because the kubelet
+replaces it before it expires.
+Over TLS billing does not start without that file.
+`BILLING_CONTROL_API_USER` and `BILLING_CONTROL_API_PASSWORD` are for local development over plaintext, against a control
+API that accepts passwords; a password beside a token file is refused.
+
 ## Rules
 
 - **Rounding.** A line is exact: prices have at most six decimal places per million tokens, so a line has at most twelve
@@ -56,8 +62,8 @@ refused beside a CA file.
   An `engine_partial` line is priced as the lower bound it is, and a failed request the meter could not read is a zero
   line; both may be finalized, and `byAccuracy` in the invoice response shows them.
   A line with no engine count on a served request (`estimated`, `unknown`, or no accuracy sent) keeps the invoice OPEN.
-- **Account.** Billing reads the control API as a `USAGE_READER` account, which reads every tenant's usage and nothing
-  else.
+- **Account.** Billing's token is bound to `USAGE_READER` at the control API, which reads every tenant's usage and
+  nothing else.
 - **No live calls.** Rating fetches no exchange rate and calls no AWS API; both are read from stored records.
 
 ## Running
@@ -81,7 +87,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-65 tests: `ControlApiChannelTest` (6, the channel against a real TLS port), `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+68 tests: `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

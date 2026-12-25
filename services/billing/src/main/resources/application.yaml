@@ -35,7 +35,9 @@ management:
 billing:
   control-api:
     target: ${BILLING_CONTROL_API_TARGET:dns:///control-api.control-api.svc:9090}
-    # A control API account with the USAGE_READER role: every tenant's usage, and nothing else.
+    # A signed token whose subject the control API binds to USAGE_READER: every tenant's usage, and nothing else.
+    token-file: ${BILLING_CONTROL_API_TOKEN_FILE:}
+    # Local development only, against a control API that accepts passwords.
     user: ${BILLING_CONTROL_API_USER:billing}
     password: ${BILLING_CONTROL_API_PASSWORD:}
     stream-deadline: ${BILLING_STREAM_DEADLINE:5m}

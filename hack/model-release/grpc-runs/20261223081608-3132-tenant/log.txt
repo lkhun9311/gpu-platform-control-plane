@@ -1,0 +1,818 @@
+
+===== 0. preflight (08:16:08) =====
+target=throwaway
+commit=200e87ae1563a2bb5de7995f407778b78bedfdfb
+go_and_config_diff_from_origin_dev=0 files
+release_namespace=relrh-serving
+r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
+r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
+operator=controller:grpc-release-rh-200e87ae1563 built from this commit
+
+===== 1. build the images (08:16:08) =====
+built the images tagged grpc-release-rh-200e87ae1563
+
+===== 1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks (08:16:13) =====
++ ko_create grpc-release-20261223081608-3132 <marker> --kubeconfig <work>/kubeconfig
+Creating cluster "grpc-release-20261223081608-3132" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-grpc-release-20261223081608-3132"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-grpc-release-20261223081608-3132 --kubeconfig <work>/kubeconfig
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
++ kind load docker-image control-api:grpc-release-rh-200e87ae1563 --name grpc-release-20261223081608-3132
+Image: "control-api:grpc-release-rh-200e87ae1563" with ID "sha256:46512378d79206a4c94e87608cb1eac4d2c9ac59831c3456f5b2a581b3258d02" not yet present on node "grpc-release-20261223081608-3132-control-plane", loading...
++ kind load docker-image controller:grpc-release-rh-200e87ae1563 --name grpc-release-20261223081608-3132
+Image: "controller:grpc-release-rh-200e87ae1563" with ID "sha256:60c787299231f0c3648cc5d981d8e39332c6182a762de88d5cb598f22a58602e" not yet present on node "grpc-release-20261223081608-3132-control-plane", loading...
++ kind load docker-image benchharness:grpc-release-rh-200e87ae1563 --name grpc-release-20261223081608-3132
+Image: "benchharness:grpc-release-rh-200e87ae1563" with ID "sha256:e73930303e066a317a8afb470cddfbbeb8fe753a152de2205ab46c0dae2b330a" not yet present on node "grpc-release-20261223081608-3132-control-plane", loading...
++ k apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
+namespace/cert-manager created
+customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/challenges.acme.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/clusterissuers.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/issuers.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/orders.acme.cert-manager.io created
+serviceaccount/cert-manager-cainjector created
+serviceaccount/cert-manager created
+serviceaccount/cert-manager-webhook created
+clusterrole.rbac.authorization.k8s.io/cert-manager-cainjector created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-issuers created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-clusterissuers created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-certificates created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-orders created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-challenges created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-ingress-shim created
+clusterrole.rbac.authorization.k8s.io/cert-manager-cluster-view created
+clusterrole.rbac.authorization.k8s.io/cert-manager-view created
+clusterrole.rbac.authorization.k8s.io/cert-manager-edit created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-approve:cert-manager-io created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-certificatesigningrequests created
+clusterrole.rbac.authorization.k8s.io/cert-manager-webhook:subjectaccessreviews created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-cainjector created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-issuers created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-clusterissuers created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-certificates created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-orders created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-challenges created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-ingress-shim created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-approve:cert-manager-io created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-certificatesigningrequests created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-webhook:subjectaccessreviews created
+role.rbac.authorization.k8s.io/cert-manager-cainjector:leaderelection created
+role.rbac.authorization.k8s.io/cert-manager:leaderelection created
+role.rbac.authorization.k8s.io/cert-manager-tokenrequest created
+role.rbac.authorization.k8s.io/cert-manager-webhook:dynamic-serving created
+rolebinding.rbac.authorization.k8s.io/cert-manager-cainjector:leaderelection created
+rolebinding.rbac.authorization.k8s.io/cert-manager:leaderelection created
+rolebinding.rbac.authorization.k8s.io/cert-manager-cert-manager-tokenrequest created
+rolebinding.rbac.authorization.k8s.io/cert-manager-webhook:dynamic-serving created
+service/cert-manager-cainjector created
+service/cert-manager created
+service/cert-manager-webhook created
+deployment.apps/cert-manager-cainjector created
+deployment.apps/cert-manager created
+deployment.apps/cert-manager-webhook created
+mutatingwebhookconfiguration.admissionregistration.k8s.io/cert-manager-webhook created
+validatingwebhookconfiguration.admissionregistration.k8s.io/cert-manager-webhook created
++ k -n cert-manager wait --for=condition=Available deploy --all --timeout=300s
+deployment.apps/cert-manager condition met
+deployment.apps/cert-manager-cainjector condition met
+deployment.apps/cert-manager-webhook condition met
++ k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
++ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s
+deployment.apps/kueue-controller-manager condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-endpoint-picker serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-webhook-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+certificate.cert-manager.io/gpu-platform-control-plane-serving-cert serverside-applied
+issuer.cert-manager.io/gpu-platform-control-plane-selfsigned-issuer serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/gpu-platform-control-plane-validating-webhook-configuration serverside-applied
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:grpc-release-rh-200e87ae1563
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
++ k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=300s
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+
+===== 1c. two tenants, each with its own namespace (08:17:33) =====
+namespace/relrh-serving serverside-applied
+namespace/other-serving serverside-applied
+gpuquotapolicy.platform.lkhun9311.github.io/relrh-quota serverside-applied
+gpuquotapolicy.platform.lkhun9311.github.io/other-quota serverside-applied
+pod/webhook-probe
+  webhooks_answer: true
+
+===== 2. deploy the control API with its RBAC (08:17:33) =====
+serviceaccount/control-api created
+serviceaccount/t-admin created
+serviceaccount/t-viewer created
+serviceaccount/o-admin created
+serviceaccount/unbound created
+secret/control-api-db created
+secret/control-api-config created
+secret/control-api-grpc-tls created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
++ k -n grpc-release-api-20261223081608-3132 rollout status deploy/postgres --timeout=300s
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
++ k -n grpc-release-api-20261223081608-3132 rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (08:17:48) =====
+inferencedeployment.platform.lkhun9311.github.io/chat-rh created
+r1 Ready at generation 1
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+
+===== 3b. the transport (08:17:52) =====
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:17:54.759336 1999482 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:35086: read tcp4 127.0.0.1:39091->127.0.0.1:35086: read: connection reset by peer"
+Handling connection for 39091
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:17:57.786900 2000318 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:35106: read tcp4 127.0.0.1:39091->127.0.0.1:35106: read: connection reset by peer"
+  other_ca_and_other_name_refused: true
+Handling connection for 39091
+Handling connection for 39091
+  plaintext_refused: true
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:00.352713 2000951 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:35134: read tcp4 127.0.0.1:39091->127.0.0.1:35134: read: connection reset by peer"
+Handling connection for 39091
+E1223 17:18:00.833192 2000951 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:49330->127.0.0.1:9090: read tcp4 127.0.0.1:49330->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+secret/control-api-grpc-tls serverside-applied
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:03.011313 2001477 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:44890->127.0.0.1:9090: read tcp4 127.0.0.1:44890->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:07.083158 2003183 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:44906->127.0.0.1:9090: read tcp4 127.0.0.1:44906->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:11.174995 2004766 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:44918->127.0.0.1:9090: read tcp4 127.0.0.1:44918->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:15.254478 2006042 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:43600->127.0.0.1:9090: read tcp4 127.0.0.1:43600->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:19.325267 2006627 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:43614->127.0.0.1:9090: read tcp4 127.0.0.1:43614->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:23.394344 2007409 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:36204->127.0.0.1:9090: read tcp4 127.0.0.1:36204->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:27.474478 2009069 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:36206->127.0.0.1:9090: read tcp4 127.0.0.1:36206->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:31.541850 2010582 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:34542->127.0.0.1:9090: read tcp4 127.0.0.1:34542->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:35.631482 2013332 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:34554->127.0.0.1:9090: read tcp4 127.0.0.1:34554->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:39.702294 2015966 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:34558->127.0.0.1:9090: read tcp4 127.0.0.1:34558->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+Handling connection for 39091
+Handling connection for 39091
+E1223 17:18:48.055945 2017684 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": writeto tcp4 127.0.0.1:57338->127.0.0.1:9090: read tcp4 127.0.0.1:57338->127.0.0.1:9090: read: connection reset by peer"
+error: lost connection to pod
+Could not find certificate from <stdin>
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:18:53.207622 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40890: read tcp4 127.0.0.1:39091->127.0.0.1:40890: read: connection reset by peer"
+  rotated_certificate_served_without_restart: true
+
+===== 3c. the caller's identity (08:18:53) =====
+Handling connection for 39091
+E1223 17:18:54.888127 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40906: read tcp4 127.0.0.1:39091->127.0.0.1:40906: read: connection reset by peer"
+Handling connection for 39091
+E1223 17:18:56.291814 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40908: read tcp4 127.0.0.1:39091->127.0.0.1:40908: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:18:57.698964 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40912: read tcp4 127.0.0.1:39091->127.0.0.1:40912: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:18:59.112830 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40916: read tcp4 127.0.0.1:39091->127.0.0.1:40916: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:19:00.454801 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40920: read tcp4 127.0.0.1:39091->127.0.0.1:40920: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:19:01.828080 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34794: read tcp4 127.0.0.1:39091->127.0.0.1:34794: read: connection reset by peer"
+  bad_tokens_refused: true
+
+===== 4. writes the tenant rule refuses (08:19:02) =====
+Handling connection for 39091
+E1223 17:19:03.315401 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34798: read tcp4 127.0.0.1:39091->127.0.0.1:34798: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:19:04.691340 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34804: read tcp4 127.0.0.1:39091->127.0.0.1:34804: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:19:06.087879 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34812: read tcp4 127.0.0.1:39091->127.0.0.1:34812: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  refused_writes_left_the_object_unchanged: true
+Handling connection for 39091
+E1223 17:19:07.461756 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34820: read tcp4 127.0.0.1:39091->127.0.0.1:34820: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:19:08.797841 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34822: read tcp4 127.0.0.1:39091->127.0.0.1:34822: read: connection reset by peer"
+  unowned_object_read_and_not_written: true
++ k -n relrh-serving label inferencedeployment chat-rh platform.lkhun9311.github.io/release-owner=control-api
+inferencedeployment.platform.lkhun9311.github.io/chat-rh labeled
+  owner_label_moved_no_generation: true
+
+===== 5. tenant-read: t-viewer in relrh-serving (08:19:09) =====
+Handling connection for 39091
+E1223 17:19:10.216096 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:34830: read tcp4 127.0.0.1:39091->127.0.0.1:34830: read: connection reset by peer"
+  tenant_read_matches_controller: true
+
+===== 6. release r2 through the API as t-admin and follow it (08:19:10) =====
+Handling connection for 39091
+E1223 17:19:12.352818 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59006: read tcp4 127.0.0.1:39091->127.0.0.1:59006: read: connection reset by peer"
+  release_states: ["PROGRESSING","PROGRESSING","READY"]
+  release_ready_at_generation: 2
+
+===== 7. roll back through the API as t-admin and follow it (08:19:12) =====
+Handling connection for 39091
+E1223 17:19:15.583071 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59014: read tcp4 127.0.0.1:39091->127.0.0.1:59014: read: connection reset by peer"
+  rollback_states: ["PROGRESSING","PROGRESSING","READY"]
+  rollback_ready_at_generation: 3
+
+===== 8. the history is one deep (08:19:16) =====
+Handling connection for 39091
+E1223 17:19:16.998944 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59018: read tcp4 127.0.0.1:39091->127.0.0.1:59018: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  second_rollback_refused: true
+
+===== 9. a release decided on a generation the object has left (08:19:17) =====
+Handling connection for 39091
+E1223 17:19:18.341409 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59028: read tcp4 127.0.0.1:39091->127.0.0.1:59028: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  stale_release_aborted: true
+
+===== 10. a retry after the API was killed (08:19:18) =====
+Handling connection for 39091
+E1223 17:19:19.789497 2019441 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59030: read tcp4 127.0.0.1:39091->127.0.0.1:59030: read: connection reset by peer"
+pod/control-api-56cccb96b8-g89sh condition met
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+  the container was restarted: 1 -> 2
+Handling connection for 39091
+E1223 17:19:39.928469 2033260 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:53634: read tcp4 127.0.0.1:39091->127.0.0.1:53634: read: connection reset by peer"
+  retry_after_crash_wrote_once: true
+Handling connection for 39091
+E1223 17:19:41.322182 2033260 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:53648: read tcp4 127.0.0.1:39091->127.0.0.1:53648: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+  reused_id_refused: true
+
+===== 11. the API is killed as soon as the write is seen (08:19:41) =====
+Handling connection for 39091
+E1223 17:19:42.567255 2033260 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 39091 -> 9090: error forwarding port 9090 to pod e263fec35ed5fcb9d653a0ebd4aff6d89422750137a37887246b89daad3c9bb3, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-83bf1ec3-783d-d18d-dae4-16152eea3e81\": readfrom tcp4 127.0.0.1:53962->127.0.0.1:9090: write tcp4 127.0.0.1:53962->127.0.0.1:9090: write: broken pipe"
+error: lost connection to pod
+pod/control-api-56cccb96b8-g89sh condition met
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+  killed_call_had_been_answered: true
+Handling connection for 39091
+E1223 17:20:15.112142 2042470 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:40912: read tcp4 127.0.0.1:39091->127.0.0.1:40912: read: connection reset by peer"
+  retry_of_a_killed_call_wrote_once: true
+
+===== 12. one operation sent to two replicas at once (08:20:15) =====
++ k -n grpc-release-api-20261223081608-3132 scale deploy/control-api --replicas=2
+deployment.apps/control-api scaled
++ k -n grpc-release-api-20261223081608-3132 rollout status deploy/control-api --timeout=180s
+Waiting for deployment "control-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 of 2 updated replicas are available...
+deployment "control-api" successfully rolled out
+Forwarding from 127.0.0.1:39092 -> 9090
+Forwarding from [::1]:39092 -> 9090
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+Handling connection for 39092
+E1223 17:20:22.244622 2044787 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39092->127.0.0.1:38678: read tcp4 127.0.0.1:39092->127.0.0.1:38678: read: connection reset by peer"
+Handling connection for 39092
+Handling connection for 39091
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39091
+Handling connection for 39091
+E1223 17:20:23.447403 2044787 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39092->127.0.0.1:38704: read tcp4 127.0.0.1:39092->127.0.0.1:38704: read: connection reset by peer"
+E1223 17:20:23.469754 2044787 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39092->127.0.0.1:38692: read tcp4 127.0.0.1:39092->127.0.0.1:38692: read: connection reset by peer"
+E1223 17:20:23.469761 2044787 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39092->127.0.0.1:38716: read tcp4 127.0.0.1:39092->127.0.0.1:38716: read: connection reset by peer"
+E1223 17:20:23.559511 2044786 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59230: read tcp4 127.0.0.1:39091->127.0.0.1:59230: read: connection reset by peer"
+E1223 17:20:23.565905 2044786 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59222: read tcp4 127.0.0.1:39091->127.0.0.1:59222: read: connection reset by peer"
+E1223 17:20:23.566228 2044786 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59210: read tcp4 127.0.0.1:39091->127.0.0.1:59210: read: connection reset by peer"
+  two_replicas_wrote_once: true
+
+===== 13. every call so far has one completed record (08:20:23) =====
+  every_call_recorded_once: true
+
+===== 14. the API is killed between the write and its outcome (08:20:24) =====
++ k -n grpc-release-api-20261223081608-3132 scale deploy/control-api --replicas=1
+deployment.apps/control-api scaled
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+E1223 17:20:27.560574 2048271 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:59236: read tcp4 127.0.0.1:39091->127.0.0.1:59236: read: connection reset by peer"
+Handling connection for 39091
+  killed_call_left_only_its_intent: true
+pod/control-api-56cccb96b8-g89sh condition met
+Forwarding from 127.0.0.1:39091 -> 9090
+Forwarding from [::1]:39091 -> 9090
+Handling connection for 39091
+Handling connection for 39091
+E1223 17:21:27.469843 2067632 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:52208: read tcp4 127.0.0.1:39091->127.0.0.1:52208: read: connection reset by peer"
+  retry_after_a_lost_answer_wrote_once: true
+
+===== 15. updates that did not land, and one that cannot be told (08:21:27) =====
+inferencedeployment.platform.lkhun9311.github.io/chat-edited created
++ k -n relrh-serving label inferencedeployment chat-edited platform.lkhun9311.github.io/release-owner=control-api
+inferencedeployment.platform.lkhun9311.github.io/chat-edited labeled
++ k patch clusterrole grpc-release-api-20261223081608-3132 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get"]}]
+clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261223081608-3132 patched
+Handling connection for 39091
+E1223 17:21:31.200600 2067632 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:52220: read tcp4 127.0.0.1:39091->127.0.0.1:52220: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
++ k patch clusterrole grpc-release-api-20261223081608-3132 --type=json -p [{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]
+clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261223081608-3132 patched
+  forbidden_update_recorded_at_once: true
++ k apply -f <work>/no-answer.yaml
+validatingwebhookconfiguration.admissionregistration.k8s.io/no-answer created
+Error from server (InternalError): Internal error occurred: failed calling webhook "no-answer.grpc-rehearse.lkhun9311.github.io": failed to call webhook: Post "https://no-answer.relrh-serving.svc:443/?timeout=2s": service "no-answer" not found
+Handling connection for 39091
+E1223 17:21:32.800444 2067632 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:41290: read tcp4 127.0.0.1:39091->127.0.0.1:41290: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:21:34.242856 2067632 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:41302: read tcp4 127.0.0.1:39091->127.0.0.1:41302: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
++ k delete validatingwebhookconfiguration no-answer
+validatingwebhookconfiguration.admissionregistration.k8s.io "no-answer" deleted
+inferencedeployment.platform.lkhun9311.github.io/chat-edited patched
+
+===== 16. the reconciler completes the three open calls from the objects (08:21:34) =====
+  killed_call_settled_as: "APPLIED"
+  refused_update_settled_as: "NOT_APPLIED"
+  edited_object_settled_as: "UNDECIDABLE"
+  every_call_completed_once: true
+
+===== 17. a token that has expired (08:22:51) =====
+  waiting 402 s for the short token to expire
+Handling connection for 39091
+E1223 17:29:34.612075 2067632 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:51166: read tcp4 127.0.0.1:39091->127.0.0.1:51166: read: connection reset by peer"
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':releaseCli' (registered in build file 'build.gradle').
+> Process 'command '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'' finished with non-zero exit value 3
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+Handling connection for 39091
+E1223 17:29:36.213945 2067632 portforward.go:502] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:39091->127.0.0.1:51182: read tcp4 127.0.0.1:39091->127.0.0.1:51182: read: connection reset by peer"
+  expired_token_refused: true
+
+===== 18. verdict and cleanup (08:29:36) =====
+{
+  "target": "throwaway",
+  "commit": "200e87ae1563a2bb5de7995f407778b78bedfdfb",
+  "webhooks_answer": true,
+  "other_ca_and_other_name_refused": true,
+  "plaintext_refused": true,
+  "rotated_certificate_served_without_restart": true,
+  "bad_tokens_refused": true,
+  "refused_writes_left_the_object_unchanged": true,
+  "unowned_object_read_and_not_written": true,
+  "owner_label_moved_no_generation": true,
+  "tenant_read_matches_controller": true,
+  "release_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "release_ready_at_generation": 2,
+  "rollback_states": [
+    "PROGRESSING",
+    "PROGRESSING",
+    "READY"
+  ],
+  "rollback_ready_at_generation": 3,
+  "second_rollback_refused": true,
+  "stale_release_aborted": true,
+  "retry_after_crash_wrote_once": true,
+  "reused_id_refused": true,
+  "killed_call_had_been_answered": true,
+  "retry_of_a_killed_call_wrote_once": true,
+  "two_replicas_wrote_once": true,
+  "every_call_recorded_once": true,
+  "killed_call_left_only_its_intent": true,
+  "retry_after_a_lost_answer_wrote_once": true,
+  "forbidden_update_recorded_at_once": true,
+  "killed_call_settled_as": "APPLIED",
+  "refused_update_settled_as": "NOT_APPLIED",
+  "edited_object_settled_as": "UNDECIDABLE",
+  "every_call_completed_once": true,
+  "expired_token_refused": true
+}
++ kc --request-timeout=20s delete clusterrolebinding.rbac.authorization.k8s.io/grpc-release-api-20261223081608-3132 --ignore-not-found --wait=false
+clusterrolebinding.rbac.authorization.k8s.io "grpc-release-api-20261223081608-3132" deleted
++ kc --request-timeout=20s delete clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261223081608-3132 --ignore-not-found --wait=false
+clusterrole.rbac.authorization.k8s.io "grpc-release-api-20261223081608-3132" deleted
++ kc --request-timeout=20s delete namespace/grpc-release-api-20261223081608-3132 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261223081608-3132" deleted
++ kc --request-timeout=20s delete namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io -l grpc-rehearse.lkhun9311.github.io/run=20261223081608-3132 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261223081608-3132" deleted
+5a34313d19a59d2c07883542afde9230f2976b74459445f4579382e9073db078
+cluster grpc-release-20261223081608-3132 deleted
+PASS: hack/model-release/grpc-runs/20261223081608-3132-tenant

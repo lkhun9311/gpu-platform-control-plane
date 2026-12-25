@@ -2,6 +2,7 @@
 # The script fills the gateway namespace, the image tag and the account Secret; nothing here is a production setting.
 # It also creates the Secret control-api-grpc-tls (tls.crt, tls.key) through hack/lib/grpc-tls.sh, for the name
 # control-api.control-api.svc; without it the Pod does not start, because the gRPC port does not fall back to plaintext.
+# With no token issuer in the account Secret's application.yaml (control-api.tokens), every gRPC call is refused.
 #
 # The control API writes the gateway's key Secret, so its Role is the gateway's read Role plus update, on that one
 # Secret by name.

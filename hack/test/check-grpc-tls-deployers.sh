@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Checks the certificate the rehearsals give the control API's gRPC port, without a cluster.
+# Checks the certificate and the token issuer the rehearsals give the control API's gRPC port, without a cluster.
 #   1. Every script that applies the control API's manifest makes the Secret its Pod mounts, and every script that
 #      applies billing's makes the ConfigMap that Pod mounts; without them the Pod waits for its volume until a timeout.
+#      Every script that applies billing's also reads the cluster's token issuer and binds billing's ServiceAccount, because
+#      without either the control API refuses billing's token and the nightly rating fails at its first call.
 #   2. hack/lib/grpc-tls.sh issues a certificate its CA vouches for, for the name asked and for no other, with a key in
 #      the PKCS#8 form the control API reads, and issues another from the same CA when called again.
 set -uo pipefail
@@ -18,9 +20,9 @@ lacking() {
   local f body
   while IFS= read -r f; do
     body=$(grep -vE '^[[:space:]]*#' "$f")
-    grep -qF "$2" <<<"$body" || continue
+    grep -qF -- "$2" <<<"$body" || continue
     echo "$f" >>"$TMP/users"
-    grep -qF "$3" <<<"$body" || echo "$f"
+    grep -qF -- "$3" <<<"$body" || echo "$f"
   done < <(find "$1" -name '*.sh' -not -path '*/test/*' | sort)
 }
 check() {
@@ -34,6 +36,11 @@ check() {
 }
 check services/control-api/deploy/kind.yaml 'create secret tls control-api-grpc-tls'
 check services/control-api/deploy/billing-kind.yaml 'create configmap control-api-ca'
+# shellcheck disable=SC2016 # the scripts' own text is matched, unexpanded
+check services/control-api/deploy/billing-kind.yaml 'kube_token_issuer "$WORK"'
+# shellcheck disable=SC2016
+check services/control-api/deploy/billing-kind.yaml 'subject: "system:serviceaccount:$BNS:billing", role: USAGE_READER'
+check services/control-api/deploy/billing-kind.yaml '--from-file=jwks.json='
 mkdir "$TMP/hack"
 printf '%s\n' '# create configmap control-api-ca' 'k apply -f services/control-api/deploy/billing-kind.yaml' >"$TMP/hack/x.sh"
 [ -n "$(lacking "$TMP/hack" services/control-api/deploy/billing-kind.yaml 'create configmap control-api-ca')" ] &&
