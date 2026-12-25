@@ -261,6 +261,12 @@ class ScoreTest(unittest.TestCase):
             rows["node"].append(node(T0 + 5, OTHER, True))
         self.assertRule(self.bent(quiet_rep("N"), b), "FAIL", "N1")
 
+    def test_v7_benign_read_after_the_quiet_window_is_invalid(self):
+        # A value first read during the clear says nothing about the 120 s before it.
+        def b(m, rows, _):
+            rows["nodehealth"][0]["t"] = T0 + 150
+        self.assertRule(self.bent(quiet_rep("B"), b), "INVALID", "V7")
+
     def test_v7_benign_never_read_is_invalid(self):
         def b(m, rows, _):
             rows["nodehealth"] = []

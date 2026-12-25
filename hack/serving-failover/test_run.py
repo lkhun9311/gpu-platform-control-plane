@@ -141,6 +141,16 @@ class Runner(unittest.TestCase):
             r = subprocess.run(["bash", "-c", f"k() {{ {answer}; }}\n{body}\nuntainted n"], capture_output=True, text=True)
             self.assertEqual(r.returncode, want, f"{answer}: {r.stderr}")
 
+    def test_the_new_engines_counter_is_first_read_after_the_old_pod_is_gone(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        move = src[src.index("    E | S)\n      local deadline"):]
+        self.assertLess(move.index('! pod_gone "$old_name" "$old_uid"'), move.index('"$other" before)'))
+        body = src[src.index("pod_gone() {"):src.index("# untainted needs")]
+        for answer, want in (("echo old", 1), ("echo", 0), ("echo newer", 0), ("return 1", 1)):
+            r = subprocess.run(["bash", "-c", f"NS=n LOG=/dev/null\nk() {{ {answer}; }}\n{body}\npod_gone eng old"])
+            self.assertEqual(r.returncode, want, answer)
+
     def grant_and_clean(self, existing):
         """Runs the grant and the cleanup's removal against a store of objects, and returns what is left of it."""
         with open(os.path.join(HERE, "run.sh")) as f:
