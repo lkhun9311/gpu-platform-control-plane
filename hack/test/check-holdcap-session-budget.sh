@@ -193,6 +193,36 @@ else
   bad "a 590-minute credential was accepted for the capacity study: $(grep -m1 FATAL <<<"$out")"
 fi
 
+# The reproduction study runs 6 cells of 1,200 s, which with the same waits need exactly 260 minutes.
+reproduce=holdcap-reproduce-2026-12-13
+out="$(session 260 $reproduce)"
+if passed "$out"; then
+  ok "the reproduction study passes its gates at 260 minutes, and stops at the stub"
+else
+  bad "the reproduction study was refused at 260 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 250 $reproduce)"
+if grep -q "needs TTL_MINUTES of at least 260" <<<"$out"; then
+  ok "the reproduction study refuses 250 minutes"
+else
+  bad "the reproduction study did not ask for 260 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 270 $reproduce)"
+if grep -q "computed its cost ceiling for TTL_MINUTES of at most 260" <<<"$out"; then
+  ok "the reproduction study refuses a TTL its cost ceiling was not computed for"
+else
+  bad "the reproduction study accepted 270 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+
+# The price gate prices SERVE_INSTANCE_TYPE in gpu_single, so a hold-cap run that names another group is refused before
+# anything is bought: the `gpu` group defaults to an On-Demand g4dn.12xlarge.
+out="$(EXTRA_ENV=NODEGROUP=gpu session 260 $reproduce)"
+if grep -q "FATAL: STUDY=holdcap buys one card in gpu_single; NODEGROUP=gpu" <<<"$out"; then
+  ok "a hold-cap run refuses a node group the price gate did not price"
+else
+  bad "a hold-cap run accepted NODEGROUP=gpu: $(grep -m1 FATAL <<<"$out")"
+fi
+
 # The watchdog destroys the cluster with this machine's credential, so the study refuses one that expires first.
 out="$(STUB_CRED_MINUTES=300 session 590 holdcap-product-repeat-2026-12-06)"
 if grep -q "FATAL: STUDY=holdcap: the credential expires in" <<<"$out"; then

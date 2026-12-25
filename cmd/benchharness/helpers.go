@@ -352,6 +352,10 @@ type stubProfile struct {
 	// reached the request's max_tokens, "stop" otherwise.
 	// The version study refuses a completion without one.
 	finishReasons bool
+	// coalesceUpTo sends a response of at most this many tokens as one content frame, after the time its frames would
+	// have taken, as an engine stream that falls behind delivers a whole short answer; zero sends one frame per token.
+	// The hold-cap rehearsal sets it so a contender answered in one frame crosses the runner and the scorer.
+	coalesceUpTo int
 	// capacity, when set, lets only so many requests run at once and queues the rest, as an engine's batch does.
 	capacity *stubCapacity
 	// requestLog, when set, records where each request landed and which destination the picker named for it.
@@ -678,6 +682,7 @@ func stubServe(args []string) error {
 	kvTokens := fs.Int("stub-kv-capacity-tokens", 393232, "with --enable-prefix-caching: the modelled cache's capacity in tokens (default the A10G engine's measured capacity)")
 	prefillUs := fs.Int("stub-prefill-us-per-token", 0, "with --enable-prefix-caching: microseconds of prefill per uncached token, added before the first token")
 	serialPrefill := fs.Bool("stub-serial-prefill", false, "with --enable-prefix-caching: prefill one request at a time, as one engine's steps do")
+	coalesceUpTo := fs.Int("stub-coalesce-up-to", 0, "send a response of at most this many tokens as one content frame; 0 never coalesces")
 	finishReasons := fs.Bool("stub-finish-reasons", false, "end each response's last content chunk with vLLM's finish reason, as the version study requires")
 	maxRunning := fs.Int("stub-max-running", 0, "run at most this many requests at once and queue the rest, reported in vLLM's running and waiting gauges; 0 is unlimited")
 	requestLog := fs.String("stub-request-log", "", "print one JSON line per request with its ID, the inference-extension destination header it carried, and this address; the address is the value given, and $POD_IP:<port> when it is \"pod\"")
@@ -744,6 +749,7 @@ func stubServe(args []string) error {
 		profile.prefill = &stubPrefill{perToken: time.Duration(*prefillUs) * time.Microsecond, isSerial: *serialPrefill}
 	}
 	profile.finishReasons = *finishReasons
+	profile.coalesceUpTo = *coalesceUpTo
 	if *maxRunning < 0 {
 		return fmt.Errorf("--stub-max-running %d is negative", *maxRunning)
 	}
@@ -870,6 +876,51 @@ func stubPriorityLabel(raw []byte) string {
 	return "none"
 }
 
+// notePilotPrefill registers a request with the pilot's step log and returns the tokens it will answer with.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func (p stubProfile) notePilotPrefill(r *http.Request, raw []byte, promptTokens, tokens int) int {
+	if p.pilot == nil {
+		return tokens
+	}
+	var pr stubPilotRequest
+	_ = json.Unmarshal(raw, &pr)
+	if pr.MaxTokens > 0 {
+		tokens = pr.MaxTokens
+	}
+	id := "chatcmpl-" + r.Header.Get("X-Request-Id")
+	p.pilot.add(id, pr.Priority, promptTokens)
+	p.pilot.stepFor(id, max(promptTokens, 1), 0, true)
+	return tokens
+}
+
+// logIteration records the request in the iteration log, when the profile keeps one.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func (p stubProfile) logIteration(r *http.Request, promptTokens, tokens int) {
+	if p.iterLog == nil {
+		return
+	}
+	// The prompt tokens the usage chunk reports, when there is one, so the log's context steps and the replay's
+	// engineInputTokens agree as they do on the engine; a session-2 warm-up reconciles the two and refused a
+	// rehearsal whose stub logged the body length over four instead.
+	prompt := r.ContentLength / 4
+	if p.usage {
+		prompt = int64(promptTokens)
+	}
+	// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
+	// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
+	logged := p.tokens
+	if p.eosAfter > 0 {
+		logged = tokens
+	}
+	p.iterLog.request(prompt, logged)
+}
+
+// coalesces reports whether an answer of tokens tokens goes out as one frame.
+// The pilot's step log records one step per frame, so a pilot profile never coalesces.
+func (p stubProfile) coalesces(tokens int) bool {
+	return p.coalesceUpTo > 0 && tokens <= p.coalesceUpTo && p.pilot == nil
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -937,16 +988,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			promptTokens += n
 		}
 		tokens := stubResponseTokens(profile, raw)
-		if profile.pilot != nil {
-			var pr stubPilotRequest
-			_ = json.Unmarshal(raw, &pr)
-			if pr.MaxTokens > 0 {
-				tokens = pr.MaxTokens
-			}
-			id := "chatcmpl-" + r.Header.Get("X-Request-Id")
-			profile.pilot.add(id, pr.Priority, promptTokens)
-			profile.pilot.stepFor(id, max(promptTokens, 1), 0, true)
-		}
+		tokens = profile.notePilotPrefill(r, raw, promptTokens, tokens)
 		tokens = stubEOSTokens(profile, raw, tokens)
 		release, admitted := profile.capacity.admit(r.Context())
 		if !admitted {
@@ -959,23 +1001,19 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 		if !wait(profile.ttft) {
 			return
 		}
-		if profile.iterLog != nil {
-			// The prompt tokens the usage chunk reports, when there is one, so the log's context steps and the replay's
-			// engineInputTokens agree as they do on the engine; a session-2 warm-up reconciles the two and refused a
-			// rehearsal whose stub logged the body length over four instead.
-			prompt := r.ContentLength / 4
-			if profile.usage {
-				prompt = int64(promptTokens)
+		profile.logIteration(r, promptTokens, tokens)
+		frames := tokens
+		if profile.coalesces(tokens) {
+			if !wait(time.Duration(tokens-1)*profile.itl) || !emit(stubChunk(profile.model,
+				fmt.Sprintf("{\"choices\":[{\"delta\":{\"content\":%q}}]}", strings.Repeat("x", tokens)))) {
+				return
 			}
-			// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
-			// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
-			logged := profile.tokens
-			if profile.eosAfter > 0 {
-				logged = tokens
+			for range tokens {
+				stats.noteContent()
 			}
-			profile.iterLog.request(prompt, logged)
+			frames = 0
 		}
-		for i := range tokens {
+		for i := range frames {
 			if i > 0 && !wait(profile.itl) {
 				return
 			}

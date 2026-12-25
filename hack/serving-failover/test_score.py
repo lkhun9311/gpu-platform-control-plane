@@ -170,6 +170,12 @@ class ScoreTest(unittest.TestCase):
             rows["pod"].append(pod(T0 + 5, "u-stray", "eng-stray", FAULTED, False, "ADDED"))
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P2")
 
+    def test_a_pod_placed_on_the_node_after_the_fault_was_cleared_is_not_a_stray(self):
+        # The clear begins at T0+299, and a cleared node is open to any engine again.
+        def b(m, rows, _):
+            rows["pod"].append(pod(T0 + 310, "u-later", "eng-later", FAULTED, False, "ADDED"))
+        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+
     def test_p3_the_other_card_with_a_rising_counter_passes(self):
         def b(m, rows, _):
             m["expect_gpu"] = True

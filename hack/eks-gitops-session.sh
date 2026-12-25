@@ -360,6 +360,10 @@ case "$STUDY" in
       [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
         die "STUDY_ID=$HOLDCAP_STUDY_ID registers g5.xlarge; SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE was not priced by it"
     fi
+    # The price gate reads SERVE_INSTANCE_TYPE for gpu_single, so a NODEGROUP named by hand would scale a group nobody
+    # priced: the `gpu` group defaults to an On-Demand g4dn.12xlarge.
+    [[ "$NODEGROUP" == gpu_single ]] ||
+      die "STUDY=holdcap buys one card in gpu_single; NODEGROUP=$NODEGROUP would scale a group the price gate did not price"
     study_ttl="$(holdcap_max_ttl "$HOLDCAP_STUDY_ID")"
     if [[ "$INTEGRATION_ONLY" != yes ]]; then
       # The phases' minutes are the owner's addition to the registered ceiling, not the registration's, so the record says
