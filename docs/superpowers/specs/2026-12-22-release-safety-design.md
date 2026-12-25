@@ -274,7 +274,8 @@ the owner check it exercised is unchanged.
 ## The release fields at admission (#961)
 
 **Invariant.**
-What a marked object serves and the record its rollback reads are changed by the release API only.
+In every namespace, what a marked object serves and the record its rollback reads are changed by the release API
+only.
 
 **The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision`, and
 the annotations `release`, `previous-release` and `release-operations`.
@@ -293,8 +294,8 @@ Everything else on the object stays its owner's: labels, replicas, the engine's 
 | A deny on users in a `tenant:` group | it stops applying, without a word, when people sign in another way |
 
 **Who is held to it: everyone but the release API.**
-The policy matches the object's label, not the caller, so it does not depend on how a request signed in.
-It matches in every namespace, because a platform administrator may release in one that is no tenant's.
+The policy reads neither the namespace's tenant label nor the caller's groups, so it does not depend on how a request signed in.
+Its first version held only in tenants' namespaces; a platform administrator can release in one that is no tenant's, so that limit was removed on 2026-12-25.
 A platform administrator and a GitOps controller are held to it as well, because their direct edit skips the same
 precondition and leaves the same hole in the audit trail.
 
