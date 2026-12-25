@@ -8,6 +8,7 @@ resources:
 - monitor.yaml
 - gateway_podmonitor.yaml
 - gateway_rules.yaml
+- gateway_slo_rules.yaml
 - gpu_rules.yaml
 - kueue_monitor.yaml
 

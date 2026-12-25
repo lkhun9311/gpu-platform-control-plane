@@ -1,7 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.security;
 
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
-import io.github.lkhun9311.gpuaas.controlapi.config.Role;
 import java.util.HashMap;
 import java.util.Map;
 import org.springframework.context.annotation.Bean;
@@ -20,8 +19,9 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 /**
  * HTTP Basic over a fixed account list, with roles enforced per method by {@link Access}.
  *
- * <p>Basic keeps the service self-contained for a kind cluster; an OIDC resource server would replace only the user
- * lookup, because every decision is made on the {@link Caller} and not on how it was authenticated.
+ * <p>Basic keeps the service self-contained for a kind cluster.
+ * The gRPC port authenticates by signed tokens instead ({@link TokenCallers}), and the two share every decision, because
+ * those are made on the {@link Caller} and not on how it was authenticated.
  */
 @Configuration
 @EnableMethodSecurity
@@ -48,24 +48,16 @@ public class SecurityConfig {
         return PasswordEncoderFactories.createDelegatingPasswordEncoder();
     }
 
-    /**
-     * Refuses at startup an account list that would let a tenant-bound role act on no tenant, or on every one.
-     * An admin and a usage-reader act across tenants, so a tenant named for either is refused rather than ignored.
-     */
+    /** Refuses at startup an account list that {@link Caller#bound} does not accept, or that gives one name to two callers. */
     @Bean
-    UserDetailsService users(ControlApiProperties props) {
+    UserDetailsService users(ControlApiProperties props, TokenCallers tokens) {
         Map<String, Caller> byName = new HashMap<>();
         for (ControlApiProperties.User u : props.users()) {
-            boolean bound = u.tenant() != null && !u.tenant().isBlank();
-            boolean acrossTenants = u.role() == Role.ADMIN || u.role() == Role.USAGE_READER;
-            if (!acrossTenants && !bound) {
-                throw new IllegalStateException("user " + u.name() + " is " + u.role() + " and names no tenant");
+            // The audit log and the memory of an operation know a caller by its name alone.
+            if (tokens.names(u.name())) {
+                throw new IllegalStateException("a user in control-api.users has the name of a token caller");
             }
-            if (acrossTenants && bound) {
-                throw new IllegalStateException(
-                        "user " + u.name() + " is " + u.role() + " and names a tenant; that role reads every tenant");
-            }
-            if (byName.put(u.name(), new Caller(u.name(), u.password(), u.role(), bound ? u.tenant() : null)) != null) {
+            if (byName.put(u.name(), Caller.bound("user " + u.name(), u.name(), u.password(), u.role(), u.tenant())) != null) {
                 throw new IllegalStateException("user " + u.name() + " is listed twice");
             }
         }

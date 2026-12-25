@@ -147,6 +147,30 @@ Known gaps *(corrected 2026-11-07: this line said none of them holds requests fo
 - A plain deployment ahead of a HoldCap one for the same model no longer falls back into it, so if the plain one is down, its requests fail.
 - serial-prefill state lives in one gateway process. Until 2026-11-21 a gateway rollout under the default RollingUpdate briefly ran two, each admitting on its own; the manifest now uses `strategy: Recreate`, which trades that overlap for a gap with no gateway during a rollout. Nothing stops a hand-scaled second replica (see "Running more than one replica").
 
+### Triton engine (accepted, not yet rendered)
+
+`engine.triton` names a pinned Triton Inference Server instead of `engine.vllm`, and exactly one of the two is set.
+The controller does not render it yet: the deployment reports `Degraded` with the `Available` reason `EngineNotRendered`, and an engine rendered for an earlier spec is left as it was, except that lower `replicas` still apply.
+
+```yaml
+model:
+  name: qwen                  # a directory name in Triton's model repository, so no "/"
+  storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+image: nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
+engine:
+  triton:
+    profile: 26.10-vllm-a10g  # the configuration hack/eks-serve/gpu-case/triton.sh measured
+    modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+    defaultMaxTokens: 1024    # required; the frontend's own default is 16
+```
+
+It is refused with HoldCap, `autoscaling`, `endpointSelection: Delegated` and `backend: KServe`, and `docs/21_FEATURE_COMPATIBILITY.md` gives each reason.
+The gateway binds no priority for it on its own, because the frontend answers a request field it does not know with 422, and it removes a caller's `priority`.
+`--bind-priority` still writes one into every request, so a gateway started with it cannot serve a Triton engine.
+
+What is known of the frontend's protocol was read from the source in the pinned image: it takes `stream_options.include_usage` and ends such a stream with a usage chunk of empty `choices` before `[DONE]`, as vLLM does.
+No response bytes of it are recorded in this repository, so the gateway's parsing has not been tested against them.
+
 ### Experimental engine profile
 
 `engine.vllm.profile: experimental-a10g` exists for an engine-version study: the same A10G settings as `v0.27.1-a10g`, on a vLLM release and an async-scheduling choice the spec states in `engine.vllm.experimental`.
@@ -229,6 +253,8 @@ Each of those earlier steps is observed on its own in `gpuaas_gateway_pre_proxy_
 
 A response that had started and then ended before its upstream finished it is counted in `gpuaas_gateway_responses_cut_short_total{tenant,model,cause}`, with `cause` one of `upstream_aborted`, `client_gone` or `idle_timeout`, and the request record's done line carries the same value as `cutShort` (`internal/gateway/cutshort.go`).
 `requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
+`gpuaas_gateway_stream_outcomes_total{tenant,model,outcome}` counts each request that asked for a stream once, by how it ended for the client, refusals included (`internal/gateway/slo.go`); the objectives and burn-rate alerts over it are in `config/prometheus/gateway_slo_rules.yaml` and the reasons in [the design](superpowers/specs/2026-12-25-streaming-objectives-design.md).
+Its `complete` needs a `[DONE]`, while the usage ledger also accepts a `finish_reason` on every choice, so an engine that never sends `[DONE]` is complete in the ledger and cut in the objective.
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
 Before that abort, a server-sent event stream cut by its upstream or by the idle bound gets one last event, `data: {"error":{"code":"upstream_aborted"|"idle_timeout","message":...}}`, and no `[DONE]`.
 On 2026-12-06 such a cut reached the end-to-end client with no `[DONE]` and no error event, so a client that checks neither would take the truncated answer as whole ([results](../results/2026-12-06-e2e-control-plane/README.md)); whether a proxy in front of the gateway passes the abort on is up to the proxy, and the event does not depend on it.

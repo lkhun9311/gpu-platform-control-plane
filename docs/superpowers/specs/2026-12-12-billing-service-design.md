@@ -356,14 +356,16 @@ The billing CI workflow runs on a change to the `.proto` as well as to billing.
 `billing-rate` that runs the image as a run-to-completion Job.
 Its settings: daily at 02:30 UTC, `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 3600`,
 `activeDeadlineSeconds: 1800`, `backoffLimit: 2`, `ttlSecondsAfterFinished: 86400`, non-root (uid 65532), read-only root
-filesystem with an `emptyDir` at `/tmp`, all capabilities dropped, no service-account token.
+filesystem with an `emptyDir` at `/tmp`, all capabilities dropped, no token for the Kubernetes API.
 It is created suspended, so a cluster left running does not start billing by itself.
 It is a separate file in a separate namespace because `hack/control-api-kind.sh` requires the `control-api` namespace to
 hold no Pod at all after it kills the control API and its Postgres; a billing Postgres there would fail that check.
 None of the rehearsal scripts applies it yet, and it has not been run on kind.
-The control API account in its `billing-control-api` Secret is a `USAGE_READER`: it reads every tenant's usage totals
-and records and nothing else, so billing holds no credential that can issue or revoke keys or create tenants.
-The manifest's header has the one account-list entry the control API needs for it.
+Billing calls the control API with the token of its own ServiceAccount, which is bound to `USAGE_READER` there: it reads
+every tenant's usage totals and records and nothing else, so billing holds no credential that can issue or revoke keys
+or create tenants.
+The manifest's header has the one caller entry the control API needs for it.
+Until #964 it was a password account in a Secret.
 
 ## Switch signals
 
@@ -390,9 +392,9 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-65 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
-Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
-credentials required.
+68 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, which
+refuses a call without the credential billing is configured with.
 
 | Check | Deliberate break | Result |
 |---|---|---|
@@ -475,7 +477,8 @@ Each break was applied to the committed code, the whole suite run, and the file 
   manifest, or with `BILLING_RUN_STALE_AFTER` set outside it, is not checked.
 - The CronJob manifest has not been applied to any cluster, and no rehearsal script creates its Secrets.
 - Nothing serves the REST API on kind yet: the manifest has the CronJob only, not a billing Deployment.
-- No rehearsal script yet creates the `USAGE_READER` account in the control API's account list or the Secret that
-  carries its password.
+- The rehearsals that run billing (`hack/billing-e2e-kind.sh`, `hack/eks-integration/run.sh`) bind its ServiceAccount's
+  token since #964.
+  Only the first has been run since, on kind and with its `baseline` cell alone.
 - The in-process server is a fake of the control API's `UsageService`; parity with the real one rests on the shared
   `.proto` and on the control API's own `UsageGrpcTest`, not on a test that runs both.

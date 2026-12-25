@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.controlapi;
 
 import io.github.lkhun9311.gpuaas.controlapi.grpc.TestPki;
+import io.github.lkhun9311.gpuaas.controlapi.security.TestIssuer;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.ActiveProfiles;
@@ -37,5 +38,11 @@ public abstract class PostgresTest {
     static void servingCertificate(DynamicPropertyRegistry registry) {
         registry.add("control-api.grpc.tls.certificate-file", TestPki::getCertificateFile);
         registry.add("control-api.grpc.tls.private-key-file", TestPki::getPrivateKeyFile);
+    }
+
+    /** The issuer's key is made at run time too, and its callers are listed where the key set is written. */
+    @DynamicPropertySource
+    static void tokenIssuer(DynamicPropertyRegistry registry) {
+        TestIssuer.register(registry);
     }
 }

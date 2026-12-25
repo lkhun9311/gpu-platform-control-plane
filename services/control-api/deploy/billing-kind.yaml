@@ -3,7 +3,7 @@
 #
 # It is a file of its own, in a namespace of its own, because hack/control-api-kind.sh kills the control API and its
 # Postgres and then requires the control-api namespace to hold no Pod at all; a billing Pod there would fail that check.
-# The script fills billing:TAG and creates the two Secrets (billing-db: password; billing-control-api: user, password).
+# The script fills billing:TAG and creates the Secret billing-db (password).
 # It also creates the ConfigMap control-api-ca (ca.crt), the CA that signed the control API's gRPC certificate; it is a
 # ConfigMap because a CA certificate is public, and its key never enters the cluster.
 # hack/billing-e2e-kind.sh and hack/eks-integration/run.sh apply this file and make both.
@@ -12,14 +12,21 @@
 #   . hack/lib/grpc-tls.sh && grpc_tls_ca "$DIR" && grpc_tls_cert "$DIR" control-api.control-api.svc
 #   kubectl -n control-api create secret tls control-api-grpc-tls --cert="$DIR/tls.crt" --key="$DIR/tls.key"
 #   kubectl -n billing create configmap control-api-ca --from-file=ca.crt="$DIR/ca.crt"
-# The control API account in billing-control-api must have the USAGE_READER role, which reads every tenant's usage and
-# nothing else; an admin account would work too, but could also issue and revoke keys and create tenants.
-# In the control API's account list (control-api.users) it is one entry, with no tenant:
-#   - {name: billing, password: "{bcrypt}<hash of the password in billing-control-api>", role: USAGE_READER}
+# Billing calls with the token of its own ServiceAccount, which the kubelet mounts for the audience control-api and
+# replaces before it expires, so no password is made, stored or rotated.
+# The control API must list this cluster's token issuer (hack/lib/kube-token-issuer.sh reads its URL and keys) and bind that
+# ServiceAccount to USAGE_READER, which reads every tenant's usage and nothing else:
+#   - {subject: "system:serviceaccount:billing:billing", role: USAGE_READER}
 apiVersion: v1
 kind: Namespace
 metadata:
   name: billing
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: billing
+  namespace: billing
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -122,7 +129,9 @@ spec:
           # within it; billing's stale-execution release (RateLauncher, stale-after 40m) relies on exactly that.
           # StaleAfterDeadlineTest fails unless stale-after exceeds this by 5 minutes.
           activeDeadlineSeconds: 1800
+          serviceAccountName: billing
           # Billing talks to Postgres and to the control API only; it needs no Kubernetes API.
+          # The token mounted below carries the control API's audience, so the apiserver does not accept it.
           automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true
@@ -147,13 +156,7 @@ spec:
                 # The host is also the name the control API's certificate must carry.
                 - {name: BILLING_CONTROL_API_TARGET, value: "dns:///control-api.control-api.svc:9090"}
                 - {name: BILLING_CONTROL_API_CA_FILE, value: /etc/control-api-ca/ca.crt}
-                # The control API's usage-reader account; see the header for its entry in the control API's account list.
-                - name: BILLING_CONTROL_API_USER
-                  valueFrom:
-                    secretKeyRef: {name: billing-control-api, key: user}
-                - name: BILLING_CONTROL_API_PASSWORD
-                  valueFrom:
-                    secretKeyRef: {name: billing-control-api, key: password}
+                - {name: BILLING_CONTROL_API_TOKEN_FILE, value: /var/run/secrets/control-api/token}
               securityContext:
                 readOnlyRootFilesystem: true
                 allowPrivilegeEscalation: false
@@ -166,8 +169,13 @@ spec:
                 # The one writable path: the JVM's and Netty's temp files.
                 - {name: tmp, mountPath: /tmp}
                 - {name: control-api-ca, mountPath: /etc/control-api-ca, readOnly: true}
+                - {name: control-api-token, mountPath: /var/run/secrets/control-api, readOnly: true}
           volumes:
             - name: tmp
               emptyDir: {sizeLimit: 64Mi}
             - name: control-api-ca
               configMap: {name: control-api-ca}
+            - name: control-api-token
+              projected:
+                sources:
+                  - serviceAccountToken: {audience: control-api, expirationSeconds: 3600, path: token}

@@ -114,6 +114,10 @@ var experimentalReleases = engineargs.Releases()
 // The CRD refuses each such combination first; refusing here as well means a CRD that drifts from the table renders nothing rather than guessed flags.
 func engineProfile(infd *platformv1.InferenceDeployment) (vllmProfile, bool) {
 	v := infd.Spec.Engine.VLLM
+	// Triton has no rendering here, and reconcileServing refuses it before this is reached.
+	if v == nil {
+		return vllmProfile{}, false
+	}
 	// HoldCap was measured on one profile only, so the cap is never rendered onto another.
 	if holdCapRequested(infd) && v.Profile != platformv1.VLLMProfileV0271A10G {
 		return vllmProfile{}, false

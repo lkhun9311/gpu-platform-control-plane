@@ -416,7 +416,7 @@ func statusFields(u *unstructured.Unstructured) (string, string, string, error) 
 	return mode, observed, strconv.FormatInt(u.GetGeneration(), 10), nil
 }
 
-// gatewayModes reads the gateway's /metrics once; a page with neither mode is a failed read, as "- -" was.
+// gatewayModes reads the gateway's /metrics once; a page without both modes is a failed read, because the gateway always serves both.
 func gatewayModes(ctx context.Context, client *http.Client, url, namespace, name string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -435,8 +435,8 @@ func gatewayModes(ctx context.Context, client *http.Client, url, namespace, name
 		return "", "", err
 	}
 	b, p := parseGatewayModes(string(body), namespace, name)
-	if b == "-" && p == "-" {
-		return "", "", errors.New("gateway metrics: neither mode series found")
+	if b == "-" || p == "-" {
+		return "", "", fmt.Errorf("gateway metrics: a mode series is missing (backend %s, process %s)", b, p)
 	}
 	return b, p, nil
 }

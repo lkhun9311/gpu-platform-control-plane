@@ -90,6 +90,24 @@ elif grep -q 'exp:\[' "$W/out" && grep -q 'got:\[' "$W/out"; then
 else
   bad "check-gpu-monitoring.sh failed on the emptied expectation for another reason: $(tail -n 3 "$W/out" | tr '\n' ' ')"
 fi
+# The gateway check reads two rule files in one loop, so the second one is broken here: a loop that stopped at the first would pass.
+copy slo
+python3 - "$W/slo/config/prometheus/gateway_slo_rules.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+t = s.replace("cut_after_content|cut_before_content|", "")
+assert t != s, "no lost-stream selector found to break"
+open(p, "w").write(t)
+PY
+(cd "$W/clean" && bash hack/check-gateway-monitoring.sh) >"$W/out" 2>&1 && ok "check-gateway-monitoring.sh passes on an unchanged copy" || bad "check-gateway-monitoring.sh fails on an unchanged copy: $(tail -n 2 "$W/out" | tr '\n' ' ')"
+if (cd "$W/slo" && bash hack/check-gateway-monitoring.sh) >"$W/out" 2>&1; then
+  bad "check-gateway-monitoring.sh passes with cut streams left out of the objective"
+elif grep -q 'GatewayStreamLossBurnFast' "$W/out"; then
+  ok "check-gateway-monitoring.sh fails when cut streams are left out of the objective, and names the alert that went quiet"
+else
+  bad "check-gateway-monitoring.sh failed on the cut-stream selector for another reason: $(tail -n 3 "$W/out" | tr '\n' ' ')"
+fi
 # The same holds for the two cases above: the failure must be promtool's or the dashboard check's own, not a broken copy.
 grep -q "gpuplatform_renamed_" <(cd "$W/dash" && bash hack/check-dashboard.sh 2>&1) && ok "the dashboard check names the metric it does not find" || bad "the dashboard check failed without naming the renamed metric"
 

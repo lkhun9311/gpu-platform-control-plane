@@ -65,15 +65,17 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
     private final ApiKeyByHash byHash;
     private final ActiveKeys activeKeys;
     private final KeyLimits limits;
+    private final Access access;
 
     public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit, ApiKeyByHash byHash,
-            ActiveKeys activeKeys, KeyLimits limits) {
+            ActiveKeys activeKeys, KeyLimits limits, Access access) {
         this.jdbc = jdbc;
         this.tenants = tenants;
         this.audit = audit;
         this.byHash = byHash;
         this.activeKeys = activeKeys;
         this.limits = limits;
+        this.access = access;
     }
 
     @Override
@@ -152,7 +154,7 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
     @Override
     public ApiKey resolve(Caller caller, String secret) {
         ApiKey key = secret == null || secret.isEmpty() ? null : byHash.find(KeyMaterial.hash(secret)).orElse(null);
-        if (key == null || !Access.mayRead(caller, key.tenantId())) {
+        if (key == null || !access.canReadKeys(caller, key.tenantId())) {
             throw new KeyNotFoundException("no such key");
         }
         if (!"active".equals(key.status())) {

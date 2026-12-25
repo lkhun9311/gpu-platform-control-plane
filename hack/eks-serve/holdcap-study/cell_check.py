@@ -54,6 +54,10 @@ def check(run: str, name: str, diagnostic: str = score.DEFAULT_TRACES) -> list[s
             # whose Off denominators are not finite; that is the Off cell's own state, so it is checked here.
             if study in score.STUDIES and arm == "Off":
                 why += score.off_validity(c)
+            # A cell can pass its validity checks and still lack a figure the scorer needs, which voids its block after
+            # the next cell has been paid for.
+            if study == score.REPRODUCE and not why:
+                why += score_reproduce.unusable(c, int(seed_text), arm)
             return why
         except (Unscorable, KeyError, OSError) as exc:
             return [f"unscorable: {exc}"]

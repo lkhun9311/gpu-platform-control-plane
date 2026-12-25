@@ -45,7 +45,7 @@ class GrpcTlsTest : PostgresTest() {
     private fun call(channel: ManagedChannel): Status = try {
         runBlocking {
             UsageServiceCoroutineStub(channel).withDeadlineAfter(10, TimeUnit.SECONDS)
-                .getTenantUsage(getTenantUsageRequest { tenantId = "team-a" }, basic("alice"))
+                .getTenantUsage(getTenantUsageRequest { tenantId = "team-a" }, signedIn("alice"))
         }
         Status.OK
     } catch (e: StatusException) {

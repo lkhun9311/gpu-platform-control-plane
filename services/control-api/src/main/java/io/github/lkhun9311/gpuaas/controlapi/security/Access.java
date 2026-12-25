@@ -1,11 +1,16 @@
 package io.github.lkhun9311.gpuaas.controlapi.security;
 
-import io.github.lkhun9311.gpuaas.controlapi.config.Role;
+import io.github.lkhun9311.gpuaas.controlapi.security.Permissions.Resource;
+import io.github.lkhun9311.gpuaas.controlapi.security.Permissions.Verb;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
 /**
- * Who may do what, in one place so the permission tests have one thing to pin.
+ * What each use of this API asks {@link Permissions}, in one place for REST and gRPC alike.
+ *
+ * <p>With {@link RolePermissions} the answers are:
  *
  * <ul>
  *   <li>admin: everything, including creating tenants, reading the audit log and reconciling usage.
@@ -25,41 +30,66 @@ import org.springframework.stereotype.Component;
 @Component("access")
 public class Access {
 
+    private static final Logger log = LoggerFactory.getLogger(Access.class);
+
+    private final Permissions permissions;
+
+    public Access(Permissions permissions) {
+        this.permissions = permissions;
+    }
+
     public boolean isAdmin(Authentication auth) {
-        return caller(auth) instanceof Caller c && c.role() == Role.ADMIN;
+        return isAdmin(caller(auth));
     }
 
-    public boolean canRead(Authentication auth, String tenant) {
-        return caller(auth) instanceof Caller c && mayRead(c, tenant);
+    public boolean isAdmin(Caller caller) {
+        return allowed(caller, Verb.UPDATE, Resource.ALL, null);
     }
 
-    /** The read rule on a caller already resolved, for a use case that decides visibility itself. */
-    public static boolean mayRead(Caller c, String tenant) {
-        return c != null && (c.role() == Role.ADMIN || tenant != null && tenant.equals(c.tenant()));
+    public boolean canReadTenant(Authentication auth, String tenant) {
+        return allowed(caller(auth), Verb.GET, Resource.TENANTS, tenant);
     }
 
-    /** The usage read: what {@link #canRead} allows, and any tenant's usage for a usage-reader. */
+    public boolean canReadAudit(Authentication auth) {
+        return allowed(caller(auth), Verb.GET, Resource.AUDIT, null);
+    }
+
     public boolean canReadUsage(Authentication auth, String tenant) {
-        return caller(auth) instanceof Caller c && (mayRead(c, tenant) || c.role() == Role.USAGE_READER);
+        return allowed(caller(auth), Verb.GET, Resource.USAGE, tenant);
+    }
+
+    public boolean canReadKeys(Authentication auth, String tenant) {
+        return canReadKeys(caller(auth), tenant);
+    }
+
+    /** On a caller already resolved, for a use case that decides visibility itself. */
+    public boolean canReadKeys(Caller caller, String tenant) {
+        return allowed(caller, Verb.GET, Resource.APIKEYS, tenant);
     }
 
     public boolean canManageKeys(Authentication auth, String tenant) {
-        if (!(caller(auth) instanceof Caller c)) {
+        return allowed(caller(auth), Verb.UPDATE, Resource.APIKEYS, tenant);
+    }
+
+    /** @param tenant null asks for the right to release in any namespace, whoever owns it */
+    public boolean canUseReleases(Caller caller, String tenant, boolean write) {
+        return allowed(caller, write ? Verb.UPDATE : Verb.GET, Resource.RELEASES, tenant);
+    }
+
+    private boolean allowed(Caller caller, Verb verb, Resource resource, String tenant) {
+        if (caller == null) {
             return false;
         }
-        return c.role() == Role.ADMIN || c.role() == Role.TENANT_ADMIN && tenant != null && tenant.equals(c.tenant());
+        try {
+            return permissions.allows(caller, verb, resource, tenant);
+        } catch (RuntimeException e) {
+            // Without an answer nothing is known in the caller's favour, so it is refused as if the answer were no.
+            log.error("no answer to whether a caller may {} {}, so it is refused", verb, resource, e);
+            return false;
+        }
     }
 
-    /**
-     * The release rule: an admin, or a tenant-admin of the tenant.
-     * It is the key-management rule, because a release changes what a tenant serves as a key changes who it serves.
-     */
-    public static boolean mayManageReleases(Caller c, String tenant) {
-        return c != null
-                && (c.role() == Role.ADMIN || c.role() == Role.TENANT_ADMIN && tenant != null && tenant.equals(c.tenant()));
-    }
-
-    private static Object caller(Authentication auth) {
-        return auth == null ? null : auth.getPrincipal();
+    private static Caller caller(Authentication auth) {
+        return auth != null && auth.getPrincipal() instanceof Caller c ? c : null;
     }
 }
