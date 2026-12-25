@@ -68,7 +68,7 @@ The slash at the end of the prefix is part of the policy, so a tenant `serve` do
 It tells the author at once what the store would say later, and it still stands when a credential was given too much.
 It judges an address when it is written, and again at any later change of a spec that has the platform download it.
 So a deployment from before the policy, or from before its namespace became a tenant's, does not start a download of another tenant's address by gaining a digest or a first replica.
-Lowering the replicas and taking the digest off always go through, and nothing the garbage collector writes is refused.
+Setting `replicas` to 0 (without an autoscaler) and taking the digest off always go through, and nothing the garbage collector writes is refused.
 
 ## When it does not arrive
 

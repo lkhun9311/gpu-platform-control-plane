@@ -74,11 +74,11 @@ var _ = Describe("the address of a tenant's model", Ordered, ContinueOnFailure, 
 	create := func(c client.Client, ns, uri string) error {
 		return c.Create(ctx, deployment(ns, "new", uri), client.DryRunAll)
 	}
-	refused := func(err func() error) {
+	refused := func(err func() error, what ...any) {
 		GinkgoHelper()
 		// A policy is enforced a moment after it is stored.
 		Eventually(err, 10*time.Second, 200*time.Millisecond).Should(MatchError(And(
-			ContainSubstring("ValidatingAdmissionPolicy '"+policy+"'"), ContainSubstring("spec.model.storageUri"), ContainSubstring("s3://<bucket>/serve-a/"))))
+			ContainSubstring("ValidatingAdmissionPolicy '"+policy+"'"), ContainSubstring("spec.model.storageUri"), ContainSubstring("s3://<bucket>/serve-a/"))), what...)
 	}
 
 	// Mutations that turn this red: compare nothing, compare the prefix without the slash that ends it, and match the scheme by its case.
@@ -141,12 +141,11 @@ var _ = Describe("the address of a tenant's model", Ordered, ContinueOnFailure, 
 		}
 		refused(func() error { return change(before, digest("a")) })
 		for what, edit := range map[string]func(*platformv1.InferenceDeployment){
-			"another digest": digest("b"),
 			"a first engine": func(d *platformv1.InferenceDeployment) { d.Spec.Replicas = 1 },
 			"an autoscaler": func(d *platformv1.InferenceDeployment) {
 				d.Spec.Autoscaling = &platformv1.InferenceAutoscaling{MinReplicas: 1, MaxReplicas: 2}
 			},
-			"another image": func(d *platformv1.InferenceDeployment) { d.Spec.Image = "engine:2" },
+			"a first engine with another digest": func(d *platformv1.InferenceDeployment) { digest("b")(d); d.Spec.Replicas = 1 },
 		} {
 			By(what)
 			refused(func() error { return change(relabelled, edit) })
@@ -155,8 +154,11 @@ var _ = Describe("the address of a tenant's model", Ordered, ContinueOnFailure, 
 		for what, edit := range map[string]func(*platformv1.InferenceDeployment){
 			"the digest taken off":  func(d *platformv1.InferenceDeployment) { d.Spec.Model.ManifestSHA256 = "" },
 			"the address corrected": func(d *platformv1.InferenceDeployment) { d.Spec.Model.StorageURI = own },
-			"a label":               func(d *platformv1.InferenceDeployment) { d.Labels = map[string]string{"a": "b"} },
-			"a finalizer":           func(d *platformv1.InferenceDeployment) { d.Finalizers = []string{"example.com/one"} },
+			// No engine is asked for, so nothing downloads until a later change, which is judged then.
+			"another digest with no engine": digest("b"),
+			"another image with no engine":  func(d *platformv1.InferenceDeployment) { d.Spec.Image = "engine:2" },
+			"a label":                       func(d *platformv1.InferenceDeployment) { d.Labels = map[string]string{"a": "b"} },
+			"a finalizer":                   func(d *platformv1.InferenceDeployment) { d.Finalizers = []string{"example.com/one"} },
 		} {
 			Expect(change(relabelled, edit)).To(Succeed(), what)
 		}
@@ -183,10 +185,26 @@ var _ = Describe("the address of a tenant's model", Ordered, ContinueOnFailure, 
 			}
 			return admin.Update(ctx, n, client.DryRunAll)
 		}
-		refused(func() error {
-			return lower(func(n *platformv1.InferenceDeployment) { n.Spec.Model.ManifestSHA256 = strings.Repeat("b", 64) })
-		})
-		Expect(lower()).To(Succeed())
+		none := func(n *platformv1.InferenceDeployment) { n.Spec.Replicas = 0 }
+		// One engine that stays can be a new Pod, which downloads again, as here behind another image.
+		for what, edits := range map[string][]func(*platformv1.InferenceDeployment){
+			"fewer engines": nil,
+			"fewer engines with another digest": {func(n *platformv1.InferenceDeployment) {
+				n.Spec.Model.ManifestSHA256 = strings.Repeat("b", 64)
+			}},
+			"fewer engines with another image": {func(n *platformv1.InferenceDeployment) { n.Spec.Image = "engine:2" }},
+			// The count is only where an autoscaler starts from, so zero does not mean no engine.
+			"none, under the platform's autoscaler": {none, func(n *platformv1.InferenceDeployment) {
+				n.Spec.Autoscaling = &platformv1.InferenceAutoscaling{MinReplicas: 1, MaxReplicas: 2}
+			}},
+			"none, under somebody else's autoscaler": {none, func(n *platformv1.InferenceDeployment) {
+				n.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+			}},
+		} {
+			refused(func() error { return lower(edits...) }, what)
+		}
+		Expect(lower(none)).To(Succeed())
+		Expect(lower(func(n *platformv1.InferenceDeployment) { n.Spec.Model.ManifestSHA256 = "" })).To(Succeed())
 	})
 
 	// Refusing any other update would hold an object from before the policy, or its owner, in deletion forever.

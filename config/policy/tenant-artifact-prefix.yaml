@@ -23,13 +23,14 @@ spec:
   matchConditions:
     # The address can be older than this policy, or than the label that made the namespace a tenant's.
     # So it is judged when it is written, and again by any change of a spec that has the platform download it, because each of those can start the download.
-    # Lowering the replicas under the same digest starts none, and a tenant must always be able to give engines up.
+    # A spec that asks for no engine starts none, and a tenant must always be able to give its engines up.
+    # Fewer engines is not that: one that stays can be replaced by the same update, and its new Pod downloads again.
     # The garbage collector's updates change the metadata alone and are never judged: refused, they would hold an object from before the policy, or its owner, in deletion forever.
     - name: written-or-downloaded-anew
       expression: >-
         request.operation == 'CREATE' || object.spec.model.storageUri != oldObject.spec.model.storageUri ||
         (object.spec.model.?manifestSHA256.hasValue() && object.spec != oldObject.spec &&
-        !(object.spec.model.?manifestSHA256 == oldObject.spec.model.?manifestSHA256 && object.spec.replicas < oldObject.spec.replicas))
+        !(object.spec.replicas == 0 && !has(object.spec.autoscaling) && object.spec.?replicasOwner.orValue('Controller') != 'External'))
     - name: in-the-object-store
       expression: "object.spec.model.storageUri.lowerAscii().startsWith('s3://')"
   variables:
