@@ -236,6 +236,63 @@ var _ = Describe("what became of a streaming request", func() {
 		}, 1700*time.Millisecond), "client_left")
 	})
 
+	// The client leaves while the gateway is writing to it, after the platform had already ended the stream.
+	// The write is held until then, so the order is fixed and not raced for.
+	DescribeTable("a client that leaves after the platform ended its stream",
+		func(holdAt string, configure func(*Server) func(), abort bool) {
+			stopped, read := make(chan struct{}), make(chan struct{})
+			s := newAdmissionServer(upstream(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(content))
+				w.(http.Flusher).Flush()
+				// Not sent sooner, or both frames can arrive in one read and the held write would hold the content too.
+				<-read
+				if abort {
+					close(stopped)
+					panic(http.ErrAbortHandler)
+				}
+				_, _ = w.Write([]byte(": stall\n\n"))
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+				close(stopped)
+			}), tierStandard, AdmissionOff, nil)
+			endStream := configure(s)
+			ctx, leaveNow := context.WithCancel(context.Background())
+			defer leaveNow()
+			inner := s.Handler()
+			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				inner.ServeHTTP(&heldWriter{ResponseWriter: w, at: holdAt, hold: func() {
+					endStream()
+					<-stopped
+					leaveNow()
+					<-r.Context().Done()
+				}}, r)
+			}))
+			DeferCleanup(gw.Close)
+			before := streamOutcomeCounts(testModel)
+			resp, err := send(ctx, gw.URL, streaming)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = io.ReadFull(resp.Body, make([]byte, len(content)))
+			Expect(err).NotTo(HaveOccurred())
+			close(read)
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			expectOne(testModel, before, "cut_after_content")
+		},
+		Entry("the engine died, and the client left during the closing event", cutShortUpstream,
+			func(*Server) func() { return func() {} }, true),
+		Entry("the idle bound fired while the client was not reading", "stall", func(s *Server) func() {
+			s.bodyIdleTimeout = 500 * time.Millisecond
+			return func() {}
+		}, false),
+		Entry("the in-flight lease was lost while the client was not reading", "stall", func(s *Server) func() {
+			lease := &lostLease{lost: make(chan struct{})}
+			s.inflight, s.inflightLimits = leaseOnce{l: lease}, InflightLimits{Default: 5}
+			return func() { close(lease.lost) }
+		}, false),
+	)
+
 	It("counts the gateway's own refusal, which reaches no backend", func() {
 		s := newAdmissionServer(upstream(sse(content+done, false)), tierStandard, AdmissionStaticCap, refuseAll{})
 		before := streamOutcomeCounts(testModel)
@@ -293,3 +350,25 @@ var _ = Describe("what became of a streaming request", func() {
 		}))
 	})
 })
+
+// heldWriter runs hold before the first write that carries at, and fails that write as a connection does whose client has gone.
+type heldWriter struct {
+	http.ResponseWriter
+	at   string
+	hold func()
+}
+
+func (h *heldWriter) Write(b []byte) (int, error) {
+	if h.hold != nil && strings.Contains(string(b), h.at) {
+		h.hold()
+		h.hold = nil
+		return 0, io.ErrClosedPipe
+	}
+	return h.ResponseWriter.Write(b)
+}
+
+func (h *heldWriter) FlushError() error { return http.NewResponseController(h.ResponseWriter).Flush() }
+
+func (h *heldWriter) Flush() { _ = h.FlushError() }
+
+func (h *heldWriter) Unwrap() http.ResponseWriter { return h.ResponseWriter }

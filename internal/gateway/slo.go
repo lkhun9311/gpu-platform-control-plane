@@ -19,6 +19,7 @@ package gateway
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -37,13 +38,13 @@ const streamFirstContentObjective = 1500 * time.Millisecond
 // Which of these count against an objective is decided in config/prometheus/gateway_slo_rules.yaml; the reasons are in
 // docs/superpowers/specs/2026-12-25-streaming-objectives-design.md.
 const (
-	// streamComplete reached [DONE] under a 2xx, with no error event before it and the end handed to the client's connection.
+	// streamComplete reached [DONE] under a 2xx, with no error event before it.
 	streamComplete = "complete"
 	// streamCutAfterContent stopped after the client had some of the answer, without [DONE].
 	streamCutAfterContent = "cut_after_content"
 	// streamCutBeforeContent had its status line sent and stopped before any content.
 	streamCutBeforeContent = "cut_before_content"
-	// streamEngineError carried an error object under a success status, whatever followed it.
+	// streamEngineError carried an error event under a success status, whatever followed it.
 	streamEngineError = "engine_error"
 	// streamFailed was answered with an error that is the platform's to fix.
 	streamFailed = "failed"
@@ -79,15 +80,52 @@ var streamOutcomesTotal = promauto.With(metrics.Registry).NewCounterVec(promethe
 	Help: "Requests that asked for a stream, counted once each when they end, by tenant, model and what became of them.",
 }, []string{"tenant", "model", "outcome"})
 
+// streamEnd is one of the ways a streaming request can end.
+type streamEnd int
+
+const (
+	// endNone is a request that has not ended.
+	endNone streamEnd = iota
+	// endDone is [DONE] flushed under a 2xx.
+	endDone
+	// endError is an engine's error event flushed under a 2xx.
+	endError
+	// endStatus is a status other than 2xx flushed.
+	endStatus
+	// endClient is the client going away: its context cancelled, or a write or a flush to it failed.
+	endClient
+	// endCut is the platform stopping the stream: the engine died, or the idle bound or a lost lease cancelled the attempt.
+	endCut
+	// endShort is the engine ending the body cleanly with neither [DONE] nor an error event.
+	endShort
+)
+
 // streamTrace follows one streaming request to the outcome it is counted under; a nil trace counts nothing.
+//
+// One rule decides the outcome: the first end to happen is the end, and nothing after it changes the outcome.
+// What the engine sends happens when a flush delivers it, because until then it is only in the gateway's buffer.
+// So an error the engine raised because its client had left is the client leaving, an answer whose [DONE] could not be delivered is too, and a client that leaves after either was delivered changes nothing.
+//
+// The order is the gateway's view of it.
+// A client that left without the gateway's connection noticing yet is seen as leaving when it is noticed.
 type streamTrace struct {
 	entry         time.Time
 	client        context.Context
 	tenant, model string
 	// status sees the answer the gateway writes itself, for a request no backend was asked about.
 	status *codeWriter
+	// rec and tw are the proxy stage's writers, nil before it.
+	rec *statusRecorder
+	tw  *eventTailWriter
+	// unwatch stops waiting for the client to leave.
+	unwatch func() bool
 	// outcome is set by the proxy stage; empty means the request ended before it.
 	outcome string
+
+	// mu guards ended and endedAt, because the client, the idle bound and the lease end a stream from their own goroutines.
+	mu      sync.Mutex
+	ended   streamEnd
+	endedAt time.Time
 }
 
 // traceStream starts following a request once its body has said it wants a stream.
@@ -97,7 +135,88 @@ func traceStream(w http.ResponseWriter, r *http.Request, entry time.Time, tenant
 		return nil, w
 	}
 	cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
-	return &streamTrace{entry: entry, client: r.Context(), tenant: tenant, model: unresolvedModelLabel, status: cw}, cw
+	t := &streamTrace{entry: entry, client: r.Context(), tenant: tenant, model: unresolvedModelLabel, status: cw}
+	// Stamped when the client leaves and not when the handler unwinds, because an engine can take seconds to wind down and an early client would then read as a late one.
+	t.unwatch = context.AfterFunc(t.client, func() { t.end(endClient) })
+	return t, cw
+}
+
+// follow hands the trace the writers of the proxy stage.
+func (t *streamTrace) follow(rec *statusRecorder, tw *eventTailWriter) {
+	if t != nil {
+		t.rec, t.tw, rec.outcome = rec, tw, t
+	}
+}
+
+// end records how the stream ended, unless it already had.
+// A client already gone came first, even when its own notification has not run yet.
+func (t *streamTrace) end(by streamEnd) {
+	if t == nil || by == endNone {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended != endNone {
+		return
+	}
+	if t.client.Err() != nil {
+		by = endClient
+	}
+	t.ended, t.endedAt = by, time.Now()
+}
+
+// open reports, just before a flush, whether the stream has yet to end.
+func (t *streamTrace) open() bool {
+	if t == nil {
+		return false
+	}
+	if t.client.Err() != nil {
+		t.end(endClient)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.ended == endNone
+}
+
+// delivered records an end that a successful flush carried to the client.
+//
+// It overrides an end recorded while the flush ran, because a client may close its connection the moment it reads [DONE], before this line is reached.
+// A write larger than net/http's buffer sends its bytes before the flush, so a client that leaves in that instant is counted as leaving: the mistake is then toward an outcome no objective counts.
+func (t *streamTrace) delivered(wasOpen bool) {
+	if t == nil || !wasOpen {
+		return
+	}
+	if by := t.sent(); by != endNone {
+		t.mu.Lock()
+		t.ended, t.endedAt = by, time.Now()
+		t.mu.Unlock()
+	}
+}
+
+// sent is the end that the response written so far contains, or endNone.
+func (t *streamTrace) sent() streamEnd {
+	switch {
+	case t.rec.code < 200 || t.rec.code > 299:
+		return endStatus
+	case t.rec.stream.opaque:
+		return endNone
+	case t.rec.stream.scanner.errored:
+		return endError
+	case t.tw.done:
+		return endDone
+	}
+	return endNone
+}
+
+// stopped records why the proxy stopped, as cutShortCause named it.
+func (t *streamTrace) stopped(cut string) {
+	switch cut {
+	case "":
+	case cutShortClient:
+		t.end(endClient)
+	default:
+		t.end(endCut)
+	}
 }
 
 // resolved names the model once routing has matched it; before that the name is the caller's text and is no label.
@@ -118,49 +237,47 @@ func (t *streamTrace) resolved(model string) {
 
 // left is the outcome of a client that went away, by whether it had already waited past the objective for nothing.
 func (t *streamTrace) left(gotContent bool) string {
-	if !gotContent && time.Since(t.entry) > streamFirstContentObjective {
+	if !gotContent && t.endedAt.Sub(t.entry) > streamFirstContentObjective {
 		return streamClientLeftLate
 	}
 	return streamClientLeft
 }
 
-// proxied settles the outcome of a request that was handed to a backend.
-//
-// The order carries the meaning.
-// What the client already holds comes first: an error event is a failure although [DONE] follows it, a finished answer is complete although its connection was then cut, and a refusal or an error status stands although the rest of its body was lost.
-// Who ended an unfinished one comes next, so a client that left is never blamed on the engine.
-//
-// An answer whose [DONE] could not be flushed belongs to the client that left.
-// The client never had its end, so it is not complete, and the engine had finished it, so the platform did not lose it.
-func (t *streamTrace) proxied(rec *statusRecorder, tw *eventTailWriter, cut string) {
+// proxied settles the outcome of a request that was handed to a backend, once its status is known.
+func (t *streamTrace) proxied() {
 	if t == nil {
 		return
 	}
+	// With no end so far nothing failed either, so what was never flushed is sent by net/http as the handler returns.
+	if by := t.sent(); by != endNone {
+		t.end(by)
+	}
+	t.end(endShort)
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	// Bytes the gateway could not read are taken as content, because calling that client late would claim it got nothing.
-	gotContent := !rec.stream.firstAt.IsZero() || rec.stream.opaque && rec.bodySeen
-	success := rec.code >= 200 && rec.code <= 299
-	switch {
-	case rec.stream.scanner.errored:
-		t.outcome = streamEngineError
-	// With no failure at all, bytes never flushed are sent by net/http as the handler returns.
-	case success && !rec.stream.opaque && tw.done && (tw.doneFlushed || !rec.writeFailed):
+	gotContent := !t.rec.stream.firstAt.IsZero() || t.rec.stream.opaque && t.rec.bodySeen
+	switch t.ended {
+	case endDone:
 		t.outcome = streamComplete
-	// Only a response that had started can be cut, so with a cut this is the status the client was sent.
-	// Without one it may be the 502 the gateway wrote because the client had left, which the next case decides.
-	case cut != "" && !success:
-		t.outcome = proxiedStatusOutcome(rec.code)
-	// The idle bound and a lost lease cancel only the attempt, so a client that left after either still had its stream cut.
-	case cut == cutShortClient, rec.writeFailed, cut == "" && t.client.Err() != nil:
+	case endError:
+		t.outcome = streamEngineError
+	case endStatus:
+		t.outcome = proxiedStatusOutcome(t.rec.code)
+	case endClient:
 		t.outcome = t.left(gotContent)
-	case cut != "":
+	case endCut:
 		t.outcome = cutOutcome(gotContent)
-	case !success:
-		t.outcome = proxiedStatusOutcome(rec.code)
-	case rec.stream.opaque:
-		t.outcome = streamUnknown
+		// Stopped before any header, the client was answered an error and never had a stream to cut.
+		if t.rec.code < 200 || t.rec.code > 299 {
+			t.outcome = proxiedStatusOutcome(t.rec.code)
+		}
 	default:
 		// The connection ended cleanly and the answer did not, which a client cannot tell from a whole one by the transport alone.
 		t.outcome = cutOutcome(gotContent)
+		if t.rec.stream.opaque {
+			t.outcome = streamUnknown
+		}
 	}
 }
 
@@ -200,13 +317,19 @@ func (t *streamTrace) finish() {
 	if t == nil {
 		return
 	}
+	// net/http cancels the context as the handler returns, which is not a client leaving.
+	t.unwatch()
 	if t.outcome == "" {
 		// The proxy stage was not reached, or did not return: either way nothing but the gateway's own answer is known.
-		if t.client.Err() != nil {
+		// That answer is still in net/http's buffer, so a client already gone left first.
+		t.end(endStatus)
+		t.mu.Lock()
+		if t.ended == endClient {
 			t.outcome = t.left(false)
 		} else {
 			t.outcome = statusOutcome(t.status.code)
 		}
+		t.mu.Unlock()
 	}
 	streamOutcomesTotal.WithLabelValues(t.tenant, t.model, t.outcome).Inc()
 }

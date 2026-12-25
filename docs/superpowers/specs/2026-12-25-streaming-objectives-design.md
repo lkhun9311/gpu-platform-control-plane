@@ -27,15 +27,26 @@ The gateway gives each one exactly one outcome when it ends (`internal/gateway/s
 
 | outcome | completion | why |
 |---|---|---|
-| `complete` | good | the client has the answer up to `[DONE]`; a connection cut after that lost nothing. Only a 2xx can be complete: an error sent as an event stream also ends in `[DONE]` |
+| `complete` | good | the client has the answer up to `[DONE]`; only a 2xx can be complete, because an error sent as an event stream also ends in `[DONE]` |
 | `cut_after_content`, `cut_before_content` | lost | the client holds part of an answer, or none, under a 200; a clean end without `[DONE]` is the same loss |
-| `engine_error` | lost | the engine sent an error event, usually followed by a proper `[DONE]` |
+| `engine_error` | lost | the engine reported its own failure under a 200, usually followed by a proper `[DONE]` |
 | `failed` | lost | a 5xx, or a 401, 403, 404 or 405 from an engine after the gateway had accepted the caller and the model |
 | `refused` | neither | a 429 is the limit working; counted as good it would hide a shortage, counted as lost it would page for a tenant over its limit |
 | `caller_error` | neither | only the caller can fix it |
-| `client_left` | neither | the platform did not end the answer, and the gateway cannot know whether the client had what it wanted; an answer whose `[DONE]` could not be flushed is here, because the engine finished it and the client never had its end |
+| `client_left` | neither | the platform did not end the answer, and the gateway cannot know whether the client had what it wanted |
 | `client_left_late` | neither, but late | it left with nothing after 1.5 s, so it counts against first content |
 | `unknown` | neither | compressed, or not an event stream; the gateway cannot see whether it ended |
+
+**One rule picks the outcome: the first end to happen is the end, and nothing after it changes the outcome.**
+What the engine sends happens when a flush delivers it to the client's connection, not when the gateway buffers it.
+
+- A client that leaves often makes the engine abort and report an error. The client left first, so the platform is not charged for it.
+- An answer whose `[DONE]` or error event could not be flushed is a client that left.
+- A client that leaves after `[DONE]`, an error event or an error status was delivered changes nothing.
+- A client that leaves after the engine died, or after the gateway's idle bound ended the stream, had its stream cut.
+- An error event before `[DONE]` is an engine error, and one after it is not.
+
+The order is the gateway's view: a client that is gone counts as leaving when its connection shows it.
 
 "Neither" is not silence.
 `gateway:stream_outcome:share_rate1h` publishes every outcome as a share of all streams, so more refusals show up there and cannot improve the objective unseen, and `GatewayStreamOutcomesUnknown` fires when the unknown share passes a tenth.

@@ -29,9 +29,15 @@ type contentScanner struct {
 	expect scanStep
 	// hasContent is set once the current event has shown a non-empty content value.
 	hasContent bool
-	// errored is set once an event has shown an "error" key whose value is an object, and it stays set for the stream.
+	// errored is set once an event with an "error" key whose value is an object has ended, and it stays set for the stream.
 	// Engines report a failure under the 200 they already sent this way, and end the stream properly after it.
+	// An error after [DONE] does not set it, because the answer had already ended.
 	errored bool
+	// errorKey is the same for the event still being read, half of which is nothing a client can parse.
+	errorKey bool
+	// ended is set once a [DONE] event has ended, doneLine once one of the current event's lines was [DONE], and donePos is how far the current line has matched it, -1 when it cannot.
+	ended, doneLine bool
+	donePos         int8
 	// atLineStart and pendingCR carry line-ending state across chunks.
 	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
 	atLineStart, pendingCR bool
@@ -75,18 +81,22 @@ func (s *contentScanner) scan(b []byte) int {
 				if s.hasContent {
 					done++
 				}
-				s.hasContent = false
+				s.errored = s.errored || s.errorKey && !s.ended
+				s.ended = s.ended || s.doneLine
+				s.hasContent, s.errorKey, s.doneLine = false, false, false
 				s.expect = stepNone
 			}
+			s.doneLine = s.doneLine || int(s.donePos) == len(donePayload)
 			if s.inString {
 				s.inString, s.escaped, s.expect = false, false, stepNone
 			}
-			s.atLineStart, s.pendingCR, s.field = true, ch == '\r', 0
+			s.atLineStart, s.pendingCR, s.field, s.donePos = true, ch == '\r', 0, 0
 			continue
 		}
 		s.atLineStart = false
 		switch {
 		case s.field == fieldData:
+			s.matchDone(ch)
 			s.lex(ch)
 		case s.field == fieldSkip:
 			// The rest of a comment or another field's line is not payload.
@@ -97,6 +107,20 @@ func (s *contentScanner) scan(b []byte) int {
 		}
 	}
 	return done
+}
+
+// donePayload is the data that ends an OpenAI-style stream.
+const donePayload = "[DONE]"
+
+// matchDone follows the current data line against donePayload, whose leading space is the field's own.
+func (s *contentScanner) matchDone(ch byte) {
+	switch {
+	case s.donePos == 0 && ch == ' ':
+	case s.donePos >= 0 && int(s.donePos) < len(donePayload) && ch == donePayload[s.donePos]:
+		s.donePos++
+	default:
+		s.donePos = -1
+	}
 }
 
 // lex advances the JSON lexer by one byte that is not a line ending.
@@ -145,7 +169,7 @@ func (s *contentScanner) lex(ch byte) {
 	case s.expect == stepErrorColon && ch == ':':
 		s.expect = stepErrorObject
 	case s.expect == stepErrorObject && ch == '{':
-		s.errored, s.expect = true, stepNone
+		s.errorKey, s.expect = true, stepNone
 	case ch == '"':
 		s.inString, s.keyLen, s.expect = true, 0, stepNone
 	default:

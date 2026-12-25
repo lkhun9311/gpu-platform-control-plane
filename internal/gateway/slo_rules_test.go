@@ -236,35 +236,201 @@ func TestEveryStreamingAlertLinksARunbookHeading(t *testing.T) {
 	}
 }
 
-// Races between a leaving client and the proxy decide these, so they are set up here and not provoked through a server.
-func TestWhoEndedAnUnfinishedStream(t *testing.T) {
-	gone, cancel := context.WithCancel(context.Background())
-	cancel()
+// followed is one stream driven step by step through the real writers, so the order of its events is chosen and not raced for.
+type followed struct {
+	client *flakyClient
+	cancel context.CancelFunc
+	tr     *streamTrace
+	rec    *statusRecorder
+	// idle, gone and died are what cutShortCause would read at the end.
+	idle, gone, died bool
+}
+
+func follow(t *testing.T, code int) *followed {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	client := &flakyClient{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
+	tr, w := traceStream(client, r, time.Now(), "t", true)
+	tw := &eventTailWriter{ResponseWriter: w}
+	rec := &statusRecorder{ResponseWriter: tw, code: http.StatusOK, stream: newStreamTiming(tr.entry, "t", "order")}
+	tr.follow(rec, tw)
+	rec.Header().Set("Content-Type", "text/event-stream")
+	rec.WriteHeader(code)
+	return &followed{client: client, cancel: cancel, tr: tr, rec: rec}
+}
+
+func (f *followed) step(t *testing.T, name string) {
+	t.Helper()
+	const content, failure, done = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n", "data: {\"error\":{\"message\":\"aborted\"}}\n\n", "data: [DONE]\n\n"
+	writes := map[string]string{
+		"content": content, "error": failure, "done": done, "error+done": failure + done, "done+error": done + failure,
+		"half-error": failure[:len(failure)-1],
+	}
+	buffered, onlyWrite := strings.CutPrefix(name, "write ")
+	switch {
+	case name == "cancel":
+		f.gone = true
+		f.cancel()
+	case name == "break":
+		f.client.broken = true
+	case name == "refuse":
+		f.client.refuses = true
+	case name == "flush":
+		f.rec.Flush()
+	case name == "idle":
+		f.idle = true
+		f.tr.end(endCut)
+	case name == "died":
+		// The engine's abort is recorded as soon as the proxy returns, before anything a later step does.
+		f.died = true
+		f.tr.stopped(f.cause())
+	case writes[buffered] != "":
+		if _, err := f.rec.Write([]byte(writes[buffered])); (err != nil) != f.client.refuses {
+			t.Fatal(err)
+		}
+		if !onlyWrite {
+			f.rec.Flush()
+		}
+	default:
+		t.Fatalf("no step %q", name)
+	}
+}
+
+func (f *followed) cause() string {
+	switch {
+	case f.idle:
+		return cutShortIdle
+	case f.gone:
+		return cutShortClient
+	case f.died:
+		return cutShortUpstream
+	}
+	return ""
+}
+
+func (f *followed) outcome() string {
+	if !f.died {
+		f.tr.stopped(f.cause())
+	}
+	f.tr.proxied()
+	return f.tr.outcome
+}
+
+// Every pair of ends in both orders: the first one to happen decides, and an event happens when it is flushed.
+func TestTheFirstEndDecidesTheOutcome(t *testing.T) {
 	for _, c := range []struct {
-		name        string
-		client      context.Context
-		writeFailed bool
-		cut, want   string
+		code  int
+		steps string
+		want  string
 	}{
-		{"a write to the client failed before its context was cancelled", context.Background(), true, cutShortUpstream, streamClientLeft},
-		{"the idle bound ended it and the client left after", gone, false, cutShortIdle, streamCutBeforeContent},
-		{"the in-flight lease was lost and the client left after", gone, false, cutShortLease, streamCutBeforeContent},
+		{200, "content, error, done", streamEngineError},
+		{200, "content, done, error", streamComplete},
+		{200, "content, error+done", streamEngineError},
+		{200, "content, done+error", streamComplete},
+
+		// A client that leaves makes the engine abort, and the engine may say so in an error event.
+		{200, "content, cancel, error", streamClientLeft},
+		{200, "content, cancel, error, done", streamClientLeft},
+		{200, "content, write error, cancel, flush", streamClientLeft},
+		{200, "content, error, cancel", streamEngineError},
+		{200, "content, break, error", streamClientLeft},
+		{200, "content, error, break, content", streamEngineError},
+
+		{200, "content, cancel, done", streamClientLeft},
+		{200, "content, write done, cancel, flush", streamClientLeft},
+		{200, "content, done, cancel", streamComplete},
+		{200, "content, break, done", streamClientLeft},
+		{200, "content, done, break, content", streamComplete},
+
+		{200, "content, idle, error", streamCutAfterContent},
+		{200, "content, error, idle", streamEngineError},
+		{200, "content, idle, done", streamCutAfterContent},
+		{200, "content, done, idle", streamComplete},
+		{200, "content, idle, cancel", streamCutAfterContent},
+		{200, "content, cancel, idle", streamClientLeft},
+		{200, "content, idle, break, content", streamCutAfterContent},
+		{200, "content, break, content, idle", streamClientLeft},
+
+		{200, "content, died", streamCutAfterContent},
+		{200, "died", streamCutBeforeContent},
+		{200, "content, error, died", streamEngineError},
+		{200, "content, done, died", streamComplete},
+		{200, "content, cancel, died", streamClientLeft},
+		{200, "content, died, cancel", streamCutAfterContent},
+		{200, "content, break, content, died", streamClientLeft},
+		{200, "content, break, content, cancel", streamClientLeft},
+		{200, "content, refuse, write content, died", streamClientLeft},
+		{200, "content, refuse, write done", streamClientLeft},
+		{200, "content, cancel, break, content", streamClientLeft},
+
+		// Half an error event is nothing a client can parse.
+		{200, "content, half-error, died", streamCutAfterContent},
+		{200, "content, half-error, cancel", streamClientLeft},
+		// Nothing was flushed again and nothing failed, so net/http sends what is left as the handler returns.
+		{200, "content, write done", streamComplete},
+		{200, "content, write error", streamEngineError},
+		{200, "content, write done, cancel", streamClientLeft},
+		{200, "content", streamCutAfterContent},
+
+		// An error status is an end too, reached when its header is flushed.
+		{500, "flush, cancel", streamFailed},
+		{500, "cancel, flush", streamClientLeft},
+		{500, "break, flush", streamClientLeft},
+		{500, "error, done", streamFailed},
+		{500, "flush, died", streamFailed},
+		{429, "flush, idle", streamRefused},
+		// The attempt was ended before any header, so the client is answered 502 and never had a stream to cut.
+		{502, "idle", streamFailed},
+		{400, "flush, cancel", streamCallerError},
 	} {
-		tr := &streamTrace{entry: time.Now(), client: c.client}
-		rec := &statusRecorder{code: http.StatusOK, writeFailed: c.writeFailed, stream: &streamTiming{active: true}}
-		tr.proxied(rec, &eventTailWriter{}, c.cut)
-		if tr.outcome != c.want {
-			t.Errorf("%s: %s, want %s", c.name, tr.outcome, c.want)
+		f := follow(t, c.code)
+		for s := range strings.SplitSeq(c.steps, ", ") {
+			f.step(t, s)
+		}
+		if got := f.outcome(); got != c.want {
+			t.Errorf("%d: %s: %s, want %s", c.code, c.steps, got, c.want)
 		}
 	}
+}
+
+// The wait is judged when the client left, because the engine can take seconds to wind down after it.
+func TestAClientIsLateByWhenItLeft(t *testing.T) {
+	for _, c := range []struct {
+		waited time.Duration
+		want   string
+	}{{0, streamClientLeft}, {2 * streamFirstContentObjective, streamClientLeftLate}} {
+		f := follow(t, http.StatusOK)
+		f.tr.entry = time.Now().Add(-c.waited)
+		f.step(t, "cancel")
+		// Nothing touches the stream while it winds down, so only the cancellation itself can have stamped the time.
+		time.Sleep(20 * time.Millisecond)
+		f.tr.entry = f.tr.entry.Add(-streamFirstContentObjective + 10*time.Millisecond)
+		if got := f.outcome(); got != c.want {
+			t.Errorf("a client that had waited %s: %s, want %s", c.waited, got, c.want)
+		}
+	}
+}
+
+func TestARequestNoBackendAnswered(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
 	// A client that gives up while its request is held has been answered by nobody.
-	held := &streamTrace{entry: time.Now().Add(-time.Minute), client: gone, tenant: "t", model: "held", status: &codeWriter{code: http.StatusServiceUnavailable}}
+	started := func(ctx context.Context, entry time.Time, code int) *streamTrace {
+		tr, w := traceStream(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil), entry, "t", true)
+		if code != 0 {
+			w.WriteHeader(code)
+		}
+		return tr
+	}
+	held := started(gone, time.Now().Add(-time.Minute), http.StatusServiceUnavailable)
 	held.finish()
 	if held.outcome != streamClientLeftLate {
 		t.Errorf("a client that left during the hold is %s, want %s", held.outcome, streamClientLeftLate)
 	}
 	// A handler that panics has written nothing, and its default 200 is not an answer.
-	panicked := &streamTrace{entry: time.Now(), client: context.Background(), tenant: "t", model: "panicked", status: &codeWriter{code: http.StatusOK}}
+	panicked := started(context.Background(), time.Now(), 0)
 	panicked.finish()
 	if panicked.outcome != streamFailed {
 		t.Errorf("a request the handler never answered is %s, want %s", panicked.outcome, streamFailed)
@@ -275,6 +441,15 @@ func TestWhoEndedAnUnfinishedStream(t *testing.T) {
 type flakyClient struct {
 	*httptest.ResponseRecorder
 	broken bool
+	// refuses makes a write fail too, as one does once its buffer has to be sent.
+	refuses bool
+}
+
+func (f *flakyClient) Write(b []byte) (int, error) {
+	if f.refuses {
+		return 0, errors.New("connection reset by peer")
+	}
+	return f.ResponseRecorder.Write(b)
 }
 
 func (f *flakyClient) FlushError() error {
@@ -282,41 +457,6 @@ func (f *flakyClient) FlushError() error {
 		return errors.New("connection reset by peer")
 	}
 	return nil
-}
-
-// A write only fills net/http's buffer, so [DONE] is the client's once a flush after it succeeded and not before.
-func TestDoneCountsOnceItWasFlushed(t *testing.T) {
-	const content, done = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n", "data: [DONE]\n\n"
-	gone, cancel := context.WithCancel(context.Background())
-	cancel()
-	for _, c := range []struct {
-		name string
-		// breaks is the step before which the client goes away: 1 is the flush of [DONE], 2 a flush after it.
-		breaks int
-		want   string
-	}{
-		{"the flush of [DONE] failed", 1, streamClientLeft},
-		{"the client left after [DONE] was flushed", 2, streamComplete},
-		{"nothing failed", 3, streamComplete},
-	} {
-		client := &flakyClient{ResponseRecorder: httptest.NewRecorder()}
-		client.Header().Set("Content-Type", "text/event-stream")
-		tw := &eventTailWriter{ResponseWriter: client}
-		tr := &streamTrace{entry: time.Now(), client: gone, tenant: "t", model: "flush"}
-		rec := &statusRecorder{ResponseWriter: tw, code: http.StatusOK, stream: newStreamTiming(tr.entry, tr.tenant, tr.model)}
-		rec.WriteHeader(http.StatusOK)
-		for i, sent := range []string{content, done, ": bye\n\n"} {
-			client.broken = i >= c.breaks
-			if _, err := rec.Write([]byte(sent)); err != nil {
-				t.Fatal(err)
-			}
-			rec.Flush()
-		}
-		tr.proxied(rec, tw, "")
-		if tr.outcome != c.want {
-			t.Errorf("%s: %s, want %s", c.name, tr.outcome, c.want)
-		}
-	}
 }
 
 // The sample must route what the rules emit, and must not carry an address.

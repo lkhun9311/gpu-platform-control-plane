@@ -981,10 +981,11 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		log.FromContext(ctx).Info("ending a response its upstream left silent past the idle bound",
 			"request_id", rid, "bound", s.bodyIdleBound().String())
 		idleExpired.Store(true)
+		so.end(endCut)
 		cancelAttempt()
 	})
 	defer idle.stop()
-	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, cancelAttempt)
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); cancelAttempt() })
 	defer stopLeaseWatch()
 	tw := &eventTailWriter{ResponseWriter: w}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
@@ -992,6 +993,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
 	// without any, which the deferred done above covers.
 	rec.stream.onFirst = routed.firstContent
+	so.follow(rec, tw)
 	tr.watch(rec.stream)
 	// Each candidate is tried until one answers, and the two conditions below are what make that safe rather
 	// than merely useful.
@@ -1034,6 +1036,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired, leaseLost)
+	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
+	so.stopped(cut)
 	ut.endStream()
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
@@ -1042,7 +1046,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	pl.pick.finish(rec.code, cut == "")
-	so.proxied(rec, tw, cut)
+	so.proxied()
 	tr.outcome(rec.code, rec.answered)
 	ut.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {
