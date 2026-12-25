@@ -4,8 +4,8 @@
 # From then on what is served, and the record a rollback reads, change only through ModelReleaseService, which checks the expected release, names who asked and keeps the audit trail.
 # RBAC decides who may edit the object and not which fields, so a role that may edit the rest of it may edit these too unless admission says otherwise.
 #
-# Who is refused does not depend on how a request signed in: the rule holds for everyone in a tenant's namespace, platform administrators included, and the one exemption is named below.
-# A namespace is a tenant's when it carries the tenant label, which only administrators write, and the release API writes nowhere else.
+# Who is refused does not depend on how a request signed in: the rule holds for everyone, platform administrators included, and the one exemption is named below.
+# It holds in every namespace, because the release API writes a marked object in any of them.
 #
 # The exemption is this binding's subjects, so a cluster that runs the API under another ServiceAccount patches this one object and leaves the rules alone.
 # Its role grants nothing: it says who the release API is, and the right to update InferenceDeployments is granted where the API is deployed.
@@ -40,9 +40,7 @@ spec:
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
   matchConstraints:
-    namespaceSelector:
-      matchExpressions:
-        - {key: platform.lkhun9311.github.io/tenant, operator: Exists}
+    # Every namespace, because the release API writes for a platform administrator in one that is no tenant's too.
     # An update is matched when either the stored object or the new one carries the label, so taking it off is judged as well.
     # An object without it never reaches the rules, not even while the binding above is missing.
     objectSelector:

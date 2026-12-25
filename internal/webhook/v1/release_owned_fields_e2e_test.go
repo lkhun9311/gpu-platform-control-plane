@@ -434,12 +434,25 @@ func TestReleaseOwnedFields(t *testing.T) {
 		if err := e.update(e.tenant, other, setField("control-api", "metadata", "labels", releaseOwnerKey), edits[0].edit); err != nil {
 			t.Errorf("the tenant moving an object from another release owner to this one: %v", err)
 		}
-		// The release API writes only where the namespace names a tenant, so elsewhere the label protects nothing it wrote.
+	})
+
+	// A platform administrator releases in any namespace (ModelReleaseGrpcTest), so the record and the fields there are as much the API's.
+	t.Run("a marked object outside a tenant's namespace is held as well", func(t *testing.T) {
 		outside := beforeRelease(t, unmarkedNS, "outside")
+		// The edits above are made of a released object, whose image is another one.
+		setField(strings.Replace(image(outside), "/one/", "/two/", 1), "spec", "image")(outside)
+		plain := e.create(t, outside.DeepCopy())
+		outside.SetName("outside-marked")
 		outside.SetLabels(map[string]string{releaseOwnerKey: "control-api"})
 		e.create(t, outside)
-		if err := e.update(e.admin, outside, all); err != nil {
-			t.Errorf("changing a marked object outside a tenant's namespace: %v", err)
+		for _, c := range edits[:3] {
+			wantReleaseRefusal(t, e.update(e.operator, outside, c.edit), "an operator changing "+c.name+" outside a tenant's namespace", c.field)
+			if err := e.update(e.api, outside, c.edit); err != nil {
+				t.Errorf("the release API changing %s outside a tenant's namespace: %v", c.name, err)
+			}
+		}
+		if err := e.update(e.operator, plain, edits[0].edit); err != nil {
+			t.Errorf("an unmarked object outside a tenant's namespace: %v", err)
 		}
 	})
 
