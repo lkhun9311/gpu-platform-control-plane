@@ -194,13 +194,20 @@ class ScoreTest(unittest.TestCase):
                     r["ok"] = False
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
 
-    def test_p4_load_that_stops_before_the_sustain_window_fails(self):
+    def test_v3_load_that_stops_before_the_sustain_window_is_invalid(self):
         def b(m, rows, load):
             keep = [r for r in load if "seq" not in r or r["sent"] < T0 + 120]
             n = sum(1 for r in keep if "seq" in r)
             keep[-1] = {"end": True, "scheduled": n, "records": n}
             load[:] = keep
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
+
+        def failed_too(m, rows, load):
+            b(m, rows, load)
+            for r in load:
+                if r.get("seq") is not None and T0 + 100 < r["sent"] < T0 + 101:
+                    r["ok"] = False
+        self.assertRule(self.bent(evict_rep(), failed_too), "FAIL", "P4")
 
     def test_p5_no_return_probe_fails(self):
         def b(m, rows, _):
@@ -432,6 +439,21 @@ class ScoreTest(unittest.TestCase):
         r = self.bent(evict_rep(), bend)
         self.assertEqual(r["verdict"], "INVALID", r)
         self.assertIn("V8", r["why"])
+
+    def test_a_shown_failure_stands_when_the_gpu_evidence_was_not_read(self):
+        # The client saw the failure and the watches saw the rest; a counter nobody read cannot take any of it back.
+        def dropped(m, rows, load):
+            m["expect_gpu"], m["gpu"] = True, {}
+            for r in load:
+                if r.get("seq") is not None and T0 + 10 < r["sent"] < T0 + 10.6:
+                    r["ok"] = False
+
+        def no_return(m, rows, load):
+            m["expect_gpu"], m["gpu"] = True, {}
+            m["return_probe"] = None
+
+        self.assertRule(self.bent(surge_rep(), dropped), "FAIL", "P7")
+        self.assertRule(self.bent(surge_rep(), no_return), "FAIL", "P5")
 
     def test_v6_an_unmeasured_or_loose_clock_is_invalid(self):
         r = self.bent(evict_rep(), lambda m, rows, load: m.pop("clock"))

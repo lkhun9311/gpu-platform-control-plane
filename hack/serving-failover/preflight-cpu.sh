@@ -96,8 +96,8 @@ check_rbac() {
     echo "already granted"
     return 0
   fi
-  # A server dry run exposes escalation denials without changing the live grant.
-  eviction_rbac_manifest "$sa" "$SYS" | k apply --dry-run=server -f - >&2 ||
+  # A server dry run exposes escalation denials without changing the live grant, and create refuses a leftover the run would refuse too.
+  eviction_rbac_manifest "$sa" "$SYS" preflight | k create --dry-run=server -f - >&2 ||
     { echo "server dry-run refused eviction RBAC"; return 1; }
   echo "server dry-run accepted eviction RBAC"
 }

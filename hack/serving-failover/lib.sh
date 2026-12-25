@@ -22,11 +22,12 @@ operator_move_checks() {
 }
 
 eviction_rbac_manifest() {
-  local sa=$1 namespace=$2
+  # $3 names the run in a label, so the cleanup can tell the objects this run created from any already there.
+  local sa=$1 namespace=$2 run=$3
   cat <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: failover-serving-eviction}
+metadata: {name: failover-serving-eviction, labels: {failover-run: "$run"}}
 rules:
   - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
   - {apiGroups: [apps], resources: [deployments], verbs: [get, patch]}
@@ -34,7 +35,7 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: failover-serving-eviction}
+metadata: {name: failover-serving-eviction, labels: {failover-run: "$run"}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failover-serving-eviction}
 subjects: [{kind: ServiceAccount, name: $sa, namespace: $namespace}]
 EOF

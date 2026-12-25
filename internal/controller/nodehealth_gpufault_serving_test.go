@@ -466,3 +466,61 @@ func TestGPUFaultRecordsTheSurgeStartWhenAnotherPodFails(t *testing.T) {
 		t.Fatalf("the roll's start was lost with the other Pod's error")
 	}
 }
+
+// Two engines on one node can be rolled at different times, here because the second one's Pod reaches the node later.
+// The later surge gets a whole grace of its own; counted from the first action on the node, it would be evicted before
+// its replacement could be Ready.
+func TestGPUFaultGivesEachSurgeItsOwnGrace(t *testing.T) {
+	g := servingRig(t, nil, objs(engine("eng", "gpu-1", true, "1"), engine("late", "gpu-2", true, "1"))...)
+	g.scrape(faultAssessment(79, 0))
+	g.reconcile()
+	late, _ := g.pod("late-pod")
+	if err := g.c.Delete(context.Background(), late); err != nil {
+		t.Fatal(err)
+	}
+	late.ResourceVersion, late.Spec.NodeName = "", "gpu-1"
+	if err := g.c.Create(context.Background(), late); err != nil {
+		t.Fatal(err)
+	}
+	pass := func(d time.Duration) {
+		g.now = g.now.Add(d)
+		g.scrape(faultAssessment(79, 0))
+		g.reconcile()
+	}
+	pass(servingGrace - time.Second)
+	if v := g.deployment("late").Spec.Template.Annotations[annServingFailover]; v == "" {
+		t.Fatalf("the later engine was not rolled")
+	}
+	pass(2 * time.Second)
+	if _, ok := g.pod("eng-pod"); ok {
+		t.Fatalf("the first engine was kept past its own grace")
+	}
+	if _, ok := g.pod("late-pod"); !ok {
+		t.Fatalf("the later engine was evicted two seconds into its own grace")
+	}
+	pass(servingGrace)
+	if _, ok := g.pod("late-pod"); ok {
+		t.Fatalf("the later engine was kept past its own grace")
+	}
+}
+
+// An engine that comes to the node after the first grace ran out is still rolled first, not evicted at once.
+func TestGPUFaultRollsAnEngineItFindsAfterTheFirstGrace(t *testing.T) {
+	g := servingRig(t, nil, objs(engine("eng", "gpu-1", true, "1"), engine("late", "gpu-2", true, "1"))...)
+	g.scrape(faultAssessment(79, 0))
+	g.reconcile()
+	late, _ := g.pod("late-pod")
+	if err := g.c.Delete(context.Background(), late); err != nil {
+		t.Fatal(err)
+	}
+	late.ResourceVersion, late.Spec.NodeName = "", "gpu-1"
+	if err := g.c.Create(context.Background(), late); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(servingGrace + time.Second)
+	g.scrape(faultAssessment(79, 0))
+	g.reconcile()
+	if _, ok := g.pod("late-pod"); !ok {
+		t.Fatalf("an engine nothing had rolled yet was evicted on another engine's grace")
+	}
+}
