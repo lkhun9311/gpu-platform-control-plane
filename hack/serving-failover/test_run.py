@@ -51,6 +51,12 @@ class Runner(unittest.TestCase):
         self.assertIn("not empty", r.stderr)
         self.assertEqual(self.calls(), [], "the cluster was touched before the refusal")
 
+    def test_the_closed_study_is_refused_on_eks_before_the_cluster(self):
+        r = self.run_sh(os.path.join(self.tmp, "closed"), TARGET="eks", CONTEXT="c", CONFIRM_CONTEXT="c", OPERATOR_IMAGE="x")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("closed on EKS", r.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_a_short_paid_control_is_refused(self):
         r = self.run_sh(os.path.join(self.tmp, "fresh"), TARGET="eks", CONTEXT="c", CONFIRM_CONTEXT="c",
                         OPERATOR_IMAGE="x", CTRL_WINDOW="60")

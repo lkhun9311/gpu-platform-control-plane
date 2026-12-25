@@ -55,6 +55,12 @@ resource "aws_iam_role" "ttl_scaledown" {
   description        = "Assumed by EventBridge Scheduler to force a GPU node group to desiredSize=0 when a session's TTL expires."
   assume_role_policy = data.aws_iam_policy_document.ttl_scaledown_assume.json
   tags               = var.tags
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_iam_role_policy" "ttl_scaledown" {

@@ -7,6 +7,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerLifecycle
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.TestPki
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
 import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
@@ -18,11 +19,11 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.KeyServiceGrpcKt.KeyService
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.resolveKeyRequest
 import io.github.lkhun9311.gpuaas.controlapi.key.ApiKey
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.grpc.releaseChannel
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService
 import io.grpc.Metadata
 import io.grpc.Status
-import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import javax.sql.DataSource
@@ -283,7 +284,7 @@ class KeyGrpcTest : PostgresTest() {
     @Test
     fun theSpringStartedPortServesTheSameAnswer() {
         val (id, secret) = issue("alice", "team-a")
-        val channel = NettyChannelBuilder.forAddress("127.0.0.1", lifecycle.port).usePlaintext().build()
+        val channel = releaseChannel("127.0.0.1:${lifecycle.port}", TestPki.caFile, TestPki.SERVER_NAME)
         try {
             val resolved = runBlocking {
                 KeyServiceCoroutineStub(channel).withDeadlineAfter(10, TimeUnit.SECONDS)

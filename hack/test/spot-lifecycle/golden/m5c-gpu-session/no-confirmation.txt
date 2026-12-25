@@ -1,0 +1,6 @@
+
+--- exit 1
+--- messages
+== purpose: new measurement -- hypothesis 'characterization run: no question is asked of a card', stopping rule 'the stubs answer immediately and nothing is rented'
+FAIL: SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one
+--- files

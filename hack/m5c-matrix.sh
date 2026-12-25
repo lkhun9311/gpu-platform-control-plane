@@ -1469,6 +1469,15 @@ acquire_card_eks() {
 
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(terraform -chdir=infra/aws/bootstrap output -raw ttl_scaledown_role_arn 2>/dev/null)}"
   export TTL_ROLE_ARN
+  # Asked before the deadline is registered, since a refusal after it has already written a schedule for a card nobody bought.
+  # A run that finds the card up buys nothing and is not asked.
+  shared_nodes=$(k get nodes -l 'platform.lkhun9311.github.io/gpu-sharing=true' -o name 2>/dev/null | wc -l)
+  if [ "$shared_nodes" -eq 0 ] && [ "${SESSION_CONFIRM:-}" != yes ]; then
+    # This run started nothing, so its cleanup has nothing of its own to remove, and a node group on its way up is another run's.
+    CLEANED=1
+    rm -rf "$WORK"
+    fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one. Nothing was changed; a node group you scaled up yourself is still up"
+  fi
   # shellcheck source=hack/lib/gpu-ttl.sh
   . "$(dirname "$0")/lib/gpu-ttl.sh"
   if true; then
@@ -1500,6 +1509,14 @@ acquire_card_eks() {
   shared_nodes=$(k get nodes -l 'platform.lkhun9311.github.io/gpu-sharing=true' -o name 2>/dev/null | wc -l)
   if [ "$shared_nodes" -eq 0 ]; then
     say "no sharing node present; scaling $NODEGROUP to 1 -- the card starts billing here, and the deadline is already registered"
+    # Held again at the purchase itself, since the card seen above can be gone by the time the deadline is registered.
+    if [ "${SESSION_CONFIRM:-}" != yes ]; then
+      # The first look saw a card and this one does not, which a failed query can also produce, so the group is left as it was found.
+      # The deadline registered above stays, and ends a card that is really there.
+      CLEANED=1
+      rm -rf "$WORK"
+      fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one. The node group was left as it was, with a deadline registered"
+    fi
     aws eks update-nodegroup-config --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
       --scaling-config minSize=0,maxSize=1,desiredSize=1 >/dev/null || fail "could not scale $NODEGROUP up"
     say "wait for the node to join (this takes a few minutes)"

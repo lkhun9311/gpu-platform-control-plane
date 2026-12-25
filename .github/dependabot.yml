@@ -23,6 +23,11 @@ updates:
     groups:
       go-modules:
         patterns: ["*"]
+    # controller-runtime is built against one Kubernetes minor, and a newer k8s.io module does not compile with it.
+    # Its own release brings the matching k8s.io modules, so their minors are not proposed apart from it.
+    ignore:
+      - dependency-name: "k8s.io/*"
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: docker
     directory: /
     target-branch: dev

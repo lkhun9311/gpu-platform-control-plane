@@ -368,6 +368,10 @@ spot_fail() { fail "$@"; }
 # shellcheck source=hack/lib/instrument-validation.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/instrument-validation.sh" || fail "could not source hack/lib/instrument-validation.sh"
 
+# The studies this runner served are finished, so a start without the owner's word is a mistake that buys a card.
+# It stands before the account is read, so an unapproved start asks AWS nothing.
+# A dry run launches nothing, so it stays open without the approval.
+[ -n "${DRY_RUN:-}" ] || [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 ACCOUNT=$(spot_account) || fail "not authenticated. aws sso login --profile <yours>, and export AWS_PROFILE"
 BUCKET="${BUCKET:-$STACK-$ACCOUNT}"
 # The S3 prefix carries a NONCE, so one launch cannot read another launch's records.
@@ -812,7 +816,7 @@ if [ -z "$LADDER" ] && iv_has_warmup "${STUDY:-}"; then
 fi
 
 # ---------------------------------------------------------------- AWS scaffolding
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 spot_ensure_profile "$STACK" \
   "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}" \
   20 || fail "could not prepare the instance profile $STACK"

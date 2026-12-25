@@ -240,6 +240,12 @@ class ScoreTest(unittest.TestCase):
                 f.write(json.dumps(row) + "\n")
         self.assertRule(score.Rep(d).score(), "INVALID", "V4")
 
+    def test_p5_a_taint_that_went_before_the_clear_fails(self):
+        # A later update of a node that was already clear is not the clear's doing.
+        def b(m, rows, _):
+            rows["node"].insert(3, node(T0 + 200, FAULTED, False))
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
+
     def test_p6_another_pod_deleted_fails(self):
         def b(m, rows, _):
             p = pod(T0 + 50, "u-x", "gateway-1", OTHER, False, "DELETED")
