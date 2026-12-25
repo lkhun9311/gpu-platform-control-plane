@@ -109,7 +109,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         deployment("serving-b", "chat")
         val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         gate = StatusGate(releases)
-        val service = ModelReleaseGrpcService(gate, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20))
+        val service = ModelReleaseGrpcService(gate, EveryReplicaServes, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20))
         // The interceptor is production's own bean, so authentication is exactly what the real port runs.
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)
@@ -306,7 +306,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         @Autowired access: Access,
         @Autowired calls: DomainCalls,
     ) {
-        val services = GrpcServerConfig().grpcServices(resolving, usage, releases, journal, access, production.auth, calls, GrpcProperties())
+        val services = GrpcServerConfig().grpcServices(resolving, usage, releases, EveryReplicaServes, journal, access, production.auth, calls, GrpcProperties())
         assertThat(services.services).noneMatch { it is ModelReleaseGrpcService }
         assertThat(services.services).anyMatch { it is KeyGrpcService }
     }

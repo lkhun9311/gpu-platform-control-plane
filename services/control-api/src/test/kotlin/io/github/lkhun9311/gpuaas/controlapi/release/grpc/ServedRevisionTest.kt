@@ -1,0 +1,389 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.grpc
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.sun.net.httpserver.HttpServer
+import io.fabric8.kubernetes.api.model.PodBuilder
+import io.fabric8.kubernetes.client.KubernetesClient
+import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
+import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
+import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutState
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ServedRevisionService
+import io.github.lkhun9311.gpuaas.controlapi.release.gateway.GatewayServedModels
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesEnginePods
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
+import io.grpc.Status
+import io.grpc.StatusException
+import java.net.InetSocketAddress
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.runBlocking
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
+
+private const val R1 = "stub://chat/r1"
+private const val OLD = "stub://chat/r0"
+
+/**
+ * StreamRollout over the real check: the gateway is an HTTP server that answers as internal/gateway/servedrevision.go does,
+ * and the Pods are objects on the mock apiserver.
+ *
+ * Every case starts from a deployment the controller calls Ready with two replicas, which is all READY needed before.
+ * The mutations that turn each case red are listed in docs/superpowers/specs/2026-12-26-served-revision-check-design.md.
+ */
+@EnableKubernetesMockClient(crud = true)
+class ServedRevisionTest : PostgresTest() {
+
+    @Autowired lateinit var production: GrpcServices
+
+    @Autowired lateinit var journal: ReleaseJournal
+
+    lateinit var client: KubernetesClient
+
+    lateinit var mockServer: KubernetesMockServer
+
+    private lateinit var cluster: ReleaseCluster
+    private lateinit var gateway: HttpServer
+    private lateinit var server: InProcessGrpc
+    private lateinit var stub: ModelReleaseServiceCoroutineStub
+
+    /** Made for each test, so no key that looks real is committed. */
+    private val key = "gpk_" + UUID.randomUUID()
+    private val asked = CopyOnWriteArrayList<String>()
+    private val replicas = LinkedHashMap<String, MutableMap<String, Any?>>()
+
+    /** Runs when the gateway is asked, before it answers. */
+    @Volatile private var onAsk: (Int) -> Unit = {}
+
+    /** The gateway's answer, for a case that changes more than its replicas. */
+    @Volatile private var answer: (MutableMap<String, Any?>) -> Unit = {}
+
+    @Volatile private var status = 200
+
+    @BeforeEach
+    fun start() {
+        cluster = ReleaseCluster(client)
+        cluster.tenant()
+        cluster.deployment()
+        ready(2)
+        replica("chat-a")
+        replica("chat-b")
+        gateway = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        gateway.createContext("/") { exchange ->
+            asked += exchange.requestURI.path + " " + exchange.requestHeaders.getFirst("Authorization")
+            onAsk(asked.size)
+            val o = cluster.get()
+            val body = mutableMapOf<String, Any?>(
+                "namespace" to "serving-a", "name" to "chat", "uid" to o.metadata.uid, "generation" to o.metadata.generation,
+                "model" to "chat", "complete" to true, "replicas" to replicas.values.toList(),
+            )
+            answer(body)
+            val bytes = ObjectMapper().writeValueAsBytes(body)
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        gateway.start()
+        serve("http://127.0.0.1:${gateway.address.port}")
+    }
+
+    @AfterEach
+    fun stop() {
+        server.close()
+        gateway.stop(0)
+    }
+
+    private fun serve(url: String, streamFor: Duration = Duration.ofMillis(900), callFor: Duration = Duration.ofMillis(800)) {
+        val deployments = KubernetesInferenceDeployments(client)
+        val releases = ModelReleaseService(deployments, KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
+        val served = ServedRevisionService(releases, deployments, GatewayServedModels(url), KubernetesEnginePods(client))
+        val service = ModelReleaseGrpcService(
+            releases, served, journal, ClusterCalls(callFor), streamFor, Duration.ofMillis(20), Duration.ofMillis(20),
+        )
+        server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
+        stub = ModelReleaseServiceCoroutineStub(server.channel)
+    }
+
+    /** The controller's Ready with this many ready replicas. */
+    @Suppress("UNCHECKED_CAST")
+    private fun ready(count: Int) {
+        cluster.ready()
+        cluster.edit { (it.additionalProperties["status"] as MutableMap<String, Any?>)["readyReplicas"] = count }
+    }
+
+    /** One replica: what its engine says through the gateway, and the Pod it runs in. */
+    private fun replica(
+        pod: String,
+        artifact: String = R1,
+        args: List<String> = listOf("--model", "chat", "--model-path", R1),
+        image: String = "engine:v1",
+        revision: String = "",
+    ) {
+        client.pods().inNamespace("serving-a").withName(pod).delete()
+        val created = client.pods().inNamespace("serving-a").resource(
+            PodBuilder().withNewMetadata().withName(pod).endMetadata()
+                .withNewSpec().addNewContainer().withName("server").withImage(image).withArgs(args).endContainer().endSpec()
+                .withNewStatus().addNewContainerStatus().withName("server").withImageID("sha256:of-$pod").endContainerStatus().endStatus()
+                .build(),
+        ).create()
+        replicas[pod] = mutableMapOf(
+            "pod" to pod, "podUID" to created.metadata.uid, "answered" to true, "model" to "chat", "artifact" to artifact,
+            "revision" to revision,
+        )
+    }
+
+    private data class Ended(val messages: List<RolloutStatus>, val status: Status) {
+        val states get() = messages.map { it.state }
+        val last get() = messages.last()
+    }
+
+    private fun follow(tenantKey: String = key, user: String = "victor"): Ended = runBlocking {
+        val seen = ArrayList<RolloutStatus>()
+        val end = try {
+            stub.streamRollout(
+                streamRolloutRequest {
+                    deployment = deploymentRef {
+                        namespace = "serving-a"
+                        name = "chat"
+                    }
+                    tenantApiKey = tenantKey
+                },
+                signedIn(user),
+            ).collect { seen += it }
+            Status.OK
+        } catch (e: StatusException) {
+            e.status
+        }
+        Ended(seen, end)
+    }
+
+    /** A stream that never reached READY and ended at the server's cap, as a replica that never changes leaves it. */
+    private fun assertKeptOut(e: Ended, state: RolloutState, reason: String) {
+        assertThat(e.states).containsOnly(state)
+        assertThat(e.last.served.reason).contains(reason)
+        assertThat(e.status.code).isEqualTo(Status.Code.DEADLINE_EXCEEDED)
+    }
+
+    @Test
+    fun readyNeedsEveryReplicaToServeTheReleaseAndIsAskedWithTheTenantsKey() {
+        val e = follow()
+
+        assertThat(e.states).describedAs(e.status.toString()).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+        assertThat(e.status.code).isEqualTo(Status.Code.OK)
+        assertThat(asked).containsExactly("/v1/gpuaas/deployments/chat/served-revision Bearer $key")
+        assertThat(e.last.served.reason).isEmpty()
+        assertThat(e.last.served.replicasList.map { it.pod to it.matches }).containsExactly("chat-a" to true, "chat-b" to true)
+        assertThat(e.last.served.getReplicas(0).imageId).isEqualTo("sha256:of-chat-a")
+        assertThat(e.last.served.getReplicas(0).storageUri).isEqualTo(R1)
+    }
+
+    /** The issue's own case: Kubernetes says Ready while one replica still serves the revision before. */
+    @Test
+    fun aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed() {
+        replica("chat-b", artifact = OLD, args = listOf("--model", "chat", "--model-path", OLD))
+
+        val e = follow()
+
+        assertKeptOut(e, RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves $OLD, not $R1")
+        assertThat(e.last.served.reason).doesNotContain("chat-a")
+        assertThat(e.last.served.replicasList.filter { !it.matches }.map { it.pod }).containsExactly("chat-b")
+        assertThat(e.last.phase).isEqualTo("Ready")
+    }
+
+    @Test
+    fun theStreamReachesReadyOnceTheOldReplicaIsGone() {
+        replica("chat-b", artifact = OLD, args = listOf("--model", "chat", "--model-path", OLD))
+        onAsk = { n -> if (n == 3) replica("chat-b") }
+
+        val e = follow()
+
+        assertThat(e.states).containsExactly(RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, RolloutState.ROLLOUT_STATE_READY)
+        assertThat(e.status.code).isEqualTo(Status.Code.OK)
+    }
+
+    /** vLLM names the repository and no revision, so the revision its Pod was started with is the evidence. */
+    @Test
+    fun anEngineThatReportsNoRevisionIsHeldToTheOneItsPodWasStartedWith() {
+        val want = "a".repeat(40)
+        val old = "b".repeat(40)
+        cluster.editSpec {
+            (it["model"] as MutableMap<String, Any?>)["storageUri"] = "hf://org/model"
+            it["engine"] = mutableMapOf("vllm" to mutableMapOf("modelRevision" to want))
+        }
+        ready(2)
+        fun vllm(pod: String, vararg flags: String) =
+            replica(pod, artifact = "org/model", args = listOf("org/model", "--served-model-name=chat", *flags))
+        vllm("chat-a", "--revision=$want", "--tokenizer-revision=$want")
+        vllm("chat-b", "--revision", old)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was started with revision $old")
+
+        vllm("chat-b")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: neither the engine nor its command line names a revision")
+
+        vllm("chat-b", "--revision=$want")
+        val e = follow()
+        assertThat(e.states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+        assertThat(e.last.served.replicasList.map { it.modelRevision }).containsExactly(want, want)
+
+        replica("chat-b", artifact = "org/model", args = listOf("org/model", "--revision=$want"), revision = old)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves revision $old")
+    }
+
+    /** An engine that loads a directory, or SGLang that repeats the served name, does not say which address it came from. */
+    @Test
+    fun anEngineThatNamesNoAddressIsHeldToItsPodsCommandLine() {
+        replica("chat-a", artifact = "/models/chat", args = listOf("--uri=$R1", "/models/chat"))
+        replica("chat-b", artifact = "chat", args = listOf("--uri=$OLD"))
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with $R1")
+
+        replica("chat-b", artifact = "chat", args = listOf("--uri=$R1"))
+        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+    }
+
+    @Test
+    fun aReplicaOnAnotherImageIsAMismatch() {
+        replica("chat-b", image = "engine:v0")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod runs image engine:v0, not engine:v1")
+    }
+
+    /** A check that could not run is neither READY nor a mismatch, whatever stopped it. */
+    @Test
+    fun aCheckThatCouldNotRunIsUnverified() {
+        fun unverified(reason: String) = assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, reason)
+
+        for ((code, words) in mapOf(401 to "does not know the tenant_api_key", 404 to "no deployment", 429 to "rate limit", 503 to "could not check")) {
+            status = code
+            unverified(words)
+        }
+        status = 200
+
+        answer = { it["complete"] = false }
+        unverified("cannot show that they are all")
+        answer = { it["replicas"] = emptyList<Any>() }
+        unverified("reached 0 replica(s)")
+        answer = { it["generation"] = 1000 }
+        unverified("does not route by generation")
+        answer = { it["uid"] = "another" }
+        unverified("does not route by generation")
+        // Another tenant's key reaches a deployment of the same name in that tenant's namespace.
+        answer = { it["namespace"] = "serving-b" }
+        unverified("does not reach this deployment")
+        answer = {}
+
+        replicas["chat-b"]!!.putAll(mapOf("answered" to false, "reason" to "no_answer", "artifact" to ""))
+        unverified("chat-b: the engine did not say what it serves (no_answer)")
+        replica("chat-b")
+        replicas["chat-b"]!!["podUID"] = "an-earlier-pod"
+        unverified("chat-b: its Pod is gone or was replaced")
+        replicas.remove("chat-b")
+        unverified("the controller counts 2 ready")
+
+        gateway.stop(0)
+        unverified("the gateway did not answer")
+    }
+
+    /** A replica that is known to be wrong is reported as wrong although another could not be asked. */
+    @Test
+    fun aMismatchIsNotHiddenByAReplicaThatCouldNotBeAsked() {
+        replicas["chat-a"]!!.putAll(mapOf("answered" to false, "reason" to "no_answer", "artifact" to ""))
+        replica("chat-b", artifact = OLD)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves")
+        replicas.remove("chat-a")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves")
+    }
+
+    /** Neither can change while the stream lasts, so the stream says so and ends instead of running to its cap. */
+    @Test
+    fun aCheckThatCanNeverRunEndsTheStreamUnverified() {
+        val noKey = follow(tenantKey = "")
+        assertThat(noKey.states).containsExactly(RolloutState.ROLLOUT_STATE_UNVERIFIED)
+        assertThat(noKey.last.served.reason).contains("no tenant_api_key")
+        assertThat(noKey.status.code).isEqualTo(Status.Code.OK)
+
+        server.close()
+        serve("")
+        val noGateway = follow()
+        assertThat(noGateway.states).containsExactly(RolloutState.ROLLOUT_STATE_UNVERIFIED)
+        assertThat(noGateway.last.served.reason).contains("no gateway is configured")
+        assertThat(asked).isEmpty()
+    }
+
+    @Test
+    fun aKeyThatIsNoKeyIsRefusedWithoutBeingRepeated() {
+        val e = follow(tenantKey = "secret\nX-Other: 1")
+        assertThat(e.status.code).isEqualTo(Status.Code.INVALID_ARGUMENT)
+        assertThat(e.status.description).doesNotContain("secret")
+        assertThat(asked).isEmpty()
+    }
+
+    /** The replicas answered for an object that has moved on, so their answer says nothing about it. */
+    @Test
+    fun aReplicaCountThatChangesDuringTheCheckIsNotReady() {
+        onAsk = { n -> if (n == 1) ready(3) }
+        val e = follow()
+        assertThat(e.states).doesNotContain(RolloutState.ROLLOUT_STATE_READY)
+        assertThat(e.messages.first().served.reason).contains("changed while it was being checked")
+    }
+
+    @Test
+    fun aNewerGenerationDuringTheCheckEndsTheStreamAborted() {
+        onAsk = { n -> if (n == 1) cluster.editSpec { it["image"] = "engine:v2" } }
+        val e = follow()
+        assertThat(e.states).doesNotContain(RolloutState.ROLLOUT_STATE_READY)
+        assertThat(e.status.code).isEqualTo(Status.Code.ABORTED)
+    }
+
+    /** A gateway that hangs costs one check, and the stream asks again. */
+    @Test
+    fun aCheckThatRunsOverOneCallsLimitIsUnverifiedAndAskedAgain() {
+        server.close()
+        serve("http://127.0.0.1:${gateway.address.port}", streamFor = Duration.ofSeconds(8), callFor = Duration.ofMillis(700))
+        onAsk = { n -> if (n == 1) Thread.sleep(1_500) }
+        val e = follow()
+        assertThat(e.states).containsExactly(RolloutState.ROLLOUT_STATE_UNVERIFIED, RolloutState.ROLLOUT_STATE_READY)
+        assertThat(e.messages.first().served.reason).contains("longer than one call")
+    }
+
+    /** The key is the caller's secret, so neither an answer nor a log line repeats it, on the failing paths either. */
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun noAnswerAndNoLogLineCarriesTheKey(output: CapturedOutput) {
+        val ends = arrayListOf(follow())
+        status = 401
+        ends += follow()
+        gateway.stop(0)
+        ends += follow()
+        assertThat(output.all).contains("the gateway did not answer a served revision check").doesNotContain(key)
+        for (e in ends) {
+            assertThat(e.messages.toString() + e.status).doesNotContain(key)
+        }
+    }
+
+    @Test
+    fun aGatewayUrlThatIsMoreThanABaseUrlIsRefusedAtStart() {
+        for (bad in listOf("gateway:8080", "http://user:pw@gateway", "http://gateway/path", "http://gateway?x=1", "ftp://gateway")) {
+            assertThatThrownBy { GrpcProperties(releaseGatewayUrl = bad) }.isInstanceOf(IllegalArgumentException::class.java)
+        }
+        GrpcProperties(releaseGatewayUrl = "http://gateway.system.svc:8080/")
+    }
+}

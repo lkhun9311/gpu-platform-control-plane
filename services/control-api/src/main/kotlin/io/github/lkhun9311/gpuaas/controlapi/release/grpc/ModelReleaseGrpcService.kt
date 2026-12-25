@@ -4,27 +4,34 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.CALLER
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.DrainsOnStop
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.CreateReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.DeploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ReleaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutState as WireState
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutStatus as WireStatus
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ServedRevision as WireServed
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.release
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rolloutCondition
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.servedReplica
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.servedRevision
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseResult
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutState
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.release.ServedCheck
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedRevisionUseCase
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.grpc.Context
 import io.grpc.Status
 import io.grpc.StatusException
 import java.time.Duration
@@ -56,10 +63,12 @@ import org.slf4j.LoggerFactory
  */
 class ModelReleaseGrpcService(
     private val releases: ModelReleaseUseCase,
+    private val served: ServedRevisionUseCase,
     private val journal: ReleaseJournal,
     private val calls: ClusterCalls,
     private val maxStream: Duration,
     private val pollInterval: Duration,
+    private val servedInterval: Duration,
 ) : ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineImplBase(), DrainsOnStop {
 
     private val log = LoggerFactory.getLogger(ModelReleaseGrpcService::class.java)
@@ -152,6 +161,10 @@ class ModelReleaseGrpcService(
      * that moves the tenant away ends the stream PERMISSION_DENIED.
      * A newer generation ends it ABORTED without a message, because the status then describes a spec the caller did
      * not ask about, and a READY read off it would be a release that never served.
+     *
+     * A Ready status is not sent as READY until every serving replica has answered with the release.
+     * An unchanged status is asked about again only after [servedInterval], and polled in between as before, so a newer
+     * generation still ends the stream at once.
      */
     private fun rollout(caller: Caller?, request: StreamRolloutRequest): Flow<WireStatus> = flow {
         val started = System.nanoTime()
@@ -166,6 +179,9 @@ class ModelReleaseGrpcService(
         // The UID the stream follows: the caller's, or the first one read.
         // A generation alone cannot tell this object from one deleted and created again, whose generations restart.
         var uid = request.uid
+        var checked: RolloutStatus? = null
+        var check: ServedCheck? = null
+        var checkedAt = 0L
         try {
             withTimeout(capMillis) {
                 while (true) {
@@ -210,12 +226,23 @@ class ModelReleaseGrpcService(
                             ),
                         )
                     }
-                    val msg = s.toProto(target, state)
+                    if (state == RolloutState.READY) {
+                        val due = System.nanoTime() - checkedAt >= servedInterval.toNanos()
+                        if (check == null || s != checked || due) {
+                            check = servedCheck(caller, ref, s, request.tenantApiKey, left())
+                            checked = s
+                            checkedAt = System.nanoTime()
+                        }
+                    } else {
+                        check = null
+                    }
+                    val reported = check?.let { RolloutState.of(it.verdict()) } ?: state
+                    val msg = s.toProto(target, reported, check)
                     if (msg != last) {
                         emit(msg)
                         last = msg
                     }
-                    if (state.terminal()) {
+                    if (reported.terminal() || check?.mayChange() == false) {
                         return@withTimeout
                     }
                     delay(minOf(pollInterval.toMillis(), left().coerceAtLeast(0)))
@@ -223,6 +250,30 @@ class ModelReleaseGrpcService(
             }
         } catch (e: TimeoutCancellationException) {
             throw streamCapReached()
+        }
+    }
+
+    /**
+     * One check, which is UNVERIFIED and not the end of the stream when it alone took too long.
+     * The stream's own cap and the caller's deadline still end the stream, because no later check could run.
+     */
+    private suspend fun servedCheck(
+        caller: Caller?,
+        ref: DeploymentRef,
+        at: RolloutStatus,
+        tenantApiKey: String,
+        leftMillis: Long,
+    ): ServedCheck {
+        val started = System.nanoTime()
+        return try {
+            calls.run(leftMillis) { served.check(caller, ref.namespace, ref.name, at, tenantApiKey) }
+        } catch (e: StatusException) {
+            val spent = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            val callerDone = Context.current().deadline?.isExpired == true
+            if (e.status.code != Status.Code.DEADLINE_EXCEEDED || callerDone || spent >= leftMillis) {
+                throw e
+            }
+            ServedCheck.unverified("the check took longer than one call may")
         }
     }
 
@@ -261,7 +312,26 @@ private fun ReleaseResult.toProto(): Release {
     }
 }
 
-private fun RolloutStatus.toProto(target: Long, state: RolloutState): WireStatus {
+private fun ServedCheck.toProto(): WireServed {
+    val c = this
+    return servedRevision {
+        reason = c.reason()
+        replicas += c.replicas().map { r ->
+            servedReplica {
+                pod = r.pod()
+                podUid = r.podUid()
+                matches = r.matches()
+                reason = r.reason()
+                storageUri = r.storageUri()
+                modelRevision = r.modelRevision()
+                image = r.image()
+                imageId = r.imageId()
+            }
+        }
+    }
+}
+
+private fun RolloutStatus.toProto(target: Long, state: RolloutState, check: ServedCheck?): WireStatus {
     val s = this
     return rolloutStatus {
         targetGeneration = target
@@ -270,6 +340,7 @@ private fun RolloutStatus.toProto(target: Long, state: RolloutState): WireStatus
         phase = s.phase()
         readyReplicas = s.readyReplicas()
         uid = s.uid()
+        check?.let { served = it.toProto() }
         s.available()?.let { c ->
             available = rolloutCondition {
                 type = "Available"
@@ -285,6 +356,8 @@ private fun RolloutStatus.toProto(target: Long, state: RolloutState): WireStatus
             RolloutState.PROGRESSING -> WireState.ROLLOUT_STATE_PROGRESSING
             RolloutState.READY -> WireState.ROLLOUT_STATE_READY
             RolloutState.FAILED -> WireState.ROLLOUT_STATE_FAILED
+            RolloutState.SERVED_MISMATCH -> WireState.ROLLOUT_STATE_SERVED_MISMATCH
+            RolloutState.UNVERIFIED -> WireState.ROLLOUT_STATE_UNVERIFIED
         }
     }
 }

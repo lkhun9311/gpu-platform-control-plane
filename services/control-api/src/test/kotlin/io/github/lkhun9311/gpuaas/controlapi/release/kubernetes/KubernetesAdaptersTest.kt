@@ -12,6 +12,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
@@ -95,6 +96,24 @@ class KubernetesAdaptersTest {
         } finally {
             busy.destroy()
         }
+    }
+
+    /** Without the right to read Pods nothing can be verified, and the operator is told which right is missing. */
+    @Test
+    fun aPodThisApiMayNotReadIsNotReadableAndNotAbsent() {
+        val forbidding = KubernetesMockServer(false)
+        forbidding.init()
+        try {
+            forbidding.expect().get().withPath("/api/v1/namespaces/serving-a/pods/chat-a").andReturn(403, "{}").always()
+            val config = ConfigBuilder().withMasterUrl(forbidding.url("/")).withRequestRetryBackoffLimit(0).build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                assertThatThrownBy { KubernetesEnginePods(c).find("serving-a", "chat-a") }
+                    .isInstanceOf(EnginePods.NotReadableException::class.java).hasMessageContaining("may not read Pods in serving-a")
+            }
+        } finally {
+            forbidding.destroy()
+        }
+        assertThat(KubernetesEnginePods(client).find("serving-a", "chat-a")).isEmpty()
     }
 
     /**

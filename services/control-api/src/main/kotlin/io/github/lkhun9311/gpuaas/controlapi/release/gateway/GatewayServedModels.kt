@@ -1,0 +1,94 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.gateway
+
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels.Answer
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels.NotAnsweredException
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels.Replica
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import org.slf4j.LoggerFactory
+
+/**
+ * Reads the gateway's served-revision route (internal/gateway/servedrevision.go) with the key a caller sent.
+ *
+ * @param url the gateway's tenant-facing base URL, or empty when there is none
+ */
+class GatewayServedModels(private val url: String) : ServedModels {
+
+    private val log = LoggerFactory.getLogger(GatewayServedModels::class.java)
+
+    // A redirect is never followed, because it would carry a tenant's key to whatever it names.
+    private val http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build()
+
+    private val json = ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+
+    override fun configured(): Boolean = url.isNotBlank()
+
+    override fun ask(tenantApiKey: String, deployment: String): Answer {
+        // The name has passed the CRD's own rule by now, so it needs no escaping.
+        val request = HttpRequest.newBuilder(URI.create("${url.trimEnd('/')}/v1/gpuaas/deployments/$deployment/served-revision"))
+            .timeout(TIMEOUT)
+            .header("Authorization", "Bearer $tenantApiKey")
+            .GET()
+            .build()
+        val response = try {
+            http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+        } catch (e: IOException) {
+            // The cause can name an address, so it goes to the log and not to the caller.
+            log.warn("the gateway did not answer a served revision check: {}", e.toString())
+            throw NotAnsweredException("the gateway did not answer")
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("interrupted while the gateway was asked", e)
+        }
+        if (response.statusCode() != 200) {
+            throw NotAnsweredException(refusal(response.statusCode()))
+        }
+        return try {
+            read(json.readTree(response.body()))
+        } catch (e: IOException) {
+            log.warn("the gateway's served revision answer could not be read: {}", e.toString())
+            throw NotAnsweredException("the gateway's answer could not be read")
+        }
+    }
+
+    private fun refusal(status: Int): String = "the gateway answered $status: " + when (status) {
+        401 -> "it does not know the tenant_api_key"
+        403 -> "the key's tenant has no policy"
+        404 -> "it routes the key's tenant to no deployment of this name, or is older than this check"
+        429 -> "the tenant is over its rate limit"
+        else -> "it could not check what is served"
+    }
+
+    /** A missing field reads as empty, zero or false, and the comparison refuses each of those. */
+    private fun read(n: JsonNode) = Answer(
+        n.path("namespace").asText(),
+        n.path("name").asText(),
+        n.path("uid").asText(),
+        n.path("generation").asLong(),
+        n.path("model").asText(),
+        n.path("complete").asBoolean(),
+        n.path("replicas").map {
+            Replica(
+                it.path("pod").asText(),
+                it.path("podUID").asText(),
+                it.path("answered").asBoolean(),
+                it.path("reason").asText(),
+                it.path("artifact").asText(),
+                it.path("revision").asText(),
+            )
+        },
+    )
+
+    private companion object {
+        /** Past the gateway's own 8 s budget and below the 10 s a call here may take by default. */
+        val TIMEOUT: Duration = Duration.ofSeconds(9)
+    }
+}

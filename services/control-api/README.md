@@ -137,6 +137,13 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, whose
   `platform.lkhun9311.github.io/tenant` label names the same tenant, and may write only where no other tenant's policy
   targets it.
+  The stream reports `READY` only after every serving replica, asked through the gateway with the tenant's own key,
+  answered with the release; a replica that serves something else keeps it at `SERVED_MISMATCH` and is named, and a
+  check that could not run is `UNVERIFIED`.
+  It needs `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` (the gateway's tenant-facing URL) on the server and `tenant_api_key` in
+  the request, and without either the stream ends `UNVERIFIED`; set both before upgrading a pipeline that waits for
+  `READY`.
+  `docs/superpowers/specs/2026-12-26-served-revision-check-design.md` has what is compared and its limits.
   Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
   and the API never does; label the objects the API already releases before upgrading to this version, because an
   unlabelled one is refused, its rollback included.
@@ -152,7 +159,8 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   itself; `docs/superpowers/specs/2026-12-22-release-safety-design.md` has the retention and the crash points.
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
-  `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  `gpuquotapolicies`, `get` on namespaces and `get` on Pods, whose images and command lines the served revision is
+  checked against; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
   `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are

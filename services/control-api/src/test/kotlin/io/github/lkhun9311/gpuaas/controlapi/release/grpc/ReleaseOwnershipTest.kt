@@ -57,7 +57,7 @@ class ReleaseOwnershipTest : PostgresTest() {
         cluster.tenant()
         val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(
-            releases, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            releases, EveryReplicaServes, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20),
         )
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)

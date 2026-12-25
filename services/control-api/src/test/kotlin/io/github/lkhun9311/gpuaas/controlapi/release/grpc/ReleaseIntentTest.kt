@@ -120,7 +120,7 @@ class ReleaseIntentTest : PostgresTest() {
         val own = KubernetesClientBuilder().withConfig(config).build()
         val releases = ModelReleaseService(wrap(KubernetesInferenceDeployments(own)), KubernetesTenantNamespaces(own), journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(
-            releases, journal, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            releases, EveryReplicaServes, journal, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20),
         )
         val server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         replicas += server

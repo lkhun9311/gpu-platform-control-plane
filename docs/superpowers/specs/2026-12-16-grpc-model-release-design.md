@@ -115,6 +115,9 @@ The state is the console's reading (`rolloutState` in `web/console/src/screens/D
 an older generation is `NOT_OBSERVED`, and otherwise the phase maps one to one (`Degraded` is `FAILED`).
 Each message carries the controller's `Available` condition as it stands on the object, so a caller and the rehearsal
 compare it with `kubectl` field for field.
+Since 2026-12-26 the controller's Ready is not enough for `READY`: every serving replica must answer with the release
+through the gateway (`2026-12-26-served-revision-check-design.md`), and `SERVED_MISMATCH` and `UNVERIFIED` say when one does
+not or cannot be asked.
 A newer generation ends the stream `ABORTED` without a message, because the status then describes a spec the caller
 did not ask about and a `READY` read off it would be a release that never served.
 A deployment deleted and created again restarts its generations, so a generation alone could follow a new object to
