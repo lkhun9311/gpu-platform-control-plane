@@ -7,10 +7,10 @@ import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
-import io.github.lkhun9311.gpuaas.controlapi.grpc.ReleaseReconcilerLifecycle
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.ReleaseReconcilerLifecycle
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
-import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.createReleaseRequest
@@ -32,6 +32,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal.OpenIntent
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
 import io.grpc.Status
 import java.time.Duration
 import java.util.Optional
@@ -86,7 +87,7 @@ class ReleaseReconcilerTest : PostgresTest() {
     }
 
     private fun service(deployments: InferenceDeployments = real, journal: ReleaseJournal = this.journal) =
-        ModelReleaseService(deployments, KubernetesTenantNamespaces(client), journal)
+        ModelReleaseService(deployments, KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
 
     private fun attempt(id: String) = ReleaseAttempt.create(
         alice, "serving-a", name, ModelRelease(id, "stub://chat/$id", "", ""), ReleaseIntent.NONE,
@@ -462,7 +463,7 @@ class ReleaseReconcilerTest : PostgresTest() {
                                 storageUri = "stub://chat/r2"
                             }
                         },
-                        basic("alice"),
+                        signedIn("alice"),
                     )
                 }
             }

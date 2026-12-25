@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.grpc
 
+import io.github.lkhun9311.gpuaas.controlapi.security.TestIssuer
 import io.grpc.ManagedChannel
 import io.grpc.Metadata
 import io.grpc.Server
@@ -25,6 +26,13 @@ class InProcessGrpc(services: GrpcServices) : AutoCloseable {
         server.shutdownNow()
     }
 }
+
+/** The caller bound to [user]'s ServiceAccount in [TestIssuer], as every deployment's callers prove themselves. */
+fun signedIn(user: String): Metadata = TestIssuer.bearer(TestIssuer.token(user))
+
+/** [user]'s claims under the issuer's key ID, signed with a key that is not the issuer's. */
+fun forged(user: String): Metadata =
+    TestIssuer.bearer(TestIssuer.sign(TestIssuer.claims(user).build(), TestIssuer.key(TestIssuer.KEY.keyID)))
 
 fun basic(user: String, password: String = "$user-pw"): Metadata = Metadata().apply {
     put(AUTHORIZATION, "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray()))

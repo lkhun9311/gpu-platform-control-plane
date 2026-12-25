@@ -1,4 +1,5 @@
 control-api:
+  # The REST accounts; TestIssuer binds gRPC callers of the same names, roles and tenants.
   users:
     - {name: root, password: "{noop}root-pw", role: ADMIN}
     - {name: alice, password: "{noop}alice-pw", role: TENANT_ADMIN, tenant: team-a}

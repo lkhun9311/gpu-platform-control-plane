@@ -38,7 +38,7 @@ rollback_with() {
   REC=$d/rec WORK=$d/work bash -uo pipefail -c '
 R1="stub://profile/r1"
 G2=3
-RNS=ns NAME=chat WRITER=w WRITER_PW=p
+RNS=ns NAME=chat WRITER=w
 step() { :; }
 log() { :; }
 die() { echo "died: $*"; exit 1; }
