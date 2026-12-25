@@ -203,8 +203,9 @@ func TestEveryCountedLossHoldsTheWatermark(t *testing.T) {
 			r, _ := testRecorder(func(b []Record) ([]bool, error) { <-block; return make([]bool, len(b)), nil })
 			t.Cleanup(func() { close(block); r.Close() })
 			r.Watermark()
-			// The writer holds one batch and the queue holds eight, so the rest of these cannot be taken.
-			for i := range 20 {
+			// The blocked writer holds one batch and the queue eight more, so submitting ends in a loss.
+			// How many the batch took depends on how fast the writer drained the queue, so no fixed number is sure to lose one.
+			for i := 0; r.Lost() == 0 && i < 100_000; i++ {
 				r.Submit(recN(i))
 			}
 			return r
