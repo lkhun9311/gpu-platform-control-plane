@@ -164,10 +164,8 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	return res, nil
 }
 
-// reconcileServing syncs the engine Deployment and the same-name Service, or the KServe backend's InferenceService, and their status.
-func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, infd *platformv1.InferenceDeployment, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
+// foreignService reports whether another owner holds the same-name Service, and records that before anything else is touched.
+func (r *InferenceDeploymentReconciler) foreignService(ctx context.Context, infd *platformv1.InferenceDeployment) (bool, error) {
 	// The Service is read before anything else that can refuse, because the gateway routes by this name and drops
 	// only a deployment reporting ServiceConflict.
 	// A Deployment conflict or an ambiguous quota policy reported alone would overwrite that reason, and the gateway
@@ -180,7 +178,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), infd, &corev1.Service{})
 	}
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
+		return false, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
 	// Recorded before the Deployment is touched, so a Deployment sync that fails does not leave a Ready status
 	// routing to the foreign Service.
@@ -188,8 +186,19 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	// back and forth on every reconcile.
 	if svcConflict && !reportsServiceConflict(infd) {
 		if _, err := r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
-			return ctrl.Result{}, err
+			return false, err
 		}
+	}
+	return svcConflict, nil
+}
+
+// reconcileServing syncs the engine Deployment and the same-name Service, or the KServe backend's InferenceService, and their status.
+func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, infd *platformv1.InferenceDeployment, req ctrl.Request) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	svcConflict, err := r.foreignService(ctx, infd)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Checked before any other refusal, because clearing one of those would not make this engine run.
