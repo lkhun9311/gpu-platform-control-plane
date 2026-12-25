@@ -19,6 +19,9 @@ OUT=${1:?usage: hack/ray-elastic/run.sh OUT_DIR}
 CLUSTER=${CLUSTER:-ray-elastic}
 REPS=${REPS:-5} EXTRA=${EXTRA:-2} HOLD=${HOLD:-300}
 WORK=${WORK:-${TMPDIR:-/tmp}/ray-elastic}
+# The build changes directory, so a relative path would name another folder there.
+mkdir -p "$WORK"
+WORK=$(cd "$WORK" && pwd)
 KCFG=$WORK/kubeconfig-$CLUSTER
 
 KUEUE_REPO=https://github.com/kubernetes-sigs/kueue
@@ -304,7 +307,11 @@ for n in $(seq 1 $((REPS + EXTRA))); do
   done
 done
 # The rows are meant to be committed, so Pod addresses and this machine's paths are taken out of the logs.
+# A repetition that never started has none of these files, and it still has to reach the scorer.
+shopt -s nullglob
 sed -i -E "s#$HOME#~#g; s/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<ip>/g" "$OUT/run.log" "$OUT"/*/kueue.log "$OUT"/*/kuberay.log
-gzip -f "$OUT"/*/kueue.log "$OUT"/*/kuberay.log "$OUT"/*/watch.jsonl
+rows=("$OUT"/*/kueue.log "$OUT"/*/kuberay.log "$OUT"/*/watch.jsonl)
+[ ${#rows[@]} -eq 0 ] || gzip -f "${rows[@]}"
+shopt -u nullglob
 python3 -I -B "$HERE/score.py" "$OUT" --write
 log "done"

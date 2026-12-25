@@ -128,6 +128,21 @@ class Repetition(unittest.TestCase):
                 p["attempt"] = 1
         self.assertFalse(score.score_rep(*rep)["runs_on_readmitted_slice"])
 
+    def test_a_third_attempt_does_not_stand_in_for_the_second(self):
+        rep = passing()
+        rep[3] = [r for r in rep[3] if not (r["attempt"] == 2 and r["t"] < 220 and r["ev"] == "task")]
+        rep[3] += [{"ev": "start", "t": 150, "attempt": 3, "done_before": 20}, task(20, 160, 3)]
+        rep[3].sort(key=lambda r: r["t"])
+        r = score.score_rep(*rep)
+        self.assertFalse(r["runs_on_readmitted_slice"])
+
+    def test_a_worker_that_never_ran_is_not_a_removed_running_worker(self):
+        rep = passing()
+        for r in rep[1]:
+            if r["kind"] == "pods" and r.get("obj", {}).get("uid") == "p2":
+                r["obj"]["phase"] = "Pending"
+        self.assertEqual(score.score_rep(*rep)["workers_removed_before_driver"], 0)
+
     def test_unsuspended_without_progress_does_not_pass(self):
         rep = passing()
         rep[3] = [p for p in rep[3] if p["attempt"] == 1]

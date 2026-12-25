@@ -165,7 +165,8 @@ def score_rep(meta, rows, marks, progress, left):
     unsuspended = first(t for t, o in jobs if t > evicted and not o["suspend"] and any(s for u, s in jobs if evicted < u < t and s["suspend"]))
     second = first(t for t, kind, o in clusters if o["uid"] != uids[0] and kind == "ADDED")
     fresh = [r for r in progress if r["attempt"] > 1]
-    advanced = first(r["t"] for r in fresh if r["ev"] == "task")
+    # The registered rule names the second attempt; a later one that does the work means the second did not.
+    advanced = first(r["t"] for r in fresh if r["ev"] == "task" and r["attempt"] == 2)
     probe = first(t for t, o in slices if readmitted <= t < freed and o.get("annotations", {}).get(REPLACES) == f"{ns}/{slice_['name']}")
     out["probe_pending_in_hold"] = probe is not None
     out["unsuspended_in_hold"] = unsuspended is not None and unsuspended < freed
@@ -180,8 +181,10 @@ def score_rep(meta, rows, marks, progress, left):
     restarted = first(r["t"] for r in fresh if r["ev"] == "start")
     pods = [(t, e, o) for t, e, o in ((r["t"], r["type"], r["obj"]) for r in rows if r["kind"] == "pods" and "obj" in r)]
     out["readmitted_to_driver_start_s"] = diff(readmitted, restarted)
+    # A worker deleted while it was still starting was never a running one.
+    ran = {o["uid"] for _, _, o in pods if o["phase"] == "Running"}
     out["workers_removed_before_driver"] = sum(
-        e == "DELETED" and o["bound"] and o["rayType"] == "worker" and o["owners"] != [f"RayCluster/{first_name}"] and t < min(restarted or freed, freed) and t > readmitted
+        e == "DELETED" and o["bound"] and o["uid"] in ran and o["rayType"] == "worker" and o["owners"] != [f"RayCluster/{first_name}"] and t < min(restarted or freed, freed) and t > readmitted
         for t, e, o in pods
     )
     # Quota goes back when KubeRay reports Suspended; the Pods of the deleted RayCluster may still run.
