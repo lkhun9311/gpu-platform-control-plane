@@ -11,9 +11,12 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.grpc.ManagedChannel
 import io.grpc.Metadata
 import io.grpc.StatusException
+import io.grpc.TlsChannelCredentials
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import java.io.File
 import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -34,6 +37,8 @@ import kotlinx.coroutines.runBlocking
  * only the end.
  *
  * The password is read from RELEASE_CLI_PASSWORD, so it is not on the command line for ps to show.
+ * RELEASE_CLI_CA_FILE names the CA that signed the server's certificate, and without it the JVM's trust store decides.
+ * RELEASE_CLI_SERVER_NAME is the name the certificate must carry when it is not the host dialled.
  * Each answer, or each streamed message, is one JSON line on stdout.
  * A refusal is printed as {"error": CODE, "description": ...} and exits 3, so a script tells a refusal it expected from
  * a client that could not run, which exits 2.
@@ -52,7 +57,11 @@ fun main(args: Array<String>) {
     val headers = Metadata().apply {
         put(AUTHORIZATION, "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray()))
     }
-    val channel = NettyChannelBuilder.forTarget(target).usePlaintext().build()
+    val channel = releaseChannel(
+        target,
+        System.getenv("RELEASE_CLI_CA_FILE")?.let(::File),
+        System.getenv("RELEASE_CLI_SERVER_NAME"),
+    )
     val stub = ModelReleaseServiceCoroutineStub(channel)
     val printer = JsonFormat.printer().omittingInsignificantWhitespace().includingDefaultValueFields()
     val code = try {
@@ -73,6 +82,17 @@ fun main(args: Array<String>) {
         channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
     }
     exitProcess(code)
+}
+
+/**
+ * A TLS channel that verifies the server's chain and its name.
+ *
+ * @param caFile the CA to trust and nothing beside it; null for the JVM's own trust store
+ * @param serverName the name the certificate must carry when it is not the one dialled, as through a port-forward
+ */
+internal fun releaseChannel(target: String, caFile: File?, serverName: String?): ManagedChannel {
+    val credentials = TlsChannelCredentials.newBuilder().apply { caFile?.let { trustManager(it) } }.build()
+    return NettyChannelBuilder.forTarget(target, credentials).apply { serverName?.let { overrideAuthority(it) } }.build()
 }
 
 // The client sets its own deadlines, a little past the server's 10 s call and 5 min stream limits.
