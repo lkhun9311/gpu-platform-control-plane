@@ -40,6 +40,7 @@ import io.grpc.StatusException
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.Date
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -313,6 +314,20 @@ class GrpcTokenTest : PostgresTest() {
     }
 
     /** Runs [call] on a release service whose outcomes cannot be written, which it logs beside the caller it had. */
+    /** The header is read before the signature is checked, so whoever can reach the port chooses what it says. */
+    @Test
+    fun aRefusedTokenCannotWriteALineOfItsOwnIntoTheLog(output: CapturedOutput) {
+        val header = """{"alg":"RS256","kid":"k","typ":"x\r\nforged entry\u2028${"y".repeat(5_000)}"}"""
+        val good = TestIssuer.token("alice").split(".")
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(header.toByteArray()) + ".${good[1]}.${good[2]}"
+
+        assertUnauthenticated("a token whose header carries a line break", token)
+
+        val lines = output.all.lines().filter { "forged entry" in it }
+        assertThat(lines).hasSize(1)
+        assertThat(lines.single()).contains("was refused").doesNotContain("\u2028").hasSizeLessThan(1_000)
+    }
+
     private fun journalFails(call: () -> Unit) {
         val healthy = server
         val failing = object : ReleaseJournal by journal {

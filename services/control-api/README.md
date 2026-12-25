@@ -289,11 +289,11 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-340 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+341 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
-`GrpcTokenTest` (20, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
+`GrpcTokenTest` (21, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
 issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (11,
 the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
