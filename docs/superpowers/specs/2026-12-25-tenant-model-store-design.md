@@ -2,7 +2,7 @@
 
 Date: 2026-12-25.
 Issue: #972, part of #952 and of stage 2 of #1090.
-It builds on the admission work of #961 (`2026-12-23-release-metadata-admission-design.md`), which this branch is stacked on.
+It builds on the admission work of #961 (`2026-12-22-release-safety-design.md`), which this branch is stacked on.
 
 ## The gap
 
@@ -92,6 +92,14 @@ So the operator refuses to render for a `model-reader` that carries `eks.amazona
 
 The first three render nothing.
 The last two are read from the newest engine Pod's `model-fetch` container.
+
+### Releases
+
+`ModelReleaseService` writes the address and does not carry the digest.
+On a deployment that sets one it refuses a release of another address with `FAILED_PRECONDITION`, before anything is written.
+Left alone, the old digest would refuse the new model after the default rollout had stopped the engine that served.
+Carrying the digest was not chosen here: it would change the release messages, the kept history and the audit rows.
+`config/policy/release-owned-fields.yaml` holds the digest with the other release fields, so nobody moves it beside a release.
 
 ## Threats
 

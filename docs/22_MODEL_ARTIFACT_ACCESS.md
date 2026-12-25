@@ -169,7 +169,7 @@ The engine there is a stand-in, the model is a megabyte of random bytes, and the
 - The Hub is public, so nothing separates tenants there, and no policy limits which Hub model a tenant names.
 - The credential reads the whole prefix of its tenant, not one model of it.
 - Every new Pod downloads the model again, and the files count against the namespace's ephemeral-storage limits.
-- A release through the control API changes `storageUri` and not the digest, so it does not work on a deployment that asks for a download: the new address fails its digest check, and under the default rollout the old engine is gone by then.
+- A release through the control API does not carry the digest. On a deployment that sets one, a release of another address is refused with nothing written, and one of another image goes through. On a deployment whose releases the API owns, a platform operator takes the label off to change the address and the digest together (`docs/superpowers/specs/2026-12-22-release-safety-design.md`).
 - Keys in a Secret do not expire. On EKS the role's credentials are temporary.
 - An administrator can widen a reader's policy, or give a namespace another tenant's keys. The store enforces what it is told.
 - An `s3://` address in a namespace without the tenant label is not judged at admission.
