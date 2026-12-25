@@ -33,6 +33,9 @@
 #   matches        each stream's last message equals the controller's status and Available condition read after it
 #   consistent     every streamed message's state is the one its phase maps to, at the condition's own generation
 #   rendered       after each, the Deployment's Pod template carries that release's storage URI and the rollout is done
+#   served         READY comes only with every replica's own answer, asked through the gateway with the tenant's key: both
+#                  replicas name the release's address, a stream without the key is UNVERIFIED, and an old engine that is
+#                  Ready behind the Service keeps a Ready rollout out of READY and is named until it is gone
 #   one-deep       a second rollback is FAILED_PRECONDITION
 #   stale          a release that expects a generation the object has left is ABORTED, and the object is not changed
 #   crash-retry    a release retried under its operation ID after the API was killed with SIGKILL returns the first
@@ -75,6 +78,10 @@ NAME=chat-rh
 OWNER_LABEL=platform.lkhun9311.github.io/release-owner
 MODEL=grpc-release-rh
 STUB_PORT=8090
+# Two, so that "every replica" is more than one.
+REPLICAS=2
+# An engine of an older release that somebody left behind the Service.
+STALE_POD=chat-rh-stale
 R1="stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2"
 R2="stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2"
 GRPC_PORT=${GRPC_PORT:-39091}
@@ -183,6 +190,7 @@ teardown() {
 die() {
   log "FAILED at: $*"
   { k --request-timeout="$CLEANUP_TIMEOUT" -n "$CNS" logs deploy/control-api --tail=300
+    k --request-timeout="$CLEANUP_TIMEOUT" -n "$OPNS" logs deploy/gateway --tail=100
     k --request-timeout="$CLEANUP_TIMEOUT" -n "$RNS" get inferencedeployment,deploy,rs,pods
     k --request-timeout="$CLEANUP_TIMEOUT" -n "$RNS" get events --sort-by=.lastTimestamp | tail -30; } > "$REC/failure-cluster.txt" 2>&1
   teardown
@@ -329,7 +337,16 @@ for n, line in enumerate(open(sys.argv[1]).read().splitlines(), 1):
     m = json.loads(line)
     target, observed = int(m["targetGeneration"]), int(m["observedGeneration"])
     want = "ROLLOUT_STATE_NOT_OBSERVED" if observed < target else phase_state.get(m["phase"], "ROLLOUT_STATE_NOT_OBSERVED")
-    ok = m["state"] == want
+    # A Ready phase is not enough: the replicas' own answers decide which of three states it is.
+    served = m.get("served") or {"replicas": [], "reason": ""}
+    all_match = bool(served["replicas"]) and all(r["matches"] for r in served["replicas"])
+    if want == "ROLLOUT_STATE_READY" and not all_match:
+        ok = m["state"] in ("ROLLOUT_STATE_SERVED_MISMATCH", "ROLLOUT_STATE_UNVERIFIED") and served["reason"] != ""
+    elif want == "ROLLOUT_STATE_READY":
+        # Replicas that all match can still be fewer than the controller counts, which is UNVERIFIED.
+        ok = m["state"] in ("ROLLOUT_STATE_READY", "ROLLOUT_STATE_UNVERIFIED")
+    else:
+        ok = m["state"] == want
     if observed >= target:
         cond = m.get("available") or {}
         ok = ok and int(cond.get("observedGeneration", -1)) == observed
@@ -338,6 +355,12 @@ for n, line in enumerate(open(sys.argv[1]).read().splitlines(), 1):
         print(f"message {n} is inconsistent: {line}")
         sys.exit(1)
 PY
+}
+# served_by STREAM URI: the stream's last message holds one matching answer for each replica, and each names URI itself.
+served_by() {
+  tail -1 "$1" | jq -e --arg u "$2" --argjson n "$REPLICAS" '
+    .served.reason == "" and (.served.replicas | length) == $n
+    and all(.served.replicas[]; .matches and .storageUri == $u and .imageId != "")' >/dev/null
 }
 # states STREAM: the sequence of states streamed, as a JSON list.
 states() { jq -s -c '[.[].state | sub("ROLLOUT_STATE_"; "")]' "$1"; }
@@ -426,6 +449,7 @@ EOF_GRADLE
 CLI_JAVA=$(sed -n 1p "$WORK/cli.txt")
 CLI_CP=$(sed -n 2p "$WORK/cli.txt")
 [ -x "$CLI_JAVA" ] && [ -n "$CLI_CP" ] || die "the client's class path is empty"
+make docker-build-gateway GATEWAY_IMG="gateway:$TAG" >>"$WORK/build.log" 2>&1 || die "gateway image"
 docker build -t "control-api:$TAG" services/control-api >"$WORK/docker.log" 2>&1 || die "docker build control-api"
 make docker-build IMG="controller:$TAG" >>"$WORK/docker.log" 2>&1 || die "operator image"
 make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" >>"$WORK/docker.log" 2>&1 || die "stub image"
@@ -439,7 +463,7 @@ ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
 # Set before the create, so a signal between the create and this line cannot leave the cluster unowned.
 OWN_CLUSTER=1
 run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
-for img in "control-api:$TAG" "controller:$TAG" "$STUB_IMAGE"; do
+for img in "control-api:$TAG" "controller:$TAG" "gateway:$TAG" "$STUB_IMAGE"; do
   run kind load docker-image "$img" --name "$KIND_CLUSTER" || die "kind load $img"
 done
 run k apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" \
@@ -473,7 +497,7 @@ metadata: {name: other-serving, labels: {platform.lkhun9311.github.io/tenant: ot
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
 metadata: {name: relrh-quota}
-spec: {tenant: relrh, targetNamespace: $RNS, gpuClass: l40s, limits: {gpuCount: 4}}
+spec: {tenant: relrh, targetNamespace: $RNS, gpuClass: l40s, limits: {gpuCount: 4}, rateLimit: {requestsPerMinute: 6000, burst: 100}}
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
@@ -505,6 +529,20 @@ done
 [ -n "$admitted" ] || die "the Pod webhook did not admit a dry-run Pod in $RNS"
 record webhooks_answer true
 
+step "1d. the gateway, and the tenant's key"
+# Made here and kept in the private work directory; the cluster gets its hash, which is all the gateway needs.
+(umask 077 && printf 'gpk_%s' "$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n')" > "$WORK/tenant-key") || die "the tenant's key"
+printf relrh > "$WORK/tenant-name"
+k -n "$OPNS" create secret generic gateway-api-keys \
+  --from-file="sha256-$(sha256sum < "$WORK/tenant-key" | cut -d' ' -f1)=$WORK/tenant-name" >>"$LOG" 2>&1 || die "the key's hash"
+"$KUSTOMIZE" build config/gateway > "$WORK/gateway.yaml" || die "build gateway"
+apply_retry "$WORK/gateway.yaml" || die "gateway"
+run k -n "$OPNS" set image deploy/gateway "gateway=gateway:$TAG" || die "gateway image set"
+run k -n "$OPNS" rollout status deploy/gateway --timeout=180s || die "gateway rollout"
+# Every stream below sends it, and the one that must not unsets it.
+RELEASE_CLI_TENANT_KEY=$(cat "$WORK/tenant-key")
+export RELEASE_CLI_TENANT_KEY
+
 step "2. deploy the control API with its RBAC"
 # This cluster's apiserver is the issuer, and each caller is one of its ServiceAccounts.
 ISSUER=$(kube_token_issuer "$WORK" k 2>>"$LOG") || die "read the cluster's token issuer"
@@ -522,6 +560,8 @@ control-api:
           - {subject: "system:serviceaccount:$CNS:o-admin", role: TENANT_ADMIN, tenant: other}
   grpc:
     rollout-poll-interval: 200ms
+    release-gateway-url: http://gateway.$OPNS.svc:8080
+    served-check-interval: 500ms
     releases-enabled: true
     # The shortest age the service accepts beside its 10 s calls, so the run does not wait for the default 2 minutes.
     release-settle-after: 70s
@@ -538,7 +578,7 @@ kind: Namespace
 metadata: {name: $CNS, labels: {$RUN_LABEL: "$RUN"}}
 ---
 # What the release RPCs need and nothing more: read and write InferenceDeployments, list the policies that say which
-# namespace a tenant is routed to, and read the namespace's tenant label that says who owns it.
+# namespace a tenant is routed to, read the namespace's tenant label that says who owns it, and read a Pod the gateway named.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: $ROLE, labels: {$RUN_LABEL: "$RUN"}}
@@ -551,6 +591,9 @@ rules:
     verbs: [list]
   - apiGroups: [""]
     resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -666,7 +709,7 @@ spec:
   image: $STUB_IMAGE
   port: $STUB_PORT
   gpuCount: 0
-  replicas: 1
+  replicas: $REPLICAS
 EOF
 k apply -f "$WORK/infd.yaml" >>"$LOG" 2>&1 || die "apply the InferenceDeployment"
 ready_at_generation "$RNS" "$NAME" || die "$NAME never became Ready serving r1"
@@ -770,7 +813,12 @@ cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$REC/tenant-read-stream.jsonl"
 [ "$(tail -1 "$REC/tenant-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "tenant read did not end READY"
 matches "$REC/tenant-read-stream.jsonl" "$READ_NS" "$READ_NAME" || die "tenant read disagrees with the controller"
 consistent "$REC/tenant-read-stream.jsonl" || die "tenant read has an inconsistent message"
+served_by "$REC/tenant-read-stream.jsonl" "$R1" || die "tenant read was READY without both replicas naming r1"
 record tenant_read_matches_controller true
+# The same read without the tenant's key cannot be checked, and must say so instead of READY.
+RELEASE_CLI_TENANT_KEY='' cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$REC/no-key-stream.jsonl"
+[ "$(states "$REC/no-key-stream.jsonl")" = '["UNVERIFIED"]' ] || die "a stream without the key gave $(states "$REC/no-key-stream.jsonl")"
+record no_key_is_unverified true
 
 step "6. release r2 through the API as $WRITER and follow it"
 # One process writes and then follows, so the stream starts within milliseconds of the write.
@@ -791,6 +839,8 @@ rendered "$RNS" "$NAME" "$R2" || die "the Deployment does not run r2"
 infd "$RNS" "$NAME" | jq '{generation: .metadata.generation, status: .status}' > "$REC/after-release-object.json"
 record release_states "$(states "$REC/release-stream.jsonl")"
 record release_ready_at_generation "$G2"
+served_by "$REC/release-stream.jsonl" "$R2" || die "the release was READY without both replicas naming r2"
+record release_served_by_every_replica true
 
 step "7. roll back through the API as $WRITER and follow it"
 # The rollback names the release it reverts, as a pipeline would, so a release made since by anyone is not reverted.
@@ -812,6 +862,49 @@ rendered "$RNS" "$NAME" "$R1" || die "the Deployment does not run r1 after the r
 infd "$RNS" "$NAME" | jq '{generation: .metadata.generation, status: .status}' > "$REC/after-rollback-object.json"
 record rollback_states "$(states "$REC/rollback-stream.jsonl")"
 record rollback_ready_at_generation "$G3"
+served_by "$REC/rollback-stream.jsonl" "$R1" || die "the rollback was READY without both replicas naming r1"
+record rollback_served_by_every_replica true
+
+step "7b. an engine of the release before is still Ready behind the Service"
+# The Pod carries the Service's labels and no template hash, so no ReplicaSet adopts it and the controller goes on
+# calling the deployment Ready, while a share of the tenant's requests is answered by r2.
+k -n "$RNS" get service "$NAME" -o json | jq --arg pod "$STALE_POD" --arg image "$STUB_IMAGE" --arg model "$MODEL" --arg uri "$R2" \
+  --argjson port "$STUB_PORT" '{apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: .spec.selector}, spec: {
+    terminationGracePeriodSeconds: 1, containers: [{name: "server", image: $image, imagePullPolicy: "IfNotPresent",
+    args: ["--model", $model, "--model-path", $uri], ports: [{name: "http", containerPort: $port}],
+    readinessProbe: {httpGet: {path: "/health", port: "http"}, periodSeconds: 1}}]}}' > "$WORK/stale.json" || die "write the stale Pod"
+k -n "$RNS" create -f "$WORK/stale.json" >>"$LOG" 2>&1 || die "create the stale Pod"
+run k -n "$RNS" wait --for=condition=Ready "pod/$STALE_POD" --timeout=60s || die "the stale Pod is not Ready"
+listed_stale=""
+for _ in $(seq 1 30); do
+  k -n "$RNS" get endpointslices -l "kubernetes.io/service-name=$NAME" -o json \
+    | jq -e --arg p "$STALE_POD" 'any(.items[].endpoints[]?; .targetRef.name == $p and .conditions.ready)' >/dev/null && { listed_stale=1; break; }
+  sleep 1
+done
+[ -n "$listed_stale" ] || die "the stale Pod never got behind the Service"
+[ "$(infd "$RNS" "$NAME" | jq -r '.status.phase + " " + (.status.observedGeneration | tostring)')" = "Ready $G3" ] \
+  || die "the controller no longer calls the deployment Ready, so the check below would prove nothing"
+cli_at "$GRPC_PORT" "$READER" stream "$RNS" "$NAME" "$G3" > "$REC/stale-replica-stream.jsonl" &
+CALL=$!
+named=""
+for _ in $(seq 1 60); do
+  jq -e -s --arg p "$STALE_POD" 'any(.[]; .state == "ROLLOUT_STATE_SERVED_MISMATCH" and (.served.reason | contains($p)))' \
+    "$REC/stale-replica-stream.jsonl" >/dev/null 2>&1 && { named=1; break; }
+  sleep 1
+done
+[ -n "$named" ] || die "the stale replica was not named: $(tail -1 "$REC/stale-replica-stream.jsonl")"
+# A stream that had already ended READY would leave nothing for the deletion to change.
+kill -0 "$CALL" 2>/dev/null || die "the stream ended while the stale replica was serving"
+jq -e -s 'any(.[]; .state == "ROLLOUT_STATE_READY") | not' "$REC/stale-replica-stream.jsonl" >/dev/null \
+  || die "READY was sent while a replica served r2"
+record stale_replica_kept_out_of_ready_and_named true
+run k -n "$RNS" delete pod "$STALE_POD" --wait=true --timeout=60s || die "delete the stale Pod"
+wait "$CALL"
+[ "$(tail -1 "$REC/stale-replica-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
+  || die "the stream did not reach READY once the stale replica was gone: $(tail -1 "$REC/stale-replica-stream.jsonl")"
+served_by "$REC/stale-replica-stream.jsonl" "$R1" || die "READY without both replicas naming r1"
+consistent "$REC/stale-replica-stream.jsonl" || die "the stale replica's stream has an inconsistent message"
+record stale_replica_states "$(states "$REC/stale-replica-stream.jsonl")"
 
 step "8. the history is one deep"
 cli "$WRITER" rollback "$RNS" "$NAME" > "$REC/second-rollback.json"
