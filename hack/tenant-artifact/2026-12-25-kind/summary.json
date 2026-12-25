@@ -1,0 +1,277 @@
+{
+  "commit": "e37359be41f132545594d4ad4a6367e25b4fe030",
+  "cluster": "tenant-artifact-052710-1580827",
+  "checks": [
+    {
+      "name": "policy",
+      "result": "pass",
+      "facts": {
+        "checked": true,
+        "warnings": []
+      }
+    },
+    {
+      "name": "own",
+      "result": "pass",
+      "facts": {
+        "serve-a": {
+          "stored": "8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8",
+          "outcome": {
+            "download": {
+              "exitCode": 0,
+              "message": null
+            },
+            "started": true,
+            "engine": {
+              "files": {
+                "tokenizer/config.json": "04f703dbf68aaa495307915f0811232cd880ac03c1448ee1a1b2de66225198d4",
+                "weights": "8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8"
+              },
+              "writeError": "open /model/planted: read-only file system",
+              "variables": [],
+              "tokens": [],
+              "storeStatus": 403,
+              "storeCode": "AccessDenied"
+            },
+            "object": {
+              "phase": "Ready",
+              "readyReplicas": 1,
+              "available": {
+                "status": "True",
+                "reason": "MinimumReplicasAvailable",
+                "message": "all replicas ready"
+              }
+            }
+          },
+          "pod": {
+            "serviceAccount": "model-reader",
+            "initImage": "docker.io/library/import-2026-12-25@sha256:3086499470554f19d6a6d451ee074c36132f16b0b775d016cff2201dcb52e793",
+            "engineImage": "docker.io/library/import-2026-12-25@sha256:e10fda0eaf6d844747d78ce0028c91210428a0f7f23562d2f088acd9ebadbf6d",
+            "engineMounts": [
+              {
+                "mountPath": "/model",
+                "readOnly": true
+              }
+            ],
+            "engineEnvFrom": []
+          }
+        },
+        "serve-b": {
+          "stored": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf",
+          "outcome": {
+            "download": {
+              "exitCode": 0,
+              "message": null
+            },
+            "started": true,
+            "engine": {
+              "files": {
+                "tokenizer/config.json": "dd07811277c36035a1bc155829676801a8b7013036747937bd29d4106dae32ae",
+                "weights": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf"
+              },
+              "writeError": "open /model/planted: read-only file system",
+              "variables": [],
+              "tokens": [],
+              "storeStatus": 403,
+              "storeCode": "AccessDenied"
+            },
+            "object": {
+              "phase": "Ready",
+              "readyReplicas": 1,
+              "available": {
+                "status": "True",
+                "reason": "MinimumReplicasAvailable",
+                "message": "all replicas ready"
+              }
+            }
+          },
+          "pod": {
+            "serviceAccount": "model-reader",
+            "initImage": "docker.io/library/import-2026-12-25@sha256:3086499470554f19d6a6d451ee074c36132f16b0b775d016cff2201dcb52e793",
+            "engineImage": "docker.io/library/import-2026-12-25@sha256:e10fda0eaf6d844747d78ce0028c91210428a0f7f23562d2f088acd9ebadbf6d",
+            "engineMounts": [
+              {
+                "mountPath": "/model",
+                "readOnly": true
+              }
+            ],
+            "engineEnvFrom": []
+          }
+        },
+        "sameImageHandedTheCredentials": {
+          "variables": [
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_ENDPOINT_URL_S3",
+            "AWS_REGION"
+          ],
+          "tokens": [
+            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_05_30_03.2511365882/ca.crt",
+            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_05_30_03.2511365882/namespace",
+            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_05_30_03.2511365882/token",
+            "/var/run/secrets/kubernetes.io/serviceaccount/..data",
+            "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+            "/var/run/secrets/kubernetes.io/serviceaccount/namespace",
+            "/var/run/secrets/kubernetes.io/serviceaccount/token"
+          ]
+        }
+      }
+    },
+    {
+      "name": "admission",
+      "result": "pass",
+      "facts": {
+        "message": "spec.model.storageUri must be under s3://<bucket>/serve-a/, the only models this tenant can read"
+      }
+    },
+    {
+      "name": "store",
+      "result": "pass",
+      "facts": {
+        "tenantAsDeployment": {
+          "download": {
+            "exitCode": 3,
+            "message": "the store answered 403 AccessDenied for s3://models/serve-b/chat/r1/SHA256SUMS"
+          },
+          "started": false,
+          "engine": null,
+          "object": {
+            "phase": "Degraded",
+            "readyReplicas": 0,
+            "available": {
+              "status": "False",
+              "reason": "ModelFetchRefused",
+              "message": "the store answered 403 AccessDenied for s3://models/serve-b/chat/r1/SHA256SUMS"
+            }
+          }
+        },
+        "tenantBsOnTheSameModel": {
+          "download": {
+            "exitCode": 0,
+            "message": null
+          },
+          "started": true,
+          "engine": {
+            "files": {
+              "tokenizer/config.json": "dd07811277c36035a1bc155829676801a8b7013036747937bd29d4106dae32ae",
+              "weights": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf"
+            },
+            "writeError": "open /model/planted: read-only file system",
+            "variables": [],
+            "tokens": [],
+            "storeStatus": 403,
+            "storeCode": "AccessDenied"
+          },
+          "object": {
+            "phase": "Ready",
+            "readyReplicas": 1,
+            "available": {
+              "status": "True",
+              "reason": "MinimumReplicasAvailable",
+              "message": "all replicas ready"
+            }
+          }
+        },
+        "tenantAsKeys": {
+          "listsItsOwn": true,
+          "refused": {
+            "listTheBucket": true,
+            "listTheOther": true,
+            "write": true,
+            "remove": true
+          }
+        },
+        "heldAfterwards": "serve-a/chat/r1/SHA256SUMS serve-a/chat/r1/tokenizer/config.json serve-a/chat/r1/weights serve-b/chat/r1/SHA256SUMS serve-b/chat/r1/tokenizer/config.json serve-b/chat/r1/weights ",
+        "withoutKeys": 403
+      }
+    },
+    {
+      "name": "widened",
+      "result": "pass",
+      "facts": {
+        "widened": {
+          "download": {
+            "exitCode": 0,
+            "message": null
+          },
+          "started": true,
+          "engine": {
+            "files": {
+              "tokenizer/config.json": "dd07811277c36035a1bc155829676801a8b7013036747937bd29d4106dae32ae",
+              "weights": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf"
+            },
+            "writeError": "open /model/planted: read-only file system",
+            "variables": [],
+            "tokens": [],
+            "storeStatus": 403,
+            "storeCode": "AccessDenied"
+          },
+          "object": {
+            "phase": "Ready",
+            "readyReplicas": 1,
+            "available": {
+              "status": "True",
+              "reason": "MinimumReplicasAvailable",
+              "message": "all replicas ready"
+            }
+          }
+        },
+        "narrowAgain": {
+          "download": {
+            "exitCode": 3,
+            "message": "the store answered 403 AccessDenied for s3://models/serve-b/chat/r1/SHA256SUMS"
+          },
+          "started": false,
+          "engine": null,
+          "object": {
+            "phase": "Degraded",
+            "readyReplicas": 0,
+            "available": {
+              "status": "False",
+              "reason": "ModelFetchRefused",
+              "message": "the store answered 403 AccessDenied for s3://models/serve-b/chat/r1/SHA256SUMS"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "pinned",
+      "result": "pass",
+      "facts": {
+        "download": {
+          "exitCode": 1,
+          "message": "s3://models/serve-a/chat/r1/weights has SHA-256 b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf and SHA256SUMS lists 8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8"
+        },
+        "started": false,
+        "engine": null,
+        "object": {
+          "phase": "Degraded",
+          "readyReplicas": 0,
+          "available": {
+            "status": "False",
+            "reason": "ModelFetchFailed",
+            "message": "s3://models/serve-a/chat/r1/weights has SHA-256 b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf and SHA256SUMS lists 8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8"
+          }
+        }
+      }
+    },
+    {
+      "name": "others",
+      "result": "pass",
+      "facts": {
+        "serviceAccount": "default",
+        "initContainers": []
+      }
+    },
+    {
+      "name": "letgo",
+      "result": "pass",
+      "facts": {
+        "ownersLeftAfterOrphan": [],
+        "left": []
+      }
+    }
+  ],
+  "verdict": "pass"
+}
