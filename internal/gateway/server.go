@@ -110,6 +110,9 @@ type Server struct {
 	pickerLook pickerLooks
 	picked     http.RoundTripper
 	pickedOnce sync.Once
+	// served bounds how many served revision checks run at once, and servedOnce builds it on first use.
+	served     chan struct{}
+	servedOnce sync.Once
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
@@ -1240,6 +1243,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
+	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
 }

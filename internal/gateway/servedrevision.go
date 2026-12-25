@@ -1,0 +1,291 @@
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+)
+
+// What each engine behind a deployment says it serves, asked for with the tenant's own key.
+// docs/superpowers/specs/2026-12-26-served-revision-check-design.md says why the gateway asks every replica by address
+// instead of sampling the Service, and who compares the answers with a release.
+
+// ServedRevisionPath is where a tenant reads what each replica of one of its deployments serves.
+const ServedRevisionPath = "GET /v1/gpuaas/deployments/{name}/served-revision"
+
+const (
+	// servedReplicaLimit is how many replicas one check asks.
+	// A deployment with more gets an answer marked incomplete, which no caller may read as every replica.
+	servedReplicaLimit = 64
+	// servedParallel is how many replicas one check asks at once.
+	servedParallel = 16
+	// servedChecks is how many checks run at once, because one small request here becomes one to every replica.
+	servedChecks = 4
+	// servedReplicaTimeout bounds one replica, so an engine that hangs does not take the others' time.
+	servedReplicaTimeout = 2 * time.Second
+	// servedBudget bounds the whole check below the control API's own 10 s call limit.
+	servedBudget = 8 * time.Second
+	// servedBodyLimit is far above a model list and far below what an engine could use to fill the gateway's memory.
+	servedBodyLimit = 64 << 10
+)
+
+// The reasons a replica gave no answer to compare.
+// They are fixed words, so an engine's address or a transport error never reaches the tenant.
+const (
+	servedNoAnswer   = "no_answer"
+	servedBadStatus  = "model_list_status_"
+	servedUnreadable = "model_list_unreadable"
+	servedNotListed  = "model_not_listed"
+	servedPodLeft    = "left_while_asked"
+)
+
+// ServedReplica is what one replica said.
+type ServedReplica struct {
+	Pod    string `json:"pod"`
+	PodUID string `json:"podUID"`
+	// Answered is true when the engine listed the deployment's model name.
+	Answered bool `json:"answered"`
+	// Reason says why Answered is false.
+	Reason string `json:"reason,omitempty"`
+	// Model is the served name, Artifact the address the engine says it loaded, and Revision its revision.
+	// vLLM reports the first two and no revision, so an empty field is unknown and not a match.
+	Model    string `json:"model,omitempty"`
+	Artifact string `json:"artifact,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// ServedRevision is the gateway's answer: the deployment as its cache holds it, and every ready replica it routes to.
+type ServedRevision struct {
+	Namespace  string `json:"namespace"`
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Generation int64  `json:"generation"`
+	Model      string `json:"model"`
+	// Complete is false when some ready replica was not asked, or when the slices belong to more than one Service.
+	Complete bool            `json:"complete"`
+	Replicas []ServedReplica `json:"replicas"`
+}
+
+// servedRevisionHandler asks every ready replica of a deployment what it serves.
+//
+// It walks the steps a chat request walks up to the choice of an engine: key, tenant, policy, rate limit, routing.
+// A deployment the tenant's requests cannot reach is therefore not found here either.
+func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), servedBudget)
+	defer cancel()
+	tenant, ok, err := s.resolveTenant(ctx, r)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "cannot read the api-keys secret")
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "key_store_unavailable", "the api-keys secret could not be read")
+		return
+	}
+	if !ok {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="gateway"`)
+		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "a valid API key is required")
+		return
+	}
+	policy, err := s.policyForTenant(ctx, tenant)
+	if errors.Is(err, ErrNoPolicy) {
+		writeJSONError(w, http.StatusForbidden, http.StatusText(http.StatusForbidden))
+		return
+	}
+	if err != nil {
+		log.FromContext(ctx).Error(err, "policy lookup failed", "tenant", tenant)
+		writeJSONError(w, http.StatusBadGateway, http.StatusText(http.StatusBadGateway))
+		return
+	}
+	if !s.servedCheckAllowed(ctx, w, tenant, policy) {
+		return
+	}
+	select {
+	case s.servedSlots() <- struct{}{}:
+		defer func() { <-s.servedSlots() }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "served_revision_busy", "too many served revision checks are running")
+		return
+	}
+	answer, err := s.servedRevisionOf(ctx, policy, r.PathValue("name"))
+	if errors.Is(err, ErrNoRoute) {
+		writeJSONErrorCode(w, http.StatusNotFound, "not_found", "no deployment of that name serves this tenant")
+		return
+	}
+	if err != nil {
+		log.FromContext(ctx).Error(err, "served revision lookup failed", "tenant", tenant)
+		writeJSONError(w, http.StatusBadGateway, http.StatusText(http.StatusBadGateway))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(answer)
+}
+
+// servedSlots holds one entry for each check that is running.
+func (s *Server) servedSlots() chan struct{} {
+	s.servedOnce.Do(func() { s.served = make(chan struct{}, servedChecks) })
+	return s.served
+}
+
+// servedCheckAllowed takes one request from the tenant's rate limit, or answers the refusal and returns false.
+// A check costs every engine a request, so a tenant pays for it from the budget its other requests come from.
+func (s *Server) servedCheckAllowed(ctx context.Context, w http.ResponseWriter, tenant string, policy *platformv1.GPUQuotaPolicy) bool {
+	limiter := s.rateLimiter()
+	if limiter == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
+		return false
+	}
+	ok, wait, err := limiter.Decide(ctx, tenant, policy.Spec.RateLimit)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing", "tenant", tenant)
+		w.Header().Set("Retry-After", "1")
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable", "the shared rate limit store is unavailable")
+		return false
+	}
+	if !ok {
+		rateLimited.WithLabelValues(tenant).Inc()
+		if wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
+		}
+		writeJSONError(w, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests))
+		return false
+	}
+	return true
+}
+
+// servedRevisionOf asks the ready replicas of the named deployment, or returns ErrNoRoute when the tenant is not routed to it.
+func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuotaPolicy, name string) (*ServedRevision, error) {
+	// An empty namespace would name an object in no namespace, as backendsFor explains.
+	if policy.Spec.TargetNamespace == "" {
+		return nil, ErrNoRoute
+	}
+	var d platformv1.InferenceDeployment
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: policy.Spec.TargetNamespace, Name: name}, &d); err != nil {
+		if client.IgnoreNotFound(err) == nil {
+			return nil, ErrNoRoute
+		}
+		return nil, err
+	}
+	// The same routing a request for this model gets decides whether the deployment is reached at all.
+	refs, err := s.backendsFor(ctx, policy, d.Spec.Model.Name)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(delegatedTargets(refs), func(b *BackendRef) bool { return b.Name == d.Name })
+	if at < 0 {
+		return nil, ErrNoRoute
+	}
+	engines, oneService, err := s.servingEndpoints(ctx, &d)
+	if err != nil {
+		return nil, err
+	}
+	answer := &ServedRevision{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), Generation: d.Generation,
+		Model: d.Spec.Model.Name, Complete: oneService && len(engines) <= servedReplicaLimit}
+	engines = engines[:min(len(engines), servedReplicaLimit)]
+	answer.Replicas = make([]ServedReplica, len(engines))
+	slots := make(chan struct{}, servedParallel)
+	var wg sync.WaitGroup
+	for i, e := range engines {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			answer.Replicas[i] = s.askServed(ctx, e, d.Spec.Model.Name)
+		})
+	}
+	wg.Wait()
+	// An address can pass to another Pod while it is asked, and the answer would then be filed under the wrong replica.
+	now, _, err := s.servingEndpoints(ctx, &d)
+	if err != nil {
+		return nil, err
+	}
+	for i, e := range engines {
+		if still, ok := endpointAt(now, e.addr); !ok || still.uid != e.uid {
+			answer.Replicas[i] = ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedPodLeft}
+		}
+	}
+	// A replica that became ready meanwhile was not asked, so the list no longer covers every replica that serves.
+	for _, e := range now {
+		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid }) {
+			answer.Complete = false
+		}
+	}
+	return answer, nil
+}
+
+// servingEndpoints lists the ready engines a request to d can reach, one per Pod, in a stable order.
+// It returns false when their slices belong to more than one Service, because then nobody can say which the name reaches.
+func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDeployment) ([]endpoint, bool, error) {
+	eps, err := s.endpointsOf(ctx, d.Namespace, d.Name)
+	if err != nil {
+		return nil, false, err
+	}
+	// Under a picker the gateway sends only to engines behind the recorded Service, so only those are asked.
+	if delegationOf(d) == delegationInForce {
+		eps = behind(eps, d.Status.EngineServiceUID)
+	}
+	eps = slices.DeleteFunc(eps, func(e endpoint) bool { return !e.ready })
+	oneService := !slices.ContainsFunc(eps, func(e endpoint) bool { return e.service != eps[0].service })
+	slices.SortFunc(eps, func(a, b endpoint) int {
+		return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.uid, b.uid), a.addr.Compare(b.addr))
+	})
+	return slices.CompactFunc(eps, func(a, b endpoint) bool { return a.uid == b.uid }), oneService, nil
+}
+
+// servedModels is the part of an OpenAI model list that says what is served.
+// vLLM and the stub fill id and root; revision is this platform's addition, which only an engine built for it sends.
+type servedModels struct {
+	Data []struct {
+		ID       string `json:"id"`
+		Root     string `json:"root"`
+		Revision string `json:"revision"`
+	} `json:"data"`
+}
+
+// askServed asks one replica for its model list, over the transport that refuses an answer from any other address.
+func (s *Server) askServed(ctx context.Context, e endpoint, model string) ServedReplica {
+	out := ServedReplica{Pod: e.pod, PodUID: string(e.uid)}
+	ctx, cancel := context.WithTimeout(ctx, servedReplicaTimeout)
+	defer cancel()
+	// The tenant's key is not on this request, because an engine must never see it.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+e.addr.String()+"/v1/models", nil)
+	if err != nil {
+		out.Reason = servedNoAnswer
+		return out
+	}
+	resp, err := pickedTransport{base: s.engineTransport(), want: e.addr, onServed: func() {}}.RoundTrip(req)
+	if err != nil {
+		log.FromContext(ctx).Info("a replica gave no model list", "pod", e.pod, "error", err.Error())
+		out.Reason = servedNoAnswer
+		return out
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		out.Reason = servedBadStatus + strconv.Itoa(resp.StatusCode)
+		return out
+	}
+	var list servedModels
+	if err := json.NewDecoder(io.LimitReader(resp.Body, servedBodyLimit)).Decode(&list); err != nil {
+		out.Reason = servedUnreadable
+		return out
+	}
+	for _, m := range list.Data {
+		if m.ID == model {
+			out.Answered, out.Model, out.Artifact, out.Revision = true, m.ID, m.Root, m.Revision
+			return out
+		}
+	}
+	out.Reason = servedNotListed
+	return out
+}

@@ -1,0 +1,217 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+)
+
+// What a release waits for: what each engine the gateway routes to says it serves, asked for with the tenant's own key.
+var _ = Describe("the served revision of a deployment", func() {
+	const name = "chat"
+	var a, b *fakeEngine
+	var infd *platformv1.InferenceDeployment
+	var s *Server
+
+	// serving makes an engine answer with vLLM's model list for one model at root.
+	serving := func(e *fakeEngine, id, root string) {
+		e.answer = func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []map[string]any{{"id": id, "root": root}}})
+		}
+	}
+	policyFor := func(tenant, ns string, rpm, burst int32) *platformv1.GPUQuotaPolicy {
+		return &platformv1.GPUQuotaPolicy{Name: tenant, Spec: platformv1.GPUQuotaPolicySpec{Tenant: tenant, TargetNamespace: ns,
+			RateLimit: &platformv1.GPUQuotaRateLimit{RequestsPerMinute: rpm, Burst: burst}}}
+	}
+	BeforeEach(func() {
+		a, b = startEngine("engine-a"), startEngine("engine-b")
+		serving(a, testModel, "stub://chat/r2")
+		serving(b, testModel, "stub://chat/r2")
+		infd = newInfD(name, testTenantNS, testModel, 8090, time.Now())
+		infd.UID, infd.Generation = "uid-infd", 7
+	})
+	start := func(objs ...client.Object) {
+		s = newAdmissionServer("", tierStandard, AdmissionOff, nil)
+		s.Client = newRouterClient(append([]client.Object{
+			&corev1.Secret{Name: testSecret, Namespace: testGatewayNS, Data: map[string][]byte{
+				testKey: []byte(testTenant), "other-key": []byte("other"), "no-policy-key": []byte("nobody")}},
+			policyFor("other", "other-ns", 600, 10), infd}, objs...)...)
+	}
+	both := func() []client.Object {
+		return []client.Object{policyFor(testTenant, testTenantNS, 600, 10),
+			engineSlice("chat-a", a.addr, true), engineSlice("chat-b", b.addr, true)}
+	}
+	ask := func(key string) (*httptest.ResponseRecorder, ServedRevision) {
+		GinkgoHelper()
+		r := httptest.NewRequest(http.MethodGet, "/v1/gpuaas/deployments/"+name+"/served-revision", nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, r)
+		var got ServedRevision
+		if rr.Code == http.StatusOK {
+			Expect(json.Unmarshal(rr.Body.Bytes(), &got)).To(Succeed())
+		}
+		return rr, got
+	}
+
+	// Mutation: ask the first replica only, as one request through the Service would.
+	It("names every ready replica with what it says it serves", func() {
+		serving(b, testModel, "stub://chat/r1")
+		start(both()...)
+		rr, got := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		Expect(got).To(Equal(ServedRevision{Namespace: testTenantNS, Name: name, UID: "uid-infd", Generation: 7, Model: testModel, Complete: true,
+			Replicas: []ServedReplica{
+				{Pod: "chat-a", PodUID: "uid-chat-a", Answered: true, Model: testModel, Artifact: "stub://chat/r2"},
+				{Pod: "chat-b", PodUID: "uid-chat-b", Answered: true, Model: testModel, Artifact: "stub://chat/r1"},
+			}}))
+		Expect(a.hits()).To(HaveLen(1))
+		Expect(a.hits()[0].auth).To(BeEmpty(), "the tenant's key reached an engine")
+	})
+
+	It("reports a revision the engine sends", func() {
+		a.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"id":"other"},{"id":"`+testModel+`","root":"org/m","revision":"abc"}]}`)
+		}
+		start(both()...)
+		_, got := ask(testKey)
+		Expect(got.Replicas[0].Revision).To(Equal("abc"))
+	})
+
+	It("says why a replica gave nothing to compare, without its address", func() {
+		a.answer = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }
+		serving(b, "another-model", "stub://chat/r2")
+		gone := httptest.NewServer(http.NotFoundHandler())
+		addr := gone.Listener.Addr().String()
+		gone.Close()
+		junk := startEngine("junk")
+		start(append(both(), engineSlice("chat-c", addr, true), engineSlice("chat-d", junk.addr, true))...)
+		rr, got := ask(testKey)
+		reasons := map[string]string{}
+		for _, r := range got.Replicas {
+			Expect(r.Answered).To(BeFalse())
+			reasons[r.Pod] = r.Reason
+		}
+		Expect(reasons).To(Equal(map[string]string{"chat-a": "model_list_status_404", "chat-b": "model_not_listed",
+			"chat-c": "no_answer", "chat-d": "model_list_unreadable"}))
+		Expect(rr.Body.String()).NotTo(ContainSubstring("127.0.0.1"))
+	})
+
+	It("leaves out a replica that is not ready, because no request reaches it", func() {
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), engineSlice("chat-b", b.addr, false))
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(1))
+		Expect(got.Complete).To(BeTrue())
+	})
+
+	// Mutation: drop the second look at the slices.
+	It("does not file an answer under a Pod whose address changed hands while it was asked", func() {
+		start(both()...)
+		plain := b.answer
+		b.answer = func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			moved := engineSlice("chat-b", b.addr, true)
+			Expect(s.Client.Delete(context.Background(), moved)).To(Succeed())
+			moved = engineSlice("chat-new", b.addr, true)
+			Expect(s.Client.Create(context.Background(), moved)).To(Succeed())
+			plain(w, r)
+		}
+		_, got := ask(testKey)
+		Expect(got.Replicas[1]).To(Equal(ServedReplica{Pod: "chat-b", PodUID: "uid-chat-b", Reason: "left_while_asked"}))
+		Expect(got.Complete).To(BeFalse(), "chat-new serves and was not asked as itself")
+	})
+
+	// Mutation: report Complete whatever the number of replicas.
+	It("says it is incomplete when there are more replicas than it asks", func() {
+		objs := []client.Object{policyFor(testTenant, testTenantNS, 600, 10)}
+		for i := range servedReplicaLimit + 1 {
+			objs = append(objs, engineSlice("chat-"+strconv.Itoa(i), a.addr, true))
+		}
+		start(objs...)
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(servedReplicaLimit))
+		Expect(got.Complete).To(BeFalse())
+	})
+
+	It("says it is incomplete when the name's slices belong to two Services", func() {
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true),
+			ownedSlice(sliceFor(testTenantNS, name, "chat-b", b.addr, true), types.UID("uid-of-an-older-service")))
+		_, got := ask(testKey)
+		Expect(got.Complete).To(BeFalse())
+	})
+
+	DescribeTable("refuses a caller the tenant's own requests would be refused for", func(key string, code int) {
+		start(both()...)
+		rr, _ := ask(key)
+		Expect(rr.Code).To(Equal(code), rr.Body.String())
+		Expect(a.hits()).To(BeEmpty())
+	},
+		Entry("no such key", "wrong", http.StatusUnauthorized),
+		Entry("a tenant with no policy", "no-policy-key", http.StatusForbidden),
+		// The other tenant's namespace holds no deployment of this name, and it learns nothing about this one.
+		Entry("another tenant", "other-key", http.StatusNotFound),
+	)
+
+	It("does not find a deployment whose Service is somebody else's", func() {
+		infd = withAvailable(infd, metav1.ConditionFalse, wireServiceConflict)
+		start(both()...)
+		rr, _ := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusNotFound))
+		Expect(a.hits()).To(BeEmpty())
+	})
+
+	// Mutation: leave the rate limit out.
+	It("takes each check from the tenant's rate limit", func() {
+		start(policyFor(testTenant, testTenantNS, 1, 1), engineSlice("chat-a", a.addr, true))
+		rr, _ := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		rr, _ = ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusTooManyRequests))
+		Expect(rr.Header().Get("Retry-After")).NotTo(BeEmpty())
+		Expect(a.hits()).To(HaveLen(1))
+	})
+
+	It("refuses a check over the number it runs at once", func() {
+		var entered atomic.Int32
+		release := make(chan struct{})
+		a.answer = func(w http.ResponseWriter, _ *http.Request) {
+			entered.Add(1)
+			<-release
+			_, _ = io.WriteString(w, `{"data":[]}`)
+		}
+		start(policyFor(testTenant, testTenantNS, 600, 100), engineSlice("chat-a", a.addr, true))
+		done := make(chan int, servedChecks)
+		for range servedChecks {
+			go func() {
+				defer GinkgoRecover()
+				rr, _ := ask(testKey)
+				done <- rr.Code
+			}()
+		}
+		Eventually(entered.Load).Should(BeEquivalentTo(servedChecks))
+		rr, _ := ask(testKey)
+		close(release)
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable))
+		for range servedChecks {
+			Expect(<-done).To(Equal(http.StatusOK))
+		}
+	})
+})
