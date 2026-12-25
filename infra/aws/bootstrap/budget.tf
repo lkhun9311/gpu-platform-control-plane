@@ -86,6 +86,12 @@ resource "aws_budgets_budget" "demo" {
       subscriber_email_addresses = var.budget_notification_emails
     }
   }
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # The alerts are the account's only cost tripwire, and an apply can remove them by saying nothing.

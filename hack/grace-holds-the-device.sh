@@ -24,6 +24,11 @@
 # seconds and the round trips are milliseconds.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 NS=${NS:-grace-probe}
 REMAINING=${REMAINING:-45}
 GRACES=${GRACES:-"10 20 30 60 120"}
@@ -32,20 +37,24 @@ OUT=${OUT:-./ex/grace-holds.json}
 
 say () { echo "  $*"; }
 
-cleanup () { kubectl delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1; }
+cleanup () { k delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1; }
 trap cleanup EXIT
 
-kubectl create ns "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1
+k create ns "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null 2>&1 \
+  || { echo "ABORT: could not create the namespace $NS in $KCTX, so nothing was measured" >&2; exit 1; }
 
 say "=== remaining service ${REMAINING}s, sweeping the grace period ==="
 say "the workload is 'sleep' as PID 1, which ignores SIGTERM without a handler — the arm that defeats reclaim"
 echo
 
 rows=""
+# What kept a grace period from being measured, one line each.
+# A record is written only when this is empty: a record with a row missing read as a finished sweep.
+unmeasured=""
 for G in $GRACES; do
   NAME="hold-$G"
-  kubectl -n "$NS" delete pod "$NAME" --ignore-not-found --wait=false >/dev/null 2>&1
-  cat <<EOF | kubectl apply -f - >/dev/null 2>&1
+  k -n "$NS" delete pod "$NAME" --ignore-not-found --wait=false >/dev/null 2>&1
+  cat <<EOF | k apply -f - >/dev/null 2>&1
 apiVersion: v1
 kind: Pod
 metadata: {name: $NAME, namespace: $NS}
@@ -57,26 +66,44 @@ spec:
 EOF
   ready=""
   for _ in $(seq 40); do
-    [ "$(kubectl -n "$NS" get pod "$NAME" -o jsonpath='{.status.phase}' 2>/dev/null)" = "Running" ] && { ready=1; break; }
+    [ "$(k -n "$NS" get pod "$NAME" -o jsonpath='{.status.phase}' 2>/dev/null)" = "Running" ] && { ready=1; break; }
     sleep 1
   done
-  [ -z "$ready" ] && { say "grace=${G}s: the Pod never ran"; continue; }
+  [ -z "$ready" ] && { say "grace=${G}s: the Pod never ran"; unmeasured="$unmeasured grace=${G}s:never-ran"; continue; }
 
   # Deleted at a fixed point into its service so every case has the same amount left.
   sleep 2
   t0=$(date +%s%N)
-  kubectl -n "$NS" delete pod "$NAME" --wait=false >/dev/null 2>&1
+  if ! k -n "$NS" delete pod "$NAME" --wait=false >/dev/null 2>&1; then
+    say "grace=${G}s: the delete call failed, so there is no hold to time"
+    unmeasured="$unmeasured grace=${G}s:delete-failed"
+    continue
+  fi
   held=""
   for _ in $(seq 400); do
-    kubectl -n "$NS" get pod "$NAME" >/dev/null 2>&1 || { held=$(( ($(date +%s%N) - t0) / 1000000 )); break; }
+    # Only a read that succeeded and found nothing says the Pod is gone.
+    # A timeout, a refused connection and a context that is no longer there all exit non-zero, some with "not found" in
+    # their text, and reading any of them as "gone" recorded the time to the first failed read.
+    if seen=$(k -n "$NS" get pod "$NAME" --ignore-not-found -o name 2>/dev/null) && [ -z "$seen" ]; then
+      held=$(( ($(date +%s%N) - t0) / 1000000 )); break
+    fi
     sleep 0.5
   done
-  [ -z "$held" ] && held=-1
+  if [ -z "$held" ]; then
+    say "grace=${G}s: the Pod was not seen to go within the polling budget"
+    unmeasured="$unmeasured grace=${G}s:not-seen-gone"
+    continue
+  fi
   remaining_at_delete=$(( REMAINING - 2 ))
   predicted=$(( G < remaining_at_delete ? G : remaining_at_delete ))
   say "grace=${G}s  remaining=${remaining_at_delete}s  ->  held ${held}ms   (min model predicts ${predicted}s)"
   rows="$rows{\"graceSec\":$G,\"remainingSec\":$remaining_at_delete,\"heldMs\":$held,\"predictedSec\":$predicted},"
 done
+
+if [ -n "$unmeasured" ] || [ -z "$rows" ]; then
+  echo "ABORT: no record is written, since not every grace period was measured:${unmeasured:- none ran}" >&2
+  exit 1
+fi
 
 mkdir -p "$(dirname "$OUT")"
 cat > "$OUT" <<EOF

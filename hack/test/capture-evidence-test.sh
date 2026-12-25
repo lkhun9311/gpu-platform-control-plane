@@ -163,5 +163,36 @@ else
   sed 's/^/        /' "$WORK/idem.txt" | head -4
 fi
 
+# 7. Moving every source file's time changes nothing, and changing one record that is not the first does.
+#
+# The capture was stamped with one file's modification time and judged fresh against that same file.
+mkdir -p hack/pop-20260101-000000
+printf '{"row":1}\n' > hack/pop-20260101-000000/a-first.jsonl
+printf '{"row":1}\n' > hack/pop-20260101-000000/z-last.jsonl
+run > /dev/null
+cp -r "$WORK/captures" "$WORK/before-touch"
+grep -q '^captured 2026-01-01T00:00:00Z ' "$WORK/captures/pop-20260101-000000/numbers.md" \
+  && ok "the stamp is the time in the run's name" \
+  || bad "the stamp is not the run's own time: $(grep '^captured' "$WORK/captures/pop-20260101-000000/numbers.md")"
+grep -q '^captured from ' "$WORK/captures/m5b-run-records/numbers.md" \
+  && ok "a run whose name carries no time states none" \
+  || bad "a run with no time in its name was stamped: $(grep '^captured' "$WORK/captures/m5b-run-records/numbers.md")"
+find hack -type f -exec touch -d '2031-03-04T05:06:07Z' {} +
+out=$(run)
+if diff -r "$WORK/before-touch" "$WORK/captures" > "$WORK/touch.txt" 2>&1 && ! grep -q 'captured pop-20260101-000000' <<<"$out"; then
+  ok "touching every source file changes no capture and captures nothing again"
+else
+  bad "a capture changed after its sources were only touched"
+  sed 's/^/        /' "$WORK/touch.txt" | head -4
+fi
+printf '{"row":1}\n{"row":2}\n{"row":3}\n' > hack/pop-20260101-000000/z-last.jsonl
+# The capture is made newer than every source, which is the state the old comparison called up to date.
+touch -d '2035-01-01' "$WORK/captures/pop-20260101-000000/numbers.md"
+run > /dev/null
+want=$(printf '| `z-last.jsonl` | `%s` | 3 |' "$(sha256sum hack/pop-20260101-000000/z-last.jsonl | cut -c1-16)")
+grep -qF "$want" "$WORK/captures/pop-20260101-000000/numbers.md" \
+  && ok "a record that changed after the capture is captured again, the last one in the list included" \
+  || bad "the inventory still holds the old record: $(grep 'z-last' "$WORK/captures/pop-20260101-000000/numbers.md")"
+
 printf 'capture-evidence: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

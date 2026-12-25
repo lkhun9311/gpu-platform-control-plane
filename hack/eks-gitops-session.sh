@@ -1586,18 +1586,21 @@ gpu_up() {
     bad "could not register the GPU deadline; no card is bought without one"
     return 1
   fi
+  # Marked and recorded here, before the lease is asked: the schedule exists from this line on, whatever fails next.
+  # The lease write used to stand between the two, and its failure left a schedule that the teardown did not remove
+  # and that no file named as this session's, so a clean teardown counted it as something still charging.
+  GPU_ARMED=1
+  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
+    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
+    return 1
+  fi
   # The cloud-side copy of the same deadline, which holds the group at zero until no instance is left; the schedule
   # above asks once.
   if ! lease_set_gpu "$LEASE_KEY" "$REGION" $(($(date +%s) + gpu_min * 60)) "$NODEGROUP" 2>>"$EXDIR/session.log"; then
     bad "could not add the GPU deadline to the session lease; no node is bought without it"
     return 1
   fi
-  GPU_ARMED=1
   GPU_DEADLINE=$(($(date +%s) + gpu_min * 60))
-  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
-    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
-    return 1
-  fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
 
   log "scaling $NODEGROUP to $SERVE_CARDS -- the card(s) start billing here"
@@ -1730,6 +1733,17 @@ gpu_down() {
   local -
   set +e
   [[ -n "$SCALED_UP$GPU_ARMED" ]] || return 0
+  # A deadline with no purchase behind it is removed at once.
+  # The reads below wait for instances to go, up to WAIT_GPU_GONE when the group cannot be read, and there are none to wait for.
+  if [[ -z "$SCALED_UP" ]]; then
+    if ttl_disarm 2>>"$EXDIR/session.log"; then
+      rm -f "$GPU_TTL_FILE"
+      GPU_ARMED=""
+    else
+      bad "the GPU deadline $(cat "$GPU_TTL_FILE" 2>/dev/null) could not be removed; delete it before the next session"
+    fi
+    return 0
+  fi
   if [[ -n "$SCALED_UP" ]]; then
     log "scaling $NODEGROUP to 0"
     # Retried: an update still in progress answers ResourceInUseException, and one refusal must not be the end.
@@ -1892,15 +1906,18 @@ train_run() {
     bad "could not register the GPU deadline; no node is bought without one"
     return 1
   fi
+  # Marked and recorded here, before the lease is asked: the schedule exists from this line on, whatever fails next.
+  # The lease write used to stand between the two, and its failure left a schedule that the teardown did not remove
+  # and that no file named as this session's, so a clean teardown counted it as something still charging.
+  GPU_ARMED=1
+  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
+    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
+    return 1
+  fi
   # The cloud-side copy of the same deadline, which holds the group at zero until no instance is left; the schedule
   # above asks once.
   if ! lease_set_gpu "$LEASE_KEY" "$REGION" $(($(date +%s) + gpu_min * 60)) "$TRAIN_GROUP" 2>>"$EXDIR/session.log"; then
     bad "could not add the GPU deadline to the session lease; no node is bought without it"
-    return 1
-  fi
-  GPU_ARMED=1
-  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
-    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
     return 1
   fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
@@ -2125,7 +2142,8 @@ train_down() {
   DDP_COLLECTORS=()
   AR_COLLECTORS=()
   [[ -n "$SCALED_UP$GPU_ARMED" ]] || return 0
-  local ids
+  # Whether anything was bought, kept because a scale-down that succeeds clears the mark it is read from.
+  local ids bought="$SCALED_UP"
   if [[ -n "$SCALED_UP" ]]; then
     log "scaling $TRAIN_GROUP to 0"
     if why="$(paid_phase scale-down $(($(phase_mono) + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA)) \
@@ -2139,7 +2157,8 @@ train_down() {
   # A GPU case that could not copy a stopped study's rows out kept its collector, and the cluster's destroy would take
   # the only copy of those requests with it, so they are tried once more here, after the cards are released.
   # The export ends its own calls within 120 s, and the outer timeout and `|| true` keep it from holding up the destroy.
-  if [[ "${STUDY:-}" == gpucase ]]; then
+  # A run that armed its deadline and bought nothing started no collector, so there is nothing to ask the cluster for.
+  if [[ "${STUDY:-}" == gpucase && -n "$bought" ]]; then
     timeout -k 5 150 env CONTEXT="$CLUSTER" EXDIR="$EXDIR" EXPORT_LEFT_S=120 bash hack/eks-serve/gpu-case/export-left.sh \
       >>"$EXDIR/session.log" 2>&1 || true
   fi
@@ -2259,18 +2278,21 @@ print(f"the collector requests {need}m: {report}")
     bad "could not register the GPU deadline; no node is bought without one"
     return 1
   fi
+  # Marked and recorded here, before the lease is asked: the schedule exists from this line on, whatever fails next.
+  # The lease write used to stand between the two, and its failure left a schedule that the teardown did not remove
+  # and that no file named as this session's, so a clean teardown counted it as something still charging.
+  GPU_ARMED=1
+  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
+    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
+    return 1
+  fi
   # The cloud-side copy of the same deadline, which holds the group at zero until no instance is left; the schedule
   # above asks once.
   if ! lease_set_gpu "$LEASE_KEY" "$REGION" $(($(date +%s) + gpu_min * 60)) "$TRAIN_GROUP" 2>>"$EXDIR/session.log"; then
     bad "could not add the GPU deadline to the session lease; no node is bought without it"
     return 1
   fi
-  GPU_ARMED=1
   GPU_DEADLINE=$(($(date +%s) + gpu_min * 60))
-  if ! printf '%s\n' "$TTL_SCHEDULE_NAME" >"$GPU_TTL_FILE"; then
-    bad "could not record the GPU deadline's name; the watchdog could not remove it later"
-    return 1
-  fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
   log "scaling $TRAIN_GROUP to $PREFIX_NODES -- the nodes start billing here"
   : >>"$GPU_INSTANCES_FILE"

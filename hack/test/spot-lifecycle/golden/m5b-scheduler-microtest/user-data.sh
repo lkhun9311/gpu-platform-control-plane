@@ -101,7 +101,7 @@ IMAGE="vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8f
 MODEL="Qwen/Qwen2.5-3B-Instruct"
 BUCKET="stub-bucket"
 
-PREFIX="run"
+PREFIX="run-<NONCE>"
 
 # Keys are relative to this run's prefix, so no call site can write to the bucket root by forgetting.
 upload() { aws s3 cp "$1" "s3://$BUCKET/$PREFIX/$2" || true; }
@@ -125,7 +125,8 @@ upload /tmp/microtest.err stderr.txt
 # that looks like a success at every layer above it.
 if [ "$rc" -eq 0 ] && [ -s /tmp/results.json ] \
    && python3 -c 'import json,sys; json.load(open("/tmp/results.json"))' 2>/dev/null; then
-  touch /tmp/DONE && upload /tmp/DONE DONE
+  # The marker carries the run's nonce, which the wrapper reads back before it collects anything.
+  echo "<NONCE>" > /tmp/DONE && upload /tmp/DONE DONE
 else
   echo "measurement did not produce usable results (exit $rc); DONE withheld"
 fi

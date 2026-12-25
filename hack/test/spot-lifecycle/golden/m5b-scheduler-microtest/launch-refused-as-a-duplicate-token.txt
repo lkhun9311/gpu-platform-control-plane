@@ -1,5 +1,5 @@
 aws sts get-caller-identity --query Account --output text
-aws s3api head-bucket --bucket stub-bucket
+aws s3api head-bucket --bucket stub-bucket --expected-bucket-owner 111122223333
 aws iam get-instance-profile --instance-profile-name m5b-microtest
 aws ssm get-parameter --region ap-northeast-2 --name /aws/service/deeplearning/ami/x86_64/base-oss-nvidia-driver-gpu-ubuntu-22.04/latest/ami-id --query Parameter.Value --output text
 aws ec2 describe-instance-type-offerings --region ap-northeast-2 --location-type availability-zone --filters Name=instance-type,Values=g5.xlarge --query InstanceTypeOfferings[].Location --output text
@@ -27,6 +27,7 @@ aws ec2 describe-instances --region ap-northeast-2 --instance-ids i-0dup --cli-c
 == i-0dup is terminated
 FAIL: a launch in ap-northeast-2a was refused as a duplicate of an earlier request under the same token; whatever that earlier request created has been terminated. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./launch-errors.txt
 ./microtest.py
 ./termination.txt

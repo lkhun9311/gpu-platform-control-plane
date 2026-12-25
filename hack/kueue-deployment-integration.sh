@@ -10,6 +10,11 @@
 # admitted Pod staying Pending on a cluster with no real device is irrelevant to what is being measured.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 NS=${NS:-kueue-integration-test}
 FLAVOR=kit-flavor
 CQ=kit-cq
@@ -21,18 +26,18 @@ die () { echo "ABORT: $*" >&2; exit 1; }
 cleanup() {
   echo
   say "cleaning up"
-  kubectl delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
-  kubectl delete clusterqueue "$CQ" --ignore-not-found >/dev/null 2>&1
-  kubectl delete resourceflavor "$FLAVOR" --ignore-not-found >/dev/null 2>&1
+  k delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
+  k delete clusterqueue "$CQ" --ignore-not-found >/dev/null 2>&1
+  k delete resourceflavor "$FLAVOR" --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
 
 # ---------------------------------------------------------------- setup
 say "=== setup: one ClusterQueue with a single GPU of nominal quota ==="
 
-kubectl create ns "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1
+k create ns "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null 2>&1
 
-kubectl apply -f - >/dev/null 2>&1 <<EOF
+k apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata: {name: $FLAVOR}
@@ -63,7 +68,7 @@ echo
 say "=== a serving Deployment carrying the queue label ==="
 say "(this stands in for the Deployment KServe generates in Standard mode)"
 
-kubectl apply -f - >/dev/null 2>&1 <<EOF
+k apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -92,8 +97,8 @@ EOF
 # controller the review argued against would in fact be needed.
 SERVING_WL=""
 for _ in $(seq 60); do
-  n=$(kubectl -n "$NS" get workloads -o name 2>/dev/null | wc -l)
-  [ "$n" -ge 1 ] && { SERVING_WL=$(kubectl -n "$NS" get workloads -o name | head -1); break; }
+  n=$(k -n "$NS" get workloads -o name 2>/dev/null | wc -l)
+  [ "$n" -ge 1 ] && { SERVING_WL=$(k -n "$NS" get workloads -o name | head -1); break; }
   sleep 2
 done
 
@@ -109,7 +114,7 @@ say "Kueue created $SERVING_WL for the serving pod"
 echo
 say "=== a training Job asking for the same single GPU ==="
 
-kubectl apply -f - >/dev/null 2>&1 <<EOF
+k apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -139,13 +144,13 @@ sleep 20
 # ---------------------------------------------------------------- what the ledger says
 echo
 say "=== Kueue's own accounting ==="
-kubectl -n "$NS" get workloads -o custom-columns=\
+k -n "$NS" get workloads -o custom-columns=\
 NAME:.metadata.name,QUEUE:.spec.queueName,ADMITTED:.status.conditions[?\(@.type==\'Admitted\'\)].status \
   --no-headers 2>/dev/null | sed 's/^/    /'
 
-USED=$(kubectl get clusterqueue "$CQ" -o jsonpath='{.status.flavorsUsage[0].resources[0].total}' 2>/dev/null)
-ADMITTED=$(kubectl get clusterqueue "$CQ" -o jsonpath='{.status.admittedWorkloads}' 2>/dev/null)
-PENDING=$(kubectl get clusterqueue "$CQ" -o jsonpath='{.status.pendingWorkloads}' 2>/dev/null)
+USED=$(k get clusterqueue "$CQ" -o jsonpath='{.status.flavorsUsage[0].resources[0].total}' 2>/dev/null)
+ADMITTED=$(k get clusterqueue "$CQ" -o jsonpath='{.status.admittedWorkloads}' 2>/dev/null)
+PENDING=$(k get clusterqueue "$CQ" -o jsonpath='{.status.pendingWorkloads}' 2>/dev/null)
 
 echo
 say "ClusterQueue $CQ: used=${USED:-0} admitted=${ADMITTED:-0} pending=${PENDING:-0}"
