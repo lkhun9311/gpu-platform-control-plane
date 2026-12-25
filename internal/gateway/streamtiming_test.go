@@ -126,6 +126,37 @@ var _ = Describe("contentScanner", func() {
 		Entry("a comment and an event field", ": ping\n\nevent: message\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n", 1),
 	)
 
+	DescribeTable("reads an engine's failure and the end of the answer as a client would",
+		func(stream string, errored, ended bool) {
+			check := func(at string, cuts ...int) {
+				var s contentScanner
+				prev := 0
+				for _, c := range append(cuts, len(stream)) {
+					s.scan([]byte(stream[prev:c]))
+					prev = c
+				}
+				Expect([]bool{s.errored, s.ended}).To(Equal([]bool{errored, ended}), at)
+			}
+			check("whole")
+			for i := 1; i < len(stream); i++ {
+				check("cut", i)
+			}
+		},
+		Entry("an error event", "data: {\"error\": {\"message\": \"x\"}}\n\n", true, false),
+		Entry("an error after other keys", "data: {\"id\":\"a\",\"choices\":[{\"index\":0}],\"error\":{}}\n\n", true, false),
+		Entry("a null error", "data: {\"error\": null}\n\n", false, false),
+		Entry("an error object inside the answer's metadata", "data: {\"choices\":[{\"tool\":{\"error\":{\"code\":1}}}]}\n\ndata: [DONE]\n\n", false, true),
+		Entry("an error object inside metadata, then a real one", "data: {\"meta\":{\"error\":{}}}\n\ndata: {\"error\":{}}\n\n", true, false),
+		Entry("braces inside a string", "data: {\"a\":\"}{\",\"error\":{}}\n\n", true, false),
+		Entry("an event cut off mid-object, then an error", "data: {\"a\":{\n\ndata: {\"error\":{}}\n\n", true, false),
+		Entry("the end", "data: [DONE]\n\n", false, true),
+		Entry("the end, then an error", "data: [DONE]\n\ndata: {\"error\":{}}\n\n", false, true),
+		Entry("[DONE] as one line of a longer event, then an error", "data: [DONE]\ndata: x\n\ndata: {\"error\":{}}\n\n", true, false),
+		Entry("[DONE] as a later line of an event, then an error", "data: x\ndata: [DONE]\n\ndata: {\"error\":{}}\n\n", true, false),
+		Entry("[DONE] beside an empty data line", "data\ndata: [DONE]\n\n", false, false),
+		Entry("[DONE] with a comment and an id", ": ping\nid: 1\ndata: [DONE]\n\n", false, true),
+	)
+
 	It("does not allocate per chunk", func() {
 		var s contentScanner
 		chunk := []byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n")

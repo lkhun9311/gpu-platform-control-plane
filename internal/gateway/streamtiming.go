@@ -29,15 +29,19 @@ type contentScanner struct {
 	expect scanStep
 	// hasContent is set once the current event has shown a non-empty content value.
 	hasContent bool
-	// errored is set once an event with an "error" key whose value is an object has ended, and it stays set for the stream.
+	// errored is set once an event whose payload has a top-level "error" object has ended, and it stays set for the stream.
+	// Deeper ones are data the answer carries, such as a tool result, and not the engine's failure.
 	// Engines report a failure under the 200 they already sent this way, and end the stream properly after it.
 	// An error after [DONE] does not set it, because the answer had already ended.
 	errored bool
 	// errorKey is the same for the event still being read, half of which is nothing a client can parse.
 	errorKey bool
+	// depth is how many JSON objects and arrays the current event has open.
+	depth int
 	// ended is set once a [DONE] event has ended, doneLine once one of the current event's lines was [DONE], and donePos is how far the current line has matched it, -1 when it cannot.
-	ended, doneLine bool
-	donePos         int8
+	// moreData is set at an event's second data line, whose text a client joins to the first, so the payload is not [DONE].
+	ended, doneLine, hasData, moreData bool
+	donePos                            int8
 	// atLineStart and pendingCR carry line-ending state across chunks.
 	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
 	atLineStart, pendingCR bool
@@ -82,9 +86,14 @@ func (s *contentScanner) scan(b []byte) int {
 					done++
 				}
 				s.errored = s.errored || s.errorKey && !s.ended
-				s.ended = s.ended || s.doneLine
-				s.hasContent, s.errorKey, s.doneLine = false, false, false
+				s.ended = s.ended || s.doneLine && !s.moreData
+				s.hasContent, s.errorKey, s.doneLine, s.hasData, s.moreData = false, false, false, false, false
+				s.depth = 0
 				s.expect = stepNone
+			}
+			if s.field == int8(len("data")) {
+				// A line that is only the field's name is an empty data line.
+				s.moreData, s.hasData = s.moreData || s.hasData, true
 			}
 			s.doneLine = s.doneLine || int(s.donePos) == len(donePayload)
 			if s.inString {
@@ -102,6 +111,9 @@ func (s *contentScanner) scan(b []byte) int {
 			// The rest of a comment or another field's line is not payload.
 		case ch == dataPrefix[s.field]:
 			s.field++
+			if s.field == fieldData {
+				s.moreData, s.hasData = s.moreData || s.hasData, true
+			}
 		default:
 			s.field = fieldSkip
 		}
@@ -144,7 +156,7 @@ func (s *contentScanner) lex(ch byte) {
 			switch {
 			case s.isContentKey():
 				s.expect = stepColon
-			case s.keyLen == len("error") && string(s.key[:s.keyLen]) == "error":
+			case s.depth == 1 && s.keyLen == len("error") && string(s.key[:s.keyLen]) == "error":
 				s.expect = stepErrorColon
 			}
 		default:
@@ -158,8 +170,13 @@ func (s *contentScanner) lex(ch byte) {
 		}
 		return
 	}
-	if ch == ' ' || ch == '\t' {
+	switch ch {
+	case ' ', '\t':
 		return
+	case '{', '[':
+		s.depth++
+	case '}', ']':
+		s.depth--
 	}
 	switch {
 	case s.expect == stepColon && ch == ':':
