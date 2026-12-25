@@ -64,7 +64,8 @@ git -C "$work/repo" add -A
 git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
 
 # The lab's coordinates come from outside the repository, so a run here is given AWS's documentation account and no lab file.
-lab=(LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key GPUAAS_LAB_ENV=/nonexistent)
+lab=(LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key GPUAAS_LAB_ENV=/nonexistent
+  FAILOVER_STUDY_REOPENED=yes)
 
 session() {
   local name=$1 want=$2 out rc calls
@@ -93,6 +94,7 @@ session() {
   fi
 }
 
+session "of a closed study" "STUDY=failover is closed on EKS" FAILOVER_STUDY_REOPENED=
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 638" TTL_MINUTES=637
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes

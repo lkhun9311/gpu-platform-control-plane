@@ -61,6 +61,8 @@ FIELD_SBE=310
 
 case "$TARGET" in
   eks)
+    # The study ran on 2026-12-13, and its runner was found since to change a cluster in ways a rerun has to fix first.
+    [[ "${FAILOVER_STUDY_REOPENED:-}" == yes ]] || { echo "the failover study is closed on EKS (hack/serving-failover/README.md, Status)" >&2; exit 2; }
     [[ "${CONFIRM_CONTEXT:-}" == "$CONTEXT" ]] || { echo "CONFIRM_CONTEXT must repeat CONTEXT" >&2; exit 2; }
     [[ "$CONTEXT" != kind-* ]] || { echo "TARGET=eks with a kind context" >&2; exit 2; }
     OPERATOR_IMAGE=${OPERATOR_IMAGE:?TARGET=eks needs OPERATOR_IMAGE, the operator built from this commit}

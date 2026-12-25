@@ -215,6 +215,9 @@ done
 # The failover CPU preflight reads the cluster with jq and bounds each check with timeout, and gpu_up and the paid runner
 # parse with python3 on this host, so a missing tool refuses here and not after the cluster or the cards are billing.
 if [[ "${STUDY:-}" == failover ]]; then
+  # Refused here and not only by its runner, which starts after two cards are bought.
+  [[ "${FAILOVER_STUDY_REOPENED:-}" == yes ]] ||
+    die "STUDY=failover is closed on EKS (hack/serving-failover/README.md, Status)"
   for t in jq timeout python3; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=failover needs $t"
   done

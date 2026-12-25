@@ -1,7 +1,9 @@
 # Serving failover between two A10Gs: registration
 
-**Status: registered, not run on EKS.**
-Nothing here has been bought; the kind rehearsal is the only run so far, and it is not a result.
+**Status: run on EKS on 2026-12-13, and closed there since 2026-12-25.**
+The run and its verdict are in [runs/eks-session-20261213T065635Z](runs/eks-session-20261213T065635Z/README.md).
+A review of the runner after it found faults in how it changes and cleans up a cluster, so `run.sh` and `STUDY=failover` refuse EKS unless `FAILOVER_STUDY_REOPENED=yes` is set.
+Set it only after those are fixed; the kind rehearsal is not affected.
 
 ## What is asked
 
