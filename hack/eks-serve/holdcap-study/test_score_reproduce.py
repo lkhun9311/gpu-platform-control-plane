@@ -415,6 +415,19 @@ class CellCheckTest(unittest.TestCase):
         with open(os.path.join(HERE, "run.sh")) as f:
             self.assertIn('nvidia-smi --query-gpu=uuid,name,driver_version --format=csv,noheader >"$D/gpu.txt"', f.read())
 
+    def test_a_holdcap_cell_whose_contender_end_was_not_recorded_is_invalid(self):
+        def lose_end(r, _):
+            if r["tenant"] == score.CONTENDER:
+                r["clock"].pop("lastContentNanos", None)
+        self.r.edit_rows("851-HoldCap", lose_end)
+        self.r.sums(self.r.dir("851-HoldCap"))
+        self.assertTrue(any("unscorable" in w for w in self.check("851-HoldCap")), self.check("851-HoldCap"))
+
+    def test_an_off_cell_that_cannot_be_the_denominator_is_invalid(self):
+        self.r.edit_rows("852-Off", lambda r, k: r.update(httpStatus=0, errorKind="timeout") if r["tenant"] == P else None)
+        self.r.sums(self.r.dir("852-Off"))
+        self.assertTrue(any("denominator" in w for w in self.check("852-Off")), self.check("852-Off"))
+
     def test_the_runner_calls_it_after_every_cell(self):
         with open(os.path.join(HERE, "run.sh")) as f:
             self.assertIn('python3 "$HERE/cell_check.py" "$RD" "$name"', f.read())

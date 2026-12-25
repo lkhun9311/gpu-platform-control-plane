@@ -61,6 +61,30 @@ def absolute(seed: int, shared: score.Cell) -> tuple[bool, float, list[str]]:
     return slo and hc_p99 <= TOLERANCE_MS, hc_p99, lines
 
 
+def denominator_problem(off: score.Cell) -> str | None:
+    """Why the Off cell cannot be divided by, or None.
+
+    A denominator with failures read as infinite, or with premium requests not served, would make any finite shared p99
+    look like an improvement.
+    """
+    p99, served = premium(off)
+    if math.isfinite(p99) and p99 > 0 and served >= score_saved.PREMIUM_SERVED_MIN:
+        return None
+    return f"SharedOff premium p99 {p99} ms, served {served:.4f}"
+
+
+def unusable(c: score.Cell, seed: int, arm: str) -> list[str]:
+    """Why a valid cell still leaves its block void; raises Unscorable when a figure its lines need was not recorded.
+
+    A HoldCap cell that misses a line is an outcome and not listed here.
+    """
+    if ARMS[arm] == "HoldCap":
+        absolute(seed, c)
+        return []
+    problem = denominator_problem(c)
+    return [f"unusable as a denominator: {problem}"] if problem else []
+
+
 def block(seed: int, shared: score.Cell, off: score.Cell | None) -> tuple[str, list[str]]:
     """("ok" | "failed" | VOID, lines) for one block whose HoldCap cell is valid; off is None when it is not.
 
@@ -73,14 +97,12 @@ def block(seed: int, shared: score.Cell, off: score.Cell | None) -> tuple[str, l
     # An Off row whose content time was not recorded makes the denominator unreadable, which is the same state as an
     # invalid Off cell: R3 cannot be read, and the HoldCap lines above still stand.
     try:
-        off_p99, off_served = premium(off)
+        problem = denominator_problem(off)
+        off_p99, _ = premium(off)
     except Unscorable as exc:
         return ("failed" if not held else VOID), lines + [f"block {seed} R3 unusable: the Off cell is unreadable, {exc}"]
-    # A denominator with failures read as infinite, or with premium requests not served, would make any finite shared
-    # p99 look like an improvement, so the relative line refuses it instead.
-    if not (math.isfinite(off_p99) and off_p99 > 0 and off_served >= score_saved.PREMIUM_SERVED_MIN):
-        return ("failed" if not held else VOID), lines + [
-            f"block {seed} R3 unusable: SharedOff premium p99 {off_p99} ms, served {off_served:.4f}"]
+    if problem:
+        return ("failed" if not held else VOID), lines + [f"block {seed} R3 unusable: {problem}"]
     ratio = hc_p99 / off_p99
     lines.append(f"block {seed} {'ok ' if ratio <= RELATIVE_MAX else 'BAD'} R3 Shared / SharedOff premium p99 "
                  f"{hc_p99:.1f} / {off_p99:.1f} ms = {ratio:.3f} (at most {RELATIVE_MAX})")
