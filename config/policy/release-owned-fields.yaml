@@ -1,0 +1,114 @@
+# The fields the release API owns on an InferenceDeployment whose owner handed it the releases.
+#
+# The label platform.lkhun9311.github.io/release-owner=control-api is that hand-over (docs/superpowers/specs/2026-12-22-release-safety-design.md).
+# From then on what is served, and the record a rollback reads, change only through ModelReleaseService, which checks the expected release, names who asked and keeps the audit trail.
+# RBAC decides who may edit the object and not which fields, so a role that may edit the rest of it may edit these too unless admission says otherwise.
+#
+# Who is refused does not depend on how a request signed in: the rule holds for everyone in a tenant's namespace, platform administrators included, and the one exemption is named below.
+# A namespace is a tenant's when it carries the tenant label, which only administrators write, and the release API writes nowhere else.
+#
+# The exemption is this binding's subjects, so a cluster that runs the API under another ServiceAccount patches this one object and leaves the rules alone.
+# Its role grants nothing: it says who the release API is, and the right to update InferenceDeployments is granted where the API is deployed.
+# It is a ClusterRoleBinding because only those who administer RBAC may write one; a ConfigMap could be edited by whoever may edit its namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: inferencedeployment-release-writer
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: inferencedeployment-release-writer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: inferencedeployment-release-writer
+subjects:
+  # The identity services/control-api/deploy/ runs under.
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: release-owned-fields
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: platform.lkhun9311.github.io/tenant, operator: Exists}
+    # An update is matched when either the stored object or the new one carries the label, so taking it off is judged as well.
+    # An object without it never reaches the rules, not even while the binding above is missing.
+    objectSelector:
+      matchLabels:
+        platform.lkhun9311.github.io/release-owner: control-api
+    # A patch and a server-side apply arrive as one of these two operations.
+    # The status subresource is left out: a write there cannot change the spec or the metadata.
+    resourceRules:
+      - apiGroups: ["platform.lkhun9311.github.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["inferencedeployments"]
+  variables:
+    - name: label
+      expression: "'platform.lkhun9311.github.io/release-owner'"
+    # Whether the releases were the API's before this request, which is what decides whether its fields are held.
+    - name: owned
+      expression: "oldObject != null && oldObject.metadata.?labels[?variables.label].orValue('') == 'control-api'"
+    - name: marked
+      expression: "object.metadata.?labels[?variables.label].orValue('') == 'control-api'"
+    - name: releaseAPI
+      expression: >-
+        params.?subjects.orValue([]).exists(s, s.kind == 'ServiceAccount' &&
+        request.userInfo.username == 'system:serviceaccount:' + s.?namespace.orValue('') + ':' + s.name)
+    # Taking the releases back is a platform operator's decision, and RBAC names the operators on every cluster already.
+    # Nothing serves this verb: a role with every verb holds it, and the tenant role, which lists its verbs, does not.
+    - name: operator
+      expression: >-
+        authorizer.group('platform.lkhun9311.github.io').resource('inferencedeployments').namespace(request.namespace).name(request.name).check('handover').allowed()
+    - name: records
+      expression: >-
+        ['platform.lkhun9311.github.io/release', 'platform.lkhun9311.github.io/previous-release', 'platform.lkhun9311.github.io/release-operations']
+    - name: changed
+      expression: "variables.owned ? variables.records.filter(k, object.metadata.?annotations[?k] != oldObject.metadata.?annotations[?k]) : []"
+  validations:
+    - expression: "!variables.owned || variables.releaseAPI || object.spec.?model.?storageUri == oldObject.spec.?model.?storageUri"
+      message: "spec.model.storageUri belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
+      reason: Forbidden
+    - expression: "!variables.owned || variables.releaseAPI || object.spec.?image == oldObject.spec.?image"
+      message: "spec.image belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
+      reason: Forbidden
+    - expression: "!variables.owned || variables.releaseAPI || object.spec.?engine.?vllm.?modelRevision == oldObject.spec.?engine.?vllm.?modelRevision"
+      message: "spec.engine.vllm.modelRevision belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
+      reason: Forbidden
+    - expression: "variables.releaseAPI || variables.changed.size() == 0"
+      messageExpression: "'metadata.annotations ' + variables.changed.join(', ') + ': the release record is written by the release API only; make or undo a release with ModelReleaseService CreateRelease or RollbackRelease'"
+      message: "the release annotations are written by the release API only; make or undo a release with ModelReleaseService CreateRelease or RollbackRelease"
+      reason: Forbidden
+    # Without this the rules above would last only until the label is taken off.
+    # It does not exempt the release API, which never writes the label.
+    - expression: "!variables.owned || variables.marked || variables.operator"
+      message: "metadata.labels platform.lkhun9311.github.io/release-owner is taken off or changed by a platform operator only: it hands the releases to the release API, so release with ModelReleaseService or ask an operator to take them back"
+      reason: Forbidden
+    # A rollback trusts the record from the moment the object is marked, and nothing says who wrote one that was there before.
+    - expression: "variables.owned || !variables.marked || variables.operator || variables.records.all(k, !object.metadata.?annotations[?k].hasValue())"
+      message: "metadata.labels platform.lkhun9311.github.io/release-owner is set by a platform operator only on an object that already carries release annotations: remove the platform.lkhun9311.github.io/release, previous-release and release-operations annotations first, then release with ModelReleaseService"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: release-owned-fields
+spec:
+  policyName: release-owned-fields
+  paramRef:
+    name: inferencedeployment-release-writer
+    # Without the binding nobody is known to be the release API, so a marked object keeps what it serves until it is back.
+    parameterNotFoundAction: Deny
+  validationActions: ["Deny"]
