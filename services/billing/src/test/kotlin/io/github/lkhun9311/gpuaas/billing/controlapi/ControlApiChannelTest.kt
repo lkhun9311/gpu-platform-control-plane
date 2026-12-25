@@ -4,15 +4,24 @@ import io.github.lkhun9311.gpuaas.billing.batch.FakeControlApi
 import io.github.lkhun9311.gpuaas.billing.batch.RequireCredential
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
+import io.grpc.Attributes
+import io.grpc.EquivalentAddressGroup
 import io.grpc.InsecureServerCredentials
+import io.grpc.NameResolver
+import io.grpc.NameResolverProvider
+import io.grpc.NameResolverRegistry
 import io.grpc.Server
 import io.grpc.ServerCredentials
 import io.grpc.ServerInterceptors
 import io.grpc.Status
+import io.grpc.StatusOr
 import io.grpc.StatusRuntimeException
 import io.grpc.TlsServerCredentials
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -63,10 +72,11 @@ class ControlApiChannelTest {
     }
 
     private fun serve(credentials: ServerCredentials): String {
-        val s = NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0), credentials)
+        // Every address, as the control API's TLS port listens, so whichever one the client tries last answers it.
+        val s = NettyServerBuilder.forPort(0, credentials)
             .addService(ServerInterceptors.intercept(FakeControlApi(), required)).build().start()
         server = s
-        return "dns:///localhost:${s.port}"
+        return "$BOTH_LOOPBACKS:///localhost:${s.port}"
     }
 
     private fun props(target: String, caFile: String = "", plaintext: Boolean = false) = BillingProperties(
@@ -104,8 +114,6 @@ class ControlApiChannelTest {
     fun aControlApiSignedByAnotherCaIsRefused() {
         val target = serve("localhost")
         assertHandshakeRefused(props(target, pem("other.crt", authority().certificatePem())), "PKIX path")
-        // Without a CA file the JVM's trust store decides, and it does not know a private CA.
-        assertHandshakeRefused(props(target), "PKIX path")
     }
 
     @Test
@@ -118,9 +126,22 @@ class ControlApiChannelTest {
     @Test
     fun plaintextIsSpokenOnlyWhenAskedFor() {
         val target = serve(InsecureServerCredentials.create())
-        assertThatThrownBy { read(props(target)) }.isInstanceOf(StatusRuntimeException::class.java)
-            .hasMessageStartingWith("UNAVAILABLE")
+        assertThatThrownBy { read(props(target, pem("ca.crt", ca.certificatePem()))) }
+            .isInstanceOf(StatusRuntimeException::class.java).hasMessageStartingWith("UNAVAILABLE")
         assertThat(read(props(target, plaintext = true)).totals.requests).isZero()
+    }
+
+    /** A run that would fail at its first call says at startup which setting is missing instead. */
+    @Test
+    fun withoutACaBillingDoesNotStart() {
+        assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(props("dns:///localhost:1")) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("billing.control-api.ca-file").hasMessageContaining("plaintext=true")
+        val empty = pem("empty.crt", "")
+        assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(props("dns:///localhost:1", empty)) }
+            .hasMessageContaining("empty.crt")
+        assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(props("dns:///localhost:1", "$dir/none.crt")) }
+            .hasMessageContaining("none.crt")
     }
 
     @Test
@@ -156,5 +177,42 @@ class ControlApiChannelTest {
     fun aTokenBesideAPasswordIsRefusedRatherThanChosen() {
         assertThatThrownBy { BillingProperties.ControlApi("dns:///localhost:1", "billing", "pw", tokenFile = "/token") }
             .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("token-file")
+    }
+
+    private companion object {
+        const val BOTH_LOOPBACKS = "both-loopbacks"
+
+        /**
+         * Resolves to 127.0.0.1 and then ::1, whatever this machine's hosts file gives localhost.
+         * A channel tries every address and reports the last one's error, so a server on the first alone turned a
+         * refused handshake into a refused connection, and only on machines that name both.
+         */
+        val RESOLVER = object : NameResolverProvider() {
+            override fun isAvailable() = true
+            // Below the DNS resolver, so no other test's target lands here.
+            override fun priority() = 1
+            override fun getDefaultScheme() = BOTH_LOOPBACKS
+            override fun newNameResolver(target: URI, args: NameResolver.Args): NameResolver? {
+                if (target.scheme != BOTH_LOOPBACKS) return null
+                val authority = target.path.removePrefix("/")
+                val port = authority.substringAfterLast(':').toInt()
+                // A machine without IPv6 has no second address to try.
+                val addresses = listOf("127.0.0.1", "::1").map(InetAddress::getByName)
+                    .filter { NetworkInterface.getByInetAddress(it) != null }
+                return object : NameResolver() {
+                    override fun getServiceAuthority() = authority
+                    override fun shutdown() = Unit
+                    override fun start(listener: Listener2) = listener.onResult(
+                        ResolutionResult.newBuilder().setAttributes(Attributes.EMPTY).setAddressesOrError(
+                            StatusOr.fromValue(addresses.map { EquivalentAddressGroup(InetSocketAddress(it, port)) }),
+                        ).build(),
+                    )
+                }
+            }
+        }
+
+        init {
+            NameResolverRegistry.getDefaultRegistry().register(RESOLVER)
+        }
     }
 }

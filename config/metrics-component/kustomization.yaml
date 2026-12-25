@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+# The manager's metrics endpoint and the Service in front of it, for every overlay that installs the operator.
+#
+# These two files lived in config/default-no-webhook, so only `make deploy` had them.
+# config/operator, which Argo CD deploys, said it mirrored that overlay and carried neither:
+# the manager's default for --metrics-bind-address is 0, so the operator on every GitOps cluster served no metrics,
+# and the ServiceMonitor in config/prometheus selected a Service that did not exist.
+# A component, because kustomize refuses a resource file outside the overlay that names it.
+resources:
+  - metrics_service.yaml
+
+patches:
+  # [METRICS] The following patch will enable the metrics endpoint using HTTPS and the port :8443.
+  # More info: https://book.kubebuilder.io/reference/metrics
+  - path: manager_metrics_patch.yaml
+    target:
+      kind: Deployment

@@ -198,6 +198,12 @@ session "a different train.py" "not the approved" APPROVED_TRAIN_SHA256="$(print
 session "an unknown arm" "names warm-up, which is not an arm" TRAIN_ARMS="pass warm-up"
 session "no arm" "names no arm" TRAIN_ARMS=" "
 session "a deadline too short for the waits" "needs TTL_MINUTES of at least" TTL_MINUTES=120
+# Bash arithmetic evaluates an expression where awk reads its leading number, so the TTL is whole minutes or nothing.
+# Mutation that turns it red: drop the session's check of TTL_MINUTES.
+# Bash reads 08 as an octal number it cannot parse, which would end the session after its cluster is built.
+# Mutation that turns it red: accept a leading zero.
+session "a sync wait with a leading zero" "DEPLOY_SYNC_WAIT and DEPLOY_SYNC_POLL are whole seconds, not '08' and '15'" DEPLOY_SYNC_WAIT=08
+session "a TTL written as an expression" "TTL_MINUTES must be a whole number of minutes, not '400-100'" TTL_MINUTES=400-100
 session "with SERVE" "would buy GPUs in two groups" SERVE=yes
 session "with STUDY" "would buy GPUs in two groups" STUDY=holdcap
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
@@ -435,7 +441,47 @@ trace="$repo/hack/eks-serve/holdcap-study/diagnostic/trace-off-1.jsonl"
 cp "$trace" "$work/trace.bak" && echo '{}' >>"$trace"
 session "gpucase: a pool trace that does not match its digest" "the diagnostic traces do not match their SHA256SUMS" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The runner splits GPUCASE_PHASES on any whitespace, so every check before the purchase must read the same words.
+# A newline, a tab or a doubled space around a phase once hid it from the preflight and from the single-phase ceiling,
+# which matched it between single spaces or read the first line only, while the runner still ran it.
+# Mutation that turns them red: read the list with `read -r -a`, or match pool between spaces, in any one place.
+for sep in nl tab sp; do
+  case "$sep" in
+    nl) list=$'\npool\n' ;;
+    tab) list=$'\tpool\t' ;;
+    sp) list='  pool  ' ;;
+  esac
+  session "gpucase: the pool study written with $sep around it, a trace off its digest" \
+    "the diagnostic traces do not match their SHA256SUMS" \
+    TRAIN= STUDY=gpucase GPUCASE_PHASES="$list" TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+done
 cp "$work/trace.bak" "$trace"
+for sep in nl tab sp; do
+  case "$sep" in
+    nl) list=$'\ntriton' ;;
+    tab) list=$'\t\ttriton' ;;
+    sp) list='  triton  ' ;;
+  esac
+  session "gpucase: Triton alone written with $sep around it" "is above the registered cap of \$15 for triton" \
+    TRAIN= STUDY=gpucase GPUCASE_PHASES="$list" TTL_MINUTES=500 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  # The minutes, the NAT data and the total are the plain list's, to the cent.
+  name="gpucase: the pool study written with $sep around it"
+  session "$name" "does not exist" \
+    TRAIN= STUDY=gpucase GPUCASE_PHASES="${list//triton/pool}" TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  grep -qF "STUDY=gpucase: deadline-bound total \$14.62 for pool: 2 cards for 229 min at the \$0.80 gate \$6.11, the cluster for 340 min \$2.06, NAT data 109.3 GB \$6.45, within the case's cap of \$25" "$work/$name/session.log" &&
+    ok "$name: the plain list's total" ||
+    bad "$name: not the plain list's total: $(grep -i 'deadline-bound' "$work/$name/session.log" | head -1)"
+done
+# Two phases on two lines are both counted, and a list of nothing but whitespace buys cards for no phase.
+session "gpucase: routing and routing2x2 on two lines" "names both routing and routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=$'routing\nrouting2x2' TTL_MINUTES=700 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: a list of whitespace" "GPUCASE_PHASES names no phase" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=$' \n\t ' TTL_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The list is parsed once, and the runner gets those words, so nothing after the parse reads the raw value.
+reads="$(grep -c '\${GPUCASE_PHASES' "$repo/hack/eks-gitops-session.sh")"
+((reads == 1)) && ok "the session reads GPUCASE_PHASES once" || bad "the session reads GPUCASE_PHASES $reads times, not once"
+grep -q '^ *export GPUCASE_PHASES="\${GPUCASE_PHASE_LIST\[\*\]}"' "$repo/hack/eks-gitops-session.sh" &&
+  ok "the runner gets the parsed words" || bad "the session does not hand the runner the parsed words"
 # A lower cap may be set for one session, a higher one is the owner's to register.
 session "gpucase: a cap above the case's" "GPUCASE_COST_CAP may lower the case's \$25, not raise it" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=300 GPUCASE_COST_CAP=30 TRITON_CHECK_FILE="$work/triton-pass.txt"

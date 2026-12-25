@@ -1,0 +1,13 @@
+# Two card types and two racks: one worker for each pair, so a rack-level domain of one type is one node of four cards.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+- role: worker
+  labels: {card-type: a, rack: a-r1}
+- role: worker
+  labels: {card-type: a, rack: a-r2}
+- role: worker
+  labels: {card-type: b, rack: b-r1}
+- role: worker
+  labels: {card-type: b, rack: b-r2}

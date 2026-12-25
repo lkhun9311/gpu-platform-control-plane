@@ -80,9 +80,11 @@ Run it:
 
 ```bash
 ./hack/m6-kind-e2e.sh
-# evidence is written to hack/m6-e2e-evidence.log
+# each run writes its transcript to a new directory under tmp/m6-kind-e2e/ and prints the path
+# hack/m6-e2e-evidence.log is the committed one; a run that passed prints the cp that replaces it
+# a cluster named m6-e2e that the run did not create is refused; REUSE_CLUSTER=1 installs into it
 # tear down when done:
-kind delete cluster --name platform
+kind delete cluster --name m6-e2e
 ```
 
 ## Observed evidence

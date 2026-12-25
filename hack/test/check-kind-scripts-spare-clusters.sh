@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the stub bodies are written literally; they expand when the stubs run
 # Runs every hack/ script that creates a kind cluster against stubs in which its cluster name is already taken by
-# someone else, and checks that none of them deletes it (issue #702).
+# someone else, and checks that none of them deletes it (issue #702) or writes to it.
 # Each script stops as a setup failure, at its own refusal or at a stubbed step, and its cleanup then runs.
 # A script that deleted by name, before create or in its cleanup, makes a kind delete or docker rm call here.
+# A script that took the cluster over makes a kind load call or a kubectl call that changes something.
 #
 # The scripts run in a committed copy of the tree, with kind, docker, kubectl, make, go, kustomize, helm and curl
 # stubbed, so no cluster, image or network is touched.
@@ -29,8 +30,8 @@ SCRIPTS=(
   hack/test/rehearse-m5c-failures.sh hack/test/rehearse-m5c-matrix.sh hack/test/rehearse-prospective-admission.sh
   hack/test/rehearse-train-session.sh hack/usage-ledger-kind.sh hack/gateway-alert-delivery.sh hack/gpu-alert-delivery.sh
   hack/tracing-kind.sh hack/kserve-backend-kind.sh hack/test/rehearse-four-gpu.sh hack/eks-serve/gpu-case/rehearse-triton-kind.sh
-  hack/e2e-kind/run.sh hack/control-api-tracing-kind.sh hack/engine-weight-cache-kind.sh
-  hack/model-release/grpc-rehearse-kind.sh
+  hack/e2e-kind/run.sh hack/control-api-tracing-kind.sh hack/engine-weight-cache-kind.sh hack/argo-revert-drill.sh
+  hack/billing-e2e-kind.sh hack/model-release/grpc-rehearse-kind.sh hack/m1-m4-kind-e2e.sh hack/m6-kind-e2e.sh "hack/slo-autoscaling.sh up"
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
@@ -38,12 +39,14 @@ SCRIPTS=(
 # its target and work directory are pinned so a caller's E2E_CONTEXT or E2E_WORK cannot take it elsewhere.
 declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engine-weight-cache-kind.sh]=CLUSTER=weight-cache
   [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
+  [hack/billing-e2e-kind.sh]=MIN_AVAIL_GIB=0
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work"
-  [hack/model-release/grpc-rehearse-kind.sh]=MIN_FREE_GIB=0)
+  [hack/argo-revert-drill.sh]=MIN_AVAIL_GIB=0 [hack/model-release/grpc-rehearse-kind.sh]=MIN_FREE_GIB=0)
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.
+# The GitOps revert drill gates on free memory too, which the stubbed kind never uses.
 # The gRPC release rehearsal gates on free memory too.
 : >"$TMP/chart.tgz"
 
@@ -53,9 +56,9 @@ EXEMPT=(
   hack/serving-release.sh                # its own ownership mark, checked by check-serving-release-cluster.sh
   hack/model-release/rehearse-kind.sh    # the same ownership mark, checked by check-model-release-cluster.sh
   hack/aibrix-lane2.sh hack/llmd-kv-lab.sh  # down deletes only a cluster carrying the owner ConfigMap up made
-  hack/drill/setup.sh hack/slo-autoscaling.sh  # delete only in a teardown or down subcommand a person runs
+  hack/drill/setup.sh                    # deletes only in a teardown a person runs
+  hack/slo-autoscaling.sh                # up is run above; down is a subcommand a person runs
   hack/fragmentation-cluster.sh          # up is run above; down is a subcommand a person runs
-  hack/m1-m4-kind-e2e.sh hack/m6-kind-e2e.sh  # create when the name is free and never delete
   hack/test/rehearse-bringup.sh          # the cluster is made by the span it runs; it deletes through kind-owned
   hack/m5c-gpu-session.sh hack/queuelab-gpu-session.sh  # write user-data for a fresh cloud instance
   hack/lib/kind-owned.sh hack/test/check-kind-owned.sh hack/test/check-serving-release-cluster.sh
@@ -74,7 +77,8 @@ mkdir -p "$R" "$TMP/stubs"
 names() { printf '%s\n' a10g-gw ckpt control-api partial rst rstnfs gpucase hcstudy prefixroute frag gwlimit gwshared \
   gie-epp gpufault platform m7-evidence mlops ddp netdiag rstlife krs stranded takeover-drill tenant-attack tenantlab \
   kueue-gitops m5b-arms-rehearse m5c-rehearse m5c-fail-rehearse m5c-matrix-rehearse prospective-rehearse train-session \
-  usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check weight-cache; }
+  usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check weight-cache \
+  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e; }
 # kind lists every name and refuses to create a taken one, as the real kind does.
 # With RACE=1 it lists none until the script asks to create, as if another run took the name in between.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kind $*" >>"$CALLS"' \
@@ -103,12 +107,14 @@ for t in make kustomize helm curl; do
 done
 chmod +x "$TMP"/stubs/*
 names >"$TMP/names"
-# control-api-kind.sh builds through ./gradlew, which PATH does not reach, so the copy's wrapper is a stub too.
-# It is committed in the copy, so the scripts that refuse a dirty tree still see a clean one.
+# control-api-kind.sh and billing-e2e-kind.sh build through ./gradlew, which PATH does not reach, so the copy's
+# wrappers are stubs too.
+# They are committed in the copy, so the scripts that refuse a dirty tree still see a clean one.
 # The gRPC release rehearsal reads its client's java and class path from the wrapper, so for that task it prints both.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' \
   'case "$*" in *cliCommand*) printf "%s\n" /bin/true stub.jar ;; esac' 'exit 0' >"$R/services/control-api/gradlew"
-chmod +x "$R/services/control-api/gradlew"
+cp "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
+chmod +x "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 git -C "$R" -c user.name=t -c user.email=t@t commit -qam "stub gradlew"
 mkdir -p "$R/bin"
 cp "$TMP"/stubs/* "$R/bin/"
@@ -130,11 +136,23 @@ while IFS= read -r f; do
 done < <(cd "$REPO" && git ls-files --cached --others --exclude-standard -- 'hack/*.sh')
 ok "every script that creates or deletes a kind cluster is run here or exempt"
 
+# What counts as writing to the cluster: loading an image into it, or a kubectl verb that changes an object.
+WRITES='^kind load |^kubectl( .*)? (apply|create|patch|delete|replace|set|scale|label|annotate|taint|cordon|drain|edit|expose|run|cp|exec)( |$)'
+# The pattern is tried on both shapes of a call, because one that missed the verb right after kubectl passed every script.
+for w in "kubectl delete ns demo" "kubectl --context kind-x -n demo apply -f -" "kind load docker-image a --name b"; do
+  [[ "$w" =~ $WRITES ]] || bad "the write pattern does not see: $w"
+done
+for r in "kubectl get pods -n demo" "kubectl --context kind-x version" "kind get clusters"; do
+  [[ "$r" =~ $WRITES ]] && bad "the write pattern takes a read for a write: $r"
+done
+ok "the write pattern sees a verb with and without options before it and passes reads"
 # Two cases per script: the name is listed as taken, and the name is taken in a race, after the script's own check.
 for race in 0 1; do
   case $race in 0) what="a listed name" reached='^kind get clusters\|^kind create' ;; 1) what="a name lost in a race" reached='^kind create' ;; esac
   for entry in "${SCRIPTS[@]}"; do
     read -r script args <<<"$entry"
+    # ONLY names one script to run, for looking at one failure; the full list is what the gate runs.
+    if [ -n "${ONLY:-}" ] && [ "$ONLY" != "$script" ]; then continue; fi
     if [ "$race" = 1 ] && [[ $RACE_SKIP == *" $script "* ]]; then echo "not run: $script, $what (see RACE_SKIP)"; continue; fi
     calls=$TMP/calls-$race-${script//\//_}
     : >"$calls"
@@ -148,6 +166,10 @@ for race in 0 1; do
       HOME="$TMP/home" KUBECONFIG="$TMP/kubeconfig" EXDIR="$TMP/ex-$race-${script//\//_}" TMPDIR="$TMP" \
       timeout -k 5 60 bash "$script" $args) >"$calls.out" 2>&1 </dev/null || rc=$?
     removals=$(grep -c '^kind delete\|^docker rm' "$calls" || true)
+    # A read is allowed: several scripts look at the cluster they found before they refuse it.
+    writes=$(grep -cE "$WRITES" "$calls" || true)
+    # A refused run must leave every committed transcript as it was: four scripts emptied theirs as their first act.
+    logs=$(git -C "$R" status --porcelain --untracked-files=no -- 'hack/*.log' | tr '\n' ';')
     if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
       bad "$script, $what: did not stop within 60s: $(tail -3 "$calls.out" | tr '\n' ';')"
     elif [ "$rc" = 0 ]; then
@@ -157,8 +179,12 @@ for race in 0 1; do
       bad "$script, $what: stopped before its cluster step: $(tail -3 "$calls.out" | tr '\n' ';')"
     elif [ "$removals" != 0 ]; then
       bad "$script, $what: deleted a cluster it did not create: $(grep '^kind delete\|^docker rm' "$calls" | tr '\n' ';')"
+    elif [ -n "$logs" ]; then
+      bad "$script, $what: changed a committed transcript: $logs"
+    elif [ "$writes" != 0 ]; then
+      bad "$script, $what: wrote to a cluster it did not create: $(grep -E "$WRITES" "$calls" | head -3 | cut -c1-160 | tr '\n' ';')"
     else
-      ok "$script, $what: stopped (exit $rc) and deleted nothing"
+      ok "$script, $what: stopped (exit $rc), deleted nothing, wrote nothing and left the committed transcripts alone"
     fi
   done
 done

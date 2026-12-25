@@ -4,6 +4,12 @@
 resource "aws_s3_bucket" "state" {
   bucket = var.state_bucket_name
   tags   = var.tags
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_versioning" "state" {
@@ -19,6 +25,12 @@ resource "aws_kms_key" "state" {
   enable_key_rotation     = true
   deletion_window_in_days = 7
   tags                    = var.tags
+
+  # The bootstrap root holds what stops spending when a session cannot, so no destroy of the root may take this along.
+  # A plan that would remove it fails instead, which also stops a rename that Terraform could only do by replacing it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_kms_alias" "state" {

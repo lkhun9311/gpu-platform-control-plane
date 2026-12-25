@@ -65,7 +65,9 @@ teardown() {
 }
 die() {
   log "FAILED at: $*"
-  if [ -n "$CREATED" ]; then
+  # CREATED is set before the create and stays set when the create lost a race.
+  # The marker is written only by a create that succeeded, so without it the signal would go to someone else's cluster.
+  if [ -n "$CREATED" ] && [ -f "$KO_MARK" ]; then
     # SIGQUIT makes the JVM print every thread's stack to its log, which says what a hung call was waiting on.
     k -n "$CNS" exec deploy/control-api -- kill -3 1 >/dev/null 2>&1 && sleep 2
     { k -n "$NS" logs deploy/gateway --tail=100; k -n "$CNS" logs deploy/control-api --tail=2000; k get pods -A -o wide; } \

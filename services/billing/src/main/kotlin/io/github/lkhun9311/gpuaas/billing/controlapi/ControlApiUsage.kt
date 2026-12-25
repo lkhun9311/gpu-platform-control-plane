@@ -21,15 +21,20 @@ import io.grpc.Metadata
 import io.grpc.TlsChannelCredentials
 import io.grpc.stub.MetadataUtils
 import java.io.File
+import java.security.cert.CertificateFactory
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Component
 
 @Configuration
 class ControlApiChannelConfig {
+
+    private val log = LoggerFactory.getLogger(javaClass)
+
     /**
      * TLS that verifies the control API's chain and that its certificate names the target's host.
      * The channel connects lazily, so a context that never rates never dials.
@@ -42,9 +47,19 @@ class ControlApiChannelConfig {
             "billing.control-api.plaintext is on and ca-file names ${api.caFile}; set one of them"
         }
         val credentials = if (api.plaintext) {
+            log.warn("the control API at {} is called in plaintext, for local development", api.target)
             InsecureChannelCredentials.create()
         } else {
-            TlsChannelCredentials.newBuilder().apply { if (api.caFile.isNotBlank()) trustManager(File(api.caFile)) }.build()
+            // Said here, because a missing CA would otherwise surface as an UNAVAILABLE at the first call of a nightly run.
+            require(api.caFile.isNotBlank()) {
+                "billing calls the control API over TLS and has no CA to verify it with: set billing.control-api.ca-file " +
+                    "(BILLING_CONTROL_API_CA_FILE), or billing.control-api.plaintext=true for local development"
+            }
+            val ca = File(api.caFile)
+            check(ca.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificates(it) }.isNotEmpty()) {
+                "billing.control-api.ca-file ${api.caFile} holds no certificate"
+            }
+            TlsChannelCredentials.newBuilder().trustManager(ca).build()
         }
         return Grpc.newChannelBuilder(api.target, credentials).build()
     }
@@ -146,4 +161,6 @@ private fun UsageRecord.toRow() = MeteredRow(
     outputTokens = outputTokens,
     endedAt = endedAt.toInstant(),
     outcome = outcome,
+    // A control API older than the accuracy field sends nothing, which must read as no count rather than as exact.
+    accuracy = accuracy.ifEmpty { null },
 )

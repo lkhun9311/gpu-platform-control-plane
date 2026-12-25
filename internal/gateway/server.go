@@ -690,6 +690,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.traceOf(span)
 	span.SetAttributes(boundedString("gateway.request_id", rid))
 	ut.identify(rid)
+	ut.traceOf(span.SpanContext())
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)
@@ -937,6 +938,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer pl.abandon()
 	defer lease.Release()
 	if !ok {
+		// The picker or the in-flight cap refused, so no backend is asked and the head's bucket gets its tokens back.
+		// A reservation needs nothing here, because the deferred release above already returns it.
+		refundAdmission(admitter, meta, targets[0], reason, start)
 		return
 	}
 	targets = pl.targets
@@ -1167,7 +1171,7 @@ func reportObserved(w http.ResponseWriter, admitter Admitter, targets []*Backend
 }
 
 // responseHooks returns what releases the reservation as the response passes: at the first body byte, or, for a
-// reservation held until first content, at the first complete content event.
+// reservation held until the engine is generating, at the first complete event carrying a generated delta.
 func responseHooks(r *http.Request, tr *requestTrace, res *reservation) (func(), func([]byte)) {
 	if res == nil || !res.onContent {
 		return tr.release(res), nil
@@ -1178,9 +1182,10 @@ func responseHooks(r *http.Request, tr *requestTrace, res *reservation) (func(),
 	// Without the client's header, Go's transport negotiates compression on its own and hands the proxy a decoded
 	// body.
 	r.Header.Del("Accept-Encoding")
-	// Released at the first complete content event instead, seen by a watcher of its own rather than by streamTiming.
+	// Released at the first complete event carrying a generated delta instead, seen by a watcher of its own rather than by streamTiming.
 	// That watcher fires at the write, is not gated on status or content type, and released the arms already measured, so moving the release onto the stricter flush-time detector would change an admission behaviour, not just a measurement.
-	var cw contentWatcher
+	// It also counts reasoning and tool-call deltas, which streamTiming's first content does not.
+	var cw deltaWatcher
 	release := tr.release(res)
 	return nil, func(b []byte) {
 		if cw.observe(b) {

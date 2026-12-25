@@ -42,7 +42,7 @@ billing:
     password: ${BILLING_CONTROL_API_PASSWORD:}
     stream-deadline: ${BILLING_STREAM_DEADLINE:5m}
     call-deadline: ${BILLING_CALL_DEADLINE:10s}
-    # The CA that signed the control API's certificate; empty leaves it to the JVM's trust store.
+    # The PEM CA that signed the control API's certificate; billing does not start without it.
     ca-file: ${BILLING_CONTROL_API_CA_FILE:}
     # Local development only: the credentials then cross the network unencrypted.
     plaintext: ${BILLING_CONTROL_API_PLAINTEXT:false}
@@ -58,3 +58,5 @@ billing:
     # Above the CronJob Pod's activeDeadlineSeconds (1800 s), so a STARTED execution this old has no live runner.
     # StaleAfterDeadlineTest reads both and fails unless this exceeds that by 5 minutes.
     stale-after: ${BILLING_RUN_STALE_AFTER:40m}
+    # How far back a scheduled run rates again the windows an earlier run left not final; 0 turns it off.
+    retry-open-for: ${BILLING_RUN_RETRY_OPEN_FOR:7d}

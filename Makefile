@@ -303,6 +303,8 @@ GOVULNCHECK_VERSION ?= v1.8.0
 # when it drifts. It drifted once already: this line sat at 1.9.8 while the roots moved to
 # `required_version = ">= 1.10"` for use_lockfile, and `make infra-validate` refused every root in CI.
 TERRAFORM_VERSION ?= 1.16.0
+# From the release's terraform_$(TERRAFORM_VERSION)_SHA256SUMS; a version bump changes both lines.
+TERRAFORM_SHA256 ?= 41d05b927aa174f15d1228c4eba832a323b716c68b415ef5a00179f46cc602d3
 ACTIONLINT_VERSION ?= v1.7.7
 # The release tarball's sha256, from that release's sha256sums.txt, so a replaced asset fails the download.
 PROMETHEUS_VERSION ?= 2.55.1
@@ -388,8 +390,10 @@ $(TERRAFORM): $(LOCALBIN)
 	@# existing bin/terraform at 1.9.8, so `make infra-validate` kept refusing every root locally while CI --
 	@# which starts with an empty bin/ -- passed.
 	@"$(TERRAFORM)" version 2>/dev/null | head -1 | grep -qx "Terraform v$(TERRAFORM_VERSION)" || { \
+		set -e; \
 		echo "Downloading terraform $(TERRAFORM_VERSION)"; \
 		curl -fsSL "https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_linux_amd64.zip" -o "$(LOCALBIN)/terraform.zip"; \
+		echo "$(TERRAFORM_SHA256)  $(LOCALBIN)/terraform.zip" | sha256sum -c --quiet -; \
 		unzip -o "$(LOCALBIN)/terraform.zip" -d "$(LOCALBIN)" >/dev/null; \
 		rm -f "$(LOCALBIN)/terraform.zip"; \
 	}
@@ -411,6 +415,29 @@ $(PROMTOOL): $(LOCALBIN)
 .PHONY: gateway-monitoring
 gateway-monitoring: promtool ## Check the gateway's alert rules with promtool, and run their firing and resolved tests.
 	PROMTOOL="$(PROMTOOL)" ./hack/check-gateway-monitoring.sh
+
+.PHONY: monitoring
+monitoring: promtool gateway-monitoring ## Check every alert rule file, the rule tests and both dashboards.
+	@# These three checks existed and no target or workflow ran them, so a renamed metric or a broken GPU alert
+	@# expression reached main with every gate green.
+	PROMTOOL="$(PROMTOOL)" ./hack/check-gpu-monitoring.sh
+	@# The dashboard is named, so a DASH left in the environment cannot point this check at another file.
+	DASH=config/prometheus/operator_dashboard.json PROMTOOL="$(PROMTOOL)" ./hack/check-dashboard.sh
+	@# PROM is cleared, so the rules check asks no running Prometheus and the gate stays offline.
+	env -u PROM PROMTOOL="$(PROMTOOL)" ./hack/check-prometheus-rules.sh
+	@# A check that is wired in and cannot fail is the state this target replaces, so each one is broken once.
+	PROMTOOL="$(PROMTOOL)" bash hack/test/check-monitoring-gate.sh
+	@# The evidence verifiers' self-tests passed on any refusal, and nothing ran them either.
+	bash hack/test/check-evidence-self-tests.sh
+
+# A second prerequisite line and not an edit of the long one below, which open pull requests also change.
+infra-validate: monitoring
+
+.PHONY: gitops-monitoring
+gitops-monitoring: kustomize ## Check by rendering that the operator Argo CD deploys can be scraped and that no Application path renders into the placeholder namespace.
+	@# hack/check-webhook-overlay.sh ran from no target, and had stopped starting once the render outgrew one argument.
+	@# This runs it for both overlays, and holds the GitOps operator to the manager and metrics Service of config/default.
+	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-gitops-monitoring.sh
 
 .PHONY: actionlint
 actionlint: $(ACTIONLINT) ## Download actionlint locally if necessary.
@@ -448,14 +475,14 @@ shell-check: ## Parse every shell script under hack/, oss/ and .githooks/.
 		hack/test/spot-lifecycle/bin/aws hack/test/spot-lifecycle/bin/git hack/test/spot-lifecycle/bin/sleep \
 		hack/test/spot-lifecycle/golden/*/user-data*.sh \
 		hack/test/teardown-replay/*.sh hack/test/teardown-replay/bin/aws \
-		hack/eks-serve/holdcap-study/*.sh hack/eks-serve/prefix-route-study/*.sh hack/slurm-ec2/*.sh hack/slurm-ec2/gpuhc-ec2.sh hack/slurm-ec2/rehearsal-nvidia-smi \
+		hack/eks-serve/holdcap-study/*.sh hack/eks-serve/prefix-route-study/*.sh hack/eks-integration/*.sh hack/slurm-ec2/*.sh hack/slurm-ec2/gpuhc-ec2.sh hack/slurm-ec2/rehearsal-nvidia-smi \
 		oss/*/*/*.sh .githooks/*.sh .githooks/commit-msg .githooks/pre-push; do \
 		[ -f "$$f" ] || continue; \
 		bash -n "$$f" || { echo "shell-check: $$f does not parse" >&2; fail=1; }; \
 	done; \
 	for f in hack/test/spot-lifecycle/*.py hack/serving-stub/*.py hack/serving-release/*.py hack/eks-serve/holdcap-study/*.py hack/eks-serve/prefix-route-study/*.py \
 		experiments/distributed-partial-placement/*.py experiments/cpu-ddp/*.py \
-		experiments/multi-pod-ddp/*.py experiments/gateway-replica-limit/*.py experiments/mlops-lineage/*.py experiments/mlops-w2/*.py hack/slurm-ec2/*.py hack/test/slurm-ec2/aws \
+		experiments/multi-pod-ddp/*.py experiments/gateway-replica-limit/*.py experiments/mlops-lineage/*.py experiments/mlops-w2/*.py hack/slurm-ec2/*.py hack/test/slurm-ec2/aws hack/billing-e2e-kind/*.py hack/eks-integration/*.py \
 		oss/*/*/*.py; do \
 		[ -f "$$f" ] || continue; \
 		python3 -m py_compile "$$f" || { echo "shell-check: $$f does not compile" >&2; fail=1; }; \
@@ -468,13 +495,21 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	@# Both suites existed and nothing ran them: compiling a scorer says it parses, not that its rules read their input.
 	cd hack/eks-serve/holdcap-study && python3 -m unittest test_score
 	cd hack/eks-serve/prefix-route-study && python3 -m unittest test_score
+	cd hack/sched-policy && python3 -m unittest test_score
 	python3 -m unittest experiments/distributed-partial-placement/test_analyze.py
 	python3 -m unittest experiments/multi-pod-ddp/test_analyze.py
 	python3 -m unittest experiments/multi-gpu-throughput/test_analyze.py
 	python3 -m unittest experiments/gateway-replica-limit/test_score.py
 	python3 -m unittest hack/gateway-ha/test_score.py
 	python3 -m unittest experiments/mlops-lineage/test_score.py
+	python3 -m unittest experiments/checkpoint-resume/test_score.py
+	python3 -m unittest hack/slo-autoscaling/test_analyze.py
+	cd hack/gie-epp && python3 -m unittest test_score
 	python3 -m unittest hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
+	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py
+	python3 -m unittest hack/eks-integration/test_judge_trace.py hack/eks-integration/test_judge_ha.py hack/eks-integration/test_judge_linger.py hack/eks-integration/test_judge_redis.py hack/eks-integration/test_client_keeps_up.py
+	@# The billing fault harness's scorers and its long-stream check; the last builds cmd/benchharness, so it runs here, where Go is set up.
+	cd hack/billing-e2e-kind && python3 -m unittest test_long_streams test_repeat test_score_cells test_summarize_reps
 	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py hack/eks-serve/gpu-case/test_score_triton_isolate.py \
 		hack/eks-serve/gpu-case/test_bench_client_patch.py hack/eks-serve/gpu-case/test_score_triton.py
 	@# W2's split rules, parser, metrics and gate need no third-party package, so they run here with the rest.
@@ -502,24 +537,38 @@ sweeper-tests: ## Run the termination sweeper's tests, which pin what it termina
 	python3 -m unittest infra/aws/bootstrap/sweeper/test_sweeper.py
 	@# The session reaper deletes a cluster on a lease's word, so what it deletes and what it refuses are pinned the same way.
 	python3 -m unittest infra/aws/bootstrap/reaper/test_reaper.py
+	@# Both live in the bootstrap root, and a runbook destroyed that root at its end and again from its kill switch.
+	bash hack/test/check-bootstrap-is-kept.sh
 
 .PHONY: workload-tests
 workload-tests: ## Run train.py's backend and device selection tests and experiment C's bench arithmetic, without torch or a GPU.
 	python3 -m unittest experiments/cpu-ddp/test_train.py
 	python3 -m unittest experiments/multi-gpu-throughput/test_allreduce_bench.py experiments/multi-gpu-throughput/test_ddp_step_bench.py
+	@# Kept here and not on the long harness line, which open pull requests also change.
+	@# Seven cluster probes acted on whatever kubectl context was current, and nothing ran them against a stub.
+	bash hack/test/check-probes-name-their-cluster.sh
 
 .PHONY: session-refusals
 session-refusals: ## Check what gpu-session.sh refuses before it spends anything.
 	@# bash -n cannot see a deleted guard, and deleting all three left every other check green.
 	./hack/gpu-session-refusals-test.sh
+	@# Three runners recorded a lost launch they had just terminated as nothing launched, and no test ran their cleanup.
+	bash hack/test/check-lost-launch-record.sh
+	@# The README count gate took a skipped test for an executed one, and only the real suite ever reached it.
+	bash hack/test/check-control-api-test-count.sh
+	@# Two more runners had the same kind of test and no target ran it; both drive their session against a fake aws.
+	bash hack/gpu-kit-session-test.sh
+	bash hack/version-readiness-session-test.sh
 
 .PHONY: session-manifest
 session-manifest: ## Check that a campaign leaves an attempt history.
 	@# Deleting the whole manifest block left every other check green, refusals test included.
 	./hack/gpu-session-manifest-test.sh
+	@# A deadline registered just before a later step failed was left behind, and the teardown then counted it as a leftover.
+	bash hack/test/check-gpu-deadline-is-released.sh
 
 .PHONY: spot-lifecycle
-spot-lifecycle: ## Replay every paid runner against recording stubs and diff the call transcripts.
+spot-lifecycle: kustomize ## Replay every paid runner against recording stubs and diff the call transcripts.
 	@# Four golden suites existed and nothing ran them, which is how the thing they guard came back.
 	@#
 	@# They pin the parts of a paid session that spend money when they break -- launch arguments, zone retry,
@@ -531,11 +580,18 @@ spot-lifecycle: ## Replay every paid runner against recording stubs and diff the
 	@# first on PATH, so no API is reached and no instance can launch. Checked by hiding docker, kind, aws,
 	@# kubectl, helm and terraform behind exit-127 shims -- all four suites stay green -- and again on a PATH
 	@# of /usr/bin:/bin plus Go. About 90 seconds for the four.
+	@# One scenario cannot start a runner twice, and a second run into the first run's directory is what this pins.
+	bash hack/test/check-run-collects-only-its-own.sh
 	@fail=0; for t in hack/m5b-scheduler-microtest.sh hack/m5b-price-of-protection.sh \
 		hack/m5c-gpu-session.sh hack/queuelab-gpu-session.sh; do \
 		TARGET="$$t" ./hack/test/spot-lifecycle/characterize.sh || fail=1; \
 	done; \
 	if [ "$$fail" != "0" ]; then echo "spot-lifecycle: a runner's recorded behaviour changed" >&2; exit 1; fi
+	@# The transcripts pin that the bucket calls name an owner, and this pins what the helpers do with a wrong one.
+	bash hack/test/check-session-secrets-and-bucket.sh
+	@# The goldens pin the bring-up's text, not whether it works: they held a sed that matched no line of the file it edits.
+	@# This runs the queuelab runner's repointing block against the committed kustomization and renders the result.
+	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-queuelab-repoint.sh
 
 .PHONY: harness-check
 harness-check: terraform kustomize ## Run the self-contained test harnesses under hack/test/ that need no cluster.
@@ -578,12 +634,19 @@ harness-check: terraform kustomize ## Run the self-contained test harnesses unde
 	@# of bb7de393).
 	@# check-restart-session.sh runs the distributed restart session's refusals against stubs from a throwaway commit, its
 	@# library against stubs, and its scorer over generated runs, in about ten seconds.
+	@# check-argo-revert-drill.sh judges fixture runs of the GitOps revert drill and runs its refusals against stubs, in about a second;
+	@# the drill itself builds a kind cluster and is hack/argo-revert-drill.sh, outside any gate.
+	@# check-release-study.sh checks that the hold-cap study's namespace is archived and gone before the integration phases run.
+	@# check-eks-integration-phase-runner.sh runs the integration runner's phase loop, its timeout diagnostics and sealing on stand-in phases, in about 10 s.
+	@# check-integration-only-session.sh checks the integration-only gate and after hook with local stand-ins.
+	@# check-grpc-tls-deployers.sh checks that every script that applies the control API or billing makes the certificate and
+	@# the CA their Pods mount, and that hack/lib/grpc-tls.sh issues what they need, in about a second.
 	@# check-gitops-apply-revision.sh runs the runbook's apply against a stub cluster that is behind main, in a few seconds.
 	@# check-record-deployment.sh runs the scripts that move the deploy branch against scratch bare repositories, in about
 	@# ten seconds, and renders the real manifests with the kustomize this target provisions.
 	@# check-tenant-boundary.sh re-scores the archived kind run of the tenant boundary and turns each of its checks into the
 	@# opposite outcome once; the run itself needs a cluster and is hack/tenant-boundary/run.sh, outside any gate.
-	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-gateway-ha-session.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh; do \
+	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-integration-only-session.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-billing-e2e-kind.sh hack/test/check-grpc-tls-deployers.sh hack/test/check-gateway-ha-session.sh hack/test/check-argo-revert-drill.sh hack/test/check-eks-integration-phase-runner.sh hack/test/check-release-study.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh; do \
 		TERRAFORM="$(TERRAFORM)" KUSTOMIZE="$(KUSTOMIZE)" bash "$$t" || { echo "harness-check: $$t failed" >&2; fail=1; }; \
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
@@ -594,9 +657,11 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 	@# recipe below: if that recipe starts authenticating again, this fails before the recipe can hide it
 	@# behind a green run on a machine that happens to have working credentials.
 	./hack/infra-validate-is-offline-test.sh
+	@# The approval rule was a line each runner copied, and five older runners and four other buyers never had it.
+	bash hack/test/check-buyers-need-confirmation.sh
 
 .PHONY: infra-validate
-infra-validate: terraform kustomize actionlint shell-check gateway-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
+infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gitops-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
 	@# Each root is validated in a throwaway TF_DATA_DIR, and the loop stops at the first failure.
 	@#
 	@# Two defects lived in the previous three lines. The first: `-backend=false` does not mean "no backend".
@@ -656,6 +721,9 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring sc
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
 	"$(ACTIONLINT)" -color
+	@# The image build's lookup before it pushes an immutable tag, against stubs, and the push role's grant for it.
+	@# actionlint reads the workflow's syntax; this runs the two build steps it holds.
+	bash hack/test/check-ci-image-lookup.sh
 
 .PHONY: docs-check
 docs-check: ## Check that every name the published docs put in backticks exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.

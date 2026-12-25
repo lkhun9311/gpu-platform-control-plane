@@ -456,11 +456,9 @@ sw_errors=$(sw_sum Errors) || fail "the sweeper's errors could not be read"
   fail "the sweeper ran $sw_runs time(s) with $sw_errors error(s) in the last 30 minutes; at least $SWEEPER_MIN_RUNS clean runs are required"
 say "the termination sweeper: Active, ENABLED rate(5 minutes), $sw_runs run(s) and $sw_errors error(s) in the last 30 minutes"
 cred_check() {
-  local j exp left
+  local j left
   j=$(aws configure export-credentials --format process 2>&1) || fail "the CLI could not export the active credential: $j"
-  exp=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("Expiration",""))' "$j") || fail "the exported credential is not JSON"
-  [ -n "$exp" ] || fail "the exported credential carries no expiry, so it cannot be shown to outlast the session"
-  left=$(python3 -c 'import datetime,sys; e=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")); print(int((e-datetime.datetime.now(datetime.timezone.utc)).total_seconds()//60))' "$exp")
+  left=$(spot_credential_minutes_left <<<"$j") || fail "$left"
   [ "$left" -ge "$CRED_MIN_MINUTES" ] || fail "$1: the credentials expire in $left minutes; the session needs $CRED_MIN_MINUTES"
   say "$1: credentials expire in $left minutes"
 }
@@ -502,7 +500,7 @@ UD="$OUT/user-data.sh"
 render_user_data "$UD" "$BUCKET" "$RUN_ID" "$INPUTS_SHA" "$COMMIT" "$RUN_NONCE"
 
 # ---------------------------------------------------------------- the purchase
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 ROLE_POLICY="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}"
 spot_ensure_profile "$STACK" "$ROLE_POLICY" 20 || fail "could not prepare the instance profile $STACK"
 aws iam put-role-policy --role-name "$STACK" --policy-name write-results --policy-document "$ROLE_POLICY" || fail "could not update the instance role's policy"
@@ -517,10 +515,8 @@ cleanup() {
   [ "$cleanup_ran" = 1 ] && return 0
   cleanup_ran=1
   if [ -n "$LAUNCH_UNCERTAIN" ]; then
-    spot_reconcile_token "$REGION" "$LAUNCH_UNCERTAIN" "$LAUNCH_UNCERTAIN_SUBNET" 6 2>>"$OUT/termination.txt" ||
-      { echo "TERMINATION UNCONFIRMED for the launch under token $LAUNCH_UNCERTAIN" | tee -a "$OUT/termination.txt" >&2; exit 1; }
     # The lost launch's own instance, if any, was found by its token and terminated, which is not "nothing was launched".
-    echo "the launch under token $LAUNCH_UNCERTAIN lost its answer; every instance under that token was terminated and confirmed" >>"$OUT/termination.txt"
+    spot_settle_lost_launch "$REGION" "$LAUNCH_UNCERTAIN" "$LAUNCH_UNCERTAIN_SUBNET" "$OUT/termination.txt" || exit 1
     return 0
   fi
   [ "$TERMINATION" = confirmed ] && return 0

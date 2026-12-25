@@ -121,6 +121,44 @@ else
 	bad "a stalled build ran $took s with 100 s left: $(tail -n +2 <<<"$res" | head -2)"
 fi
 
+say "a go.work above the checkout does not reach the build"
+# A workspace file can replace dependencies without touching any file the launch gate compares, and the binary still
+# records HEAD, so the build runs with workspace mode off.
+# Here the go.work lists another module only, so a build that read it would refuse the checkout outright.
+# Mutation that turns it red: drop GOWORK=off from harness_build.
+mkdir -p "$WORK/other" && printf 'module example.test/other\n\ngo 1.22\n' >"$WORK/other/go.mod"
+printf 'go 1.22\n\nuse ./other\n' >"$WORK/go.work"
+out="$(bash -c '. "$1"; harness_build "$2" "$3" 120' _ "$LIB" "$R" "$WORK/workbuilt" 2>&1)" &&
+	ok "built with a foreign go.work above the checkout" || bad "a go.work above the checkout reached the build: ${out:0:200}"
+rm -f "$WORK/go.work"
+
+say "an untracked vendor directory does not reach the build"
+# go build reads vendor/ by default, which the launch gate does not compare and the commit does not record.
+# This modules.txt names a module go.mod does not require, so a build that read it would refuse.
+# Mutation that turns it red: drop -mod=readonly from harness_build.
+mkdir -p "$R/vendor" && printf '# example.test/bogus v1.0.0\n## explicit; go 1.22\nexample.test/bogus\n' >"$R/vendor/modules.txt"
+out="$(bash -c '. "$1"; harness_build "$2" "$3" 120' _ "$LIB" "$R" "$WORK/vendorbuilt" 2>&1)" &&
+	ok "built with a foreign vendor directory in the checkout" || bad "a vendor directory reached the build: ${out:0:200}"
+rm -rf "$R/vendor"
+
+say "the preflight build compiles HEAD even when the checkout is edited"
+# The launch gate reads the checkout at one moment and the build reads it at another, so an edit reverted in between
+# would ship code no commit holds; building a detached copy of HEAD leaves nothing to race.
+# Mutation that turns it red: make harness_build_head build REPO itself.
+headnow="$(git -C "$R" rev-parse HEAD)"
+printf 'package main\n\nfunc main() { println("edited") }\n' >"$R/cmd/benchharness/main.go"
+out="$(bash -c '. "$1"; harness_build_head "$2" "$3" 120' _ "$LIB" "$R" "$WORK/headbuilt" 2>&1)" || bad "the HEAD build failed: ${out:0:200}"
+info="$(go version -m "$WORK/headbuilt" 2>&1)"
+[[ "$info" == *"vcs.revision=$headnow"* && "$info" == *"vcs.modified=false"* ]] &&
+	ok "the binary records $headnow and vcs.modified=false with the checkout edited" ||
+	bad "the HEAD build did not compile HEAD unmodified: $(grep vcs <<<"$info" | tr '\n' ' ')"
+left="$(git -C "$R" worktree list | wc -l)"
+[[ "$left" == 1 ]] && ok "the build's copy of HEAD is removed" || bad "the build left $((left - 1)) worktree(s) behind"
+git -C "$R" checkout -q -- cmd/benchharness/main.go
+# Mutation that turns it red: have the session's gated preflight call harness_build on its own checkout.
+grep -q 'why="$(harness_build_head "$PWD" "$EXDIR/benchharness" ' "$(dirname "$LIB")/../eks-gitops-session.sh" &&
+	ok "the gated preflight builds a copy of HEAD" || bad "the gated preflight does not build through harness_build_head"
+
 echo
 if ((failures)); then
 	echo "check-harness-bin: $failures failure(s)"

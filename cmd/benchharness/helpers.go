@@ -356,6 +356,12 @@ type stubProfile struct {
 	capacity *stubCapacity
 	// requestLog, when set, records where each request landed and which destination the picker named for it.
 	requestLog *stubRequestLog
+	// eosAfter, when positive, ends a response after that many tokens unless the request's min_tokens asks for more.
+	// A real model reaches end-of-sequence long before a generous max_tokens, and vLLM holds it open only to
+	// min_tokens.
+	// A stub that always ran to its full count let the billing fault cells pass on kind with streams that, on
+	// vLLM, had finished before the fault landed.
+	eosAfter int
 }
 
 // stubPromptTokens is the token count a stub reports for a prompt of n characters.
@@ -497,6 +503,9 @@ func (p stubProfile) validate() error {
 	if p.readyAfter < 0 {
 		return fmt.Errorf("stub profile: ready-after is %s; a negative delay is served as no delay", p.readyAfter)
 	}
+	if p.eosAfter < 0 {
+		return fmt.Errorf("stub profile: eos-after is %d; a negative count would end every response before it began", p.eosAfter)
+	}
 	if p.itl < 0 {
 		return fmt.Errorf("stub profile: itl is %s; a negative delay is served as no delay", p.itl)
 	}
@@ -554,14 +563,14 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	// something.
 	for key := range q {
 		switch key {
-		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms":
+		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after":
 		case "usage":
 			if v := q.Get(key); v != "request" {
 				return fmt.Errorf("model path %q: usage is %q; the only value is request", modelPath, v)
 			}
 			p.usageOnRequest = true
 		default:
-			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms and usage",
+			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after and usage",
 				modelPath, key)
 		}
 	}
@@ -597,10 +606,15 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	if err != nil {
 		return err
 	}
+	eosAfter, err := intParam("eos-after", p.eosAfter)
+	if err != nil {
+		return err
+	}
 	p.tokens = tokens
 	p.ttft = time.Duration(ttftMs) * time.Millisecond
 	p.itl = time.Duration(itlMs) * time.Millisecond
 	p.readyAfter = time.Duration(readyMs) * time.Millisecond
+	p.eosAfter = eosAfter
 	return nil
 }
 
@@ -784,6 +798,19 @@ func stubResponseTokens(profile stubProfile, raw []byte) int {
 	return profile.tokens
 }
 
+// stubEOSTokens is how many of tokens a response carries once the profile's end-of-sequence has its say: all of them
+// without eos-after, and otherwise eos-after or the request's min_tokens, whichever is larger, never more than tokens.
+func stubEOSTokens(profile stubProfile, raw []byte, tokens int) int {
+	if profile.eosAfter <= 0 {
+		return tokens
+	}
+	var body struct {
+		MinTokens int `json:"min_tokens"`
+	}
+	_ = json.Unmarshal(raw, &body)
+	return min(tokens, max(profile.eosAfter, body.MinTokens))
+}
+
 // stubAsksUsage reports whether a request body asks for the usage chunk, as vLLM reads stream_options.include_usage.
 func stubAsksUsage(raw []byte) bool {
 	var body struct {
@@ -920,6 +947,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			profile.pilot.add(id, pr.Priority, promptTokens)
 			profile.pilot.stepFor(id, max(promptTokens, 1), 0, true)
 		}
+		tokens = stubEOSTokens(profile, raw, tokens)
 		release, admitted := profile.capacity.admit(r.Context())
 		if !admitted {
 			return
@@ -939,7 +967,13 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			if profile.usage {
 				prompt = int64(promptTokens)
 			}
-			profile.iterLog.request(prompt, profile.tokens)
+			// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
+			// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
+			logged := profile.tokens
+			if profile.eosAfter > 0 {
+				logged = tokens
+			}
+			profile.iterLog.request(prompt, logged)
 		}
 		for i := range tokens {
 			if i > 0 && !wait(profile.itl) {

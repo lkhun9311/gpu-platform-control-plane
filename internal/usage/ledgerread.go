@@ -25,6 +25,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +45,21 @@ type LedgerRow struct {
 type Ledgers struct {
 	IDs  []string
 	Rows []LedgerRow
+	// PrunedBefore holds, for each ledger file retention has deleted from, the time before which its records may be missing.
+	// An export page does not carry the mark, so a ledger read from an export is never in it.
+	PrunedBefore map[string]time.Time
+	// PruningUnrecorded names the ledger files that do not record pruning at all, whose losses are unknown.
+	PruningUnrecorded map[string]bool
+}
+
+// notePruned keeps the latest mark seen for a ledger, since the mark only moves forward and a later page knows more.
+func (l *Ledgers) notePruned(id string, before time.Time) {
+	if l.PrunedBefore == nil {
+		l.PrunedBefore = map[string]time.Time{}
+	}
+	if have, ok := l.PrunedBefore[id]; !ok || before.After(have) {
+		l.PrunedBefore[id] = before
+	}
 }
 
 // Add merges other into l, keeping IDs sorted and distinct.
@@ -58,6 +74,19 @@ func (l *Ledgers) Add(other Ledgers) {
 	}
 	sort.Strings(l.IDs)
 	l.Rows = append(l.Rows, other.Rows...)
+	for id, before := range other.PrunedBefore {
+		l.notePruned(id, before)
+	}
+	for id := range other.PruningUnrecorded {
+		l.noteUnrecorded(id)
+	}
+}
+
+func (l *Ledgers) noteUnrecorded(id string) {
+	if l.PruningUnrecorded == nil {
+		l.PruningUnrecorded = map[string]bool{}
+	}
+	l.PruningUnrecorded[id] = true
 }
 
 // ReadStore reads every record of the ledger that keep accepts, page by page through the export's own query.
@@ -66,7 +95,7 @@ func ReadStore(ctx context.Context, s *Store, keep func(ExportedRecord) bool) (L
 	out := Ledgers{IDs: []string{s.ID()}}
 	after := int64(0)
 	for {
-		page, err := s.After(ctx, after, MaxExportLimit)
+		page, err := s.page(ctx, after, MaxExportLimit, false)
 		if err != nil {
 			return Ledgers{}, err
 		}
@@ -81,6 +110,17 @@ func ReadStore(ctx context.Context, s *Store, keep func(ExportedRecord) bool) (L
 			out.Rows = append(out.Rows, row)
 		}
 		if len(page.Records) < MaxExportLimit {
+			// Read after the last page, so the mark is at least as new as every row kept: it only moves forward.
+			p, err := s.Pruning(ctx)
+			if err != nil {
+				return Ledgers{}, err
+			}
+			switch {
+			case !p.Recorded:
+				out.noteUnrecorded(s.ID())
+			case p.Pruned:
+				out.notePruned(s.ID(), p.Before)
+			}
 			return out, nil
 		}
 		after = page.Records[len(page.Records)-1].Seq
@@ -89,6 +129,10 @@ func ReadStore(ctx context.Context, s *Store, keep func(ExportedRecord) bool) (L
 
 // recordFields are the JSON names of every export record field, all of which a page must carry.
 var recordFields = jsonFieldNames(reflect.TypeFor[ExportedRecord]())
+
+// requiredRecordFields are the record fields a page must carry.
+// The trace id is left out of a record that has none, so its absence is a request without a trace, not a cut page.
+var requiredRecordFields = slices.DeleteFunc(slices.Clone(recordFields), func(n string) bool { return n == "traceId" })
 
 // nullableRecordFields may be null: a null cost is an unpriced record, which the export writes as null.
 var nullableRecordFields = map[string]bool{"costUSD": true}
@@ -155,6 +199,15 @@ func ReadExport(r io.Reader) (Ledgers, error) {
 // pageFields are the JSON names of an export page's fields.
 var pageFields = jsonFieldNames(reflect.TypeFor[ExportPage]())
 
+// requiredPageFields are the page fields that must be present.
+// The watermark is absent whenever the recorder cannot vouch for one, and an invoice read from the export does not use
+// it, so its absence is not a cut page.
+// Losses and the creation time are absent from a gateway older than the loss rows, and an invoice read from the export does not use them
+// either: they qualify the watermark, which only the control API's completeness mark reads.
+var requiredPageFields = slices.DeleteFunc(slices.Clone(pageFields), func(n string) bool {
+	return n == "watermark" || n == "losses" || n == "createdAt"
+})
+
 // decodePage decodes one page after checking that every field is present.
 func decodePage(raw json.RawMessage) (ExportPage, error) {
 	var page ExportPage
@@ -162,7 +215,7 @@ func decodePage(raw json.RawMessage) (ExportPage, error) {
 	if err != nil {
 		return page, err
 	}
-	if err := requireFields(fields, pageFields, nil); err != nil {
+	if err := requireFields(fields, requiredPageFields, nil); err != nil {
 		return page, err
 	}
 	var recs []json.RawMessage
@@ -174,7 +227,7 @@ func decodePage(raw json.RawMessage) (ExportPage, error) {
 		if err != nil {
 			return page, fmt.Errorf("record %d: %w", i, err)
 		}
-		if err := requireFields(rf, recordFields, nullableRecordFields); err != nil {
+		if err := requireFields(rf, requiredRecordFields, nullableRecordFields); err != nil {
 			return page, fmt.Errorf("record %d: %w", i, err)
 		}
 	}

@@ -96,6 +96,10 @@ func send(client *http.Client, url string, id, ph int) record {
 		return rec
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// bytes.NewReader gives the request a GetBody.
+	// With one, Go's transport resends by itself a request whose write to a reused connection failed.
+	// The registration counts a refused connection as a broken request, so one must not hide behind a second attempt.
+	req.GetBody = nil
 	resp, err := client.Do(req)
 	if err != nil {
 		rec.Err = err.Error()

@@ -266,6 +266,47 @@ class UsageGrpcTest : PostgresTest() {
         }
     }
 
+    /**
+     * Each streamed row carries the accuracy the ledger stored for it, so billing can tell an engine-counted row from a
+     * lower bound or a row with no count at all.
+     *
+     * Mutation that turns this red: drop accuracy from the reader's SELECT or from toProto, and every row streams as "".
+     */
+    @Test
+    fun aStreamedRowCarriesTheAccuracyTheLedgerStored() {
+        val kinds = listOf("engine_final", "engine_partial", "estimated", "unknown")
+        val rows = kinds.mapIndexed { i, a ->
+            GatewayLedger.Row(i + 1L, UUID.randomUUID().toString(), "rid-acc-$i", tenant, "m", 200, "completed", "", a,
+                if (a.startsWith("engine")) 10 else 0, if (a.startsWith("engine")) 3 else 0, 0, null, "",
+                T0.plusSeconds(i.toLong()).minusSeconds(1).toString(), T0.plusSeconds(i.toLong()).toString())
+        }
+        ledger.append("grpc-acc-$tenant", "L", rows)
+
+        val got = runBlocking { stub.streamUsageRecords(streamOf(tenant), basic("root")).toList() }
+
+        assertThat(got.associate { it.entryId to it.accuracy }).isEqualTo(rows.associate { it.entryId() to it.accuracy() })
+    }
+
+    /**
+     * Each streamed row carries the trace id the ledger stored, so a billing run can follow the row to its request's trace.
+     *
+     * Mutation that turns this red: drop trace_id from the reader's SELECT or from toProto.
+     */
+    @Test
+    fun aStreamedRowCarriesTheTraceIdTheLedgerStored() {
+        val traces = listOf("4bf92f3577b34da6a3ce929d0e0e4736", "")
+        val rows = traces.mapIndexed { i, t ->
+            GatewayLedger.Row(i + 1L, UUID.randomUUID().toString(), "rid-tr-$i", tenant, "m", 200, "completed", "",
+                "engine_final", 10, 3, 0, null, "", T0.plusSeconds(i.toLong()).minusSeconds(1).toString(),
+                T0.plusSeconds(i.toLong()).toString(), t)
+        }
+        ledger.append("grpc-trace-$tenant", "L", rows)
+
+        val got = runBlocking { stub.streamUsageRecords(streamOf(tenant), basic("root")).toList() }
+
+        assertThat(got.associate { it.entryId to it.traceId }).isEqualTo(rows.associate { it.entryId() to it.traceId() })
+    }
+
     @Test
     fun aStreamCapShorterThanThePageCapIsRefusedAtStartup() {
         assertThatThrownBy { GrpcProperties(maxCallDuration = Duration.ofSeconds(10), maxStreamDuration = Duration.ofSeconds(5)) }
@@ -314,6 +355,32 @@ class UsageGrpcTest : PostgresTest() {
         // The suite's own context configures no source, so it never claims completeness.
         assertThat(runBlocking { stub.getTenantUsage(getTenantUsageRequest { tenantId = tenant }, basic("root")) }.hasIngestedThrough())
             .isFalse()
+    }
+
+    /**
+     * A window that overlaps a gap is complete only up to the gap's start, so billing, which refuses to finalize a
+     * window whose ingested-through time is before its end, keeps that invoice open; a window clear of every gap keeps
+     * the plain mark.
+     * An open gap, whose source has not vouched again, overlaps every window after its start.
+     *
+     * Mutation that turns this red: return the mark without consulting the gaps.
+     */
+    @Test
+    fun aGapOverlappingTheWindowCapsItsMark() {
+        val a = "gp-" + UUID.randomUUID()
+        val q = usageOver(listOf(a))
+        jdbc.sql("INSERT INTO ingest_cursors (source, ledger_id, last_seq) VALUES (?, 'L', 0)").param(a).update()
+        marks.markCaughtUp(a, T0.plusHours(3))
+        marks.recordGap(a, "k1", T0.plusHours(1), T0.plusHours(2), 4L, "test")
+        fun through(from: OffsetDateTime, to: OffsetDateTime) = q.markedUsage(tenant, from, to).ingestedThrough()
+
+        assertThat(through(T0, T0.plusMinutes(90))).isEqualTo(T0.plusHours(1))
+        assertThat(through(T0.plusMinutes(30), T0.plusMinutes(70))).isEqualTo(T0.plusHours(1))
+        assertThat(through(T0.plusHours(2), T0.plusMinutes(150))).isEqualTo(T0.plusHours(3))
+        assertThat(through(T0, T0.plusMinutes(59))).isEqualTo(T0.plusHours(3))
+
+        marks.recordGap(a, "k2", T0.plusMinutes(160), null, null, "test")
+        assertThat(through(T0.plusMinutes(170), T0.plusMinutes(175))).isEqualTo(T0.plusMinutes(160))
     }
 
     private fun usageOver(sources: List<String>): TenantUsageQuery {
@@ -435,7 +502,7 @@ class UsageGrpcTest : PostgresTest() {
             Thread.sleep(perPage.toMillis())
             val first = pages.getAndIncrement() * pageSize
             return (first until first + pageSize).map {
-                LedgerRow("slow-%05d".format(it), "s", "r", "m", 200, "completed", 1, 1, null, T0, T0.plusSeconds(it.toLong()))
+                LedgerRow("slow-%05d".format(it), "s", "r", "m", 200, "completed", "engine_final", 1, 1, null, T0, T0.plusSeconds(it.toLong()))
             }
         }
     }

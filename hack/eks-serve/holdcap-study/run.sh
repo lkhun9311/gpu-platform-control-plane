@@ -17,7 +17,11 @@
 #                    every row is stamped with it and score.py reads it back from study-id.txt.
 #                    gpu-hours-saved-2026-12-12 runs the GPU-hours-saved study instead
 #                    (docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md): per block a Shared cell (HoldCap,
-#                    the full trace) and two dedicated cells (Off, one tenant's rows each), scored by score_saved.py
+#                    the full trace) and two dedicated cells (Off, one tenant's rows each), scored by score_saved.py.
+#                    holdcap-capacity-2026-12-12 runs the capacity study
+#                    (docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md): per block those three cells,
+#                    the shared card in Off, and the shared cells and the contender alone again at 1.5 times the load,
+#                    scored by score_capacity.py
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -262,10 +266,16 @@ done
 # The dedicated arms' traces are each block's trace cut to one tenant, derived here and checked against the sums the
 # registration froze, so a dedicated cell cannot replay a trace nobody registered.
 TRACES=("$HERE"/diagnostic/trace-off-{1,2,3}.jsonl)
-if [[ "$STUDY_ID" == "$SAVED_STUDY_ID" ]]; then
+if [[ "$STUDY_ID" == "$SAVED_STUDY_ID" || "$STUDY_ID" == "$CAPACITY_STUDY_ID" ]]; then
   python3 "$HERE/derive_traces.py" "$HERE/diagnostic" "$OUT/traces" >>"$OUT/run.log" 2>&1 ||
     stop "the dedicated arms' traces do not derive to the sums in saved/derived-traces.sha256"
   TRACES+=("$OUT"/traces/trace-{premium,contender}-{1,2,3}.jsonl)
+fi
+# The capacity study's 1.5x arms replay each trace with its offsets divided by 1.5, derived and checked the same way.
+if [[ "$STUDY_ID" == "$CAPACITY_STUDY_ID" ]]; then
+  python3 "$HERE/scale_traces.py" "$HERE/diagnostic" "$OUT/traces" >>"$OUT/run.log" 2>&1 ||
+    stop "the 1.5x traces do not derive to the sums in capacity/scaled-traces.sha256"
+  TRACES+=("$OUT"/traces/trace-{off,contender}-{1,2,3}-x150.jsonl)
 fi
 for seed in "${SEEDS[@]}"; do log "block $seed order: $(order "$seed" | tr '\n' ' ')"; done
 [[ "$(order 851 | tr '\n' ' ')$(order 852 | tr '\n' ' ')$(order 853 | tr '\n' ' ')" == "$(holdcap_registered_order "$STUDY_ID")" ]] ||
@@ -305,13 +315,20 @@ done
 k -n "$SERVE_NS" get resourcequota -o yaml >"$OUT/resourcequotas.yaml"
 
 log "collector"
+# The collector is the study's own Pod, so the study removes it on every exit, a stop included, rather than leaving a
+# whole CPU taken on the node for whatever runs after it.
+# It carries this run's label, because another study may own a Pod of this name, and that one is not ours to delete.
+COLLECTOR_RUN="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+trap release_collector EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
-cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod"
+# Created and not applied: apply would take over a collector that is already there.
+cat <<EOF | k create -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod (one of that name may belong to another study)"
 apiVersion: v1
 kind: Pod
 metadata:
   name: collector
   namespace: $COLLECTOR_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 spec:
   restartPolicy: Never
   terminationGracePeriodSeconds: 1
@@ -563,7 +580,8 @@ done
 log "all $CELL_NO cells complete; scoring each repetition on its own"
 # score.py exits 0 for "observed on these traces" and 1 for "not met" or "inconclusive": both are verdicts, and the
 # run that produced them succeeded. Anything else, or no verdict line, means the evidence could not be scored.
-# score_saved.py keeps the same contract with its own verdicts, and the contender report belongs to the hold-cap study only.
+# score_saved.py and score_capacity.py keep the same contract with their own verdicts, and the contender report belongs to
+# the hold-cap study only.
 SCORER="$(holdcap_scorer "$STUDY_ID")"
 # Each repetition gets its own verdict and report; verdicts.txt lists them side by side and never combines them.
 : >"$OUT/verdicts.txt"

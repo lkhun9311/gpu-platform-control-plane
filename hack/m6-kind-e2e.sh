@@ -6,9 +6,16 @@
 # fake GPU device plugin, and then drives two tenants through borrowing and reclaim
 # so the fair-sharing and preemption behaviour can be observed with no real GPU.
 #
-# It captures evidence to hack/m6-e2e-evidence.log and does not tear the cluster down,
-# so the final state can be inspected; run `kind delete cluster --name platform` when done.
+# It writes its transcript to a new directory under tmp/m6-kind-e2e/ and does not tear the cluster down,
+# so the final state can be inspected; run `kind delete cluster --name m6-e2e` when done.
+# hack/m6-e2e-evidence.log is the committed transcript, and a run that passed prints the copy that replaces it.
 set -uo pipefail
+# A cluster is created through kind-owned, so a name that is taken is refused and not taken over.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# Each run writes a transcript of its own, so a run that stops early leaves the committed one as it was.
+# shellcheck source=hack/lib/run-log.sh
+. "$(dirname "$0")/lib/run-log.sh" || exit 2
 
 cd "$(dirname "$0")/.."
 export PATH="$PWD/bin:$PATH"
@@ -21,11 +28,11 @@ if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mo
 # Overridable, because they were not and an attempt to run this against a throwaway cluster silently went to
 # `platform` anyway and overwrote the committed evidence log. A plain assignment ignores the environment
 # without saying so, which is the same class of quiet failure this script's own waits used to have.
-CLUSTER=${CLUSTER:-platform}
+# Not `platform`: that is the standing development cluster, and this script replaces the operator and the CRDs.
+CLUSTER=${CLUSTER:-m6-e2e}
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
-LOG=${LOG:-hack/m6-e2e-evidence.log}
-: > "$LOG"
+LOG=$(rl_new_log m6-kind-e2e "${LOG:-}") || exit 2
 
 log()  { echo -e "$*" | tee -a "$LOG"; }
 step() { echo -e "\n===== $* =====" | tee -a "$LOG"; }
@@ -83,11 +90,17 @@ EOF
 }
 
 step "1. create kind cluster ($CLUSTER)"
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-  log "cluster $CLUSTER already exists; reusing it (delete it first for a clean run)"
-else
-  kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create cluster"
-fi
+# A cluster of this name that this run did not create is left alone.
+# This script used to print "reusing it" and then load images, replace the CRDs and the operator and patch the device plugin there.
+ko_rc=0
+ko_listed "$CLUSTER" || ko_rc=$?
+case $ko_rc in
+  0) [ "${REUSE_CLUSTER:-}" = 1 ] \
+       || die "a kind cluster named $CLUSTER already exists and this run did not create it; name another with CLUSTER=, or set REUSE_CLUSTER=1 to install into that one"
+     log "REUSE_CLUSTER=1: installing into the existing cluster $CLUSTER" ;;
+  1) ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create cluster" ;;
+  *) die "could not list the kind clusters, so $CLUSTER cannot be shown to be free" ;;
+esac
 cap k cluster-info
 
 step "2. install Kueue v0.18.3"
@@ -275,3 +288,5 @@ cap k -n tenant-a get events --sort-by=.lastTimestamp
 
 step "DONE"
 log "Cluster '$CLUSTER' left running for inspection. Tear down with: kind delete cluster --name $CLUSTER"
+log "transcript: $LOG"
+log "to make it the committed evidence: cp $LOG hack/m6-e2e-evidence.log"

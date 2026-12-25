@@ -138,12 +138,23 @@ deploy_pin_holds_main() {
 # Image inputs and CRDs are compared rather than commits, so a launch from a documentation commit above main still passes.
 # The deployed CRD must carry spec.routing, which every routing and pool study sets, and which their runners could
 # otherwise only read from the cluster after the cards were billing.
+# Given HEAD, the working tree must match it there too, because the session builds the harness from the tree, not the commit.
 deploy_launch_gate() {
   local head="$1" main deploy why rc=0 crd=config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml
   head="$(git rev-parse --verify -q "$head^{commit}")" || {
     echo "the launching commit '$1' is not in this checkout"
     return 1
   }
+  if [[ "$1" == HEAD ]]; then
+    # go build also compiles an untracked file in a package's directory, so untracked files count as changes.
+    why="$(git status --porcelain --untracked-files=all -- "${DEPLOY_IMAGE_INPUTS[@]}" config/crd 2>&1)" || rc=2
+    ((rc == 2)) || [[ -z "$why" ]] || rc=1
+    ((rc == 0)) || {
+      ((rc == 1)) && echo "the checkout has uncommitted changes to the images' source or CRDs, which the harness would be built from" ||
+        echo "could not compare the working tree with HEAD"
+      return 1
+    }
+  fi
   why="$(timeout 60 git ls-remote --heads origin main deploy 2>&1)" || {
     echo "could not read origin's main and deploy: ${why:0:200}"
     return 1
@@ -207,4 +218,67 @@ deploy_still_at() {
     return 1
   }
   echo "the deploy branch still points at $1, the commit the launch gate passed"
+}
+
+# deploy_cluster_runs SHA: the cluster on stdin runs SHA, the deploy commit the launch gate passed, or the reason not.
+# stdin is Argo CD's Applications as JSON, a line `---`, and the Pods of gpu-platform-control-plane-system as JSON.
+# deploy_still_at says what Argo CD should run; this says what it runs, and the session's GitOps baseline only warns
+# about the difference, because a rollback it reports is a state the rehearsals and the free studies may run on.
+# The CRDs', the operator's and the gateway's Applications must be Synced and Healthy at SHA itself.
+# Every operator and gateway Pod that has not ended must run the digest SHA pins, Ready or not, because a Pod of the
+# previous build still serves until it is gone; at least one of each must be Ready.
+deploy_cluster_runs() {
+  local sha="$1" operator gateway
+  operator="$(git show "$sha:$DEPLOY_PIN_OPERATOR_FILE" 2>&1 | deploy_pin_read 2>&1)" || {
+    echo "the deploy commit $sha pins no operator image: ${operator:0:200}"
+    return 1
+  }
+  gateway="$(git show "$sha:$DEPLOY_PIN_GATEWAY_FILE" 2>&1 | deploy_pin_read 2>&1)" || {
+    echo "the deploy commit $sha pins no gateway image: ${gateway:0:200}"
+    return 1
+  }
+  python3 -c '
+import json, sys
+sha, operator, gateway = sys.argv[1:4]
+text = sys.stdin.read()
+try:
+    apps_text, pods_text = text.split("\n---\n", 1)
+    apps, pods = json.loads(apps_text)["items"], json.loads(pods_text)["items"]
+except (ValueError, KeyError, TypeError):
+    sys.exit("could not read the Applications and the Pods: " + " ".join(text.split())[:300])
+reasons = []
+by_name = {a.get("metadata", {}).get("name"): a.get("status") or {} for a in apps}
+for name in ("gpu-platform-crds", "gpu-platform-operator", "gpu-platform-gateway"):
+    if name not in by_name:
+        reasons.append(name + " is absent")
+        continue
+    st = by_name[name]
+    sync = (st.get("sync") or {}).get("status") or "unknown"
+    health = (st.get("health") or {}).get("status") or "unknown"
+    rev = (st.get("sync") or {}).get("revision") or "no revision"
+    if (sync, health, rev) != ("Synced", "Healthy", sha):
+        reasons.append(f"{name} is {sync}/{health} at {rev}, not Synced/Healthy at {sha}")
+for container, key, value, ref in (("manager", "control-plane", "controller-manager", operator),
+                                   ("gateway", "app.kubernetes.io/component", "gateway", gateway)):
+    digest = "@" + ref.split("@", 1)[1]
+    ready = 0
+    for p in pods:
+        if (p.get("metadata", {}).get("labels") or {}).get(key) != value:
+            continue
+        st = p.get("status") or {}
+        if st.get("phase") in ("Succeeded", "Failed"):
+            continue
+        name = p["metadata"].get("name", "?")
+        image = next((c.get("imageID") or "" for c in st.get("containerStatuses") or [] if c.get("name") == container), "")
+        if not image.endswith(digest):
+            shown = image or "no started %s container" % container
+            reasons.append(f"{name} runs {shown}, not {ref}")
+        elif any(c.get("type") == "Ready" and c.get("status") == "True" for c in st.get("conditions") or []):
+            ready += 1
+    if not ready:
+        reasons.append(f"no Ready {container} container runs {ref}")
+if reasons:
+    sys.exit("; ".join(reasons))
+print(f"Argo CD has the CRDs, the operator and the gateway Synced and Healthy at {sha}, and the cluster runs the images {sha} pins")
+' "$sha" "$operator" "$gateway" 2>&1
 }

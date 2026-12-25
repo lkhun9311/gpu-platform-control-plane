@@ -134,6 +134,10 @@ func judgeRecoveryCheck(dir string) CheckResult {
 		// finishedAt has whole seconds, so the completion is taken as the end of its second: an upper end, as every
 		// other figure in this study is.
 		took := float64(finished.Unix()+1) - submit
+		// Even the end of the finishing second lies before the submission, so the time is another Pod's or another clock's.
+		// It is not a job that met its budget, which is what a negative duration would otherwise pass as.
+		expect(took > 0, "R4: the job's completion %s precedes its submission at %s, so the time it took was not measured",
+			env["t_finished"], time.Unix(0, int64(submit*1e9)).UTC().Format(time.RFC3339))
 		expect(took <= RecoveryBudgetSeconds, "R4: the job finished %.0f s after its submission, beyond the registered %d s", took, RecoveryBudgetSeconds)
 	}
 	if !card {
@@ -164,14 +168,28 @@ func judgeStaleCheck(dir, name string) CheckResult {
 	}
 	expect(env["during_signal_status"] == "False" && staleSignalReasons[env["during_signal_reason"]],
 		"GPUSignal while the exporter was away: %s/%s, want False with a no-reading reason", env["during_signal_status"], env["during_signal_reason"])
+	// read gives a recorded fingerprint, and fails the check when the record does not hold one that was read.
+	// Without it an absent line and a failed read both compared equal to "no fault latched", which is the claim under test.
+	read := func(key string) (string, bool) {
+		fp, problem := latchedFingerprint(env, key)
+		expect(problem == "", "%s", problem)
+		return fp, problem == ""
+	}
 	switch name {
 	case "stale-healthy":
 		expect(env["during_healthy_status"] == "Unknown", "GPUHealthy %q while away, want Unknown, never True", env["during_healthy_status"])
-		expect(env["during_taint"] == "absent" && env["during_latched"] == "", "stale data set a fault: taint %s, latched %q", env["during_taint"], env["during_latched"])
+		// The taint is judged whether or not the fingerprint was read, so an unread fingerprint hides no fault the taint shows.
+		during, ok := read("during_latched")
+		expect(env["during_taint"] == "absent" && (!ok || during == ""), "stale data set a fault: taint %s, latched %q", env["during_taint"], during)
 	case "stale-latched":
-		expect(env["before_latched"] != "", "the fault was never latched before the exporter was taken away")
-		expect(env["during_healthy_status"] == "False" && env["during_taint"] == "present" && env["during_latched"] == env["before_latched"],
-			"stale data released the fault: GPUHealthy %s, taint %s, latched %q", env["during_healthy_status"], env["during_taint"], env["during_latched"])
+		before, okBefore := read("before_latched")
+		during, okDuring := read("during_latched")
+		if okBefore {
+			expect(before != "", "the fault was never latched before the exporter was taken away")
+		}
+		// Health and taint are judged on their own, and the fingerprints are compared only where both were read.
+		expect(env["during_healthy_status"] == "False" && env["during_taint"] == "present" && (!okBefore || !okDuring || during == before),
+			"stale data released the fault: GPUHealthy %s, taint %s, latched %q", env["during_healthy_status"], env["during_taint"], during)
 		// The runner writes the after_* lines only once it has injected zero, so their absence is a step that did
 		// not run, which fails the clause but is not a reading that failed to clear.
 		_, reached := env["after_taint"]
@@ -182,11 +200,42 @@ func judgeStaleCheck(dir, name string) CheckResult {
 			// Sessions before run 3 do not record zero_given, and are read as they were.
 			expect(false, "the clearing step was never reached: injecting the zero reading failed (see the runner's log)")
 		default:
-			expect(env["after_latched"] == "" && env["after_taint"] == "absent",
-				"a fresh zero reading did not clear it: latched %q, taint %s", env["after_latched"], env["after_taint"])
+			after, ok := read("after_latched")
+			expect((!ok || after == "") && env["after_taint"] == "absent",
+				"a fresh zero reading did not clear it: latched %q, taint %s", after, env["after_taint"])
 		}
 	}
 	return c
+}
+
+// The words the runner records for a fingerprint it read as empty and for one it could not read.
+const (
+	latchedNone       = "none"
+	latchedUnreadable = "unreadable"
+)
+
+// latchedFingerprint reads one recorded fingerprint from a stale check's record, or says why it is not a reading.
+//
+// The runner wrote the annotation's value as it came, so a read that failed left the same empty value as a node
+// with no fault latched.
+// A record carrying latched_words=yes comes from a runner that writes a word for each of the two, and in such a
+// record an empty value is a read that did not happen.
+// A record without that line is an archived one and is read as it always was, apart from a line that is absent:
+// every archived session carries the line, and a missing one was never a reading.
+func latchedFingerprint(env map[string]string, key string) (string, string) {
+	v, recorded := env[key]
+	words := env["latched_words"] == recordedYes
+	switch {
+	case !recorded:
+		return "", key + " was never recorded, so what was latched is not known"
+	case v == latchedUnreadable:
+		return "", key + " could not be read, so what was latched is not known"
+	case words && v == "":
+		return "", key + " is empty in a record that writes " + latchedNone + " for no fingerprint, so it was not read"
+	case words && v == latchedNone:
+		return "", ""
+	}
+	return v, ""
 }
 
 // String renders the report for a terminal and for the evidence directory.

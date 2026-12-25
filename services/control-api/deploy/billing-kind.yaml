@@ -6,8 +6,9 @@
 # The script fills billing:TAG and creates the Secret billing-db (password).
 # It also creates the ConfigMap control-api-ca (ca.crt), the CA that signed the control API's gRPC certificate; it is a
 # ConfigMap because a CA certificate is public, and its key never enters the cluster.
-# No rehearsal applies this file, and each deletes its CA with its own private directory, so by hand it is, from the
-# repository's root and with DIR a private directory kept for as long as the cluster:
+# hack/billing-e2e-kind.sh and hack/eks-integration/run.sh apply this file and make both.
+# By hand it is, from the repository's root and with DIR a private directory kept for as long as the cluster (the
+# certificate is valid for one day and the CA for two):
 #   . hack/lib/grpc-tls.sh && grpc_tls_ca "$DIR" && grpc_tls_cert "$DIR" control-api.control-api.svc
 #   kubectl -n control-api create secret tls control-api-grpc-tls --cert="$DIR/tls.crt" --key="$DIR/tls.key"
 #   kubectl -n billing create configmap control-api-ca --from-file=ca.crt="$DIR/ca.crt"
