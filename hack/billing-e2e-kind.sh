@@ -49,6 +49,8 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$(dirname "$0")/lib/grpc-tls.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 TARGET=${TARGET:-kind}
@@ -130,7 +132,7 @@ for cell in $CELLS; do
   # Killing the gateway process in place needs a shell on its node, which the harness has only on kind.
   [ "$TARGET" = kind ] || [ "$cell" != gw-killed ] || die_early "gw-killed needs the node's shell and runs on kind only"
 done
-for tool in kubectl jq python3 git base64; do
+for tool in kubectl jq python3 git base64 openssl; do
   command -v "$tool" >/dev/null || die_early "missing $tool"
 done
 # The two scripts the client Pod runs are read here, so a run without them stops before its cluster and images exist.
@@ -406,6 +408,9 @@ step "6. the control API and its Postgres, with an admin and a usage-reader acco
 k create namespace "$CNS" >>"$LOG" 2>&1 || die "namespace $CNS"
 k -n "$CNS" create secret generic control-api-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token copy"
+# The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
+{ grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || die "gRPC certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || die "gRPC TLS secret"
 cat >"$WORK/application.yaml" <<EOF
 control-api:
   users:
@@ -426,6 +431,8 @@ step "7. billing's namespace, Postgres and CronJob, from the shipped manifest"
 k create namespace "$BNS" >>"$LOG" 2>&1 || die "namespace $BNS"
 k -n "$BNS" create secret generic billing-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || die "billing db secret"
 k -n "$BNS" create secret generic billing-control-api --from-literal=user="$READER" --from-literal=password="$READER_PW" >>"$LOG" 2>&1 || die "billing account secret"
+# Billing verifies the control API with this CA; its key stays in the private directory.
+k -n "$BNS" create configmap control-api-ca --from-file=ca.crt="$WORK/ca.crt" >>"$LOG" 2>&1 || die "control API CA"
 sed -e "s/billing:TAG/billing:$TAG/" services/control-api/deploy/billing-kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "billing manifests"
 k -n "$BNS" rollout status deploy/billing-postgres --timeout=180s >>"$LOG" 2>&1 || die "billing postgres rollout"
 bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
