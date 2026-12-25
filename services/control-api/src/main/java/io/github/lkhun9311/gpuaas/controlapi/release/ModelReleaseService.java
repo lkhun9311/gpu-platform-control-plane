@@ -200,8 +200,21 @@ public class ModelReleaseService implements ModelReleaseUseCase {
                 : new ConcurrentReleaseException(now + "; read it again before deciding");
     }
 
+    /**
+     * A release names an address and no digest, so on a pinned model it would leave the old digest beside the new address.
+     * The download would then fail its check, and under the default rollout the engine that served is gone by then.
+     */
+    private static void requireAddressKeptUnderDigest(DeploymentState state, ModelRelease target) {
+        if (state.digestPinned() && !target.storageUri().equals(state.spec().storageUri())) {
+            throw new ReleaseStateException("spec.model.manifestSHA256 pins the model this deployment serves, and a release does"
+                    + " not carry a digest, so another storage_uri would fail to download; a platform operator takes the"
+                    + " releases back and changes spec.model.storageUri and spec.model.manifestSHA256 together");
+        }
+    }
+
     private ReleaseResult write(ReleaseAttempt attempt, DeploymentState state, ModelRelease target,
             ModelRelease previous, ReleaseOperation.Key operation) {
+        requireAddressKeptUnderDigest(state, target);
         ReleaseIntent intent = attempt.intent();
         attempt.decided(target);
         // The intent is durable before anything is sent, so a crash from here on leaves a record to settle.

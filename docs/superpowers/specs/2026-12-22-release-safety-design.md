@@ -279,6 +279,10 @@ only.
 
 **The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision`, and
 the annotations `release`, `previous-release` and `release-operations`.
+`spec.model.manifestSHA256` is held with them although the API does not write it: it pins the files the address stands
+for.
+A release that changes the address of a pinned model is refused before anything is written, because the old digest would
+fail the new model after the old engine was gone.
 Everything else on the object stays its owner's: labels, replicas, the engine's other settings.
 
 **A ValidatingAdmissionPolicy, `config/policy/release-owned-fields.yaml`, and not the webhook.**
@@ -350,7 +354,7 @@ bundle and everything in `config/policy`, as each writer by impersonation.
 The release it sends is the one the control API sends: `KubernetesAdaptersTest` holds the adapter to
 `release-write.json`, and the Go test sends that file.
 
-Without the policy, 9 of the 12 cases of `TestReleaseOwnedFields` fail on what was admitted or could not be handed over;
+Without the policy, 11 of the 14 cases of `TestReleaseOwnedFields` fail on what was admitted or could not be handed over;
 the three that pass pin what must stay: the owner's other fields, objects that are not the release API's, and the
 controller's status writes.
 
@@ -364,7 +368,9 @@ controller's status writes.
 | let the tenant or the release API take the label off, or refuse it to an operator | the label is taken off by an operator only |
 | let a tenant mark an object that carries a release record; match `UPDATE` only | a tenant hands over an object with no release record |
 | match `CREATE` only, or the status subresource; audit instead of deny | only the release API changes what it owns |
-| treat any value of the label as this API; hold only tenants' namespaces | an object that is not the release API's keeps its behaviour |
+| match tenants' namespaces only | a marked object outside a tenant's namespace is held as well |
+| drop the check of the digest | the digest of a downloaded model is held as its address is |
+| treat any value of the label as this API | an object that is not the release API's keeps its behaviour |
 
 ## The audit trail (#962)
 

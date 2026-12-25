@@ -12,7 +12,7 @@ B=serve-b
 EDGE=edge
 TAG=delegated
 TOGGLES=${TOGGLES:-3}
-OUT=${OUT:-${TMPDIR:-/tmp}/$NAME-kind-$(date -u +%Y%m%dT%H%M%SZ)}
+OUT=${OUT:-${TMPDIR:-/tmp}/$NAME-kind-$(date -u +%Y%m%dT%H%M%SZ)-$$}
 [ -z "$(ls -A "$OUT" 2>/dev/null)" ] || { echo "$OUT is not empty" >&2; exit 2; }
 mkdir -p "$OUT/results"
 OUT=$(cd "$OUT" && pwd)
@@ -85,9 +85,10 @@ images() {
 # cluster IMAGE... creates the cluster and loads the images.
 cluster() {
   local img
-  fetch "$GIE_CRD_URL" "$GIE_CRD_SHA256" "$WORK/gie.yaml"
   run ko_create "$CLUSTER" "$KO_MARK" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" || die "kind create"
   OWN_CLUSTER=1
+  # After the create, so check-kind-scripts-spare-clusters.sh reaches the create without a network.
+  fetch "$GIE_CRD_URL" "$GIE_CRD_SHA256" "$WORK/gie.yaml"
   [ -z "${KIND_CPUSET:-}" ] || run docker update --cpuset-cpus "$KIND_CPUSET" "$CLUSTER-control-plane" || die "pin the node"
   for img in "$@"; do run kind load docker-image "$img:$TAG" --name "$CLUSTER" || die "load $img"; done
 }

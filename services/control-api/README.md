@@ -154,9 +154,11 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
   `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
-  `inferencedeployment-release-writer` may change the release fields of a labelled object in a tenant's namespace;
+  `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
   refused.
+  A release does not carry `spec.model.manifestSHA256`, so on a deployment that sets it a release of another
+  `storage_uri` is `FAILED_PRECONDITION` with nothing written; one that changes only the image goes through.
   The service is served only with `control-api.grpc.releases-enabled: true`, so a deployment without that RBAC does not
   offer RPCs that would fail.
 
@@ -293,13 +295,13 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-342 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+345 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
 `GrpcTokenTest` (21, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
 issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (11,
-the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (48, fabric8
+the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (51, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost

@@ -287,6 +287,42 @@ func TestReleaseOwnedFields(t *testing.T) {
 		}
 	})
 
+	// The digest says which files the address may name, so changing it beside a release serves another model as that release.
+	t.Run("the digest of a downloaded model is held as its address is", func(t *testing.T) {
+		const field = "spec.model.manifestSHA256"
+		digest := func(c string) func(*unstructured.Unstructured) {
+			return setField(strings.Repeat(c, 64), "spec", "model", "manifestSHA256")
+		}
+		stored := func(name string, edits ...func(*unstructured.Unstructured)) *unstructured.Unstructured {
+			u := markedForRelease(t, name)
+			dropField("spec", "engine")(u)
+			setField("s3://models/"+boundaryTenant+"/chat/r1", "spec", "model", "storageUri")(u)
+			for _, edit := range edits {
+				edit(u)
+			}
+			return e.create(t, u)
+		}
+		pinned, plain := stored("pinned", digest("a")), stored("not-pinned")
+		for what, c := range map[string]struct {
+			of   *unstructured.Unstructured
+			edit func(*unstructured.Unstructured)
+		}{
+			"changing the digest":   {pinned, digest("b")},
+			"taking the digest off": {pinned, dropField("spec", "model", "manifestSHA256")},
+			"adding a digest":       {plain, digest("a")},
+		} {
+			for who, writer := range e.refusedWriters() {
+				wantReleaseRefusal(t, e.update(writer, c.of, c.edit), who+" "+what, field)
+			}
+			if err := e.update(e.api, c.of, c.edit); err != nil {
+				t.Errorf("the release API %s: %v", what, err)
+			}
+		}
+		if err := e.update(e.tenant, pinned, setField(int64(2), "spec", "replicas")); err != nil {
+			t.Errorf("the tenant changing the replicas beside a digest: %v", err)
+		}
+	})
+
 	t.Run("a refusal covers a marked object that was never released", func(t *testing.T) {
 		u := e.create(t, markedForRelease(t, "never-released"))
 		wantReleaseRefusal(t, e.update(e.tenant, u, edits[0].edit), "changing the first model", "spec.model.storageUri")

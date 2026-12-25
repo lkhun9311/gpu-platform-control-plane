@@ -190,6 +190,16 @@ class ModelReleaseGrpcTest : PostgresTest() {
         client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).withName(name).delete()
     }
 
+    /** Has the platform download the model, as the deployment's owner sets it before handing the releases over. */
+    @Suppress("UNCHECKED_CAST")
+    private fun pinModel() {
+        editSpec { (it["model"] as MutableMap<String, Any?>)["manifestSHA256"] = "a".repeat(64) }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun digest() = ((obj().additionalProperties["spec"] as Map<String, Any?>)["model"] as Map<String, Any?>)["manifestSHA256"]
+
     /** Edits the spec as a writer outside this API would. */
     @Suppress("UNCHECKED_CAST")
     private fun editSpec(namespace: String = "serving-a", name: String = "chat", edit: (MutableMap<String, Any?>) -> Unit) {
@@ -477,6 +487,64 @@ class ModelReleaseGrpcTest : PostgresTest() {
         assertThat(streamFirst("victor").state).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
         // An admin still may, because it acts for the platform and not for one tenant.
         assertThat(create("root", "stub://chat/r2", "r2").current.releaseId).isEqualTo("r2")
+    }
+
+    /**
+     * The digest pins the files of the address beside it.
+     * Another address under the old digest would stop the engine that serves and never start the next.
+     * Mutation that turns this red: skip requireAddressKeptUnderDigest in ModelReleaseService.write.
+     */
+    @Test
+    fun aReleaseOfAnotherAddressIsRefusedWhileADigestPinsTheModel() {
+        pinModel()
+        val before = obj().metadata.resourceVersion
+
+        val refused = statusOf { create("alice", "stub://chat/r2", "r2") }
+
+        assertCode(refused, Status.Code.FAILED_PRECONDITION)
+        assertThat(refused.description).contains("spec.model.manifestSHA256")
+        assertThat(obj().metadata.resourceVersion).isEqualTo(before)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
+        // The digest was set after the kept release, and a rollback may not put another address under it either.
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(obj().metadata.resourceVersion).isEqualTo(before)
+    }
+
+    /** The files stay the ones the digest names, so only the engine that loads them changes, there and back. */
+    @Test
+    fun aReleaseOfAnotherImageKeepsTheDigestOfAPinnedModel() {
+        pinModel()
+
+        val r = runBlocking {
+            stub.createRelease(
+                createReleaseRequest {
+                    deployment = ref()
+                    release = releaseSpec {
+                        releaseId = "r2"
+                        storageUri = "stub://chat/r1"
+                        image = "engine:v2"
+                    }
+                },
+                signedIn("alice"),
+            )
+        }
+
+        assertThat(r.current.image).isEqualTo("engine:v2")
+        assertThat(digest()).isEqualTo("a".repeat(64))
+        assertThat(rollback("alice").current.image).isEqualTo("engine:v1")
+        assertThat(digest()).isEqualTo("a".repeat(64))
+    }
+
+    /**
+     * An admin's release is written in a namespace that is no tenant's as well.
+     * This is why config/policy/release-owned-fields.yaml holds the release fields in every namespace.
+     */
+    @Test
+    fun anAdminReleasesInANamespaceThatIsNoTenants() {
+        tenantNamespace("shared", null)
+        deployment("shared", "chat")
+        assertThat(create("root", "stub://chat/r2", "r2", namespace = "shared").current.releaseId).isEqualTo("r2")
+        assertThat(storageUri(obj("shared"))).isEqualTo("stub://chat/r2")
     }
 
     /** A stream given the release's UID refuses an object created again under the same name. */

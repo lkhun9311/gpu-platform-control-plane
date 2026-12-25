@@ -136,6 +136,8 @@ service ModelReleaseService {
   // FAILED_PRECONDITION while the deployment is not Ready at its current generation, so a release never stacks on an
   // unfinished one; ALREADY_EXISTS when the spec already serves it; ABORTED when the object changed while being written, or
   // is no longer the one the request expects.
+  // FAILED_PRECONDITION, too, for another storage_uri while the deployment sets spec.model.manifestSHA256, which a release
+  // does not carry: the new address would fail the old digest.
   rpc CreateRelease(CreateReleaseRequest) returns (Release);
 
   // Sends the rollout status of one generation each time it changes, and ends after READY or FAILED for it.
