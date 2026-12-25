@@ -33,6 +33,7 @@ SUITES=(
   experiments/pd-719/test
   hack/tenant-boundary
   hack/model-release
+  hack/ray-elastic
 )
 LOG=$(mktemp -d)
 fails=0

@@ -1,0 +1,70 @@
+# The autoscaled RayJob under test; KubeRay's default submission mode, with the in-tree autoscaler and its default version.
+apiVersion: ray.io/v1
+kind: RayJob
+metadata:
+  name: primes
+  namespace: NAME
+  labels:
+    kueue.x-k8s.io/queue-name: queue
+  annotations:
+    kueue.x-k8s.io/elastic-job: "true"
+    kueue.x-k8s.io/elastic-job-scale-up-strategy: partial
+spec:
+  suspend: true
+  submissionMode: K8sJobMode
+  shutdownAfterJobFinishes: true
+  entrypoint: python /code/driver.py /progress/progress.jsonl
+  submitterPodTemplate:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: ray-job-submitter
+        image: RAY_IMAGE
+        imagePullPolicy: IfNotPresent
+        resources:
+          requests: {cpu: 100m, memory: 200Mi}
+  rayClusterSpec:
+    rayVersion: "2.61.0"
+    enableInTreeAutoscaling: true
+    autoscalerOptions:
+      idleTimeoutSeconds: 10
+      imagePullPolicy: IfNotPresent
+    headGroupSpec:
+      rayStartParams:
+        # No task runs on the head, so every unit of work needs a worker.
+        num-cpus: "0"
+        object-store-memory: "100000000"
+      template:
+        spec:
+          containers:
+          - name: ray-head
+            image: RAY_IMAGE
+            imagePullPolicy: IfNotPresent
+            resources:
+              requests: {cpu: 500m, memory: 1Gi}
+              limits: {cpu: "2", memory: 3Gi}
+            volumeMounts:
+            - {name: progress, mountPath: /progress}
+            - {name: code, mountPath: /code}
+          volumes:
+          - name: progress
+            persistentVolumeClaim: {claimName: progress}
+          - name: code
+            configMap: {name: driver}
+    workerGroupSpecs:
+    - groupName: workers
+      replicas: 3
+      minReplicas: 1
+      maxReplicas: 3
+      rayStartParams:
+        num-cpus: "1"
+        object-store-memory: "100000000"
+      template:
+        spec:
+          containers:
+          - name: ray-worker
+            image: RAY_IMAGE
+            imagePullPolicy: IfNotPresent
+            resources:
+              requests: {cpu: "1", memory: 512Mi}
+              limits: {cpu: "1", memory: 2Gi}
