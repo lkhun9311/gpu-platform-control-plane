@@ -152,8 +152,10 @@ type eventTailWriter struct {
 	// dataLines counts the event's data lines and dataDone records that its only data line so far is [DONE].
 	dataLines int
 	dataDone  bool
-	// done records that a complete [DONE] event reached the client.
+	// done records that a complete [DONE] event was written toward the client.
 	done bool
+	// doneFlushed records that a flush succeeded after done, so the event left for the client and is not only buffered.
+	doneFlushed bool
 	// started is set once the stream is past its optional leading byte order mark, and bomLen counts the mark's
 	// bytes seen so far, which can span writes.
 	started bool
@@ -239,7 +241,11 @@ func (t *eventTailWriter) Flush() {
 
 // FlushError passes a failed flush back up, as codeWriter does.
 func (t *eventTailWriter) FlushError() error {
-	return http.NewResponseController(t.ResponseWriter).Flush()
+	err := http.NewResponseController(t.ResponseWriter).Flush()
+	if err == nil && t.done {
+		t.doneFlushed = true
+	}
+	return err
 }
 
 func (t *eventTailWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }

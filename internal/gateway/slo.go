@@ -37,7 +37,7 @@ const streamFirstContentObjective = 1500 * time.Millisecond
 // Which of these count against an objective is decided in config/prometheus/gateway_slo_rules.yaml; the reasons are in
 // docs/superpowers/specs/2026-12-25-streaming-objectives-design.md.
 const (
-	// streamComplete reached [DONE] with no error event before it.
+	// streamComplete reached [DONE] under a 2xx, with no error event before it and the end handed to the client's connection.
 	streamComplete = "complete"
 	// streamCutAfterContent stopped after the client had some of the answer, without [DONE].
 	streamCutAfterContent = "cut_after_content"
@@ -127,25 +127,34 @@ func (t *streamTrace) left(gotContent bool) string {
 // proxied settles the outcome of a request that was handed to a backend.
 //
 // The order carries the meaning.
-// What the client already holds comes first: an error event is a failure although [DONE] follows it, and a finished answer is complete although its connection was then cut.
+// What the client already holds comes first: an error event is a failure although [DONE] follows it, a finished answer is complete although its connection was then cut, and a refusal or an error status stands although the rest of its body was lost.
 // Who ended an unfinished one comes next, so a client that left is never blamed on the engine.
+//
+// An answer whose [DONE] could not be flushed belongs to the client that left.
+// The client never had its end, so it is not complete, and the engine had finished it, so the platform did not lose it.
 func (t *streamTrace) proxied(rec *statusRecorder, tw *eventTailWriter, cut string) {
 	if t == nil {
 		return
 	}
 	// Bytes the gateway could not read are taken as content, because calling that client late would claim it got nothing.
 	gotContent := !rec.stream.firstAt.IsZero() || rec.stream.opaque && rec.bodySeen
+	success := rec.code >= 200 && rec.code <= 299
 	switch {
 	case rec.stream.scanner.errored:
 		t.outcome = streamEngineError
-	case tw.done:
+	// With no failure at all, bytes never flushed are sent by net/http as the handler returns.
+	case success && !rec.stream.opaque && tw.done && (tw.doneFlushed || !rec.writeFailed):
 		t.outcome = streamComplete
+	// Only a response that had started can be cut, so with a cut this is the status the client was sent.
+	// Without one it may be the 502 the gateway wrote because the client had left, which the next case decides.
+	case cut != "" && !success:
+		t.outcome = proxiedStatusOutcome(rec.code)
 	// The idle bound and a lost lease cancel only the attempt, so a client that left after either still had its stream cut.
 	case cut == cutShortClient, rec.writeFailed, cut == "" && t.client.Err() != nil:
 		t.outcome = t.left(gotContent)
 	case cut != "":
 		t.outcome = cutOutcome(gotContent)
-	case rec.code < 200 || rec.code > 299:
+	case !success:
 		t.outcome = proxiedStatusOutcome(rec.code)
 	case rec.stream.opaque:
 		t.outcome = streamUnknown

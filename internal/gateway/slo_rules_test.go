@@ -18,7 +18,9 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -266,6 +268,54 @@ func TestWhoEndedAnUnfinishedStream(t *testing.T) {
 	panicked.finish()
 	if panicked.outcome != streamFailed {
 		t.Errorf("a request the handler never answered is %s, want %s", panicked.outcome, streamFailed)
+	}
+}
+
+// flakyClient is a connection that takes every write into its buffer and fails a flush once broken.
+type flakyClient struct {
+	*httptest.ResponseRecorder
+	broken bool
+}
+
+func (f *flakyClient) FlushError() error {
+	if f.broken {
+		return errors.New("connection reset by peer")
+	}
+	return nil
+}
+
+// A write only fills net/http's buffer, so [DONE] is the client's once a flush after it succeeded and not before.
+func TestDoneCountsOnceItWasFlushed(t *testing.T) {
+	const content, done = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n", "data: [DONE]\n\n"
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, c := range []struct {
+		name string
+		// breaks is the step before which the client goes away: 1 is the flush of [DONE], 2 a flush after it.
+		breaks int
+		want   string
+	}{
+		{"the flush of [DONE] failed", 1, streamClientLeft},
+		{"the client left after [DONE] was flushed", 2, streamComplete},
+		{"nothing failed", 3, streamComplete},
+	} {
+		client := &flakyClient{ResponseRecorder: httptest.NewRecorder()}
+		client.Header().Set("Content-Type", "text/event-stream")
+		tw := &eventTailWriter{ResponseWriter: client}
+		tr := &streamTrace{entry: time.Now(), client: gone, tenant: "t", model: "flush"}
+		rec := &statusRecorder{ResponseWriter: tw, code: http.StatusOK, stream: newStreamTiming(tr.entry, tr.tenant, tr.model)}
+		rec.WriteHeader(http.StatusOK)
+		for i, sent := range []string{content, done, ": bye\n\n"} {
+			client.broken = i >= c.breaks
+			if _, err := rec.Write([]byte(sent)); err != nil {
+				t.Fatal(err)
+			}
+			rec.Flush()
+		}
+		tr.proxied(rec, tw, "")
+		if tr.outcome != c.want {
+			t.Errorf("%s: %s, want %s", c.name, tr.outcome, c.want)
+		}
 	}
 }
 

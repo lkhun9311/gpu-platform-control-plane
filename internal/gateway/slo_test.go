@@ -108,6 +108,18 @@ var _ = Describe("what became of a streaming request", func() {
 			}
 		}
 	}
+	// sseStatus answers an event stream under a status that is not a success.
+	sseStatus := func(code int, sent string, abort bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(sent))
+			w.(http.Flusher).Flush()
+			if abort {
+				panic(http.ErrAbortHandler)
+			}
+		}
+	}
 	status := func(code int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
 	}
@@ -141,6 +153,20 @@ var _ = Describe("what became of a streaming request", func() {
 		Entry("an engine that refuses the request's shape", status(http.StatusBadRequest), "caller_error"),
 		Entry("an engine that is full", status(http.StatusTooManyRequests), "refused"),
 		// The gateway cannot tell a whole answer from a truncated one here, and saying complete would be a guess.
+		// [DONE] ends an answer only under a success status; under any other the status already said what happened.
+		Entry("a 500 event stream that ends in [DONE]", sseStatus(http.StatusInternalServerError, failure+done, false), "failed"),
+		Entry("a 300 event stream that ends in [DONE]", sseStatus(http.StatusMultipleChoices, content+done, false), "failed"),
+		Entry("a 400 event stream that ends in [DONE]", sseStatus(http.StatusBadRequest, failure+done, false), "caller_error"),
+		Entry("a 429 event stream that ends in [DONE]", sseStatus(http.StatusTooManyRequests, failure+done, false), "refused"),
+		// The client already has the refusal, so losing the rest of its body loses no stream.
+		Entry("a 429 whose body is cut", sseStatus(http.StatusTooManyRequests, failure, true), "refused"),
+		Entry("a 400 whose body is cut", sseStatus(http.StatusBadRequest, failure, true), "caller_error"),
+		Entry("a 500 whose body is cut", sseStatus(http.StatusInternalServerError, failure, true), "failed"),
+		Entry("a compressed stream whose bytes happen to spell [DONE]", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Content-Encoding", "br")
+			_, _ = w.Write([]byte(done))
+		}, "unknown"),
 		Entry("a compressed stream", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("Content-Encoding", "br")

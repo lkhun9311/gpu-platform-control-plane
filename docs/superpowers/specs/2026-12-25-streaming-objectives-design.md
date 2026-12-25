@@ -27,13 +27,13 @@ The gateway gives each one exactly one outcome when it ends (`internal/gateway/s
 
 | outcome | completion | why |
 |---|---|---|
-| `complete` | good | the client has the answer up to `[DONE]`; a connection cut after that lost nothing |
+| `complete` | good | the client has the answer up to `[DONE]`; a connection cut after that lost nothing. Only a 2xx can be complete: an error sent as an event stream also ends in `[DONE]` |
 | `cut_after_content`, `cut_before_content` | lost | the client holds part of an answer, or none, under a 200; a clean end without `[DONE]` is the same loss |
 | `engine_error` | lost | the engine sent an error event, usually followed by a proper `[DONE]` |
 | `failed` | lost | a 5xx, or a 401, 403, 404 or 405 from an engine after the gateway had accepted the caller and the model |
 | `refused` | neither | a 429 is the limit working; counted as good it would hide a shortage, counted as lost it would page for a tenant over its limit |
 | `caller_error` | neither | only the caller can fix it |
-| `client_left` | neither | the platform did not end the answer, and the gateway cannot know whether the client had what it wanted |
+| `client_left` | neither | the platform did not end the answer, and the gateway cannot know whether the client had what it wanted; an answer whose `[DONE]` could not be flushed is here, because the engine finished it and the client never had its end |
 | `client_left_late` | neither, but late | it left with nothing after 1.5 s, so it counts against first content |
 | `unknown` | neither | compressed, or not an event stream; the gateway cannot see whether it ended |
 
