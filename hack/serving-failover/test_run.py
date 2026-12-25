@@ -132,6 +132,15 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.argo("restore").returncode, 0)
         self.assertEqual([c for c in self.calls() if "patch application" in c], [])
 
+    def test_a_node_that_could_not_be_read_is_not_clear(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        body = src[src.index("tainted() {"):src.index("# clear_quarantine:")]
+        for answer, want in (("echo other/taint", 0), ("echo", 0),
+                             ("echo other/taint platform.lkhun9311.github.io/gpu-fault", 1), ("return 1", 1)):
+            r = subprocess.run(["bash", "-c", f"k() {{ {answer}; }}\n{body}\nuntainted n"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, want, f"{answer}: {r.stderr}")
+
     def grant_and_clean(self, existing):
         """Runs the grant and the cleanup's removal against a store of objects, and returns what is left of it."""
         with open(os.path.join(HERE, "run.sh")) as f:

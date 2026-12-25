@@ -219,7 +219,13 @@ node_uids() { k get nodes $(node_selector) -o json | python3 -I -c 'import json,
 other_node() { gpu_nodes | grep -vx "$1"; }
 exporter_pod() { k -n "$SYS" get pods -l "$EXPORTER_SELECTOR" --field-selector "spec.nodeName=$1,status.phase=Running" -o jsonpath='{.items[0].metadata.name}'; }
 tainted() { k get node "$1" -o jsonpath='{.spec.taints[*].key}' | tr ' ' '\n' | grep -qx platform.lkhun9311.github.io/gpu-fault; }
-untainted() { ! tainted "$1"; }
+# untainted needs a node read that succeeded: a failed one counted as clear would let the runner inject into a card that
+# is already quarantined.
+untainted() {
+  local keys
+  keys=$(k get node "$1" -o jsonpath='{.spec.taints[*].key}') || return 1
+  ! tr ' ' '\n' <<<"$keys" | grep -qx platform.lkhun9311.github.io/gpu-fault
+}
 # clear_quarantine: the GPU nodes still tainted after up to 180 s, one per line, empty when all cleared.
 # A read that fails counts as still tainted, so a cleanup that could not see the nodes never reports them clear.
 # It is not capped by the deadline, because it runs inside the reserve the deadline keeps for the cleanup.
@@ -412,7 +418,7 @@ prepare() {
   [[ ${#NODES[@]} == 2 ]] || stop "expected exactly two GPU nodes, found ${#NODES[@]}: ${NODES[*]}"
   for n in "${NODES[@]}"; do
     [[ "$(k get node "$n" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')" == 1 ]] || stop "$n does not advertise one nvidia.com/gpu"
-    untainted "$n" || stop "$n already carries the gpu-fault taint"
+    untainted "$n" || stop "$n already carries the gpu-fault taint, or could not be read"
   done
   if [[ "$TARGET" == eks ]]; then
     types=$(k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.labels.node\.kubernetes\.io/instance-type}{"\n"}{end}' | sort -u)

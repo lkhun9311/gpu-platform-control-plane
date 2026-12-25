@@ -433,6 +433,21 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(r["verdict"], "INVALID", r)
         self.assertIn("V8", r["why"])
 
+    def test_a_shown_failure_stands_when_the_gpu_evidence_was_not_read(self):
+        # The client saw the failure and the watches saw the rest; a counter nobody read cannot take any of it back.
+        def dropped(m, rows, load):
+            m["expect_gpu"], m["gpu"] = True, {}
+            for r in load:
+                if r.get("seq") is not None and T0 + 10 < r["sent"] < T0 + 10.6:
+                    r["ok"] = False
+
+        def no_return(m, rows, load):
+            m["expect_gpu"], m["gpu"] = True, {}
+            m["return_probe"] = None
+
+        self.assertRule(self.bent(surge_rep(), dropped), "FAIL", "P7")
+        self.assertRule(self.bent(surge_rep(), no_return), "FAIL", "P5")
+
     def test_v6_an_unmeasured_or_loose_clock_is_invalid(self):
         r = self.bent(evict_rep(), lambda m, rows, load: m.pop("clock"))
         self.assertEqual(r["verdict"], "INVALID", r)

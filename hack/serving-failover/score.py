@@ -303,6 +303,17 @@ class Rep:
         res["requests"], res["failed"] = len(judged), len(failed)
         if failed:
             res["outage_client_s"] = round(max(r["end"] for r in failed) - min(r["sent"] for r in failed), 3)
+        # What the client and the watches show is judged before the GPU evidence, whose absence only makes the rest INVALID.
+        others = self.deleted_others(t0, m["t_window_end"], old["uid"])
+        if others:
+            return {**res, "verdict": "FAIL", "why": f"P6 other Pods were deleted in the window: {others}"}
+        if self.first_taint(m["other"], t0) is not None:
+            return {**res, "verdict": "FAIL", "why": "P6 the other node was tainted"}
+        if m["arm"] == "S" and failed:
+            return {**res, "verdict": "FAIL", "why": f"P7 {len(failed)} of {len(judged)} requests failed under make-before-break"}
+        ret = self.score_return(res)
+        if ret and ret["verdict"] == "FAIL":
+            return ret
         if m.get("expect_gpu"):
             g = m.get("gpu") or {}
             unread = [k for k in ("new_pod_uuid", "other_card_uuid", "faulted_card_uuid", "success_before", "success_after")
@@ -315,14 +326,6 @@ class Rep:
             if not (g.get("new_pod_success_delta") or 0) >= 1:
                 return {**res, "verdict": "FAIL", "why": "P3 the new engine's own success counter did not rise"}
             res["gpu"] = g
-        others = self.deleted_others(t0, m["t_window_end"], old["uid"])
-        if others:
-            return {**res, "verdict": "FAIL", "why": f"P6 other Pods were deleted in the window: {others}"}
-        if self.first_taint(m["other"], t0) is not None:
-            return {**res, "verdict": "FAIL", "why": "P6 the other node was tainted"}
-        if m["arm"] == "S" and failed:
-            return {**res, "verdict": "FAIL", "why": f"P7 {len(failed)} of {len(judged)} requests failed under make-before-break"}
-        ret = self.score_return(res)
         if ret:
             return ret
         return {**res, "verdict": "PASS"}
