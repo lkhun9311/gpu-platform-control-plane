@@ -1,0 +1,11 @@
+# The serving failover rehearsal's cluster (hack/serving-failover/rehearse-kind.sh).
+#
+# Two nodes, each with one simulated GPU, so an engine faulted off one card has exactly one card to move to.
+# The control-plane is untainted by the rehearsal and is one of the two GPU nodes; a third node would cost inotify
+# instances from the host's per-user pool, which a three-node cluster on this host has run out of before.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: failover
+nodes:
+  - role: control-plane
+  - role: worker

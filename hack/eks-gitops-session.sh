@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Variables shared with conditionally sourced runner libraries look unused to single-file analysis.
+# shellcheck disable=SC2034
 # The paid EKS session that proves the GitOps path, from an empty account to an empty account.
 #
 # m5a-ephemeral-runbook.sh answers a different question. Its smoke test applies `config/` directly with
@@ -65,6 +67,9 @@
 #                     gate against controller-rendered vLLM engines on it (hack/eks-serve/release-study/README.md): v1, a
 #                     healthy, a slow and a never-Ready candidate, each restored to the saved spec; implies SERVE=yes and
 #                     needs TTL_MINUTES of at least 252
+#                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
+#                     It runs the pinned serving failover study with the controller image built from HEAD.
+#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 638.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -145,9 +150,8 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 # without one, it starts itself again under a delegated scope (docs/superpowers/specs/2026-11-05-paid-phase-supervisor-design.md).
 # shellcheck source=hack/lib/phase-supervisor.sh
 . hack/lib/phase-supervisor.sh || exit 1
-# STUDY=prefixroute buys GPUs too and ends them through train_down, whose scale-down is a paid phase (bare review of
-# a1c84414).
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase ]]; then
+# The two-card studies end through train_down so their scale-down is a supervised paid phase.
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -208,6 +212,16 @@ export AWS_REGION="$REGION"
 for t in terraform kubectl aws helm; do
   command -v "$t" >/dev/null 2>&1 || die "missing tool: $t"
 done
+# The failover CPU preflight reads the cluster with jq and bounds each check with timeout, and gpu_up and the paid runner
+# parse with python3 on this host, so a missing tool refuses here and not after the cluster or the cards are billing.
+if [[ "${STUDY:-}" == failover ]]; then
+  # Refused here and not only by its runner, which starts after two cards are bought.
+  [[ "${FAILOVER_STUDY_REOPENED:-}" == yes ]] ||
+    die "STUDY=failover is closed on EKS (hack/serving-failover/README.md, Status)"
+  for t in jq timeout python3; do
+    command -v "$t" >/dev/null 2>&1 || die "STUDY=failover needs $t"
+  done
+fi
 
 # The endpoint is private by default, so this machine has to be named to reach the API at all.
 #
@@ -472,14 +486,70 @@ case "$STUDY" in
     esac
     export RELEASE_CAPACITY
     ;;
+  # The failover budget is derived from each bounded wait the registered EKS flow executes.
+  failover)
+    SERVE=yes
+    FAILOVER_MAX_SPOT_PRICE=0.68
+    [[ -n "$MAX_SPOT_PRICE_SET" ]] || MAX_SPOT_PRICE="$FAILOVER_MAX_SPOT_PRICE"
+    awk -v p="$MAX_SPOT_PRICE" -v c="$FAILOVER_MAX_SPOT_PRICE" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= c + 0) }' ||
+      die "STUDY=failover fixes a Spot ceiling of \$$FAILOVER_MAX_SPOT_PRICE an hour; MAX_SPOT_PRICE=$MAX_SPOT_PRICE is above it or not a price"
+    # shellcheck source=hack/lib/train-session.sh
+    . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
+    # run.sh prepare_eks caps exporter rollout at 600, two field reads at 120 each, deletion at 300, quota at 300, and two prepulls at 1200 each.
+    # run.sh prepare caps the client at 300, operator rollout and lease at 300 and 120, engine creation and convergence at 60 and 1500, two clear reads at 60 each, and four preflight reads at 60 each.
+    # run.sh rep_budget contributes 2*285 + 3*535 + 6*1385 seconds for N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3.
+    # Each repetition reserves 600 seconds for convergence because a slower setup is recorded as not run.
+    # Every run.sh repetition caps four initial watch reads at 30 each and stop_load at LOAD_TIMEOUT_S+30, which is 60.
+    # The ten faulted run.sh repetitions cap their clear wait at 60, and the six E/S repetitions cap return_probe at 180.
+    # run.sh TEARDOWN_RESERVE is 600 seconds.
+    # gpu_up caps node arrival at WAIT_GPU_NODE and plugin readiness at WAIT_GPU_PLUGIN.
+    # failover_handoff leaves 600 seconds before GPU_DEADLINE so the runner can use its teardown reserve.
+    # The TTL must preserve the supervised scale-down after GPU_DEADLINE because the failover paid phase may use all earlier time.
+    # Rounding the scale-down interval to whole minutes keeps GPU_DEADLINE far enough ahead of KILL_AT for every request allowance.
+    FAILOVER_PREPARE_EKS_BUDGET=$((600 + 2 * 120 + 300 + 300 + 2 * 1200))
+    FAILOVER_PREPARE_COMMON_BUDGET=$((300 + 300 + 120 + 60 + 1500 + 2 * 60 + 4 * 60))
+    FAILOVER_REP_BUDGET=$((2 * 285 + 3 * 535 + 6 * 1385))
+    FAILOVER_OPERATOR_SETUP_BUDGET=$((11 * (300 + 120)))
+    FAILOVER_ROLLOUT_SETUP_BUDGET=$((11 * 600))
+    FAILOVER_WATCH_SETUP_BUDGET=$((11 * 4 * 30))
+    FAILOVER_STOP_LOAD_BUDGET=$((11 * (30 + 30)))
+    FAILOVER_CLEAR_BUDGET=$((10 * 60))
+    FAILOVER_RETURN_PROBE_BUDGET=$((6 * 180))
+    FAILOVER_TEARDOWN_RESERVE=600
+    FAILOVER_HANDOFF_MARGIN=600
+    # The CPU preflight's 1,560 s bound shares the 3,000 s pre-card allowance, because four past sessions took 14 to 16 minutes from terraform apply to the scale call.
+    # If those steps overrun the allowance, gpu_up's remaining-time gate refuses before buying, so the TTL and worst case stay as derived.
+    FAILOVER_PRE_CARD_ALLOWANCE=3000
+    FAILOVER_SCALE_DOWN_BUDGET=$((WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))
+    FAILOVER_POST_CARD_ALLOWANCE=$FAILOVER_SCALE_DOWN_BUDGET
+    FAILOVER_RUNNER_BUDGET=$((FAILOVER_PREPARE_EKS_BUDGET + FAILOVER_PREPARE_COMMON_BUDGET + FAILOVER_REP_BUDGET + FAILOVER_OPERATOR_SETUP_BUDGET + FAILOVER_ROLLOUT_SETUP_BUDGET + FAILOVER_WATCH_SETUP_BUDGET + FAILOVER_STOP_LOAD_BUDGET + FAILOVER_CLEAR_BUDGET + FAILOVER_RETURN_PROBE_BUDGET + FAILOVER_TEARDOWN_RESERVE))
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + FAILOVER_RUNNER_BUDGET + FAILOVER_HANDOFF_MARGIN))
+    FAILOVER_MIN_TTL=$(((SERVE_BUDGET + FAILOVER_PRE_CARD_ALLOWANCE + FAILOVER_POST_CARD_ALLOWANCE + 59) / 60))
+    ((TTL_MINUTES >= FAILOVER_MIN_TTL)) ||
+      die "STUDY=failover needs TTL_MINUTES of at least $FAILOVER_MIN_TTL for its waits; it is $TTL_MINUTES"
+    [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=failover refuses KEEP_UP=yes because its cluster changes must be torn down"
+    [[ -z "${TRAIN:-}" ]] || die "STUDY=failover refuses TRAIN=${TRAIN}; run one paid mode"
+    [[ "$NODEGROUP" == gpu_single ]] ||
+      die "STUDY=failover buys from the gpu group it prices; NODEGROUP=$NODEGROUP would scale a group the price gate did not price"
+    [[ -z "$RELEASE_CARDS" ]] || die "STUDY=failover fixes two cards and does not read RELEASE_CARDS"
+    RELEASE_CARDS=2
+    SERVE_CARDS=2
+    NODEGROUP=gpu
+    case "$RELEASE_CAPACITY" in
+      "" | SPOT) RELEASE_CAPACITY=SPOT ;;
+      ON_DEMAND) die "STUDY=failover runs on Spot only and refuses RELEASE_CAPACITY=ON_DEMAND" ;;
+      *) die "STUDY=failover runs on Spot only and refuses RELEASE_CAPACITY=$RELEASE_CAPACITY" ;;
+    esac
+    export RELEASE_CARDS RELEASE_CAPACITY
+    ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, e2e)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
-[[ "$STUDY" == release || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
+[[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
 # A purchase type the session would ignore must not read as an On-Demand run either.
-[[ "$STUDY" == release || -z "$RELEASE_CAPACITY" ]] ||
+[[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CAPACITY" ]] ||
   die "RELEASE_CAPACITY is read only with STUDY=release, not STUDY=${STUDY:-none}"
 
 # release_on_demand_gates WHEN: the On-Demand list price of the release card against its ceiling, and the On-Demand G and
@@ -520,7 +590,7 @@ if [[ "$SERVE" == yes ]]; then
   # A study holds the card for hours, and the watchdog's destroy runs on this machine with this credential, so one
   # that expires first leaves the cluster and its NAT gateway billing with only the AWS-side GPU deadline to stop the
   # card; the repeat's 590 minutes are longer than many sign-ins last.
-  if [[ "$STUDY" == holdcap || "$STUDY" == release ]]; then
+  if [[ "$STUDY" == holdcap || "$STUDY" == release || "$STUDY" == failover ]]; then
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
@@ -590,7 +660,7 @@ fi
 # Its client Pod asks for a tenth of a CPU, so it keeps the one CPU node the cluster root defaults to.
 # Two cards come from the `gpu` group, which must then be sized for two, of the priced type, and on Spot, as the price
 # gate assumed: the group's own default is On-Demand.
-if [[ "$STUDY" == release ]]; then
+if [[ "$STUDY" == release || "$STUDY" == failover ]]; then
   # On-Demand takes the `gpu` group for one card too, since gpu_single has no purchase-type variable.
   if [[ "$RELEASE_CARDS" == 2 || "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
     TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=$SERVE_CARDS -var=gpu_capacity_type=$RELEASE_CAPACITY"
@@ -1247,6 +1317,68 @@ if [[ "$TENANT_BOUNDARY" == yes ]]; then
   log "TENANT_BOUNDARY=yes: $gate"
 fi
 
+# --- STUDY=failover preparation, completed before the lease and watchdog are armed ---------------------
+
+# failover_prepare pins the runner and builds the controller before the session leaves any safety record behind.
+FAILOVER_OPERATOR_IMAGE=""
+failover_prepare() {
+  local root="$EXDIR/serving-failover" source="$EXDIR/serving-failover/source"
+  local head launched_at registry repository tag digest image
+  [[ ! -e "$root/run" ]] || { bad "failover: output path already exists at $root/run"; return 1; }
+  # The CPU preflight refuses a used output directory only after the cluster exists, so a reused one is refused here.
+  [[ ! -e "$root/preflight" ]] || { bad "failover: output path already exists at $root/preflight"; return 1; }
+  head="$(git rev-parse HEAD 2>&1)" || { bad "failover: could not read HEAD: $head"; return 1; }
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { bad "failover: HEAD is not a commit hash: $head"; return 1; }
+  launched_at=$(date +%s)
+  # A clean extraction root keeps files absent from this commit out of a reused evidence directory.
+  rm -rf "$source" || { bad "failover: could not remove the previous pinned source"; return 1; }
+  mkdir -p "$source" || { bad "failover: could not make the pinned runner and image source"; return 1; }
+  printf '%s\n' "$head" >"$root/tooling-commit.txt" || { bad "failover: could not record $head"; return 1; }
+  git archive "$head" | tar -x -C "$source" || { bad "failover: could not stage the pinned source from $head"; return 1; }
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  repository=gpu-platform-e2e/controller
+  tag="failover-${head:0:12}-${launched_at}"
+  image="$registry/$repository:$tag"
+  aws ecr describe-repositories --region "$REGION" --repository-names "$repository" \
+    --query 'repositories[0].repositoryName' --output text >>"$root/image.log" 2>&1 || {
+    bad "failover: ECR repository $repository is unavailable"
+    return 1
+  }
+  aws ecr get-login-password --region "$REGION" 2>>"$root/image.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$root/image.log" 2>&1 || {
+    bad "failover: docker could not log in to the controller registry"
+    return 1
+  }
+  DOCKER_BUILDKIT=0 docker build --cpuset-cpus "${CPUSET:-16-31}" --build-arg TARGETARCH=amd64 \
+    -t "$image" -f "$source/Dockerfile" "$source" >>"$root/image.log" 2>&1 || {
+    bad "failover: controller image build failed"
+    return 1
+  }
+  docker push "$image" >>"$root/image.log" 2>&1 || { bad "failover: controller image push failed"; return 1; }
+  digest="$(aws ecr describe-images --region "$REGION" --repository-name "$repository" --image-ids imageTag="$tag" \
+    --query 'imageDetails[0].imageDigest' --output text 2>>"$root/image.log")" || {
+    bad "failover: could not resolve the pushed controller digest"
+    return 1
+  }
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { bad "failover: ECR returned an invalid controller digest"; return 1; }
+  FAILOVER_OPERATOR_IMAGE="$registry/$repository@$digest"
+  printf '%s\n' "$FAILOVER_OPERATOR_IMAGE" >"$root/operator-image.txt" || {
+    bad "failover: could not record the controller image"
+    return 1
+  }
+  ok "failover: pinned tooling and controller image from $head"
+}
+
+if [[ "$STUDY" == failover ]] && ! failover_prepare; then
+  die "the failover runner or controller image could not be prepared before cluster apply"
+fi
+# Preparation can consume the credential margin, so refusal here must precede every safety record.
+if [[ "$STUDY" == failover && -n "$CREDENTIAL_PIN" ]]; then
+  why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
+    <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
+    die "the pinned credential would not outlast the session after failover preparation: $why"
+fi
+
 # --- The session lease, armed before the kill switch and before anything is created --------------------
 #
 # Before the watchdog, because a refusal here must leave nothing armed: a watchdog armed and then left by this refusal
@@ -1506,6 +1638,59 @@ release_step() {
   return 1
 }
 
+# failover_handoff gives the pinned runner the card deadline less the requested ten-minute margin.
+failover_handoff() {
+  local runner="$EXDIR/serving-failover/source/hack/serving-failover/run.sh"
+  local out="$EXDIR/serving-failover/run" deadline=$((GPU_DEADLINE - 600)) pinned
+  pinned=$(cat "$EXDIR/serving-failover/tooling-commit.txt") || return 1
+  TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" \
+    DEADLINE="$deadline" CTRL_WINDOW=300 PINNED_COMMIT="$pinned" ARMS="N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3" \
+    TEARDOWN_RESERVE=600 KEEP=0 CLIENT_IMAGE="" bash "$runner" "$out"
+}
+
+# failover_step supervises the paid runner and reports the first verdict or stop reason it left.
+failover_step() {
+  local runner="$EXDIR/serving-failover/source/hack/serving-failover/run.sh"
+  local out="$EXDIR/serving-failover/run" deadline summary
+  [[ -f "$runner" ]] || { bad "failover: no pinned runner at $runner"; return 1; }
+  [[ ! -e "$out" ]] || { bad "failover: output path already exists at $out"; return 1; }
+  deadline=$(($(phase_mono) + GPU_DEADLINE - $(date +%s)))
+  log "study: failover, until $(date -u -d "@$((GPU_DEADLINE - 600))" +%H:%M:%SZ)"
+  if paid_phase failover "$deadline" failover_handoff >>"$EXDIR/session.log" 2>&1; then
+    summary="$(head -1 "$out/verdict.txt" 2>/dev/null || head -1 "$out/STOPPED" 2>/dev/null || echo 'no verdict recorded')"
+    ok "failover: ${summary:-no verdict recorded}"
+    return 0
+  fi
+  summary="$(head -1 "$out/verdict.txt" 2>/dev/null || head -1 "$out/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+  bad "failover: ${summary:-no reason recorded}"
+  return 1
+}
+
+# failover_preflight runs the pinned CPU-only checks, so a cluster that would refuse the study refuses it before a card bills.
+# Its bound is the script's seven check bounds (30+30+60+300+60+300+600), its 120 s namespace cleanup and 60 s of slack,
+# so the outer timeout never cuts the cleanup that keeps the probe namespace from outliving the check.
+FAILOVER_PREFLIGHT_BOUND=$((30 + 30 + 60 + 300 + 60 + 300 + 600 + 120 + 60))
+failover_preflight() {
+  local runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"
+  local out="$EXDIR/serving-failover/preflight" reason="" rc=0
+  [[ -f "$runner" ]] || { bad "failover CPU preflight: no pinned runner at $runner; no card is bought"; return 1; }
+  # An empty CLIENT_IMAGE selects the pinned default here and in failover_handoff alike, so the image the preflight pulls
+  # is the one the paid runner's client uses, whatever the launching shell exported.
+  TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" DEADLINE="$KILL_AT" \
+    PREFLIGHT_GRACE_S=120 ENGINE_NS=serve-a CLIENT_IMAGE="" \
+    timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out" >>"$EXDIR/session.log" 2>&1 || rc=$?
+  if ((rc == 0)); then
+    ok "failover CPU preflight"
+    return 0
+  fi
+  if [[ -f "$out/FAILED" ]]; then
+    IFS= read -r reason <"$out/FAILED" || true
+  fi
+  # A refusal (exit 2) or a timeout writes no FAILED, so the exit status is what names it.
+  bad "failover CPU preflight: ${reason:-exit $rc with no recorded check, see session.log}; no card is bought"
+  return 1
+}
+
 # gpu_up runs as a condition, which switches errexit off inside it, so every command here is checked by hand:
 # a guard whose query failed must refuse, never read the failure as an empty answer.
 gpu_up() {
@@ -1556,17 +1741,20 @@ gpu_up() {
 
   # The AWS deadline fires before the laptop watchdog, so the card is the first thing to go whichever clock
   # wins, and it must leave the serving steps their whole budget.
-  local left_min gpu_min
+  local left_min gpu_min gpu_gap_min=10
   left_min=$(((KILL_AT - $(date +%s)) / 60))
-  gpu_min=$((left_min - 10))
+  if [[ "$STUDY" == failover ]]; then
+    gpu_gap_min=$(((FAILOVER_SCALE_DOWN_BUDGET + 59) / 60))
+  fi
+  gpu_min=$((left_min - gpu_gap_min))
   if ((gpu_min * 60 < SERVE_BUDGET)); then
     bad "the watchdog fires in ${left_min} min, leaving the card ${gpu_min} min against the ${SERVE_BUDGET}s its steps may take; raise TTL_MINUTES"
     return 1
   fi
-  # Only the release gate on Spot opts out of Capacity Rebalance, for the reason and with the cost
-  # hack/lib/capacity-rebalance.sh states; every other purchase keeps the setting EKS gave its group.
+  # The release and failover Spot studies opt out of Capacity Rebalance for the reason and with the cost stated in hack/lib/capacity-rebalance.sh.
+  # Every other purchase keeps the setting EKS gave its group.
   # It goes before the deadlines, so a refusal leaves nothing armed and buys nothing.
-  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+  if [[ "$STUDY" == release || "$STUDY" == failover ]] && [[ "$RELEASE_CAPACITY" == SPOT ]]; then
     # shellcheck source=hack/lib/capacity-rebalance.sh
     . hack/lib/capacity-rebalance.sh
     local why
@@ -1613,7 +1801,7 @@ gpu_up() {
     return 1
   }
   # Recorded, not judged: the cards are bought by now, and a value that came back on is for the evidence to show.
-  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+  if [[ "$STUDY" == release || "$STUDY" == failover ]] && [[ "$RELEASE_CAPACITY" == SPOT ]]; then
     log "$(rebalance_read "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")"
   fi
 
@@ -2323,6 +2511,8 @@ print(f"the collector requests {need}m: {report}")
     fi
     # A reclaimed Spot card is reported as such, whatever the case's own verdict said, and is never replaced on-demand.
     local reclaimed
+    # The file contains one instance ID per line, so intentional splitting passes each ID separately.
+    # shellcheck disable=SC2046
     reclaimed="$(aws ec2 describe-instances --region "$REGION" --instance-ids $(sort -u "$GPU_INSTANCES_FILE") \
       --query 'Reservations[].Instances[?StateReason.Code==`Server.SpotInstanceTermination`].InstanceId' --output text 2>&1)"
     printf '%s\n' "$reclaimed" >"$EXDIR/gpu-case/spot-interruptions.txt"
@@ -2451,7 +2641,30 @@ integration_run() {
   fi
 }
 
-if [[ "$SERVE" == yes ]]; then
+if [[ "$STUDY" == failover ]]; then
+  # train_down expects the collector lists even though this study starts no training collector.
+  DDP_COLLECTORS=()
+  AR_COLLECTORS=()
+  trap 'train_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and failover is not measured"
+  elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
+    bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
+  elif ! failover_preflight; then
+    # The preflight records its own failure before this branch falls through to teardown.
+    :
+  elif ! : >>"$GPU_INSTANCES_FILE"; then
+    bad "the GPU instance record could not be created, so no card is bought"
+  elif gpu_up; then
+    failover_step || true
+  fi
+  train_down
+fi
+
+if [[ "$SERVE" == yes && "$STUDY" != failover ]]; then
   # From the deadline's arming on, an error or a signal ends the run through gpu_down; a handler that only
   # cleans up would return to the interrupted step and carry on.
   trap 'gpu_down' EXIT
