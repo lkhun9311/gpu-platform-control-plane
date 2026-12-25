@@ -102,10 +102,16 @@ func (s *Store) checkReadable() error {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&have); err != nil {
 		return fmt.Errorf("read usage ledger %s schema version: %w", s.path, err)
 	}
-	if !have.Valid || have.Int64 != schemaVersion {
+	if !have.Valid || (have.Int64 != schemaVersion && have.Int64 != traceIDMarkedVersion) {
 		return fmt.Errorf("usage ledger %s is at schema version %v and this binary reads %d", s.path, have.Int64,
 			schemaVersion)
 	}
+	// An archived ledger from before the trace id column is read as it is, since this path must not write to it.
+	has, err := hasTraceIDColumn(s.db)
+	if err != nil {
+		return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
+	}
+	s.noTraceID = !has
 	// Exactly one identity, because a reader keys its view of the file by it and two would make that view ambiguous.
 	rows, err := s.db.Query(`SELECT id FROM ledger_identity`)
 	if err != nil {

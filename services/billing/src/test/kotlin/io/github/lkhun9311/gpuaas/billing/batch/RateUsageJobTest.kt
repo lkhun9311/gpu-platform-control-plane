@@ -186,6 +186,30 @@ class RateUsageJobTest : PostgresTest() {
         assertThat(store.entryIds(key)).isEqualTo(rs.map { it.entryId }.sorted())
     }
 
+    /**
+     * A line written without an accuracy is provisional, so a rerate that now has the accuracy replaces its zero.
+     * A line that already has one stays as it is, so a replay still writes nothing.
+     * Mutation that turns this red: ON CONFLICT DO NOTHING for every line.
+     */
+    @Test
+    fun `a rerate replaces a line stored without an accuracy and leaves a stated one`() {
+        val (from, to) = day(15)
+        val open = InvoiceKey("provisional", from, to)
+        store.open(open, 1)
+        val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
+        val legacy = rater.rate(MeteredRow("p-0", QWEN, 0, 0, from.plusSeconds(1), "completed", null))
+        val stated = rater.rate(MeteredRow("p-1", QWEN, 10, 20, from.plusSeconds(2), "completed", "engine_final"))
+        assertThat(store.upsertLines(open, listOf(legacy, stated))).isEqualTo(2)
+
+        val known = rater.rate(MeteredRow("p-0", QWEN, 10, 20, from.plusSeconds(1), "completed", "engine_final"))
+        val restated = rater.rate(MeteredRow("p-1", QWEN, 99, 99, from.plusSeconds(2), "completed", "engine_final"))
+        assertThat(store.upsertLines(open, listOf(known, restated))).isEqualTo(1)
+
+        assertThat(store.billedTotals(open).requests).isEqualTo(2)
+        assertThat(store.billedTotals(open).inputTokens).isEqualTo(20)
+        assertThat(store.billedTotals(open).outputTokens).isEqualTo(40)
+    }
+
     @Test
     fun `a token total that differs from the ledger fails the job and leaves the invoice not final`() {
         val (key, _) = scenario("mismatch", 4)

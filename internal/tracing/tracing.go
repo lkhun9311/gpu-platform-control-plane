@@ -161,7 +161,9 @@ func Setup(ctx context.Context, service string, getenv func(string) string) (fun
 	}
 	// The sampler is left to the SDK, which reads OTEL_TRACES_SAMPLER and defaults to parent-based always-on.
 	// Parent-based is safe at the gateway because an external caller's request is a new root there, so the gateway's root sampler decides and not the caller's sampled flag.
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res), sdktrace.WithRawSpanLimits(spanLimits()))
+	a := &spanAccounts{}
+	tp := newAccountedProvider(exp, a, nil, sdktrace.WithResource(res), sdktrace.WithRawSpanLimits(spanLimits()))
 	otel.SetTracerProvider(tp)
+	active.Store(a)
 	return tp.Shutdown, nil
 }

@@ -75,6 +75,11 @@
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
 #                     (default empty); TARGET, KCTX and EKSINT_RUN identify the stack
 #   INTEGRATION_AFTER_BUDGET  seconds reserved for INTEGRATION_AFTER within INTEGRATION_BUDGET (default 3600)
+#                     STUDY=observe buys the same one gpu_single card and runs three cells against controller-rendered
+#                     vLLM on it (hack/eks-serve/observe-study/README.md): the GPU observability timeline and the sustained
+#                     capacity ladder against the GitOps gateway, then, with Argo CD's applications cleared, the OTel
+#                     collector fault cell with images of this commit; implies SERVE=yes, needs a clean tree, docker, the
+#                     gpu-platform-e2e/* ECR repositories and TTL_MINUTES of at least (SERVE_BUDGET + 3600) / 60
 #   RELEASE_CARDS     with STUDY=release, 1 (default) for the one gpu_single card, or 2 for two cards of the same type in
 #                     the `gpu` group on Spot under the same price gate, where every release surges onto the second card
 #                     (engine.rollout Surge) and the claim is that no probe fails; never with any other study
@@ -273,6 +278,26 @@ WAIT_GPU_GONE="${WAIT_GPU_GONE:-600}"
 # all: node, plugin, HoldCap, request, recovery, request again, scale-down. The runbook's defaults are read here
 # so the sum is of the waits that will actually run.
 SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 300 + ${WAIT_SERVE_RECOVER:-1500} + 300 + WAIT_GPU_GONE + 300))
+# STUDY=observe selects only a registered full or reduced cell before any infrastructure can be bought.
+OBSERVE_VARIANT="${OBSERVE_VARIANT:-full}"
+case "$OBSERVE_VARIANT" in
+  full)
+    OBSERVE_BUDGET="${OBSERVE_BUDGET:-17400}"
+    OTEL_FAULT_BUDGET="${OTEL_FAULT_BUDGET:-7200}"
+    OBSERVE_CONTRACT=experiments/gateway-sustained-capacity/contract.json
+    OTEL_FAULT_CONTRACT=experiments/otel-collector-fault/contract.json
+    OTEL_FAULT_BLOCKS="control graceful abrupt control graceful abrupt control graceful abrupt"
+    ;;
+  reduced)
+    OBSERVE_BUDGET="${OBSERVE_BUDGET:-11000}"
+    OTEL_FAULT_BUDGET="${OTEL_FAULT_BUDGET:-3600}"
+    OBSERVE_CONTRACT=experiments/gateway-sustained-capacity/contract-reduced.json
+    OTEL_FAULT_CONTRACT=experiments/otel-collector-fault/contract-reduced.json
+    OTEL_FAULT_BLOCKS="control graceful abrupt"
+    ;;
+  *) die "OBSERVE_VARIANT must be full or reduced, not '$OBSERVE_VARIANT'" ;;
+esac
+OTEL_FAULT_WAITS=2400
 # The study replaces the request and the recovery with six cells of at most 25 minutes each and 15 minutes of
 # setup (docs/superpowers/specs/2026-10-15-holdcap-on-the-product-path-design.md); the deadline must cover them.
 STUDY="${STUDY:-}"
@@ -546,9 +571,20 @@ case "$STUDY" in
     esac
     export RELEASE_CARDS RELEASE_CAPACITY
     ;;
+  # The three observability cells on the one card: the runner's two cells, then the collector fault cell, whose
+  # clearing, image push, plugin and engine start are all inside its own budget.
+  observe)
+    SERVE=yes
+    log "observe variant: $OBSERVE_VARIANT"
+    [[ "$NODEGROUP" == gpu_single ]] ||
+      die "STUDY=observe buys the one gpu_single card the price gate prices; NODEGROUP=$NODEGROUP would scale another group"
+    [[ -z "${REHEARSAL:-}${REHEARSAL_SCALE:-}${ENGINE_FILE:-}${ENGINE_WAIT_S:-}" ]] ||
+      die "STUDY=observe refuses REHEARSAL, REHEARSAL_SCALE, ENGINE_FILE and ENGINE_WAIT_S: they belong to the kind rehearsal"
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + OBSERVE_BUDGET + OTEL_FAULT_BUDGET + OTEL_FAULT_WAITS + WAIT_GPU_GONE + 300))
+    ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, e2e)" ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
@@ -594,7 +630,7 @@ if [[ "$SERVE" == yes ]]; then
   # A study holds the card for hours, and the watchdog's destroy runs on this machine with this credential, so one
   # that expires first leaves the cluster and its NAT gateway billing with only the AWS-side GPU deadline to stop the
   # card; the repeat's 590 minutes are longer than many sign-ins last.
-  if [[ "$STUDY" == holdcap || "$STUDY" == release || "$STUDY" == failover ]]; then
+  if [[ "$STUDY" == holdcap || "$STUDY" == release || "$STUDY" == failover || "$STUDY" == observe ]]; then
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
@@ -1209,6 +1245,24 @@ esac
 # (infra/aws/bootstrap/ecr.tf) and refuses a dirty tree, so both are checked here, before the cluster bills.
 E2E_BUDGET="${E2E_BUDGET:-2100}"
 E2E_REPOS=(gpu-platform-e2e/controller gpu-platform-e2e/gateway gpu-platform-e2e/benchharness gpu-platform-e2e/control-api)
+# STUDY=observe pushes the collector fault cell's images to the same repositories, built from this commit.
+if [[ "$STUDY" == observe ]]; then
+  command -v docker >/dev/null 2>&1 || die "STUDY=observe needs docker to build the collector fault cell's images"
+  for t in jq kustomize python3 go; do
+    command -v "$t" >/dev/null 2>&1 || die "STUDY=observe needs $t"
+  done
+  dirty="$(git status --porcelain -- . 2>&1)" || die "STUDY=observe could not read the tree: ${dirty:0:200}"
+  [[ -z "$dirty" ]] || die "STUDY=observe: the working tree has uncommitted changes, and its images and runner come from a commit"
+  repos_out="$(aws ecr describe-repositories --region "$REGION" --repository-names "${E2E_REPOS[@]}" \
+    --query 'repositories[].repositoryName' --output text 2>&1)" ||
+    die "STUDY=observe could not read its ECR repositories (${E2E_REPOS[*]}): ${repos_out:0:200}"
+  for r in "${E2E_REPOS[@]}"; do
+    grep -qw -- "$r" <<<"$repos_out" || die "STUDY=observe: ECR repository $r is missing"
+  done
+  # shellcheck source=hack/lib/boundary-gates.sh
+  . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
+fi
+
 if [[ "$STUDY" == e2e ]]; then
   [[ -z "$SERVE$TRAIN" ]] || die "STUDY=e2e runs on the CPU node and buys nothing; it does not combine with SERVE or TRAIN"
   [[ "${KEEP_UP:-}" != yes ]] ||
@@ -1693,6 +1747,96 @@ failover_preflight() {
   # A refusal (exit 2) or a timeout writes no FAILED, so the exit status is what names it.
   bad "failover CPU preflight: ${reason:-exit $rc with no recorded check, see session.log}; no card is bought"
   return 1
+}
+
+# observe_step runs one phase of the observe study, prepare before the card and run on it, as release_step does.
+# run's deadline leaves the collector fault cell its whole budget and waits, so the ladder stops early rather than it.
+observe_step() {
+  local deadline=$KILL_AT runner=hack/eks-serve/observe-study/run.sh
+  if [[ "$1" == run ]]; then
+    deadline=$((GPU_DEADLINE - OTEL_FAULT_BUDGET - OTEL_FAULT_WAITS))
+    runner="$EXDIR/observe-study/tooling/hack/eks-serve/observe-study/run.sh"
+    [[ -f "$runner" ]] || {
+      bad "observe run: prepare pinned no runner at $runner"
+      return 1
+    }
+  fi
+  log "observe: $1 ($runner)"
+  if env -u REHEARSAL -u REHEARSAL_SCALE -u ENGINE_FILE -u ENGINE_WAIT_S \
+    CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 \
+    OBSERVE_CONTRACT="$OBSERVE_CONTRACT" \
+    bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
+    ok "observe $1: $(tail -1 "$EXDIR/observe-study/run.log" 2>/dev/null)"
+    return 0
+  fi
+  bad "observe $1: $(cat "$EXDIR/observe-study/STOPPED" 2>/dev/null || tail -1 "$EXDIR/observe-study/run.log" 2>/dev/null)"
+  return 1
+}
+
+# observe_fault_cell: the collector fault cell on the card, with the first tenant on the pinned vLLM engine.
+# The harness installs its own Kueue, operator and gateway, so Argo CD's applications go first, as STUDY=e2e clears
+# them; the NVIDIA device plugin goes with them and is applied again from this commit, or no Pod could have the card.
+# Its images are this commit's, built and pushed here, because the cell's span counters exist in no released image.
+observe_fault_cell() {
+  local dir="$EXDIR/otel-fault" registry tag commit rc=0 verdict found gpus i
+  mkdir -p "$dir"
+  # This study's engine holds the card and is no Application's, so clearing Argo CD's would leave it holding it.
+  kc -n serve-a delete inferencedeployment observe --ignore-not-found --wait=true --timeout=300s >>"$dir/clear.log" 2>&1 ||
+    { bad "otel fault: the observe engine was not deleted, so the card is not free"; return 1; }
+  e2e_wait 300 kc -n serve-a get pod -l app.kubernetes.io/instance=observe -o name ||
+    { bad "otel fault: the observe engine's Pod outlived its deletion by 300 s"; return 1; }
+  if (($(date +%s) + OTEL_FAULT_BUDGET + OTEL_FAULT_WAITS > GPU_DEADLINE)); then
+    bad "otel fault: $((GPU_DEADLINE - $(date +%s)))s are left on the card, short of its ${OTEL_FAULT_BUDGET}s and waits"
+    return 1
+  fi
+  commit="$(git rev-parse HEAD)"
+  tag="observe-${commit:0:12}"
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  log "otel fault: images $tag"
+  aws ecr get-login-password --region "$REGION" 2>>"$dir/build.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$dir/build.log" 2>&1 ||
+    { bad "otel fault: docker could not log in to $registry"; return 1; }
+  for spec in "docker-build IMG=$registry/gpu-platform-e2e/controller:$tag" \
+    "docker-build-gateway GATEWAY_IMG=$registry/gpu-platform-e2e/gateway:$tag" \
+    "docker-build-benchharness BENCHHARNESS_IMG=$registry/gpu-platform-e2e/benchharness:$tag"; do
+    # shellcheck disable=SC2086 # the target and its variable are two words.
+    make $spec >>"$dir/build.log" 2>&1 || { bad "otel fault: make $spec failed (build.log)"; return 1; }
+    docker push "${spec#*=}" >>"$dir/build.log" 2>&1 || { bad "otel fault: push ${spec#*=} failed"; return 1; }
+  done
+  log "otel fault: clearing what Argo CD deployed"
+  E2E_DIR="$dir" e2e_clear_gitops || { bad "otel fault: Argo CD's applications did not clear (see $dir/clear.log)"; return 1; }
+  kustomize build config/nvidia-device-plugin | kc apply -f - >>"$dir/clear.log" 2>&1 ||
+    { bad "otel fault: the NVIDIA device plugin could not be applied again"; return 1; }
+  gpus=0
+  for i in $(seq 1 60); do
+    gpus="$(kc get nodes -o jsonpath='{range .items[*]}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}' 2>>"$dir/clear.log" |
+      awk '{s += $1} END {print s + 0}')" || gpus=0
+    ((gpus >= 1)) && break
+    sleep 10
+  done
+  ((gpus >= 1)) || { bad "otel fault: no node advertised a GPU within 600 s of the plugin's return"; return 1; }
+  printf 'image_tag=%s\nimage_commit=%s\n' "$tag" "$commit" >"$dir/inputs.txt"
+  log "otel fault: the run, at most ${OTEL_FAULT_BUDGET}s"
+  env -u KEEP -u N -u C -u STUB_URI -u EXPORT_INTERVAL_MS -u LOAD_TIMEOUT -u JAEGER_WAIT -u CLUSTER -u BLOCKS -u PACE_RPS \
+    -u BLOCK_S -u FAULT_AT_S -u FAULT_HOLD_S -u SETTLE_S -u MAX_TOKENS \
+    TARGET=existing ENGINE=vllm KUBE_CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGE_PREFIX="$registry/gpu-platform-e2e" \
+    IMAGE_TAG="$tag" IMAGE_COMMIT="$commit" NETPOL_ALLOW_ALL=no OUT="$dir/run" KUSTOMIZE="$(command -v kustomize)" \
+    CONTRACT="$OTEL_FAULT_CONTRACT" BLOCKS="$OTEL_FAULT_BLOCKS" PACE_RPS=10 BLOCK_S=210 \
+    FAULT_AT_S=30 FAULT_HOLD_S=90 SETTLE_S=180 MAX_TOKENS=16 C=64 \
+    timeout --signal=TERM --kill-after=120 "$OTEL_FAULT_BUDGET" bash hack/otel-load-kind.sh >"$dir/console.log" 2>&1 || rc=$?
+  verdict="$(jq -r '.verdict // empty' "$dir/run/cell-verdict.json" 2>/dev/null || true)"
+  if ((rc == 0)) && [[ "$verdict" == PASS ]]; then
+    ok "otel fault: the cell scored PASS"
+  else
+    bad "otel fault: exit $rc, cell verdict '${verdict:-none}' ($(tail -1 "$dir/console.log")); see $dir/run"
+  fi
+  if found="$(boundary_public_ips "$dir")"; then
+    ok "otel fault: no public IPv4 address in $dir"
+  else
+    echo "a public IPv4 address, or a file the scan could not read: $found" >"$dir/DO-NOT-ARCHIVE"
+    bad "otel fault: $dir holds a public IPv4 address or an unreadable file: $found"
+  fi
+  return 0
 }
 
 # gpu_up runs as a condition, which switches errexit off inside it, so every command here is checked by hand:
@@ -2683,6 +2827,9 @@ if [[ "$SERVE" == yes && "$STUDY" != failover ]]; then
     # What a cluster with no GPU node can show -- the engine Pod admitted and charged, status Off -- is checked
     # here, before the card, because the pins the deploy branch carries can differ from what the kind rehearsal ran.
     bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
+  elif [[ "$STUDY" == observe ]] && ! observe_step prepare; then
+    # The GitOps engine would take the card the moment the node joined, so it is replaced before anything is bought.
+    bad "the observe study could not prepare the cluster, so no card is bought"
   elif [[ "$STUDY" == release ]] && ! release_step prepare; then
     # The GitOps engine would take the card and download its weights the moment the node joined, so it is removed,
     # and the client made, before anything is bought.
@@ -2719,6 +2866,14 @@ if [[ "$SERVE" == yes && "$STUDY" != failover ]]; then
           fi
         fi
       fi
+    elif [[ "$STUDY" == observe ]]; then
+      # The runner's cells stop on their own before the fault cell's share of the card; the fault cell then clears
+      # Argo CD's applications, so it is last.
+      log "study: observe, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less the fault cell's share"
+      observe_step run || true
+      # The fault cell clears Argo CD's applications with the STUDY=e2e functions defined below, so it runs after
+      # them, still on this card; gpu_down stays armed on EXIT the whole time.
+      OBSERVE_FAULT_DUE=1
     elif [[ "$STUDY" == release ]]; then
       log "study: release, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
       release_step run || true
@@ -2726,7 +2881,7 @@ if [[ "$SERVE" == yes && "$STUDY" != failover ]]; then
       serve_step serve-ready && serve_step serve-request && serve_step serve-recover || true
     fi
   fi
-  gpu_down
+  [[ "${OBSERVE_FAULT_DUE:-0}" == 1 ]] || gpu_down
 fi
 
 # --- STUDY=e2e: the control-plane end-to-end harness on this cluster ----------------------------------------
@@ -3306,6 +3461,12 @@ if [[ "$STUDY" == e2e ]]; then
       bad "otel: not run, because the handoff from the GitOps install to the harness did not complete"
     fi
   fi
+fi
+
+# STUDY=observe: the collector fault cell on the card the GPU block left up, then the card's release.
+if [[ "${OBSERVE_FAULT_DUE:-0}" == 1 ]]; then
+  observe_fault_cell || true
+  gpu_down
 fi
 
 # stderr to its own file, and a baseline nobody could read is marked as such rather than left to pass as one.
