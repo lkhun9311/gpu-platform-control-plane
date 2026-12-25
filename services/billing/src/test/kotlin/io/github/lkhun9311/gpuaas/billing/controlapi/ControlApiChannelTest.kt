@@ -4,15 +4,24 @@ import io.github.lkhun9311.gpuaas.billing.batch.FakeControlApi
 import io.github.lkhun9311.gpuaas.billing.batch.RequireBasic
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
+import io.grpc.Attributes
+import io.grpc.EquivalentAddressGroup
 import io.grpc.InsecureServerCredentials
+import io.grpc.NameResolver
+import io.grpc.NameResolverProvider
+import io.grpc.NameResolverRegistry
 import io.grpc.Server
 import io.grpc.ServerCredentials
 import io.grpc.ServerInterceptors
 import io.grpc.Status
+import io.grpc.StatusOr
 import io.grpc.StatusRuntimeException
 import io.grpc.TlsServerCredentials
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -61,10 +70,11 @@ class ControlApiChannelTest {
     }
 
     private fun serve(credentials: ServerCredentials): String {
-        val s = NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0), credentials)
+        // Every address, as the control API's TLS port listens, so whichever one the client tries last answers it.
+        val s = NettyServerBuilder.forPort(0, credentials)
             .addService(ServerInterceptors.intercept(FakeControlApi(), RequireBasic())).build().start()
         server = s
-        return "dns:///localhost:${s.port}"
+        return "$BOTH_LOOPBACKS:///localhost:${s.port}"
     }
 
     private fun props(target: String, caFile: String = "", plaintext: Boolean = false) = BillingProperties(
@@ -136,5 +146,42 @@ class ControlApiChannelTest {
     fun plaintextBesideACaIsRefusedRatherThanChosen() {
         assertThatThrownBy { read(props("dns:///localhost:1", "/ca.crt", plaintext = true)) }
             .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("plaintext")
+    }
+
+    private companion object {
+        const val BOTH_LOOPBACKS = "both-loopbacks"
+
+        /**
+         * Resolves to 127.0.0.1 and then ::1, whatever this machine's hosts file gives localhost.
+         * A channel tries every address and reports the last one's error, so a server on the first alone turned a
+         * refused handshake into a refused connection, and only on machines that name both.
+         */
+        val RESOLVER = object : NameResolverProvider() {
+            override fun isAvailable() = true
+            // Below the DNS resolver, so no other test's target lands here.
+            override fun priority() = 1
+            override fun getDefaultScheme() = BOTH_LOOPBACKS
+            override fun newNameResolver(target: URI, args: NameResolver.Args): NameResolver? {
+                if (target.scheme != BOTH_LOOPBACKS) return null
+                val authority = target.path.removePrefix("/")
+                val port = authority.substringAfterLast(':').toInt()
+                // A machine without IPv6 has no second address to try.
+                val addresses = listOf("127.0.0.1", "::1").map(InetAddress::getByName)
+                    .filter { NetworkInterface.getByInetAddress(it) != null }
+                return object : NameResolver() {
+                    override fun getServiceAuthority() = authority
+                    override fun shutdown() = Unit
+                    override fun start(listener: Listener2) = listener.onResult(
+                        ResolutionResult.newBuilder().setAttributes(Attributes.EMPTY).setAddressesOrError(
+                            StatusOr.fromValue(addresses.map { EquivalentAddressGroup(InetSocketAddress(it, port)) }),
+                        ).build(),
+                    )
+                }
+            }
+        }
+
+        init {
+            NameResolverRegistry.getDefaultRegistry().register(RESOLVER)
+        }
     }
 }
