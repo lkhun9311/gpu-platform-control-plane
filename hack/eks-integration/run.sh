@@ -68,6 +68,8 @@ cd "$HERE/../.." || exit 1
 . "$HERE/lib.sh" || exit 2
 # shellcheck source=hack/lib/grpc-tls.sh
 . "$HERE/../lib/grpc-tls.sh" || exit 2
+# shellcheck source=hack/lib/kube-token-issuer.sh
+. "$HERE/../lib/kube-token-issuer.sh" || exit 2
 
 TARGET=${TARGET:-}
 CONTEXT=${CONTEXT:-}
@@ -155,9 +157,7 @@ PRICE_IN=3.000000
 PRICE_OUT=15.000000
 KRW_PER_USD=1400.000000
 ADMIN=root
-READER=billing
 ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-READER_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 USAGE_TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 ADMIN_B64=$(printf '%s:%s' "$ADMIN" "$ADMIN_PW" | base64 -w0)
 
@@ -507,17 +507,27 @@ EOF
   # The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
   { grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || return 1
   k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || return 1
+  # Billing calls with its ServiceAccount's own token, which this cluster's apiserver signs, so the control API gets the
+  # apiserver's public keys and the one binding that token needs.
+  ISSUER=$(kube_token_issuer "$WORK" k 2>>"$LOG") || return 1
   cat >"$WORK/application.yaml" <<EOF
 control-api:
   users:
     - {name: $ADMIN, password: "{noop}$ADMIN_PW", role: ADMIN}
-    - {name: $READER, password: "{noop}$READER_PW", role: USAGE_READER}
+  tokens:
+    issuers:
+      - issuer: "$ISSUER"
+        kind: WORKLOAD
+        audience: control-api
+        jwk-set-file: /etc/control-api/jwks.json
+        callers:
+          - {subject: "system:serviceaccount:$BNS:billing", role: USAGE_READER}
   usage:
     pull-interval: 2s
     sources:
       - {name: gateway, url: "$USAGE", token-file: /etc/usage-token/token}
 EOF
-  k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 || return 1
+  k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" --from-file=jwks.json="$WORK/jwks.json" >>"$LOG" 2>&1 || return 1
   # Postgres keeps its data in an emptyDir: an EKS cluster here has no default StorageClass, and the session is the data's
   # whole life.
   sed -e "s/GATEWAY_NS/$NS_G/g" -e "s#control-api:TAG#$CONTROL_API_IMAGE#" services/control-api/deploy/kind.yaml |
@@ -554,7 +564,6 @@ print(yaml.safe_dump_all(docs))' "$NS_G" | label_run >"$WORK/control-api.yaml" |
 
   own_ns "$BNS" >>"$LOG" || return 1
   k -n "$BNS" create secret generic billing-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || return 1
-  k -n "$BNS" create secret generic billing-control-api --from-literal=user="$READER" --from-literal=password="$READER_PW" >>"$LOG" 2>&1 || return 1
   # Billing verifies the control API with this CA; its key stays in the private directory.
   k -n "$BNS" create configmap control-api-ca --from-file=ca.crt="$WORK/ca.crt" >>"$LOG" 2>&1 || return 1
   sed -e "s#billing:TAG#$BILLING_IMAGE#" services/control-api/deploy/billing-kind.yaml | python3 -I -c '

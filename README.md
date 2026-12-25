@@ -116,6 +116,7 @@ Simulated GPU capacity on kind, and why `config/kueue` sits outside `config/defa
 | [docs/05_LLM_SERVING_GATEWAY.md](docs/05_LLM_SERVING_GATEWAY.md) | Serving gateway |
 | [docs/17_SERVING_RELEASE_AND_CAPACITY.md](docs/17_SERVING_RELEASE_AND_CAPACITY.md) | Release verification and A10G capacity |
 | [docs/21_FEATURE_COMPATIBILITY.md](docs/21_FEATURE_COMPATIBILITY.md) | Which serving features work together, built from the rules that refuse them |
+| [docs/22_MODEL_ARTIFACT_ACCESS.md](docs/22_MODEL_ARTIFACT_ACCESS.md) | How a tenant's model is downloaded from the object store, and what refuses another tenant's |
 | [docs/11_WHAT_THIS_MEASURED.md](docs/11_WHAT_THIS_MEASURED.md) | Findings that survived, and claims this project does not make |
 | [docs/10_WHAT_I_GOT_WRONG.md](docs/10_WHAT_I_GOT_WRONG.md) | Mistakes and what changed |
 | [docs/runbook/OPERATOR_RUNBOOK.md](docs/runbook/OPERATOR_RUNBOOK.md) | Operator runbook |

@@ -2,9 +2,7 @@ package controller
 
 import (
 	"context"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -20,7 +18,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	"sigs.k8s.io/yaml"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -45,17 +42,7 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 
 	apply := func(path string) {
 		GinkgoHelper()
-		raw, err := os.ReadFile(path)
-		Expect(err).NotTo(HaveOccurred())
-		for doc := range strings.SplitSeq(string(raw), "\n---\n") {
-			u := &unstructured.Unstructured{}
-			Expect(yaml.Unmarshal([]byte(doc), &u.Object)).To(Succeed(), path)
-			// A kustomization is read by kustomize and is no object.
-			if len(u.Object) == 0 || u.GetKind() == "Kustomization" || u.GetKind() == "" {
-				continue
-			}
-			Expect(admin.Create(ctx, u)).To(Succeed(), "%s %s of %s", u.GetKind(), u.GetName(), path)
-		}
+		applyManifest(ctx, admin, path)
 	}
 	BeforeAll(func() {
 		root := filepath.Join("..", "..", "config")
@@ -153,12 +140,7 @@ var _ = Describe("the ownership of a tenant's pools", Ordered, ContinueOnFailure
 			u.SetOwnerReferences(ownerOf(&platformv1.InferenceDeployment{Name: "other", UID: "uid"}))
 		})
 		Expect(admin.Create(ctx, stray)).To(Succeed())
-		policies, err := filepath.Glob(filepath.Join("..", "..", "config", "policy", "*.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(policies).NotTo(BeEmpty())
-		for _, p := range policies {
-			apply(p)
-		}
+		applyPolicies(ctx, admin)
 	})
 	// update asks without storing, as create does.
 	update := func(u *unstructured.Unstructured, edit func(*unstructured.Unstructured)) error {

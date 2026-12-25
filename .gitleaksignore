@@ -15,6 +15,8 @@
 8a4e543a69316af6ae3fab237cc6313f0653c0a6:hack/linux-diag-20261106T230435Z/image-inspect.json:generic-api-key:13
 8a4e543a69316af6ae3fab237cc6313f0653c0a6:hack/linux-diag-20261106T230435Z/image-inspect.json:generic-api-key:45
 
+# The kind rehearsals create the gateway key secret with a dummy entry, placeholder=nobody, which matches generic-api-key but holds no key.
+965a15eb8a4d713e2a0a7f660e7283f9455a6e75:hack/serving-failover/rehearse-kind.sh:generic-api-key:89
 # Not a secret: the kind rehearsal of the pool study creates the gateway's key Secret with the literal placeholder=nobody.
 # The rule matches the Secret's name, gateway-api-keys, followed by that word.
 931a725a94589f61752e715cefc21c67a877381a:hack/eks-serve/pool-study/rehearse-kind.sh:generic-api-key:123

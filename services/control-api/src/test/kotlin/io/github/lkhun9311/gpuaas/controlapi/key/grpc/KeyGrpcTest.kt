@@ -9,7 +9,8 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.TestPki
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
-import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.forged
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -46,7 +47,7 @@ import org.springframework.transaction.support.TransactionTemplate
 /**
  * KeyService.ResolveKey over an in-process server, against the suite's Postgres.
  *
- * Mutations that turn this red: drop the Access.mayRead check from ApiKeyService.resolve, map NotFoundException
+ * Mutations that turn this red: drop the Access.canReadKeys check from ApiKeyService.resolve, map NotFoundException
  * to anything but NOT_FOUND in toStatus, run the domain call with withContext(Dispatchers.IO) in place of
  * runInterruptible, or drop the statement_timeout DomainCalls sets.
  */
@@ -130,7 +131,7 @@ class KeyGrpcTest : PostgresTest() {
         return node["key"]["id"].asText() to node["secret"].asText()
     }
 
-    private fun resolve(secret: String, headers: Metadata = basic("alice")) =
+    private fun resolve(secret: String, headers: Metadata = signedIn("alice")) =
         runBlocking { stub.resolveKey(resolveKeyRequest { this.secret = secret }, headers) }
 
     /** The gRPC answer for a key is the REST listing's answer for the same key, field by field. */
@@ -159,8 +160,8 @@ class KeyGrpcTest : PostgresTest() {
     fun refusesACallWithoutOrWithWrongCredentials() {
         val (_, secret) = issue("alice", "team-a")
         assertCode(statusOf { resolve(secret, Metadata()) }, Status.Code.UNAUTHENTICATED)
-        assertCode(statusOf { resolve(secret, basic("alice", "wrong")) }, Status.Code.UNAUTHENTICATED)
-        assertCode(statusOf { resolve(secret, basic("nobody")) }, Status.Code.UNAUTHENTICATED)
+        assertCode(statusOf { resolve(secret, forged("alice")) }, Status.Code.UNAUTHENTICATED)
+        assertCode(statusOf { resolve(secret, signedIn("nobody")) }, Status.Code.PERMISSION_DENIED)
         val notBasic = Metadata().apply { put(AUTHORIZATION, "Bearer $secret") }
         assertCode(statusOf { resolve(secret, notBasic) }, Status.Code.UNAUTHENTICATED)
     }
@@ -186,17 +187,17 @@ class KeyGrpcTest : PostgresTest() {
     @Test
     fun anotherTenantsKeyIsAsAbsentAsAnUnknownOne() {
         val (id, secret) = issue("alice", "team-a")
-        assertCode(statusOf { resolve(secret, basic("bob")) }, Status.Code.NOT_FOUND)
-        assertThat(resolve(secret, basic("root")).tenantId).isEqualTo("team-a")
+        assertCode(statusOf { resolve(secret, signedIn("bob")) }, Status.Code.NOT_FOUND)
+        assertThat(resolve(secret, signedIn("root")).tenantId).isEqualTo("team-a")
         mvc.perform(post("/api/v1/tenants/team-a/keys/$id/revoke").with(httpBasic("alice", "alice-pw")))
-        assertCode(statusOf { resolve(secret, basic("bob")) }, Status.Code.NOT_FOUND)
+        assertCode(statusOf { resolve(secret, signedIn("bob")) }, Status.Code.NOT_FOUND)
     }
 
     /** The usage-reader reads every tenant's usage but no tenant's keys, so a real key is as absent to it as any. */
     @Test
     fun theUsageReaderResolvesNoKey() {
         val (_, secret) = issue("alice", "team-a")
-        assertCode(statusOf { resolve(secret, basic("billing")) }, Status.Code.NOT_FOUND)
+        assertCode(statusOf { resolve(secret, signedIn("billing")) }, Status.Code.NOT_FOUND)
     }
 
     /** A client deadline ends the call and interrupts the worker, rather than leaving it to finish for no one. */
@@ -208,7 +209,7 @@ class KeyGrpcTest : PostgresTest() {
             val status = statusOf {
                 runBlocking {
                     KeyServiceCoroutineStub(s.channel).withDeadlineAfter(200, TimeUnit.MILLISECONDS)
-                        .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                        .resolveKey(resolveKeyRequest { this.secret = secret }, signedIn("alice"))
                 }
             }
             assertCode(status, Status.Code.DEADLINE_EXCEEDED)
@@ -225,7 +226,7 @@ class KeyGrpcTest : PostgresTest() {
             val status = statusOf {
                 runBlocking {
                     KeyServiceCoroutineStub(s.channel)
-                        .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                        .resolveKey(resolveKeyRequest { this.secret = secret }, signedIn("alice"))
                 }
             }
             assertCode(status, Status.Code.DEADLINE_EXCEEDED)
@@ -248,7 +249,7 @@ class KeyGrpcTest : PostgresTest() {
                 val status = statusOf {
                     runBlocking {
                         KeyServiceCoroutineStub(s.channel)
-                            .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                            .resolveKey(resolveKeyRequest { this.secret = secret }, signedIn("alice"))
                     }
                 }
                 val elapsed = Duration.ofNanos(System.nanoTime() - started)
@@ -271,7 +272,7 @@ class KeyGrpcTest : PostgresTest() {
             val status = statusOf {
                 runBlocking {
                     stub.withDeadlineAfter(300, TimeUnit.MILLISECONDS)
-                        .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                        .resolveKey(resolveKeyRequest { this.secret = secret }, signedIn("alice"))
                 }
             }
             assertCode(status, Status.Code.DEADLINE_EXCEEDED)
@@ -288,7 +289,7 @@ class KeyGrpcTest : PostgresTest() {
         try {
             val resolved = runBlocking {
                 KeyServiceCoroutineStub(channel).withDeadlineAfter(10, TimeUnit.SECONDS)
-                    .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                    .resolveKey(resolveKeyRequest { this.secret = secret }, signedIn("alice"))
             }
             assertThat(resolved.keyId).isEqualTo(id)
         } finally {

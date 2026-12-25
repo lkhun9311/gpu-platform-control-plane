@@ -23,11 +23,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +121,16 @@ func parsePriorities(s string) (map[string]int, error) {
 // It is a private struct type rather than a string so nothing else can collide with it in the context.
 type stubConnIDKey struct{}
 
+var stubTTFTBuckets = []struct {
+	label string
+	upper float64
+}{
+	{"0.001", 0.001}, {"0.005", 0.005}, {"0.01", 0.01}, {"0.02", 0.02},
+	{"0.04", 0.04}, {"0.06", 0.06}, {"0.08", 0.08}, {"0.1", 0.1},
+	{"0.25", 0.25}, {"0.5", 0.5}, {"0.75", 0.75}, {"1", 1},
+	{"2.5", 2.5}, {"5", 5}, {"7.5", 7.5}, {"10", 10}, {"+Inf", math.Inf(1)},
+}
+
 // stubStats records what the stub actually observed on its own side of the wire.
 //
 // The gateway's connection-reuse fix cannot be checked from the gateway: a process cannot honestly report
@@ -161,6 +173,10 @@ type stubStats struct {
 	contentTokens   int64
 	usagePrompt     int64
 	usageCompletion int64
+	// Keeping the TTFT histogram under the stats lock makes concurrent first-token observations scrape atomically.
+	ttftBuckets []int64
+	ttftSum     float64
+	ttftCount   int64
 }
 
 // noteContent counts one content chunk written.
@@ -178,9 +194,27 @@ func (s *stubStats) noteUsage(prompt, completion int) {
 	s.usageCompletion += int64(completion)
 }
 
+// Recording TTFT after the first write prevents canceled streams from becoming latency observations.
+func (s *stubStats) noteTTFT(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seconds := d.Seconds()
+	s.ttftSum += seconds
+	s.ttftCount++
+	for i, bucket := range stubTTFTBuckets {
+		if seconds <= bucket.upper {
+			s.ttftBuckets[i]++
+		}
+	}
+}
+
 // newStubStats returns stats with the connection map ready, since inserting into a nil map panics.
 func newStubStats() *stubStats {
-	return &stubStats{chatConns: make(map[int64]int), byPriority: make(map[string]int64)}
+	return &stubStats{
+		chatConns:   make(map[int64]int),
+		byPriority:  make(map[string]int64),
+		ttftBuckets: make([]int64, len(stubTTFTBuckets)),
+	}
 }
 
 // connContext stamps a fresh identifier on each accepted connection's base context.
@@ -249,8 +283,11 @@ type stubStatsSnapshot struct {
 	// ContentTokensSent is the window's content chunks written, one token each.
 	ContentTokensSent int64 `json:"contentTokensSent"`
 	// UsagePromptTokens and UsageCompletionTokens sum the usage chunks written in the window.
-	UsagePromptTokens     int64 `json:"usagePromptTokens"`
-	UsageCompletionTokens int64 `json:"usageCompletionTokens"`
+	UsagePromptTokens     int64   `json:"usagePromptTokens"`
+	UsageCompletionTokens int64   `json:"usageCompletionTokens"`
+	TTFTBuckets           []int64 `json:"-"`
+	TTFTSum               float64 `json:"-"`
+	TTFTCount             int64   `json:"-"`
 }
 
 // snapshot returns the current counters.
@@ -268,6 +305,9 @@ func (s *stubStats) snapshot() stubStatsSnapshot {
 		ContentTokensSent:     s.contentTokens,
 		UsagePromptTokens:     s.usagePrompt,
 		UsageCompletionTokens: s.usageCompletion,
+		TTFTBuckets:           slices.Clone(s.ttftBuckets),
+		TTFTSum:               s.ttftSum,
+		TTFTCount:             s.ttftCount,
 	}
 	for _, n := range s.chatConns {
 		snap.MaxRequestsOnOneConnection = max(snap.MaxRequestsOnOneConnection, n)
@@ -292,6 +332,8 @@ func (s *stubStats) reset() {
 	s.byPriority = make(map[string]int64)
 	s.requestsServed = 0
 	s.contentTokens, s.usagePrompt, s.usageCompletion = 0, 0, 0
+	clear(s.ttftBuckets)
+	s.ttftSum, s.ttftCount = 0, 0
 	s.peakInFlight = s.inFlight
 	s.accepted = 0
 	s.peakOpen = s.open
@@ -319,7 +361,7 @@ type stubProfile struct {
 	//
 	// Zero keeps the old behaviour, which is what every other caller wants.
 	readyAfter time.Duration
-	// metrics serves /metrics with a completed-request counter in vLLM's name.
+	// metrics serves /metrics with the vLLM-named series that the rehearsals consume.
 	//
 	// It exists so the m5c rehearsal can drive the matrix's engine-metrics scrape down the path a real engine
 	// takes.
@@ -352,6 +394,10 @@ type stubProfile struct {
 	// reached the request's max_tokens, "stop" otherwise.
 	// The version study refuses a completion without one.
 	finishReasons bool
+	// coalesceUpTo sends a response of at most this many tokens as one content frame, after the time its frames would
+	// have taken, as an engine stream that falls behind delivers a whole short answer; zero sends one frame per token.
+	// The hold-cap rehearsal sets it so a contender answered in one frame crosses the runner and the scorer.
+	coalesceUpTo int
 	// capacity, when set, lets only so many requests run at once and queues the rest, as an engine's batch does.
 	capacity *stubCapacity
 	// requestLog, when set, records where each request landed and which destination the picker named for it.
@@ -563,15 +609,29 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	// something.
 	for key := range q {
 		switch key {
-		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after":
+		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after", "max-running":
+		// finish-reasons and max-running exist so a stub behind the gateway can saturate like an engine and end its
+		// streams as vLLM does, which the capacity study's scorer requires of every completed row.
+		case "finish-reasons":
+			if v := q.Get(key); v != "on" {
+				return fmt.Errorf("model path %q: finish-reasons is %q; the only value is on", modelPath, v)
+			}
+			p.finishReasons = true
+		// metrics lets an InferenceDeployment's stub serve /metrics, which only a flag could turn on before, and the
+		// operator passes no flags.
+		case "metrics":
+			if v := q.Get(key); v != "on" {
+				return fmt.Errorf("model path %q: metrics is %q; the only value is on", modelPath, v)
+			}
+			p.metrics = true
 		case "usage":
 			if v := q.Get(key); v != "request" {
 				return fmt.Errorf("model path %q: usage is %q; the only value is request", modelPath, v)
 			}
 			p.usageOnRequest = true
 		default:
-			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after and usage",
-				modelPath, key)
+			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
+				"max-running, finish-reasons, metrics and usage", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
@@ -609,6 +669,16 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	eosAfter, err := intParam("eos-after", p.eosAfter)
 	if err != nil {
 		return err
+	}
+	if q.Has("max-running") {
+		n, err := intParam("max-running", 0)
+		if err != nil {
+			return err
+		}
+		if n < 1 {
+			return fmt.Errorf("model path %q: max-running is %d; it must be at least 1", modelPath, n)
+		}
+		p.capacity = newStubCapacity(n)
 	}
 	p.tokens = tokens
 	p.ttft = time.Duration(ttftMs) * time.Millisecond
@@ -678,6 +748,7 @@ func stubServe(args []string) error {
 	kvTokens := fs.Int("stub-kv-capacity-tokens", 393232, "with --enable-prefix-caching: the modelled cache's capacity in tokens (default the A10G engine's measured capacity)")
 	prefillUs := fs.Int("stub-prefill-us-per-token", 0, "with --enable-prefix-caching: microseconds of prefill per uncached token, added before the first token")
 	serialPrefill := fs.Bool("stub-serial-prefill", false, "with --enable-prefix-caching: prefill one request at a time, as one engine's steps do")
+	coalesceUpTo := fs.Int("stub-coalesce-up-to", 0, "send a response of at most this many tokens as one content frame; 0 never coalesces")
 	finishReasons := fs.Bool("stub-finish-reasons", false, "end each response's last content chunk with vLLM's finish reason, as the version study requires")
 	maxRunning := fs.Int("stub-max-running", 0, "run at most this many requests at once and queue the rest, reported in vLLM's running and waiting gauges; 0 is unlimited")
 	requestLog := fs.String("stub-request-log", "", "print one JSON line per request with its ID, the inference-extension destination header it carried, and this address; the address is the value given, and $POD_IP:<port> when it is \"pod\"")
@@ -743,11 +814,17 @@ func stubServe(args []string) error {
 		profile.prefixCache = newStubPrefixCache(*kvTokens)
 		profile.prefill = &stubPrefill{perToken: time.Duration(*prefillUs) * time.Microsecond, isSerial: *serialPrefill}
 	}
-	profile.finishReasons = *finishReasons
+	// The flag adds to what a stub:// URI set, and never takes it away.
+	profile.finishReasons = profile.finishReasons || *finishReasons
+	profile.coalesceUpTo = *coalesceUpTo
 	if *maxRunning < 0 {
 		return fmt.Errorf("--stub-max-running %d is negative", *maxRunning)
 	}
 	if *maxRunning > 0 {
+		// Two capacities would leave one of them silently unused, so the stub refuses to pick.
+		if profile.capacity != nil {
+			return fmt.Errorf("--stub-max-running %d and a stub:// max-running both set a capacity", *maxRunning)
+		}
 		profile.capacity = newStubCapacity(*maxRunning)
 	}
 	if *requestLog != "" {
@@ -870,6 +947,82 @@ func stubPriorityLabel(raw []byte) string {
 	return "none"
 }
 
+// stubMetrics serves the vLLM series a profile with metrics on exposes.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func stubMetrics(profile stubProfile, stats *stubStats) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		snap := stats.snapshot()
+		_, _ = fmt.Fprintf(w, "# HELP vllm:request_success_total Requests this stub began serving.\n"+
+			"# TYPE vllm:request_success_total counter\nvllm:request_success_total %d\n", snap.RequestsServed)
+		// vLLM's HTTP counter, which the pool and routing scorers reconcile with the rows routed to each engine.
+		// Every request the handler began is one that reached the engine, which is what that counter counts.
+		_, _ = fmt.Fprintf(w, "http_requests_total{handler=\"/v1/chat/completions\",method=\"POST\",status=\"2xx\"} %d\n",
+			snap.RequestsServed)
+		// The three series the hold-cap product study reads to decide an engine is idle and to count preemptions.
+		// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
+		// are zero by construction, which makes them a check of the reader, not of any engine.
+		running, waiting := profile.capacity.gauges(snap.InFlight)
+		_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
+		kvUsage := 0.0
+		if profile.capacity != nil && cap(profile.capacity.slots) > 0 {
+			kvUsage = float64(running) / float64(cap(profile.capacity.slots))
+		}
+		_, _ = fmt.Fprintf(w, "# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc %g\n", kvUsage)
+		_, _ = fmt.Fprintln(w, "# TYPE vllm:time_to_first_token_seconds histogram")
+		for i, bucket := range stubTTFTBuckets {
+			_, _ = fmt.Fprintf(w, "vllm:time_to_first_token_seconds_bucket{le=%q} %d\n", bucket.label, snap.TTFTBuckets[i])
+		}
+		_, _ = fmt.Fprintf(w, "vllm:time_to_first_token_seconds_sum %g\nvllm:time_to_first_token_seconds_count %d\n", snap.TTFTSum, snap.TTFTCount)
+		profile.prefixCache.writeMetrics(w)
+	}
+}
+
+// notePilotPrefill registers a request with the pilot's step log and returns the tokens it will answer with.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func (p stubProfile) notePilotPrefill(r *http.Request, raw []byte, promptTokens, tokens int) int {
+	if p.pilot == nil {
+		return tokens
+	}
+	var pr stubPilotRequest
+	_ = json.Unmarshal(raw, &pr)
+	if pr.MaxTokens > 0 {
+		tokens = pr.MaxTokens
+	}
+	id := "chatcmpl-" + r.Header.Get("X-Request-Id")
+	p.pilot.add(id, pr.Priority, promptTokens)
+	p.pilot.stepFor(id, max(promptTokens, 1), 0, true)
+	return tokens
+}
+
+// logIteration records the request in the iteration log, when the profile keeps one.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func (p stubProfile) logIteration(r *http.Request, promptTokens, tokens int) {
+	if p.iterLog == nil {
+		return
+	}
+	// The prompt tokens the usage chunk reports, when there is one, so the log's context steps and the replay's
+	// engineInputTokens agree as they do on the engine; a session-2 warm-up reconciles the two and refused a
+	// rehearsal whose stub logged the body length over four instead.
+	prompt := r.ContentLength / 4
+	if p.usage {
+		prompt = int64(promptTokens)
+	}
+	// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
+	// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
+	logged := p.tokens
+	if p.eosAfter > 0 {
+		logged = tokens
+	}
+	p.iterLog.request(prompt, logged)
+}
+
+// coalesces reports whether an answer of tokens tokens goes out as one frame.
+// The pilot's step log records one step per frame, so a pilot profile never coalesces.
+func (p stubProfile) coalesces(tokens int) bool {
+	return p.coalesceUpTo > 0 && tokens <= p.coalesceUpTo && p.pilot == nil
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -880,6 +1033,7 @@ func stubPriorityLabel(raw []byte) string {
 func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		arrived := time.Now()
 		profile.requestLog.note(r)
 		stats.begin(r.Context())
 		defer stats.end()
@@ -937,16 +1091,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			promptTokens += n
 		}
 		tokens := stubResponseTokens(profile, raw)
-		if profile.pilot != nil {
-			var pr stubPilotRequest
-			_ = json.Unmarshal(raw, &pr)
-			if pr.MaxTokens > 0 {
-				tokens = pr.MaxTokens
-			}
-			id := "chatcmpl-" + r.Header.Get("X-Request-Id")
-			profile.pilot.add(id, pr.Priority, promptTokens)
-			profile.pilot.stepFor(id, max(promptTokens, 1), 0, true)
-		}
+		tokens = profile.notePilotPrefill(r, raw, promptTokens, tokens)
 		tokens = stubEOSTokens(profile, raw, tokens)
 		release, admitted := profile.capacity.admit(r.Context())
 		if !admitted {
@@ -959,23 +1104,19 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 		if !wait(profile.ttft) {
 			return
 		}
-		if profile.iterLog != nil {
-			// The prompt tokens the usage chunk reports, when there is one, so the log's context steps and the replay's
-			// engineInputTokens agree as they do on the engine; a session-2 warm-up reconciles the two and refused a
-			// rehearsal whose stub logged the body length over four instead.
-			prompt := r.ContentLength / 4
-			if profile.usage {
-				prompt = int64(promptTokens)
+		profile.logIteration(r, promptTokens, tokens)
+		frames := tokens
+		if profile.coalesces(tokens) {
+			if !wait(time.Duration(tokens-1)*profile.itl) || !emit(stubChunk(profile.model,
+				fmt.Sprintf("{\"choices\":[{\"delta\":{\"content\":%q}}]}", strings.Repeat("x", tokens)))) {
+				return
 			}
-			// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
-			// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
-			logged := profile.tokens
-			if profile.eosAfter > 0 {
-				logged = tokens
+			for range tokens {
+				stats.noteContent()
 			}
-			profile.iterLog.request(prompt, logged)
+			frames = 0
 		}
-		for i := range tokens {
+		for i := range frames {
 			if i > 0 && !wait(profile.itl) {
 				return
 			}
@@ -986,6 +1127,9 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			}
 			if !emit(stubContentChunk(profile, raw, i, tokens)) {
 				return
+			}
+			if i == 0 {
+				stats.noteTTFT(time.Since(arrived))
 			}
 			stats.noteContent()
 		}
@@ -1009,24 +1153,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	// platform that never changed.
 	mux.HandleFunc("/health", stubHealth(profile.readyAfter, time.Now()))
 	if profile.metrics {
-		// One counter, in the name vLLM gives it, and nothing that would pass for a latency: a stub's timings
-		// are its configuration, and a histogram of them would look like a measurement in an archive.
-		mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-			snap := stats.snapshot()
-			_, _ = fmt.Fprintf(w, "# HELP vllm:request_success_total Requests this stub began serving.\n"+
-				"# TYPE vllm:request_success_total counter\nvllm:request_success_total %d\n", snap.RequestsServed)
-			// vLLM's HTTP counter, which the pool and routing scorers reconcile with the rows routed to each engine.
-			// Every request the handler began is one that reached the engine, which is what that counter counts.
-			_, _ = fmt.Fprintf(w, "http_requests_total{handler=\"/v1/chat/completions\",method=\"POST\",status=\"2xx\"} %d\n",
-				snap.RequestsServed)
-			// The three series the hold-cap product study reads to decide an engine is idle and to count preemptions.
-			// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
-			// are zero by construction, which makes them a check of the reader, not of any engine.
-			running, waiting := profile.capacity.gauges(snap.InFlight)
-			_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
-			profile.prefixCache.writeMetrics(w)
-		})
+		mux.HandleFunc("/metrics", stubMetrics(profile, stats))
 	}
 	writeStats := func(w http.ResponseWriter, snap stubStatsSnapshot) {
 		w.Header().Set("Content-Type", "application/json")

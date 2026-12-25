@@ -34,6 +34,7 @@ SUITES=(
   hack/tenant-boundary
   hack/model-release
   hack/ray-elastic
+  hack/serving-failover
 )
 LOG=$(mktemp -d)
 fails=0

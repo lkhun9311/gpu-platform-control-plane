@@ -169,8 +169,13 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     /**
      * Writes lines; a line already present under the same (tenant, window, entry id) is left as it is.
      * That makes a replayed chunk, or a whole rerun, write nothing twice.
+     * The one exception is a line stored without an accuracy, from before billing kept it or from a control API that
+     * did not send it.
+     * Its zero amount was provisional, so a rerun that now has the accuracy replaces it, or the invoice would stay
+     * INCOMPLETE however often it was rated.
+     * A final invoice holds no such line, because a line without an accuracy keeps its invoice open.
      *
-     * @return how many lines were new
+     * @return how many lines were new or replaced a provisional one
      */
     fun upsertLines(key: InvoiceKey, lines: List<RatedLine>): Int {
         if (lines.isEmpty()) {
@@ -181,7 +186,11 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
                 output_tokens, input_usd, output_usd, ended_at, accuracy)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO NOTHING""",
+            ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO UPDATE SET model = EXCLUDED.model,
+                outcome = EXCLUDED.outcome, input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+                input_usd = EXCLUDED.input_usd, output_usd = EXCLUDED.output_usd, ended_at = EXCLUDED.ended_at,
+                accuracy = EXCLUDED.accuracy
+            WHERE invoice_lines.accuracy IS NULL AND EXCLUDED.accuracy IS NOT NULL""",
             lines.map {
                 arrayOf<Any?>(
                     key.tenant, utc(key.from), utc(key.to), it.entryId, it.model, it.outcome, it.inputTokens, it.outputTokens,

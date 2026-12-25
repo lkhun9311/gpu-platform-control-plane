@@ -1,6 +1,8 @@
 package io.github.lkhun9311.gpuaas.controlapi.grpc
 
+import io.github.lkhun9311.gpuaas.controlapi.config.TokenProperties
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.releaseChannel
+import io.github.lkhun9311.gpuaas.controlapi.security.TokenCallers
 import io.grpc.CallOptions
 import io.grpc.ManagedChannel
 import io.grpc.MethodDescriptor
@@ -32,7 +34,6 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
-import org.springframework.security.authentication.AuthenticationProvider
 
 /**
  * What the port does with each transport setting, on a server with no services: a call it answers UNIMPLEMENTED got
@@ -55,7 +56,7 @@ class GrpcTransportTest {
     }
 
     private fun lifecycle(props: GrpcProperties) =
-        GrpcServerLifecycle(GrpcServices(emptyList(), BasicAuthInterceptor(NO_ACCOUNTS)), props)
+        GrpcServerLifecycle(GrpcServices(emptyList(), CallAuthInterceptor(TokenCallers(TokenProperties(null)), null)), props)
 
     private fun start(props: GrpcProperties): GrpcServerLifecycle = lifecycle(props).also {
         it.start()
@@ -116,6 +117,14 @@ class GrpcTransportTest {
         TestPki.write(dir, TestPki.issue())
         assertThatThrownBy { lifecycle(GrpcProperties(port = 0, plaintext = true, tls = tls())).start() }
             .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("set one of them")
+    }
+
+    /** On a port other Pods reach, a password setting left on would be a second way in that nobody rotates. */
+    @Test
+    fun passwordsAreAcceptedOnTheLoopbackPortOnly() {
+        assertThatThrownBy { GrpcProperties(basicAuth = true) }
+            .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("plaintext")
+        assertThat(GrpcProperties(basicAuth = true, plaintext = true).basicAuth).isTrue()
     }
 
     /** The development setting serves this machine and nobody else, which the TLS port beside it shows is a choice. */
@@ -267,11 +276,6 @@ class GrpcTransportTest {
     private companion object {
         const val ALERT = 21
         const val HANDSHAKE = 22
-
-        val NO_ACCOUNTS = object : AuthenticationProvider {
-            override fun authenticate(authentication: org.springframework.security.core.Authentication) = null
-            override fun supports(authentication: Class<*>) = true
-        }
 
         val BYTES = object : MethodDescriptor.Marshaller<ByteArray> {
             override fun stream(value: ByteArray): InputStream = ByteArrayInputStream(value)

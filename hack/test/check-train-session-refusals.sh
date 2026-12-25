@@ -571,7 +571,7 @@ session "release capacity without the release study" "RELEASE_CAPACITY is read o
 # Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
 session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
   TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
-session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" \
+session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e)" \
   TRAIN= STUDY=releases TTL_MINUTES=252
 
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.

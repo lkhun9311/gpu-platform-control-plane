@@ -111,6 +111,11 @@ func main() {
 		"Log level of every endpoint picker. "+
 			"At 3 llm-d logs the endpoint it chose for each request, under the gateway's X-Endpoint-Pick-Id, along with about twenty lines per request. "+
 			"0 keeps the picker's own level. Changing it rolls every picker.")
+	var modelFetchImage string
+	flag.StringVar(&modelFetchImage, "model-fetch-image", "",
+		"The platform's model downloader (Dockerfile.model-fetch), run as an init container for InferenceDeployments with spec.model.manifestSHA256. "+
+			"Pin it by digest: it holds the tenant's object store credential. "+
+			"Empty refuses such deployments with ModelFetchUnavailable. Changing it restarts their engines.")
 	var engineWeightCacheDir string
 	flag.StringVar(&engineWeightCacheDir, "engine-weight-cache-dir", "",
 		"Lab profile only. Keep vLLM engines' downloaded weights in a hostPath directory per namespace below this node path, such as "+
@@ -311,6 +316,7 @@ func main() {
 		APIReader:     mgr.GetAPIReader(),
 		KServeEnabled: enableKServeBackend,
 
+		ModelFetchImage:      modelFetchImage,
 		EngineWeightCacheDir: engineWeightCacheDir,
 		EndpointPickerImage:  endpointPickerImage,
 

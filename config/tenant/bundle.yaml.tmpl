@@ -24,6 +24,15 @@ metadata:
   namespace: "__NAMESPACE__"
 automountServiceAccountToken: false
 ---
+# What a Pod runs as when the platform downloads its model from the object store; the operator puts it on no other Pod.
+# It has no right in the cluster: its right is in the store, to this tenant's prefix alone, and an administrator gives it (docs/22_MODEL_ARTIFACT_ACCESS.md).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-reader
+  namespace: "__NAMESPACE__"
+automountServiceAccountToken: false
+---
 # The tenant submits work only through the platform's resources; it never writes the Jobs, Pods, Workloads,
 # LocalQueues, quotas or network policies those resources produce, so it cannot bypass admission or its queue.
 apiVersion: rbac.authorization.k8s.io/v1

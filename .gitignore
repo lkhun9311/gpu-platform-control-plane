@@ -348,3 +348,6 @@ infra/aws/bootstrap/.build/
 /hack/**/*-key.txt
 /hack/**/terraform.log
 /hack/**/ttl.pid
+
+# A hold-cap kind rehearsal keeps the study keys it used and the injected-failure log beside its evidence.
+/hack/eks-serve/holdcap-study/rehearsal-*/

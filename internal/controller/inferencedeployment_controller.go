@@ -81,6 +81,9 @@ type InferenceDeploymentReconciler struct {
 	// Even when set, a namespace gets the directory only as engineCacheFor allows.
 	EngineWeightCacheDir string
 
+	// ModelFetchImage is the platform's model downloader; empty refuses every deployment that asks for a download.
+	ModelFetchImage string
+
 	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
 	EndpointPickerImage string
 
@@ -161,10 +164,8 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	return res, nil
 }
 
-// reconcileServing syncs the engine Deployment and the same-name Service, or the KServe backend's InferenceService, and their status.
-func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, infd *platformv1.InferenceDeployment, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
+// foreignService reports whether another owner holds the same-name Service, and records that before anything else is touched.
+func (r *InferenceDeploymentReconciler) foreignService(ctx context.Context, infd *platformv1.InferenceDeployment) (bool, error) {
 	// The Service is read before anything else that can refuse, because the gateway routes by this name and drops
 	// only a deployment reporting ServiceConflict.
 	// A Deployment conflict or an ambiguous quota policy reported alone would overwrite that reason, and the gateway
@@ -177,7 +178,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), infd, &corev1.Service{})
 	}
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
+		return false, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
 	// Recorded before the Deployment is touched, so a Deployment sync that fails does not leave a Ready status
 	// routing to the foreign Service.
@@ -185,8 +186,19 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	// back and forth on every reconcile.
 	if svcConflict && !reportsServiceConflict(infd) {
 		if _, err := r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
-			return ctrl.Result{}, err
+			return false, err
 		}
+	}
+	return svcConflict, nil
+}
+
+// reconcileServing syncs the engine Deployment and the same-name Service, or the KServe backend's InferenceService, and their status.
+func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, infd *platformv1.InferenceDeployment, req ctrl.Request) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	svcConflict, err := r.foreignService(ctx, infd)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Checked before any other refusal, because clearing one of those would not make this engine run.
@@ -220,6 +232,10 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	} else if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
 		return r.refuse(ctx, infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+	}
+
+	if res, refused, err := r.refuseModelFetch(ctx, infd, svcConflict); refused || err != nil {
+		return res, err
 	}
 
 	// Resolved before the mutation rather than inside it, because CreateOrUpdate's callback runs more than
@@ -256,6 +272,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		func(d *appsv1.Deployment, _ bool) {
 			r.mutateDeployment(infd, d, queue, cache)
 			writeContainerDefaults(d.Spec.Template.Spec.Containers)
+			writeContainerDefaults(d.Spec.Template.Spec.InitContainers)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
@@ -286,6 +303,10 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
 
 	phase, cond := computeInfDPhase(infd, dep)
+	phase, cond, requeue, err = r.reportModelFetch(ctx, infd, dep, phase, cond, requeue)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	desired := infd.Status.DeepCopy()
 	desired.Phase = phase
 	desired.ReadyReplicas = dep.Status.ReadyReplicas
@@ -573,6 +594,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 			engine, _ := json.Marshal(infd.Spec.Engine)
 			panic(fmt.Sprintf("engine %s reached the renderer and has no rendering", engine))
 		}
+		r.setModelFetch(infd, dep)
 		applyDrain(infd, dep)
 		return
 	}
@@ -581,7 +603,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	container := corev1.Container{
 		Name:  "server",
 		Image: infd.Spec.Image,
-		Args:  []string{"--model", infd.Spec.Model.Name, "--model-path", infd.Spec.Model.StorageURI},
+		Args:  []string{"--model", infd.Spec.Model.Name, "--model-path", enginePath(infd)},
 		Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: port}},
 		ReadinessProbe: &corev1.Probe{
 			HTTPGet: &corev1.HTTPGetAction{Path: "/health", Port: intstr.FromString("http")}},
@@ -596,6 +618,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 		}
 	}
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
+	r.setModelFetch(infd, dep)
 	applyDrain(infd, dep)
 }
 

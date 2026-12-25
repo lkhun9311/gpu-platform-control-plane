@@ -4473,7 +4473,6 @@
 8	4eee98490d0b0b02	hack/tenant-boundary/test_eks_provenance.py
 7	95ec6983f65557ba	hack/test/check-evidence-identifiers.sh
 1	3401cd36275994f8	hack/test/check-holdcap-run-lib.sh
-2	ae56c1c4b2e8831e	hack/test/check-holdcap-sampler.sh
 1	3e9c023089540f41	hack/test/check-kind-scripts-spare-clusters.sh
 6	c595ad08b03f9420	hack/test/check-mig-probe-session.sh
 2	695f05032e8732b8	hack/test/check-net-diag.sh

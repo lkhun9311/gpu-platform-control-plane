@@ -79,6 +79,10 @@ spec:
     - expression: "!variables.owned || variables.releaseAPI || object.spec.?model.?storageUri == oldObject.spec.?model.?storageUri"
       message: "spec.model.storageUri belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
       reason: Forbidden
+    # The digest names the files the address stands for, and the address alone would leave them open to change.
+    - expression: "!variables.owned || variables.releaseAPI || object.spec.?model.?manifestSHA256 == oldObject.spec.?model.?manifestSHA256"
+      message: "spec.model.manifestSHA256 belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): ModelReleaseService does not carry it yet, so ask a platform operator to take the releases back before changing it"
+      reason: Forbidden
     - expression: "!variables.owned || variables.releaseAPI || object.spec.?image == oldObject.spec.?image"
       message: "spec.image belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
       reason: Forbidden

@@ -39,6 +39,8 @@ type GPUFaultFlags struct {
 	Timeout        time.Duration
 	StaleAfter     time.Duration
 	EvictWorkloads bool
+	EvictServing   bool
+	SurgeGrace     time.Duration
 }
 
 // Bind registers the flags.
@@ -59,6 +61,11 @@ func (f *GPUFaultFlags) Bind(fs *flag.FlagSet) {
 		"How old the last successful scrape may be before the GPU signal is not fresh; must exceed the interval.")
 	fs.BoolVar(&f.EvictWorkloads, "gpu-fault-evict-workloads", false,
 		"Deactivate, and later reactivate, the Kueue Workloads of GPU Pods on a node with a latched GPU fault.")
+	fs.BoolVar(&f.EvictServing, "gpu-fault-evict-serving", false,
+		"Move Deployment-owned GPU Pods off a node with a latched GPU fault: roll a surging Deployment, evict any other.")
+	// Ten minutes covers a cold vLLM start with a weight download, which a surge must be allowed before it is abandoned.
+	fs.DurationVar(&f.SurgeGrace, "gpu-fault-serving-surge-grace", 10*time.Minute,
+		"How long a surging engine may stay on the faulted node before it is evicted instead.")
 }
 
 // Setup builds the path from the flags and adds its scraper to the manager.
@@ -68,6 +75,9 @@ func (f *GPUFaultFlags) Setup(mgr ctrl.Manager) (*GPUFaultConfig, error) {
 	case "":
 		if f.EvictWorkloads {
 			return nil, fmt.Errorf("--gpu-fault-evict-workloads needs --gpu-fault-source; nothing would ever be evicted")
+		}
+		if f.EvictServing {
+			return nil, fmt.Errorf("--gpu-fault-evict-serving needs --gpu-fault-source; nothing would ever be evicted")
 		}
 		return nil, nil
 	case "dcgm":
@@ -96,6 +106,7 @@ func (f *GPUFaultFlags) Setup(mgr ctrl.Manager) (*GPUFaultConfig, error) {
 	}
 	return &GPUFaultConfig{
 		Store: store, StaleAfter: f.StaleAfter, EvictWorkloads: f.EvictWorkloads,
+		EvictServing: f.EvictServing, ServingSurgeGrace: f.SurgeGrace,
 		APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("nodehealth-gpufault"), Events: events,
 	}, nil
 }

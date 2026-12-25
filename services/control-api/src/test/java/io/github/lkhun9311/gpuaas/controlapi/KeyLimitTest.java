@@ -15,6 +15,7 @@ import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimits;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ActiveKeys;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ApiKeyByHash;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
 import java.util.List;
 import java.util.UUID;
@@ -73,7 +74,8 @@ class KeyLimitTest extends PostgresTest {
         long total = jdbc.sql("SELECT count(*) FROM api_keys WHERE status = 'active'").query(Long.class).single();
         // Built by hand because the total depends on what earlier test classes left in the shared database.
         ApiKeyService bounded =
-                new ApiKeyService(jdbc, tenants, audit, byHash, activeKeys, new KeyLimits(1000, (int) total + 1));
+                new ApiKeyService(jdbc, tenants, audit, byHash, activeKeys, new KeyLimits(1000, (int) total + 1),
+                        TestAccess.byRole());
         tx.executeWithoutResult(s -> bounded.issue(ROOT, tenant, List.of("inference")));
 
         assertThatThrownBy(() -> tx.executeWithoutResult(s -> bounded.issue(ROOT, tenant(), List.of("inference"))))

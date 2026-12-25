@@ -449,6 +449,11 @@ const (
 	// It is the GPU-hours-saved study's registration with its own ID, so its rows can never be pooled with that run's.
 	StudyHoldCapCapacity = "holdcap-capacity-2026-12-12"
 
+	// StudyHoldCapReproduce replays the same three traces on one fresh card shared under HoldCap and under Off at 1x,
+	// to test lines fixed from earlier sessions, docs/superpowers/specs/2026-12-13-holdcap-reproduce-registration.md.
+	// It is the capacity study's registration with its own ID, so its rows can never be pooled with that run's.
+	StudyHoldCapReproduce = "holdcap-reproduce-2026-12-13"
+
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
 	// "v26".
@@ -1371,6 +1376,13 @@ func init() {
 	capacity.Frozen = &capFrozen
 	capacity.FrozenExactTokens = maps.Clone(saved.FrozenExactTokens)
 	studies[StudyHoldCapCapacity] = capacity
+	reproduce := capacity
+	reproduce.ID = StudyHoldCapReproduce
+	reproduce.Arms = slices.Clone(capacity.Arms)
+	repFrozen := *capacity.Frozen
+	reproduce.Frozen = &repFrozen
+	reproduce.FrozenExactTokens = maps.Clone(capacity.FrozenExactTokens)
+	studies[StudyHoldCapReproduce] = reproduce
 }
 
 // The two topologies of StudyPooledDedicated.

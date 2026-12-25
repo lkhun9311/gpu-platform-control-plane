@@ -63,6 +63,13 @@ func traceRefFor(manifestOut, traceOut string) string {
 	return rel
 }
 
+// argsCommands are subcommands that take only their arguments, looked up after the switch.
+// The switch is at the complexity bound, so a new command of this shape is added here rather than as one more case.
+var argsCommands = map[string]func([]string) error{
+	"holdcap-sample": holdcapSampleCmd,
+	"sim-cap":        simCap,
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -108,8 +115,6 @@ func main() {
 		err = studyTraces(os.Args[2:])
 	case "compile-plan":
 		err = compilePlan(os.Args[2:])
-	case "sim-cap":
-		err = simCap(os.Args[2:])
 	case "fit-pilot-rate":
 		err = fitPilotRate(os.Args[2:], os.Stdout)
 	case "stub-serve":
@@ -125,8 +130,12 @@ func main() {
 	case "srpf-sweep":
 		err = srpfSweep(os.Args[2:], os.Stdout)
 	default:
-		usage()
-		os.Exit(2)
+		run, ok := argsCommands[os.Args[1]]
+		if !ok {
+			usage()
+			os.Exit(2)
+		}
+		err = run(os.Args[2:])
 	}
 	if code := exitCode(err, os.Stderr); code != 0 {
 		os.Exit(code)
@@ -149,7 +158,7 @@ func exitCode(err error, w io.Writer) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: benchharness <gen-trace|prepare-traces|replay|report|ladder-verdict|mps-capability-verdict|mps-capability-bar|gpu-fault-verdict|ladder-plan-check|matrix-plan-check|study-arrivals|study-frozen-tuple|print-prompt|check-replay|stamp-exact-tokens|verify-exact-tokens|compile-plan|sim-cap|power|stub-serve> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: benchharness <gen-trace|prepare-traces|replay|report|ladder-verdict|mps-capability-verdict|mps-capability-bar|gpu-fault-verdict|ladder-plan-check|matrix-plan-check|study-arrivals|study-frozen-tuple|print-prompt|check-replay|stamp-exact-tokens|verify-exact-tokens|compile-plan|sim-cap|power|stub-serve|holdcap-sample> [flags]")
 }
 
 // arrivalFlags are gen-trace's load flags, gathered so the choice between the two arrival models lives in one place.

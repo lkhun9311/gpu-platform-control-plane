@@ -224,6 +224,8 @@ both ask security.Access; both authenticate against the same UserDetailsService
 ## Authentication and authorisation
 
 - The caller sends `authorization: Basic <base64 user:password>` as call metadata, the same accounts as REST.
+  Since #964 callers send a signed token instead, and passwords need `CONTROL_API_GRPC_BASIC_AUTH`
+  (`2026-12-23-grpc-identity-design.md`).
 - A server interceptor authenticates it with Spring Security's `DaoAuthenticationProvider` over the existing
   `UserDetailsService` and `PasswordEncoder` beans, so the password check is the REST one, not a re-implementation.
 - No or bad credentials close the call `UNAUTHENTICATED` before any handler runs.

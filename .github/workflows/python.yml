@@ -36,6 +36,7 @@ on:
       - hack/tenant-boundary/**
       - hack/model-release/**
       - hack/ray-elastic/**
+      - hack/serving-failover/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -76,6 +77,7 @@ on:
       - hack/tenant-boundary/**
       - hack/model-release/**
       - hack/ray-elastic/**
+      - hack/serving-failover/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
