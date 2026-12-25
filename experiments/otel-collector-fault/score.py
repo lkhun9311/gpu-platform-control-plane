@@ -117,6 +117,17 @@ def load_requests(out):
     return rows
 
 
+def pod_uids(out, blocks, name):
+    """Every value recorded for a Pod at the start of each block and once it settled; "unread" where one is missing."""
+    seen = set()
+    for b in range(blocks):
+        p = os.path.join(out, "blocks", str(b), "pods.tsv")
+        rows = [line.rstrip("\n").split(" ", 2) for line in open(p)] if os.path.exists(p) else []
+        got = {r[0]: r[2] for r in rows if len(r) == 3 and r[1] == name}
+        seen |= {got.get(label) or "unread" for label in ("start", "settled")}
+    return seen
+
+
 def score(out, contract):
     c = contract
     g = c["gates"]
@@ -239,7 +250,7 @@ def score(out, contract):
         rec["down_s"] = round((rs - gone) / NS, 1)
         if rec["down_s"] < g["min_down_s"]:
             fail.append("A2 block %d (%s): the collector was gone for %.1f s, under %d s" % (b, kind, rec["down_s"], g["min_down_s"]))
-        if not new_uids or new_uids & old_uids:
+        if not new_uids or not old_uids or new_uids & old_uids:
             fail.append("A2 block %d (%s): no new collector Pod replaced the old one (old %s, new %s)"
                         % (b, kind, sorted(old_uids), sorted(new_uids)))
         if ready is None or (ready - rs) / NS > g["max_restore_to_ready_s"]:
@@ -324,6 +335,11 @@ def score(out, contract):
             invalid.append("the usage counters came from %d gateway processes, not one" % len(ol.get("gateway_instances", [])))
         if str(gw.get("restarts")) != "0":
             invalid.append("the gateway restarted (%s), so its counters do not span the run" % gw.get("restarts"))
+    # One Pod of each must have served from the first block to the last, and a replacement reports no restart.
+    for name in ("gateway", "jaeger"):
+        seen = pod_uids(out, len(kinds), name)
+        if len(seen) != 1 or not re.fullmatch(r"[\w-]+", next(iter(seen))) or "unread" in seen:
+            invalid.append("the %s was not one Pod through every block (%s)" % (name, sorted(seen)))
     jr = os.path.join(out, "jaeger-restarts.txt")
     jrs = open(jr).read().split() if os.path.exists(jr) else []
     if not jrs or any(x != "0" for x in jrs):

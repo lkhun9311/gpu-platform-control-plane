@@ -136,6 +136,14 @@ got=$(reads $'100 60 0\n100 60 0\n100 60 0\n100 60 0\n100 60 0\n100 60 40')
 got=$(reads '100 60 0')
 [ "$got" = "9 settled" ] && ok "dropped spans settle after 40 s without a change" || bad "dropped spans settled as '$got'"
 
+# A collector counts as gone only when the list was read.
+sed -n -e '/^pod_uids() /p' -e '/^collector_uids() /p' -e '/^collector_gone() /p' "$SCRIPT" >"$TMP/gone.sh"
+gone() { # OUTPUT EXIT
+  WHAT="$1" RC="$2" T="$TMP" bash -c 'LOG=/dev/null; k() { printf %s "$WHAT"; return "$RC"; }; . "$T/gone.sh"; collector_gone && echo gone || echo kept'
+}
+got="$(gone '' 0) $(gone uid-1 0) $(gone '' 1)"
+[ "$got" = "gone kept kept" ] && ok "a failed Pod listing is not a collector that is gone" || bad "gone, running and unread gave '$got'"
+
 # The verdict's comparison of each answer with its own ledger row, cut from the script.
 sed -n '/^rows_by_id = /,/^    reasons.append("%d requests differ/p' "$SCRIPT" >"$TMP/compare.py"
 differ() {

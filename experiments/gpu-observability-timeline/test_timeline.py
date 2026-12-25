@@ -157,6 +157,14 @@ class TimelineTest(unittest.TestCase):
         pod["status"]["containerStatuses"][0]["restartCount"] = 1
         self.assertTrue(self.reasons(self.build(pod=pod), "V4"))
 
+    def test_a_replacement_pod_is_invalid(self):
+        for state in ({"running": {"startedAt": datetime.datetime.fromtimestamp(T0 + 40, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}}, {}):
+            pod = json.loads(json.dumps(POD))
+            pod["status"]["containerStatuses"][0]["state"] = state
+            out = self.build(pod=pod)
+            self.assertEqual(out["verdict"], "INVALID")
+            self.assertTrue(self.reasons(out, "V4 the engine container has run since"))
+
     def test_the_drain_and_the_copy_after_a_load_are_left_out(self):
         clean = [p["util_weighted_gpu_s"] for p in self.build()["phases"]]
         shutil.rmtree(self.tmp)

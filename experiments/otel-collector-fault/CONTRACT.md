@@ -40,7 +40,7 @@ A trace is complete when Jaeger holds all nine registered gateway operations for
 | A6 recovered | Ready ≤ 60 s after the restore; ≥ 200 requests over ≥ 30 s after the window; all of their traces complete |
 | A7 totals recovered | each answer equals its own ledger row by tenant, model and tokens, every load id with exactly one ledger row; the last usage counters, exported after the ledger settled, equal the ledger; one gateway process |
 
-Validity (INVALID, not FAIL): every planned request sent, ≤ 1% of a block's requests more than 100 ms late, every block settled with its counters read, ≥ 100 requests in each fault window, the gateway and Jaeger never restarted.
+Validity (INVALID, not FAIL): every planned request sent, ≤ 1% of a block's requests more than 100 ms late, every block settled with its counters read, ≥ 100 requests in each fault window, the gateway and Jaeger never restarted and each the same Pod in every block.
 Mechanism: if no fault block shows `export_error` > 0, the verdict is INCONCLUSIVE.
 Any setting other than the registered ones makes the verdict REHEARSAL-*.
 

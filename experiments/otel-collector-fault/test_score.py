@@ -103,6 +103,10 @@ def write(out, st):
                 f.write("%s %s\n" % (name, v))
             if blk["settled"]:
                 f.write("settled 1\n")
+        with open(os.path.join(d, "pods.tsv"), "w") as f:
+            for label in ("start", "settled"):
+                for name in ("gateway", "jaeger"):
+                    f.write("%s %s %s\n" % (label, name, blk.get("pods", {}).get((label, name), name + "-uid")))
         for label in ("start", "settled"):
             vals = blk["start"] if label == "start" else blk["end"]
             if vals is None:
@@ -319,6 +323,25 @@ class ScoreTest(unittest.TestCase):
                 "gateway": {"restarts": "0"},
                 "ledger": {"load_ids_without_a_row": 1, "load_ids_with_more_than_one_row": 1}}}
         self.assertFlagged(self.run_case(m), "FAIL", "A7")
+
+    def test_a_replaced_or_unread_pod_invalidates(self):
+        # A replacement reports zero restarts, a second Pod gives two names, and a failed read says so.
+        for name in ("gateway", "jaeger"):
+            for uid in ("another-uid", "unread", "", "%s-uid second-uid" % name):
+                def m(st):
+                    st["blocks"][1]["pods"] = {("settled", name): uid}
+                self.assertFlagged(self.run_case(m), "INVALID", "the %s was not one Pod" % name)
+
+    def test_a_pod_never_read_is_not_one_pod(self):
+        def m(st):
+            for blk in st["blocks"]:
+                blk["pods"] = {(label, "jaeger"): "unread" for label in ("start", "settled")}
+        self.assertFlagged(self.run_case(m), "INVALID", "the jaeger was not one Pod")
+
+    def test_a2_an_unread_old_collector_fails(self):
+        def m(st):
+            st["blocks"][1]["stamps"] = [s for s in st["blocks"][1]["stamps"] if s[0] != "old_uids"]
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1")
 
     def test_a7_swapped_tokens_with_equal_totals_fail(self):
         def m(st, differ):

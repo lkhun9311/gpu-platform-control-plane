@@ -719,9 +719,15 @@ snap() {
     echo "$label $(nsnow) gateway metrics unread" >>"$d/snap-errors.txt"
   k -n tracing exec deploy/otel-collector -c reader -- wget -q -O - -T 5 http://localhost:8888/metrics \
     >"$d/collector-telemetry.$label.txt" 2>>"$LOG" || echo "$label $(nsnow) collector telemetry unread" >>"$d/snap-errors.txt"
+  # A replaced Pod shows no restart, so the two whose counts and traces must span the run are named at each moment.
+  echo "$label gateway $(pod_uids "$SYS" app.kubernetes.io/component=gateway || echo unread)" >>"$d/pods.tsv"
+  echo "$label jaeger $(pod_uids tracing app=jaeger || echo unread)" >>"$d/pods.tsv"
   echo "$label $(nsnow)" >>"$d/snaps.tsv"
 }
-collector_uids() { k -n tracing get pod -l app=otel-collector -o jsonpath='{.items[*].metadata.uid}' 2>>"$LOG"; }
+pod_uids() { k -n "$1" get pod -l "$2" -o jsonpath='{.items[*].metadata.uid}' 2>>"$LOG"; }
+collector_uids() { pod_uids tracing app=otel-collector; }
+# collector_gone: the list was read and is empty; a failed read says nothing about the Pod.
+collector_gone() { local uids; uids=$(collector_uids) && [ -z "$uids" ]; }
 # The collector's own counters and usage file live in its Pod and go with it, so they are copied out every 5 s and
 # just before a fault, each copy named by the host time it was taken.
 scrape_collector() {
@@ -771,8 +777,10 @@ fault_block() {
   fi
   k -n tracing scale deploy/otel-collector --replicas=0 >>"$LOG" 2>&1 || echo "scale_down_failed $(nsnow)" >>"$d/fault.tsv"
   end=$(( $(date +%s) + 120 ))
-  while [ -n "$(collector_uids)" ] && [ "$(date +%s)" -lt "$end" ]; do sleep 0.5; done
-  if [ -z "$(collector_uids)" ]; then echo "collector_gone $(nsnow)" >>"$d/fault.tsv"; fi
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if collector_gone; then echo "collector_gone $(nsnow)" >>"$d/fault.tsv"; break; fi
+    sleep 0.5
+  done
   kill "$follow" 2>/dev/null
   wait "$follow" 2>/dev/null
   at=$(( $(awk '$1=="fault_start"{print $2}' "$d/fault.tsv") + FAULT_HOLD_S * 1000000000 ))

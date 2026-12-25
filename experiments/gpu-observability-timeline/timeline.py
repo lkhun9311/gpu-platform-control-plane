@@ -79,6 +79,9 @@ def validity(c, samples, phases, ident):
     bad = []
     if ident["restarts"]:
         bad.append(f"V4 the engine container restarted {ident['restarts']} time(s), so its counters do not span the cell")
+    # A replacement Pod has no restart of its own, so the container must also be older than the first phase.
+    if not ident["running_since"] or iso_s(ident["running_since"]) > phases[0]["start"]:
+        bad.append(f"V4 the engine container has run since {ident['running_since']}, not since before the first phase")
     if ident["gpus"] != 1:
         bad.append(f"V3 the engine Pod requests {ident['gpus']} GPUs, and this cell observes one")
     uuids, prev_count = set(), None
