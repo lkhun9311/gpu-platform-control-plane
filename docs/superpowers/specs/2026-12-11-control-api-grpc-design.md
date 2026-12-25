@@ -235,6 +235,7 @@ both ask security.Access; both authenticate against the same UserDetailsService
   keys and create tenants.
   It names no tenant, like an admin; `ResolveKey` treats it as bound to none, so every key is `NOT_FOUND` to it.
 - Like the REST port, the gRPC port is plaintext; TLS is the deployment's job for both and is not added here.
+  Since #963 the gRPC port serves TLS (`2026-12-23-grpc-identity-design.md`); the REST port is still plaintext.
 
 ## Error mapping
 
@@ -358,7 +359,7 @@ seconds, each turning its own test red.
 - The startup refusal of a usage-reader that names a tenant is not tested.
 - The stall tests use a table lock, which stalls the query before execution; a query that is slow while executing is
   cancelled by the same setting but is not separately tested.
-- Both ports are plaintext, there is no rate limit on Basic attempts, and gRPC has no health or reflection service.
+- The REST port is plaintext (the gRPC port was too until #963), there is no rate limit on Basic attempts, and gRPC has no health or reflection service.
 - The REST issue and revoke handlers still call `KeySnapshotSync.publish()` after the use case.
 - The key adapter depends on `ApiKeyService` for its row mapping until stage 2 moves the mapping into the adapter.
 
@@ -373,6 +374,6 @@ Nothing under `infra/aws` changes.
   If a serving-side Go component needs it, it generates a Go client from the same `.proto` (`buf` or `protoc-gen-go-grpc`)
   and calls it at job admission, with a deadline.
 - gRPC health (`grpc.health.v1`) and server reflection are not added; the readiness probe stays on HTTP.
-- TLS, for both ports.
+- TLS for the REST port; the gRPC port has it since #963.
 - CI: the control API workflow already runs `./gradlew test`; the protoc and Kotlin compilers are fetched by Gradle, so
   no workflow change is needed beyond the README test count it already checks.

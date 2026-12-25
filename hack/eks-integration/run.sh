@@ -66,6 +66,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/../.." || exit 1
 # shellcheck source=hack/eks-integration/lib.sh
 . "$HERE/lib.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$HERE/../lib/grpc-tls.sh" || exit 2
 
 TARGET=${TARGET:-}
 CONTEXT=${CONTEXT:-}
@@ -102,7 +104,7 @@ esac
 for p in $PHASES; do
   case "$p" in trace-bill | ha | linger | redis | gitops | canary) ;; *) abort "PHASES names '$p'; known: trace-bill ha linger redis gitops canary" ;; esac
 done
-for t in kubectl jq python3 git; do command -v "$t" >/dev/null || abort "missing $t"; done
+for t in kubectl jq python3 git openssl; do command -v "$t" >/dev/null || abort "missing $t"; done
 # shellcheck disable=SC1090
 . "$IMAGES_ENV"
 for v in IMAGES_COMMIT GATEWAY_IMAGE STUB_IMAGE CONTROL_API_IMAGE BILLING_IMAGE IMAGE_PULL; do
@@ -502,6 +504,9 @@ EOF
   own_ns "$CNS" >>"$LOG" || return 1
   k -n "$CNS" create secret generic control-api-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || return 1
   k -n "$CNS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || return 1
+  # The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
+  { grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || return 1
+  k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || return 1
   cat >"$WORK/application.yaml" <<EOF
 control-api:
   users:
@@ -550,6 +555,8 @@ print(yaml.safe_dump_all(docs))' "$NS_G" | label_run >"$WORK/control-api.yaml" |
   own_ns "$BNS" >>"$LOG" || return 1
   k -n "$BNS" create secret generic billing-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || return 1
   k -n "$BNS" create secret generic billing-control-api --from-literal=user="$READER" --from-literal=password="$READER_PW" >>"$LOG" 2>&1 || return 1
+  # Billing verifies the control API with this CA; its key stays in the private directory.
+  k -n "$BNS" create configmap control-api-ca --from-file=ca.crt="$WORK/ca.crt" >>"$LOG" 2>&1 || return 1
   sed -e "s#billing:TAG#$BILLING_IMAGE#" services/control-api/deploy/billing-kind.yaml | python3 -I -c '
 import json, sys, yaml
 env = json.loads(sys.argv[1])
