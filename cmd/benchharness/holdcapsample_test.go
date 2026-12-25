@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -138,6 +141,27 @@ func TestHoldcapGatewayModes(t *testing.T) {
 	}
 	if b, p := parseGatewayModes("", "serve-a", "x"); b != "-" || p != "-" {
 		t.Fatalf("an empty page gave %q %q", b, p)
+	}
+}
+
+// A page that lacks either series is a failed read, so the caller retries it instead of voiding a paid cell.
+func TestHoldcapGatewayModesRefusesHalfAPage(t *testing.T) {
+	const backend = `gpuaas_gateway_backend_admission_mode{mode="hold-cap",name="d",namespace="serve-a"} 1`
+	const process = `gpuaas_gateway_admission_mode_active{mode="off"} 1`
+	for name, tc := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"both":         {backend + "\n" + process, true},
+		"process only": {process, false},
+		"backend only": {backend, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.body) }))
+		b, p, err := gatewayModes(context.Background(), srv.Client(), srv.URL, "serve-a", "d")
+		srv.Close()
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: modes %q %q, err %v, want ok %v", name, b, p, err, tc.ok)
+		}
 	}
 }
 
