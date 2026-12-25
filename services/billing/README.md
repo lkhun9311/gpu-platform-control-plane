@@ -32,8 +32,9 @@ refused beside a CA file.
 
 It calls with the signed token in `BILLING_CONTROL_API_TOKEN_FILE`, read again for every call because the kubelet
 replaces it before it expires.
-`BILLING_CONTROL_API_USER` and `BILLING_CONTROL_API_PASSWORD` are for local development against a control API that
-accepts passwords, and a password beside a token file is refused.
+Over TLS billing does not start without that file.
+`BILLING_CONTROL_API_USER` and `BILLING_CONTROL_API_PASSWORD` are for local development over plaintext, against a control
+API that accepts passwords; a password beside a token file is refused.
 
 ## Rules
 
@@ -86,7 +87,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-67 tests: `ControlApiChannelTest` (8, the channel against a real TLS port), `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+68 tests: `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

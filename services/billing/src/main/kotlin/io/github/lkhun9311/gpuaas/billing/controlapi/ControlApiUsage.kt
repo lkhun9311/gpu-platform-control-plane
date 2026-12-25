@@ -55,6 +55,11 @@ class ControlApiChannelConfig {
                 "billing calls the control API over TLS and has no CA to verify it with: set billing.control-api.ca-file " +
                     "(BILLING_CONTROL_API_CA_FILE), or billing.control-api.plaintext=true for local development"
             }
+            // Said here for the same reason: over TLS the control API takes a signed token and no password.
+            require(api.tokenFile.isNotBlank()) {
+                "billing calls the control API over TLS with a signed token and has none: set billing.control-api.token-file " +
+                    "(BILLING_CONTROL_API_TOKEN_FILE), or billing.control-api.plaintext=true for local development"
+            }
             val ca = File(api.caFile)
             check(ca.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificates(it) }.isNotEmpty()) {
                 "billing.control-api.ca-file ${api.caFile} holds no certificate"

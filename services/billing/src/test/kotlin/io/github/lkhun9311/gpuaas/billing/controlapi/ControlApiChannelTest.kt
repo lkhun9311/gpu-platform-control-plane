@@ -47,7 +47,7 @@ class ControlApiChannelTest {
 
     private var server: Server? = null
 
-    private val required = RequireCredential()
+    private val required = RequireCredential("Bearer signed")
 
     @AfterEach
     fun stop() {
@@ -81,8 +81,8 @@ class ControlApiChannelTest {
 
     private fun props(target: String, caFile: String = "", plaintext: Boolean = false) = BillingProperties(
         controlApi = BillingProperties.ControlApi(
-            target, FakeControlApi.USER, FakeControlApi.PASSWORD, callDeadline = Duration.ofSeconds(10),
-            caFile = caFile, plaintext = plaintext,
+            target, callDeadline = Duration.ofSeconds(10), caFile = caFile, plaintext = plaintext,
+            tokenFile = pem("signed-token", "signed\n"),
         ),
     )
 
@@ -177,6 +177,17 @@ class ControlApiChannelTest {
     fun aTokenBesideAPasswordIsRefusedRatherThanChosen() {
         assertThatThrownBy { BillingProperties.ControlApi("dns:///localhost:1", "billing", "pw", tokenFile = "/token") }
             .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("token-file")
+    }
+
+    /** The control API takes no password over TLS, so the nightly run would learn at its first call what is known now. */
+    @Test
+    fun withoutATokenBillingDoesNotStartOverTls() {
+        val caFile = pem("ca.crt", ca.certificatePem())
+        for (password in listOf("", "pw")) {
+            val api = BillingProperties.ControlApi("dns:///localhost:1", "billing", password, caFile = caFile)
+            assertThatThrownBy { ControlApiChannelConfig().controlApiChannel(BillingProperties(controlApi = api)).shutdownNow() }
+                .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("BILLING_CONTROL_API_TOKEN_FILE")
+        }
     }
 
     private companion object {
