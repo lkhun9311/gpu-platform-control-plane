@@ -52,13 +52,14 @@ E and S, each repetition:
 
 - **P1** the faulted node's gpu-fault taint is seen within 10 s of the injection call.
 - **P2** the old engine Pod is deleted, and a new one is Ready on the other node, within 900 s; no engine Pod other than the old one is ever placed on the faulted node.
-- **P3** (EKS) the new engine's card UUID, read inside its container, is the other node's card as its exporter labels it and not the faulted card; the new engine's own `vllm:request_success_total` rose during the sustain window.
+- **P3** (EKS) the new engine's card UUID, read inside its container, is the other node's card as its exporter labels it and not the faulted card; the new engine's own `vllm:request_success_total` rose between a reading taken once the old engine Pod is gone and one taken after the sustain window; P4 is what shows the successes inside the window.
+  The run of 2026-12-13 took the first reading when the new engine became Ready, before the old Pod was gone.
 - **P4** a request sent after the old engine Pod was deleted succeeds, and every request sent from it until 120 s after it ended succeeds.
   The deletion, not the endpoint removal, is the handoff, because the gateway's pooled connections can still reach an engine draining in its preStop.
   With one replica, every success sent after it is the new engine's, and the first one's end is "serving again".
 - **P5** after zero is injected, the taint is gone within 10 s, and the probe Pod runs on the cleared node within 120 s (`Test PASSED` on EKS).
 - **P6** no Pod outside the runner's own namespace is deleted in the window other than the old engine, and the other node is never tainted.
-- **P7** (S only) no request sent from the injection to the end of the sustain window fails.
+- **P7** (S only) the new engine is Ready before the old engine Pod is deleted, and no request sent from the injection to the end of the sustain window fails.
 
 E reports its failed requests and the client-side outage; they are measured, not bounded, because one replica with Recreate must be down for one cold start.
 
