@@ -160,7 +160,7 @@ check "the provenance records the option, the rate, its source and the worst cas
 deadline=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
 launch() {
   : > "$AWS_CALLS"
-  env PATH="$WORK/awsbin:$PATH" bash -c '. "$1/hack/lib/spot-run.sh"; shift; spot_launch "$@"' _ "$ROOT" ap-northeast-2 ami-0123456789abcdef0 g5.xlarge subnet-x prof 0.70 200 /dev/null \
+  env SESSION_CONFIRM=yes PATH="$WORK/awsbin:$PATH" bash -c '. "$1/hack/lib/spot-run.sh"; shift; spot_launch "$@"' _ "$ROOT" ap-northeast-2 ami-0123456789abcdef0 g5.xlarge subnet-x prof 0.70 200 /dev/null \
     "ResourceType=instance,Tags=[{Key=study-deadline,Value=$deadline}]" tok "" "" 500 6000 "$@" > "$WORK/launch.out" 2>&1
 }
 launch spot; rc=$?

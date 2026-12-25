@@ -14,9 +14,11 @@ SECTION=$(sed -n '/^# Both checks below pass on the absence of a string/,$p' "$S
 HELPERS=$(grep -E '^(ok|bad)\(\) ' "$SRC")
 [ "$(wc -l <<<"$HELPERS")" -eq 2 ] || { echo "FAIL  expected the ok and bad helpers in $SRC"; exit 1; }
 
+# The script reaches the cluster through its k wrapper, which the cut section does not carry, so it is given here over the stub.
+WRAPPER='k() { kubectl "$@"; }'
 failures=0
 case_() { # name, kubectl stub body, expected exit, expected output fragment
-  { echo 'pass=0; fail=0; SYS=s; MGR=m'; echo "$HELPERS"; echo "kubectl() { $2; }"; echo "$SECTION"; } >"$TMP/case.sh"
+  { echo 'pass=0; fail=0; SYS=s; MGR=m'; echo "$HELPERS"; echo "kubectl() { $2; }"; echo "$WRAPPER"; echo "$SECTION"; } >"$TMP/case.sh"
   out=$(bash "$TMP/case.sh" 2>&1); rc=$?
   if [ "$rc" -eq "$3" ] && grep -qF -- "$4" <<<"$out"; then echo "ok    $1"
   else echo "FAIL  $1: exit $rc, wanted $3 and \"$4\""; sed 's/^/      /' <<<"$out"; failures=$((failures+1)); fi

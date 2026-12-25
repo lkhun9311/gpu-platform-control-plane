@@ -25,7 +25,7 @@ case "$tool $*" in
     : >"$STUB_CALLS.cred"
     printf '{"Version":"1","AccessKeyId":"ASIASTUB","SecretAccessKey":"stub-secret","SessionToken":"stub-token","Expiration":"%s"}\n' \
       "$(date -u -d "$life" +%Y-%m-%dT%H:%M:%SZ)" ;;
-  "aws sts get-caller-identity"*) sed -n 's/^LAB_ACCOUNT=//p' "$(dirname "$0")/../repo/hack/eks-gitops-session.sh" ;;
+  "aws sts get-caller-identity"*) echo 111122223333 ;;
   "aws eks list-clusters"*) echo None ;;
   "aws ecr describe-repositories"*) echo gpu-platform-e2e/controller ;;
   "aws ecr describe-images"*) printf 'sha256:%064d\n' 0 ;;
@@ -54,7 +54,7 @@ for tool in aws terraform kubectl helm gh docker; do ln -s stub "$work/bin/$tool
 
 cp hack/eks-gitops-session.sh "$work/repo/hack/"
 cp hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh \
-  hack/lib/restart-session.sh hack/lib/train-session.sh hack/lib/gpu-ttl.sh \
+  hack/lib/restart-session.sh hack/lib/train-session.sh hack/lib/gpu-ttl.sh hack/lib/lab-env.sh hack/lib/deploy-pin.sh \
   "$work/repo/hack/lib/"
 cp hack/eks-serve/release-study/lib.sh "$work/repo/hack/eks-serve/release-study/"
 # The refusal copy replaces only cgroup entry because no case is allowed to reach a paid phase.
@@ -63,12 +63,16 @@ git -C "$work/repo" init -q
 git -C "$work/repo" add -A
 git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
 
+# The lab's coordinates come from outside the repository, so a run here is given AWS's documentation account and no lab file.
+lab=(LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key GPUAAS_LAB_ENV=/nonexistent
+  FAILOVER_STUDY_REOPENED=yes)
+
 session() {
   local name=$1 want=$2 out rc calls
   shift 2
   calls="$work/$name.calls"
   : >"$calls"
-  out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" \
+  out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
     SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 \
     EXDIR="$work/$name" "$@" timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
@@ -90,6 +94,7 @@ session() {
   fi
 }
 
+session "of a closed study" "STUDY=failover is closed on EKS" FAILOVER_STUDY_REOPENED=
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 638" TTL_MINUTES=637
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes
@@ -104,7 +109,7 @@ prebuild_case() {
   mkdir -p "$dir"
   [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/$occupied"
   : >"$calls"
-  out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 \
+  out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 "${lab[@]}" \
     SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" \
     timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
@@ -134,7 +139,7 @@ calls="$work/$name.calls"
 dir="$work/$name"
 mkdir -p "$dir"
 : >"$calls"
-out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" \
+out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
   STUB_CRED_LATER_SECONDS=$(((638 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
   EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" timeout 30 \
   bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
@@ -255,6 +260,7 @@ bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
 kc() { return 1; }
 ready_names() { :; }
 lease_set_gpu() { return 0; }
+deploy_recheck() { return 0; }
 aws() {
   printf "aws %s\n" "$*" >>"$EXDIR/calls"
   case "$*" in

@@ -26,9 +26,10 @@ export CALLS="$work/calls"
 export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$work/no-lab.env"
 # guard NAME CODE...: runs CODE with the library sourced and the stub first on PATH, the environment's credentials
 # removed unless CODE sets them, and prints its output and status.
+# The owner's approval is removed the same way, so a launch below goes ahead only where CODE names it.
 guard() {
   : >"$CALLS"
-  env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN PATH="$work/bin:$PATH" bash -c \
+  env -u SESSION_CONFIRM -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN PATH="$work/bin:$PATH" bash -c \
     '. hack/lib/spot-run.sh; '"$1"'; echo "rc=$?"' 2>&1
 }
 future="$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)"
@@ -66,18 +67,27 @@ for c in "ap-northeast-2|$tags|no study-deadline tag" \
 done
 
 # The launch itself refuses, and never reaches run-instances, without the tag; with it, it launches.
-out="$(guard "spot_launch ap-northeast-2 ami-0 g5.xlarge subnet-0 prof 0.8 100 /dev/null '$tags' tok")"
+out="$(guard "SESSION_CONFIRM=yes spot_launch ap-northeast-2 ami-0 g5.xlarge subnet-0 prof 0.8 100 /dev/null '$tags' tok")"
 if [[ "$out" == *"refusing the launch: the launch carries no study-deadline tag"*"rc=1" ]] && ! grep -q run-instances "$CALLS"; then
   ok "spot_launch refuses a launch without a study-deadline and asks nothing"
 else
   bad "spot_launch without a deadline: $out, calls: $(cat "$CALLS")"
 fi
-out="$(guard "spot_launch ap-northeast-2 ami-0 g5.xlarge subnet-0 prof 0.8 100 /dev/null \"\$(spot_tags_with_deadline '$tags' 3600)\" tok")"
+out="$(guard "SESSION_CONFIRM=yes spot_launch ap-northeast-2 ami-0 g5.xlarge subnet-0 prof 0.8 100 /dev/null \"\$(spot_tags_with_deadline '$tags' 3600)\" tok")"
 if [[ "$out" == $'i-0stub\nrc=0' ]] && grep -q 'run-instances .*{Key=purpose,Value=y},{Key=study-deadline,Value=20[0-9-]*T[0-9:]*Z}]' "$CALLS"; then
   ok "spot_tags_with_deadline adds a deadline inside the tag list, and the launch goes ahead"
 else
   bad "the launch with a deadline: $out, calls: $(cat "$CALLS")"
 fi
+# The same launch without the owner's approval, and with a value that is not the approval, asks AWS nothing.
+for confirm in "" "SESSION_CONFIRM=1" "SESSION_CONFIRM=YES"; do
+  out="$(guard "$confirm spot_launch ap-northeast-2 ami-0 g5.xlarge subnet-0 prof 0.8 100 /dev/null \"\$(spot_tags_with_deadline '$tags' 3600)\" tok")"
+  if [[ "$out" == *"refusing the launch: SESSION_CONFIRM=yes is required"*"rc=1" && ! -s "$CALLS" ]]; then
+    ok "spot_launch refuses and asks nothing with ${confirm:-no SESSION_CONFIRM}"
+  else
+    bad "spot_launch with ${confirm:-no SESSION_CONFIRM}: $out, calls: $(cat "$CALLS")"
+  fi
+done
 kept="$(guard "spot_tags_with_deadline '${tags%]},{Key=study-deadline,Value=$future}]' 60")"
 [[ "$kept" == "${tags%]},{Key=study-deadline,Value=$future}]rc=0" ]] && ok "a deadline the runner set is kept" || bad "the runner's deadline: $kept"
 

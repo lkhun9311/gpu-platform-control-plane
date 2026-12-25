@@ -1,8 +1,11 @@
 package io.github.lkhun9311.gpuaas.controlapi;
 
+import io.github.lkhun9311.gpuaas.controlapi.grpc.TestPki;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 /**
@@ -27,5 +30,12 @@ public abstract class PostgresTest {
 
     static {
         POSTGRES.start();
+    }
+
+    /** The certificate is made at run time, so its path cannot be in application-test.yaml. */
+    @DynamicPropertySource
+    static void servingCertificate(DynamicPropertyRegistry registry) {
+        registry.add("control-api.grpc.tls.certificate-file", TestPki::getCertificateFile);
+        registry.add("control-api.grpc.tls.private-key-file", TestPki::getPrivateKeyFile);
     }
 }
