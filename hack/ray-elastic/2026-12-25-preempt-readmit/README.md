@@ -98,3 +98,11 @@ Changes:
 - **H3, added here.** In every valid `fix` repetition the driver starts only after the autoscaler has removed two running workers, so at least 120 s after readmission. Refuted by any repetition that starts sooner or with fewer removals. It is not part of the verdict.
 - Also recorded: when the driver starts, workers removed before that, and how long the old RayCluster's Pods outlive the quota Kueue took back from them.
 - The scorer read a missing `suspend` as unknown. The API server omits a false, so it now reads it as false.
+
+## 9. The first counted run stopped after one repetition of each arm (2026-12-25)
+
+[`runs/20261225T072937Z`](runs/20261225T072937Z/result.md) stopped when the third repetition created its ClusterQueue before Kueue's webhook answered.
+The harness's readiness check applied an object that already existed unchanged, which never reaches the webhook.
+It now makes a dry-run create, three times in a row. Nothing else that affects a repetition changed.
+
+The run is kept and is INCOMPLETE under section 5. The next run starts again from zero, needs 5 valid repetitions of each arm by itself, and alone decides the verdict.

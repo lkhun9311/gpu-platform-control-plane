@@ -143,6 +143,16 @@ k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=180s 
   echo "hold_seconds $HOLD"
 } >"$OUT/versions.txt"
 
+# Three in a row, because the Service's endpoint can still move just after the first answer.
+webhook_answers() {
+  local i
+  for i in 1 2 3; do
+    render queue.yaml | sed -n '/^kind: ClusterQueue/,/^---/p' | sed -e '1i apiVersion: kueue.x-k8s.io/v1beta2' -e '/^---/d' |
+      k create --dry-run=server -f - >/dev/null 2>&1 || return 1
+    sleep "0.$i"
+  done
+}
+
 # ---- one arm's Kueue, and nothing left of the other's
 use_arm() {
   local arm=$1 pod lease
@@ -153,10 +163,12 @@ use_arm() {
   k -n kueue-system scale deploy/kueue-controller-manager --replicas=1 >/dev/null
   k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=180s >/dev/null
   pod=$(k -n kueue-system get pod -l control-plane=controller-manager -o name)
-  # The webhook answers after the Pod is ready, and an object created before that is refused.
-  wait_for 120 "Kueue ($arm) accepts a queue" sh -c "printf '%s\n' 'apiVersion: kueue.x-k8s.io/v1beta2' 'kind: ResourceFlavor' 'metadata: {name: default}' '---' \
-    'apiVersion: kueue.x-k8s.io/v1beta2' 'kind: WorkloadPriorityClass' 'metadata: {name: high}' 'value: 1000' 'description: preempts the RayJob' \
-    | kubectl --kubeconfig '$KCFG' apply -f - >/dev/null 2>&1" || return 1
+  # The webhook answers some time after the Pod is ready, and an object created before that is refused.
+  # A dry-run create reaches it every time, where applying an unchanged object never does.
+  NS=webhook-check wait_for 120 "Kueue ($arm) answers its webhook" webhook_answers || return 1
+  printf '%s\n' 'apiVersion: kueue.x-k8s.io/v1beta2' 'kind: ResourceFlavor' 'metadata: {name: default}' '---' \
+    'apiVersion: kueue.x-k8s.io/v1beta2' 'kind: WorkloadPriorityClass' 'metadata: {name: high}' 'value: 1000' \
+    'description: preempts the RayJob' | k apply -f - >/dev/null || return 1
   # Only the leader schedules; the lease names it.
   lease=c1f6bfd2.kueue.x-k8s.io
   wait_for 60 "Kueue ($arm) leads" sh -c "kubectl --kubeconfig '$KCFG' -n kueue-system get lease $lease -o jsonpath='{.spec.holderIdentity}' | grep -q '^${pod#pod/}_'" || return 1
@@ -291,6 +303,8 @@ for n in $(seq 1 $((REPS + EXTRA))); do
     if valid "$OUT/$arm-$n"; then VALID[$arm]=$((VALID[$arm] + 1)); else log "  $arm-$n is invalid and is kept"; fi
   done
 done
+# The rows are meant to be committed, so Pod addresses and this machine's paths are taken out of the logs.
+sed -i -E "s#$HOME#~#g; s/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<ip>/g" "$OUT/run.log" "$OUT"/*/kueue.log "$OUT"/*/kuberay.log
 gzip -f "$OUT"/*/kueue.log "$OUT"/*/kuberay.log "$OUT"/*/watch.jsonl
 python3 -I -B "$HERE/score.py" "$OUT" --write
 log "done"
