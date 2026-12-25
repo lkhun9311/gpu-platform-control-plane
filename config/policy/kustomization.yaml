@@ -1,6 +1,7 @@
-# ValidatingAdmissionPolicy and its binding are cluster-scoped, so no namespace transform applies here.
+# Everything here is cluster-scoped, so no namespace transform applies.
 resources:
 - gpu-workload-static.yaml
 - tenant-reserved-metadata.yaml
 - tenant-claim-binding.yaml
 - tenant-pool-ownership.yaml
+- release-owned-fields.yaml
