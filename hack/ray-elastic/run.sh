@@ -184,6 +184,7 @@ use_arm() {
 }
 
 # wait_for SECONDS WHAT CMD...: 0 once CMD succeeds, 1 at the deadline; both are logged, so a timeout is never silent.
+watches_up() { [ "$(jq -Rr 'fromjson? | select(.type == "WATCHING") | .kind' "$1" | sort -u | wc -l)" = 7 ]; }
 wait_for() {
   local secs=$1 what=$2 end
   shift 2
@@ -278,7 +279,9 @@ repetition() {
   python3 -I -B "$HERE/record.py" "$port" "$NS" "$NS" "$DIR/watch.jsonl" 2>>"$OUT/run.log" &
   rec=$!
   BG+=("$rec")
-  wait_for 30 "seven watches" sh -c "[ \"\$(grep -c '\"WATCHING\"' '$DIR/watch.jsonl')\" = 7 ]"
+  # Distinct watches, because one that reconnects writes its line again.
+  # A watch that never starts makes the repetition invalid, which the scorer says, and does not end the study.
+  wait_for 30 "seven watches" watches_up "$DIR/watch.jsonl" || log "  not every watch started"
 
   sequence
 

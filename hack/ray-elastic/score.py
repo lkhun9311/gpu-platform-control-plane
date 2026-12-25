@@ -129,6 +129,11 @@ def score_rep(meta, rows, marks, progress, left):
         bad.append(f"the sequence stopped after {marks[-1]['mark'] if marks else 'nothing'}")
         return out
     freed = at["quota-freed"]
+    # Without its rows nothing below can be read, and an exception here would lose the other repetitions' report.
+    silent = [k for k in ("workloads", "clusterqueues", "rayjobs", "rayclusters", "pods") if not any(r["kind"] == k and "obj" in r for r in rows)]
+    if silent:
+        bad.append(f"no {', '.join(silent)} were recorded")
+        return out
 
     # Setup: the autoscaler, and not this harness, lowers the first RayCluster to one worker.
     clusters = [(t, r["type"], r["obj"]) for r in rows if r["kind"] == "rayclusters" and "obj" in r for t in [r["t"]]]

@@ -135,7 +135,7 @@ All times and counts are in that generated table, and `test_score.py` recomputes
 
 Not run: the first finding with KubeRay's other submission modes, with autoscaling off, or with `waitForPodsReady`, which reads the same state and might evict the job while it waits.
 
-## 11. After the result: six defects two reviews found (2026-12-25)
+## 11. After the result: eight defects three reviews found (2026-12-25)
 
 The scorer and the runner were changed after the counted run, and both kept runs were scored again. No verdict and no number changed.
 
@@ -145,3 +145,5 @@ The scorer and the runner were changed after the counted run, and both kept runs
 - A relative `WORK` built the binaries in one folder and checked another.
 - An autoscaler write on the second RayCluster, or a late one, counted as proof that it had scaled the first one down in time. Only an earlier write on the first one counts now.
 - `WORK` could name any folder, and the runner deletes inside it. It now takes an empty folder or one it marked itself.
+- A watch that started and brought no Pod made the scorer fail for the whole run. That repetition is now invalid.
+- The runner counted the start lines of its watches and not the watches, so one that reconnected could stand in for one that never started.

@@ -206,6 +206,10 @@ class Invalid(unittest.TestCase):
         self.reason(rep, "gap")
         self.reason(drop(passing(), lambda r: (r["kind"], r["type"]) != ("pods", "WATCHING")), "not every watch")
 
+    def test_a_watch_that_brought_nothing(self):
+        for kind in ("pods", "clusterqueues", "workloads", "rayclusters", "rayjobs"):
+            self.reason(drop(passing(), lambda r, kind=kind: r["kind"] != kind or "obj" not in r), f"no {kind} were recorded")
+
     def test_a_sequence_that_stopped(self):
         rep = passing()
         rep[2] = rep[2][:-1]
