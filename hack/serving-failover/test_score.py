@@ -194,13 +194,20 @@ class ScoreTest(unittest.TestCase):
                     r["ok"] = False
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
 
-    def test_p4_load_that_stops_before_the_sustain_window_fails(self):
+    def test_v3_load_that_stops_before_the_sustain_window_is_invalid(self):
         def b(m, rows, load):
             keep = [r for r in load if "seq" not in r or r["sent"] < T0 + 120]
             n = sum(1 for r in keep if "seq" in r)
             keep[-1] = {"end": True, "scheduled": n, "records": n}
             load[:] = keep
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
+
+        def failed_too(m, rows, load):
+            b(m, rows, load)
+            for r in load:
+                if r.get("seq") is not None and T0 + 100 < r["sent"] < T0 + 101:
+                    r["ok"] = False
+        self.assertRule(self.bent(evict_rep(), failed_too), "FAIL", "P4")
 
     def test_p5_no_return_probe_fails(self):
         def b(m, rows, _):

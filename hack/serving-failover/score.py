@@ -296,8 +296,10 @@ class Rep:
         # does not shorten the 120 s that follow it.
         until = first["end"] + SUSTAIN_S
         window = [r for r in recs if first["sent"] <= r["sent"] <= until]
-        if not window or recs[-1]["sent"] < until or not all(r["ok"] for r in window):
+        if not all(r["ok"] for r in window):
             return {**res, "verdict": "FAIL", "why": f"P4 the {SUSTAIN_S:.0f} s after the first success were not all successes"}
+        # A load that ended early leaves the rest of the window unseen, which shows neither a failure nor a recovery.
+        unseen = recs[-1]["sent"] < until
         judged = exposed(recs, t0, until)
         failed = [r for r in judged if not r["ok"]]
         res["requests"], res["failed"] = len(judged), len(failed)
@@ -314,6 +316,8 @@ class Rep:
         ret = self.score_return(res)
         if ret and ret["verdict"] == "FAIL":
             return ret
+        if unseen:
+            return {**res, "verdict": "INVALID", "why": f"V3 the load ended before the {SUSTAIN_S:.0f} s after the first success did"}
         if m.get("expect_gpu"):
             g = m.get("gpu") or {}
             unread = [k for k in ("new_pod_uuid", "other_card_uuid", "faulted_card_uuid", "success_before", "success_after")

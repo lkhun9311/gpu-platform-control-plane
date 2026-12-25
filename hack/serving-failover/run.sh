@@ -872,7 +872,7 @@ PY
 
 # return_probe NODE TAG: a one-GPU Pod the scheduler must place on the cleared node, through its usual filters.
 return_probe() {
-  local node=$1 name t0 phase got logs
+  local node=$1 name t0 ended phase got logs
   name="probe-$(tr '[:upper:]' '[:lower:]' <<<"$2")"
   local cmd='["python3", "-c", "print(\"probe ok\")"]'
   [[ "$TARGET" == eks ]] && cmd='null'
@@ -896,13 +896,15 @@ spec:
       resources: {limits: {nvidia.com/gpu: 1}}
 EOF
   wait_until 180 sh -c "kubectl --context '$CONTEXT' -n $RUNNER_NS get pod $name -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'"
+  # Read before the logs and the delete, so a slow cleanup is not counted into the time the probe took to run.
+  ended=$(date +%s.%N)
   phase=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.status.phase}')
   got=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.spec.nodeName}')
   logs=$(k -n "$RUNNER_NS" logs "$name" 2>>"$LOG")
   k -n "$RUNNER_NS" delete pod "$name" --wait=false >>"$LOG" 2>&1
   python3 -I -c 'import json,sys; ok = sys.argv[1] == "Succeeded" and sys.argv[4] in sys.argv[3]
 print(json.dumps({"ok": ok, "node": sys.argv[2], "phase": sys.argv[1], "elapsed_s": round(float(sys.argv[5]) - float(sys.argv[6]), 3)}))' \
-    "$phase" "$got" "$logs" "$PROBE_PASS" "$(date +%s.%N)" "$t0"
+    "$phase" "$got" "$logs" "$PROBE_PASS" "$ended" "$t0"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
