@@ -267,14 +267,14 @@ k -n "$SERVE_NS" get resourcequota -o yaml >"$OUT/resourcequotas.yaml"
 log "collector"
 # The collector is the study's own Pod, so the study removes it on every exit, a stop included, rather than leaving a
 # whole CPU taken on the node for whatever runs after it; finish_study also scores what a stopped run completed.
+# It carries this run's label, because another study may own a Pod of this name, and that one is not ours to delete.
+COLLECTOR_RUN="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# Looked for before the exit trap is set, since that trap also removes the sampler's grants, which the other study still uses.
+# A Pod an interrupted study left behind stops this one too, so its files are read before someone deletes it.
+found="$(k -n "$COLLECTOR_NS" get pod collector --ignore-not-found -o name 2>>"$OUT/run.log")" || stop "look for an earlier collector Pod"
+[[ -z "$found" ]] || stop "a collector Pod is already in $COLLECTOR_NS; delete it if no study is using it"
 trap 'finish_study $?' EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
-# An earlier interrupted study may have left this named Pod and its emptyDir behind.
-# Remove it before apply so this run cannot inherit any replay files from it.
-k -n "$COLLECTOR_NS" delete pod collector --ignore-not-found --wait=false >>"$OUT/run.log" 2>&1 ||
-  stop "delete an earlier collector Pod"
-timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
-  --timeout=90s >>"$OUT/run.log" 2>&1 || stop "an earlier collector Pod is still present"
 # The collector now holds an account that can read the serving namespace, so it and its namespace run restricted.
 k label namespace "$COLLECTOR_NS" --overwrite pod-security.kubernetes.io/enforce=restricted >>"$OUT/run.log" 2>&1 ||
   stop "label $COLLECTOR_NS restricted"
@@ -327,12 +327,14 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: holdcap-sampler}
 subjects: [{kind: ServiceAccount, name: holdcap-sampler, namespace: $COLLECTOR_NS}]
 EOF
-cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod"
+# Created and not applied: apply would take over a collector that is already there.
+cat <<EOF | k create -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod (one of that name may belong to another study)"
 apiVersion: v1
 kind: Pod
 metadata:
   name: collector
   namespace: $COLLECTOR_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
 spec:
   serviceAccountName: holdcap-sampler
   restartPolicy: Never
