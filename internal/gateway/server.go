@@ -795,6 +795,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// It does not make the pool immune to a stale connection: once bytes are on the wire, Go refuses to replay a POST at all (see readRequestMeta).
 	r.GetBody = body
 	ut.model(meta.Model)
+	// From here a request that asked for a stream is counted once by how it ended, refusals included (slo.go).
+	so, w := traceStream(w, r, entry, tenant, meta.Stream)
+	defer so.finish()
 	tr.correlate(meta.Correlation)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
@@ -834,6 +837,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusBadGateway)
 		return
 	}
+	so.resolved(meta.Model)
 	// Refused before routing, so a refused request leaves nothing in the prefix index or the outstanding counts.
 	// 503 without Retry-After, because the same request is refused again until the deployment changes.
 	if feature := s.singleGatewayFeature(targets); feature != "" {
@@ -1038,6 +1042,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	pl.pick.finish(rec.code, cut == "")
+	so.proxied(rec, tw, cut)
 	tr.outcome(rec.code, rec.answered)
 	ut.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {

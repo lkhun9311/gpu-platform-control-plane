@@ -29,6 +29,9 @@ type contentScanner struct {
 	expect scanStep
 	// hasContent is set once the current event has shown a non-empty content value.
 	hasContent bool
+	// errored is set once an event has shown an "error" key whose value is an object, and it stays set for the stream.
+	// Engines report a failure under the 200 they already sent this way, and end the stream properly after it.
+	errored bool
 	// atLineStart and pendingCR carry line-ending state across chunks.
 	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
 	atLineStart, pendingCR bool
@@ -52,6 +55,9 @@ const (
 	stepColon
 	stepQuote
 	stepFirstByte
+	// stepErrorColon and stepErrorObject follow an "error" key, which counts only when its value opens an object, because engines also send "error": null.
+	stepErrorColon
+	stepErrorObject
 )
 
 // scan reads b and returns how many content-bearing events it completed.
@@ -111,8 +117,11 @@ func (s *contentScanner) lex(ch byte) {
 			s.escaped = true
 		case ch == '"':
 			s.inString = false
-			if s.isContentKey() {
+			switch {
+			case s.isContentKey():
 				s.expect = stepColon
+			case s.keyLen == len("error") && string(s.key[:s.keyLen]) == "error":
+				s.expect = stepErrorColon
 			}
 		default:
 			if s.keyLen < len(s.key) {
@@ -133,6 +142,10 @@ func (s *contentScanner) lex(ch byte) {
 		s.expect = stepQuote
 	case s.expect == stepQuote && ch == '"':
 		s.inString, s.keyLen, s.expect = true, 0, stepFirstByte
+	case s.expect == stepErrorColon && ch == ':':
+		s.expect = stepErrorObject
+	case s.expect == stepErrorObject && ch == '{':
+		s.errored, s.expect = true, stepNone
 	case ch == '"':
 		s.inString, s.keyLen, s.expect = true, 0, stepNone
 	default:
@@ -165,6 +178,8 @@ type streamTiming struct {
 	scanner     contentScanner
 	// active is set when the committed response is a 2xx event stream; anything else is never scanned.
 	active bool
+	// opaque is set when the committed response is a 2xx the scanner cannot read, so finding no content in it means nothing.
+	opaque bool
 	// pending counts content events written but not yet flushed.
 	pending int
 	// last is when the previous content event was flushed, zero before the first.
@@ -196,9 +211,11 @@ func (t *streamTiming) start(code int, h http.Header) {
 		return
 	}
 	if ce := h.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
+		t.opaque = true
 		return
 	}
 	t.active = isEventStream(h)
+	t.opaque = !t.active
 }
 
 // written scans bytes that the client's connection accepted.
