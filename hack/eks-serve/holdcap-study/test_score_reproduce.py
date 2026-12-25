@@ -418,7 +418,9 @@ class CellCheckTest(unittest.TestCase):
     def test_a_holdcap_cell_whose_contender_end_was_not_recorded_is_invalid(self):
         def lose_end(r, _):
             if r["tenant"] == score.CONTENDER:
-                r["clock"].pop("lastContentNanos", None)
+                r["clock"] = wall_clock(r)
+                del r["clock"]["lastContentNanos"]
+                r["pinnedClock"] = True
         self.r.edit_rows("851-HoldCap", lose_end)
         self.r.sums(self.r.dir("851-HoldCap"))
         self.assertTrue(any("unscorable" in w for w in self.check("851-HoldCap")), self.check("851-HoldCap"))
