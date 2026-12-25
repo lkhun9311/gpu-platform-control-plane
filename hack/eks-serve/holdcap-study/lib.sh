@@ -141,25 +141,46 @@ refuse_used_output() {
 # A file is copied beside its destination and moved in only when whole, so a retry cut off part way never replaces
 # rows an earlier copy already brought back.
 export_replay_files() {
-  local name=$1 dir=$2 deadline=$3 pair dest left rc=0
+  local name=$1 dir=$2 deadline=$3 pair rc=0
   for pair in "raw-$name.jsonl:raw.jsonl" "raw-$name.jsonl.sender.json:raw.jsonl.sender.json" \
     "raw-$name.jsonl.status.json:raw.jsonl.status.json" "replay-$name.log:replay.log"; do
-    dest="$dir/${pair##*:}"
-    left=$((deadline - $(date +%s)))
-    if ((left <= 0)); then
-      rc=1
-      continue
-    fi
-    # kubectl itself, not the k wrapper, because timeout runs a program and k is a shell function.
-    if timeout "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
-      cp "collector:/study/${pair%%:*}" "$dest.part" >>"$OUT/run.log" 2>&1; then
-      mv -f "$dest.part" "$dest"
-    else
-      rm -f "$dest.part"
-      rc=1
-    fi
+    copy_verified "${pair%%:*}" "$dir/${pair##*:}" "$deadline" || rc=1
   done
   return "$rc"
+}
+
+# copy_verified copies one file off the collector to dest, trying up to three times by the shared deadline, and keeps
+# a copy only when its sha256 is the one the collector computes for its own file.
+# On 2026-12-12 one API-server stream reset during a copy stopped a registered study; a reset is retried, and since a
+# dropped stream can also end in a short file with a zero exit, the checksum, not kubectl's status, decides.
+# A copy that never matches is removed, so a partial file is never kept and an earlier whole one is never replaced.
+copy_verified() {
+  local src=$1 dest=$2 deadline=$3 attempt left want got
+  for attempt in 1 2 3; do
+    left=$((deadline - $(date +%s)))
+    ((left > 0)) || return 1
+    # kubectl itself, not the k wrapper, because timeout runs a program and k is a shell function.
+    if timeout "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+      cp "collector:/study/$src" "$dest.part" >>"$OUT/run.log" 2>&1; then
+      left=$((deadline - $(date +%s)))
+      ((left > 0)) || { rm -f "$dest.part"; return 1; }
+      want="$(timeout "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+        exec collector -- sha256sum "/study/$src" 2>>"$OUT/run.log" | cut -d' ' -f1)"
+      got="$(sha256sum <"$dest.part" | cut -d' ' -f1)"
+      if [[ -n "$want" && "$want" == "$got" ]]; then
+        # The callers use || lists, which switch set -e off in here, so the rename answers for itself.
+        mv -f "$dest.part" "$dest" && return 0
+        log "copy of $src, attempt $attempt: the whole copy could not be moved to $dest"
+      else
+        log "copy of $src, attempt $attempt: sha256 ${got:0:12} against the collector's ${want:-unreadable}"
+      fi
+    else
+      log "copy of $src, attempt $attempt: kubectl cp failed"
+    fi
+    rm -f "$dest.part"
+    ((attempt < 3)) && sleep 2
+  done
+  return 1
 }
 
 # fail_cell records the cell as failed and ends the study.
@@ -209,4 +230,14 @@ import json, sys
 a, b = (json.load(open(p)) for p in sys.argv[1:3])
 sys.exit(0 if a == b else 1)
 ' "$1" "$2"
+}
+
+# release_collector deletes this run's collector Pod, found by the run's own label, and waits up to 90 s for it to be gone, and never fails.
+# It holds a whole CPU of the node, and on 2026-12-12 it kept running after the study stopped, into the phases that
+# shared that node; run.sh calls it on every exit, after any failed cell has copied its files off.
+release_collector() {
+  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod -l "holdcap-run=$COLLECTOR_RUN" --ignore-not-found \
+    --wait=false >>"$OUT/run.log" 2>&1 || true
+  timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod -l "holdcap-run=$COLLECTOR_RUN" \
+    --timeout=90s >>"$OUT/run.log" 2>&1 || true
 }

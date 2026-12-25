@@ -13,7 +13,7 @@ fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap '[[ -n "${KEEP_WORK:-}" ]] || rm -rf "$work"' EXIT
 
 # The runner itself refuses an output directory an earlier attempt used, before it writes anything there.
 # The stub kubectl on PATH fails every call, so nothing reaches a cluster even if the guard is gone.
@@ -57,6 +57,14 @@ cat >"$work/bin/kubectl" <<STUB
 #!/usr/bin/env bash
 echo "\$*" >>"$work/kubectl-calls"
 if [[ "\$*" == *" get pod "*"-o name"* ]]; then echo pod/engine-1; exit 0; fi
+# The collector's own checksum of a file, which the copy is verified against.
+if [[ "\$*" == *" exec collector -- sha256sum /study/"* ]]; then
+  all="\$*"
+  f="\${all##*/study/}"
+  [[ -e "$work/collector/\$f" ]] || exit 1
+  echo "\$(sha256sum <"$work/collector/\$f" | cut -d' ' -f1)  /study/\$f"
+  exit 0
+fi
 while ((\$#)); do
   if [[ "\$1" == cp ]]; then
     src="\${2#collector:/study/}"
@@ -64,6 +72,12 @@ while ((\$#)); do
     sleep "\${STUB_SLEEP:-0}"
     # STUB_BREAK names a file whose copy is cut off part way: it writes a fragment and fails, as a dropped stream does.
     if [[ "\$src" == "\${STUB_BREAK:-}" ]]; then echo fragment >"\$3"; exit 1; fi
+    # STUB_RESET_ONCE cuts the first copy of a file off as a dropped stream does, and lets the next one through.
+    if [[ "\$src" == "\${STUB_RESET_ONCE:-}" && ! -e "$work/reset-\$src" ]]; then
+      touch "$work/reset-\$src"; echo fragment >"\$3"; exit 1
+    fi
+    # STUB_TRUNCATE writes a fragment and reports success, a partial copy no exit status reveals.
+    if [[ "\$src" == "\${STUB_TRUNCATE:-}" ]]; then echo fragment >"\$3"; exit 0; fi
     exec cp "$work/collector/\$src" "\$3"
   fi
   shift
@@ -117,6 +131,43 @@ if [[ "$(cat "$CELL_DIR/raw.jsonl")" == whole ]] && ! ls "$CELL_DIR" | grep -q p
   ok "a copy cut off on the retry leaves the rows already copied whole"
 else
   bad "a copy cut off on the retry replaced the rows with $(cat "$CELL_DIR/raw.jsonl")"
+fi
+
+# 2026-12-12's capacity session lost its study to one API-server stream reset during a copy; a transient reset is
+# retried, every copy is accepted only when its checksum is the collector's own, and a partial copy is never kept.
+CELL_DIR="$OUT/cells/853-DedicatedPremium"
+mkdir -p "$CELL_DIR"
+for f in raw-853-DedicatedPremium.jsonl raw-853-DedicatedPremium.jsonl.sender.json raw-853-DedicatedPremium.jsonl.status.json replay-853-DedicatedPremium.log; do
+  printf 'whole %s\n' "$f" >"$work/collector/$f"
+done
+: >"$work/cp-calls"
+STUB_RESET_ONCE=raw-853-DedicatedPremium.jsonl export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))"
+rc=$?
+if [[ "$rc" == 0 && "$(cat "$CELL_DIR/raw.jsonl")" == "whole raw-853-DedicatedPremium.jsonl" ]] &&
+  [[ "$(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls")" == 2 ]] && ! ls "$CELL_DIR" | grep -q part; then
+  ok "a copy cut off once by a stream reset is retried and kept whole"
+else
+  bad "a transient reset was not survived (exit $rc, $(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls") copies): $(cat "$CELL_DIR/raw.jsonl" 2>/dev/null)"
+fi
+rm -f "$CELL_DIR/raw.jsonl"
+: >"$work/cp-calls"
+STUB_TRUNCATE=raw-853-DedicatedPremium.jsonl export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))"
+rc=$?
+if [[ "$rc" != 0 && ! -e "$CELL_DIR/raw.jsonl" ]] && ! ls "$CELL_DIR" | grep -q part &&
+  [[ "$(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls")" == 3 ]]; then
+  ok "a copy whose checksum is not the collector's is refused after three attempts and never kept"
+else
+  bad "a truncated copy was accepted or not retried (exit $rc, $(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls") copies): $(ls "$CELL_DIR")"
+fi
+
+# A whole copy that cannot be moved to its place is not an export, or the runner would delete the collector over a missing file.
+rm -f "$CELL_DIR/raw.jsonl"
+(mv() { return 1; }; export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))" || exit 1)
+rc=$?
+if [[ "$rc" != 0 && ! -e "$CELL_DIR/raw.jsonl" ]] && ! ls "$CELL_DIR" | grep -q part && grep -q 'could not be moved' "$OUT/run.log"; then
+  ok "a copy that could not be renamed into place is reported as failed"
+else
+  bad "a failed rename was reported with exit $rc: $(ls "$CELL_DIR")"
 fi
 
 # Every copy shares the one deadline it is given, so stalled copies cannot run past the cell's end one timeout each.
@@ -310,6 +361,29 @@ if [[ "$(grep -c . "$OUT/run.log")" == 1 ]] && grep -q "852-Off.*engine-2.*node-
   ok "the cell logs its engine's readiness as 200 s after a cell start 200 s before it"
 else
   bad "the readiness line logged: $(cat "$OUT/run.log")"
+fi
+
+# The collector asks for a whole CPU, and on 2026-12-12 it kept running after the study stopped, into the phases that
+# shared the node; the runner removes it on every exit and waits until it is gone.
+: >"$work/kubectl-calls"
+(COLLECTOR_RUN=mine release_collector)
+if grep -q -- "-n holdcap-study delete pod -l holdcap-run=mine" "$work/kubectl-calls" &&
+  grep -q -- "-n holdcap-study wait --for=delete pod -l holdcap-run=mine" "$work/kubectl-calls" && ! grep -q "pod.collector" "$work/kubectl-calls"; then
+  ok "release_collector deletes only the Pod that carries this run's label and waits for it to be gone"
+else
+  bad "release_collector did not delete and wait: $(cat "$work/kubectl-calls")"
+fi
+# The label is on the Pod it creates, and the Pod is created and not applied, so one of another run is never taken over.
+pod="$(sed -n '/^cat <<EOF | k .* "collector Pod/,/^EOF$/p' hack/eks-serve/holdcap-study/run.sh)"
+if [[ "$pod" == 'cat <<EOF | k create -f -'* && "$pod" == *'labels: {holdcap-run: "$COLLECTOR_RUN"}'* ]]; then
+  ok "the collector is created under this run's label and never applied over another's"
+else
+  bad "the collector Pod is made by: $(head -n 9 <<<"$pod")"
+fi
+if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh releases the collector on every exit, a stop included"
+else
+  bad "run.sh does not release the collector on exit"
 fi
 
 if ((fails)); then
