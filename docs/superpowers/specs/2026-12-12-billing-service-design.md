@@ -478,6 +478,7 @@ Each break was applied to the committed code, the whole suite run, and the file 
 - The CronJob manifest has not been applied to any cluster, and no rehearsal script creates its Secrets.
 - Nothing serves the REST API on kind yet: the manifest has the CronJob only, not a billing Deployment.
 - The rehearsals that run billing (`hack/billing-e2e-kind.sh`, `hack/eks-integration/run.sh`) bind its ServiceAccount's
-  token since #964, and neither has been run since.
+  token since #964.
+  Only the first has been run since, on kind and with its `baseline` cell alone.
 - The in-process server is a fake of the control API's `UsageService`; parity with the real one rests on the shared
   `.proto` and on the control API's own `UsageGrpcTest`, not on a test that runs both.
