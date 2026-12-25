@@ -69,6 +69,14 @@ func Features() []Feature {
 		{Name: "delegated endpoint selection", Field: "endpointSelection", set: func(s map[string]any) { s["endpointSelection"] = "Delegated" }},
 		{Name: "surge rollout", Field: "engine.rollout", set: func(s map[string]any) { s["engine"].(map[string]any)["rollout"] = "Surge" }},
 		{Name: "KServe backend", Field: "backend", set: func(s map[string]any) { s["backend"] = platformv1.BackendKServe }},
+		{Name: "Triton engine", Field: "engine", set: func(s map[string]any) {
+			// Only the engine is swapped, so a rollout another feature chose stays.
+			engine := s["engine"].(map[string]any)
+			delete(engine, "vllm")
+			engine["triton"] = map[string]any{"profile": platformv1.TritonProfile2610VLLMA10G,
+				"modelRevision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "defaultMaxTokens": int64(1024)}
+			s["image"] = platformv1.TritonV2610Image
+		}},
 		{Name: "gateway Redis store", Field: "gateway store", redis: true},
 		{Name: "gateway admission mode", Field: "gateway --admission-mode", perProcess: true},
 		{Name: "2+ gateways, memory store", Field: "gateway store", memoryMany: true},
@@ -359,6 +367,8 @@ What was tested together is listed in ` + "`" + EvidencePath + "`" + `, and each
 
 Each pair is judged on an ` + "`InferenceDeployment`" + ` with the measured engine on one card, and on nothing else set.
 A pair without a refusal says nothing about three features at once.
+The Triton engine takes the vLLM engine's place in its pairs.
+The CRD accepts it and the controller does not render it yet, which the deployment's status says with the reason ` + "`" + platformv1.ReasonEngineNotRendered + "`" + `, so a pair of it that is not refused has never run.
 
 What the gateway does with HoldCap holds while HoldCap is in force, which is when the controller's status reports it for the current generation.
 Until then the gateway treats the deployment as one without HoldCap: its own admission mode and the routing policy apply, and the shared store refuses nothing because of HoldCap.

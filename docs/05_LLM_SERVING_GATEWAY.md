@@ -147,6 +147,30 @@ Known gaps *(corrected 2026-11-07: this line said none of them holds requests fo
 - A plain deployment ahead of a HoldCap one for the same model no longer falls back into it, so if the plain one is down, its requests fail.
 - serial-prefill state lives in one gateway process. Until 2026-11-21 a gateway rollout under the default RollingUpdate briefly ran two, each admitting on its own; the manifest now uses `strategy: Recreate`, which trades that overlap for a gap with no gateway during a rollout. Nothing stops a hand-scaled second replica (see "Running more than one replica").
 
+### Triton engine (accepted, not yet rendered)
+
+`engine.triton` names a pinned Triton Inference Server instead of `engine.vllm`, and exactly one of the two is set.
+The controller does not render it yet: the deployment reports `Degraded` with the `Available` reason `EngineNotRendered`, and an engine rendered for an earlier spec is left as it was, except that lower `replicas` still apply.
+
+```yaml
+model:
+  name: qwen                  # a directory name in Triton's model repository, so no "/"
+  storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+image: nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
+engine:
+  triton:
+    profile: 26.10-vllm-a10g  # the configuration hack/eks-serve/gpu-case/triton.sh measured
+    modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+    defaultMaxTokens: 1024    # required; the frontend's own default is 16
+```
+
+It is refused with HoldCap, `autoscaling`, `endpointSelection: Delegated` and `backend: KServe`, and `docs/21_FEATURE_COMPATIBILITY.md` gives each reason.
+The gateway binds no priority for it on its own, because the frontend answers a request field it does not know with 422, and it removes a caller's `priority`.
+`--bind-priority` still writes one into every request, so a gateway started with it cannot serve a Triton engine.
+
+What is known of the frontend's protocol was read from the source in the pinned image: it takes `stream_options.include_usage` and ends such a stream with a usage chunk of empty `choices` before `[DONE]`, as vLLM does.
+No response bytes of it are recorded in this repository, so the gateway's parsing has not been tested against them.
+
 ### Experimental engine profile
 
 `engine.vllm.profile: experimental-a10g` exists for an engine-version study: the same A10G settings as `v0.27.1-a10g`, on a vLLM release and an async-scheduling choice the spec states in `engine.vllm.experimental`.
