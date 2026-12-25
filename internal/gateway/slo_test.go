@@ -172,6 +172,12 @@ var _ = Describe("what became of a streaming request", func() {
 			w.Header().Set("Content-Encoding", "br")
 			_, _ = w.Write([]byte("opaque"))
 		}, "unknown"),
+		// Encodings may come on more than one header line, and any one of them makes the bytes unreadable here.
+		Entry("a stream compressed by its second encoding header", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header()["Content-Encoding"] = []string{"identity", "gzip"}
+			_, _ = w.Write([]byte("\x1f\x8b\x08\x00"))
+		}, "unknown"),
 		Entry("a 200 that is not an event stream", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"x"}}]}`))

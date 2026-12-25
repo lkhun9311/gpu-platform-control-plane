@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -45,6 +44,8 @@ type contentScanner struct {
 	// atLineStart and pendingCR carry line-ending state across chunks.
 	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
 	atLineStart, pendingCR bool
+	// bom is how much of a leading byte order mark has been read, which a client discards, and -1 once the stream is past it.
+	bom int8
 	// field is how far the current line has matched "data:", fieldData once it has, and fieldSkip when it cannot.
 	// Its zero value is a line's start, so the first line of a stream is read like every other.
 	field int8
@@ -74,6 +75,20 @@ const (
 func (s *contentScanner) scan(b []byte) int {
 	done := 0
 	for _, ch := range b {
+		if s.bom >= 0 {
+			if ch == utf8BOM[s.bom] {
+				s.bom++
+				if int(s.bom) == len(utf8BOM) {
+					s.bom = -1
+				}
+				continue
+			}
+			if s.bom > 0 {
+				// Part of a mark is content after all, so the line it begins is no field this reads.
+				s.field, s.atLineStart = fieldSkip, false
+			}
+			s.bom = -1
+		}
 		if s.pendingCR {
 			s.pendingCR = false
 			if ch == '\n' {
@@ -251,7 +266,7 @@ func (t *streamTiming) start(code int, h http.Header) {
 	if t == nil || code < 200 || code > 299 {
 		return
 	}
-	if ce := h.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
+	if contentEncoded(h) {
 		t.opaque = true
 		return
 	}
