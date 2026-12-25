@@ -117,14 +117,27 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
     @Volatile
     private var server: Server? = null
 
+    private var transport: GrpcTransport? = null
+
     /** The bound port, which differs from the configured one when that was 0. */
     val port: Int
         get() = server?.port ?: -1
 
     override fun start() {
-        val s = services.bindTo(NettyServerBuilder.forPort(props.port)).build().start()
+        val t = GrpcTransport.open(props)
+        val s = try {
+            services.bindTo(NettyServerBuilder.forAddress(t.address, t.credentials)).build().start()
+        } catch (e: Exception) {
+            t.close()
+            throw e
+        }
+        transport = t
         server = s
-        log.info("gRPC listening on port {}", s.port)
+        if (props.plaintext) {
+            log.warn("gRPC listening on loopback port {} in plaintext, for local development", s.port)
+        } else {
+            log.info("gRPC listening on port {} with TLS", s.port)
+        }
     }
 
     /**
@@ -139,6 +152,8 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
         }
         // Spring closes the database after this, so what an answered call still has to write is waited for here.
         services.services.filterIsInstance<DrainsOnStop>().forEach { it.drain(props.maxCallDuration) }
+        transport?.close()
+        transport = null
         server = null
     }
 
