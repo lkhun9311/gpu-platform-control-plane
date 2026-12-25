@@ -133,10 +133,11 @@ def validity(c, samples, phases, ident):
     return out
 
 
-def at_or_before(samples, t, key):
+def at_or_before(samples, t, *keys):
+    """The last sample up to t that has every key, since a scrape can bring one series and lose another."""
     best = None
     for s in samples:
-        if s["t"] <= t and finite(s.get("engine", {}).get(key)):
+        if s["t"] <= t and all(finite(s.get("engine", {}).get(k)) for k in keys):
             best = s
     return best
 
@@ -155,8 +156,8 @@ def phase_summary(c, samples, ph, ident, stage):
                           ("waiting", "engine", "vllm:num_requests_waiting"), ("running", "engine", "vllm:num_requests_running")):
         xs = series(key, k)
         out[label] = {"p50": pick(xs, 0.5), "p95": pick(xs, 0.95), "max": max(xs) if xs else None, "n": len(xs)}
-    a = at_or_before(samples, ph["start"], "vllm:time_to_first_token_seconds_count")
-    b = at_or_before(samples, ph["end"], "vllm:time_to_first_token_seconds_count")
+    ttft = ("vllm:time_to_first_token_seconds_count", "vllm:time_to_first_token_seconds_sum")
+    a, b = at_or_before(samples, ph["start"], *ttft), at_or_before(samples, ph["end"], *ttft)
     if a and b:
         dc = b["engine"]["vllm:time_to_first_token_seconds_count"] - a["engine"]["vllm:time_to_first_token_seconds_count"]
         ds = b["engine"]["vllm:time_to_first_token_seconds_sum"] - a["engine"]["vllm:time_to_first_token_seconds_sum"]

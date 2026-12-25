@@ -195,6 +195,26 @@ class DriverTest(Base):
         self.assertEqual(ladder.next_step(self.c, self.tmp)["kind"], "done")
         self.assertFalse(ladder.report(self.c, self.tmp)["complete"])
 
+    def test_an_invalid_hold_is_no_limit_and_no_pair(self):
+        # The client that sent late says nothing about the server, so the rate must not become the lowest one that failed.
+        self.put(1, "gateway", 6, True)
+        self.put(1, "direct", 5, True)
+        d = os.path.join(self.tmp, "holds", "r1-direct-6")
+        os.makedirs(d)
+        ladder.dump({"rate_rps": 6, "held": False, "valid": False, "invalid_reasons": ["sent late"], "reasons": [], "goodput": 0,
+                     "ttft": {"p99": None, "p50": None, "n": 0}}, os.path.join(d, "verdict.json"))
+        r = ladder.report(self.c, self.tmp)
+        self.assertEqual((r["paths"]["r1-direct"]["lowest_failed"], r["paths"]["r1-direct"]["highest_held"]), (None, 5))
+        self.assertEqual(r["paired"], [])
+        self.assertEqual(r["invalid"], ["r1-direct-6: sent late"])
+
+    def test_a_path_with_only_an_invalid_hold_says_so(self):
+        d = os.path.join(self.tmp, "holds", "r1-direct-6")
+        os.makedirs(d)
+        ladder.dump({"rate_rps": 6, "held": False, "valid": False, "invalid_reasons": ["sent late"], "reasons": [], "goodput": 0,
+                     "ttft": {"p99": None, "p50": None, "n": 0}}, os.path.join(d, "verdict.json"))
+        self.assertEqual(ladder.report(self.c, self.tmp)["paths"]["r1-direct"]["result"], "no valid hold")
+
     def test_report_states_brackets(self):
         self.put(1, "direct", 6, True)
         self.put(1, "direct", 7, False)

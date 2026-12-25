@@ -314,10 +314,11 @@ def report(c, out):
     for rep in range(1, lad["repetitions"] + 1):
         for path in lad["paths"]:
             mine = [v for r, p, v in hs if r == rep and p == path]
-            tried = [(v["rate_rps"], v["held"]) for v in mine]
+            # An invalid hold measured the client and not the server, so it neither held nor failed; it stays in the list below and under "invalid".
+            tried = [(v["rate_rps"], v["held"]) for v in mine if v["valid"]]
             h, f = bracket(tried, grid)
             if h is None and f is None:
-                res = "not run"
+                res = "no valid hold" if mine else "not run"
             elif h is None:
                 res = f"below {f:g} req/s: {f:g} did not hold"
             elif f is None:
@@ -328,14 +329,14 @@ def report(c, out):
                 res = f"not monotone: {h:g} held and {f:g} did not"
             cyc = os.path.join(out, "cycles", f"r{rep}-{path}", "verdict.json")
             paths[f"r{rep}-{path}"] = {"result": res, "highest_held": h, "lowest_failed": f,
-                                       "holds": [{"rate_rps": v["rate_rps"], "held": v["held"], "goodput": v["goodput"],
+                                       "holds": [{"rate_rps": v["rate_rps"], "held": v["held"], "valid": v["valid"], "goodput": v["goodput"],
                                                   "ttft_p99_ms": v["ttft"]["p99"], "ttft_p50_ms": v["ttft"]["p50"],
                                                   "reasons": v["reasons"]} for v in mine],
                                        "cycle": load(cyc) if os.path.exists(cyc) else None}
     # The paths compared only at a rung both ran in the same repetition, since only there do they share a trace.
     pairs = []
     for rep in range(1, lad["repetitions"] + 1):
-        by = {p: {v["rate_rps"]: v for r, pp, v in hs if r == rep and pp == p} for p in lad["paths"]}
+        by = {p: {v["rate_rps"]: v for r, pp, v in hs if r == rep and pp == p and v["valid"]} for p in lad["paths"]}
         for rate in sorted(set(by[lad["paths"][0]]) & set(by[lad["paths"][1]])):
             a, b = by[lad["paths"][0]][rate], by[lad["paths"][1]][rate]
             pairs.append({"rep": rep, "rate_rps": rate,

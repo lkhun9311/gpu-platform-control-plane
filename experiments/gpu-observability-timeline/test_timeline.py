@@ -80,6 +80,16 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(steady["reserved_gpu_s"], self.c["timeline"]["phase_s"])
         self.assertIn("not reported", out["per_tenant"])
 
+    def test_a_boundary_scrape_without_its_sum_is_passed_over(self):
+        # Each phase has 30 ticks, so every thirtieth is the last one before a boundary.
+        def drop(samples):
+            for x in samples[29::30]:
+                del x["engine"]["vllm:time_to_first_token_seconds_sum"]
+            return samples
+        out = self.build(drop)
+        steady = [p for p in out["phases"] if p["phase"] == "steady"][0]
+        self.assertAlmostEqual(steady["engine_ttft"]["mean_ms"], 100.0)
+
     def test_a_gap_is_invalid(self):
         out = self.build(lambda s: [x for i, x in enumerate(s) if not 40 <= i < 45])
         self.assertTrue(self.reasons(out, "V1"), out["reasons"])
