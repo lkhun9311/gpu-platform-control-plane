@@ -122,7 +122,7 @@ spec:
         #
         # Still not time to first TOKEN: the status line and headers precede the first token on a streaming response, so this is a LOWER bound.
         # One honest statement follows from it and no more -- a request above a given edge had certainly not produced a token by then, while one below it may still have been slow to its first.
-        # time_to_first_content_seconds closes that gap on the gateway side, and no rule here reads it yet.
+        # time_to_first_content_seconds closes that gap on the gateway side, and gateway_slo_rules.yaml sets an objective on it.
         #
         # The le="1.5" series is where the declared ttftP95Ms: 1500 falls, and it is an edge of the histogram
         # (metrics.go) rather than an interpolated point, so the fraction there is counted. No rule singles it

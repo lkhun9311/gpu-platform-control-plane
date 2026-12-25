@@ -45,9 +45,9 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.gpuCount == 1",message="spec.engine requires gpuCount 1: its only profile is one engine on one A10G"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$') || (has(self.engine.vllm) && has(self.model.manifestSHA256))",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>, or for engine.vllm s3://<bucket>/<path> with model.manifestSHA256"
 // +kubebuilder:validation:XValidation:rule="!has(self.model.manifestSHA256) || !has(self.backend) || self.backend != 'KServe'",message="model.manifestSHA256 refuses backend KServe: the predictor is not rendered with the container that downloads the model"
-// +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
-// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release == 'v0.27.1' && self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')) || (self.engine.vllm.experimental.release == 'v0.32.0' && self.image.endsWith('@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34')))",message="engine.vllm.experimental requires spec.image pinned to the digest reviewed for its release, from any registry"
-// +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release == 'v0.27.1' && self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')) || (self.engine.vllm.experimental.release == 'v0.32.0' && self.image.endsWith('@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34')))",message="engine.vllm.experimental requires spec.image pinned to the digest reviewed for its release, from any registry"
+// +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || !has(self.engine.vllm) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
 // +kubebuilder:validation:XValidation:rule="(has(self.backend) ? self.backend : 'Native') == (has(oldSelf.backend) ? oldSelf.backend : 'Native')",message="spec.backend cannot change: serve the model from a second InferenceDeployment on the other backend, then delete this one"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="backend KServe refuses admission.mode HoldCap: the cap is proven only on a Recreate rollout this controller writes, and KServe owns the rollout"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.rollout) || self.engine.rollout != 'Surge' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="engine.rollout Surge refuses admission.mode HoldCap: a surge serves the old and the new engine together, and the cap holds only while one engine serves"
@@ -57,6 +57,12 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(self.backend) || self.backend != 'KServe'",message="endpointSelection Delegated refuses backend KServe: KServe renders its own endpoint picker, and two would disagree about the same Pods"
 // +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="endpointSelection Delegated refuses admission.mode HoldCap: HoldCap was measured with no endpoint picker in the path"
 // +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(oldSelf.endpointSelection) || oldSelf.endpointSelection != 'Delegated' || (has(self.port) ? self.port : 8080) == (has(oldSelf.port) ? oldSelf.port : 8080)",message="spec.port cannot change while endpointSelection is Delegated: a pool names its port by number, so every engine still on the old port would leave it at once; set endpointSelection to Service first"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || self.image.endsWith('@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b')",message="engine.triton requires spec.image pinned to the Triton 26.10-vllm-python-py3 digest the profile was measured on, from any registry"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || self.model.name.matches('^[A-Za-z0-9][A-Za-z0-9._-]*$')",message="engine.triton requires model.name to start with a letter or digit and hold only letters, digits, '.', '_' and '-': Triton serves a model under the name of its directory in the model repository"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.backend) || self.backend != 'KServe'",message="engine.triton refuses backend KServe: nobody has reviewed a Triton predictor there"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="engine.triton refuses admission.mode HoldCap: HoldCap sends every request an engine priority, and Triton's frontend refuses a request field it does not know"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.autoscaling)",message="engine.triton refuses autoscaling: the autoscaler reads vllm:num_requests_waiting and vllm:kv_cache_usage_perc, and Triton's vLLM backend exports neither"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.endpointSelection) || self.endpointSelection != 'Delegated'",message="engine.triton refuses endpointSelection Delegated: the endpoint picker scores engines by their waiting queue and KV-cache use, and Triton's vLLM backend exports neither"
 type InferenceDeploymentSpec struct {
 	// backend selects what renders the serving engine: Native or KServe.
 	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
@@ -213,6 +219,9 @@ const ReasonDelegatedRoutingConflict = "DelegatedRoutingConflict"
 // EndpointPickerSuffix names the endpoint picker's objects after the deployment, <name>-epp.
 const EndpointPickerSuffix = "-epp"
 
+// ReasonEngineNotRendered is the Available=False reason for a spec.engine the API accepts and this controller does not render yet, which today is engine.triton.
+const ReasonEngineNotRendered = "EngineNotRendered"
+
 // ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
 const ReasonServiceConflict = "ServiceConflict"
@@ -264,6 +273,15 @@ const VLLMV0320Digest = "sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5
 
 // VLLMV0320Image is that digest on Docker Hub; a mirror of the same digest is accepted too.
 const VLLMV0320Image = "vllm/vllm-openai@" + VLLMV0320Digest
+
+// TritonProfile2610VLLMA10G is the configuration the Triton comparison measured on one A10G: Triton's OpenAI-compatible frontend over its vLLM backend.
+const TritonProfile2610VLLMA10G = "26.10-vllm-a10g"
+
+// TritonV2610Digest is the amd64 manifest of tritonserver:26.10-vllm-python-py3 that every committed Triton session ran; the CEL rule on the spec repeats it.
+const TritonV2610Digest = "sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b"
+
+// TritonV2610Image is that digest on NVIDIA's registry; a mirror of the same digest is accepted too.
+const TritonV2610Image = "nvcr.io/nvidia/tritonserver@" + TritonV2610Digest
 
 // InferenceAutoscaling is the controller's SLO-driven replica policy.
 // The signals are each ready engine's vllm:num_requests_waiting and vllm:kv_cache_usage_perc, read from its own /metrics on the serving port.
@@ -360,10 +378,17 @@ type InferenceAutoscalingStatus struct {
 const ConditionScalingActive = "ScalingActive"
 
 // InferenceEngine selects an engine the controller renders.
+// +kubebuilder:validation:XValidation:rule="has(self.vllm) != has(self.triton)",message="spec.engine names exactly one of vllm and triton"
 type InferenceEngine struct {
 	// vllm renders the pinned vLLM profile.
-	// +required
-	VLLM *VLLMEngine `json:"vllm"`
+	// +optional
+	VLLM *VLLMEngine `json:"vllm,omitempty"`
+
+	// triton selects a pinned Triton Inference Server, serving the model through its OpenAI-compatible frontend.
+	// It is accepted and not yet rendered: the deployment reports Degraded with the reason EngineNotRendered, and an engine rendered for an earlier spec is left as it was.
+	// It refuses HoldCap, autoscaling, endpointSelection Delegated and backend KServe, each with the reason in its message.
+	// +optional
+	Triton *TritonEngine `json:"triton,omitempty"`
 
 	// rollout is how a new rendering of the engine replaces the running one.
 	// Recreate, and an absent rollout, stops every old engine before the first new one starts, so this deployment serves nothing until a new engine is Ready.
@@ -418,6 +443,29 @@ type VLLMExperimental struct {
 	// +kubebuilder:validation:Enum=Enabled;Disabled
 	// +required
 	AsyncScheduling string `json:"asyncScheduling"`
+}
+
+// TritonEngine is a pinned Triton configuration.
+// It has no free-form arguments, for the reason VLLMEngine has none.
+type TritonEngine struct {
+	// profile is the configuration measured on one A10G with Qwen2.5-3B-Instruct, by hack/eks-serve/gpu-case/triton.sh.
+	// It fixes the image, Triton's vLLM backend and that backend's settings, so none of them is a field here.
+	// +kubebuilder:validation:Enum="26.10-vllm-a10g"
+	// +required
+	Profile string `json:"profile"`
+
+	// modelRevision pins the model to a Hub commit, as engine.vllm.modelRevision does.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{40}$`
+	// +required
+	ModelRevision string `json:"modelRevision"`
+
+	// defaultMaxTokens is how many tokens a request that names no limit may generate, the frontend's --default-max-tokens.
+	// It has no default here: the frontend's own is 16, which would cut an answer short with nothing in the spec to say so.
+	// The maximum is the profile's max_model_len.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=16384
+	// +required
+	DefaultMaxTokens int32 `json:"defaultMaxTokens"`
 }
 
 // InferenceAdmission selects the gateway's admission for this deployment.

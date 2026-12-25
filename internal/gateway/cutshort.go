@@ -130,6 +130,17 @@ func isEventStream(h http.Header) bool {
 	return err == nil && mt == "text/event-stream"
 }
 
+// contentEncoded reports whether the body is compressed, so its bytes are not the text a client reads.
+// Every header line is read, because an encoding may follow an identity on a line of its own.
+func contentEncoded(h http.Header) bool {
+	for _, ce := range h.Values("Content-Encoding") {
+		if ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {
+			return true
+		}
+	}
+	return false
+}
+
 // eventTailWriter follows the server-sent event framing of what the client has been sent, so a cut can be told apart
 // from a stream that ended cleanly at the event layer.
 //
@@ -288,12 +299,7 @@ func endEventStreamWithError(tw *eventTailWriter, rec *statusRecorder, cause str
 	if hasDirective(strings.Join(h.Values("Cache-Control"), ", "), "no-transform") {
 		return
 	}
-	for _, ce := range h.Values("Content-Encoding") {
-		if ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {
-			return
-		}
-	}
-	if !isEventStream(h) {
+	if contentEncoded(h) || !isEventStream(h) {
 		return
 	}
 	event, err := json.Marshal(errorBody{Error: errorDetail{Code: cause, Message: msg}})
