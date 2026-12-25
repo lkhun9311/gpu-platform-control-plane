@@ -21,7 +21,8 @@ SPEC_WORKERS = 3
 MIN_WORKERS = 1
 MIN_VALID = 5
 REPLACES = "kueue.x-k8s.io/workload-slice-replacement-for"
-TASKS = 132
+TASKS = 107
+AUTOSCALER = "python-requests"
 
 
 def millis(q):
@@ -133,8 +134,10 @@ def score_rep(meta, rows, marks, progress, left):
     clusters = [(t, r["type"], r["obj"]) for r in rows if r["kind"] == "rayclusters" and "obj" in r for t in [r["t"]]]
     uids = list(dict.fromkeys(o["uid"] for _, _, o in clusters))
     sizes = [(t, o["workerGroups"][0]["replicas"]) for t, _, o in clusters if o["uid"] == uids[0]] if uids else []
-    down = first(t for t, n in sizes if n == MIN_WORKERS)
-    if not sizes or sizes[0][1] != SPEC_WORKERS or down is None or down > at.get("keep-admitted", 0):
+    before = [n for t, n in sizes if t < at.get("keep-admitted", 0)]
+    # The autoscaler is the only client that writes the RayCluster over plain HTTP, and its writes carry that manager.
+    autoscaled = any(AUTOSCALER in (o.get("managers") or []) for _, _, o in clusters)
+    if not before or before[0] != SPEC_WORKERS or before[-1] != MIN_WORKERS or not autoscaled:
         bad.append("the autoscaler did not scale the first RayCluster from 3 to 1 before the other Jobs came")
 
     slices = [(t, o) for t, _, o in replay(rows, "workloads") if is_ray(o)]

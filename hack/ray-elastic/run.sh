@@ -145,7 +145,7 @@ k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=180s 
 
 # ---- one arm's Kueue, and nothing left of the other's
 use_arm() {
-  local arm=$1 pod
+  local arm=$1 pod lease
   # Down to zero first: with two managers up, the one holding the lease could still be the other arm's.
   k -n kueue-system scale deploy/kueue-controller-manager --replicas=0 >/dev/null
   k -n kueue-system wait --for=delete pod -l control-plane=controller-manager --timeout=90s >/dev/null 2>&1 || true
@@ -156,8 +156,10 @@ use_arm() {
   # The webhook answers after the Pod is ready, and an object created before that is refused.
   wait_for 120 "Kueue ($arm) accepts a queue" sh -c "printf '%s\n' 'apiVersion: kueue.x-k8s.io/v1beta2' 'kind: ResourceFlavor' 'metadata: {name: default}' '---' \
     'apiVersion: kueue.x-k8s.io/v1beta2' 'kind: WorkloadPriorityClass' 'metadata: {name: high}' 'value: 1000' 'description: preempts the RayJob' \
-    | kubectl --kubeconfig '$KCFG' apply -f - >/dev/null 2>&1"
-  wait_for 60 "Kueue ($arm) leads" sh -c "kubectl --kubeconfig '$KCFG' -n kueue-system logs '$pod' | grep -q 'successfully acquired lease'"
+    | kubectl --kubeconfig '$KCFG' apply -f - >/dev/null 2>&1" || return 1
+  # Only the leader schedules; the lease names it.
+  lease=c1f6bfd2.kueue.x-k8s.io
+  wait_for 60 "Kueue ($arm) leads" sh -c "kubectl --kubeconfig '$KCFG' -n kueue-system get lease $lease -o jsonpath='{.spec.holderIdentity}' | grep -q '^${pod#pod/}_'" || return 1
   k -n kueue-system get "$pod" -o jsonpath='{.spec.containers[0].image}'
 }
 
@@ -239,11 +241,14 @@ repetition() {
   NS=re-$arm-$n DIR=$OUT/$arm-$n
   mkdir -p "$DIR"
   log "$arm-$n"
-  image=$(use_arm "$arm")
+  # A repetition whose Kueue never led is recorded as such, and score.py calls it invalid.
+  image=$(use_arm "$arm") || image=none
   printf '{"arm":"%s","n":%s,"image":"%s","hold":%s}\n' "$arm" "$n" "$image" "$HOLD" >"$DIR/meta.json"
+  [ "$image" != none ] || return 0
   render queue.yaml | k apply -f - >/dev/null
   k -n "$NS" create configmap driver --from-file="$HERE/driver.py" >/dev/null
   : >"$DIR/proxy.port"
+  : >"$DIR/watch.jsonl"
   kubectl --kubeconfig "$KCFG" --context "kind-$CLUSTER" proxy --port=0 >"$DIR/proxy.port" 2>>"$OUT/run.log" &
   pxy=$!
   BG+=("$pxy")

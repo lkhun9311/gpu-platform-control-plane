@@ -30,7 +30,7 @@ def workload(name, uid, count, granted, conds=(), replaces=None, owner="RayJob/p
 
 
 def cluster(uid, replicas):
-    return {"name": uid, "uid": uid, "workerGroups": [{"replicas": replicas}]}
+    return {"name": uid, "uid": uid, "workerGroups": [{"replicas": replicas}], "managers": ["kuberay-operator", score.AUTOSCALER]}
 
 
 def rayjob(suspend, status="Running"):
@@ -192,6 +192,17 @@ class Invalid(unittest.TestCase):
         self.reason(drop(passing(), lambda r: r["t"] != 40), "did not scale")
         rep = passing()
         rep[2][1]["t"] = 30
+        self.reason(rep, "did not scale")
+
+    def test_a_scale_down_that_was_undone_or_not_the_autoscalers(self):
+        rep = passing()
+        i = next(i for i, r in enumerate(rep[1]) if r["t"] == 41)
+        rep[1].insert(i, {"t": 42, "kind": "rayclusters", "type": "MODIFIED", "obj": cluster("c1", 3)})
+        self.reason(rep, "did not scale")
+        rep = passing()
+        for r in rep[1]:
+            if r["kind"] == "rayclusters" and "obj" in r:
+                r["obj"]["managers"] = ["kuberay-operator"]
         self.reason(rep, "did not scale")
 
     def test_an_eviction_that_is_not_a_preemption(self):

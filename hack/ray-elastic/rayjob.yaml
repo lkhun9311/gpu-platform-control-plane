@@ -27,7 +27,8 @@ spec:
     rayVersion: "2.61.0"
     enableInTreeAutoscaling: true
     autoscalerOptions:
-      idleTimeoutSeconds: 10
+      # Longer than the submitter needs to start the driver, or the autoscaler removes the workers before the first task.
+      idleTimeoutSeconds: 30
       imagePullPolicy: IfNotPresent
     headGroupSpec:
       rayStartParams:

@@ -67,3 +67,14 @@ A valid repetition **passes** when the driver's second attempt finishes at least
 - Leaks: a RayCluster, a Ray Pod or an unfinished RayJob Workload 45 s after the job ends, or anything 15 s after the RayJob is deleted.
 
 **What this cannot show:** GPUs, a loaded cluster, several nodes, other submission modes, or how often this happens in production. Five repetitions show whether the outcome is steady here, not a rate.
+
+## 7. Changed after a shakedown, before any counted run (2026-12-25)
+
+One uncounted repetition was started to see the harness work, and stopped at the scale-down.
+It never reached a preemption, so nothing about H1 or H2 was seen. Its rows are not committed.
+
+- The one-task stage now runs in one actor. As separate tasks, Ray placed them on the workers in turn and the autoscaler kept two workers.
+- That stage has 35 tasks instead of 60, so the wide stage starts during the shortage. The total is 107 ranges, not 132.
+- The autoscaler's idle timeout is 30 s, not 10 s. At 10 s it removed two workers before the submitter had started the driver, and added them back.
+- A repetition is also invalid if the autoscaler's own writes are not on the RayCluster, or if the size is not 1 when the other Jobs come.
+- The check that Kueue leads reads the Lease; it looked for a log line that is not printed.

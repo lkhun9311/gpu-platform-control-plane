@@ -4,7 +4,7 @@ The volume outlives the RayCluster, so a later attempt reads what is already cou
 That makes a restart from zero and a resumption different in the file, not only in the elapsed time.
 
 The three stages exist to make the real autoscaler act.
-`wide-a` keeps three workers busy, `narrow` runs one task at a time so two workers go idle, `wide-b` wants three again.
+`wide-a` keeps three workers busy, `narrow` runs one task at a time in one actor so two workers go idle, `wide-b` wants three again.
 """
 
 import json
@@ -14,7 +14,7 @@ import time
 
 BASE = 10_000_000
 SPAN = int(os.environ.get("TASK_SPAN", "400000"))
-STAGES = (("wide-a", 12, 3), ("narrow", 60, 1), ("wide-b", 60, 3))
+STAGES = (("wide-a", 12, 3), ("narrow", 35, 1), ("wide-b", 60, 3))
 
 
 def plan():
@@ -87,19 +87,35 @@ def main(path):
     ray.init()
 
     # A task lost with its worker is retried by Ray; the driver records it once, when its result arrives.
-    @ray.remote(num_cpus=1)
-    def work(i):
+    def count(i):
         t0 = time.time()
         primes = count_primes(BASE + i * SPAN, BASE + (i + 1) * SPAN)
         return {"i": i, "t0": t0, "t1": time.time(), "primes": primes, "node": ray.get_runtime_context().get_node_id()[:12]}
 
+    work = ray.remote(num_cpus=1)(count)
+
+    @ray.remote(num_cpus=1)
+    class Reducer:
+        def run(self, i):
+            return count(i)
+
+    # Ray places single tasks on any free worker in turn, which leaves none idle long enough to be removed.
+    # An actor stays on one worker, as a reducer that holds state does.
+    reducer = None
     tasks = plan()
     for stage, _, width in STAGES:
         todo = [i for i, s, _ in tasks if s == stage and i not in done]
         running = []
+        if width == 1 and todo:
+            reducer = Reducer.remote()
+        elif reducer is not None:
+            # The next stage needs the CPU the actor holds.
+            ray.kill(reducer)
+            reducer = None
         while todo or running:
             while todo and len(running) < width:
-                running.append(work.remote(todo.pop(0)))
+                i = todo.pop(0)
+                running.append(reducer.run.remote(i) if width == 1 else work.remote(i))
             ready, running = ray.wait(running, num_returns=1)
             for r in ray.get(ready):
                 done[r["i"]] = r["primes"]
