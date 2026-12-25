@@ -77,7 +77,7 @@ On kind the store is MinIO with one user for each tenant.
 On EKS it is S3 with one IAM role for each tenant, trusted for `system:serviceaccount:<namespace>:model-reader`.
 
 On EKS the role's name goes into the Secret and **not** into the ServiceAccount's annotation.
-With the annotation, the cluster's identity webhook mounts a token into every container of the Pod, the engine's included.
+With the annotation, EKS's identity webhook mounts a token into every container of the Pod, the engine's included.
 So the operator refuses to render for a `model-reader` that carries `eks.amazonaws.com/role-arn`, with the reason `ModelReaderExposed`.
 
 ### Status
@@ -100,7 +100,7 @@ Stopped:
 - Tenant A's deployment names tenant B's model, with admission absent or bypassed: the store refuses A's credential.
 - Tenant A's image looks for a credential to take away and use elsewhere: there is none in its container.
 - The model is replaced in the store after it was reviewed: the digest no longer matches and the engine does not start.
-- An engine changes the files another container would read: the mount is read-only.
+- A compromised engine alters the model it serves after the check: the mount is read-only.
 - A download without a credential falls back to the node's role: the downloader knows the two sources above and no other, and asks nothing of the instance metadata service.
 
 Not stopped:
