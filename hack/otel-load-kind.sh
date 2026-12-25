@@ -784,17 +784,27 @@ fault_block() {
   fi
   echo "new_uids $(collector_uids)" >>"$d/fault.tsv"
 }
+# spans_accounted COUNTERS: every span that ended was exported or refused by an export call.
+spans_accounted() {
+  awk '/stage="ended"/{e=$2; seen=1} /stage="exported"/{x=$2} /stage="export_error"/{f=$2} END{exit !(seen && e == x + f)}' <<<"$1"
+}
 trace_counters() { grep '^gpuaas_gateway_trace_spans_total' "$1" 2>/dev/null; }
-# After a block's load, the gateway's span counters are read every 5 s until two reads in a row agree, so nothing is
-# still queued or in an export call when the block's figures are taken.
+# After a block's load, the gateway's span counters are read every 5 s until nothing can still be queued or in an export call.
+# Every ended span accounted for says so at once.
+# Spans the queue dropped are never accounted for, and an export call in flight moves no counter until it returns.
+# So the counters must then stand still for longer than the 5 s batch delay and the 30 s an export call may take.
 settle() {
-  local d=$1 end prev="" cur
+  local d=$1 end prev="" cur same=0
   end=$(( $(date +%s) + SETTLE_S ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep 5
     probe wget -q -O - -T 10 "http://$GW_IP:8081/metrics" >"$d/settle.txt" 2>>"$LOG" || continue
     cur=$(trace_counters "$d/settle.txt")
-    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then echo "settled $(nsnow)" >>"$d/fault.tsv"; return 0; fi
+    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then same=$((same + 1)); else same=0; fi
+    if [ "$same" -ge 8 ] || { [ "$same" -ge 1 ] && spans_accounted "$cur"; }; then
+      echo "settled $(nsnow)" >>"$d/fault.tsv"
+      return 0
+    fi
     prev=$cur
   done
   echo "unsettled $(nsnow)" >>"$d/fault.tsv"
@@ -1080,6 +1090,14 @@ checks["client_vs_ledger"] = {"key": "tenant|model: [requests, input_tokens, out
                               "client": client_tot, "ledger": ledger_tot}
 if ledger_ok and client_tot != ledger_tot:
     reasons.append("the ledger's totals for the load differ from the client's")
+# Two rows with their tokens swapped leave every total equal, so each answer is also held to its own row.
+rows_by_id = {r["requestId"]: r for r in load_rows}
+differ = [r["request_id"] for r in answered if r["request_id"] in rows_by_id and
+          (r["tenant"], r["model"], r["prompt_tokens"] or 0, r["completion_tokens"] or 0) !=
+          tuple(rows_by_id[r["request_id"]][k] or 0 for k in ("tenant", "model", "inputTokens", "outputTokens"))]
+checks["client_vs_ledger"]["requests_that_differ"] = len(differ)
+if ledger_ok and differ:
+    reasons.append("%d requests differ from their own ledger row (first: %s)" % (len(differ), differ[0]))
 
 # --- OTLP: the last exported value of each cumulative series, summed over gateway processes.
 # An empty string can be written as a value object with no field at all, and a refused row's model is exactly that.

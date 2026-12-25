@@ -191,6 +191,19 @@ def observations(summaries):
     return out
 
 
+def under_load(ph, stage, phase_s):
+    """The part of a loaded phase in which the stage was sending.
+
+    The runner stamps a phase's end after the last answer and the copy of the stage's files, when the engine holds no request.
+    Counted in, that idle tail lowers the utilisation of exactly the phases that drained longest.
+    """
+    import datetime
+    start = datetime.datetime.fromisoformat(load(os.path.join(stage, "meta.json"))["startedUtc"].replace("Z", "+00:00")).timestamp()
+    if not ph["start"] - 1 <= start <= ph["end"]:
+        raise Refused(f"{stage}: the stage started at {start:.0f}, outside its phase")
+    return dict(ph, start=start, end=min(start + phase_s, ph["end"]))
+
+
 def score(c, cell):
     ident = engine_identity(load(os.path.join(cell, "engine-pod.json")))
     samples = read_samples(os.path.join(cell, "samples.jsonl"))
@@ -208,6 +221,10 @@ def score(c, cell):
             stages[(p["order"], p["name"])] = sd if os.path.isdir(sd) else None
             if p.get("rate_rps", 0) > 0 and stages[(p["order"], p["name"])] is None:
                 raise Refused(f"{od}: {p['name']} sent load and left no stage directory")
+            if p.get("rate_rps", 0) > 0:
+                p = under_load(p, sd, c["timeline"]["phase_s"])
+                if p["end"] - p["start"] < c["timeline"]["phase_s"] - 1:
+                    raise Refused(f"{od}: {p['name']} was under load for {p['end'] - p['start']:.0f} s, short of {c['timeline']['phase_s']}")
             phases.append(p)
     bad = validity(c, samples, phases, ident)
     summaries = [phase_summary(c, samples, p, ident, stages[(p["order"], p["name"])]) for p in phases]

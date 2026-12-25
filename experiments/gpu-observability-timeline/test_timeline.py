@@ -1,5 +1,6 @@
 """Offline tests of the GPU timeline scorer: a clean cell is VALID, and each validity check fails on evidence built to break it."""
 
+import datetime
 import json
 import os
 import shutil
@@ -42,7 +43,7 @@ class TimelineTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def build(self, mutate=lambda s: s, pod=POD):
+    def build(self, mutate=lambda s: s, pod=POD, tail=0):
         tl = self.c["timeline"]
         samples, t, count = [], T0, 0.0
         for k, order in enumerate(tl["orders"]):
@@ -50,13 +51,17 @@ class TimelineTest(unittest.TestCase):
             phases = []
             for name in order:
                 rate = tl["rates_rps"][name]
-                phases.append({"name": name, "start": t, "end": t + tl["phase_s"], "rate_rps": rate})
+                lasted = tl["phase_s"] + (tail if rate else 0)
+                phases.append({"name": name, "start": t, "end": t + lasted, "rate_rps": rate})
                 for i in range(tl["phase_s"]):
                     count += rate
                     samples.append(tick(t + i + 0.2, {0: 0.0, 3: 40.0, 8: 95.0}[rate], rate / 10, count))
+                for i in range(tl["phase_s"], lasted):
+                    samples.append(tick(t + i + 0.2, 0.0, 0.0, count))
                 if rate:
                     test_ladder.write_stage(os.path.join(od, name), self.c, [(name, rate, tl["phase_s"])])
-                t += tl["phase_s"]
+                    self.started(os.path.join(od, name), t)
+                t += lasted
             os.makedirs(od, exist_ok=True)
             with open(os.path.join(od, "phases.json"), "w") as f:
                 json.dump(phases, f)
@@ -67,6 +72,13 @@ class TimelineTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "engine-pod.json"), "w") as f:
             json.dump(pod, f)
         return timeline.score(self.c, self.tmp)
+
+    def started(self, stage, t):
+        """Stamps a stage's start as capacityrun does, with nanoseconds and a Z."""
+        meta = timeline.load(os.path.join(stage, "meta.json"))
+        meta["startedUtc"] = datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z"
+        with open(os.path.join(stage, "meta.json"), "w") as f:
+            json.dump(meta, f)
 
     def reasons(self, out, prefix):
         return [r for r in out["reasons"] if r.startswith(prefix)]
@@ -144,6 +156,22 @@ class TimelineTest(unittest.TestCase):
         pod = json.loads(json.dumps(POD))
         pod["status"]["containerStatuses"][0]["restartCount"] = 1
         self.assertTrue(self.reasons(self.build(pod=pod), "V4"))
+
+    def test_the_drain_and_the_copy_after_a_load_are_left_out(self):
+        clean = [p["util_weighted_gpu_s"] for p in self.build()["phases"]]
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        out = self.build(tail=60)
+        self.assertEqual(out["verdict"], "VALID", out["reasons"])
+        self.assertEqual([p["seconds"] for p in out["phases"]], [self.c["timeline"]["phase_s"]] * 6)
+        for got, want in zip([p["util_weighted_gpu_s"] for p in out["phases"]], clean):
+            self.assertAlmostEqual(got, want, places=3)
+
+    def test_a_stage_from_another_time_is_refused(self):
+        self.build()
+        self.started(os.path.join(self.tmp, "order1", "steady"), T0 - 5000)
+        with self.assertRaises(timeline.Refused):
+            timeline.score(self.c, self.tmp)
 
     def test_a_short_phase_is_refused(self):
         self.build()

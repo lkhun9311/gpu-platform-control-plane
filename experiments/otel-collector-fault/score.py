@@ -308,6 +308,9 @@ def score(out, contract):
         gw = ch.get("gateway", {})
         if not cl or cl.get("client") != cl.get("ledger"):
             fail.append("A7: the ledger's totals for the load differ from the client's")
+        # A verdict without the count was written before requests were compared one by one, so it cannot support this claim.
+        if cl and cl.get("requests_that_differ") != 0:
+            fail.append("A7: %s requests differ from their own ledger row" % cl.get("requests_that_differ", "an unknown number of"))
         # Equal totals can hide a missing row beside a duplicated one, so the ledger is also held to one row per id.
         lg = ch.get("ledger", {})
         if lg.get("load_ids_without_a_row") != 0 or lg.get("load_ids_with_more_than_one_row") != 0:

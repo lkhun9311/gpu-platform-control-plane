@@ -38,7 +38,7 @@ A trace is complete when Jaeger holds all nine registered gateway operations for
 | A4 detected | in every fault block with a missing span, the block's own `export_error` or inferred drop (ended − exported − export_error) is > 0 |
 | A5 associated | every incomplete trace of a fault block is meant to start inside its fault window |
 | A6 recovered | Ready ≤ 60 s after the restore; ≥ 200 requests over ≥ 30 s after the window; all of their traces complete |
-| A7 totals recovered | client = ledger by request id, every load id with exactly one ledger row; the last usage counters, exported after the ledger settled, equal the ledger; one gateway process |
+| A7 totals recovered | each answer equals its own ledger row by tenant, model and tokens, every load id with exactly one ledger row; the last usage counters, exported after the ledger settled, equal the ledger; one gateway process |
 
 Validity (INVALID, not FAIL): every planned request sent, ≤ 1% of a block's requests more than 100 ms late, every block settled with its counters read, ≥ 100 requests in each fault window, the gateway and Jaeger never restarted.
 Mechanism: if no fault block shows `export_error` > 0, the verdict is INCONCLUSIVE.

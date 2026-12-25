@@ -321,6 +321,43 @@ else
   bad "${fault_out#FAIL: }"
 fi
 
+# The ladder must end when the engine never drains, and it must still write its report.
+runner=hack/eks-serve/observe-study/run.sh
+ladder_run() { # BUSY prints the stages that ran, the marker and whether a report was written.
+  local d="$work/ladder-$1"
+  rm -rf "$d"
+  mkdir -p "$d"
+  (
+    OUT="$d" PIN=/nonexistent
+    log() { :; }
+    stop() { echo "stop: $*"; exit 1; }
+    sleep() { :; }
+    left() { echo 99999; }
+    target() { echo http://x; }
+    cj() { if [[ "$1" == *drain_gauge* ]]; then echo 1; else echo 1000; fi; }
+    in_client() { echo "$BUSY"; }
+    stage() { echo x >>"$OUT/stages"; }
+    python3() {
+      case "$*" in
+        *" next "*) if [[ "$(wc -l <"$OUT/stages" 2>/dev/null || echo 0)" -ge 2 ]]; then echo '{"kind":"done","why":"x"}'
+          else echo '{"kind":"hold","dir":"h","path":"direct","segments":"s","seed":1,"request_id_prefix":"p"}'; fi ;;
+        *" report "*) echo report ;;
+      esac
+    }
+    BUSY=$1
+    eval "$(function_body engine_idle "$runner")"
+    eval "$(function_body drain "$runner")"
+    eval "$(function_body cell_ladder "$runner")"
+    cell_ladder
+  ) >/dev/null 2>&1
+  echo "$(wc -l <"$d/stages") $(cd "$d/ladder" && find . -name 'STOPPED*' -printf '%f') $(cat "$d/ladder/report.txt" 2>/dev/null)"
+}
+got="$(ladder_run idle)"
+[[ "$got" == "2  report" ]] && ok "a ladder whose engine drains runs every stage" || bad "the drained ladder gave '$got'"
+got="$(ladder_run 3.0)"
+[[ "$got" == "1 STOPPED-UNDRAINED report" ]] && ok "a ladder whose engine never drains ends with its report" ||
+  bad "the undrained ladder gave '$got'"
+
 # The mutant removes the purchase guard and alters the runner argument so both semantic checks must report failure.
 mutant="$work/mutant"
 make_repo "$mutant" || { echo "FAIL: could not make the mutant fixture"; exit 1; }

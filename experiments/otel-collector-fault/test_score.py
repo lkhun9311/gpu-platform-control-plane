@@ -111,7 +111,7 @@ def write(out, st):
                 for stage, v in vals.items():
                     f.write('gpuaas_gateway_trace_spans_total{stage="%s"} %s\n' % (stage, v))
     v = st["verdict"] or {"checks": {
-        "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}},
+        "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}, "requests_that_differ": 0},
         "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
                            "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
         "gateway": {"restarts": "0"},
@@ -313,12 +313,24 @@ class ScoreTest(unittest.TestCase):
         # The totals agree, as they would when one request's row is missing and another's is written twice.
         def m(st):
             st["verdict"] = {"checks": {
-                "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}},
+                "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}, "requests_that_differ": 0},
                 "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
                                    "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
                 "gateway": {"restarts": "0"},
                 "ledger": {"load_ids_without_a_row": 1, "load_ids_with_more_than_one_row": 1}}}
         self.assertFlagged(self.run_case(m), "FAIL", "A7")
+
+    def test_a7_swapped_tokens_with_equal_totals_fail(self):
+        def m(st, differ):
+            st["verdict"] = {"checks": {
+                "client_vs_ledger": {"client": {"a": [2, 4, 6]}, "ledger": {"a": [2, 4, 6]}, **differ},
+                "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
+                                   "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
+                "gateway": {"restarts": "0"},
+                "ledger": {"load_ids_without_a_row": 0, "load_ids_with_more_than_one_row": 0}}}
+        self.assertFlagged(self.run_case(lambda st: m(st, {"requests_that_differ": 2})), "FAIL", "A7: 2 requests")
+        self.assertFlagged(self.run_case(lambda st: m(st, {})), "FAIL", "A7: an unknown number")
+        self.assertEqual(self.run_case(lambda st: m(st, {"requests_that_differ": 0}))["verdict"], "PASS")
 
     def test_a_kind_run_with_stubs_is_a_rehearsal(self):
         # The registered timings on kind with two stubs are the rehearsal, never the registered GPU cell.

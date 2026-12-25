@@ -236,8 +236,9 @@ sampler_stop() { # REMOTE_FILE LOCAL_FILE
 }
 pod_now() { in_client python3 -c 'import time; print(f"{time.time():.3f}")'; }
 
-# drain: until the engine holds no request, then the contract's idle, so no stage starts on another's queue.
-drain() {
+# engine_idle waits until the engine holds no request.
+# It fails when the engine is still busy at the timeout, because the next stage would then measure the last one's queue.
+engine_idle() {
   local end=$(($(date +%s) + $(cj 'c["ladder"]["drain_gauge_timeout_s"]'))) busy
   while (($(date +%s) < end)); do
     busy="$(in_client python3 -c '
@@ -249,7 +250,15 @@ print("none" if not values else "idle" if sum(values) == 0 else sum(values))' \
     [[ "$busy" == idle ]] && break
     sleep 2
   done
-  [[ "$busy" == idle ]] || log "the engine still held requests ($busy) after the drain timeout"
+  [[ "$busy" == idle ]] || {
+    log "the engine still held requests ($busy) after the drain timeout"
+    return 1
+  }
+}
+
+# drain: an idle engine, then the contract's idle, so no stage starts on another's queue.
+drain() {
+  engine_idle || return 1
   sleep "$(cj 'c["ladder"]["drain_idle_s"]')"
 }
 
@@ -271,7 +280,7 @@ cell_timeline() {
   sampler_start /work/timeline-samples.jsonl
   stage "$cd/warmup" "warmup:$(cj 'c["timeline"]["warmup_rps"]'):$(cj 'c["timeline"]["warmup_s"]')" \
     "$(cj 'c["timeline"]["seed_base"]')" gateway tl-warmup || log "timeline warm-up exited non-zero"
-  drain
+  drain || stop "the engine did not drain after the timeline warm-up"
   for k in 1 2; do
     order="$(cj "' '.join(c['timeline']['orders'][$((k - 1))])")"
     phases="["
@@ -286,6 +295,8 @@ cell_timeline() {
         seed=$(($(cj 'c["timeline"]["seed_base"]') + 10 * k + i))
         stage "$cd/order$k/$name" "$name:$rate:$(cj 'c["timeline"]["phase_s"]')" "$seed" gateway "tl-$k-$name" ||
           log "timeline $k/$name exited non-zero"
+        # A request the client gave up on can still be in the engine, and the next phase would measure it.
+        engine_idle || stop "the engine did not drain after timeline $k/$name"
       fi
       t1="$(pod_now)"
       phases+="{\"name\": \"$name\", \"rate_rps\": $rate, \"start\": $t0, \"end\": $t1},"
@@ -340,7 +351,12 @@ cell_ladder() {
     ((rc == 0)) || stop "$kind $(jq -r .request_id_prefix <<<"$step") exited $rc; see run.log"
     python3 -I "$L" "$kind" "$PIN/contract.json" "$dir" >>"$OUT/run.log" 2>&1 || stop "the $kind scorer refused $dir"
     log "ladder: $(tail -1 "$OUT/run.log")"
-    drain
+    # The stages already scored stand, so the ladder ends here and still writes its report.
+    drain || {
+      log "ladder: the engine did not drain after $step; stopping here"
+      printf 'undrained after %s\n' "$step" >"$cd/STOPPED-UNDRAINED"
+      break
+    }
   done
   python3 -I "$L" report "$PIN/contract.json" "$cd" >"$cd/report.txt" 2>&1
   printf '%s\n' "$?" >"$cd/report-exit.txt"
