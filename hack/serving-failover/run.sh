@@ -177,8 +177,8 @@ PY
       # shellcheck disable=SC2046 # one name per line, none with spaces
       k delete nodehealth $(cat "$SAVED/nodehealths-created") --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
     fi
-    if [[ -e "$SAVED/rbac-created" ]]; then
-      k delete clusterrolebinding,clusterrole failover-serving-eviction --ignore-not-found >>"$LOG" 2>&1 || true
+    if [[ -e "$SAVED/rbac-run" ]]; then
+      k delete clusterrolebinding,clusterrole -l "failover-run=$(cat "$SAVED/rbac-run")" --ignore-not-found >>"$LOG" 2>&1 || true
     fi
     if [[ -z "$quarantined" && -e "$SAVED/exporter-touched" ]]; then
       # Back to exactly what was there: the overlay's objects removed, then the saved ones created as they were.
@@ -493,10 +493,13 @@ operator_can_move() {
 # grant_operator_moves: main's operator role predates serving eviction, and Argo, which would install this branch's role,
 # is off for the run, so the run binds the extra verbs itself and the cleanup removes them.
 grant_operator_moves() {
-  local sa
+  local sa run
   sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
-  touch "$SAVED/rbac-created"
-  eviction_rbac_manifest "$sa" "$SYS" | k apply -f - >>"$LOG" 2>&1
+  run=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n') && [[ -n "$run" ]] || return 1
+  # Written before the objects, so a run killed between them still removes the one it made.
+  echo "$run" >"$SAVED/rbac-run"
+  # Created and not applied: apply would take over a grant that is already there, and the cleanup would then delete it.
+  eviction_rbac_manifest "$sa" "$SYS" "$run" | k create -f - >>"$LOG" 2>&1
 }
 
 prepare_eks() {
