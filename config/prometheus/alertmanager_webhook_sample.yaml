@@ -1,0 +1,37 @@
+# A sample Alertmanager configuration that sends this repository's alerts to one webhook receiver.
+#
+# It is not applied by anything: config/prometheus/kustomization.yaml does not list it, and this repository installs no Alertmanager.
+# With kube-prometheus-stack, copy it under alertmanager.config; elsewhere it is a whole alertmanager.yml.
+#
+# The receiver's address is read from a file, because a webhook address usually carries its own credential.
+# Mount a Secret with a key named url at /etc/alertmanager/secrets/alert-webhook (alertmanagerSpec.secrets in kube-prometheus-stack).
+global:
+  resolve_timeout: 5m
+
+route:
+  # Every alert that no route below takes still goes to the receiver, so a new alert is never dropped for want of a route.
+  receiver: webhook
+  group_by: [namespace, model, slo, alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    # A fast burn or a blind objective: somebody should look now, and be told again if nobody did.
+    - matchers: ['severity = "critical"']
+      receiver: webhook
+      group_wait: 10s
+      repeat_interval: 1h
+
+inhibit_rules:
+  # A budget burning fast also burns slowly, and the ticket adds nothing to the page while both are open.
+  # equal keeps a page for one model or one objective from silencing the ticket of another.
+  - source_matchers: ['severity = "critical"', 'slo =~ "stream-.+"']
+    target_matchers: ['severity = "warning"', 'slo =~ "stream-.+"']
+    equal: [namespace, model, slo]
+
+receivers:
+  - name: webhook
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/alert-webhook/url
+        # The resolved notification is what tells the receiver the burn has stopped.
+        send_resolved: true

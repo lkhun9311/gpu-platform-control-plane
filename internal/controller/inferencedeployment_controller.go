@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -186,6 +187,14 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		if _, err := r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Checked before any other refusal, because clearing one of those would not make this engine run.
+	if tritonRequested(infd) {
+		if err := r.shrinkRefused(ctx, infd); err != nil {
+			return ctrl.Result{}, err
+		}
+		return r.refuse(ctx, infd, svcConflict, infdReasonEngineNotRendered, engineNotRenderedMessage)
 	}
 
 	// Checked before either backend renders, because both would put the devices into a Pod template.
@@ -560,7 +569,9 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	if infd.Spec.Engine != nil {
 		// The CRD admits only combinations with a rendering, so this is a code defect, and a panic is what a test sees.
 		if !mutateEngineDeployment(infd, dep, cache) {
-			panic(fmt.Sprintf("vLLM profile %q passed the CRD validation and has no rendering", infd.Spec.Engine.VLLM.Profile))
+			// A struct of strings and numbers cannot fail to marshal, so the error carries nothing.
+			engine, _ := json.Marshal(infd.Spec.Engine)
+			panic(fmt.Sprintf("engine %s reached the renderer and has no rendering", engine))
 		}
 		applyDrain(infd, dep)
 		return
@@ -716,6 +727,8 @@ const (
 	infdReasonAvailable       = "MinimumReplicasAvailable"
 	infdReasonConflict        = "DeploymentConflict"
 	infdReasonServiceConflict = platformv1.ReasonServiceConflict
+	// infdReasonEngineNotRendered marks an engine the API accepts and this controller has no rendering for yet.
+	infdReasonEngineNotRendered = platformv1.ReasonEngineNotRendered
 	// infdReasonQuotaPolicyAmbiguous is more than one training GPUQuotaPolicy claiming this namespace.
 	//
 	// Named as a conflict rather than a quota problem because that is what it is: the policies may each be
@@ -826,6 +839,15 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 		}
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
+}
+
+// engineNotRenderedMessage says what a Triton spec gets today, and what became of an engine that was already running.
+const engineNotRenderedMessage = "engine.triton is accepted and not yet rendered, so no Triton engine serves this deployment; " +
+	"an engine rendered for an earlier spec is left as it was, except that lower replicas still apply; set engine.vllm to have an engine rendered"
+
+// tritonRequested reports whether the spec asks for a Triton engine.
+func tritonRequested(infd *platformv1.InferenceDeployment) bool {
+	return infd.Spec.Engine != nil && infd.Spec.Engine.Triton != nil
 }
 
 // serviceConflictMessage is the status message of a ServiceConflict.

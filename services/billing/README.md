@@ -22,6 +22,14 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | USD stored, KRW displayed at a pinned, versioned daily rate, VAT excluded | `fx/Krw.kt` |
 | Daily CronJob on kind | `services/control-api/deploy/billing-kind.yaml` |
 
+## Connection to the control API
+
+Billing dials `BILLING_CONTROL_API_TARGET` over TLS and verifies that the certificate names the target's host.
+`BILLING_CONTROL_API_CA_FILE` names the PEM CA to trust, and billing does not start without it.
+A control API whose certificate a public CA signed needs that CA's file here too, such as the system's bundle.
+`BILLING_CONTROL_API_PLAINTEXT=true` is for local development against a plaintext control API; it logs a warning, and is
+refused beside a CA file.
+
 ## Rules
 
 - **Rounding.** A line is exact: prices have at most six decimal places per million tokens, so a line has at most twelve
@@ -73,7 +81,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-59 tests: `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+65 tests: `ControlApiChannelTest` (6, the channel against a real TLS port), `RateUsageJobTest` (16), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

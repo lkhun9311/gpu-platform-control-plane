@@ -153,6 +153,10 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
   `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
+  `inferencedeployment-release-writer` may change the release fields of a labelled object in a tenant's namespace;
+  it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
+  refused.
   The service is served only with `control-api.grpc.releases-enabled: true`, so a deployment without that RBAC does not
   offer RPCs that would fail.
 
@@ -163,8 +167,55 @@ the write, or a newer generation superseded a followed one) and `PERMISSION_DENI
 a call with no deadline is capped at `CONTROL_API_GRPC_MAX_CALL_DURATION` (10s by default, a setting, not a
 measurement), and a whole stream, each page still under that cap, at `CONTROL_API_GRPC_MAX_STREAM_DURATION` (5m by
 default, also a setting); at the stream cap the rows already sent arrive, then `DEADLINE_EXCEEDED`.
-Both ports are plaintext, as the rehearsal runs them.
 The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
+
+### TLS
+
+The gRPC port serves TLS, and the control API does not start without a certificate for it.
+The REST port is plaintext.
+
+- `CONTROL_API_GRPC_TLS_CERTIFICATE_FILE` and `CONTROL_API_GRPC_TLS_PRIVATE_KEY_FILE` name a PEM chain and its PKCS#8 key.
+- The certificate must carry the DNS name clients dial, such as `control-api.control-api.svc`, because they verify it.
+- The files are read again every `CONTROL_API_GRPC_TLS_RELOAD_INTERVAL` (1m), so a rotated certificate needs no restart.
+  A pair that cannot be read, is outside its dates, or whose key is not the certificate's, is logged as an error and the
+  previous one stays in service.
+  A certificate that expires with no replacement is logged as an error at every interval.
+- TLS 1.2 is the lowest version served.
+- `CONTROL_API_GRPC_ENABLED=false` turns the port off, for a deployment that wants REST only.
+- `CONTROL_API_GRPC_PLAINTEXT=true` is for local development: it serves plaintext on the loopback address only, and is
+  refused beside a certificate.
+
+**Upgrading a deployment that ran the plaintext port:** create the certificate and give every client its CA first.
+A new Pod without a certificate stops at startup, and a client that still speaks plaintext gets `UNAVAILABLE`.
+
+**Issue and rotation on kind.**
+`hack/lib/grpc-tls.sh` makes a CA and a certificate with `openssl`; the CA's key stays in the run's private directory.
+`deploy/kind.yaml` mounts the certificate from the Secret `control-api-grpc-tls`, and `deploy/billing-kind.yaml` mounts
+the CA from the ConfigMap `control-api-ca`.
+To rotate, call `grpc_tls_cert` again and replace the Secret; the kubelet updates the mount and the port reads it.
+
+**Issue and rotation on EKS.**
+cert-manager, which the operator's webhooks already use, issues and renews the certificate from a CA `Issuer`.
+This has not been run on EKS.
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: control-api-grpc, namespace: control-api}
+spec:
+  secretName: control-api-grpc-tls
+  dnsNames: [control-api.control-api.svc]
+  duration: 2160h
+  renewBefore: 720h
+  # cert-manager writes PKCS#1 keys unless told otherwise, and the control API reads PKCS#8.
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  issuerRef: {name: control-api-ca, kind: Issuer}
+```
+
+- Mount the Secret as a directory and not by `subPath`, because a `subPath` mount never sees a renewed Secret.
+- Clients get the CA certificate from a ConfigMap, and never the Secret, which also holds the server's key.
+- To replace the CA itself, first give clients a bundle with the old and the new CA and restart them, then change the
+  issuer, and drop the old CA once the certificate it signed has been replaced.
 
 ## Tests
 
@@ -172,15 +223,17 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-292 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+307 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
+`GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (10,
+the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
-`KubernetesAdaptersTest` (7, an unreachable or throttling apiserver, a change between read and write, a refused write
+`KubernetesAdaptersTest` (8, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
 the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

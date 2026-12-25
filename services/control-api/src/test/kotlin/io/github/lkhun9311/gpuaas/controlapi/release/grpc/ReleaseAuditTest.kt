@@ -300,7 +300,7 @@ class ReleaseAuditTest : PostgresTest() {
             ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal),
             slow, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
-        val lifecycle = GrpcServerLifecycle(GrpcServices(listOf(service), production.auth), GrpcProperties(port = 0))
+        val lifecycle = GrpcServerLifecycle(GrpcServices(listOf(service), production.auth), GrpcProperties(port = 0, plaintext = true))
         lifecycle.start()
         val channel = NettyChannelBuilder.forAddress("127.0.0.1", lifecycle.port).usePlaintext().build()
         try {

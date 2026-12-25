@@ -17,27 +17,30 @@ What was tested together is listed in `internal/featurematrix/evidence.json`, an
 
 Each pair is judged on an `InferenceDeployment` with the measured engine on one card, and on nothing else set.
 A pair without a refusal says nothing about three features at once.
+The Triton engine takes the vLLM engine's place in its pairs.
+The CRD accepts it and the controller does not render it yet, which the deployment's status says with the reason `EngineNotRendered`, so a pair of it that is not refused has never run.
 
 What the gateway does with HoldCap holds while HoldCap is in force, which is when the controller's status reports it for the current generation.
 Until then the gateway treats the deployment as one without HoldCap: its own admission mode and the routing policy apply, and the shared store refuses nothing because of HoldCap.
 What the CRD refuses does not wait for the status.
 
-| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 HoldCap | | I | I | I | I | R | R | R | R | R | R | Q | I | N |
-| 2 RoundRobin | I | | = | = | = | ? | ? | ? | ? | ? | ? | T | ? | N |
-| 3 LeastQueue | I | = | | = | = | ? | ? | ? | ? | ? | ? | ? | ? | N |
-| 4 PrefixAffinity | I | = | = | | = | R | R | R | ? | ? | ? | Q | ? | N |
-| 5 PendingPrefill | I | = | = | = | | R | R | R | ? | ? | ? | Q | ? | N |
-| 6 2+ engine replicas | R | ? | ? | R | R | | ? | ? | ? | ? | ? | ? | ? | N |
-| 7 autoscaling | R | ? | ? | R | R | ? | | R | ? | ? | R | ? | ? | N |
-| 8 external replica owner | R | ? | ? | R | R | ? | R | | ? | ? | R | ? | ? | N |
-| 9 delegated endpoint selection | R | ? | ? | ? | ? | ? | ? | ? | | ? | R | ? | ? | N |
-| 10 surge rollout | R | ? | ? | ? | ? | ? | ? | ? | ? | | R | ? | ? | N |
-| 11 KServe backend | R | ? | ? | ? | ? | ? | R | R | R | R | | ? | ? | N |
-| 12 gateway Redis store | Q | T | ? | Q | Q | ? | ? | ? | ? | ? | ? | | S | = |
-| 13 gateway admission mode | I | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? | S | | N |
-| 14 2+ gateways, memory store | N | N | N | N | N | N | N | N | N | N | N | = | N | |
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 HoldCap | | I | I | I | I | R | R | R | R | R | R | R | Q | I | N |
+| 2 RoundRobin | I | | = | = | = | ? | ? | ? | ? | ? | ? | ? | T | ? | N |
+| 3 LeastQueue | I | = | | = | = | ? | ? | ? | ? | ? | ? | ? | ? | ? | N |
+| 4 PrefixAffinity | I | = | = | | = | R | R | R | ? | ? | ? | ? | Q | ? | N |
+| 5 PendingPrefill | I | = | = | = | | R | R | R | ? | ? | ? | ? | Q | ? | N |
+| 6 2+ engine replicas | R | ? | ? | R | R | | ? | ? | ? | ? | ? | ? | ? | ? | N |
+| 7 autoscaling | R | ? | ? | R | R | ? | | R | ? | ? | R | R | ? | ? | N |
+| 8 external replica owner | R | ? | ? | R | R | ? | R | | ? | ? | R | ? | ? | ? | N |
+| 9 delegated endpoint selection | R | ? | ? | ? | ? | ? | ? | ? | | ? | R | R | ? | ? | N |
+| 10 surge rollout | R | ? | ? | ? | ? | ? | ? | ? | ? | | R | ? | ? | ? | N |
+| 11 KServe backend | R | ? | ? | ? | ? | ? | R | R | R | R | | R | ? | ? | N |
+| 12 Triton engine | R | ? | ? | ? | ? | ? | R | ? | R | ? | R | | ? | ? | N |
+| 13 gateway Redis store | Q | T | ? | Q | Q | ? | ? | ? | ? | ? | ? | ? | | S | = |
+| 14 gateway admission mode | I | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? | S | | N |
+| 15 2+ gateways, memory store | N | N | N | N | N | N | N | N | N | N | N | N | = | N | |
 
 ## Refused by the CRD
 
@@ -51,6 +54,7 @@ Each row is sent by the test "refuses every pair of features the compatibility p
 | HoldCap | delegated endpoint selection | endpointSelection Delegated refuses admission.mode HoldCap: HoldCap was measured with no endpoint picker in the path |
 | HoldCap | surge rollout | engine.rollout Surge refuses admission.mode HoldCap: a surge serves the old and the new engine together, and the cap holds only while one engine serves |
 | HoldCap | KServe backend | backend KServe refuses admission.mode HoldCap: the cap is proven only on a Recreate rollout this controller writes, and KServe owns the rollout |
+| HoldCap | Triton engine | engine.triton refuses admission.mode HoldCap: HoldCap sends every request an engine priority, and Triton's frontend refuses a request field it does not know |
 | PrefixAffinity | 2+ engine replicas | routing.policy PrefixAffinity requires replicas at most 1: the Service spreads a deployment's requests over its engines, so the prefix the gateway remembers is cached on only one of them |
 | PrefixAffinity | autoscaling | autoscaling refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and the autoscaler may add a second |
 | PrefixAffinity | external replica owner | replicasOwner External refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and an autoscaler may add a second |
@@ -59,9 +63,12 @@ Each row is sent by the test "refuses every pair of features the compatibility p
 | PendingPrefill | external replica owner | replicasOwner External refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and an autoscaler may add a second |
 | autoscaling | external replica owner | autoscaling refuses replicasOwner External: both would write the Deployment's replicas |
 | autoscaling | KServe backend | backend KServe refuses autoscaling: the autoscaler scales a Deployment this controller renders, and KServe owns the predictor's replicas |
+| autoscaling | Triton engine | engine.triton refuses autoscaling: the autoscaler reads vllm:num_requests_waiting and vllm:kv_cache_usage_perc, and Triton's vLLM backend exports neither |
 | external replica owner | KServe backend | backend KServe refuses replicasOwner External: KServe owns the predictor's autoscaler, and this controller pins it to spec.replicas |
 | delegated endpoint selection | KServe backend | endpointSelection Delegated refuses backend KServe: KServe renders its own endpoint picker, and two would disagree about the same Pods |
+| delegated endpoint selection | Triton engine | engine.triton refuses endpointSelection Delegated: the endpoint picker scores engines by their waiting queue and KV-cache use, and Triton's vLLM backend exports neither |
 | surge rollout | KServe backend | engine.rollout Surge refuses backend KServe: KServe owns the predictor's rollout, and this controller has not reviewed how it surges |
+| KServe backend | Triton engine | engine.triton refuses backend KServe: nobody has reviewed a Triton predictor there |
 
 ## Refused at gateway start
 
@@ -110,4 +117,5 @@ Each row is sent by the test "TestInstallRateLimiterRedisRefusesPerProcessAdmiss
 | delegated endpoint selection | 2+ gateways, memory store | each gateway keeps its own limits and queues, and nothing stops the Deployment from being scaled |
 | surge rollout | 2+ gateways, memory store | each gateway keeps its own limits and queues, and nothing stops the Deployment from being scaled |
 | KServe backend | 2+ gateways, memory store | each gateway keeps its own limits and queues, and nothing stops the Deployment from being scaled |
+| Triton engine | 2+ gateways, memory store | each gateway keeps its own limits and queues, and nothing stops the Deployment from being scaled |
 | gateway admission mode | 2+ gateways, memory store | each gateway keeps its own limits and queues, and nothing stops the Deployment from being scaled |

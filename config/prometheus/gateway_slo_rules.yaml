@@ -1,0 +1,341 @@
+# Objectives for streaming requests at the gateway, and the alerts on how fast their budgets burn (issue #1018).
+#
+# The reasons for every choice here are in docs/superpowers/specs/2026-12-25-streaming-objectives-design.md.
+#
+#   completion      99% of counted streams reach the end of their answer, over 30 days.
+#   first content   95% of streams have their first content within 1.5 s of reaching the gateway, over 30 days.
+#
+# The numbers are a lab profile and not a promise to a customer.
+# They were fixed before any run used them: 1.5 s at p95 is docs/02_CONTROL_PLANE_API.md's ttftP95Ms, and 99% is a choice.
+#
+# Every outcome of gpuaas_gateway_stream_outcomes_total is in exactly one of these sets, which internal/gateway/slo_rules_test.go checks.
+#   good      complete
+#   lost      cut_after_content, cut_before_content, engine_error, failed
+#   neither   refused, caller_error, client_left, client_left_late, unknown
+# The third set is published as a share of all streams in gateway:stream_outcome:share_rate1h, so a rise in it is seen and cannot pass for health.
+# client_left_late is neither here and counts against first content below.
+#
+# A burn rate of 1 spends the budget in exactly 30 days.
+#   14.4 over 1h and 5m    2% of the budget in an hour           page
+#   6    over 6h and 30m   5% of the budget in six hours         page
+#   1    over 3d and 6h    10% of the budget in three days       ticket
+# The long window says the loss is large enough to matter, and the short one that it is still going on.
+#
+# The 3d window needs a Prometheus that keeps at least three days; one that keeps less computes it over what it has.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gateway-slo-rules
+  namespace: system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  groups:
+    - name: gateway.stream.objectives
+      rules:
+        # The share of counted streams that were lost.
+        # The denominator is only good and lost streams, so refusing more traffic cannot improve it.
+        # "> 0" leaves the series absent when nothing was counted, because a ratio of 0 there would read as a measured success.
+        - record: gateway:stream_lost:ratio_rate5m
+          expr: |
+            sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[5m]))
+              /
+            (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"complete|cut_after_content|cut_before_content|engine_error|failed"}[5m])) > 0)
+
+        - record: gateway:stream_lost:ratio_rate30m
+          expr: |
+            sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[30m]))
+              /
+            (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"complete|cut_after_content|cut_before_content|engine_error|failed"}[30m])) > 0)
+
+        - record: gateway:stream_lost:ratio_rate1h
+          expr: |
+            sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[1h]))
+              /
+            (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"complete|cut_after_content|cut_before_content|engine_error|failed"}[1h])) > 0)
+
+        - record: gateway:stream_lost:ratio_rate6h
+          expr: |
+            sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[6h]))
+              /
+            (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"complete|cut_after_content|cut_before_content|engine_error|failed"}[6h])) > 0)
+
+        - record: gateway:stream_lost:ratio_rate3d
+          expr: |
+            sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[3d]))
+              /
+            (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~"complete|cut_after_content|cut_before_content|engine_error|failed"}[3d])) > 0)
+
+        # How many were lost, because at low traffic a ratio alone says nothing: one lost stream out of one is a burn rate of 100.
+        - record: gateway:stream_lost:increase1h
+          expr: |
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[1h]))
+
+        - record: gateway:stream_lost:increase6h
+          expr: |
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[6h]))
+
+        - record: gateway:stream_lost:increase3d
+          expr: |
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome=~"cut_after_content|cut_before_content|engine_error|failed"}[3d]))
+
+        # The share of streams whose first content came after 1.5 s, or whose client gave up after waiting that long.
+        # A client that gave up is in no histogram, so without client_left_late the slowest requests would drop out of the objective.
+        # A stream lost before its first content is not here, because the completion objective already counts it.
+        - record: gateway:stream_late:ratio_rate5m
+          expr: |
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[5m]))
+                -
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[5m]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[5m]))
+            )
+              /
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[5m]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[5m]))
+                > 0
+            )
+
+        - record: gateway:stream_late:ratio_rate30m
+          expr: |
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[30m]))
+                -
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[30m]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[30m]))
+            )
+              /
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[30m]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[30m]))
+                > 0
+            )
+
+        - record: gateway:stream_late:ratio_rate1h
+          expr: |
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[1h]))
+                -
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[1h]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[1h]))
+            )
+              /
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[1h]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[1h]))
+                > 0
+            )
+
+        - record: gateway:stream_late:ratio_rate6h
+          expr: |
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[6h]))
+                -
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[6h]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[6h]))
+            )
+              /
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[6h]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[6h]))
+                > 0
+            )
+
+        - record: gateway:stream_late:ratio_rate3d
+          expr: |
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[3d]))
+                -
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[3d]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[3d]))
+            )
+              /
+            (
+              sum by (namespace, model) (rate(gpuaas_gateway_time_to_first_content_seconds_count[3d]))
+                +
+              sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[3d]))
+                > 0
+            )
+
+        - record: gateway:stream_late:increase1h
+          expr: |
+            sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_count[1h]))
+              -
+            sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[1h]))
+              +
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[1h]))
+
+        - record: gateway:stream_late:increase6h
+          expr: |
+            sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_count[6h]))
+              -
+            sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[6h]))
+              +
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[6h]))
+
+        - record: gateway:stream_late:increase3d
+          expr: |
+            sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_count[3d]))
+              -
+            sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_bucket{le="1.5"}[3d]))
+              +
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome="client_left_late"}[3d]))
+
+        # Every outcome as a share of all streams, the excluded ones included, so refusals and unknowns are read beside the objective.
+        - record: gateway:stream_outcome:share_rate1h
+          expr: |
+            sum by (namespace, model, outcome) (rate(gpuaas_gateway_stream_outcomes_total[1h]))
+              / ignoring (outcome) group_left ()
+            (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total[1h])) > 0)
+
+    - name: gateway.stream.burn
+      rules:
+        # Each pair also needs five streams behind it in its long window, so a single failure on a quiet model wakes nobody.
+        # A quiet model that loses everything still pages, later: one stream every ten minutes reaches five within the hour.
+        # Below five lost streams in three days no alert here fires, and the ratios are the only place to see it.
+        - alert: GatewayStreamLossBurnFast
+          expr: |
+            (
+              gateway:stream_lost:ratio_rate1h > (14.4 * 0.01)
+                and
+              gateway:stream_lost:ratio_rate5m > (14.4 * 0.01)
+                and
+              gateway:stream_lost:increase1h >= 5
+            )
+              or
+            (
+              gateway:stream_lost:ratio_rate6h > (6 * 0.01)
+                and
+              gateway:stream_lost:ratio_rate30m > (6 * 0.01)
+                and
+              gateway:stream_lost:increase6h >= 5
+            )
+          labels:
+            severity: critical
+            slo: stream-completion
+          annotations:
+            summary: "Model {{ $labels.model }} is losing streams fast enough to spend its monthly budget in days"
+            description: >-
+              Streams are being cut, ending in an engine error or failing outright. A cut stream has already sent its 200, so no status code shows it.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamlossburnfast
+
+        - alert: GatewayStreamLossBurnSlow
+          expr: |
+            gateway:stream_lost:ratio_rate3d > (1 * 0.01)
+              and
+            gateway:stream_lost:ratio_rate6h > (1 * 0.01)
+              and
+            gateway:stream_lost:increase3d >= 5
+          labels:
+            severity: warning
+            slo: stream-completion
+          annotations:
+            summary: "Model {{ $labels.model }} is losing streams faster than its monthly budget allows"
+            description: >-
+              Over three days, and still in the last six hours, more than 1% of counted streams were lost. It is too slow to page and will spend the budget if it goes on.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamlossburnslow
+
+        - alert: GatewayStreamFirstContentBurnFast
+          expr: |
+            (
+              gateway:stream_late:ratio_rate1h > (14.4 * 0.05)
+                and
+              gateway:stream_late:ratio_rate5m > (14.4 * 0.05)
+                and
+              gateway:stream_late:increase1h >= 5
+            )
+              or
+            (
+              gateway:stream_late:ratio_rate6h > (6 * 0.05)
+                and
+              gateway:stream_late:ratio_rate30m > (6 * 0.05)
+                and
+              gateway:stream_late:increase6h >= 5
+            )
+          labels:
+            severity: critical
+            slo: stream-first-content
+          annotations:
+            summary: "Model {{ $labels.model }} is late with its first content on a large share of streams"
+            description: >-
+              Streams get their first content after 1.5 s, or their clients give up after waiting that long.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamfirstcontentburnfast
+
+        - alert: GatewayStreamFirstContentBurnSlow
+          expr: |
+            gateway:stream_late:ratio_rate3d > (1 * 0.05)
+              and
+            gateway:stream_late:ratio_rate6h > (1 * 0.05)
+              and
+            gateway:stream_late:increase3d >= 5
+          labels:
+            severity: warning
+            slo: stream-first-content
+          annotations:
+            summary: "Model {{ $labels.model }} is late with its first content more often than its monthly budget allows"
+            description: >-
+              Over three days, and still in the last six hours, more than 5% of streams had no content within 1.5 s.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamfirstcontentburnslow
+
+    # An objective whose series are missing evaluates to nothing, which looks exactly like an objective that is met.
+    # These three say so instead.
+    - name: gateway.stream.blind
+      rules:
+        # admission_mode_active is set once at process start, so it is present on any gateway that is scraped, with or without traffic.
+        # It carries no namespace here, because absent() has no series to take one from.
+        # A cluster that has these rules and deliberately no gateway fires this and should silence it.
+        - alert: GatewayStreamObjectiveNotMeasured
+          expr: absent(gpuaas_gateway_admission_mode_active)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No gateway metrics are being scraped, so no streaming objective is being measured"
+            description: >-
+              Prometheus has had no series from any gateway for five minutes. Either every gateway is down or the scrape is
+              broken, and the burn alerts stay silent in both cases.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamobjectivenotmeasured
+
+        # A gateway older than the outcome series, or one that renamed it, serves streams and reports no outcome.
+        - alert: GatewayStreamOutcomesMissing
+          expr: |
+            (sum by (namespace, model) (increase(gpuaas_gateway_time_to_first_content_seconds_count[10m])) > 0)
+              unless on (namespace, model)
+            sum by (namespace, model) (gpuaas_gateway_stream_outcomes_total)
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Model {{ $labels.model }} is streaming and none of its streams has an outcome"
+            description: >-
+              The gateway times first content for this model and exports no stream_outcomes_total for it, so the completion
+              objective reads nothing. The gateway may be older than these rules.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamoutcomesmissing
+
+        # unknown is outside the objective, so a model whose answers are all unknown has no objective at all.
+        - alert: GatewayStreamOutcomesUnknown
+          expr: |
+            gateway:stream_outcome:share_rate1h{outcome="unknown"} > 0.1
+              and on (namespace, model)
+            sum by (namespace, model) (increase(gpuaas_gateway_stream_outcomes_total{outcome="unknown"}[1h])) >= 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The gateway cannot tell how the streams of model {{ $labels.model }} end"
+            description: >-
+              More than a tenth of the requests that asked for a stream in the last hour were answered in a form the gateway
+              cannot follow to its end, compressed or not an event stream. They are in no objective.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamoutcomesunknown

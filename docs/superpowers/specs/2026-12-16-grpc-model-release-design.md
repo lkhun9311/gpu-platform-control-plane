@@ -439,5 +439,6 @@ sent only when the status changes; the run at `bb8929e1` held two states for the
 - Each poll checks the namespace rule before and after it reads the object, and each check lists the cluster's
   GPUQuotaPolicies; that is two lists per poll per stream, and one more read of the namespace to see whether it is
   being deleted, acceptable for a release pipeline and not for a dashboard of many streams.
-- The gRPC port is Basic authentication over plaintext; TLS and an OIDC identity are a separate change.
+- The gRPC port was Basic authentication over plaintext when this was written; TLS came with #963, and
+  `2026-12-23-grpc-identity-design.md` describes it.
 - The CI-driven release and rollback job of #944 is not built; this change is the API it would call.
