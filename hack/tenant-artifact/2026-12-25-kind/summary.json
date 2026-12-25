@@ -1,6 +1,6 @@
 {
-  "commit": "e37359be41f132545594d4ad4a6367e25b4fe030",
-  "cluster": "tenant-artifact-052710-1580827",
+  "commit": "281ac7888341a478d701d66b9c3acbb1e9b271d2",
+  "cluster": "tenant-artifact-060506-1946811",
   "checks": [
     {
       "name": "policy",
@@ -15,7 +15,7 @@
       "result": "pass",
       "facts": {
         "serve-a": {
-          "stored": "8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8",
+          "stored": "a07c28a5e446da0bec14b6ce712b6458d91e1e72bbe241e1f3e7cca7c84827dd",
           "outcome": {
             "download": {
               "exitCode": 0,
@@ -25,7 +25,7 @@
             "engine": {
               "files": {
                 "tokenizer/config.json": "04f703dbf68aaa495307915f0811232cd880ac03c1448ee1a1b2de66225198d4",
-                "weights": "8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8"
+                "weights": "a07c28a5e446da0bec14b6ce712b6458d91e1e72bbe241e1f3e7cca7c84827dd"
               },
               "writeError": "open /model/planted: read-only file system",
               "variables": [],
@@ -45,8 +45,8 @@
           },
           "pod": {
             "serviceAccount": "model-reader",
-            "initImage": "docker.io/library/import-2026-12-25@sha256:3086499470554f19d6a6d451ee074c36132f16b0b775d016cff2201dcb52e793",
-            "engineImage": "docker.io/library/import-2026-12-25@sha256:e10fda0eaf6d844747d78ce0028c91210428a0f7f23562d2f088acd9ebadbf6d",
+            "initImage": "docker.io/library/import-2026-12-25@sha256:f31bf233ef3551d2f20d25c44adef103b4483d124a4cb02ca5216442f9cedb6e",
+            "engineImage": "docker.io/library/import-2026-12-25@sha256:47db8b9458f1dc5b8b9c77f9c644ec074425f42e5fc94c5e447efa5971283629",
             "engineMounts": [
               {
                 "mountPath": "/model",
@@ -57,7 +57,7 @@
           }
         },
         "serve-b": {
-          "stored": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf",
+          "stored": "f8f7cd76ffa98e0b2323abdacc80e141db0a0939662adc9042783550bed8d7e1",
           "outcome": {
             "download": {
               "exitCode": 0,
@@ -67,7 +67,7 @@
             "engine": {
               "files": {
                 "tokenizer/config.json": "dd07811277c36035a1bc155829676801a8b7013036747937bd29d4106dae32ae",
-                "weights": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf"
+                "weights": "f8f7cd76ffa98e0b2323abdacc80e141db0a0939662adc9042783550bed8d7e1"
               },
               "writeError": "open /model/planted: read-only file system",
               "variables": [],
@@ -87,8 +87,8 @@
           },
           "pod": {
             "serviceAccount": "model-reader",
-            "initImage": "docker.io/library/import-2026-12-25@sha256:3086499470554f19d6a6d451ee074c36132f16b0b775d016cff2201dcb52e793",
-            "engineImage": "docker.io/library/import-2026-12-25@sha256:e10fda0eaf6d844747d78ce0028c91210428a0f7f23562d2f088acd9ebadbf6d",
+            "initImage": "docker.io/library/import-2026-12-25@sha256:f31bf233ef3551d2f20d25c44adef103b4483d124a4cb02ca5216442f9cedb6e",
+            "engineImage": "docker.io/library/import-2026-12-25@sha256:47db8b9458f1dc5b8b9c77f9c644ec074425f42e5fc94c5e447efa5971283629",
             "engineMounts": [
               {
                 "mountPath": "/model",
@@ -100,15 +100,15 @@
         },
         "sameImageHandedTheCredentials": {
           "variables": [
+            "AWS_REGION",
             "AWS_SECRET_ACCESS_KEY",
             "AWS_ACCESS_KEY_ID",
-            "AWS_ENDPOINT_URL_S3",
-            "AWS_REGION"
+            "AWS_ENDPOINT_URL_S3"
           ],
           "tokens": [
-            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_05_30_03.2511365882/ca.crt",
-            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_05_30_03.2511365882/namespace",
-            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_05_30_03.2511365882/token",
+            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_06_08_06.2338714715/ca.crt",
+            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_06_08_06.2338714715/namespace",
+            "/var/run/secrets/kubernetes.io/serviceaccount/..2026_12_25_06_08_06.2338714715/token",
             "/var/run/secrets/kubernetes.io/serviceaccount/..data",
             "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
             "/var/run/secrets/kubernetes.io/serviceaccount/namespace",
@@ -154,7 +154,7 @@
           "engine": {
             "files": {
               "tokenizer/config.json": "dd07811277c36035a1bc155829676801a8b7013036747937bd29d4106dae32ae",
-              "weights": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf"
+              "weights": "f8f7cd76ffa98e0b2323abdacc80e141db0a0939662adc9042783550bed8d7e1"
             },
             "writeError": "open /model/planted: read-only file system",
             "variables": [],
@@ -198,7 +198,7 @@
           "engine": {
             "files": {
               "tokenizer/config.json": "dd07811277c36035a1bc155829676801a8b7013036747937bd29d4106dae32ae",
-              "weights": "b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf"
+              "weights": "f8f7cd76ffa98e0b2323abdacc80e141db0a0939662adc9042783550bed8d7e1"
             },
             "writeError": "open /model/planted: read-only file system",
             "variables": [],
@@ -241,7 +241,7 @@
       "facts": {
         "download": {
           "exitCode": 1,
-          "message": "s3://models/serve-a/chat/r1/weights has SHA-256 b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf and SHA256SUMS lists 8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8"
+          "message": "s3://models/serve-a/chat/r1/weights has SHA-256 f8f7cd76ffa98e0b2323abdacc80e141db0a0939662adc9042783550bed8d7e1 and SHA256SUMS lists a07c28a5e446da0bec14b6ce712b6458d91e1e72bbe241e1f3e7cca7c84827dd"
         },
         "started": false,
         "engine": null,
@@ -251,7 +251,7 @@
           "available": {
             "status": "False",
             "reason": "ModelFetchFailed",
-            "message": "s3://models/serve-a/chat/r1/weights has SHA-256 b49dfa4df498d7ee118fee8370d39a860eca03258ed63c411ea7d51b5e525aaf and SHA256SUMS lists 8fc09ce7cfc12e1b78af88a98c96b1ac0af393f67e6ed5998601842ba61bfdd8"
+            "message": "s3://models/serve-a/chat/r1/weights has SHA-256 f8f7cd76ffa98e0b2323abdacc80e141db0a0939662adc9042783550bed8d7e1 and SHA256SUMS lists a07c28a5e446da0bec14b6ce712b6458d91e1e72bbe241e1f3e7cca7c84827dd"
           }
         }
       }
