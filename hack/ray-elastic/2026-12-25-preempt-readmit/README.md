@@ -106,3 +106,31 @@ The harness's readiness check applied an object that already existed unchanged, 
 It now makes a dry-run create, three times in a row. Nothing else that affects a repetition changed.
 
 The run is kept and is INCOMPLETE under section 5. The next run starts again from zero, needs 5 valid repetitions of each arm by itself, and alone decides the verdict.
+
+## 10. Result: MATTERS (2026-12-25)
+
+[`runs/20261225T075852Z`](runs/20261225T075852Z/result.md): 5 valid repetitions of each arm, none invalid. Every `fix` repetition passed and every `revert` repetition failed.
+All times and counts are in that generated table, and `test_score.py` recomputes it from the committed rows.
+
+- **H1 holds and H2 holds.** The real controllers produce the state #21619 builds by hand: 1 of 3 workers readmitted, a pending probe for 3, and a suspended RayJob.
+  Without the change the RayJob stayed suspended for the whole shortage while its slice held quota for a head and a worker, and ran nothing.
+  The time to new progress in `revert` is therefore set by the shortage chosen here, not by Kueue. In use it lasts as long as the shortage does.
+- **H3 holds.** With the change, the RayJob is unsuspended at once, but its driver starts only after the autoscaler has removed two idle running workers.
+- Both arms ended with the right total, resumed from the driver's own record, and left nothing behind.
+- By Kueue's accounting, quota was never above nominal. By bound Pods, it was, in every repetition, for about the 30 s termination grace period (finding 2).
+- The time from freed quota to three computing workers is not a comparison of the arms: they reach that point in different stages of the driver.
+
+### Two findings beside the question
+
+1. **An admitted RayJob does not start its driver until every desired worker is ready.**
+   KubeRay v1.8.0 `controllers/ray/rayjob_controller.go:216` waits for the state `ready`, which `raycluster_controller.go:2150-2152` sets only when all desired workers run and are ready.
+   With Kueue's partial admission the gated Pods count as desired. The autoscaler gets it out by chance: it removes only *running* idle workers, until the wish has shrunk to what was admitted.
+   Smallest reproduction: a RayJob with 2 workers, one of them held by a scheduling gate. No submitter Job is created.
+   Already open upstream as kuberay-project/kuberay#5605, for a job without autoscaling. Here an autoscaled one meets it.
+2. **Kueue gives the quota away while the old Ray Pods still run.**
+   `pkg/controller/jobs/rayjob/rayjob_controller.go:125-128` treats `Suspended` as having no running Pods, and `pkg/controller/jobframework/reconciler.go:801` then releases the quota.
+   KubeRay reports `Suspended` once the RayCluster object is gone (`rayjob_controller.go:806-833`), and its Pods are garbage collected after that.
+   Smallest reproduction: preempt any running RayJob whose Pods take their grace period to stop, and compare the preemptor's admission with the last old Pod's deletion.
+   Upstream is discussing it for all integrations in kubernetes-sigs/kueue#16027 and #13308.
+
+Not run: the first finding with KubeRay's other submission modes, with autoscaling off, or with `waitForPodsReady`, which reads the same state and might evict the job while it waits.
