@@ -22,6 +22,11 @@ WORK=${WORK:-${TMPDIR:-/tmp}/ray-elastic}
 # The build changes directory, so a relative path would name another folder there.
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
+# The runner deletes and resets folders in here, so it takes an empty folder or one it marked itself, never a project's.
+if [ ! -e "$WORK/.ray-elastic-work" ]; then
+  [ -z "$(ls -A "$WORK")" ] || { echo "refuse: WORK=$WORK holds files this runner did not make" >&2; exit 1; }
+  touch "$WORK/.ray-elastic-work"
+fi
 KCFG=$WORK/kubeconfig-$CLUSTER
 
 KUEUE_REPO=https://github.com/kubernetes-sigs/kueue

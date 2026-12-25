@@ -133,10 +133,10 @@ def score_rep(meta, rows, marks, progress, left):
     # Setup: the autoscaler, and not this harness, lowers the first RayCluster to one worker.
     clusters = [(t, r["type"], r["obj"]) for r in rows if r["kind"] == "rayclusters" and "obj" in r for t in [r["t"]]]
     uids = list(dict.fromkeys(o["uid"] for _, _, o in clusters))
-    sizes = [(t, o["workerGroups"][0]["replicas"]) for t, _, o in clusters if o["uid"] == uids[0]] if uids else []
-    before = [n for t, n in sizes if t < at.get("keep-admitted", 0)]
+    early = [o for t, _, o in clusters if o["uid"] == uids[0] and t < at.get("keep-admitted", 0)]
+    before = [o["workerGroups"][0]["replicas"] for o in early]
     # The autoscaler is the only client that writes the RayCluster over plain HTTP, and its writes carry that manager.
-    autoscaled = any(AUTOSCALER in (o.get("managers") or []) for _, _, o in clusters)
+    autoscaled = any(AUTOSCALER in (o.get("managers") or []) for o in early)
     if not before or before[0] != SPEC_WORKERS or before[-1] != MIN_WORKERS or not autoscaled:
         bad.append("the autoscaler did not scale the first RayCluster from 3 to 1 before the other Jobs came")
 

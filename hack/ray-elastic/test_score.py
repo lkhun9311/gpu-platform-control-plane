@@ -228,6 +228,16 @@ class Invalid(unittest.TestCase):
                 r["obj"]["managers"] = ["kuberay-operator"]
         self.reason(rep, "did not scale")
 
+    def test_the_autoscaler_writing_only_another_cluster_or_too_late(self):
+        rep = passing()
+        for r in rep[1]:
+            if r["kind"] == "rayclusters" and r.get("obj", {}).get("uid") == "c1":
+                r["obj"]["managers"] = ["kuberay-operator"]
+        self.reason(rep, "did not scale")
+        late = cluster("c1", 1)
+        rep[1].insert(next(i for i, r in enumerate(rep[1]) if r["t"] == 60), {"t": 55, "kind": "rayclusters", "type": "MODIFIED", "obj": late})
+        self.reason(rep, "did not scale")
+
     def test_an_eviction_that_is_not_a_preemption(self):
         rep = passing()
         for r in rep[1]:
