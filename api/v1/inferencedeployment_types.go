@@ -43,7 +43,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.routing) || self.routing.policy != 'PendingPrefill'",message="replicasOwner External refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and an autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.routing) || self.routing.policy != 'PendingPrefill'",message="autoscaling refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and the autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.gpuCount == 1",message="spec.engine requires gpuCount 1: its only profile is one engine on one A10G"
-// +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$')",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$') || (has(self.engine.vllm) && has(self.model.manifestSHA256))",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>, or for engine.vllm s3://<bucket>/<path> with model.manifestSHA256"
+// +kubebuilder:validation:XValidation:rule="!has(self.model.manifestSHA256) || !has(self.backend) || self.backend != 'KServe'",message="model.manifestSHA256 refuses backend KServe: the predictor is not rendered with the container that downloads the model"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release == 'v0.27.1' && self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')) || (self.engine.vllm.experimental.release == 'v0.32.0' && self.image.endsWith('@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34')))",message="engine.vllm.experimental requires spec.image pinned to the digest reviewed for its release, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
@@ -395,6 +396,7 @@ type VLLMEngine struct {
 	Profile string `json:"profile"`
 
 	// modelRevision pins the model and tokenizer to a Hub commit, as the admission sessions' engine validator required.
+	// With model.manifestSHA256 the engine loads a directory, which has no revision: the manifest is the pin, and this only records the commit the files were copied from.
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{40}$`
 	// +required
 	ModelRevision string `json:"modelRevision"`
@@ -450,6 +452,7 @@ type InferenceAdmissionStatus struct {
 }
 
 // InferenceModel identifies the model to serve.
+// +kubebuilder:validation:XValidation:rule="!has(self.manifestSHA256) || self.storageUri.matches('^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[A-Za-z0-9_-][A-Za-z0-9._=-]*)+$')",message="model.manifestSHA256 requires model.storageUri of the form s3://<bucket>/<path>, with no empty part and none that begins with a dot"
 type InferenceModel struct {
 	// name is the logical model name.
 	// +required
@@ -458,6 +461,16 @@ type InferenceModel struct {
 	// storageUri is where the model weights live (e.g. "s3://bucket/model", "pvc://claim/path").
 	// +required
 	StorageURI string `json:"storageUri"`
+
+	// manifestSHA256 asks the platform to download the model, and pins every file of it.
+	// It is the SHA-256 of the object SHA256SUMS under storageUri, which lists the model's files in the format sha256sum writes.
+	// storageUri is then s3://<bucket>/<path>, a directory in the platform's object store.
+	// An init container of the platform's reads it with the namespace's model-reader credential, and the engine gets the checked files read-only and never the credential.
+	// Without it an s3:// address is handed to the container as it is, with no credential from the platform.
+	// docs/22_MODEL_ARTIFACT_ACCESS.md says who holds what.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
+	// +optional
+	ManifestSHA256 string `json:"manifestSHA256,omitempty"`
 }
 
 // InferenceDeploymentStatus defines the observed state of InferenceDeployment.

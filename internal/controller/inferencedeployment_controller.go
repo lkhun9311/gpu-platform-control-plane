@@ -80,6 +80,9 @@ type InferenceDeploymentReconciler struct {
 	// Even when set, a namespace gets the directory only as engineCacheFor allows.
 	EngineWeightCacheDir string
 
+	// ModelFetchImage is the platform's model downloader; empty refuses every deployment that asks for a download.
+	ModelFetchImage string
+
 	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
 	EndpointPickerImage string
 
@@ -213,6 +216,10 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		return r.refuse(ctx, infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 
+	if res, refused, err := r.refuseModelFetch(ctx, infd, svcConflict); refused || err != nil {
+		return res, err
+	}
+
 	// Resolved before the mutation rather than inside it, because CreateOrUpdate's callback runs more than
 	// once on conflict and a List per attempt would multiply reads for an answer that cannot change mid-call.
 	queue, claimants, err := r.servingQueue(ctx, infd.Namespace)
@@ -247,6 +254,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		func(d *appsv1.Deployment, _ bool) {
 			r.mutateDeployment(infd, d, queue, cache)
 			writeContainerDefaults(d.Spec.Template.Spec.Containers)
+			writeContainerDefaults(d.Spec.Template.Spec.InitContainers)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
@@ -277,6 +285,10 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
 
 	phase, cond := computeInfDPhase(infd, dep)
+	phase, cond, requeue, err = r.reportModelFetch(ctx, infd, dep, phase, cond, requeue)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	desired := infd.Status.DeepCopy()
 	desired.Phase = phase
 	desired.ReadyReplicas = dep.Status.ReadyReplicas
@@ -562,6 +574,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 		if !mutateEngineDeployment(infd, dep, cache) {
 			panic(fmt.Sprintf("vLLM profile %q passed the CRD validation and has no rendering", infd.Spec.Engine.VLLM.Profile))
 		}
+		r.setModelFetch(infd, dep)
 		applyDrain(infd, dep)
 		return
 	}
@@ -570,7 +583,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	container := corev1.Container{
 		Name:  "server",
 		Image: infd.Spec.Image,
-		Args:  []string{"--model", infd.Spec.Model.Name, "--model-path", infd.Spec.Model.StorageURI},
+		Args:  []string{"--model", infd.Spec.Model.Name, "--model-path", enginePath(infd)},
 		Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: port}},
 		ReadinessProbe: &corev1.Probe{
 			HTTPGet: &corev1.HTTPGetAction{Path: "/health", Port: intstr.FromString("http")}},
@@ -585,6 +598,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 		}
 	}
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
+	r.setModelFetch(infd, dep)
 	applyDrain(infd, dep)
 }
 
