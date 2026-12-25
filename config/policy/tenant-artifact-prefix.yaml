@@ -1,0 +1,48 @@
+# In a tenant's namespace, a model in the object store is one under that tenant's own prefix, s3://<bucket>/<tenant>/.
+#
+# This is the second layer and not the boundary: what an engine can read is decided by the store, from the credential of the tenant's model reader (docs/22_MODEL_ARTIFACT_ACCESS.md).
+# It tells the author at once what the store would otherwise tell a failing download, and it stands where a credential was given too much.
+# It says nothing about addresses the store does not serve, such as the Hub's, which no credential of the platform's is used for.
+#
+# A tenant is the one named on its namespace, which only administrators write.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-artifact-prefix
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: platform.lkhun9311.github.io/tenant, operator: Exists}
+    resourceRules:
+      - apiGroups: ["platform.lkhun9311.github.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["inferencedeployments"]
+  matchConditions:
+    # An update that leaves the address alone is not judged, because the garbage collector's are among them: refused, they would hold an object from before the policy, or its owner, in deletion forever.
+    - name: the-address-is-new
+      expression: "request.operation == 'CREATE' || object.spec.model.storageUri != oldObject.spec.model.storageUri"
+    - name: in-the-object-store
+      expression: "object.spec.model.storageUri.lowerAscii().startsWith('s3://')"
+  variables:
+    - name: tenant
+      expression: "namespaceObject.metadata.labels['platform.lkhun9311.github.io/tenant']"
+    # The scheme, an empty part, the bucket, and then the key.
+    - name: parts
+      expression: "object.spec.model.storageUri.split('/')"
+  validations:
+    # A key has no parent directories, but a client that tidies the address before it asks would make one of '..'.
+    - expression: "variables.parts.size() > 4 && variables.parts[2] != '' && variables.parts[3] == variables.tenant && variables.parts[4] != '' && !variables.parts.exists(p, p == '..' || p == '.')"
+      messageExpression: "'spec.model.storageUri must be under s3://<bucket>/' + variables.tenant + '/, the only models this tenant can read'"
+      # Invalid and not Forbidden, so a release through the control API is answered as a bad request and not as a fault of the API.
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-artifact-prefix
+spec:
+  policyName: tenant-artifact-prefix
+  validationActions: ["Deny"]

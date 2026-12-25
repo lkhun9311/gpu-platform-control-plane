@@ -5,3 +5,4 @@ resources:
 - tenant-claim-binding.yaml
 - tenant-pool-ownership.yaml
 - release-owned-fields.yaml
+- tenant-artifact-prefix.yaml

@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OneServiceAccount",
+      "Effect": "Allow",
+      "Principal": {"Federated": "__OIDC_PROVIDER_ARN__"},
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "__OIDC_PROVIDER__:sub": "system:serviceaccount:__NAMESPACE__:model-reader",
+          "__OIDC_PROVIDER__:aud": "sts.amazonaws.com"
+        }
+      }
+    }
+  ]
+}
