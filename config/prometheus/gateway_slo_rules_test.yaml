@@ -1,0 +1,409 @@
+# promtool unit tests for the streaming objectives in gateway_slo_rules.yaml, run by hack/check-gateway-monitoring.sh.
+#
+# A minute is one step, and most cases run six hours of healthy traffic first.
+# Without that history a 6h window holds only the incident, and the case would show the window's youth rather than the rule.
+#
+# "a+bxn" is n+1 samples, so each phase below begins one step after the phase before it ended.
+rule_files:
+  - gateway_slo_rules.groups.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Half of the streams are cut after their first token for 40 minutes, from 6h40m.
+  # Status codes would show nothing: every one of these requests was a 200.
+  - name: an outage of cut streams pages, by the 1h and 5m pair, and stops when it ends
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+60x399 23970+30x39 25200+60x120'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="cut_after_content"}'
+        values: '0x399 30+30x39 1200x120'
+      # A busy healthy model in the same namespace must neither page nor dilute the broken one.
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="busy",outcome="complete"}'
+        values: '0+6000x560'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="busy",outcome="cut_after_content"}'
+        values: '0x560'
+      # The same model name in another namespace is another deployment.
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw2",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+60x560'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw2",pod="g0",tenant="a",model="m",outcome="cut_after_content"}'
+        values: '0x560'
+    alert_rule_test:
+      - {eval_time: 398m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      # Five minutes in, the 5m window is over the bar and the 1h window is not.
+      - {eval_time: 405m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - eval_time: 420m
+        alertname: GatewayStreamLossBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: stream-completion, namespace: gw, model: m}
+            exp_annotations: &lossFast
+              summary: "Model m is losing streams fast enough to spend its monthly budget in days"
+              description: >-
+                Streams are being cut, ending in an engine error or failing outright. A cut stream has already sent its 200, so no status code shows it.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamlossburnfast
+      # Recovered: the 1h window still holds the outage and the 5m window does not.
+      - {eval_time: 447m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+    promql_expr_test:
+      - expr: gateway:stream_lost:ratio_rate1h{namespace="gw",model="m"} > bool 0.144
+        eval_time: 447m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m"}', value: 1}
+
+  # Every kind of loss counts, summed over tenants and replicas.
+  # Each is 3% of the traffic, so no single one reaches 6 times the budget and all four together, 12%, do.
+  - name: the four kinds of loss add up, and the 6h and 30m pair pages on a steady 12 percent
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+88x480 42340+100x50'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="cut_after_content"}'
+        values: '0+3x480 1440x50'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g1",tenant="a",model="m",outcome="cut_before_content"}'
+        values: '0+3x480 1440x50'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="b",model="m",outcome="engine_error"}'
+        values: '0+3x480 1440x50'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g1",tenant="b",model="m",outcome="failed"}'
+        values: '0+3x480 1440x50'
+    alert_rule_test:
+      - eval_time: 480m
+        alertname: GatewayStreamLossBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: stream-completion, namespace: gw, model: m}
+            exp_annotations: *lossFast
+      # Ended 45 minutes ago: the 6h window is still over the bar and the 30m window is not.
+      - {eval_time: 526m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+    promql_expr_test:
+      - expr: round(gateway:stream_lost:ratio_rate1h, 0.0001)
+        eval_time: 480m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m"}', value: 0.12}
+      - expr: gateway:stream_lost:ratio_rate6h > bool 0.06
+        eval_time: 526m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m"}', value: 1}
+
+  # Two percent lost, steadily, for three days: twice the budget's pace.
+  - name: a slow leak is caught by the slow alert and by nothing else
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+98x4400 431200+100x400'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="cut_after_content"}'
+        values: '0+2x4400 8800x400'
+      # Half a percent is inside the budget.
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="within",outcome="complete"}'
+        values: '0+199x4800'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="within",outcome="cut_after_content"}'
+        values: '0+1x4800'
+    alert_rule_test:
+      - {eval_time: 4380m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - eval_time: 4380m
+        alertname: GatewayStreamLossBurnSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, slo: stream-completion, namespace: gw, model: m}
+            exp_annotations:
+              summary: "Model m is losing streams faster than its monthly budget allows"
+              description: >-
+                Over three days, and still in the last six hours, more than 1% of counted streams were lost. It is too slow to page and will spend the budget if it goes on.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamlossburnslow
+      # Fixed: the three days are still over the bar, and the last six hours are clean.
+      - {eval_time: 4790m, alertname: GatewayStreamLossBurnSlow, exp_alerts: []}
+
+  # Everything fails for two minutes, 120 streams, then recovers.
+  - name: a short spike wakes nobody
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+60x399 23940x1 24000+60x60'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="failed"}'
+        values: '0x399 60 120 120x60'
+    alert_rule_test:
+      - {eval_time: 401m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - {eval_time: 403m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - {eval_time: 430m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - {eval_time: 430m, alertname: GatewayStreamLossBurnSlow, exp_alerts: []}
+    promql_expr_test:
+      # The spike was there to be seen: the 5m window is over the page's bar by itself.
+      - expr: gateway:stream_lost:ratio_rate5m > bool 0.144
+        eval_time: 402m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m"}', value: 1}
+
+  # A gateway that served and lost streams, then got no traffic for longer than every window but the last.
+  - name: no traffic is not measured, neither as healthy nor as broken
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_admission_mode_active{namespace="gw",pod="g0",mode="off"}'
+        values: '1x460'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '100x460'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="failed"}'
+        values: '50x460'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
+        values: '0x460'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+        values: '100x460'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+        values: '10x460'
+    alert_rule_test:
+      - {eval_time: 450m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - {eval_time: 450m, alertname: GatewayStreamLossBurnSlow, exp_alerts: []}
+      - {eval_time: 450m, alertname: GatewayStreamFirstContentBurnFast, exp_alerts: []}
+      - {eval_time: 450m, alertname: GatewayStreamFirstContentBurnSlow, exp_alerts: []}
+      # The gateway is there and idle, so nothing is missing either.
+      - {eval_time: 450m, alertname: GatewayStreamObjectiveNotMeasured, exp_alerts: []}
+      - {eval_time: 450m, alertname: GatewayStreamOutcomesMissing, exp_alerts: []}
+      - {eval_time: 450m, alertname: GatewayStreamOutcomesUnknown, exp_alerts: []}
+    promql_expr_test:
+      # No sample at all: a 0 here would be drawn as a perfect hour.
+      - {expr: '{__name__=~"gateway:stream_(lost|late):ratio_rate.*"}', eval_time: 450m, exp_samples: []}
+      - {expr: 'gateway:stream_outcome:share_rate1h', eval_time: 450m, exp_samples: []}
+
+  # Low traffic: "one" loses its only stream of the hour, and "dead" loses one every ten minutes, which is all it gets.
+  - name: one lost stream on a quiet model wakes nobody, and a quiet model that loses everything still pages
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="one",outcome="complete"}'
+        values: '0x120'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="one",outcome="failed"}'
+        values: '0x29 1x90'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="dead",outcome="complete"}'
+        values: '0x120'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="dead",outcome="failed"}'
+        values: '0x9 1x9 2x9 3x9 4x9 5x9 6x9 7x9 8x9 9x9 10x20'
+    alert_rule_test:
+      - {eval_time: 32m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - {eval_time: 32m, alertname: GatewayStreamLossBurnSlow, exp_alerts: []}
+      - eval_time: 72m
+        alertname: GatewayStreamLossBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: stream-completion, namespace: gw, model: dead}
+            exp_annotations:
+              summary: "Model dead is losing streams fast enough to spend its monthly budget in days"
+              description: >-
+                Streams are being cut, ending in an engine error or failing outright. A cut stream has already sent its 200, so no status code shows it.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamlossburnfast
+    promql_expr_test:
+      # The quiet model's ratio is 100%, so only the count is what kept it silent.
+      - expr: gateway:stream_lost:ratio_rate1h{model="one"}
+        eval_time: 32m
+        exp_samples:
+          - {labels: 'gateway:stream_lost:ratio_rate1h{namespace="gw", model="one"}', value: 1}
+
+  # Refusals, callers' own errors and clients that left are nine tenths of the traffic, and the one loss in 250 is measured over the rest.
+  # They are not hidden either: the share says how much of the traffic is outside the objective.
+  - name: excluded outcomes move neither objective and stay visible as a share
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+249x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="failed"}'
+        values: '0+1x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="refused"}'
+        values: '0+1250x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="caller_error"}'
+        values: '0+500x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left"}'
+        values: '0+500x100'
+    alert_rule_test:
+      - {eval_time: 90m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+      - {eval_time: 90m, alertname: GatewayStreamLossBurnSlow, exp_alerts: []}
+    promql_expr_test:
+      - expr: round(gateway:stream_lost:ratio_rate1h, 0.0001)
+        eval_time: 90m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m"}', value: 0.004}
+      - expr: round(gateway:stream_outcome:share_rate1h{outcome="refused"}, 0.01)
+        eval_time: 90m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m", outcome="refused"}', value: 0.5}
+
+  # First content: "slow" has 80% of its streams over 1.5 s.
+  # "given-up" has every timed stream on time, and as many clients again that left after 1.5 s with nothing.
+  # "ok" is late on 4%, inside the 5% budget.
+  - name: late first content pages, and so do clients that gave up waiting for it
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="slow"}'
+        values: '0+100x100'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="slow",le="1.5"}'
+        values: '0+20x100'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="slow",le="2.5"}'
+        values: '0+100x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="slow",outcome="client_left_late"}'
+        values: '0x100'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="given-up"}'
+        values: '0+50x100'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="given-up",le="1.5"}'
+        values: '0+50x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="given-up",outcome="client_left_late"}'
+        values: '0+50x100'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="ok"}'
+        values: '0+100x100'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="ok",le="1.5"}'
+        values: '0+96x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="ok",outcome="client_left_late"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: GatewayStreamFirstContentBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: stream-first-content, namespace: gw, model: slow}
+            exp_annotations:
+              summary: "Model slow is late with its first content on a large share of streams"
+              description: "Streams get their first content after 1.5 s, or their clients give up after waiting that long."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamfirstcontentburnfast
+          - exp_labels: {severity: critical, slo: stream-first-content, namespace: gw, model: given-up}
+            exp_annotations:
+              summary: "Model given-up is late with its first content on a large share of streams"
+              description: "Streams get their first content after 1.5 s, or their clients give up after waiting that long."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamfirstcontentburnfast
+      # A client that gave up is not a lost stream as well.
+      - {eval_time: 90m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
+    promql_expr_test:
+      - expr: round(gateway:stream_late:ratio_rate1h, 0.001)
+        eval_time: 90m
+        exp_samples:
+          - {labels: '{namespace="gw", model="slow"}', value: 0.8}
+          - {labels: '{namespace="gw", model="given-up"}', value: 0.5}
+          - {labels: '{namespace="gw", model="ok"}', value: 0.04}
+
+  # One late stream out of one.
+  - name: one late stream on a quiet model wakes nobody
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+        values: '0x29 1x90'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+        values: '0x120'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
+        values: '0x120'
+    alert_rule_test:
+      - {eval_time: 32m, alertname: GatewayStreamFirstContentBurnFast, exp_alerts: []}
+      - {eval_time: 32m, alertname: GatewayStreamFirstContentBurnSlow, exp_alerts: []}
+    promql_expr_test:
+      - expr: gateway:stream_late:ratio_rate1h
+        eval_time: 32m
+        exp_samples:
+          - {labels: 'gateway:stream_late:ratio_rate1h{namespace="gw", model="m"}', value: 1}
+
+  # Late for an hour after six healthy hours, then on time again.
+  - name: a first-content page stops when content is on time again
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+        values: '0+100x560'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+        values: '0+100x400 40000x59 40100+100x100'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
+        values: '0x560'
+    alert_rule_test:
+      # Ten minutes in, 17% of the hour is late, and the page needs 72%.
+      - {eval_time: 410m, alertname: GatewayStreamFirstContentBurnFast, exp_alerts: []}
+      - eval_time: 455m
+        alertname: GatewayStreamFirstContentBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: stream-first-content, namespace: gw, model: m}
+            exp_annotations:
+              summary: "Model m is late with its first content on a large share of streams"
+              description: "Streams get their first content after 1.5 s, or their clients give up after waiting that long."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamfirstcontentburnfast
+      - {eval_time: 467m, alertname: GatewayStreamFirstContentBurnFast, exp_alerts: []}
+    promql_expr_test:
+      # The hour is still over the bar, so only the 5m window stopped it.
+      - expr: gateway:stream_late:ratio_rate1h > bool 0.72
+        eval_time: 467m
+        exp_samples:
+          - {labels: '{namespace="gw", model="m"}', value: 1}
+
+  # Eight percent late for three days is a burn of 1.6.
+  - name: first content that is a little late for days is a ticket and not a page
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+        values: '0+100x4400'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+        values: '0+92x4400'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
+        values: '0x4400'
+    alert_rule_test:
+      - {eval_time: 4380m, alertname: GatewayStreamFirstContentBurnFast, exp_alerts: []}
+      - eval_time: 4380m
+        alertname: GatewayStreamFirstContentBurnSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, slo: stream-first-content, namespace: gw, model: m}
+            exp_annotations:
+              summary: "Model m is late with its first content more often than its monthly budget allows"
+              description: "Over three days, and still in the last six hours, more than 5% of streams had no content within 1.5 s."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamfirstcontentburnslow
+
+  # The gateway disappears after half an hour: every series ends, and the burn rules have nothing to read.
+  - name: a gateway that stops being scraped is reported and not read as healthy
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_admission_mode_active{namespace="gw",pod="g0",mode="off"}'
+        values: '1x30 stale'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="complete"}'
+        values: '0+60x30 stale'
+    alert_rule_test:
+      - {eval_time: 29m, alertname: GatewayStreamObjectiveNotMeasured, exp_alerts: []}
+      # A restart shorter than five minutes is not reported.
+      - {eval_time: 34m, alertname: GatewayStreamObjectiveNotMeasured, exp_alerts: []}
+      - eval_time: 40m
+        alertname: GatewayStreamObjectiveNotMeasured
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No gateway metrics are being scraped, so no streaming objective is being measured"
+              description: >-
+                Prometheus has had no series from any gateway for five minutes. Either every gateway is down or the scrape is
+                broken, and the burn alerts stay silent in both cases.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamobjectivenotmeasured
+
+  # "old" streams through a gateway without the outcome series, beside "new", whose gateway has it.
+  - name: streams without outcomes are reported
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="old"}'
+        values: '0+10x60'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g1",tenant="a",model="new"}'
+        values: '0+10x60'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g1",tenant="a",model="new",outcome="complete"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: GatewayStreamOutcomesMissing, exp_alerts: []}
+      - eval_time: 30m
+        alertname: GatewayStreamOutcomesMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, model: old}
+            exp_annotations:
+              summary: "Model old is streaming and none of its streams has an outcome"
+              description: >-
+                The gateway times first content for this model and exports no stream_outcomes_total for it, so the completion
+                objective reads nothing. The gateway may be older than these rules.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamoutcomesmissing
+
+  # Every answer of "opaque" is one the gateway cannot follow; "mostly" has 5% of them, and "single" has one in total.
+  - name: streams whose end the gateway cannot see are reported
+    interval: 1m
+    input_series:
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="opaque",outcome="unknown"}'
+        values: '0+10x90'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="mostly",outcome="complete"}'
+        values: '0+95x90'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="mostly",outcome="unknown"}'
+        values: '0+5x90'
+      - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="single",outcome="unknown"}'
+        values: '0x59 1x30'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: GatewayStreamOutcomesUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, model: opaque, outcome: unknown}
+            exp_annotations:
+              summary: "The gateway cannot tell how the streams of model opaque end"
+              description: >-
+                More than a tenth of the requests that asked for a stream in the last hour were answered in a form the gateway
+                cannot follow to its end, compressed or not an event stream. They are in no objective.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaystreamoutcomesunknown
