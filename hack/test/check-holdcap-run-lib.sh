@@ -683,15 +683,24 @@ else
 fi
 
 # The sampler's grants live in the serving and gateway namespaces, which the study does not delete, so release removes them.
-if grep -q -- "-n serve-a delete rolebinding,role holdcap-sampler" "$work/kubectl-calls" &&
-  grep -q -- "-n gpu-platform-control-plane-system delete rolebinding,role holdcap-sampler" "$work/kubectl-calls"; then
+if grep -q -- "-n serve-a delete rolebinding,role -l holdcap-run=mine" "$work/kubectl-calls" &&
+  grep -q -- "-n gpu-platform-control-plane-system delete rolebinding,role -l holdcap-run=mine" "$work/kubectl-calls"; then
   ok "release_collector removes the sampler's Roles in both namespaces"
 else
-  bad "release_collector left the sampler's Roles: $(grep holdcap-sampler "$work/kubectl-calls")"
+  bad "release_collector left the sampler's Roles: $(grep rolebinding "$work/kubectl-calls")"
+fi
+
+# Every object of the grant carries this run's label and is created, not applied, so the removal above reaches no other run's.
+grant="$(sed -n '/^cat <<EOF | k .* "sampler account/,/^EOF$/p' hack/eks-serve/holdcap-study/run.sh)"
+if [[ "$grant" == 'cat <<EOF | k create -f -'* ]] && (($(grep -c '^kind:' <<<"$grant") == 5)) &&
+  (($(grep -cF '  labels: {holdcap-run: "$COLLECTOR_RUN"}' <<<"$grant") == 5)); then
+  ok "the sampler's account and Roles are created under this run's label"
+else
+  bad "the sampler's grant is not all this run's: $(grep -E '^(cat|kind|  labels)' <<<"$grant")"
 fi
 
 # The account goes too, so a binding left behind names no one; the stub fails every delete, which must be said aloud.
-if grep -q -- "-n holdcap-study delete serviceaccount holdcap-sampler" "$work/kubectl-calls"; then
+if grep -q -- "-n holdcap-study delete serviceaccount -l holdcap-run=mine" "$work/kubectl-calls"; then
   ok "release_collector deletes the sampler's account"
 else
   bad "release_collector leaves the sampler's account"

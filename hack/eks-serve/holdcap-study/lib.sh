@@ -408,10 +408,10 @@ release_collector() {
   # Deleting the account as well means a binding left behind names no one, so no later Pod in that namespace can use it.
   # A failed deletion is said where the operator sees it, not only in run.log, since it leaves a read grant behind.
   for ns in "$SERVE_NS" "$GW_NS"; do
-    kubectl --context "$CONTEXT" --request-timeout=30s -n "$ns" delete rolebinding,role holdcap-sampler \
+    kubectl --context "$CONTEXT" --request-timeout=30s -n "$ns" delete rolebinding,role -l "holdcap-run=$COLLECTOR_RUN" \
       --ignore-not-found >>"$OUT/run.log" 2>&1 || left+=" Role and RoleBinding holdcap-sampler in $ns;"
   done
-  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete serviceaccount holdcap-sampler \
+  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete serviceaccount -l "holdcap-run=$COLLECTOR_RUN" \
     --ignore-not-found >>"$OUT/run.log" 2>&1 || left+=" ServiceAccount holdcap-sampler in $COLLECTOR_NS;"
   if [[ -n "$left" ]]; then
     echo "WARNING: the study could not delete:$left delete them by hand" | tee -a "$OUT/run.log" "$OUT/RELEASE-INCOMPLETE" >&2

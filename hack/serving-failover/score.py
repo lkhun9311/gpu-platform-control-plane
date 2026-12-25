@@ -221,10 +221,10 @@ class Rep:
                 return r
         return None
 
-    def bound_to(self, node, after, old_uid):
-        """Engine Pods other than the old one that were placed on node after the injection."""
+    def bound_to(self, node, after, until, old_uid):
+        """Engine Pods other than the old one that were placed on node while the fault was on it."""
         return sorted({r["name"] for r in self.engine_pods()
-                       if r["t"] >= after and r["uid"] != old_uid and r["node"] == node})
+                       if after <= r["t"] <= until and r["uid"] != old_uid and r["node"] == node})
 
     def displaced_at(self, node):
         for r in events(self.w["nodehealth"]):
@@ -274,7 +274,7 @@ class Rep:
             return {**res, "verdict": "FAIL", "why": f"P2 the old engine Pod did not leave within {MOVE_BOUND_S} s"}
         if new is None or new["t"] - t0 > MOVE_BOUND_S:
             return {**res, "verdict": "FAIL", "why": "P2 no new engine became Ready on the other node in time"}
-        strays = self.bound_to(m["faulted"], t0, old["uid"])
+        strays = self.bound_to(m["faulted"], t0, m["t_clear0"] or m["t_window_end"], old["uid"])
         if strays:
             return {**res, "verdict": "FAIL", "why": f"P2 Pods were placed on the faulted node while it was tainted: {strays}"}
         res["displaced_s"] = None if self.displaced_at(m["faulted"]) is None else round(self.displaced_at(m["faulted"]) - t0, 3)
