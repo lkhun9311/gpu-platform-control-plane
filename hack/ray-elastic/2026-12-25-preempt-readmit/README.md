@@ -135,9 +135,9 @@ All times and counts are in that generated table, and `test_score.py` recomputes
 
 Not run: the first finding with KubeRay's other submission modes, with autoscaling off, or with `waitForPodsReady`, which reads the same state and might evict the job while it waits.
 
-## 11. After the result: eight defects three reviews found (2026-12-25)
+## 11. After the result: ten defects four reviews found (2026-12-25)
 
-The scorer and the runner were changed after the counted run, and both kept runs were scored again. No verdict and no number changed.
+The scorer and the runner were changed after the counted run, and both kept runs were scored again. No verdict changed, and two times moved by 0.1 s.
 
 - The scorer took progress of any attempt after the first, although section 5 names the second. It now takes the second only. No repetition had a third before the quota was freed.
 - A worker deleted while it was still starting counted as a removed running worker. It now has to have been seen running.
@@ -147,3 +147,5 @@ The scorer and the runner were changed after the counted run, and both kept runs
 - `WORK` could name any folder, and the runner deletes inside it. It now takes an empty folder or one it marked itself.
 - A watch that started and brought no Pod made the scorer fail for the whole run. That repetition is now invalid.
 - The runner counted the start lines of its watches and not the watches, so one that reconnected could stand in for one that never started.
+- Quota counted as free when the runner asked for the deletion, 0.013 to 0.047 s before Kueue released it. The release itself is read now. No task finished in between.
+- A RayJob watch that went quiet would have read as a job that stayed suspended. A repetition in which the suspension was not seen is now invalid.

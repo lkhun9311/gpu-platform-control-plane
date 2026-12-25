@@ -17,9 +17,9 @@ Verdict: **MATTERS**
 | readmission to the driver's start, s | 170.9 (170.6 to 173.8, n=5) | 323.4 (321.9 to 337.2, n=5) |
 | running workers the autoscaler removed before that | 2 (2 to 2, n=5) | 0 (0 to 0, n=5) |
 | old Ray Pods still there after their quota was given away, s | 30.5 (30.3 to 30.6, n=5) | 30.6 (30.4 to 31.0, n=5) |
-| quota held by a suspended RayJob, s | 0.0 (0.0 to 0.1, n=5) | 300.3 (300.2 to 300.6, n=5) |
+| quota held by a suspended RayJob, s | 0.0 (0.0 to 0.1, n=5) | 300.4 (300.2 to 300.6, n=5) |
 | tasks finished while quota was short | 36 (34 to 37, n=5) | 0 (0 to 0, n=5) |
-| quota freed to a 3-worker slice admitted, s | 40.9 (35.9 to 53.1, n=5) | 1.0 (1.0 to 1.1, n=5) |
+| quota freed to a 3-worker slice admitted, s | 40.8 (35.9 to 53.0, n=5) | 1.0 (1.0 to 1.0, n=5) |
 | quota freed to three workers computing, s | 52.3 (47.2 to 64.3, n=5) | 203.6 (197.8 to 229.8, n=5) |
 | tasks already done when the driver restarted | 46 (43 to 48, n=5) | 47 (43 to 48, n=5) |
 | tasks recorded twice | 0 (0 to 0, n=5) | 0 (0 to 0, n=5) |

@@ -49,6 +49,14 @@ def task(i, t, attempt, node="a"):
     return {"ev": "task", "i": i, "t": t, "t0": t - 1, "attempt": attempt, "node": node, "primes": 1}
 
 
+def keep():
+    """The first preemptor's workload, with no request of its own so that the fixture's sums stay those of the RayJob."""
+    w = workload("k", "k", 1, 1, owner="Job/keep")
+    for p in w["podSets"]:
+        p["requests"] = [{"cpu": "0"}]
+    return w
+
+
 def passing():
     """A repetition as registered: readmitted at 100 with 1 of 3, runs at 130, quota freed at 220, scales up at 230."""
     ev = [
@@ -61,6 +69,7 @@ def passing():
         (5, "pods", "ADDED", pod("p", "c1")),
         (40, "rayclusters", "MODIFIED", cluster("c1", 1)),
         (41, "workloads", "MODIFIED", workload("w1", "w1", 1, 3)),
+        (50, "workloads", "ADDED", keep()),
         (60, "workloads", "MODIFIED", workload("w1", "w1", 1, 3, ["Evicted", "Preempted"])),
         (61, "rayjobs", "MODIFIED", rayjob(True)),
         (65, "rayclusters", "DELETED", cluster("c1", 1)),
@@ -72,6 +81,7 @@ def passing():
         (101, "rayclusters", "ADDED", cluster("c2", 3)),
         (102, "pods", "ADDED", pod("p2", "c2")),
         (120, "pods", "DELETED", pod("p2", "c2")),
+        (220, "workloads", "DELETED", keep()),
         (225, "workloads", "MODIFIED", workload("w2", "w2", 3, 3, replaces="w1")),
         (225.1, "workloads", "MODIFIED", workload("w1", "w1", 3, 1, ["Finished"])),
         (300, "rayjobs", "MODIFIED", rayjob(False, "Complete")),
@@ -209,6 +219,21 @@ class Invalid(unittest.TestCase):
     def test_a_watch_that_brought_nothing(self):
         for kind in ("pods", "clusterqueues", "workloads", "rayclusters", "rayjobs"):
             self.reason(drop(passing(), lambda r, kind=kind: r["kind"] != kind or "obj" not in r), f"no {kind} were recorded")
+
+    def test_quota_is_free_when_kueue_releases_it_and_not_when_the_runner_asks(self):
+        rep = passing()
+        for r in rep[1]:
+            if r.get("obj", {}).get("name") == "k" and r["type"] == "DELETED":
+                r["t"] = 224
+        rep[3] = [r for r in rep[3] if not (r["attempt"] == 2 and r["ev"] == "task" and r["t"] < 220)] + [task(20, 222, 2)]
+        rep[3].sort(key=lambda r: r["t"])
+        rep[1].sort(key=lambda r: r["t"])
+        self.assertTrue(score.score_rep(*rep)["runs_on_readmitted_slice"])
+        self.reason(drop(passing(), lambda r: not (r.get("obj", {}).get("name") == "k" and r["type"] == "DELETED")), "never seen to be freed")
+
+    def test_a_rayjob_watch_that_went_quiet(self):
+        rep = drop(passing(), lambda r: r["kind"] != "rayjobs" or r["t"] < 50)
+        self.reason(rep, "suspended after its eviction")
 
     def test_a_sequence_that_stopped(self):
         rep = passing()

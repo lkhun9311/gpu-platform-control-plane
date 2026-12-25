@@ -135,6 +135,14 @@ def score_rep(meta, rows, marks, progress, left):
         bad.append(f"no {', '.join(silent)} were recorded")
         return out
 
+    # The mark is written when the runner asks for the first preemptor's deletion; the quota is free when Kueue lets it go.
+    released = first(r["t"] for r in rows if r["kind"] == "workloads" and "obj" in r and r["t"] >= freed and "Job/keep" in r["obj"]["owners"]
+                     and (r["type"] == "DELETED" or not r["obj"].get("admission") or true(r["obj"], "Finished")))
+    if released is None:
+        bad.append("the first preemptor's quota was never seen to be freed")
+        return out
+    freed = released
+
     # Setup: the autoscaler, and not this harness, lowers the first RayCluster to one worker.
     clusters = [(t, r["type"], r["obj"]) for r in rows if r["kind"] == "rayclusters" and "obj" in r for t in [r["t"]]]
     uids = list(dict.fromkeys(o["uid"] for _, _, o in clusters))
@@ -167,6 +175,9 @@ def score_rep(meta, rows, marks, progress, left):
 
     # Primary: does the RayJob run on the readmitted slice while quota is short?
     jobs = [(t, o) for t, _, o in replay(rows, "rayjobs")]
+    # A watch that went quiet would leave the job unsuspended for ever and read as a job that held quota for nothing.
+    if not any(t > evicted and o["suspend"] for t, o in jobs):
+        bad.append("the RayJob was not seen suspended after its eviction")
     unsuspended = first(t for t, o in jobs if t > evicted and not o["suspend"] and any(s for u, s in jobs if evicted < u < t and s["suspend"]))
     second = first(t for t, kind, o in clusters if o["uid"] != uids[0] and kind == "ADDED")
     fresh = [r for r in progress if r["attempt"] > 1]
