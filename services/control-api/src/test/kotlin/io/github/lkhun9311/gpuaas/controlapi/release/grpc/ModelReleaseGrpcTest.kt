@@ -16,7 +16,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerConfig
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
-import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
@@ -32,8 +32,8 @@ import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
-import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseIntent
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.INFERENCE_DEPLOYMENTS
@@ -46,6 +46,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.grpc.Metadata
 import io.grpc.Status
@@ -106,7 +107,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         policy("team-b", "serving-b")
         deployment("serving-a", "chat")
         deployment("serving-b", "chat")
-        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal)
+        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         gate = StatusGate(releases)
         val service = ModelReleaseGrpcService(gate, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20))
         // The interceptor is production's own bean, so authentication is exactly what the real port runs.
@@ -246,12 +247,12 @@ class ModelReleaseGrpcTest : PostgresTest() {
                         storageUri = storage
                     }
                 },
-                basic(user),
+                signedIn(user),
             )
         }
 
     private fun rollback(user: String, namespace: String = "serving-a", name: String = "chat"): Release =
-        runBlocking { stub.rollbackRelease(rollbackReleaseRequest { deployment = ref(namespace, name) }, basic(user)) }
+        runBlocking { stub.rollbackRelease(rollbackReleaseRequest { deployment = ref(namespace, name) }, signedIn(user)) }
 
     private fun streamFirst(user: String, namespace: String = "serving-a", generation: Long = 0): RolloutStatus =
         runBlocking {
@@ -262,7 +263,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                         deployment = ref(namespace)
                         this.generation = generation
                     },
-                    basic(user),
+                    signedIn(user),
                 ).collect {
                     first = it
                     throw StopCollecting()
@@ -348,7 +349,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                     deployment = ref()
                     generation = r.generation
                 },
-                basic("victor"),
+                signedIn("victor"),
             ).collect { got.send(it) }
         }
         withTimeout(10_000) {
@@ -386,7 +387,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
             stub.streamRollout(streamRolloutRequest {
                 deployment = ref()
                 generation = r.generation
-            }, basic("alice")).collect { seen += it }
+            }, signedIn("alice")).collect { seen += it }
             seen
         }
         assertThat(all.map { it.state }).containsExactly(RolloutState.ROLLOUT_STATE_FAILED)
@@ -402,7 +403,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 stub.streamRollout(streamRolloutRequest {
                     deployment = ref()
                     generation = r.generation
-                }, basic("alice")).collect { }
+                }, signedIn("alice")).collect { }
             }
         }
         assertCode(status, Status.Code.ABORTED)
@@ -493,7 +494,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                         generation = 1
                         uid = r.uid
                     },
-                    basic("alice"),
+                    signedIn("alice"),
                 ).collect { }
             }
         }
@@ -515,7 +516,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                         deployment = ref()
                         generation = r.generation
                     },
-                    basic("alice"),
+                    signedIn("alice"),
                 ).collect { got.send(it) }
             }
         }
@@ -822,7 +823,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 uid = expectUid
                 generation = expectGeneration
             },
-            basic(user),
+            signedIn(user),
         )
     }
 
@@ -899,7 +900,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 return snapshot
             }
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         assertThatThrownBy { service.create(ReleaseAttempt.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)) }
             .isInstanceOf(ReleaseDeniedException::class.java)
@@ -928,7 +929,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 return snapshot
             }
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         assertThatThrownBy { service.status(alice, "serving-a", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
     }
@@ -956,7 +957,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 return snapshot
             }
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         assertThatThrownBy { service.create(ReleaseAttempt.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)) }
             .isInstanceOf(ReleaseDeniedException::class.java)
@@ -985,7 +986,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 return live.namespace(namespace)
             }
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         assertThatThrownBy { service.create(ReleaseAttempt.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)) }
             .isInstanceOf(ReleaseDeniedException::class.java)
@@ -1027,7 +1028,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 return snapshot
             }
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         assertThatThrownBy { service.status(alice, "serving-a", "absent") }.isInstanceOf(ReleaseDeniedException::class.java)
     }
@@ -1063,7 +1064,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                     return snapshot
                 }
             }
-            val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal)
+            val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing, journal, TestAccess.byRole())
             val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
             assertThatThrownBy {
                 service.create(ReleaseAttempt.create(alice, "serving-a", "h-$change", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE))
@@ -1139,7 +1140,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
         tenantNamespace("serving-c", "team-b")
         policy("team-d", "serving-c")
         deployment("serving-c", "chat")
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         val dave = Caller("dave", "", Role.TENANT_ADMIN, "team-d")
         assertThatThrownBy { service.create(ReleaseAttempt.create(dave, "serving-c", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)) }
             .isInstanceOf(ReleaseDeniedException::class.java)
@@ -1166,7 +1167,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
             override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
                 throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), down, journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), down, journal, TestAccess.byRole())
         val viewer = Caller("victor", "", Role.VIEWER, "team-a")
         assertThatThrownBy { service.create(ReleaseAttempt.create(viewer, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", ""), ReleaseIntent.NONE)) }
             .isInstanceOf(ReleaseDeniedException::class.java)

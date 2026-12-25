@@ -55,9 +55,9 @@ public class SecurityConfig {
         for (ControlApiProperties.User u : props.users()) {
             // The audit log and the memory of an operation know a caller by its name alone.
             if (tokens.names(u.name())) {
-                throw new IllegalStateException("user " + u.name() + " has the name of a token caller");
+                throw new IllegalStateException("a user in control-api.users has the name of a token caller");
             }
-            if (byName.put(u.name(), Caller.bound(u.name(), u.password(), u.role(), u.tenant())) != null) {
+            if (byName.put(u.name(), Caller.bound("user " + u.name(), u.name(), u.password(), u.role(), u.tenant())) != null) {
                 throw new IllegalStateException("user " + u.name() + " is listed twice");
             }
         }

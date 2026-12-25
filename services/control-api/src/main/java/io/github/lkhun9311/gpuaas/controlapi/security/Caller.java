@@ -19,17 +19,18 @@ public record Caller(String name, String password, Role role, String tenant) imp
      * It refuses a pair that would let a tenant-bound role act on no tenant, or on every one.
      * An admin and a usage-reader act across tenants, so a tenant named for either is refused rather than ignored.
      *
+     * @param entry how a refusal names it, because the refusal is logged and a person's subject must not be
      * @param password null for a caller that proves itself with a token
      */
-    static Caller bound(String name, String password, Role role, String tenant) {
+    static Caller bound(String entry, String name, String password, Role role, String tenant) {
         boolean named = tenant != null && !tenant.isBlank();
         boolean acrossTenants = role == Role.ADMIN || role == Role.USAGE_READER;
         if (!acrossTenants && !named) {
-            throw new IllegalStateException("caller " + name + " is " + role + " and names no tenant");
+            throw new IllegalStateException(entry + " is " + role + " and names no tenant");
         }
         if (acrossTenants && named) {
             throw new IllegalStateException(
-                    "caller " + name + " is " + role + " and names a tenant; that role reads every tenant");
+                    entry + " is " + role + " and names a tenant; that role reads every tenant");
         }
         return new Caller(name, password, role, named ? tenant : null);
     }
@@ -49,8 +50,9 @@ public record Caller(String name, String password, Role role, String tenant) imp
         return name;
     }
 
+    /** Without the name, because this is what a log line or an exception prints and the name can be a person's subject. */
     @Override
     public String toString() {
-        return "Caller[" + name + ", " + role + ", " + tenant + "]";
+        return "Caller[" + role + ", " + tenant + "]";
     }
 }

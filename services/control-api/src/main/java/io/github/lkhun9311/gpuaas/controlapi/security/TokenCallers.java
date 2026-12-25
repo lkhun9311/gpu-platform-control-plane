@@ -8,10 +8,12 @@ import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
 import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jose.util.DefaultResourceRetriever;
+import com.nimbusds.jose.util.Resource;
 import com.nimbusds.jose.util.ResourceRetriever;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.JWTParser;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import io.github.lkhun9311.gpuaas.controlapi.config.CallerKind;
 import io.github.lkhun9311.gpuaas.controlapi.config.TokenProperties;
 import java.io.IOException;
 import java.net.URI;
@@ -24,6 +26,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -63,7 +69,16 @@ public class TokenCallers {
      */
     private static final Set<JWSAlgorithm> ALGORITHMS = Set.of(JWSAlgorithm.RS256, JWSAlgorithm.ES256);
 
+    /** For the connection and for each read; an issuer that drips its answer is held to {@link #FETCH_LIMIT} instead. */
     private static final int FETCH_TIMEOUT_MILLIS = 2_000;
+
+    /**
+     * The longest one fetch of an issuer's keys may take, and the longest a call waits for a fetch another has begun.
+     * A call can meet both, so their sum stays below the 10 s a call may last by default.
+     */
+    private static final Duration FETCH_LIMIT = Duration.ofSeconds(3);
+
+    private static final Duration WAIT_LIMIT = Duration.ofSeconds(4);
 
     private final Map<String, Issuer> byName = new HashMap<>();
 
@@ -80,13 +95,13 @@ public class TokenCallers {
             if (i.issuer().contains("#")) {
                 throw new IllegalStateException("token issuer " + i.issuer() + " contains a #");
             }
-            if (byName.put(i.issuer(), new Issuer(decoder(i, fetch), callers(i))) != null) {
+            if (byName.put(i.issuer(), new Issuer(i.kind(), decoder(i, bounded(fetch)), callers(i))) != null) {
                 throw new IllegalStateException("token issuer " + i.issuer() + " is listed twice");
             }
         }
     }
 
-    private record Issuer(NimbusJwtDecoder decoder, Map<String, Bound> bySubject) {}
+    private record Issuer(CallerKind kind, NimbusJwtDecoder decoder, Map<String, Bound> bySubject) {}
 
     private record Bound(Caller caller, List<TokenProperties.RequiredClaim> claims) {}
 
@@ -118,8 +133,13 @@ public class TokenCallers {
         Jwt jwt = verified(issuer, token);
         Bound bound = issuer.bySubject().get(jwt.getSubject());
         if (bound == null || !bound.claims().stream().allMatch(c -> c.value().equals(jwt.getClaims().get(c.name())))) {
-            // An operator who has to add the caller needs the subject; it is the issuer's word by now and not a guess.
-            log.warn("a valid token of {} for subject {} is bound to no caller", jwt.getClaimAsString("iss"), jwt.getSubject());
+            // An operator who has to bind a workload needs its subject, which names an account of the cluster.
+            // The subject of a person, or of a repository under someone's own name, says who it is and stays out.
+            if (issuer.kind() == CallerKind.WORKLOAD) {
+                log.warn("a valid token of {} for subject {} is bound to no caller", jwt.getClaimAsString("iss"), jwt.getSubject());
+            } else {
+                log.warn("a valid token of {} is bound to no caller; its subject is not logged", jwt.getClaimAsString("iss"));
+            }
             throw new AccessDeniedException("this identity is bound to no caller");
         }
         return bound.caller();
@@ -183,7 +203,35 @@ public class TokenCallers {
         }
         // Cached, and fetched again for a key ID it does not hold, so a rotation at the issuer needs nothing here.
         // The refresh ahead of expiry is off, because it runs on a thread of its own that nothing here would stop.
-        return JWKSourceBuilder.<SecurityContext>create(url(i), fetch).refreshAheadCache(false).retrying(true).build();
+        // An issuer that is down is asked twice in 30 s, whatever the calls: a retry within one call would double both
+        // that and the time the call is held.
+        return JWKSourceBuilder.<SecurityContext>create(url(i), fetch)
+                .cache(JWKSourceBuilder.DEFAULT_CACHE_TIME_TO_LIVE, WAIT_LIMIT.toMillis())
+                .refreshAheadCache(false).retrying(false).build();
+    }
+
+    /**
+     * The fetch, given up on after {@link #FETCH_LIMIT}.
+     * The connection's own timeouts bound each read and not their number, and the fetch runs under a lock that every call
+     * needing these keys waits for.
+     */
+    private static ResourceRetriever bounded(ResourceRetriever fetch) {
+        return url -> {
+            FutureTask<Resource> task = new FutureTask<>(() -> fetch.retrieveResource(url));
+            Thread.ofVirtual().name("token-issuer-keys").start(task);
+            try {
+                return task.get(FETCH_LIMIT.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                task.cancel(true);
+                throw new IOException("no answer within " + FETCH_LIMIT, e);
+            } catch (ExecutionException e) {
+                throw new IOException(e.getCause());
+            } catch (InterruptedException e) {
+                task.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted while fetching", e);
+            }
+        };
     }
 
     private static URL url(TokenProperties.Issuer i) {
@@ -205,12 +253,19 @@ public class TokenCallers {
 
     private static Map<String, Bound> callers(TokenProperties.Issuer i) {
         Map<String, Bound> bySubject = new HashMap<>();
-        for (TokenProperties.TokenCaller c : i.callers()) {
+        for (int n = 0; n < i.callers().size(); n++) {
+            TokenProperties.TokenCaller c = i.callers().get(n);
+            // By place and not by subject, because these messages are logged and a subject can be a person's.
+            String entry = "token issuer " + i.issuer() + " callers[" + n + "]";
+            String refusal = i.kind().refusal(c);
+            if (refusal != null) {
+                throw new IllegalStateException(entry + ": " + refusal);
+            }
             // The issuer is part of the name, because the audit log must say which of two equal subjects it was, and a
             // subject must not pass for a password account of the same name.
-            Caller caller = Caller.bound(i.issuer() + "#" + c.subject(), null, c.role(), c.tenant());
+            Caller caller = Caller.bound(entry, i.issuer() + "#" + c.subject(), null, c.role(), c.tenant());
             if (bySubject.put(c.subject(), new Bound(caller, c.claims())) != null) {
-                throw new IllegalStateException("token caller " + caller.name() + " is listed twice");
+                throw new IllegalStateException(entry + " is listed twice");
             }
         }
         return bySubject;

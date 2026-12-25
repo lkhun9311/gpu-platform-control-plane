@@ -162,7 +162,7 @@ Every call checks it again after the read, before it says whether the object exi
 to another tenant during the call; a write checks it a third time after the adapter's last read, before it reports
 that the object is gone or changed and before the update is sent.
 Each later check can refuse as well, with the same fixed answer.
-The role rule is `Access.mayManageReleases`, next to the key rule it mirrors, so the permission table stays in one
+The permission is `Access.canUseReleases`, next to the key permission it mirrors, so the permission table stays in one
 class.
 
 **Rejected: a `namespace` field on each account in `control-api.users`.**

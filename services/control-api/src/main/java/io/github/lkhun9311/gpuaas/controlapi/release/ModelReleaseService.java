@@ -1,6 +1,5 @@
 package io.github.lkhun9311.gpuaas.controlapi.release;
 
-import io.github.lkhun9311.gpuaas.controlapi.config.Role;
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments;
@@ -43,12 +42,14 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     private final InferenceDeployments deployments;
     private final TenantNamespaces namespaces;
     private final ReleaseJournal journal;
+    private final Access access;
 
     public ModelReleaseService(
-            InferenceDeployments deployments, TenantNamespaces namespaces, ReleaseJournal journal) {
+            InferenceDeployments deployments, TenantNamespaces namespaces, ReleaseJournal journal, Access access) {
         this.deployments = deployments;
         this.namespaces = namespaces;
         this.journal = journal;
+        this.access = access;
     }
 
     @Override
@@ -269,7 +270,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     /**
      * An admin acts in any namespace; a tenant-bound caller only in the namespace its tenant's GPUQuotaPolicy targets,
      * and only when that namespace's tenant label names the same tenant.
-     * The role rule is Access's, applied to the caller's own tenant.
+     * The permission is Access's, asked first for every namespace at once and then for the caller's own tenant.
      * It runs before the object is read, so a refusal is the same whether or not the deployment exists.
      * It also refuses a namespace being deleted, for an admin as well, from the same read of the namespace that names
      * its owner.
@@ -280,7 +281,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (caller == null) {
             throw new ReleaseDeniedException();
         }
-        Optional<TenantNamespaces.Namespace> ns = caller.role() == Role.ADMIN
+        Optional<TenantNamespaces.Namespace> ns = access.canUseReleases(caller, null, write)
                 ? namespaces.namespace(namespace)
                 : Optional.of(authorizeTenant(caller, namespace, write));
         // A namespace being deleted refuses every new Pod, while its InferenceDeployment stays readable and writable.
@@ -303,8 +304,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The role rule needs nothing from the cluster, so it runs first: a caller who may never write is refused the
         // same way during an apiserver outage, rather than told the cluster is unavailable.
-        boolean allowed = write ? Access.mayManageReleases(caller, tenant) : Access.mayRead(caller, tenant);
-        if (!allowed) {
+        if (!access.canUseReleases(caller, tenant, write)) {
             throw new ReleaseDeniedException();
         }
         // Both rules below read one list, so they cannot disagree about a cluster whose policies change between reads.

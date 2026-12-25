@@ -1,4 +1,5 @@
 control-api:
+  # The REST accounts; TestIssuer binds gRPC callers of the same names, roles and tenants.
   users:
     - {name: root, password: "{noop}root-pw", role: ADMIN}
     - {name: alice, password: "{noop}alice-pw", role: TENANT_ADMIN, tenant: team-a}
@@ -16,9 +17,6 @@ control-api:
   grpc:
     # A free port, so that test contexts never collide on one; the gRPC tests use an in-process server instead.
     port: 0
-    # Most tests are about what a caller may do and not how it proves who it is, so they use the accounts above.
-    # GrpcTokenTest covers the tokens, and that a password is refused without this setting.
-    basic-auth: true
     # The release service is opt-in; the tests that pin the production server's services need it on.
     releases-enabled: true
     # Long enough that the timer never fires inside a test, where the default client could name a real cluster; the

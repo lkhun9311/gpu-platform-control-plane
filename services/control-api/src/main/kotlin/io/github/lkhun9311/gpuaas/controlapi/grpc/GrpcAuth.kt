@@ -45,7 +45,8 @@ class CallAuthInterceptor(
             authenticate(headers.get(AUTHORIZATION))
         } catch (e: AuthenticationServiceException) {
             // Nothing was learned about the caller, so it is told to try again and not that its token is bad.
-            log.warn("a call to {} could not be authenticated", call.methodDescriptor.fullMethodName, e)
+            // One line without a trace, because every call writes it for as long as the issuer is away.
+            log.warn("a call to {} could not be authenticated: {}", call.methodDescriptor.fullMethodName, reason(e))
             return refuse(call, Status.UNAVAILABLE.withDescription("the caller's identity cannot be checked now"))
         } catch (e: AuthenticationException) {
             // The caller is told neither which check failed nor whether an account exists; the log says it.
@@ -56,6 +57,8 @@ class CallAuthInterceptor(
         } ?: return refuse(call, Status.UNAUTHENTICATED.withDescription(REQUIRED))
         return Contexts.interceptCall(Context.current().withValue(CALLER, auth), call, headers, next)
     }
+
+    private fun reason(e: Throwable) = generateSequence(e) { it.cause }.mapNotNull { it.message }.distinct().joinToString(": ")
 
     private fun <Q, R> refuse(call: ServerCall<Q, R>, status: Status): ServerCall.Listener<Q> {
         call.close(status, Metadata())

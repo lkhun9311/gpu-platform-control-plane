@@ -94,19 +94,30 @@ and know nothing of tenants.
 and any further claims the token must carry.
 A `tenant` or `role` claim in a token decides nothing.
 
+**Three issuers, each trusted for one kind of caller** (decided on 2026-12-25; no Keycloak and no policy engine of our own).
+
+| `kind` | Issuer | Subject a binding may name | Why the shape is checked |
+|---|---|---|---|
+| `PERSON` | Google OIDC | the opaque `sub` | an email address can pass to someone else, and a `sub` cannot |
+| `PIPELINE` | GitHub Actions OIDC | a repository with a branch, or with an environment and the `ref` claim pinned | a subject that names the environment leaves out the branch, so any branch let into it would pass |
+| `WORKLOAD` | the cluster's apiserver, for this API's audience | a ServiceAccount | a node or a user of the same apiserver is no workload |
+
+`CallerKind` checks each binding at startup, so an issuer cannot be configured to name another kind's callers, and no
+binding may pin `email`, `preferred_username` or `upn`.
+At run time a subject is looked up under its own issuer only, so a pipeline that signs a ServiceAccount's name is nobody.
+
 **One place ties an identity to a tenant.**
 The REST port authenticates password accounts and had no token verification to reuse.
 What it had is the `Caller` that every permission is decided on, and the startup rule for its role and tenant; that rule
 is now `Caller.bound`, used for the accounts and for the token callers alike.
-The permissions are unchanged: `Access` and `ModelReleaseService` decide on the caller's role and tenant, and on the
-tenant that owns the namespace a release names.
+What a role may do is unchanged; `RolePermissions` holds it ("The way to #1091" below).
 
 **What each refusal says.**
 
 | Case | Status | Why |
 |---|---|---|
-| no token; unsigned, altered, expired, not valid yet, or of another key, issuer or audience | `UNAUTHENTICATED` | who sent it is not proven; the caller is not told which check failed, and the log says it |
-| a proven identity that is bound to no caller, or lacks a claim its binding asks for | `PERMISSION_DENIED` | a new token would not help; the log names the issuer and subject an operator would have to bind |
+| no token; unsigned, altered, expired, not valid yet, or of another key, issuer or audience | `UNAUTHENTICATED` | who sent it is not proven; the caller is not told which check failed, and the log says it, without the token |
+| a proven identity that is bound to no caller, or lacks a claim its binding asks for | `PERMISSION_DENIED` | a new token would not help; the log names the issuer, and the subject of a workload only |
 | a caller acting on another tenant | `PERMISSION_DENIED` | the existing rule |
 | the issuer's keys cannot be read, or not again so soon for an unknown key ID | `UNAVAILABLE` | nothing can be said of the token, and a retry may succeed |
 
@@ -115,8 +126,17 @@ A subject is unique only within its issuer, and startup refuses a password accou
 The actor is part of the hash an operation ID is remembered with (`2026-12-22-release-safety-design.md`), so a write
 begun with a password and retried with a token is refused as a different request; finish such retries before switching.
 
+**No person reaches the log.**
+A Google `sub` and a repository under someone's own name both say who a caller is, so an unbound token's subject is logged
+for a `WORKLOAD` only, a refused configuration is named by its place in the list, and `Caller.toString` leaves the name
+out.
+The audit log is the one place that names every caller, because that is its purpose; it is a table only administrators
+read through the API.
+
 **Passwords are off by default** and come back only with `CONTROL_API_GRPC_BASIC_AUTH=true`, for local development.
-The REST port still takes them.
+That setting is refused without `CONTROL_API_GRPC_PLAINTEXT=true`, which confines the port to the loopback address, so a
+setting left on cannot open a second way in for other Pods.
+The REST port still takes passwords, until #903 signs people in there; an empty `control-api.users` switches them off.
 Without an issuer and without that setting the port starts, logs that every call is refused, and refuses every call.
 It does not stop the start, unlike a missing certificate, because nothing unsafe follows from it and a deployment whose
 callers all use REST needs no issuer.
@@ -131,7 +151,11 @@ callers all use REST needs no issuer.
 
 An apiserver signs the tokens of its ServiceAccounts for any audience asked for, so a kind run has a real issuer without
 running one, and a caller is a ServiceAccount with no right in the cluster.
-Unknown key IDs cannot make the control API flood an issuer: the fetches are rate limited to a few in 30 s.
+Neither unknown key IDs nor an outage can make the control API flood an issuer: it is asked twice in 30 s at most.
+One fetch may take 3 s in all, and a call waits 4 s at most for a fetch another call began, so an issuer that hangs holds a
+call for 7 s and not for its whole 10 s.
+Keys are not kept past their 5 minutes when the issuer is away: every call is then `UNAVAILABLE`, because an issuer may
+have withdrawn a key in the meantime.
 
 | Alternative | Why not |
 |---|---|
@@ -141,36 +165,52 @@ Unknown key IDs cannot make the control API flood an issuer: the fetches are rat
 | Opaque tokens and introspection | a network call to the issuer on every call |
 | The `TokenReview` API of the cluster | accepts only that cluster's tokens, so CI would need a second path |
 
-### What #965 and #966 configure
+### The way to #1091
 
-A pipeline's binding names the subject its platform signs and pins the claims a subject leaves open, for example:
+#1091 moves the permissions into Kubernetes RBAC and asks for them with a SubjectAccessReview.
+This branch does not do that.
+It leaves one seam: `Permissions.allows(caller, verb, resource, tenant)`, phrased as such a review is, over the virtual
+resources `apikeys`, `releases`, `usage`, `audit` and `tenants`.
+Every permission REST and gRPC check goes through `Access` to it, `RolePermissions` is the only implementation, and an
+`ArchitectureTest` rule fails when any other package reads a caller's role to decide.
+`Access` refuses when the question fails, so an apiserver that does not answer already means no.
 
-```yaml
-control-api:
-  tokens:
-    issuers:
-      - issuer: https://token.actions.githubusercontent.com
-        audience: control-api
-        jwk-set-uri: https://token.actions.githubusercontent.com/.well-known/jwks
-        callers:
-          - subject: "repo:<owner>/<repository>:environment:release"
-            role: TENANT_ADMIN
-            tenant: <tenant>
-            claims:
-              - {name: job_workflow_ref, value: "<owner>/<repository>/.github/workflows/release.yml@refs/heads/main"}
-```
+| This branch | What #1091 changes |
+|---|---|
+| A caller's role and tenant are in `control-api.tokens` | **This contradicts #1091**, which reads membership from RoleBindings only. It is a bridge: both fields go, and with them `RolePermissions` and `Caller.bound` |
+| An identity that is not listed is `PERMISSION_DENIED` before any handler | It becomes a caller with no RoleBinding, refused by the review instead; the shape rules of `CallerKind` then have to be applied to each token's subject and not to the list |
+| `claims` pins what a pipeline's subject leaves open | RBAC cannot express it, so a pipeline keeps an entry here, or its platform is set to sign the branch into the subject |
+| The name is `<issuer>#<subject>` | It can be the `User` of a RoleBinding as it is. The cluster's own ServiceAccounts already have a name in RBAC, and #1091 has to choose which of the two it asks about |
+| `ModelReleaseService` takes the caller's one tenant and finds its namespace | It asks about the tenant that owns the namespace instead, because a RoleBinding may give a caller several |
+| `isAdmin` asks for every resource at once | Creating tenants, reconciling usage and republishing keys each get a verb of their own |
 
-Which subject and claims to pin is #965's decision, and no token of that platform has been used here.
-The client is `ReleaseCli`, which takes the token from `RELEASE_CLI_TOKEN`.
+### What a pipeline and a person need
+
+`services/control-api/README.md`, "Callers", has the three entries.
+Which claims a release pipeline pins beyond `ref` is #965's decision, and no token of GitHub or Google has been used here.
+The release client is `ReleaseCli`, which takes the token from `RELEASE_CLI_TOKEN`.
+A person's token reaches the gRPC port only from a client that has one, and the console that gets it is #903.
 
 ### Verification of the identity
 
 | Acceptance line of #964 | Covered by |
 |---|---|
-| An unsigned, expired, wrong-issuer or wrong-audience token ends the call `UNAUTHENTICATED` | `GrpcTokenTest`: `anUnsignedTokenIsUnauthenticated`, `anExpiredTokenIsUnauthenticated`, `aTokenOfAnotherIssuerIsUnauthenticated`, `aTokenForAnotherAudienceIsUnauthenticated`, `aTokenSignedByAnyoneElseIsUnauthenticated`; steps 3c and 17 of the rehearsal, except the wrong issuer |
+| An unsigned, expired, wrong-issuer or wrong-audience token ends the call `UNAUTHENTICATED` | `GrpcTokenTest`: `anUnsignedTokenIsUnauthenticated`, `anExpiredTokenIsUnauthenticated`, `aTokenOfAnotherIssuerIsUnauthenticated`, `aTokenForAnotherAudienceIsUnauthenticated`, `aTokenSignedByAnyoneElseIsUnauthenticated`; steps 3c and 17 of the rehearsal, except the wrong issuer; its recorded run is of commit `200e87ae1`, before `kind` was added |
 | A valid token for tenant A calling on tenant B's deployment ends `PERMISSION_DENIED` | `GrpcTokenTest.aTokenIsDeniedOnAnotherTenantsDeployment`; step 4 of the rehearsal |
 | A valid token for tenant A on its own deployment is served | `GrpcTokenTest.aTokenReleasesOnItsOwnTenantsDeployment`; steps 5 to 7 of the rehearsal |
 | Mutation: accepting an expired token turns a test red | `anExpiredTokenIsUnauthenticated` turns red |
+
+| Decision of 2026-12-25 | Covered by |
+|---|---|
+| Another repository, environment or branch of the CI platform is nobody | `GrpcTokenTest.aPipelineIsServedOnlyForItsRepositoryEnvironmentAndBranch` |
+| A ServiceAccount of another namespace is nobody | `aServiceAccountOfAnotherNamespaceIsDenied` |
+| An issuer speaks for its own kind of caller only | `anIssuerCannotSpeakForAnothersCallers`, `TokenCallersTest.anIssuerMayNameOneKindOfCallerOnly` |
+| A person is known by subject and never by email | `aPersonIsKnownBySubjectAndNeverByEmail` |
+| The clocks may differ by 30 s and no more | `theClocksMayDifferByTheSkewAndNoMore` |
+| An issuer that is down or hangs is neither flooded nor waited for | `TokenCallersTest.anIssuerThatIsDownIsNotAskedForEveryCall`, `anIssuerThatHangsHoldsNoCallerForLong` |
+| No token and no person in the log | `noTokenAndNoClaimThatNamesAPersonReachesTheLog` |
+| REST and gRPC ask one function, and no answer is a refusal | `PermissionsTest` |
+| Passwords only on the loopback port | `GrpcTransportTest.passwordsAreAcceptedOnTheLoopbackPortOnly` |
 
 The refused tokens were refused before this change too, because the port refused every token.
 Each of those tests therefore first requires the unspoiled token of the same caller to be served, and that is where it
@@ -182,6 +222,10 @@ fails on the base.
   `CONTROL_API_GRPC_MAX_STREAM_DURATION` (5m).
 - A token can be used again by whoever holds it until it expires; nothing binds it to its connection.
 - Removing a caller takes a restart, because the bindings are read at startup.
+- A key an issuer withdraws is still accepted for up to 5 minutes when it is fetched, and at once when it is a file.
+- A ServiceAccount's token stays good until it expires after its Pod or the account is deleted, because only the
+  apiserver that signed it knows; the 1 hour of billing's token bounds that.
+- A token that names several audiences is accepted when this API's is one of them, so its other recipients could replay it.
 - A call refused before it has a caller is logged and not written to the audit log.
 - Fetching keys over https is tested with a stand-in for the network, and no public issuer has been called.
 - The REST port still authenticates by password over plaintext; tokens there belong to the console's sign-in (#903).

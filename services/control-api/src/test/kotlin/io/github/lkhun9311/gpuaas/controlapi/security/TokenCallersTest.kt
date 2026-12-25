@@ -4,6 +4,7 @@ import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.RSAKey
 import com.nimbusds.jose.util.Resource
 import com.nimbusds.jose.util.ResourceRetriever
+import io.github.lkhun9311.gpuaas.controlapi.config.CallerKind
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.config.TokenProperties
@@ -12,6 +13,10 @@ import java.net.URL
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -36,7 +41,8 @@ class TokenCallersTest {
         file: String? = null,
         name: String = TestIssuer.ISSUER,
         callers: List<TokenProperties.TokenCaller> = listOf(caller("alice")),
-    ) = TokenProperties.Issuer(name, TestIssuer.AUDIENCE, uri, file, callers)
+        kind: CallerKind = CallerKind.WORKLOAD,
+    ) = TokenProperties.Issuer(name, kind, TestIssuer.AUDIENCE, uri, file, callers)
 
     private fun caller(user: String, role: Role = Role.TENANT_ADMIN, tenant: String? = "team-a") =
         TokenProperties.TokenCaller(TestIssuer.subject(user), role, tenant, null)
@@ -44,11 +50,13 @@ class TokenCallersTest {
     private fun of(vararg issuers: TokenProperties.Issuer) = TokenCallers(TokenProperties(issuers.toList()))
 
     /** An issuer on the network that serves [keys], or fails while there are none. */
-    private class Remote(var keys: List<RSAKey>) : ResourceRetriever {
-        var fetches = 0
+    private class Remote(@Volatile var keys: List<RSAKey>, private val answers: CountDownLatch? = null) : ResourceRetriever {
+        private val count = AtomicInteger()
+        val fetches get() = count.get()
 
         override fun retrieveResource(url: URL): Resource {
-            fetches++
+            count.incrementAndGet()
+            answers?.await()
             if (keys.isEmpty()) throw IOException("the issuer does not answer")
             return Resource(JWKSet(keys).toString(), "application/json")
         }
@@ -124,6 +132,86 @@ class TokenCallersTest {
     fun anIssuerThatDoesNotAnswerIsNotTheTokensFault() {
         assertThatThrownBy { remote(Remote(emptyList())).authenticate(TestIssuer.token("alice")) }
             .isInstanceOf(AuthenticationServiceException::class.java)
+    }
+
+    /** An outage is asked about a few times and not once per call, and the first answer afterwards ends it. */
+    @Test
+    fun anIssuerThatIsDownIsNotAskedForEveryCall() {
+        val issuer = Remote(emptyList())
+        val callers = remote(issuer)
+        repeat(50) {
+            assertThatThrownBy { callers.authenticate(TestIssuer.token("alice")) }
+                .isInstanceOf(AuthenticationServiceException::class.java)
+        }
+        assertThat(issuer.fetches).isLessThanOrEqualTo(2)
+    }
+
+    /**
+     * A connection that is accepted and then says nothing holds no caller past a bound shorter than a call's own 10 s,
+     * and the callers that arrive meanwhile wait for the one fetch and start none beside it.
+     */
+    @Test
+    fun anIssuerThatHangsHoldsNoCallerForLong() {
+        val answers = CountDownLatch(1)
+        val issuer = Remote(listOf(TestIssuer.KEY), answers)
+        val callers = remote(issuer)
+        val token = TestIssuer.token("alice")
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val started = System.nanoTime()
+            val calls = (1..8).map { pool.submit<Throwable?> { runCatching { callers.authenticate(token) }.exceptionOrNull() } }
+            val failures = calls.map { it.get(20, TimeUnit.SECONDS) }
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(9))
+            assertThat(failures).allSatisfy { assertThat(it).isInstanceOf(AuthenticationServiceException::class.java) }
+            assertThat(issuer.fetches).isLessThanOrEqualTo(2)
+        } finally {
+            answers.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    /** What an issuer may vouch for is decided by its kind, so a binding of another kind under it is a mistake. */
+    @Test
+    fun anIssuerMayNameOneKindOfCallerOnly() {
+        val file = dir.resolve("jwks.json").also { TestIssuer.publish(it, TestIssuer.KEY) }.toString()
+        fun bind(kind: CallerKind, subject: String, vararg claims: Pair<String, String>) = of(
+            issuer(
+                file = file, kind = kind,
+                callers = listOf(
+                    TokenProperties.TokenCaller(
+                        subject, Role.VIEWER, "team-a", claims.map { TokenProperties.RequiredClaim(it.first, it.second) },
+                    ),
+                ),
+            ),
+        )
+        fun assertRefused(message: String, kind: CallerKind, subject: String, vararg claims: Pair<String, String>) {
+            // The message goes to the log of a start that failed, so it names the entry and not who it is for.
+            assertThatThrownBy { bind(kind, subject, *claims) }.describedAs("$kind $subject")
+                .isInstanceOf(IllegalStateException::class.java).hasMessageContaining(message)
+                .hasMessageContaining("callers[0]").hasMessageNotContaining(subject)
+        }
+        val account = "system:serviceaccount:billing:billing"
+        val branch = "repo:example/models:ref:refs/heads/main"
+        val environment = "repo:example/models:environment:release"
+        bind(CallerKind.WORKLOAD, account)
+        bind(CallerKind.PIPELINE, branch)
+        bind(CallerKind.PIPELINE, environment, "ref" to "refs/heads/main")
+        bind(CallerKind.PERSON, TestIssuer.PERSON)
+
+        assertRefused("a ServiceAccount", CallerKind.WORKLOAD, branch)
+        assertRefused("a ServiceAccount", CallerKind.WORKLOAD, TestIssuer.PERSON)
+        assertRefused("a ServiceAccount", CallerKind.WORKLOAD, "system:serviceaccount:billing")
+        assertRefused("a ServiceAccount", CallerKind.WORKLOAD, "system:node:worker-1")
+        assertRefused("a repository", CallerKind.PIPELINE, account)
+        assertRefused("a repository", CallerKind.PIPELINE, TestIssuer.PERSON)
+        assertRefused("a repository", CallerKind.PIPELINE, "repo:example/models:pull_request")
+        // Every branch can run in an environment, so the environment alone does not say which code asks.
+        assertRefused("the ref claim", CallerKind.PIPELINE, environment)
+        assertRefused("a person", CallerKind.PERSON, account)
+        assertRefused("a person", CallerKind.PERSON, branch)
+        // An address can pass to someone else, and a subject cannot.
+        assertRefused("a person", CallerKind.PERSON, "pat@people.test")
+        assertRefused("the email claim", CallerKind.PERSON, TestIssuer.PERSON, "email" to "pat@people.test")
     }
 
     @Test

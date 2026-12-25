@@ -74,7 +74,7 @@ control-api:
       reload-interval: ${CONTROL_API_GRPC_TLS_RELOAD_INTERVAL:1m}
     # Local development only: plaintext on the loopback address.
     plaintext: ${CONTROL_API_GRPC_PLAINTEXT:false}
-    # Local development only: the REST accounts' passwords beside the tokens of control-api.tokens.issuers.
+    # Local development only, and refused without plaintext: the REST accounts' passwords beside the tokens of control-api.tokens.
     basic-auth: ${CONTROL_API_GRPC_BASIC_AUTH:false}
     # Both bounds are settings, not measurements: one unary call or one stream page, and one whole stream.
     max-call-duration: ${CONTROL_API_GRPC_MAX_CALL_DURATION:10s}

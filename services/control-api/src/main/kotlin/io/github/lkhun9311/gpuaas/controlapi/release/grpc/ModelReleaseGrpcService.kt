@@ -134,8 +134,8 @@ class ModelReleaseGrpcService(
             journal.complete(attempt, code.name)
         } catch (e: Exception) {
             log.error(
-                "the outcome of release attempt {} on {}/{} by {} was not recorded: {} {}",
-                attempt.id(), attempt.namespace(), attempt.name(), attempt.caller().name, code, attempt.effect(), e,
+                "the outcome of release attempt {} on {}/{} was not recorded: {} {}",
+                attempt.id(), attempt.namespace(), attempt.name(), code, attempt.effect(), e,
             )
         }
     }

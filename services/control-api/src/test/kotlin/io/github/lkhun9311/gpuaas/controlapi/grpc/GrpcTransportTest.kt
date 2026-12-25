@@ -119,6 +119,14 @@ class GrpcTransportTest {
             .isInstanceOf(IllegalStateException::class.java).hasMessageContaining("set one of them")
     }
 
+    /** On a port other Pods reach, a password setting left on would be a second way in that nobody rotates. */
+    @Test
+    fun passwordsAreAcceptedOnTheLoopbackPortOnly() {
+        assertThatThrownBy { GrpcProperties(basicAuth = true) }
+            .isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("plaintext")
+        assertThat(GrpcProperties(basicAuth = true, plaintext = true).basicAuth).isTrue()
+    }
+
     /** The development setting serves this machine and nobody else, which the TLS port beside it shows is a choice. */
     @Test
     fun plaintextIsServedOnTheLoopbackAddressOnly(output: CapturedOutput) {

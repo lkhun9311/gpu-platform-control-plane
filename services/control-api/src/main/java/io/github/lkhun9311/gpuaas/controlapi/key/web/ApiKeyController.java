@@ -46,7 +46,7 @@ public class ApiKeyController {
     }
 
     @GetMapping("/api/v1/tenants/{tenant}/keys")
-    @PreAuthorize("@access.canRead(authentication, #tenant)")
+    @PreAuthorize("@access.canReadKeys(authentication, #tenant)")
     public List<ApiKey> list(@PathVariable String tenant) {
         return listing.list(tenant);
     }

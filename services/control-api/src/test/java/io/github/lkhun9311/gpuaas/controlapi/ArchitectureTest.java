@@ -8,6 +8,8 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.library.freeze.FreezingArchRule;
+import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.RestController;
@@ -48,6 +50,17 @@ class ArchitectureTest {
                         "org.springframework.jdbc..", "java.sql..",
                         ROOT + ".web..", ROOT + ".grpc..", ROOT + ".*.web..", ROOT + ".*.grpc..")
                 .as("core (a feature's package and its port) depends on no web, gRPC or JDBC type and no adapter"));
+    }
+
+    /** Not frozen: a role read anywhere else is a permission #1091 could not move into the cluster's RBAC. */
+    @Test
+    void onlyThePermissionsReadACallersRole() {
+        noClasses().that().resideOutsideOfPackage(ROOT + ".security")
+                // The audit log writes down which role a caller had, and decides nothing by it.
+                .and().doNotBelongToAnyOf(AuditLog.class)
+                .should().callMethod(Caller.class, "role")
+                .as("a caller's role is read in the security package only")
+                .check(classes);
     }
 
     @Test

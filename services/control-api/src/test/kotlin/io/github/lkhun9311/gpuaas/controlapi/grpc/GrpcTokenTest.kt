@@ -3,12 +3,14 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.MACSigner
+import com.nimbusds.jose.crypto.RSASSASigner
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.PlainJWT
 import com.nimbusds.jwt.SignedJWT
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
+import io.github.lkhun9311.gpuaas.controlapi.config.CallerKind
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.config.TokenProperties
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
@@ -20,12 +22,14 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.getTenantUsageRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ModelReleaseGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCluster
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
 import io.github.lkhun9311.gpuaas.controlapi.security.TestIssuer
 import io.github.lkhun9311.gpuaas.controlapi.security.TestIssuer.bearer
 import io.github.lkhun9311.gpuaas.controlapi.security.TokenCallers
@@ -43,7 +47,10 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -58,6 +65,7 @@ import org.springframework.transaction.support.TransactionTemplate
  * Adding HS256 to the algorithms does not, because the key set holds no symmetric key to verify with.
  */
 @EnableKubernetesMockClient(crud = true)
+@ExtendWith(OutputCaptureExtension::class)
 class GrpcTokenTest : PostgresTest() {
 
     @Autowired lateinit var production: GrpcServices
@@ -86,7 +94,7 @@ class GrpcTokenTest : PostgresTest() {
         cluster.tenant("team-b", "serving-b")
         cluster.deployment()
         cluster.deployment(namespace = "serving-b")
-        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal)
+        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(
             releases, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
@@ -143,8 +151,6 @@ class GrpcTokenTest : PostgresTest() {
         assertCode(usage(alice, "team-b"), Status.Code.PERMISSION_DENIED)
         assertCode(usage(bearer(TestIssuer.token("bob")), "team-b"), Status.Code.OK)
         assertCode(usage(bearer(TestIssuer.token("bob"))), Status.Code.PERMISSION_DENIED)
-        // A role that acts across tenants is bound to none.
-        assertCode(usage(bearer(TestIssuer.token("billing")), "team-b"), Status.Code.OK)
     }
 
     @Test
@@ -164,6 +170,10 @@ class GrpcTokenTest : PostgresTest() {
         // The public key is no secret, so a token it "signs" symmetrically must not verify with it.
         val hmac = SignedJWT(JWSHeader.Builder(JWSAlgorithm.HS256).keyID("k1").build(), TestIssuer.claims("alice").build())
         hmac.sign(MACSigner(TestIssuer.KEY.toRSAPublicKey().encoded))
+        // The issuer's own key under an algorithm this API does not list, so the token does not get to choose one.
+        val rs512 = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS512).keyID("k1").build(), TestIssuer.claims("alice").build())
+        rs512.sign(RSASSASigner(TestIssuer.KEY))
+        assertUnauthenticated("RS512 with the issuer's key", rs512.serialize())
         assertUnauthenticated("HS256 with the public key", hmac.serialize())
         val claims = spoiled { subject(TestIssuer.subject("root")) }.split(".")[1]
         val parts = TestIssuer.token("alice").split(".")
@@ -176,8 +186,16 @@ class GrpcTokenTest : PostgresTest() {
         assertUnauthenticated("expired a minute ago", spoiled { expirationTime(Date.from(now.minusSeconds(60))) })
         assertUnauthenticated("no expiry", spoiled { expirationTime(null) })
         assertUnauthenticated("not valid yet", spoiled { notBeforeTime(Date.from(now.plusSeconds(120))) })
-        // The two clocks may disagree by less than the skew.
-        assertCode(usage(bearer(spoiled { expirationTime(Date.from(now.minusSeconds(5))) })), Status.Code.OK)
+    }
+
+    /** The two clocks may disagree by 30 s and no more, whichever of them is ahead. */
+    @Test
+    fun theClocksMayDifferByTheSkewAndNoMore() {
+        fun at(seconds: Long) = Date.from(Instant.now().plusSeconds(seconds))
+        assertCode(usage(bearer(spoiled { expirationTime(at(-20)) })), Status.Code.OK)
+        assertUnauthenticated("expired past the skew", spoiled { expirationTime(at(-32)) })
+        assertCode(usage(bearer(spoiled { notBeforeTime(at(28)) })), Status.Code.OK)
+        assertUnauthenticated("valid only after the skew", spoiled { notBeforeTime(at(40)) })
     }
 
     @Test
@@ -208,13 +226,111 @@ class GrpcTokenTest : PostgresTest() {
         assertCode(usage(claiming), Status.Code.OK)
     }
 
+    /** Everything another job on the same platform could be, each told apart from the bound one by a single claim. */
     @Test
-    fun aBindingThatNeedsAClaimIsMetOnlyByItsExactValue() {
-        fun pipeline(repository: Any?) =
-            usage(bearer(TestIssuer.sign(TestIssuer.claims(TestIssuer.PIPELINE).claim("job_repository", repository).build())))
-        assertCode(pipeline(TestIssuer.REPOSITORY), Status.Code.OK)
-        for (other in listOf(null, "example/other", TestIssuer.REPOSITORY + "-fork", listOf(TestIssuer.REPOSITORY))) {
-            assertCode(pipeline(other), Status.Code.PERMISSION_DENIED)
+    fun aPipelineIsServedOnlyForItsRepositoryEnvironmentAndBranch() {
+        fun pipeline(change: JWTClaimsSet.Builder.() -> Unit = {}) = usage(bearer(TestIssuer.pipeline(change)))
+        assertCode(pipeline(), Status.Code.OK)
+        val others = mapOf<String, JWTClaimsSet.Builder.() -> Unit>(
+            "another repository" to { subject("repo:example/other:environment:release") },
+            "a longer repository name" to { subject("repo:example/models-fork:environment:release") },
+            "another environment" to { subject("repo:example/models:environment:staging") },
+            "no environment" to { subject("repo:example/models:ref:refs/heads/main") },
+            "a pull request" to { subject("repo:example/models:pull_request") },
+            "another branch in the same environment" to { claim("ref", "refs/heads/feature") },
+            "no branch" to { claim("ref", null) },
+            "a branch in a list" to { claim("ref", listOf("refs/heads/main")) },
+            "a repository made anew under the old name" to { claim("repository_id", "2002") },
+        )
+        for ((what, change) in others) {
+            val refused = pipeline(change)
+            assertThat(refused.code).describedAs("$what: $refused").isEqualTo(Status.Code.PERMISSION_DENIED)
+        }
+    }
+
+    @Test
+    fun aServiceAccountOfAnotherNamespaceIsDenied() {
+        val other = "system:serviceaccount:elsewhere:alice"
+        assertCode(usage(bearer(spoiled { subject(other) })), Status.Code.PERMISSION_DENIED)
+    }
+
+    /** Each issuer vouches with its own key, for its own audience, and only for the callers listed under it. */
+    @Test
+    fun anIssuerCannotSpeakForAnothersCallers() {
+        val alice = TestIssuer.subject("alice")
+        assertCode(usage(bearer(TestIssuer.pipeline { subject(alice) })), Status.Code.PERMISSION_DENIED)
+        assertCode(usage(bearer(TestIssuer.person { subject(alice) })), Status.Code.PERMISSION_DENIED)
+        assertCode(usage(bearer(TestIssuer.person { subject(TestIssuer.PIPELINE).claim("ref", "refs/heads/main") })), Status.Code.PERMISSION_DENIED)
+        assertUnauthenticated(
+            "the cluster's name over the CI platform's key",
+            TestIssuer.sign(TestIssuer.claims("alice").build(), TestIssuer.PIPELINE_KEY),
+        )
+        assertUnauthenticated("a person's token for the workloads' audience", TestIssuer.person { audience(TestIssuer.AUDIENCE) })
+        assertUnauthenticated("a workload's token for the people's audience", spoiled { audience(TestIssuer.PEOPLE_AUDIENCE) })
+    }
+
+    @Test
+    fun aPersonIsKnownBySubjectAndNeverByEmail() {
+        assertCode(usage(bearer(TestIssuer.person())), Status.Code.OK)
+        assertCode(usage(bearer(TestIssuer.person { claim("email", "someone.else@people.test") })), Status.Code.OK)
+        // The same address under another account, which is what a recycled address is.
+        assertCode(usage(bearer(TestIssuer.person { subject("100000000000000000002") })), Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { release(bearer(TestIssuer.person()), "serving-a") }, Status.Code.PERMISSION_DENIED)
+    }
+
+    @Test
+    fun billingReadsEveryTenantsUsageAndNothingElse() {
+        val billing = bearer(TestIssuer.token("billing"))
+        assertCode(usage(billing, "team-a"), Status.Code.OK)
+        assertCode(usage(billing, "team-b"), Status.Code.OK)
+        assertCode(statusOf { release(billing, "serving-a") }, Status.Code.PERMISSION_DENIED)
+    }
+
+    /** What a log keeps outlives the call, so it names a workload an operator must bind and never a person or a token. */
+    @Test
+    fun noTokenAndNoClaimThatNamesAPersonReachesTheLog(output: CapturedOutput) {
+        val stranger = "100000000000000000002"
+        val tokens = listOf(
+            TestIssuer.person(),
+            TestIssuer.person { subject(stranger) },
+            TestIssuer.person { expirationTime(Date.from(Instant.now().minusSeconds(60))) },
+            TestIssuer.person { audience("elsewhere") },
+            TestIssuer.person().dropLast(8) + "AAAAAAAA",
+            TestIssuer.pipeline { subject("repo:pat-example/models:environment:release").claim("actor", "pat-example") },
+            TestIssuer.token("mallory"),
+            "pat@people.test",
+        )
+        tokens.forEach { usage(bearer(it)) }
+        journalFails { assertCode(statusOf { release(bearer(TestIssuer.person()), "serving-a") }, Status.Code.PERMISSION_DENIED) }
+        // The refusals were logged, so the silence below is not that of a log nobody wrote.
+        assertThat(output.all).contains(TestIssuer.subject("mallory")).contains("was not recorded")
+        for (personal in listOf(TestIssuer.PERSON, stranger, "pat@people.test", "Pat Example", "pat-example")) {
+            assertThat(output.all).doesNotContain(personal)
+        }
+        for (part in tokens.flatMap { it.split(".") }.filter { it.length > 20 }) {
+            assertThat(output.all).doesNotContain(part)
+        }
+    }
+
+    /** Runs [call] on a release service whose outcomes cannot be written, which it logs beside the caller it had. */
+    private fun journalFails(call: () -> Unit) {
+        val healthy = server
+        val failing = object : ReleaseJournal by journal {
+            override fun complete(attempt: ReleaseAttempt, code: String) = throw IllegalStateException("no database")
+        }
+        val releases = ModelReleaseService(
+            KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), failing, TestAccess.byRole(),
+        )
+        val service = ModelReleaseGrpcService(
+            releases, failing, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
+        )
+        InProcessGrpc(GrpcServices(listOf(service), production.auth)).use {
+            server = it
+            try {
+                call()
+            } finally {
+                server = healthy
+            }
         }
     }
 
@@ -230,7 +346,7 @@ class GrpcTokenTest : PostgresTest() {
         // The record names the identity behind the call and not a shared account.
         val actor = jdbc.sql("SELECT actor FROM audit_log WHERE action = 'release.outcome' ORDER BY id DESC LIMIT 1")
             .query(String::class.java).single()
-        assertThat(actor).isEqualTo("${TestIssuer.ISSUER}#${TestIssuer.subject("alice")}")
+        assertThat(actor).isEqualTo(TestIssuer.name("alice"))
     }
 
     @Test
@@ -266,7 +382,7 @@ class GrpcTokenTest : PostgresTest() {
             assertCode(usage(basic("alice"), on = byDefault), Status.Code.UNAUTHENTICATED)
             assertCode(usage(bearer(TestIssuer.token("alice")), on = byDefault), Status.Code.OK)
         }
-        InProcessGrpc(GrpcServices(services, config.callAuth(GrpcProperties(basicAuth = true), tokens, users, encoder))).use { dev ->
+        InProcessGrpc(GrpcServices(services, config.callAuth(GrpcProperties(basicAuth = true, plaintext = true), tokens, users, encoder))).use { dev ->
             assertCode(usage(basic("alice"), on = dev), Status.Code.OK)
             assertCode(usage(basic("alice", "wrong"), on = dev), Status.Code.UNAUTHENTICATED)
         }
@@ -277,7 +393,7 @@ class GrpcTokenTest : PostgresTest() {
     fun aCallWhoseIssuerKeysCannotBeReadIsUnavailable() {
         val keys = Files.createTempFile("keys", ".json").also { TestIssuer.publish(it, TestIssuer.KEY) }
         val issuer = TokenProperties.Issuer(
-            TestIssuer.ISSUER, TestIssuer.AUDIENCE, null, keys.toString(),
+            TestIssuer.ISSUER, CallerKind.WORKLOAD, TestIssuer.AUDIENCE, null, keys.toString(),
             listOf(TokenProperties.TokenCaller(TestIssuer.subject("alice"), Role.TENANT_ADMIN, "team-a", null)),
         )
         val auth = CallAuthInterceptor(TokenCallers(TokenProperties(listOf(issuer))), null)

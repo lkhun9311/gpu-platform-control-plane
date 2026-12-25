@@ -19,8 +19,9 @@ import java.util.Date
 import org.springframework.test.context.DynamicPropertyRegistry
 
 /**
- * Stands in for the issuer of the callers' tokens: a key made for this test run, whose public half the control API reads
- * as a key set file, as it reads a kind cluster's.
+ * Stands in for the issuers of the callers' tokens: keys made for this test run, whose public halves the control API reads
+ * as key set files, as it reads a kind cluster's.
+ * The first is a cluster's apiserver and names the callers most tests use.
  */
 object TestIssuer {
 
@@ -36,15 +37,25 @@ object TestIssuer {
         "billing" to ("USAGE_READER" to null),
     )
 
-    /** Bound only when its token also says which repository it came from. */
-    const val PIPELINE = "pipeline"
-    const val REPOSITORY = "example/models"
+    /** A CI platform, in the shape GitHub Actions gives its tokens, with a key of its own. */
+    const val PIPELINES = "https://pipelines.test"
+    const val PIPELINE = "repo:example/models:environment:release"
+    val PIPELINE_CLAIMS = mapOf("ref" to "refs/heads/main", "repository_id" to "1001")
+    val PIPELINE_KEY: RSAKey = key("p1")
+
+    /** A sign-in for people, in the shape Google gives its ID tokens, with a key and an audience of its own. */
+    const val PEOPLE = "https://people.test"
+    const val PEOPLE_AUDIENCE = "console-client"
+    const val PERSON = "100000000000000000001"
+    val PEOPLE_KEY: RSAKey = key("h1")
 
     val KEY: RSAKey = key("k1")
 
-    val jwks: Path = Files.createTempFile("issuer", ".json").also {
+    val jwks: Path = published(KEY)
+
+    private fun published(key: RSAKey): Path = Files.createTempFile("issuer", ".json").also {
         it.toFile().deleteOnExit()
-        publish(it, KEY)
+        publish(it, key)
     }
 
     fun key(id: String): RSAKey = RSAKeyGenerator(2048).keyID(id).generate()
@@ -54,7 +65,10 @@ object TestIssuer {
         Files.writeString(to, JWKSet(keys.toList()).toString())
     }
 
-    fun subject(user: String) = "ci:$user"
+    fun subject(user: String) = "system:serviceaccount:callers:$user"
+
+    /** The name the audit log gives [user]. */
+    fun name(user: String) = "$ISSUER#${subject(user)}"
 
     /**
      * The claims of a token the control API accepts, for a test to spoil one of.
@@ -64,6 +78,20 @@ object TestIssuer {
     fun claims(user: String, now: Instant = Instant.now()): JWTClaimsSet.Builder = JWTClaimsSet.Builder()
         .issuer(ISSUER).audience(AUDIENCE).subject(subject(user))
         .issueTime(Date.from(now.minus(Duration.ofMinutes(10)))).expirationTime(Date.from(now.plus(Duration.ofMinutes(10))))
+
+    /** The bound pipeline's token, with [change] applied to its claims. */
+    fun pipeline(change: JWTClaimsSet.Builder.() -> Unit = {}): String = sign(
+        claims("").issuer(PIPELINES).subject(PIPELINE)
+            .apply { PIPELINE_CLAIMS.forEach { (name, value) -> claim(name, value) } }.apply(change).build(),
+        PIPELINE_KEY,
+    )
+
+    /** The bound person's token, with [change] applied to its claims. */
+    fun person(change: JWTClaimsSet.Builder.() -> Unit = {}): String = sign(
+        claims("").issuer(PEOPLE).audience(PEOPLE_AUDIENCE).subject(PERSON).claim("email", "pat@people.test")
+            .claim("name", "Pat Example").apply(change).build(),
+        PEOPLE_KEY,
+    )
 
     fun sign(claims: JWTClaimsSet, key: RSAKey = KEY): String =
         SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.keyID).type(JOSEObjectType.JWT).build(), claims)
@@ -75,20 +103,29 @@ object TestIssuer {
 
     @JvmStatic
     fun register(registry: DynamicPropertyRegistry) {
-        val issuer = "control-api.tokens.issuers[0]"
-        registry.add("$issuer.issuer") { ISSUER }
-        registry.add("$issuer.audience") { AUDIENCE }
-        registry.add("$issuer.jwk-set-file") { jwks.toString() }
-        SUBJECTS.entries.forEachIndexed { n, (user, access) ->
-            registry.add("$issuer.callers[$n].subject") { subject(user) }
-            registry.add("$issuer.callers[$n].role") { access.first }
-            access.second?.let { t -> registry.add("$issuer.callers[$n].tenant") { t } }
+        fun issuer(n: Int, name: String, kind: String, audience: String, keys: Path): String {
+            val issuer = "control-api.tokens.issuers[$n]"
+            registry.add("$issuer.issuer") { name }
+            registry.add("$issuer.kind") { kind }
+            registry.add("$issuer.audience") { audience }
+            registry.add("$issuer.jwk-set-file") { keys.toString() }
+            return issuer
         }
-        val pipeline = "$issuer.callers[${SUBJECTS.size}]"
-        registry.add("$pipeline.subject") { subject(PIPELINE) }
-        registry.add("$pipeline.role") { "VIEWER" }
-        registry.add("$pipeline.tenant") { "team-a" }
-        registry.add("$pipeline.claims[0].name") { "job_repository" }
-        registry.add("$pipeline.claims[0].value") { REPOSITORY }
+        fun caller(at: String, subject: String, role: String, tenant: String?) {
+            registry.add("$at.subject") { subject }
+            registry.add("$at.role") { role }
+            tenant?.let { registry.add("$at.tenant") { it } }
+        }
+        val workloads = issuer(0, ISSUER, "WORKLOAD", AUDIENCE, jwks)
+        SUBJECTS.entries.forEachIndexed { n, (user, access) ->
+            caller("$workloads.callers[$n]", subject(user), access.first, access.second)
+        }
+        val pipeline = issuer(1, PIPELINES, "PIPELINE", AUDIENCE, published(PIPELINE_KEY)) + ".callers[0]"
+        caller(pipeline, PIPELINE, "TENANT_ADMIN", "team-a")
+        PIPELINE_CLAIMS.entries.forEachIndexed { n, (name, value) ->
+            registry.add("$pipeline.claims[$n].name") { name }
+            registry.add("$pipeline.claims[$n].value") { value }
+        }
+        caller(issuer(2, PEOPLE, "PERSON", PEOPLE_AUDIENCE, published(PEOPLE_KEY)) + ".callers[0]", PERSON, "VIEWER", "team-a")
     }
 }

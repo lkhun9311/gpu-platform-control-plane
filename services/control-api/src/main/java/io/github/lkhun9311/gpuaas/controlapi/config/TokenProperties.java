@@ -26,6 +26,7 @@ public record TokenProperties(@Valid List<Issuer> issuers) {
      * pipeline must not be able to name a tenant's administrator from another.
      *
      * @param issuer the exact {@code iss} its tokens carry
+     * @param kind what its callers are; a binding of another shape stops the start
      * @param audience the {@code aud} a token must carry, so one minted for another service is not accepted here
      * @param jwkSetUri where the issuer publishes its keys, https only; empty when they are read from a file
      * @param jwkSetFile a JWK set on disk, for an issuer whose keys the control API cannot fetch, such as a kind
@@ -33,6 +34,7 @@ public record TokenProperties(@Valid List<Issuer> issuers) {
      */
     public record Issuer(
             @NotBlank String issuer,
+            @NotNull CallerKind kind,
             @NotBlank String audience,
             String jwkSetUri,
             String jwkSetFile,

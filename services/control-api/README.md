@@ -176,6 +176,7 @@ control-api:
   tokens:
     issuers:
       - issuer: https://kubernetes.default.svc.cluster.local   # the token's exact iss
+        kind: WORKLOAD                                          # the one kind of caller it may name
         audience: control-api                                   # an aud the token must carry
         jwk-set-file: /etc/control-api/jwks.json                # or jwk-set-uri, https only
         callers:
@@ -183,19 +184,52 @@ control-api:
           - subject: "system:serviceaccount:release:pipeline"
             role: TENANT_ADMIN
             tenant: team-a
-            claims: []                                          # {name, value} pairs the token must also carry
+      - issuer: https://token.actions.githubusercontent.com
+        kind: PIPELINE
+        audience: control-api
+        jwk-set-uri: https://token.actions.githubusercontent.com/.well-known/jwks
+        callers:
+          - subject: "repo:<owner>/<repository>:environment:release"
+            role: TENANT_ADMIN
+            tenant: team-a
+            claims:                                             # the token must carry each with exactly this value
+              - {name: ref, value: refs/heads/main}
+              - {name: repository_id, value: "<the repository's number>"}
+      - issuer: https://accounts.google.com
+        kind: PERSON
+        audience: <the OAuth client ID>
+        jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+        callers:
+          - {subject: "<the account's sub>", role: VIEWER, tenant: team-a}
 ```
+
+| Kind | Who signs | What a subject must look like |
+|---|---|---|
+| `PERSON` | Google sign-in | the opaque `sub`, never an email address |
+| `PIPELINE` | GitHub Actions | `repo:<owner>/<repository>:` with a branch (`ref:refs/...`), or with an environment and the `ref` claim pinned |
+| `WORKLOAD` | a Kubernetes apiserver | `system:serviceaccount:<namespace>:<name>` |
+
+A binding of another shape stops the start, and so does one that pins an email claim.
+Pin `repository_id` for a pipeline too, because a repository made anew under an old name gets the old subject.
 
 - The signature (RS256 or ES256), issuer, audience and expiry are checked; a token that fails any of them, or carries no
   expiry, ends the call `UNAUTHENTICATED`, and the log says which check failed.
-- A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`, and the log names its issuer and subject.
+- A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`.
+  The log names its issuer, and its subject only for a `WORKLOAD`; no token, person or email address is logged.
 - `UNAVAILABLE` means the issuer's keys could not be read, or were read too recently to be read again for a key ID they
   lack; try again.
+  An issuer that does not answer holds a call for 7 s at most, and is asked twice in 30 s however many calls arrive.
 - The audit log's actor is `<issuer>#<subject>`.
 - `hack/lib/kube-token-issuer.sh` reads a cluster's issuer and public keys, and
   `kubectl create token NAME --audience=control-api` makes a token; on EKS use the cluster's OIDC issuer URL and its
   public key set.
-- `CONTROL_API_GRPC_BASIC_AUTH=true` also accepts the REST accounts' passwords, for local development.
+
+**What is left of the password accounts.**
+`control-api.users` is the REST port's only way in until the console signs people in (#903).
+The gRPC port reads that list only with `CONTROL_API_GRPC_BASIC_AUTH=true`, which the control API refuses to start with
+unless `CONTROL_API_GRPC_PLAINTEXT=true` also confines the port to the loopback address.
+To switch the accounts off, leave `control-api.users` empty: every REST call is then refused, and gRPC callers with a token
+are not affected.
 
 **Upgrading a deployment whose callers send a password:** bind each caller's token first, and finish or drop retries that
 carry an operation ID, because an ID is remembered with the caller's name.
@@ -255,12 +289,12 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-327 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+340 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+`RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
-`GrpcTokenTest` (14, signed, spoiled and unbound tokens on the usage and release services), `TokenCallersTest` (7, the
-issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (10,
+`GrpcTokenTest` (20, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
+issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (11,
 the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (48, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
