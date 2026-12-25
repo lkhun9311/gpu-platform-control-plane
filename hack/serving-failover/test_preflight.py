@@ -20,7 +20,8 @@ args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
     print(" ".join(args), file=log)
     if args[-2:] == ["-f", "-"]:
-        print(sys.stdin.read(), file=log)
+        manifest = sys.stdin.read()
+        print(manifest, file=log)
 bad = os.environ["FAKE_BAD"]
 
 
@@ -74,9 +75,6 @@ elif args[:2] == ["auth", "can-i"]:
         print("no")
         sys.exit(1)
     print("yes")
-elif args == ["apply", "--dry-run=server", "-f", "-"]:
-    if bad == "rbac":
-        sys.exit("Error from server (Forbidden): attempt to grant extra privileges")
 elif args[:1] == ["wait"] and namespace == "failover-preflight":
     assert "pod/probe" in args
 elif args[:2] == ["exec", "probe"] and namespace == "failover-preflight":
@@ -90,7 +88,9 @@ elif args == ["get", "--raw", "/api/v1/namespaces/failover-preflight/pods/probe:
 elif args[:2] == ["get", "nodes"]:
     print("cpu-node")
 elif args == ["create", "--dry-run=server", "-f", "-"]:
-    if bad == "dry-run":
+    if bad == "rbac" and "kind: ClusterRole" in manifest:
+        sys.exit("Error from server (Forbidden): attempt to grant extra privileges")
+    if bad == "dry-run" and "kind: NodeHealth" in manifest:
         sys.exit("Error from server (Invalid): NodeHealth was refused")
 elif args == ["create", "-f", "-"] and namespace == "failover-preflight":
     pass
@@ -244,7 +244,7 @@ class Preflight(unittest.TestCase):
 
     def test_rbac_can_pass_with_a_dry_run_grant(self):
         self.assert_passed(self.run_preflight("rbac-grant"))
-        self.assertIn("apply --dry-run=server -f -", self.calls())
+        self.assertIn("name: failover-serving-eviction", self.calls())
         self.assertIn("namespace: gpu-platform-control-plane-system", self.calls())
         self.assertEqual(self.calls().count("auth can-i"), 4)
         self.assertIn("create pods --subresource=eviction: no", (self.out / "preflight.log").read_text())

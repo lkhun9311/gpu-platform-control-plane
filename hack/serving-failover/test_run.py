@@ -132,6 +132,68 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.argo("restore").returncode, 0)
         self.assertEqual([c for c in self.calls() if "patch application" in c], [])
 
+    def test_a_node_that_could_not_be_read_is_not_clear(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        body = src[src.index("tainted() {"):src.index("# clear_quarantine:")]
+        for answer, want in (("echo other/taint", 0), ("echo", 0),
+                             ("echo other/taint platform.lkhun9311.github.io/gpu-fault", 1), ("return 1", 1)):
+            r = subprocess.run(["bash", "-c", f"k() {{ {answer}; }}\n{body}\nuntainted n"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, want, f"{answer}: {r.stderr}")
+
+    def grant_and_clean(self, existing):
+        """Runs the grant and the cleanup's removal against a store of objects, and returns what is left of it."""
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        grant = src[src.index("grant_operator_moves() {"):]
+        grant = grant[:grant.index("\n}\n") + 3]
+        clean = src[src.index('    if [[ -e "$SAVED/rbac-run" ]]; then'):]
+        clean = clean[:clean.index("\n    fi\n") + 8]
+        store = os.path.join(self.tmp, "store")
+        with open(store, "w") as f:
+            f.writelines(f"{kind} theirs\n" for kind in existing)
+        stub = f"""
+        SAVED={self.tmp} SYS=s LOG=/dev/null STORE={store}
+        source {HERE}/lib.sh
+        operator_dep() {{ echo deploy/op; }}
+        k() {{
+          case "$*" in
+            *"get deploy/op"*) echo operator ;;
+            "create -f -"|"apply -f -") python3 -I -c '
+import sys, re
+store, verb = sys.argv[1:]
+have = dict(l.split(" ", 1) for l in open(store).read().splitlines())
+rc = 0
+for doc in sys.stdin.read().split("---"):
+    kind = re.search("kind: (ClusterRole(Binding)?)$", doc, re.M).group(1)
+    label = re.search("failover-run: \\"?([0-9a-f]+)", doc)
+    if kind in have and verb == "create":
+        rc = 1
+        continue
+    have[kind] = label.group(1) if label else have.get(kind, "none")
+open(store, "w").writelines(f"{{k}} {{v}}\\n" for k, v in have.items())
+sys.exit(rc)' "$STORE" "$1" ;;
+            "delete clusterrolebinding,clusterrole -l failover-run="*)
+              run=${{4#failover-run=}}; run=${{run%% *}}; sed -i "/ $run$/d" "$STORE" ;;
+            "delete clusterrolebinding,clusterrole failover-serving-eviction"*) : >"$STORE" ;;
+          esac
+        }}
+        """
+        r = subprocess.run(["bash", "-c", stub + grant + "grant_operator_moves; rc=$?\n" + clean + "exit $rc"],
+                           capture_output=True, text=True, timeout=30)
+        with open(store) as f:
+            return r.returncode, f.read().split("\n")[:-1], r.stderr
+
+    def test_the_grant_is_removed_again(self):
+        self.assertEqual(self.grant_and_clean([]), (0, [], ""))
+
+    def test_a_grant_that_was_there_already_survives_the_cleanup(self):
+        # The run stops, and only what it created goes: a leftover of an interrupted run or another study is not its own.
+        for existing in (["ClusterRole", "ClusterRoleBinding"], ["ClusterRole"], ["ClusterRoleBinding"]):
+            rc, left, err = self.grant_and_clean(existing)
+            self.assertNotEqual(rc, 0, f"{existing}: the run went on over a grant it did not make")
+            self.assertEqual(left, [f"{kind} theirs" for kind in existing], err)
+
     def test_cleanup_confirms_the_clear_before_turning_the_fault_path_off(self):
         # A latched fault outlives an operator that no longer reads it, so the restore waits for the taint to go.
         with open(os.path.join(HERE, "run.sh")) as f:

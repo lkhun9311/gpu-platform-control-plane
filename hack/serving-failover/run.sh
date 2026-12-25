@@ -177,8 +177,8 @@ PY
       # shellcheck disable=SC2046 # one name per line, none with spaces
       k delete nodehealth $(cat "$SAVED/nodehealths-created") --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
     fi
-    if [[ -e "$SAVED/rbac-created" ]]; then
-      k delete clusterrolebinding,clusterrole failover-serving-eviction --ignore-not-found >>"$LOG" 2>&1 || true
+    if [[ -e "$SAVED/rbac-run" ]]; then
+      k delete clusterrolebinding,clusterrole -l "failover-run=$(cat "$SAVED/rbac-run")" --ignore-not-found >>"$LOG" 2>&1 || true
     fi
     if [[ -z "$quarantined" && -e "$SAVED/exporter-touched" ]]; then
       # Back to exactly what was there: the overlay's objects removed, then the saved ones created as they were.
@@ -219,7 +219,13 @@ node_uids() { k get nodes $(node_selector) -o json | python3 -I -c 'import json,
 other_node() { gpu_nodes | grep -vx "$1"; }
 exporter_pod() { k -n "$SYS" get pods -l "$EXPORTER_SELECTOR" --field-selector "spec.nodeName=$1,status.phase=Running" -o jsonpath='{.items[0].metadata.name}'; }
 tainted() { k get node "$1" -o jsonpath='{.spec.taints[*].key}' | tr ' ' '\n' | grep -qx platform.lkhun9311.github.io/gpu-fault; }
-untainted() { ! tainted "$1"; }
+# untainted needs a node read that succeeded: a failed one counted as clear would let the runner inject into a card that
+# is already quarantined.
+untainted() {
+  local keys
+  keys=$(k get node "$1" -o jsonpath='{.spec.taints[*].key}') || return 1
+  ! tr ' ' '\n' <<<"$keys" | grep -qx platform.lkhun9311.github.io/gpu-fault
+}
 # clear_quarantine: the GPU nodes still tainted after up to 180 s, one per line, empty when all cleared.
 # A read that fails counts as still tainted, so a cleanup that could not see the nodes never reports them clear.
 # It is not capped by the deadline, because it runs inside the reserve the deadline keeps for the cleanup.
@@ -412,7 +418,7 @@ prepare() {
   [[ ${#NODES[@]} == 2 ]] || stop "expected exactly two GPU nodes, found ${#NODES[@]}: ${NODES[*]}"
   for n in "${NODES[@]}"; do
     [[ "$(k get node "$n" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')" == 1 ]] || stop "$n does not advertise one nvidia.com/gpu"
-    untainted "$n" || stop "$n already carries the gpu-fault taint"
+    untainted "$n" || stop "$n already carries the gpu-fault taint, or could not be read"
   done
   if [[ "$TARGET" == eks ]]; then
     types=$(k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.labels.node\.kubernetes\.io/instance-type}{"\n"}{end}' | sort -u)
@@ -493,10 +499,13 @@ operator_can_move() {
 # grant_operator_moves: main's operator role predates serving eviction, and Argo, which would install this branch's role,
 # is off for the run, so the run binds the extra verbs itself and the cleanup removes them.
 grant_operator_moves() {
-  local sa
+  local sa run
   sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
-  touch "$SAVED/rbac-created"
-  eviction_rbac_manifest "$sa" "$SYS" | k apply -f - >>"$LOG" 2>&1
+  run=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n') && [[ -n "$run" ]] || return 1
+  # Written before the objects, so a run killed between them still removes the one it made.
+  echo "$run" >"$SAVED/rbac-run"
+  # Created and not applied: apply would take over a grant that is already there, and the cleanup would then delete it.
+  eviction_rbac_manifest "$sa" "$SYS" "$run" | k create -f - >>"$LOG" 2>&1
 }
 
 prepare_eks() {
@@ -863,7 +872,7 @@ PY
 
 # return_probe NODE TAG: a one-GPU Pod the scheduler must place on the cleared node, through its usual filters.
 return_probe() {
-  local node=$1 name t0 phase got logs
+  local node=$1 name t0 ended phase got logs
   name="probe-$(tr '[:upper:]' '[:lower:]' <<<"$2")"
   local cmd='["python3", "-c", "print(\"probe ok\")"]'
   [[ "$TARGET" == eks ]] && cmd='null'
@@ -887,13 +896,15 @@ spec:
       resources: {limits: {nvidia.com/gpu: 1}}
 EOF
   wait_until 180 sh -c "kubectl --context '$CONTEXT' -n $RUNNER_NS get pod $name -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'"
+  # Read before the logs and the delete, so a slow cleanup is not counted into the time the probe took to run.
+  ended=$(date +%s.%N)
   phase=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.status.phase}')
   got=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.spec.nodeName}')
   logs=$(k -n "$RUNNER_NS" logs "$name" 2>>"$LOG")
   k -n "$RUNNER_NS" delete pod "$name" --wait=false >>"$LOG" 2>&1
   python3 -I -c 'import json,sys; ok = sys.argv[1] == "Succeeded" and sys.argv[4] in sys.argv[3]
 print(json.dumps({"ok": ok, "node": sys.argv[2], "phase": sys.argv[1], "elapsed_s": round(float(sys.argv[5]) - float(sys.argv[6]), 3)}))' \
-    "$phase" "$got" "$logs" "$PROBE_PASS" "$(date +%s.%N)" "$t0"
+    "$phase" "$got" "$logs" "$PROBE_PASS" "$ended" "$t0"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

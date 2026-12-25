@@ -39,6 +39,9 @@ const (
 	// annServingFailover is written on a surging Deployment's Pod template to roll its engine off a faulted node.
 	// Its value names the taint, so one taint rolls the engine once and a later taint on the same node rolls it again.
 	annServingFailover = gpuFaultAnnotationPrefix + "failover-of"
+	// annServingRolledAt is when that roll was written, beside annServingFailover and in the same patch.
+	// Each Deployment has its own, because engines on one node can be rolled at different times and each gets a whole grace.
+	annServingRolledAt = gpuFaultAnnotationPrefix + "failover-rolled-at"
 	// annServingDisplacedAt is when this platform first acted on a serving engine for the current latch.
 	// It lives on the NodeHealth and goes with the latch, as tainted-at does.
 	annServingDisplacedAt = gpuFaultAnnotationPrefix + "serving-displaced-at"
@@ -186,23 +189,28 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 				"pod %s/%s uses a GPU on the faulted node and no Deployment owns it", p.Namespace, p.Name)
 			continue
 		}
-		inGrace := since.IsZero() || now.Sub(since) < cfg.ServingSurgeGrace
-		if inGrace && dep.Spec.Template.Annotations[annServingFailover] == value {
+		rolled := dep.Spec.Template.Annotations[annServingFailover] == value
+		rolledAt := since
+		if at, err := time.Parse(time.RFC3339Nano, dep.Spec.Template.Annotations[annServingRolledAt]); err == nil {
+			rolledAt = at
+		}
+		if rolled && (rolledAt.IsZero() || now.Sub(rolledAt) < cfg.ServingSurgeGrace) {
 			// Rolled already for this taint; the rollout is under way, and its generation is ahead of its status until
 			// it ends, so the eligibility test below would no longer hold and must not turn the wait into an eviction.
 			waiting = true
-			// A roll with no recorded start lost its NodeHealth write, or the operator restarted between the two.
-			// Its grace starts now, so it still ends; without this, an unrecorded roll would wait forever.
+			// A roll an operator without annServingRolledAt wrote has only the NodeHealth's start, and that write can be lost.
+			// Recording it now gives such a roll a grace that ends; without this, it would wait forever.
 			acted = acted || since.IsZero()
 			continue
 		}
-		if inGrace && surgeEligible(dep) {
+		if !rolled && surgeEligible(dep) {
 			waiting = true
 			base := dep.DeepCopy()
 			if dep.Spec.Template.Annotations == nil {
 				dep.Spec.Template.Annotations = map[string]string{}
 			}
 			dep.Spec.Template.Annotations[annServingFailover] = value
+			dep.Spec.Template.Annotations[annServingRolledAt] = now.UTC().Format(time.RFC3339Nano)
 			// Optimistic, so a Deployment another controller changed since the read is read again rather than overwritten.
 			if err := r.Patch(ctx, dep, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 				failed = fmt.Errorf("roll deployment %s/%s off faulted node: %w", dep.Namespace, dep.Name, err)
