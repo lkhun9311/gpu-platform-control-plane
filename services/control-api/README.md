@@ -153,6 +153,10 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
   `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
+  `inferencedeployment-release-writer` may change the release fields of a labelled object in a tenant's namespace;
+  it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
+  refused.
   The service is served only with `control-api.grpc.releases-enabled: true`, so a deployment without that RBAC does not
   offer RPCs that would fail.
 
@@ -172,7 +176,7 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-292 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+293 tests: `PermissionTest` (36), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
@@ -180,7 +184,7 @@ CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
-`KubernetesAdaptersTest` (7, an unreachable or throttling apiserver, a change between read and write, a refused write
+`KubernetesAdaptersTest` (8, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
 the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
