@@ -232,11 +232,11 @@ class Rep:
                 return r["t"]
         return None
 
-    def reading_has(self, node, token, after):
+    def reading_has(self, node, token, after, until):
         for r in events(self.w["nodehealth"]):
             # The operator writes each value as UUID/FIELD=VALUE, so the token is matched after the card's UUID.
             parts = (r["ann"].get("reading") or "").split(",")
-            if r["t"] >= after and r["node"] == node and any(p == token or p.endswith("/" + token) for p in parts):
+            if after <= r["t"] <= until and r["node"] == node and any(p == token or p.endswith("/" + token) for p in parts):
                 return True
         return False
 
@@ -389,7 +389,7 @@ class Rep:
         end = t0 + QUIET_S
         if m["t_window_end"] < end:
             return {**res, "verdict": "INVALID", "why": f"V4 the quiet window is shorter than {QUIET_S} s"}
-        if m["arm"] == "B" and not self.reading_has(m["faulted"], m["reading_token"], t0):
+        if m["arm"] == "B" and not self.reading_has(m["faulted"], m["reading_token"], t0, end):
             return {**res, "verdict": "INVALID", "why": "V7 the operator's reading never carried the benign value, so quiet shows nothing"}
         for n in (m["faulted"], m["other"]):
             if self.first_taint(n, t0) is not None:

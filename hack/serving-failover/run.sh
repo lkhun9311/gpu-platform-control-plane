@@ -219,6 +219,11 @@ node_uids() { k get nodes $(node_selector) -o json | python3 -I -c 'import json,
 other_node() { gpu_nodes | grep -vx "$1"; }
 exporter_pod() { k -n "$SYS" get pods -l "$EXPORTER_SELECTOR" --field-selector "spec.nodeName=$1,status.phase=Running" -o jsonpath='{.items[0].metadata.name}'; }
 tainted() { k get node "$1" -o jsonpath='{.spec.taints[*].key}' | tr ' ' '\n' | grep -qx platform.lkhun9311.github.io/gpu-fault; }
+# pod_gone NAME UID: the engine Pod with this UID is no longer there; a read that failed does not say so.
+pod_gone() {
+  local uid
+  uid=$(k -n "$NS" get pod "$1" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG") && [[ "$uid" != "$2" ]]
+}
 # untainted needs a node read that succeeded: a failed one counted as clear would let the runner inject into a card that
 # is already quarantined.
 untainted() {
@@ -723,6 +728,8 @@ run_rep() {
         sleep 2
       done
       [[ -n "$new" ]] && log "$tag: engine moved: $new" || log "$tag: no engine Ready on $other within $MOVE_BOUND_S s"
+      # A surging engine serves beside the old one until that is deleted, and P3 counts only what it served after.
+      while [[ -n "$new" ]] && (($(date +%s) < deadline)) && ! pod_gone "$old_name" "$old_uid"; do sleep 1; done
       [[ -n "$new" && "$TARGET" == eks ]] && gpu_json=$(gpu_evidence "$(awk '{print $1}' <<<"$new")" "$faulted" "$other" before)
       # The scorer's window runs from the first success's end, which can be a whole request timeout after its send.
       sleep $((SUSTAIN_S + LOAD_TIMEOUT_S + 15))
