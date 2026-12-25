@@ -79,6 +79,7 @@ On EKS it is S3 with one IAM role for each tenant, trusted for `system:serviceac
 On EKS the role's name goes into the Secret and **not** into the ServiceAccount's annotation.
 With the annotation, EKS's identity webhook mounts a token into every container of the Pod, the engine's included.
 So the operator refuses to render for a `model-reader` that carries `eks.amazonaws.com/role-arn`, with the reason `ModelReaderExposed`.
+An annotation added later would still reach the Pods of a template that is already there, so the template also carries `eks.amazonaws.com/skip-containers` for the engine.
 
 ### Status
 

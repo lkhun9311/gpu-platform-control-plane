@@ -21,9 +21,15 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["inferencedeployments"]
   matchConditions:
-    # An update that leaves the address alone is not judged, because the garbage collector's are among them: refused, they would hold an object from before the policy, or its owner, in deletion forever.
-    - name: the-address-is-new
-      expression: "request.operation == 'CREATE' || object.spec.model.storageUri != oldObject.spec.model.storageUri"
+    # The address can be older than this policy, or than the label that made the namespace a tenant's.
+    # So it is judged when it is written, and again by any change of a spec that has the platform download it, because each of those can start the download.
+    # Lowering the replicas under the same digest starts none, and a tenant must always be able to give engines up.
+    # The garbage collector's updates change the metadata alone and are never judged: refused, they would hold an object from before the policy, or its owner, in deletion forever.
+    - name: written-or-downloaded-anew
+      expression: >-
+        request.operation == 'CREATE' || object.spec.model.storageUri != oldObject.spec.model.storageUri ||
+        (object.spec.model.?manifestSHA256.hasValue() && object.spec != oldObject.spec &&
+        !(object.spec.model.?manifestSHA256 == oldObject.spec.model.?manifestSHA256 && object.spec.replicas < oldObject.spec.replicas))
     - name: in-the-object-store
       expression: "object.spec.model.storageUri.lowerAscii().startsWith('s3://')"
   variables:

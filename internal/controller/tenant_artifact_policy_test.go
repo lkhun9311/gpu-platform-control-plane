@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -112,6 +113,80 @@ var _ = Describe("the address of a tenant's model", Ordered, ContinueOnFailure, 
 			Expect(create(tenant, ns, uri)).To(Succeed(), uri)
 		}
 		Expect(create(admin, plainNS, foreign)).To(Succeed())
+	})
+
+	// The address can be older than the policy, or than the label that makes the namespace a tenant's.
+	// So it is judged again by whatever starts a download of it, and not only when it is written.
+	// Mutations that turn this red: judge an address only when it is new, judge a digest only when it is, and refuse to give engines up.
+	It("is judged again when a download of it is switched on or changed", func() {
+		refused(func() error { return create(tenant, ns, foreign) })
+		relabelled := deployment(plainNS, "relabelled", foreign)
+		relabelled.Spec.Model.ManifestSHA256, relabelled.Spec.Replicas = fetchDigest, 0
+		Expect(admin.Create(ctx, relabelled)).To(Succeed())
+		var space corev1.Namespace
+		Expect(admin.Get(ctx, client.ObjectKey{Name: plainNS}, &space)).To(Succeed())
+		space.Labels["platform.lkhun9311.github.io/tenant"] = ns
+		Expect(admin.Update(ctx, &space)).To(Succeed())
+		DeferCleanup(func() {
+			delete(space.Labels, "platform.lkhun9311.github.io/tenant")
+			Expect(admin.Update(ctx, &space)).To(Succeed())
+		})
+		change := func(d *platformv1.InferenceDeployment, edit func(*platformv1.InferenceDeployment)) error {
+			n := d.DeepCopy()
+			edit(n)
+			return admin.Update(ctx, n, client.DryRunAll)
+		}
+		digest := func(c string) func(*platformv1.InferenceDeployment) {
+			return func(d *platformv1.InferenceDeployment) { d.Spec.Model.ManifestSHA256 = strings.Repeat(c, 64) }
+		}
+		refused(func() error { return change(before, digest("a")) })
+		for what, edit := range map[string]func(*platformv1.InferenceDeployment){
+			"another digest": digest("b"),
+			"a first engine": func(d *platformv1.InferenceDeployment) { d.Spec.Replicas = 1 },
+			"an autoscaler": func(d *platformv1.InferenceDeployment) {
+				d.Spec.Autoscaling = &platformv1.InferenceAutoscaling{MinReplicas: 1, MaxReplicas: 2}
+			},
+			"another image": func(d *platformv1.InferenceDeployment) { d.Spec.Image = "engine:2" },
+		} {
+			By(what)
+			refused(func() error { return change(relabelled, edit) })
+		}
+		// A way out stays open, and so does what the garbage collector writes.
+		for what, edit := range map[string]func(*platformv1.InferenceDeployment){
+			"the digest taken off":  func(d *platformv1.InferenceDeployment) { d.Spec.Model.ManifestSHA256 = "" },
+			"the address corrected": func(d *platformv1.InferenceDeployment) { d.Spec.Model.StorageURI = own },
+			"a label":               func(d *platformv1.InferenceDeployment) { d.Labels = map[string]string{"a": "b"} },
+			"a finalizer":           func(d *platformv1.InferenceDeployment) { d.Finalizers = []string{"example.com/one"} },
+		} {
+			Expect(change(relabelled, edit)).To(Succeed(), what)
+		}
+	})
+
+	It("does not keep the engines of a download from being given up", func() {
+		refused(func() error { return create(tenant, ns, foreign) })
+		d := deployment(plainNS, "many", foreign)
+		d.Spec.Model.ManifestSHA256, d.Spec.Replicas = fetchDigest, 3
+		Expect(admin.Create(ctx, d)).To(Succeed())
+		var space corev1.Namespace
+		Expect(admin.Get(ctx, client.ObjectKey{Name: plainNS}, &space)).To(Succeed())
+		space.Labels["platform.lkhun9311.github.io/tenant"] = ns
+		Expect(admin.Update(ctx, &space)).To(Succeed())
+		DeferCleanup(func() {
+			delete(space.Labels, "platform.lkhun9311.github.io/tenant")
+			Expect(admin.Update(ctx, &space)).To(Succeed())
+		})
+		lower := func(edits ...func(*platformv1.InferenceDeployment)) error {
+			n := d.DeepCopy()
+			n.Spec.Replicas = 1
+			for _, e := range edits {
+				e(n)
+			}
+			return admin.Update(ctx, n, client.DryRunAll)
+		}
+		refused(func() error {
+			return lower(func(n *platformv1.InferenceDeployment) { n.Spec.Model.ManifestSHA256 = strings.Repeat("b", 64) })
+		})
+		Expect(lower()).To(Succeed())
 	})
 
 	// Refusing any other update would hold an object from before the policy, or its owner, in deletion forever.

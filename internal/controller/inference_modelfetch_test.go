@@ -109,6 +109,11 @@ func TestOnlyTheInitContainerHoldsTheStoreCredential(t *testing.T) {
 				t.Errorf("the downloader does not write the volume the engine reads: %+v", init.VolumeMounts)
 			}
 
+			// The ServiceAccount can be annotated after this template was made, and its later Pods would hand the engine a token.
+			if got := renderFetch(infd, &appsv1.Deployment{}).Spec.Template.Annotations["eks.amazonaws.com/skip-containers"]; got != engine.Name {
+				t.Errorf("EKS is told to skip %q, want the engine", got)
+			}
+
 			// The engine is pointed at the files, and at nothing it would have to fetch.
 			args := strings.Join(engine.Args, " ")
 			if !slices.Contains(engine.Args, modelDir) || strings.Contains(args, "s3://") || strings.Contains(args, "revision") {

@@ -40,6 +40,9 @@ const (
 	// roleAnnotation on a ServiceAccount makes EKS's identity webhook mount a token into every container of its Pods.
 	roleAnnotation = "eks.amazonaws.com/role-arn"
 
+	// skipContainersAnnotation on a Pod names containers that webhook leaves alone.
+	skipContainersAnnotation = "eks.amazonaws.com/skip-containers"
+
 	infdReasonModelFetchUnavailable = "ModelFetchUnavailable"
 	infdReasonModelReaderMissing    = "ModelReaderMissing"
 	infdReasonModelReaderExposed    = "ModelReaderExposed"
@@ -107,6 +110,10 @@ func (r *InferenceDeploymentReconciler) setModelFetch(infd *platformv1.Inference
 		if len(pod.Volumes) == 0 {
 			pod.Volumes = nil
 		}
+		delete(dep.Spec.Template.Annotations, skipContainersAnnotation)
+		if len(dep.Spec.Template.Annotations) == 0 {
+			dep.Spec.Template.Annotations = nil
+		}
 	}
 	if !fetchesModel(infd) {
 		return
@@ -145,6 +152,11 @@ func (r *InferenceDeploymentReconciler) setModelFetch(infd *platformv1.Inference
 			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
 				Audience: "sts.amazonaws.com", ExpirationSeconds: new(int64(3600)), Path: "token"}}},
 		}})
+	if dep.Spec.Template.Annotations == nil {
+		dep.Spec.Template.Annotations = map[string]string{}
+	}
+	// modelFetchBlocked refuses an annotated ServiceAccount, but one annotated later would still reach the Pods this template goes on to make.
+	dep.Spec.Template.Annotations[skipContainersAnnotation] = pod.Containers[0].Name
 	for i := range pod.Containers {
 		pod.Containers[i].VolumeMounts = append(pod.Containers[i].VolumeMounts, corev1.VolumeMount{Name: modelVolume, MountPath: modelDir, ReadOnly: true})
 	}

@@ -66,7 +66,9 @@ The slash at the end of the prefix is part of the policy, so a tenant `serve` do
 **Admission is the second layer.**
 `config/policy/tenant-artifact-prefix.yaml` refuses an `s3://` address outside the tenant's prefix in a namespace with the tenant label.
 It tells the author at once what the store would say later, and it still stands when a credential was given too much.
-It judges an address only when it is new, so nothing the garbage collector writes is refused.
+It judges an address when it is written, and again at any later change of a spec that has the platform download it.
+So a deployment from before the policy, or from before its namespace became a tenant's, does not start a download of another tenant's address by gaining a digest or a first replica.
+Lowering the replicas and taking the digest off always go through, and nothing the garbage collector writes is refused.
 
 ## When it does not arrive
 
@@ -126,7 +128,7 @@ EKS Pod Identity is not used, because it needs the agent's link-local address, w
    aws iam put-role-policy --role-name <cluster>-model-reader-<tenant> --policy-name read-own-models --policy-document file://policy.json
    ```
 
-3. Name it in the Secret, and **not** on the ServiceAccount. The annotation would make EKS mount a token into the engine's container as well, and the operator refuses to render beside it.
+3. Name it in the Secret, and **not** on the ServiceAccount. The annotation would make EKS mount a token into the engine's container as well, and the operator refuses to render beside it. For an annotation that comes later, the Pods also carry `eks.amazonaws.com/skip-containers: server`, which tells EKS to leave the engine alone; that has not been run on EKS.
 
    ```
    kubectl -n <namespace> create secret generic model-reader --from-literal=AWS_REGION=<region> --from-literal=AWS_ROLE_ARN=<role-arn>
@@ -172,4 +174,4 @@ The engine there is a stand-in, the model is a megabyte of random bytes, and the
 - A release through the control API does not carry the digest. On a deployment that sets one, a release of another address is refused with nothing written, and one of another image goes through. On a deployment whose releases the API owns, a platform operator takes the label off to change the address and the digest together (`docs/superpowers/specs/2026-12-22-release-safety-design.md`).
 - Keys in a Secret do not expire. On EKS the role's credentials are temporary.
 - An administrator can widen a reader's policy, or give a namespace another tenant's keys. The store enforces what it is told.
-- An `s3://` address in a namespace without the tenant label is not judged at admission.
+- An `s3://` address in a namespace without the tenant label is not judged at admission. Labelling the namespace later judges nothing by itself, so its engines keep what they were started with until their spec is changed; look at its deployments first.
