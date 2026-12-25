@@ -6,7 +6,7 @@
 #   hack/ray-elastic/run.sh OUT_DIR
 #   REPS=5            repetitions of each arm, interleaved
 #   EXTRA=2           more repetitions of an arm allowed to replace invalid ones
-#   HOLD=120          seconds the smaller preemptor keeps its quota after the RayJob is readmitted
+#   HOLD=300          seconds the smaller preemptor keeps its quota after the RayJob is readmitted
 #   WORK=DIR          where Kueue is cloned and built; reused when it already holds the pinned commit
 #
 # It writes its own kubeconfig under WORK and never reads ~/.kube.
@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 OUT=${1:?usage: hack/ray-elastic/run.sh OUT_DIR}
 CLUSTER=${CLUSTER:-ray-elastic}
-REPS=${REPS:-5} EXTRA=${EXTRA:-2} HOLD=${HOLD:-120}
+REPS=${REPS:-5} EXTRA=${EXTRA:-2} HOLD=${HOLD:-300}
 WORK=${WORK:-${TMPDIR:-/tmp}/ray-elastic}
 KCFG=$WORK/kubeconfig-$CLUSTER
 
@@ -203,7 +203,7 @@ sequence() {
   mark rayjob-created
   wait_for 300 "three workers finish the first wide stage" wide_a_done || return 0
   mark wide-a-done
-  wait_for 180 "the autoscaler keeps one worker" scaled_down || return 0
+  wait_for 240 "the autoscaler keeps one worker" scaled_down || return 0
   mark scaled-down
   # The capacity the autoscaler gave back goes to one Job, and a second one can only be admitted by preempting the RayJob.
   render highjob.yaml keep 2 3600 | k apply -f - >/dev/null

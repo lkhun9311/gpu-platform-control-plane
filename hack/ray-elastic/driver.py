@@ -14,7 +14,7 @@ import time
 
 BASE = 10_000_000
 SPAN = int(os.environ.get("TASK_SPAN", "400000"))
-STAGES = (("wide-a", 12, 3), ("narrow", 35, 1), ("wide-b", 60, 3))
+STAGES = (("wide-a", 12, 3), ("narrow", 80, 1), ("wide-b", 60, 3))
 
 
 def plan():

@@ -27,8 +27,7 @@ spec:
     rayVersion: "2.61.0"
     enableInTreeAutoscaling: true
     autoscalerOptions:
-      # Longer than the submitter needs to start the driver, or the autoscaler removes the workers before the first task.
-      idleTimeoutSeconds: 30
+      # The idle timeout is left at KubeRay's default of 60 s, because it decides how long the readmitted job waits.
       imagePullPolicy: IfNotPresent
     headGroupSpec:
       rayStartParams:

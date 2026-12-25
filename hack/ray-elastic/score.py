@@ -21,7 +21,7 @@ SPEC_WORKERS = 3
 MIN_WORKERS = 1
 MIN_VALID = 5
 REPLACES = "kueue.x-k8s.io/workload-slice-replacement-for"
-TASKS = 107
+TASKS = 152
 AUTOSCALER = "python-requests"
 
 
@@ -145,6 +145,7 @@ def score_rep(meta, rows, marks, progress, left):
     if evicted is None or not any(true(o, "Preempted") for _, o in slices):
         bad.append("the RayJob was not evicted by preemption")
         return out
+    first_name = clusters[0][2]["name"]
     gone = first(t for t, kind, o in clusters if o["uid"] == uids[0] and kind == "DELETED")
     if gone is None:
         bad.append("the first RayCluster was not deleted")
@@ -161,7 +162,7 @@ def score_rep(meta, rows, marks, progress, left):
 
     # Primary: does the RayJob run on the readmitted slice while quota is short?
     jobs = [(t, o) for t, _, o in replay(rows, "rayjobs")]
-    unsuspended = first(t for t, o in jobs if t > evicted and o["suspend"] is False and any(s for u, s in jobs if evicted < u < t and s["suspend"]))
+    unsuspended = first(t for t, o in jobs if t > evicted and not o["suspend"] and any(s for u, s in jobs if evicted < u < t and s["suspend"]))
     second = first(t for t, kind, o in clusters if o["uid"] != uids[0] and kind == "ADDED")
     fresh = [r for r in progress if r["attempt"] > 1]
     advanced = first(r["t"] for r in fresh if r["ev"] == "task")
@@ -175,6 +176,18 @@ def score_rep(meta, rows, marks, progress, left):
     out["readmitted_to_new_cluster_s"] = diff(readmitted, second)
     out["readmitted_to_progress_s"] = diff(readmitted, advanced)
     out["evicted_to_progress_s"] = diff(evicted, advanced)
+    # Why progress waits: when the driver starts, and which running workers the autoscaler removed before that.
+    restarted = first(r["t"] for r in fresh if r["ev"] == "start")
+    pods = [(t, e, o) for t, e, o in ((r["t"], r["type"], r["obj"]) for r in rows if r["kind"] == "pods" and "obj" in r)]
+    out["readmitted_to_driver_start_s"] = diff(readmitted, restarted)
+    out["workers_removed_before_driver"] = sum(
+        e == "DELETED" and o["bound"] and o["rayType"] == "worker" and o["owners"] != [f"RayCluster/{first_name}"] and t < min(restarted or freed, freed) and t > readmitted
+        for t, e, o in pods
+    )
+    # Quota goes back when KubeRay reports Suspended; the Pods of the deleted RayCluster may still run.
+    released = first(t for t, o in slices if t >= evicted and not o.get("admission"))
+    old = [t for t, e, o in pods if e == "DELETED" and o.get("rayType") and o["owners"] == [f"RayCluster/{first_name}"]]
+    out["old_pods_outlive_quota_s"] = diff(released, max(old, default=None))
     # The cost of a stuck job: quota reserved with nothing running, counted only while quota was short.
     out["held_while_suspended_s"] = diff(readmitted, min(unsuspended or freed, freed))
     out["tasks_in_hold"] = sum(r["ev"] == "task" and r["t"] < freed for r in fresh)
@@ -276,9 +289,12 @@ def report(reps):
         ("readmitted_to_unsuspended_s", "readmission to unsuspended, s"),
         ("evicted_to_progress_s", "eviction to first new progress, s"),
         ("readmitted_to_progress_s", "readmission to first new progress, s"),
+        ("readmitted_to_driver_start_s", "readmission to the driver's start, s"),
+        ("workers_removed_before_driver", "running workers the autoscaler removed before that"),
+        ("old_pods_outlive_quota_s", "old Ray Pods still there after their quota was given away, s"),
         ("held_while_suspended_s", "quota held by a suspended RayJob, s"),
         ("tasks_in_hold", "tasks finished while quota was short"),
-        ("freed_to_probe_admitted_s", "quota freed to probe admitted, s"),
+        ("freed_to_probe_admitted_s", "quota freed to a 3-worker slice admitted, s"),
         ("freed_to_three_workers_computing_s", "quota freed to three workers computing, s"),
         ("done_before_restart", "tasks already done when the driver restarted"),
         ("tasks_repeated", "tasks recorded twice"),

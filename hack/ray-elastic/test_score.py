@@ -37,6 +37,10 @@ def rayjob(suspend, status="Running"):
     return {"name": "primes", "uid": "j", "suspend": suspend, "status": {"jobDeploymentStatus": status}}
 
 
+def pod(name, owner):
+    return {"name": name, "uid": name, "owners": [f"RayCluster/{owner}"], "rayType": "worker", "bound": True, "phase": "Running", "requests": [{"cpu": "1"}]}
+
+
 def queue(reserved):
     return {"name": NS, "uid": "q", "nominal": {"cpu": "4100m"}, "reserved": {"cpu": reserved}}
 
@@ -54,17 +58,20 @@ def passing():
         (3, "rayjobs", "MODIFIED", rayjob(False)),
         (4, "rayclusters", "ADDED", cluster("c1", 3)),
         (4, "clusterqueues", "MODIFIED", queue("4100m")),
-        (5, "pods", "ADDED", {"name": "p", "uid": "p", "bound": True, "phase": "Running", "requests": [{"cpu": "1"}]}),
+        (5, "pods", "ADDED", pod("p", "c1")),
         (40, "rayclusters", "MODIFIED", cluster("c1", 1)),
         (41, "workloads", "MODIFIED", workload("w1", "w1", 1, 3)),
         (60, "workloads", "MODIFIED", workload("w1", "w1", 1, 3, ["Evicted", "Preempted"])),
         (61, "rayjobs", "MODIFIED", rayjob(True)),
         (65, "rayclusters", "DELETED", cluster("c1", 1)),
         (66, "workloads", "MODIFIED", workload("w1", "w1", 3, None, ["Evicted", "Preempted"])),
+        (96, "pods", "DELETED", pod("p", "c1")),
         (100, "workloads", "MODIFIED", workload("w1", "w1", 3, 1)),
         (100.2, "workloads", "ADDED", workload("w2", "w2", 3, None, replaces="w1")),
         (100.5, "rayjobs", "MODIFIED", rayjob(False)),
         (101, "rayclusters", "ADDED", cluster("c2", 3)),
+        (102, "pods", "ADDED", pod("p2", "c2")),
+        (120, "pods", "DELETED", pod("p2", "c2")),
         (225, "workloads", "MODIFIED", workload("w2", "w2", 3, 3, replaces="w1")),
         (225.1, "workloads", "MODIFIED", workload("w1", "w1", 3, 1, ["Finished"])),
         (300, "rayjobs", "MODIFIED", rayjob(False, "Complete")),
@@ -96,6 +103,7 @@ class Repetition(unittest.TestCase):
         self.assertEqual(r["readmitted_to_progress_s"], 30)
         self.assertEqual(r["held_while_suspended_s"], 0.5)
         self.assertEqual(r["tasks_in_hold"], 1)
+        self.assertEqual((r["readmitted_to_driver_start_s"], r["workers_removed_before_driver"], r["old_pods_outlive_quota_s"]), (25, 1, 30))
         self.assertEqual((r["done_before_restart"], r["tasks_repeated"], r["answer_correct"]), (20, 0, True))
         self.assertEqual((r["max_held_m"], r["max_reported_m"], r["quota_ok"], r["leaks"]), (4100, 4100, True, []))
 

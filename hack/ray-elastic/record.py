@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 
+# The API server drops a Pod address into probe messages; none belongs in a committed file.
 IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 
 
@@ -43,7 +44,8 @@ def trim(kind, o):
         out["conditions"] = status.get("conditions") or []
         out["admission"] = status.get("admission")
     elif kind == "rayjobs":
-        out["suspend"] = spec.get("suspend")
+        # The API server leaves a false out of the object.
+        out["suspend"] = bool(spec.get("suspend"))
         out["status"] = {k: status.get(k) for k in ("jobStatus", "jobDeploymentStatus", "rayClusterName", "jobId", "reason", "message", "failed", "succeeded")}
     elif kind == "rayclusters":
         out["workerGroups"] = [

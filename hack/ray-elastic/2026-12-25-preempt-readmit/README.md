@@ -78,3 +78,23 @@ It never reached a preemption, so nothing about H1 or H2 was seen. Its rows are 
 - The autoscaler's idle timeout is 30 s, not 10 s. At 10 s it removed two workers before the submitter had started the driver, and added them back.
 - A repetition is also invalid if the autoscaler's own writes are not on the RayCluster, or if the size is not 1 when the other Jobs come.
 - The check that Kueue leads reads the Lease; it looked for a log line that is not printed.
+
+## 8. Changed after a second shakedown, before any counted run (2026-12-25)
+
+One uncounted repetition of each arm ran to its end, so **the outcome of one repetition per arm was known when this section was written**. Its rows are not committed.
+The rules of section 5 are unchanged: the first new task finished before the quota was freed in `fix`, and did not in `revert`.
+But in `fix` it finished 4 s before the 120 s shortage ended, so the verdict would have hung on a duration chosen here.
+
+What delayed it, read from the events and from KubeRay v1.8.0:
+
+- KubeRay submits the driver only when the RayCluster's state is `ready` (`controllers/ray/rayjob_controller.go:216`), which needs every desired worker running and ready (`raycluster_controller.go:2150-2152`). Kueue had admitted 1 of 3, so two Pods were gated.
+- The autoscaler then removed the one *running* worker as idle, Kueue let the next gated Pod in, and that happened twice. The RayCluster now wanted one worker, was `ready`, and the driver started.
+
+Changes:
+
+- The shortage lasts **300 s**, not 120 s, in both arms.
+- The idle timeout is not set, so it is KubeRay's default of 60 s. The waiting time above depends on it.
+- The one-task stage has 80 tasks, so that it outlasts the longer scale-down. The total is 152 ranges.
+- **H3, added here.** In every valid `fix` repetition the driver starts only after the autoscaler has removed two running workers, so at least 120 s after readmission. Refuted by any repetition that starts sooner or with fewer removals. It is not part of the verdict.
+- Also recorded: when the driver starts, workers removed before that, and how long the old RayCluster's Pods outlive the quota Kueue took back from them.
+- The scorer read a missing `suspend` as unknown. The API server omits a false, so it now reads it as false.
