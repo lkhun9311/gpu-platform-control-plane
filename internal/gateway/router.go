@@ -107,6 +107,7 @@ func specRouting(d *platformv1.InferenceDeployment) string {
 // Read from the EngineInForce condition, never from spec.engine alone, for the reason backendAdmission reads HoldCap
 // from status: adding spec.engine to a backend says what is wanted, and until the rollout completes the Pods serving it
 // are the old ones, which may not accept a priority.
+// Only a vLLM engine counts, because Triton's frontend refuses a request that carries one.
 // A condition from an older generation is not trusted.
 func enginePriorityScheduled(d *platformv1.InferenceDeployment) bool {
 	if d.Spec.Engine == nil || d.Spec.Engine.VLLM == nil {
@@ -118,12 +119,14 @@ func enginePriorityScheduled(d *platformv1.InferenceDeployment) bool {
 
 // engineMayPrioritySchedule reports whether an engine serving d may schedule by request priority: the spec asks for
 // a rendered engine, or the controller reported one in force at any generation.
+// A Triton spec counts too: a vLLM engine rendered before the spec turned to Triton may still be the one serving, and
+// Triton's own frontend refuses a request that carries a priority.
 //
 // enginePriorityScheduled distrusts an older generation's condition because injecting a priority into an engine that
 // cannot take it fails the request; removing a caller's priority from one that does not schedule by it costs nothing,
 // so the strip trusts every sign that one might.
 func engineMayPrioritySchedule(d *platformv1.InferenceDeployment) bool {
-	if d.Spec.Engine != nil && d.Spec.Engine.VLLM != nil {
+	if d.Spec.Engine != nil {
 		return true
 	}
 	c := meta.FindStatusCondition(d.Status.Conditions, platformv1.ConditionEngineInForce)

@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder
 import io.fabric8.kubernetes.client.ConfigBuilder
@@ -11,6 +12,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
+import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
 import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -256,6 +258,53 @@ class KubernetesAdaptersTest {
             Thread.interrupted()
         }
         assertThat(storageUriOf(objects.withName("chat").get())).isEqualTo("stub://chat/r1")
+    }
+
+    /**
+     * The update a release sends is the one release-write.json holds.
+     * The Go tests of config/policy/release-owned-fields.yaml send that file to a real apiserver as this API's identity, so
+     * a field this adapter starts to write is seen there, and not first when admission refuses a release on a cluster.
+     * After an intended change, the file is replaced by the update this test prints.
+     */
+    @Test
+    fun theUpdateOfAReleaseIsTheOneTheAdmissionPolicyIsTestedWith() {
+        val apiserver = KubernetesMockServer(false)
+        apiserver.init()
+        try {
+            val path = "/apis/platform.lkhun9311.github.io/v1/namespaces/train-a/inferencedeployments/chat"
+            // The CRD holds an engine's image to this digest, so the image changes by its registry.
+            val digest = "@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
+            val d = GenericKubernetesResource()
+            d.apiVersion = "platform.lkhun9311.github.io/v1"
+            d.kind = "InferenceDeployment"
+            d.metadata = ObjectMetaBuilder().withName("chat").withNamespace("train-a").withResourceVersion("7")
+                .withUid("00000000-0000-0000-0000-000000000001").withGeneration(1)
+                .addToLabels("platform.lkhun9311.github.io/release-owner", "control-api").build()
+            d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
+                "model" to mutableMapOf("name" to "chat", "storageUri" to "hf://example/one"),
+                "image" to "registry.example/one/vllm$digest",
+                "engine" to mutableMapOf("vllm" to mutableMapOf("profile" to "v0.27.1-a10g", "modelRevision" to "a".repeat(40))),
+                "gpuClass" to "a10g",
+                "gpuCount" to 1,
+                "replicas" to 1,
+            )
+            apiserver.expect().get().withPath(path).andReturn(200, d).always()
+            apiserver.expect().put().withPath(path).andReturn(200, d).always()
+            val config = ConfigBuilder().withMasterUrl(apiserver.url("/")).withRequestRetryBackoffLimit(0).build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                val adapter = KubernetesInferenceDeployments(c)
+                val read = adapter.find("train-a", "chat").orElseThrow()
+                val next = ModelRelease("r2", "hf://example/two", "registry.example/two/vllm$digest", "b".repeat(40))
+                adapter.write(read, next, read.serving(), ReleaseOperation.Key("op-1", "c".repeat(64)), "attempt-1") {}
+            }
+            val sent = generateSequence { apiserver.takeRequest(500, TimeUnit.MILLISECONDS) }
+                .first { it.method == "PUT" }.body.readUtf8()
+            val json = ObjectMapper()
+            val golden = javaClass.getResource("/release-write.json")!!.readText()
+            assertThat(json.readTree(sent)).describedAs("the update as it is now sent:\n$sent").isEqualTo(json.readTree(golden))
+        } finally {
+            apiserver.destroy()
+        }
     }
 
     @Suppress("UNCHECKED_CAST")

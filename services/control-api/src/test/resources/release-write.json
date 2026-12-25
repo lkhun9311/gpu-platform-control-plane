@@ -1,0 +1,35 @@
+{
+  "apiVersion": "platform.lkhun9311.github.io/v1",
+  "kind": "InferenceDeployment",
+  "metadata": {
+    "annotations": {
+      "platform.lkhun9311.github.io/release": "{\"id\":\"r2\",\"storageUri\":\"hf://example/two\",\"image\":\"registry.example/two/vllm@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967\",\"modelRevision\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"modelName\":\"chat\",\"runtime\":\"{\\\"engine\\\":{\\\"vllm\\\":{\\\"profile\\\":\\\"v0.27.1-a10g\\\"}},\\\"gpuCount\\\":1}\",\"uid\":\"00000000-0000-0000-0000-000000000001\",\"generation\":2,\"standing\":{\"generation\":1,\"digest\":\"831b5e50dac854751d10ce7cf3b7bdde8cc4f4c76a5ff6614ccf6fb3ca14911a\",\"attempt\":\"attempt-1\"}}",
+      "platform.lkhun9311.github.io/previous-release": "{\"id\":\"\",\"storageUri\":\"hf://example/one\",\"image\":\"registry.example/one/vllm@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967\",\"modelRevision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "platform.lkhun9311.github.io/release-operations": "{\"uid\":\"00000000-0000-0000-0000-000000000001\",\"operations\":[{\"id\":\"op-1\",\"request\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"attempt\":\"attempt-1\",\"after\":\"none\",\"from\":1,\"current\":{\"id\":\"r2\",\"storageUri\":\"hf://example/two\",\"image\":\"registry.example/two/vllm@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967\",\"modelRevision\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"previous\":{\"id\":\"\",\"storageUri\":\"hf://example/one\",\"image\":\"registry.example/one/vllm@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967\",\"modelRevision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"sent\":\"e5081bc0d8c7a2a01e52ab53bd5f946d283f97b88ff15c199e4836a85a6fb79a\"}]}"
+    },
+    "generation": 1,
+    "labels": {
+      "platform.lkhun9311.github.io/release-owner": "control-api"
+    },
+    "name": "chat",
+    "namespace": "train-a",
+    "resourceVersion": "7",
+    "uid": "00000000-0000-0000-0000-000000000001"
+  },
+  "spec": {
+    "model": {
+      "name": "chat",
+      "storageUri": "hf://example/two"
+    },
+    "image": "registry.example/two/vllm@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "engine": {
+      "vllm": {
+        "profile": "v0.27.1-a10g",
+        "modelRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    "gpuClass": "a10g",
+    "gpuCount": 1,
+    "replicas": 1
+  }
+}

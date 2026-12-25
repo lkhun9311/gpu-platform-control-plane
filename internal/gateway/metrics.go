@@ -81,16 +81,13 @@ var (
 		[]string{"tenant", "model"},
 	)
 
-	// NOTHING IN THIS PROCESS CONSUMES AN ERROR BUDGET, and none of the latency series below is read by a
-	// gate, an autoscaler, or a page.
+	// NOTHING IN THIS PROCESS CONSUMES AN ERROR BUDGET, and no gate or autoscaler reads the latency series below.
 	//
-	// Stated here rather than only in a design document because a reader arriving at a latency histogram
-	// reasonably assumes something acts on it, and here nothing does. 실행/W04-사전등록.md:18 says why: this
-	// project has no user and no product owner, so these are benchmark thresholds and not service objectives,
-	// and a budget with no consumer is decoration.
-	// Decoration in a metrics path is worse than an absence, because it reads as a control.
+	// Stated here rather than only in a design document because a reader arriving at a latency histogram reasonably assumes something acts on it.
+	// One of them has a reader: the burn-rate alerts in config/prometheus/gateway_slo_rules.yaml read time_to_first_content_seconds, against a lab objective and not a promise (issue #1018).
+	// 실행/W04-사전등록.md:18 says why it is no more than that: this project has no user and no product owner.
 	//
-	// What would change it is a consumer -- a release gate, an autoscaler input, an alert someone answers.
+	// A release that waits for the budget is still missing.
 	// Until one exists, docs/02_CONTROL_PLANE_API.md:75's advertised InferenceDeployment.spec.slo stays
 	// unbuilt on purpose: a field whose value nothing reads is a schema to honour forever in exchange for
 	// nothing.
@@ -130,7 +127,9 @@ var (
 	// difference between reporting a measurement and reporting an estimate of one.
 	// Putting the edge there fixes no threshold;
 	// docs/superpowers/specs/2026-09-21-what-a-violation-would-have-to-mean.md still declines to set a bar, and
-	// no alert reads this series. admissionWait is how long the admission decision took, which for a holding
+	// no alert reads this series.
+	//
+	// admissionWait is how long the admission decision took, which for a holding
 	// admitter is how long the request was held; it is part of request_duration_seconds and
 	// time_to_first_byte_seconds too, which start before it.
 	// It is not a stage of pre_proxy_seconds, so the two never count the same hold twice.

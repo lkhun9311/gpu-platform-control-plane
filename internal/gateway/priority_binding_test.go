@@ -133,6 +133,19 @@ var _ = Describe("priority binding on rendered engines", func() {
 		Expect(enginePriorityScheduled(d)).To(BeFalse())
 	})
 
+	// Triton's frontend answers 422 to a request field it does not know, and priority is one, so none may be written for it.
+	// A vLLM engine that was serving when the spec turned to Triton still schedules by priority, so a caller's own is removed.
+	// The engine is decoded from JSON so that this case compiles against an API without Triton and fails there on its answer.
+	// Mutations that must turn this red: name only engine.vllm in engineMayPrioritySchedule, or drop it from enginePriorityScheduled.
+	It("never binds a priority for a Triton engine and takes a caller's away", func() {
+		d := &platformv1.InferenceDeployment{}
+		Expect(json.Unmarshal([]byte(`{"engine":{"triton":{"profile":"26.10-vllm-a10g"}}}`), &d.Spec)).To(Succeed())
+		d.Generation = 4
+		Expect(engineMayPrioritySchedule(d)).To(BeTrue(), "an earlier vLLM engine may still be the one serving")
+		d.Status.Conditions = []metav1.Condition{{Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionTrue, ObservedGeneration: 4}}
+		Expect(enginePriorityScheduled(d)).To(BeFalse(), "a Triton engine in force would be sent a field it refuses")
+	})
+
 	// A reservation pins a request to the head backend, so a fallback it can no longer reach must not keep it unbound.
 	// Mutation that must turn this red: judge bindsPriority on targets rather than forwardTargets(res, targets).
 	It("binds when a reservation leaves only the rendered head reachable", func() {
