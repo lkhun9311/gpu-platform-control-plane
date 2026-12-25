@@ -127,14 +127,20 @@ func TestOffRendersNoCap(t *testing.T) {
 	}
 }
 
-// crdEnum returns the enum the generated CRD puts under the first property named field.
+// crdEnum returns the enum the generated CRD puts under the first property named field, the Triton engine's own properties left out.
+// Triton has a profile as well, whose values have no vLLM rendering, and its schema comes before the vLLM engine's.
 func crdEnum(t *testing.T, field string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "crd", "bases", "platform.lkhun9311.github.io_inferencedeployments.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?s)\n(\s*)` + field + `:\n.*?enum:\n((?:\s*- \S+\n)+)`).FindStringSubmatch(string(raw))
+	before, rest, ok := strings.Cut(string(raw), "\n                  triton:\n")
+	_, after, ok2 := strings.Cut(rest, "\n                  vllm:\n")
+	if !ok || !ok2 {
+		t.Fatal("no engine.triton before engine.vllm in the generated CRD")
+	}
+	m := regexp.MustCompile(`(?s)\n(\s*)` + field + `:\n.*?enum:\n((?:\s*- \S+\n)+)`).FindStringSubmatch(before + "\n" + after)
 	if m == nil {
 		t.Fatalf("no enum under %s in the generated CRD", field)
 	}
@@ -190,6 +196,37 @@ func TestEveryReleaseDigestIsTheOneTheCRDPins(t *testing.T) {
 		if !strings.Contains(string(raw), pair) {
 			t.Errorf("the CEL rule does not pin release %s to %s", r, rel.Digest)
 		}
+	}
+}
+
+// The Triton digest lives in the Go constant, the CEL literal and the committed sessions' pins, and the profile's evidence is only about that image.
+// Mutation that turns this red: change the digest in any one of the three.
+func TestTheTritonImageIsTheOneTheSessionsRan(t *testing.T) {
+	pins, err := os.ReadFile(filepath.Join("..", "..", "hack", "eks-serve", "rollback-case", "pins.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pins), "\nTRITON_IMAGE="+platformv1.TritonV2610Image+"\n") {
+		t.Errorf("pins.sh does not pin %s", platformv1.TritonV2610Image)
+	}
+	markers, err := os.ReadFile(filepath.Join("..", "..", "api", "v1", "inferencedeployment_types.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(markers), "!has(self.engine.triton) || self.image.endsWith('@"+platformv1.TritonV2610Digest+"')") {
+		t.Errorf("the CEL rule does not pin engine.triton to %s", platformv1.TritonV2610Digest)
+	}
+}
+
+// The renderer knows only vLLM, so a Triton spec that reached it must get no arguments rather than vLLM's.
+// Mutation that turns this red: drop the nil check from engineProfile.
+func TestATritonEngineHasNoVLLMRendering(t *testing.T) {
+	o := engineInfD("")
+	o.Spec.Image = platformv1.TritonV2610Image
+	o.Spec.Engine = &platformv1.InferenceEngine{Triton: &platformv1.TritonEngine{
+		Profile: platformv1.TritonProfile2610VLLMA10G, ModelRevision: measuredRevision, DefaultMaxTokens: 1024}}
+	if p, ok := engineProfile(o); ok {
+		t.Errorf("a Triton engine rendered %v", p.args)
 	}
 }
 

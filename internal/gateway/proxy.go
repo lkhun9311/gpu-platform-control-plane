@@ -333,6 +333,8 @@ type statusRecorder struct {
 	onActivity func()
 	// stream times content events for the histograms of time to first content and inter-chunk gap; nil records nothing.
 	stream *streamTiming
+	// outcome learns what each flush delivered and when one failed; nil follows nothing.
+	outcome *streamTrace
 }
 
 // WriteHeader records the status code and forwards it to the wrapped writer.
@@ -383,6 +385,7 @@ func (rec *statusRecorder) Write(b []byte) (int, error) {
 	if err != nil {
 		rec.writeFailed = true
 		rec.stream.failed()
+		rec.outcome.end(endClient)
 	} else {
 		rec.stream.written(b[:n])
 	}
@@ -411,6 +414,7 @@ func (rec *statusRecorder) Write(b []byte) (int, error) {
 //
 // The flush goes through http.ResponseController so its error is seen: http.Flusher has none, and a flush to a client that has gone would otherwise be stamped as a byte it received.
 func (rec *statusRecorder) Flush() {
+	open := rec.outcome.open()
 	switch err := http.NewResponseController(rec.ResponseWriter).Flush(); {
 	case err == nil:
 		// A flush puts the status line on the wire, so it is a first byte even with no body yet.
@@ -419,9 +423,11 @@ func (rec *statusRecorder) Flush() {
 		rec.markFirstByte()
 		// Only a flush that succeeded stamps content, for the histograms and the request record alike, because a failed one delivered none.
 		rec.stream.flushed(time.Now())
+		rec.outcome.delivered(open)
 	case !errors.Is(err, http.ErrNotSupported):
 		rec.writeFailed = true
 		rec.stream.failed()
+		rec.outcome.end(endClient)
 	}
 }
 
