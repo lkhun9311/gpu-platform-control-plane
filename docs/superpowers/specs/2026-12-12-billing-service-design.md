@@ -392,9 +392,9 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-67 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
-Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
-credentials required.
+68 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, which
+refuses a call without the credential billing is configured with.
 
 | Check | Deliberate break | Result |
 |---|---|---|
@@ -477,7 +477,7 @@ Each break was applied to the committed code, the whole suite run, and the file 
   manifest, or with `BILLING_RUN_STALE_AFTER` set outside it, is not checked.
 - The CronJob manifest has not been applied to any cluster, and no rehearsal script creates its Secrets.
 - Nothing serves the REST API on kind yet: the manifest has the CronJob only, not a billing Deployment.
-- No rehearsal script yet creates the `USAGE_READER` account in the control API's account list or the Secret that
-  carries its password.
+- The rehearsals that run billing (`hack/billing-e2e-kind.sh`, `hack/eks-integration/run.sh`) bind its ServiceAccount's
+  token since #964, and neither has been run since.
 - The in-process server is a fake of the control API's `UsageService`; parity with the real one rests on the shared
   `.proto` and on the control API's own `UsageGrpcTest`, not on a test that runs both.

@@ -513,6 +513,7 @@ control-api:
   tokens:
     issuers:
       - issuer: "$ISSUER"
+        kind: WORKLOAD
         audience: $AUDIENCE
         jwk-set-file: /etc/control-api/jwks.json
         callers:

@@ -51,6 +51,8 @@ set -uo pipefail
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 # shellcheck source=hack/lib/grpc-tls.sh
 . "$(dirname "$0")/lib/grpc-tls.sh" || exit 2
+# shellcheck source=hack/lib/kube-token-issuer.sh
+. "$(dirname "$0")/lib/kube-token-issuer.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 TARGET=${TARGET:-kind}
@@ -73,7 +75,6 @@ PRICE_OUT=15.000000
 KRW_PER_USD=1400.000000
 SETTLE_AFTER=10s
 ADMIN=root
-READER=billing
 CNS=control-api
 BNS=billing
 billing_migrations() {
@@ -282,7 +283,6 @@ cat "$OUT/provenance.txt" >>"$LOG"
 if [ "$TARGET" = kind ]; then
 # Passwords and the issued key are made here and passed only to the cluster; none is written to the record.
 ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-READER_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 USAGE_TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 USAGE=http://gateway-usage.$NS.svc:8081
 CLIENT_NS=billing-e2e-client
@@ -404,24 +404,34 @@ for d in "$NAME" "$LONG_DEPLOY"; do
   k -n "$SERVING_NS" rollout status "deploy/$d" --timeout=180s >>"$LOG" 2>&1 || die "stub $d rollout"
 done
 
-step "6. the control API and its Postgres, with an admin and a usage-reader account"
+step "6. the control API and its Postgres, with an admin account and billing's token binding"
 k create namespace "$CNS" >>"$LOG" 2>&1 || die "namespace $CNS"
 k -n "$CNS" create secret generic control-api-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token copy"
 # The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
 { grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || die "gRPC certificate"
 k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || die "gRPC TLS secret"
+# Billing calls with its ServiceAccount's own token, which this cluster's apiserver signs, so the control API gets the
+# apiserver's public keys and the one binding that token needs.
+ISSUER=$(kube_token_issuer "$WORK" k 2>>"$LOG") || die "read the cluster's token issuer"
 cat >"$WORK/application.yaml" <<EOF
 control-api:
   users:
     - {name: $ADMIN, password: "{noop}$ADMIN_PW", role: ADMIN}
-    - {name: $READER, password: "{noop}$READER_PW", role: USAGE_READER}
+  tokens:
+    issuers:
+      - issuer: "$ISSUER"
+        kind: WORKLOAD
+        audience: control-api
+        jwk-set-file: /etc/control-api/jwks.json
+        callers:
+          - {subject: "system:serviceaccount:$BNS:billing", role: USAGE_READER}
   usage:
     pull-interval: 2s
     sources:
       - {name: gateway, url: "$USAGE", token-file: /etc/usage-token/token}
 EOF
-k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 || die "config"
+k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" --from-file=jwks.json="$WORK/jwks.json" >>"$LOG" 2>&1 || die "config"
 sed -e "s/GATEWAY_NS/$NS/g" -e "s/control-api:TAG/control-api:$TAG/" services/control-api/deploy/kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "control API manifests"
 k -n "$CNS" rollout status deploy/postgres --timeout=180s >>"$LOG" 2>&1 || die "postgres rollout"
 k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API rollout"
@@ -430,7 +440,6 @@ cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api
 step "7. billing's namespace, Postgres and CronJob, from the shipped manifest"
 k create namespace "$BNS" >>"$LOG" 2>&1 || die "namespace $BNS"
 k -n "$BNS" create secret generic billing-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || die "billing db secret"
-k -n "$BNS" create secret generic billing-control-api --from-literal=user="$READER" --from-literal=password="$READER_PW" >>"$LOG" 2>&1 || die "billing account secret"
 # Billing verifies the control API with this CA; its key stays in the private directory.
 k -n "$BNS" create configmap control-api-ca --from-file=ca.crt="$WORK/ca.crt" >>"$LOG" 2>&1 || die "control API CA"
 sed -e "s/billing:TAG/billing:$TAG/" services/control-api/deploy/billing-kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "billing manifests"
