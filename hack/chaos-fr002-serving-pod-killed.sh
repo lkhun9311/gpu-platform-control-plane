@@ -21,6 +21,11 @@
 # afterwards is not attributable to it.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 NS=${NS:-gpu-platform-control-plane-system}
 SERV=${SERV:-serving}
 BACKEND=${BACKEND:-stub-llm}
@@ -60,10 +65,10 @@ print(r[0]['value'][1] if r else '')"
 # ---------------------------------------------------------------- steady state
 say "=== steady state ==="
 
-kubectl -n "$NS" get deploy gateway >/dev/null 2>&1 || die "the gateway is not deployed"
-[ "$(kubectl -n "$NS" get deploy gateway -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)" -ge 1 ] \
+k -n "$NS" get deploy gateway >/dev/null 2>&1 || die "the gateway is not deployed"
+[ "$(k -n "$NS" get deploy gateway -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)" -ge 1 ] \
   || die "the gateway has no ready replica"
-[ "$(kubectl -n "$SERV" get deploy "$BACKEND" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)" -ge 1 ] \
+[ "$(k -n "$SERV" get deploy "$BACKEND" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)" -ge 1 ] \
   || die "the backend has no ready replica; there is nothing to kill"
 
 # The gateway must be SERVING, not merely running. A 401 or 403 here would make every later non-2xx
@@ -84,8 +89,8 @@ BEFORE_5XX=$(promq 'sum(gpuaas_gateway_requests_total{code=~"5.."})')
 BEFORE_UPSTREAM=$(promq 'sum(gpuaas_gateway_upstream_errors_total)')
 say "gateway counters before — 200s: $BEFORE_2XX, 5xx: $BEFORE_5XX, upstream errors: $BEFORE_UPSTREAM"
 
-POD=$(kubectl -n "$SERV" get pods -l app.kubernetes.io/instance="$BACKEND" -o name 2>/dev/null | head -1)
-[ -n "$POD" ] || POD=$(kubectl -n "$SERV" get pods -o name 2>/dev/null | grep "$BACKEND" | head -1)
+POD=$(k -n "$SERV" get pods -l app.kubernetes.io/instance="$BACKEND" -o name 2>/dev/null | head -1)
+[ -n "$POD" ] || POD=$(k -n "$SERV" get pods -o name 2>/dev/null | grep "$BACKEND" | head -1)
 [ -n "$POD" ] || die "could not find the backend pod"
 say "target: $POD"
 
@@ -93,7 +98,7 @@ say "target: $POD"
 echo
 say "=== inject: deleting the serving pod ==="
 T_KILL=$(now_ns)
-kubectl -n "$SERV" delete "$POD" --wait=false >/dev/null 2>&1 || die "delete failed"
+k -n "$SERV" delete "$POD" --wait=false >/dev/null 2>&1 || die "delete failed"
 
 # One continuous loop, sampling the client's view at ~100ms. Both edges of the error window come from the
 # same series so they are ordered by construction rather than by two loops racing.

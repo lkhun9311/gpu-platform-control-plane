@@ -3,7 +3,7 @@ exec > >(tee /var/log/qlgpu.log) 2>&1
 set -x
 ( sleep 8400; shutdown -h now ) &
 BUCKET="stub-bucket"
-PREFIX="run"
+PREFIX="run-<NONCE>"
 SOURCE_SHA="<SHA256>"
 RUNNER_SHA="<SHA>"
 COMMIT="<COMMIT>"
@@ -249,7 +249,8 @@ accepted=${#records[@]}
 shopt -u nullglob
 echo "records written: $accepted, study rc=$rc"
 if [ "$accepted" -gt 0 ]; then
-  touch /tmp/DONE && upload /tmp/DONE DONE
+  # The marker carries the run's nonce, which the wrapper reads back before it collects anything.
+  echo "<NONCE>" > /tmp/DONE && upload /tmp/DONE DONE
 else
   echo "no record was written; DONE withheld"
 fi

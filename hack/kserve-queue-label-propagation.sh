@@ -17,6 +17,11 @@
 # that stays Pending on a device-less cluster does not affect what is measured.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 NS=${NS:-kserve-label-test}
 ISVC=${ISVC:-label-probe}
 QUEUE_LABEL=kueue.x-k8s.io/queue-name
@@ -31,24 +36,24 @@ die () { echo "ABORT: $*" >&2; exit 1; }
 cleanup() {
   echo
   say "cleaning up"
-  kubectl delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
-  kubectl delete clusterqueue "$CQ" --ignore-not-found >/dev/null 2>&1
-  kubectl delete resourceflavor "$FLAVOR" --ignore-not-found >/dev/null 2>&1
+  k delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
+  k delete clusterqueue "$CQ" --ignore-not-found >/dev/null 2>&1
+  k delete resourceflavor "$FLAVOR" --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
 
 # ---------------------------------------------------------------- steady state
 say "=== steady state ==="
 
-kubectl get crd inferenceservices.serving.kserve.io >/dev/null 2>&1 \
+k get crd inferenceservices.serving.kserve.io >/dev/null 2>&1 \
   || die "KServe is not installed; there is nothing to propagate through"
-kubectl -n kserve get deploy kserve-controller-manager >/dev/null 2>&1 \
+k -n kserve get deploy kserve-controller-manager >/dev/null 2>&1 \
   || die "the KServe controller is not deployed"
 say "KServe present"
 
-kubectl create ns "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1
+k create ns "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null 2>&1
 
-kubectl apply -f - >/dev/null 2>&1 <<EOF
+k apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata: {name: $FLAVOR}
@@ -79,7 +84,7 @@ say "=== an InferenceService carrying the queue label ==="
 
 # The label is set in three places on purpose, because KServe's propagation rules differ between them and
 # the run should report which one, if any, actually reaches the Deployment.
-kubectl apply -f - 2>&1 <<EOF | sed 's/^/    /'
+k apply -f - 2>&1 <<EOF | sed 's/^/    /'
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
@@ -104,7 +109,7 @@ EOF
 
 DEP=""
 for _ in $(seq 60); do
-  DEP=$(kubectl -n "$NS" get deploy -o name 2>/dev/null | head -1)
+  DEP=$(k -n "$NS" get deploy -o name 2>/dev/null | head -1)
   [ -n "$DEP" ] && break
   sleep 2
 done
@@ -113,10 +118,10 @@ say "KServe generated $DEP"
 
 # ---------------------------------------------------------------- first look
 check_label () {
-  kubectl -n "$NS" get "$DEP" -o jsonpath="{.metadata.labels.kueue\.x-k8s\.io/queue-name}" 2>/dev/null
+  k -n "$NS" get "$DEP" -o jsonpath="{.metadata.labels.kueue\.x-k8s\.io/queue-name}" 2>/dev/null
 }
 count_workloads () {
-  kubectl -n "$NS" get workloads -o name 2>/dev/null | wc -l | tr -d ' '
+  k -n "$NS" get workloads -o name 2>/dev/null | wc -l | tr -d ' '
 }
 
 sleep 10
@@ -133,7 +138,7 @@ say "Kueue Workloads in $NS: $WL_FIRST"
 # ---------------------------------------------------------------- force a reconcile
 echo
 say "=== forcing KServe to rewrite the Deployment ==="
-kubectl -n "$NS" patch inferenceservice "$ISVC" --type=merge \
+k -n "$NS" patch inferenceservice "$ISVC" --type=merge \
   -p '{"spec":{"predictor":{"minReplicas":1}}}' >/dev/null 2>&1 \
   || say "(patch rejected; the survival check below is then weaker)"
 sleep 25

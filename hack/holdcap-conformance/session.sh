@@ -21,6 +21,9 @@ cd "$ROOT"
 # shellcheck source=hack/lib/spot-run.sh
 . hack/lib/spot-run.sh
 
+# The header says to run only with the owner's approval, and nothing held the script to it.
+# A dry run launches nothing, so it stays open without the approval.
+[ -n "${DRY_RUN:-}" ] || [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 [ "${AWS_PROFILE:-}" = gpu-lab ] || fail "AWS_PROFILE is ${AWS_PROFILE:-unset}; paid sessions run in gpu-lab"
 # The source shipped is HEAD, so a change not committed would be absent from the instance and present in the claim.
 [ -z "$(git status --porcelain -- api cmd internal config hack)" ] || fail "uncommitted changes under api, cmd, internal, config or hack"
@@ -81,7 +84,7 @@ if [ -n "${DRY_RUN:-}" ]; then
   exit 0
 fi
 
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 spot_ensure_profile "$STACK" \
   "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}" \
   20 || fail "could not prepare the instance profile $STACK"

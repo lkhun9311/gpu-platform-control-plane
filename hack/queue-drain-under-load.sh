@@ -22,6 +22,11 @@
 # which is the number an operator would need before running it anywhere real.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 NS=${NS:-queue-load}
 COUNT=${COUNT:-400}
 BATCH=${BATCH:-50}
@@ -45,16 +50,16 @@ print(r[0]['value'][1] if r else '0')"
 cleanup() {
   echo
   say "removing the load"
-  kubectl delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
+  k delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
 }
 trap cleanup EXIT
 
 # ---------------------------------------------------------------- steady state
 say "=== steady state ==="
 
-kubectl -n "$SYS" get deploy gpu-platform-control-plane-controller-manager >/dev/null 2>&1 \
+k -n "$SYS" get deploy gpu-platform-control-plane-controller-manager >/dev/null 2>&1 \
   || die "the operator is not deployed; there is nothing to load"
-[ "$(kubectl -n "$SYS" get deploy gpu-platform-control-plane-controller-manager -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)" -ge 1 ] \
+[ "$(k -n "$SYS" get deploy gpu-platform-control-plane-controller-manager -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)" -ge 1 ] \
   || die "the operator has no ready replica"
 
 BASE=$(promq 'sum(controller_runtime_reconcile_total{controller="mltrainingjob"})')
@@ -66,7 +71,7 @@ say "operator ready, Prometheus answering, reconciles so far: $BASE"
 START_DEPTH=$(promq 'sum(workqueue_depth{name="mltrainingjob"})')
 say "workqueue depth before the load: ${START_DEPTH:-0}"
 
-kubectl create ns "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1
+k create ns "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null 2>&1
 
 # ---------------------------------------------------------------- load
 echo
@@ -95,7 +100,7 @@ spec:
   completions: 1
 EOF
     done
-  } | kubectl apply -f - >/dev/null 2>&1
+  } | k apply -f - >/dev/null 2>&1
   created=$((created + BATCH))
   [ "$created" -gt "$COUNT" ] && created=$COUNT
   printf "\r    created %d/%d" "$created" "$COUNT"

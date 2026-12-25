@@ -79,6 +79,8 @@ run_scenario() {
   local work; work=$(mktemp -d)
   local out="$work/run"
   mkdir -p "$out"
+  # A run directory that an earlier run left files in, for the scenario that reuses one.
+  [ -z "${STUB_OUT_HOLDS:-}" ] || echo "an earlier run's file" > "$out/$STUB_OUT_HOLDS"
 
   export STUB_STATE="$work/state"
   export STUB_TRANSCRIPT="$work/transcript.txt"
@@ -92,6 +94,8 @@ run_scenario() {
     export OUT="$out"
     export AWS_REGION=ap-northeast-2
     export BUCKET=stub-bucket
+    # Every runner refuses without the owner's approval, so each scenario carries it except the one that pins the refusal.
+    if [ -n "${STUB_NO_CONFIRM:-}" ]; then unset SESSION_CONFIRM; else export SESSION_CONFIRM=yes; fi
     # A credential cache with a long life, because the runners refuse to launch on credentials that would
     # expire before the run finishes, and that refusal reads the cache on disk rather than the stubbed CLI.
     #
@@ -236,6 +240,7 @@ run_scenario() {
   sed -e "s#$out#<OUT>#g" \
       -e "s#run-[0-9a-f]\{8\}#run-<NONCE>#g" \
       -e "s#this launch's nonce is '[0-9a-f]\{8\}'#this launch's nonce is '<NONCE>'#g" \
+      -e "s#this run's nonce is '[0-9a-f]\{8\}'#this run's nonce is '<NONCE>'#g" \
       -e "s#reconciling the launch token [A-Za-z0-9]*-[0-9a-f]\{8,\}-#reconciling the launch token <TOKEN>-#g" \
       -e "s#UNRESOLVED for token [A-Za-z0-9]*-[0-9a-f]\{8,\}-#UNRESOLVED for token <TOKEN>-#g" \
       -e "s#Values=\([A-Za-z0-9]*\)-[0-9a-f]\{8,\}-#Values=\1-<RUN>-#g" \
@@ -351,6 +356,9 @@ run_scenario() {
 # it would compare a runner to another runner's expectations and call the difference a regression.
 
 scenarios_microtest() {
+# The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
+
 # Nothing exists yet: the bucket and the instance profile are both created on the way through.
 STUB_BUCKET_EXISTS=0 STUB_PROFILE_EXISTS=0 STUB_DONE_AFTER=2 \
   STUB_PRESENT_KEYS="results.json log.txt stderr.txt" \
@@ -468,9 +476,24 @@ STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_PRESENT_AT_START=1 \
     STUB_LAUNCH_FAIL_ZONES="ap-northeast-2a" STUB_LAUNCH_FAILURE=idempotent-mismatch \
     STUB_MISMATCH_LEAVES_INSTANCE=1 \
     run_scenario launch-refused-as-a-duplicate-token bash "$TARGET"
+# The marker is there and its body is not this run's nonce.
+#
+# The prefix now carries a nonce, so this cannot be an earlier run's marker by accident.
+# It is pinned because the comparison is the only thing that says whose records sit under the prefix.
+STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_AFTER=2 STUB_DONE_NONCE=deadbeef \
+  STUB_PRESENT_KEYS="results.json log.txt stderr.txt" \
+  run_scenario done-marker-wrong-nonce bash "$TARGET"
+
+# The run directory already holds a file, as it does when a name is typed twice.
+# The runner used to go on, find the earlier run's marker and collect that run's results as its own.
+STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_OUT_HOLDS=results.json \
+  run_scenario reused-out bash "$TARGET"
 }
 
 scenarios_price_of_protection() {
+  # The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+  STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
+
   # The pilot's four arms, everything present, results returned.
   STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_AFTER=2 \
     STUB_PRESENT_KEYS="evidence.tgz run.json log.txt stderr.txt" \
@@ -550,6 +573,18 @@ scenarios_price_of_protection() {
     STUB_MISMATCH_LEAVES_INSTANCE=1 \
     STUB_PRESENT_KEYS="log.txt" \
     run_scenario launch-refused-as-a-duplicate-token bash "$TARGET"
+  # The marker is there and its body is not this run's nonce.
+  #
+  # The prefix now carries a nonce, so this cannot be an earlier run's marker by accident.
+  # It is pinned because the comparison is the only thing that says whose records sit under the prefix.
+  STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_AFTER=2 STUB_DONE_NONCE=deadbeef \
+    STUB_PRESENT_KEYS="evidence.tgz run.json log.txt stderr.txt" \
+    run_scenario done-marker-wrong-nonce bash "$TARGET"
+
+  # The run directory already holds a file, as it does when a name is typed twice.
+  # The runner used to go on, find the earlier run's marker and collect that run's results as its own.
+  STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_OUT_HOLDS=results.json \
+    run_scenario reused-out bash "$TARGET"
 }
 
 scenarios_m5c_gpu_session() {
@@ -583,6 +618,10 @@ scenarios_m5c_gpu_session() {
   # a reproduction attempt or a new measurement, and the run that spent $2.16 under a name it did not match
   # would have been stopped here.
   REPS=1 PURPOSE= run_scenario no-purpose bash "$TARGET"
+
+  # The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+  # REPS and the purpose are given, because their refusals stand before this one and would answer instead.
+  REPS=1 REQUIRE_CLEAN_TREE=0 STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
 
   # The provenance guard, made to fire rather than assumed to. A probe file makes the tree dirty and is
   # removed whatever happens; without it this scenario means nothing on a clean checkout.
@@ -881,6 +920,9 @@ scenarios_m5c_gpu_session() {
 }
 
 scenarios_queuelab_gpu_session() {
+  # The approval is absent: the runner refuses and the transcript holds no call, which is the whole scenario.
+  STUB_NO_CONFIRM=1 run_scenario no-confirmation bash "$TARGET"
+
   # Every scenario below dirty-tree sets REQUIRE_CLEAN_TREE=0, so none of them depends on whether the
   # person running the suite has uncommitted work. The provenance line they print is normalized for the
   # same reason: what it says about a commit belongs to the run, not to this suite.
@@ -1018,6 +1060,18 @@ scenarios_queuelab_gpu_session() {
     STUB_LAUNCH_FAIL_ZONES="ap-northeast-2a" STUB_LAUNCH_FAILURE=idempotent-mismatch \
     STUB_MISMATCH_LEAVES_INSTANCE=1 \
     run_scenario launch-refused-as-a-duplicate-token bash "$TARGET"
+  # The marker is there and its body is not this run's nonce.
+  #
+  # The prefix now carries a nonce, so this cannot be an earlier run's marker by accident.
+  # It is pinned because the comparison is the only thing that says whose records sit under the prefix.
+  REQUIRE_CLEAN_TREE=0 STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_DONE_AFTER=2 STUB_DONE_NONCE=deadbeef \
+    STUB_PRESENT_KEYS="session.tgz commit.txt log.txt runs" \
+    run_scenario done-marker-wrong-nonce bash "$TARGET"
+
+  # The run directory already holds a file, as it does when a name is typed twice.
+  # The runner used to go on, find the earlier run's marker and collect that run's results as its own.
+  STUB_BUCKET_EXISTS=1 STUB_PROFILE_EXISTS=1 STUB_OUT_HOLDS=results.json \
+    run_scenario reused-out bash "$TARGET"
 }
 
 # The cleanup trap must be armed BEFORE anything can launch an instance.
