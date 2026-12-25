@@ -110,8 +110,11 @@ def block(seed: int, shared: score.Cell, off: score.Cell | None) -> tuple[str, l
 
 
 def judge(run: str, traces: str, identity_start: dict, report: list[str] | None = None) -> tuple[str, list[str]]:
-    identity_named = (isinstance(identity_start, dict) and "argo" in identity_start
-                      and bool(identity_start.get("node")) and bool(identity_start.get("pods")))
+    # The gateway is named on its own, because every cell's samples are held against it and a start without it checks nothing.
+    pods = identity_start.get("pods") if isinstance(identity_start, dict) else None
+    gateway = pods.get("gateway") if isinstance(pods, dict) else None
+    identity_named = (isinstance(identity_start, dict) and "argo" in identity_start and bool(identity_start.get("node"))
+                      and isinstance(gateway, dict) and bool(gateway.get("uid")) and "restarts" in gateway)
     expected = [f"{seed}-{arm}" for seed in SEEDS for arm in ORDER[seed]]
     cells_dir = os.path.join(run, "cells")
     present = sorted(os.listdir(cells_dir)) if os.path.isdir(cells_dir) else []
@@ -177,7 +180,7 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
     if [n for _, n in started] != [n for n in expected if n in built]:
         why.append(f"cells ran in the order {[n for _, n in started]}, not the registered {expected}")
     if not identity_named:
-        why.append("the starting identity does not name the Argo revisions, the node and the Pods it freezes")
+        why.append("the starting identity does not name the Argo revisions, the node and the gateway Pod it freezes")
     # A valid block that failed is the registered refutation whatever else went missing; anything else short of three
     # passing blocks says nothing.
     if "failed" in outcomes:

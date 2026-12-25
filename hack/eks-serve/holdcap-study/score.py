@@ -221,6 +221,9 @@ class Cell:
         self.rows = read_jsonl(os.path.join(self.dir, "raw.jsonl"))
         self.sender = read_json(os.path.join(self.dir, "raw.jsonl.sender.json"))
         self.samples = read_jsonl(os.path.join(self.dir, "samples.jsonl"))
+        # One malformed sample voids this cell and must not stop the other cells from being scored.
+        if not all(isinstance(x, dict) and isinstance(x.get("t"), (int, float)) for x in self.samples):
+            raise Unscorable(f"cell {self.name}: a sample has no time")
         self.engine_before = read_prom(os.path.join(self.dir, "metrics-engine-before.prom"), ENGINE_SERIES)
         self.engine_after = read_prom(os.path.join(self.dir, "metrics-engine-after.prom"), ENGINE_SERIES)
         self.gateway_reads = [read_prom(os.path.join(self.dir, f"metrics-gateway-{side}.prom"), GATEWAY_SERIES)

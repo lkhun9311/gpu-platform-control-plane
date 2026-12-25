@@ -195,6 +195,23 @@ class ReproduceTest(unittest.TestCase):
         self.assertIn("853-Off service failures (reported beside validity): premium 2 of 300 not served (timeout: 2); "
                       "contender 0 of 30 not served", report)
 
+    def test_a_start_that_froze_no_gateway_is_inconclusive(self):
+        # Without the frozen gateway no sample can be held against it, so the cells' gateway check has nothing to say.
+        self.r.identity["pods"] = {"operator": {"uid": "o", "restarts": 0}}
+        for name in os.listdir(os.path.join(self.r.run, "cells")):
+            with open(os.path.join(self.r.dir(name), "identity-after.json"), "w") as f:
+                json.dump(self.r.identity, f)
+        verdict, lines = self.r.judge()
+        self.assertEqual(verdict, "inconclusive", lines)
+        self.assertTrue(any("gateway" in line for line in lines), lines)
+
+    def test_a_sample_without_its_time_voids_its_cell_and_not_the_run(self):
+        self.r.edit_rows("851-HoldCap", slow_premium(700, 10))
+        self.r.edit_samples("852-Off", lambda x: x.pop("t"))
+        verdict, lines = self.r.judge()
+        self.assertEqual(verdict, "not reproduced", lines)
+        self.assertTrue(any("852-Off unscorable" in line for line in lines), lines)
+
     def test_an_unreadable_contender_report_leaves_the_verdict(self):
         # The contender figure reads the monotonic last-content time, so a clock without it is the unreadable case.
         def drop(r, k):
