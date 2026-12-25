@@ -58,7 +58,7 @@ E and S, each repetition:
   With one replica, every success sent after it is the new engine's, and the first one's end is "serving again".
 - **P5** after zero is injected, the taint is gone within 10 s, and the probe Pod runs on the cleared node within 120 s (`Test PASSED` on EKS).
 - **P6** no Pod outside the runner's own namespace is deleted in the window other than the old engine, and the other node is never tainted.
-- **P7** (S only) no request sent from the injection to the end of the sustain window fails.
+- **P7** (S only) the new engine is Ready before the old engine Pod is deleted, and no request sent from the injection to the end of the sustain window fails.
 
 E reports its failed requests and the client-side outage; they are measured, not bounded, because one replica with Recreate must be down for one cold start.
 

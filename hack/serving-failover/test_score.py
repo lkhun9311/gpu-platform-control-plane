@@ -1,6 +1,7 @@
 """Tests for score.py: a passing repetition of each arm, and each rule shown to fail on a copy bent one way."""
 
 import copy
+import glob
 import json
 import os
 import subprocess
@@ -12,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score  # noqa: E402
 
 T0 = 1000.0
+HERE = os.path.dirname(os.path.abspath(__file__))
 FAULTED, OTHER = "gpu-a", "gpu-b"
 OLD = {"name": "eng-old", "uid": "u-old"}
 
@@ -260,6 +262,19 @@ class ScoreTest(unittest.TestCase):
         def b(m, rows, _):
             rows["node"].append(node(T0 + 5, OTHER, True))
         self.assertRule(self.bent(quiet_rep("N"), b), "FAIL", "N1")
+
+    def test_p7_a_surge_that_broke_before_it_made_fails(self):
+        # One second without an engine is an eviction's shape, whatever the client happened to send in it.
+        def b(m, rows, _):
+            next(r for r in rows["pod"] if r["uid"] == "u-new" and r["ready"])["t"] = T0 + 72.0
+        self.assertRule(self.bent(surge_rep(), b), "FAIL", "P7")
+
+    def test_the_paid_run_keeps_its_published_verdicts(self):
+        run = os.path.join(HERE, "runs", "eks-session-20261213T065635Z", "run")
+        with open(os.path.join(run, "verdict.json")) as f:
+            published = {r["dir"]: (r["verdict"], r.get("serving_again_s")) for r in json.load(f)["reps"]}
+        now = {os.path.basename(d): score.Rep(d).score() for d in glob.glob(os.path.join(run, "reps", "*"))}
+        self.assertEqual({k: (r["verdict"], r.get("serving_again_s")) for k, r in now.items()}, published)
 
     def test_v7_benign_read_after_the_quiet_window_is_invalid(self):
         # A value first read during the clear says nothing about the 120 s before it.
