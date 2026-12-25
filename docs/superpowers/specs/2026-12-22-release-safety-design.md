@@ -274,7 +274,7 @@ the owner check it exercised is unchanged.
 ## The release fields at admission (#961)
 
 **Invariant.**
-In a tenant's namespace, what a marked object serves and the record its rollback reads are changed by the release API
+In every namespace, what a marked object serves and the record its rollback reads are changed by the release API
 only.
 
 **The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision`, and
@@ -290,7 +290,8 @@ Everything else on the object stays its owner's: labels, replicas, the engine's 
 | A deny on users in a `tenant:` group | it stops applying, without a word, when people sign in another way |
 
 **Who is held to it: everyone but the release API.**
-The policy matches the namespace's tenant label, not the caller, so it does not depend on how a request signed in.
+The policy reads neither the namespace's tenant label nor the caller's groups, so it does not depend on how a request signed in.
+Its first version held only in tenants' namespaces; a platform administrator can release in one that is no tenant's, so that limit was removed on 2026-12-25.
 A platform administrator and a GitOps controller are held to it as well, because their direct edit skips the same
 precondition and leaves the same hole in the audit trail.
 
@@ -339,7 +340,6 @@ A change to the spec raises the generation, so the API answers a rollback across
 
 **What it does not do.**
 It does not say which images or models may be released; that is #1096.
-It does not judge objects outside a tenant's namespace, where the API writes nothing.
 Other spec fields shape how a release runs, such as the engine profile, and stay with the owner; the API compares them
 before a rollback.
 
@@ -364,7 +364,7 @@ controller's status writes.
 | let the tenant or the release API take the label off, or refuse it to an operator | the label is taken off by an operator only |
 | let a tenant mark an object that carries a release record; match `UPDATE` only | a tenant hands over an object with no release record |
 | match `CREATE` only, or the status subresource; audit instead of deny | only the release API changes what it owns |
-| treat any value of the label as this API; drop the namespace selector | an object that is not the release API's keeps its behaviour |
+| treat any value of the label as this API; hold only tenants' namespaces | an object that is not the release API's keeps its behaviour |
 
 ## The audit trail (#962)
 
