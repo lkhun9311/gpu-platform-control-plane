@@ -291,6 +291,12 @@ class Rep:
         # The first one sent and not the first to complete: the run of 2026-12-13 was judged by this rule, and the other one
         # would turn its third eviction repetition from a failure into a pass after the fact.
         first = next((r for r in after if r["ok"]), None)
+        if not after:
+            # Nothing tried the new engine, so only a surge's own dropped request can still be judged.
+            dropped = [r for r in exposed(recs, t0, handoff) if not r["ok"]]
+            if m["arm"] == "S" and dropped:
+                return {**res, "verdict": "FAIL", "why": f"P7 {len(dropped)} requests failed under make-before-break"}
+            return {**res, "verdict": "INVALID", "why": "V3 the load ended before the old engine was gone"}
         if first is None:
             return {**res, "verdict": "FAIL", "why": "P4 no request sent after the handoff succeeded"}
         res["serving_again_s"] = round(first["end"] - t0, 3)

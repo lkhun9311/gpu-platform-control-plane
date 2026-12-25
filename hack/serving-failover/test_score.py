@@ -269,6 +269,20 @@ class ScoreTest(unittest.TestCase):
             next(r for r in rows["pod"] if r["uid"] == "u-new" and r["ready"])["t"] = T0 + 72.0
         self.assertRule(self.bent(surge_rep(), b), "FAIL", "P7")
 
+    def test_v3_load_that_stops_before_the_handoff_is_invalid(self):
+        # No request was sent once the old engine was gone, so nothing tried the new one.
+        def b(m, rows, load):
+            keep = [r for r in load if "seq" not in r or r["sent"] < T0 + 60]
+            n = sum(1 for r in keep if "seq" in r)
+            keep[-1] = {"end": True, "scheduled": n, "records": n}
+            load[:] = keep
+        self.assertRule(self.bent(surge_rep(), b), "INVALID", "V3")
+
+        def failed_too(m, rows, load):
+            b(m, rows, load)
+            next(r for r in load if r.get("seq") is not None and r["sent"] > T0 + 10)["ok"] = False
+        self.assertRule(self.bent(surge_rep(), failed_too), "FAIL", "P7")
+
     def test_the_paid_run_keeps_its_published_verdicts(self):
         run = os.path.join(HERE, "runs", "eks-session-20261213T065635Z", "run")
         with open(os.path.join(run, "verdict.json")) as f:
