@@ -348,6 +348,9 @@ class Rep:
         m = self.meta
         if m.get("t_clear0") is None:
             return {**res, "verdict": "FAIL", "why": "P5 the fault was never cleared"}
+        seen = [r for r in events(self.w["node"]) if r["name"] == m["faulted"] and r["t"] < m["t_clear0"]]
+        if seen and not seen[-1]["gpu_fault_taint"]:
+            return {**res, "verdict": "FAIL", "why": "P5 the taint was gone before the fault was cleared"}
         un = self.first_untaint(m["faulted"], m["t_clear0"])
         if un is None or un - m["t_clear0"] > CLEAR_BOUND_S:
             why = watch_covers(self.w["node"], "node", m["t_clear0"], m["t_clear0"] + CLEAR_BOUND_S)
