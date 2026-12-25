@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,6 +49,10 @@ const (
 	infdReasonModelReaderExposed    = "ModelReaderExposed"
 	infdReasonModelFetchRefused     = "ModelFetchRefused"
 	infdReasonModelFetchFailed      = "ModelFetchFailed"
+
+	// modelFetchTries is after how many failures a download counts as one that will not mend itself.
+	// The kubelet starts the container again by itself, and Degraded ends the watch of a release as failed.
+	modelFetchTries = 3
 
 	// modelFetchPoll is how soon an engine that is not Ready is looked at again.
 	// An init container that fails changes nothing on the Deployment, so no watch says so.
@@ -170,30 +175,54 @@ func enginePath(infd *platformv1.InferenceDeployment) string {
 	return infd.Spec.Model.StorageURI
 }
 
-// modelFetchProblem reads from the newest engine Pod why its model did not arrive, or returns an empty reason.
-// The newest one runs the current rendering, and an older one's failure may be what the current spec has already mended.
-func (r *InferenceDeploymentReconciler) modelFetchProblem(ctx context.Context, infd *platformv1.InferenceDeployment) (reason, message string, err error) {
+// modelFetchFailure is why a model did not arrive.
+type modelFetchFailure struct {
+	reason, message string
+	// settled is false for a failure that the next try of the same Pod may mend.
+	settled bool
+}
+
+// modelFetchProblem reads from the newest Pod of dep's current template why its model did not arrive, or returns nil.
+//
+// Until the Deployment controller has made that template's first Pod, the newest engine Pod is one of an earlier spec.
+// Its failure may be the very thing the current spec corrects, so only the ReplicaSet of the current template is asked.
+func (r *InferenceDeploymentReconciler) modelFetchProblem(ctx context.Context, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) (*modelFetchFailure, error) {
+	var sets appsv1.ReplicaSetList
+	if err := r.apiReader().List(ctx, &sets, client.InNamespace(infd.Namespace), client.MatchingLabels{instanceLabel: infd.Name}); err != nil {
+		return nil, fmt.Errorf("list the replicasets of %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	i := slices.IndexFunc(sets.Items, func(rs appsv1.ReplicaSet) bool { return metav1.IsControlledBy(&rs, dep) && rendersTemplate(&rs, dep) })
+	if i < 0 {
+		return nil, nil
+	}
 	var pods corev1.PodList
-	if err := r.apiReader().List(ctx, &pods, client.InNamespace(infd.Namespace), client.MatchingLabels{instanceLabel: infd.Name, appNameLabel: infdLabels(infd)[appNameLabel]}); err != nil {
-		return "", "", fmt.Errorf("list the engine pods of %s/%s: %w", infd.Namespace, infd.Name, err)
+	if err := r.apiReader().List(ctx, &pods, client.InNamespace(infd.Namespace), client.MatchingLabels{instanceLabel: infd.Name}); err != nil {
+		return nil, fmt.Errorf("list the engine pods of %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
 	var newest *corev1.Pod
-	for i := range pods.Items {
-		p := &pods.Items[i]
-		if p.DeletionTimestamp == nil && (newest == nil || newest.CreationTimestamp.Before(&p.CreationTimestamp)) {
+	for j := range pods.Items {
+		p := &pods.Items[j]
+		if p.DeletionTimestamp == nil && metav1.IsControlledBy(p, &sets.Items[i]) &&
+			(newest == nil || newest.CreationTimestamp.Before(&p.CreationTimestamp)) {
 			newest = p
 		}
 	}
 	if newest == nil {
-		return "", "", nil
+		return nil, nil
 	}
-	for i := range newest.Status.InitContainerStatuses {
-		if st := &newest.Status.InitContainerStatuses[i]; st.Name == modelFetchName {
-			reason, message = readModelFetch(st)
-			return reason, message, nil
+	for j := range newest.Status.InitContainerStatuses {
+		if st := &newest.Status.InitContainerStatuses[j]; st.Name == modelFetchName {
+			return readModelFetch(st), nil
 		}
 	}
-	return "", "", nil
+	return nil, nil
+}
+
+// rendersTemplate reports whether rs was made from dep's template as it is now, which its hash label is the one addition to.
+func rendersTemplate(rs *appsv1.ReplicaSet, dep *appsv1.Deployment) bool {
+	made := rs.Spec.Template.DeepCopy()
+	delete(made.Labels, appsv1.DefaultDeploymentUniqueLabelKey)
+	return equality.Semantic.DeepEqual(made, &dep.Spec.Template)
 }
 
 // reportModelFetch puts a download that failed into the phase and the condition, and sees that an engine waiting for its model is looked at again.
@@ -202,14 +231,14 @@ func (r *InferenceDeploymentReconciler) reportModelFetch(ctx context.Context, in
 	if !fetchesModel(infd) || cond.Status == metav1.ConditionTrue {
 		return phase, cond, requeue, nil
 	}
-	reason, message, err := r.modelFetchProblem(ctx, infd)
+	failure, err := r.modelFetchProblem(ctx, infd, dep)
 	if err != nil {
 		return phase, cond, requeue, err
 	}
-	if reason != "" {
-		cond.Reason, cond.Message = reason, message
+	if failure != nil {
+		cond.Reason, cond.Message = failure.reason, failure.message
 		// An engine of the earlier rendering that still serves, under a surge, is not degraded by the new one's failure.
-		if dep.Status.ReadyReplicas == 0 {
+		if failure.settled && dep.Status.ReadyReplicas == 0 {
 			phase = infdPhaseDegraded
 		}
 	}
@@ -219,26 +248,36 @@ func (r *InferenceDeploymentReconciler) reportModelFetch(ctx context.Context, in
 	return phase, cond, requeue, nil
 }
 
-// readModelFetch turns the downloader's state into a reason; a container still at work, or done, has none.
-func readModelFetch(st *corev1.ContainerStatus) (reason, message string) {
-	end := st.State.Terminated
+// readModelFetch turns the downloader's state into a failure; one at its first try, or done, has none.
+func readModelFetch(st *corev1.ContainerStatus) *modelFetchFailure {
 	if w := st.State.Waiting; w != nil {
-		// A container that failed waits for its next start, and says why under its last state.
-		end = st.LastTerminationState.Terminated
 		switch w.Reason {
+		// The kubelet goes on trying, and the Deployment's progress deadline ends the wait for what never comes.
 		case "CreateContainerConfigError", "ErrImagePull", "ImagePullBackOff", "InvalidImageName":
-			return infdReasonModelFetchFailed, fmt.Sprintf("the model downloader cannot start: %s: %s", w.Reason, w.Message)
+			return &modelFetchFailure{reason: infdReasonModelFetchFailed, message: fmt.Sprintf("the model downloader cannot start: %s: %s", w.Reason, w.Message)}
 		}
+	}
+	// Between two tries and during the next one the last end still stands, so the answer does not come and go.
+	end := st.State.Terminated
+	if end == nil {
+		end = st.LastTerminationState.Terminated
 	}
 	switch {
 	case end == nil || end.ExitCode == 0:
-		return "", ""
+		return nil
 	case end.ExitCode == modelfetch.ExitRefused:
-		return infdReasonModelFetchRefused, end.Message
-	case end.Message == "":
-		// One that was killed, for its memory or its disk, had no time to say anything.
-		return infdReasonModelFetchFailed, fmt.Sprintf("the model downloader ended with exit code %d %s", end.ExitCode, end.Reason)
-	default:
-		return infdReasonModelFetchFailed, end.Message
+		return &modelFetchFailure{infdReasonModelFetchRefused, end.Message, true}
 	}
+	f := &modelFetchFailure{infdReasonModelFetchFailed, end.Message, false}
+	// The restarts count the tries after the first, and the last of them may still be running.
+	failed := st.RestartCount
+	if st.State.Running == nil {
+		failed++
+	}
+	f.settled = failed >= modelFetchTries
+	if f.message == "" {
+		// One that was killed, for its memory or its disk, had no time to say anything.
+		f.message = fmt.Sprintf("the model downloader ended with exit code %d %s", end.ExitCode, end.Reason)
+	}
+	return f
 }

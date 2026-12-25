@@ -201,6 +201,42 @@ func (w fetchWorld) look() (string, metav1.Condition, time.Duration) {
 	return infd.Status.Phase, *cond, res.RequeueAfter
 }
 
+// replicaSet makes the ReplicaSet the Deployment controller would for the template as it is stored now.
+func (w fetchWorld) replicaSet(name string) *appsv1.ReplicaSet {
+	w.t.Helper()
+	var dep appsv1.Deployment
+	if err := w.c.Get(w.t.Context(), types.NamespacedName{Namespace: "serve-a", Name: "chat"}, &dep); err != nil {
+		w.t.Fatal(err)
+	}
+	rs := &appsv1.ReplicaSet{Name: name, Namespace: "serve-a", UID: types.UID(name), Labels: dep.Spec.Template.Labels,
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&dep, appsv1.SchemeGroupVersion.WithKind("Deployment"))},
+		Spec:            appsv1.ReplicaSetSpec{Template: *dep.Spec.Template.DeepCopy()}}
+	rs.Spec.Template.Labels[appsv1.DefaultDeploymentUniqueLabelKey] = name
+	if err := w.c.Create(w.t.Context(), rs); err != nil {
+		w.t.Fatal(err)
+	}
+	return rs
+}
+
+// pod stores an engine Pod of a ReplicaSet with these init container statuses.
+func (w fetchWorld) pod(rs *appsv1.ReplicaSet, name string, age time.Duration, st ...corev1.ContainerStatus) {
+	w.t.Helper()
+	p := &corev1.Pod{Name: name, Namespace: "serve-a", Labels: infdLabels(genericInfD()),
+		OwnerReferences:   []metav1.OwnerReference{*metav1.NewControllerRef(rs, appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))},
+		CreationTimestamp: metav1.NewTime(time.Now().Add(-age).Truncate(time.Second)), Status: corev1.PodStatus{InitContainerStatuses: st}}
+	if err := w.c.Create(w.t.Context(), p); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func fetchStatus(state, last corev1.ContainerState, restarts int32) corev1.ContainerStatus {
+	return corev1.ContainerStatus{Name: modelFetchName, State: state, LastTerminationState: last, RestartCount: restarts}
+}
+
+func ended(code int32, msg string) corev1.ContainerState {
+	return corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Message: msg}}
+}
+
 // What cannot work is said on the object, and no Pod is made that would hang or hand the token to the engine.
 // Mutations that turn this red: drop any one of the three checks.
 func TestADownloadThatCannotWorkIsRefusedBeforeAPod(t *testing.T) {
@@ -235,48 +271,87 @@ func TestADownloadThatCannotWorkIsRefusedBeforeAPod(t *testing.T) {
 	}
 }
 
-// Mutations that turn this red: read the oldest Pod, read any container's end, take exit 1 for a refusal, and ignore a container that waits for its next start.
+// phase is Degraded only for what the platform will not mend by itself, because Degraded ends a release's watch as failed.
+// Mutations that turn this red: read the oldest Pod, read any container's end, take exit 1 for a refusal, forget the last end while the next try runs, and call the first failure Degraded.
 func TestTheStoresAnswerIsOnTheObject(t *testing.T) {
-	refusal := "the store answered 403 AccessDenied for " + fetchURI + "/SHA256SUMS"
-	ended := func(code int32, msg string) *corev1.ContainerStateTerminated {
-		return &corev1.ContainerStateTerminated{ExitCode: code, Message: msg}
+	const refusal = "the store answered 403 AccessDenied for " + fetchURI + "/SHA256SUMS"
+	waiting := func(reason, msg string) corev1.ContainerState {
+		return corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: msg}}
 	}
-	status := func(name string, state, last corev1.ContainerState) corev1.ContainerStatus {
-		return corev1.ContainerStatus{Name: name, State: state, LastTerminationState: last}
-	}
-	backoff := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
-	pod := func(name string, age time.Duration, st ...corev1.ContainerStatus) *corev1.Pod {
-		return &corev1.Pod{Name: name, Namespace: "serve-a", Labels: infdLabels(genericInfD()),
-			CreationTimestamp: metav1.NewTime(time.Now().Add(-age).Truncate(time.Second)), Status: corev1.PodStatus{InitContainerStatuses: st}}
-	}
+	running, none := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, corev1.ContainerState{}
+	backoff := waiting("CrashLoopBackOff", "")
+	mesh := fetchStatus(ended(3, refusal), none, 0)
+	mesh.Name = "mesh"
 	for name, tc := range map[string]struct {
-		pods            []client.Object
+		older, newest   *corev1.ContainerStatus
 		reason, message string
+		phase           string
 	}{
-		"refused":                                {[]client.Object{pod("a", 0, status(modelFetchName, corev1.ContainerState{Terminated: ended(3, refusal)}, corev1.ContainerState{}))}, "ModelFetchRefused", refusal},
-		"refused and waiting for its next start": {[]client.Object{pod("a", 0, status(modelFetchName, backoff, corev1.ContainerState{Terminated: ended(3, refusal)}))}, "ModelFetchRefused", refusal},
-		"failed":                                 {[]client.Object{pod("a", 0, status(modelFetchName, corev1.ContainerState{Terminated: ended(1, "the digest differs")}, corev1.ContainerState{}))}, "ModelFetchFailed", "the digest differs"},
-		"killed without a word":                  {[]client.Object{pod("a", 0, status(modelFetchName, corev1.ContainerState{Terminated: ended(137, "")}, corev1.ContainerState{}))}, "ModelFetchFailed", "137"},
-		"no Secret": {[]client.Object{pod("a", 0, status(modelFetchName,
-			corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: `secret "model-reader" not found`}}, corev1.ContainerState{}))},
-			"ModelFetchFailed", `secret "model-reader" not found`},
-		"no image": {[]client.Object{pod("a", 0, status(modelFetchName,
-			corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "pull"}}, corev1.ContainerState{}))}, "ModelFetchFailed", "ImagePullBackOff"},
-		"downloading":            {[]client.Object{pod("a", 0, status(modelFetchName, corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, corev1.ContainerState{}))}, infdReasonRollout, ""},
-		"downloaded":             {[]client.Object{pod("a", 0, status(modelFetchName, corev1.ContainerState{Terminated: ended(0, "")}, corev1.ContainerState{}))}, infdReasonRollout, ""},
-		"another init container": {[]client.Object{pod("a", 0, status("mesh", corev1.ContainerState{Terminated: ended(3, refusal)}, corev1.ContainerState{}))}, infdReasonRollout, ""},
-		"an older Pod was refused": {[]client.Object{
-			pod("a", time.Hour, status(modelFetchName, corev1.ContainerState{Terminated: ended(3, refusal)}, corev1.ContainerState{})),
-			pod("b", 0, status(modelFetchName, corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, corev1.ContainerState{}))}, infdReasonRollout, ""},
+		"refused":                           {nil, new(fetchStatus(ended(3, refusal), none, 0)), "ModelFetchRefused", refusal, infdPhaseDegraded},
+		"refused, waiting for its next try": {nil, new(fetchStatus(backoff, ended(3, refusal), 1)), "ModelFetchRefused", refusal, infdPhaseDegraded},
+		"refused, trying again":             {nil, new(fetchStatus(running, ended(3, refusal), 1)), "ModelFetchRefused", refusal, infdPhaseDegraded},
+		"failed once":                       {nil, new(fetchStatus(ended(1, "the store answered 503"), none, 0)), "ModelFetchFailed", "503", infdPhasePending},
+		"failed three times":                {nil, new(fetchStatus(backoff, ended(1, "the digest differs"), 2)), "ModelFetchFailed", "the digest differs", infdPhaseDegraded},
+		"killed without a word":             {nil, new(fetchStatus(ended(137, ""), none, 0)), "ModelFetchFailed", "137", infdPhasePending},
+		"no Secret":                         {nil, new(fetchStatus(waiting("CreateContainerConfigError", `secret "model-reader" not found`), none, 0)), "ModelFetchFailed", `secret "model-reader" not found`, infdPhasePending},
+		"no image":                          {nil, new(fetchStatus(waiting("ImagePullBackOff", "pull"), none, 0)), "ModelFetchFailed", "ImagePullBackOff", infdPhasePending},
+		"downloading":                       {nil, new(fetchStatus(running, none, 0)), infdReasonRollout, "", infdPhasePending},
+		"downloaded at the second try":      {nil, new(fetchStatus(ended(0, ""), ended(3, refusal), 1)), infdReasonRollout, "", infdPhasePending},
+		"another init container":            {nil, new(mesh), infdReasonRollout, "", infdPhasePending},
+		"an older Pod was refused":          {new(fetchStatus(ended(3, refusal), none, 0)), new(fetchStatus(running, none, 0)), infdReasonRollout, "", infdPhasePending},
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := newFetchWorld(t, fetchImage, append(tc.pods, &corev1.ServiceAccount{Name: modelReaderName, Namespace: "serve-a"})...)
+			w := newFetchWorld(t, fetchImage, &corev1.ServiceAccount{Name: modelReaderName, Namespace: "serve-a"})
+			w.look()
+			rs := w.replicaSet("rs")
+			if tc.older != nil {
+				w.pod(rs, "a", time.Hour, *tc.older)
+			}
+			w.pod(rs, "b", 0, *tc.newest)
 			phase, cond, again := w.look()
 			if cond.Status != metav1.ConditionFalse || cond.Reason != tc.reason || !strings.Contains(cond.Message, tc.message) || again <= 0 {
 				t.Errorf("condition %+v, again in %s; want %s with %q", cond, again, tc.reason, tc.message)
 			}
-			if degraded := tc.reason != infdReasonRollout; (phase == infdPhaseDegraded) != degraded {
-				t.Errorf("phase %s with reason %s", phase, tc.reason)
+			if phase != tc.phase {
+				t.Errorf("phase %s, want %s", phase, tc.phase)
+			}
+		})
+	}
+}
+
+// The old Pod is the newest one there is until the Deployment controller has made the next, so its failure is no answer to the corrected spec.
+// Mutations that turn this red: read any ReplicaSet's Pods, and compare nothing but the owner.
+func TestAFailureIsTheAnswerToTheSpecItRanFor(t *testing.T) {
+	refused := fetchStatus(ended(3, "no"), corev1.ContainerState{}, 0)
+	for name, correct := range map[string]func(*platformv1.InferenceDeployment){
+		"the address":        func(d *platformv1.InferenceDeployment) { d.Spec.Model.StorageURI = "s3://models/serve-a/chat/r2" },
+		"the digest":         func(d *platformv1.InferenceDeployment) { d.Spec.Model.ManifestSHA256 = strings.Repeat("b", 64) },
+		"the engine's image": func(d *platformv1.InferenceDeployment) { d.Spec.Image = "tenant.example/engine:2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newFetchWorld(t, fetchImage, &corev1.ServiceAccount{Name: modelReaderName, Namespace: "serve-a"})
+			w.look()
+			w.pod(w.replicaSet("old"), "old", time.Minute, refused)
+			// A Pod that only carries the labels is nobody's answer.
+			w.pod(&appsv1.ReplicaSet{Name: "foreign", UID: "foreign"}, "stray", 0, fetchStatus(ended(1, "stray"), corev1.ContainerState{}, 9))
+			if _, cond, _ := w.look(); cond.Reason != "ModelFetchRefused" {
+				t.Errorf("reason %s before the correction, want ModelFetchRefused", cond.Reason)
+			}
+			var infd platformv1.InferenceDeployment
+			if err := w.c.Get(t.Context(), types.NamespacedName{Namespace: "serve-a", Name: "chat"}, &infd); err != nil {
+				t.Fatal(err)
+			}
+			correct(&infd)
+			if err := w.c.Update(t.Context(), &infd); err != nil {
+				t.Fatal(err)
+			}
+			for _, when := range []string{"before the next ReplicaSet", "before its first Pod"} {
+				if phase, cond, again := w.look(); phase == infdPhaseDegraded || cond.Reason != infdReasonRollout || again <= 0 {
+					t.Errorf("%s: phase %s with %s, again in %s; the old Pod's failure is reported for the corrected spec", when, phase, cond.Reason, again)
+				}
+				if when == "before the next ReplicaSet" {
+					w.replicaSet("new")
+				}
 			}
 		})
 	}
@@ -284,10 +359,9 @@ func TestTheStoresAnswerIsOnTheObject(t *testing.T) {
 
 // Mutation that turns this red: call every failed download Degraded.
 func TestAFailedDownloadDoesNotDegradeTheEngineItWouldReplace(t *testing.T) {
-	refused := &corev1.Pod{Name: "new", Namespace: "serve-a", Labels: infdLabels(genericInfD()), Status: corev1.PodStatus{
-		InitContainerStatuses: []corev1.ContainerStatus{{Name: modelFetchName, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 3, Message: "no"}}}}}}
-	w := newFetchWorld(t, fetchImage, refused, &corev1.ServiceAccount{Name: modelReaderName, Namespace: "serve-a"})
+	w := newFetchWorld(t, fetchImage, &corev1.ServiceAccount{Name: modelReaderName, Namespace: "serve-a"})
 	w.look()
+	w.pod(w.replicaSet("rs"), "new", 0, fetchStatus(ended(3, "no"), corev1.ContainerState{}, 0))
 	var dep appsv1.Deployment
 	if err := w.c.Get(t.Context(), types.NamespacedName{Namespace: "serve-a", Name: "chat"}, &dep); err != nil {
 		t.Fatal(err)

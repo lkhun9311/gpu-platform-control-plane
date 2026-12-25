@@ -92,7 +92,8 @@ An annotation added later would still reach the Pods of a template that is alrea
 | `ModelFetchFailed` | anything else, a digest that does not match among them |
 
 The first three render nothing.
-The last two are read from the newest engine Pod's `model-fetch` container.
+The last two are read from the `model-fetch` container of the newest Pod of the ReplicaSet that has the current template.
+Until that ReplicaSet has a Pod, the newest engine Pod answers for an earlier spec, and its failure may be what the current one corrects.
 
 ### Releases
 

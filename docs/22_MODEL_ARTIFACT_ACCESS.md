@@ -83,6 +83,9 @@ The `Available` condition says why, with the store's own error code:
 | `ModelReaderExposed` | take the annotation `eks.amazonaws.com/role-arn` off the ServiceAccount and name the role in the Secret |
 
 The last three render nothing, and a running engine keeps the rendering it had.
+The failure is that of the newest Pod made for the current spec, so a corrected spec does not inherit the failure of the one before.
+The phase turns `Degraded`, which ends the watch of a release as failed, at once when the download is refused and at the third try when it fails otherwise.
+An image or a Secret that is not there leaves the phase `Pending`, with the reason, until the Deployment's progress deadline of ten minutes.
 The operator looks again every ten seconds while a download is under way, and every minute after the last three.
 
 ## Setting it up
