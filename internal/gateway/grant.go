@@ -3,10 +3,12 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"k8s.io/apimachinery/pkg/types"
 
@@ -40,6 +42,14 @@ type grantEndedError struct{ why error }
 func (e *grantEndedError) Error() string { return codeGrantEnded + ": " + e.why.Error() }
 func (e *grantEndedError) Unwrap() error { return e.why }
 
+// giveBack returns what admission spent on the first deployment when the grant ended before anything was sent.
+// A reservation is not returned here: it goes back by itself however the request ends.
+func (g *grant) giveBack(admitter Admitter, meta RequestMeta, reason string, spentAt time.Time) {
+	if g.ended.Load() {
+		refundAdmission(admitter, meta, g.first, reason, spentAt)
+	}
+}
+
 func grantEnded(err error) bool {
 	_, ok := errors.AsType[*grantEndedError](err)
 	return ok
@@ -48,6 +58,10 @@ func grantEnded(err error) bool {
 var (
 	// errNotGranted is an address no candidate of the grant has.
 	errNotGranted = errors.New("the request was not admitted to this backend")
+	// errGoneSince is a deployment that was deleted.
+	errGoneSince = errors.New("the deployment is gone since the request was admitted")
+	// errServiceSince is a deployment whose Service is somebody else's by now.
+	errServiceSince = errors.New("the deployment's Service was taken over after the request was admitted")
 	// errModelChanged is a deployment that no longer serves the model the request asks for.
 	errModelChanged = errors.New("the deployment serves another model since the request was admitted")
 	// errTransportChanged is a deployment whose engines are not reached the way they were.
@@ -79,20 +93,28 @@ func (s *Server) mayOpen(ctx context.Context, g *grant, to *BackendRef) (delegat
 }
 
 // unchanged reports why a deployment is not what admission saw, and who chooses its engine now.
-// One that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
+// It looks at everything the routing of a new request would, so no request is sent where one arriving now would not be routed.
 func (s *Server) unchanged(ctx context.Context, t *BackendRef) (delegation, error) {
 	if t.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, t) {
 		return t.Delegation, errTLSRequired
 	}
 	var d platformv1.InferenceDeployment
-	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
+	// Only a test fabricates a backend, by an address without a name or through refsOverride, and nothing in the cluster describes it.
+	if t.Name == "" || s.refsOverride != nil {
 		return t.Delegation, nil
+	}
+	// The cache answers this read and has no transient failures, so an error means that the deployment is gone.
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d); err != nil {
+		return t.Delegation, fmt.Errorf("%w: %w", errGoneSince, err)
+	}
+	if serviceConflicted(&d) {
+		return t.Delegation, errServiceSince
 	}
 	// Routed by the model it served then; what it serves now, and whether that may go out in the clear, was never asked.
 	if d.Spec.Model.Name != t.Model {
 		return t.Delegation, errModelChanged
 	}
-	if engineScheme(&d) != t.URL.Scheme {
+	if engineScheme(&d) != t.URL.Scheme || servingPort(&d) != t.Port {
 		return t.Delegation, errTransportChanged
 	}
 	if mode, _ := backendAdmission(&d); mode == AdmissionHoldCap && t.Admission != AdmissionHoldCap {

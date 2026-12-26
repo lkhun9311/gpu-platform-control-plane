@@ -397,7 +397,11 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		}
 		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "first.") {
-				edit(s, "first", change)
+				if change == nil {
+					Expect(s.Client.Delete(ctx, deployment("first", 0, ""))).To(Succeed())
+				} else {
+					edit(s, "first", change)
+				}
 				if !reached {
 					return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
 				}
@@ -421,6 +425,12 @@ var _ = Describe("an engine behind mutual TLS", func() {
 	},
 		Entry("its model, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }, false),
 		Entry("its model, and the dial succeeded", func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }, true),
+		Entry("it was deleted, and the dial failed", nil, false),
+		Entry("it was deleted, and the dial succeeded", nil, true),
+		Entry("its port, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.Port = 9999 }, false),
+		Entry("its Service, and the dial succeeded", func(d *platformv1.InferenceDeployment) {
+			meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: platformv1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: platformv1.ReasonServiceConflict})
+		}, true),
 		Entry("its transport, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS }, false),
 		Entry("its transport, and the dial succeeded", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS }, true),
 	)

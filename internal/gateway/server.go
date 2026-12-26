@@ -956,7 +956,6 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		refundAdmission(admitter, meta, targets[0], reason, start)
 		return
 	}
-	charged := targets[0]
 	targets = pl.targets
 
 	// Bound only after admission, so a refused request is never rewritten, and before the handoff, so every attempt on
@@ -1044,10 +1043,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired, leaseLost)
-	// Opened nowhere, so nothing was spent; a reservation goes back by itself above.
-	if pl.grant.ended.Load() {
-		refundAdmission(admitter, meta, charged, reason, start)
-	}
+	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
 	so.stopped(cut)
 	ut.endStream()
