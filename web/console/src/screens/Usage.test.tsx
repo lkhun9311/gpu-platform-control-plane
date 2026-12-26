@@ -42,32 +42,36 @@ describe("tokenCoverage", () => {
 });
 
 describe("Usage screen", () => {
-  it("asks for a token and calls nothing without one", () => {
-    const getUsage = vi.fn();
-    render(<Usage api={fakeApi({ getUsage })} token="" />);
-    expect(screen.getByText("Enter the usage token to see this report")).toBeInTheDocument();
-    expect(getUsage).not.toHaveBeenCalled();
+  it("says so when a source does not report coverage or missing prices, and shows no zero for them", async () => {
+    const unknown = { engineFinal: null, enginePartial: null, estimated: null, unknown: null, unpriced: null };
+    const data = report({ lostRecords: null, tenants: [tenant({}), tenant({ tenant: "tenant-b", ...unknown })] });
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} />);
+    const figures = await screen.findByRole("list", { name: "Key figures" });
+    expect(figures).toHaveTextContent("not reported by this source");
+    expect(figures).toHaveTextContent("requests with no price are left out and not counted");
+    await userEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(screen.getByRole("row", { name: /tenant-b/ })).toHaveTextContent("not reported");
   });
 
   it("shows a loading state", () => {
-    render(<Usage api={fakeApi({ getUsage: () => never() })} token="t" />);
+    render(<Usage api={fakeApi({ getUsage: () => never() })} />);
     expect(screen.getByRole("status", { name: "Loading the usage report" })).toBeInTheDocument();
   });
 
-  it("tells a refused token apart from other failures", async () => {
+  it("tells a refusal apart from other failures", async () => {
     const api = fakeApi({ getUsage: () => Promise.reject(new ApiError(401, "/gateway/usage answered 401")) });
-    render(<Usage api={api} token="wrong" />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Check the token");
+    render(<Usage api={api} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The source refused the request");
   });
 
   it("shows an empty window", async () => {
-    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data: report({}), source: LIVE }) })} token="t" />);
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data: report({}), source: LIVE }) })} />);
     expect(await screen.findByText("No requests in this window")).toBeInTheDocument();
   });
 
   it("shows KPI totals and a two-series chart with a legend", async () => {
     const data = report({ tenants: [tenant({}), tenant({ tenant: "tenant-b", costUSD: null, unpriced: 4 })] });
-    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} />);
     const kpis = await screen.findByRole("list", { name: "Key figures" });
     expect(kpis).toHaveTextContent("Requests20");
     expect(kpis).toHaveTextContent("leaves out 4 requests with no price set");
@@ -75,7 +79,7 @@ describe("Usage screen", () => {
 
   it("marks cost partial when a priced tenant still has unpriced records", async () => {
     const data = report({ tenants: [tenant({ costUSD: 1.5, unpriced: 2 })] });
-    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} />);
     const kpis = await screen.findByRole("list", { name: "Key figures" });
     expect(kpis).toHaveTextContent("Cost, partial");
     expect(kpis).toHaveTextContent("leaves out 2 requests with no price set");
@@ -87,7 +91,7 @@ describe("Usage screen", () => {
 
   it("shows the same numbers as a table, with coverage, unknown cost and lost records", async () => {
     const data = report({ lostRecords: 3, tenants: [tenant({}), tenant({ tenant: "tenant-b", costUSD: null, unpriced: 4 })] });
-    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} />);
     await userEvent.click(await screen.findByRole("button", { name: "Table" }));
     const rowA = screen.getByRole("rowheader", { name: "tenant-a" }).closest("tr");
     if (!rowA) throw new Error("no row for tenant-a");
@@ -102,7 +106,7 @@ describe("Usage screen", () => {
 
   it("asks for the chosen window", async () => {
     const getUsage = vi.fn(() => Promise.resolve({ data: report({}), source: LIVE }));
-    render(<Usage api={fakeApi({ getUsage })} token="t" />);
+    render(<Usage api={fakeApi({ getUsage })} />);
     await userEvent.click(screen.getByLabelText("1h"));
     await screen.findByText("No requests in this window");
     const calls = getUsage.mock.calls as unknown as [Date, Date][];

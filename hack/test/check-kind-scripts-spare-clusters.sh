@@ -33,7 +33,7 @@ SCRIPTS=(
   hack/e2e-kind/run.sh hack/control-api-tracing-kind.sh hack/engine-weight-cache-kind.sh hack/argo-revert-drill.sh
   hack/billing-e2e-kind.sh hack/serving-failover/rehearse-kind.sh hack/model-release/grpc-rehearse-kind.sh hack/m1-m4-kind-e2e.sh hack/m6-kind-e2e.sh "hack/slo-autoscaling.sh up"
   hack/tenant-artifact-kind.sh
-  "hack/ray-elastic/run.sh OUTDIR"
+  "hack/ray-elastic/run.sh OUTDIR" hack/triton-rollout-kind.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
@@ -46,7 +46,8 @@ declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engi
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work"
   [hack/argo-revert-drill.sh]=MIN_AVAIL_GIB=0 [hack/model-release/grpc-rehearse-kind.sh]=MIN_FREE_GIB=0
-  [hack/tenant-artifact-kind.sh]="CLUSTER=tenant-artifact MEM_GB=0")
+  [hack/tenant-artifact-kind.sh]="CLUSTER=tenant-artifact MEM_GB=0"
+  [hack/triton-rollout-kind.sh]="CLUSTER=triton-rollout MIN_AVAIL_GIB=0")
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.
 # The GitOps revert drill gates on free memory too, which the stubbed kind never uses.
@@ -81,7 +82,7 @@ names() { printf '%s\n' a10g-gw ckpt control-api partial rst rstnfs gpucase hcst
   gie-epp gpufault platform m7-evidence mlops ddp netdiag rstlife krs stranded takeover-drill tenant-attack tenantlab \
   kueue-gitops m5b-arms-rehearse m5c-rehearse m5c-fail-rehearse m5c-matrix-rehearse prospective-rehearse train-session \
   usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check weight-cache \
-  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e failover tenant-artifact ray-elastic; }
+  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e failover tenant-artifact ray-elastic triton-rollout; }
 # kind lists every name and refuses to create a taken one, as the real kind does.
 # With RACE=1 it lists none until the script asks to create, as if another run took the name in between.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kind $*" >>"$CALLS"' \
