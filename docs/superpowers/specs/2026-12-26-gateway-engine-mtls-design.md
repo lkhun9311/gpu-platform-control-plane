@@ -137,6 +137,7 @@ Nothing falls back to plain HTTP.
 | the engine's certificate has expired | new handshakes fail, a kept connection gets 503 `engine_tls_certificate_expired`, and the Pod leaves its Service |
 | the engine's certificate is not the right one, or it speaks no TLS | 502 `engine_tls_handshake_failed` |
 | the engine refuses the gateway's certificate | 502 `engine_tls_peer_refused` |
+| the gateway's certificate expired on a connection still in use | 401 `engine_tls_client_certificate_expired` |
 | the operator runs without its two flags | the deployment is Degraded with `EngineTLSUnavailable`, and nothing is rendered |
 | cert-manager has not issued the certificate | the Pod waits for its Secret, and `EngineTransportInForce` is False with `EngineCertificateNotReady` and cert-manager's own words |
 
@@ -153,8 +154,10 @@ Otherwise whoever can make the first one unreachable could have the prompt sent 
 4. Render the tenant bundles again, so that the autoscaler reaches port 18081.
 5. Set `spec.engineTransport: MTLS` on a deployment.
 
-`status.engineTransport` is what every serving engine runs with.
-The gateway uses TLS while the spec or the status says `MTLS`.
+`status.engineTransport` is `MTLS` while any engine may expect TLS.
+The operator writes it before it renders the first one, and takes it back when none serves any more.
+The condition `EngineTransportInForce` is True when every engine has it.
+The gateway uses TLS while the spec or the status says `MTLS`, and looks again after a request has waited in admission and before it enters a fallback.
 So a change in either direction refuses requests while engines of the other kind still serve, and never sends a prompt in the clear to an engine that expects TLS.
 To avoid the gap, serve the model from a second deployment with `MTLS` and delete the first.
 
@@ -173,11 +176,12 @@ To avoid the gap, serve the model from a second deployment with `MTLS` and delet
 - cert-manager leaves a Secret behind when its Certificate is deleted, unless it runs with `--enable-certificate-owner-ref`.
 - There is no revocation. A stolen key works until its certificate expires, or until the CA is replaced.
 - A tenant may leave its deployment on `HTTP`. Nothing forces `MTLS` on a namespace yet.
+- The proxy is a native sidecar, which Kubernetes runs by default from v1.29. An older cluster would never start the engine.
 - No workflow publishes the proxy's image yet.
 
 ## Sources, read on 2026-12-26
 
 - vLLM v0.27.1: `vllm/entrypoints/openai/cli_args.py`, `vllm/entrypoints/serve/utils/ssl.py`.
-- Triton: `docs/customization_guide/deploy.md` and `inference_protocols.md` on the main branch.
+- Triton: [secure deployment](https://github.com/triton-inference-server/server/blob/main/docs/customization_guide/deploy.md) and [protocols](https://github.com/triton-inference-server/server/blob/main/docs/customization_guide/inference_protocols.md).
 - cert-manager: <https://cert-manager.io/docs/usage/certificate/>.
 - Kubernetes sidecars, stable since v1.33: <https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/>.
