@@ -74,6 +74,8 @@ sched_money() {
 # sched_gates: everything that can refuse before the cluster is built; it ends the session through die.
 sched_gates() {
   local why v head src="$EXDIR/sched-source" t total
+  # Asked here as well as in the session, so that no other script can reach a purchase by sourcing this file.
+  [[ "${SESSION_CONFIRM:-}" == "yes" ]] || die "SESSION_CONFIRM=yes is required; this spends money"
   why="$(sched_settings)" || die "STUDY=sched: $why"
   # Called again in this shell, because the substitution above kept what it set.
   sched_settings
@@ -140,6 +142,7 @@ sched_runner() {
 # It runs as a condition, which switches errexit off inside it, so every step's status is read by hand.
 sched_run() {
   local why ids left_min run_dl
+  [[ "${SESSION_CONFIRM:-}" == "yes" ]] || { bad "sched: SESSION_CONFIRM=yes is required; nothing is bought"; return 1; }
   # What needs no GPU is shown first, because each of these found after the purchase would be paid for.
   # Its waits are Kueue's 300 s and the hub's 180, and the rest are single calls.
   sched_runner prepare 0 900 >>"$EXDIR/session.log" 2>&1 || {

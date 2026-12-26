@@ -125,7 +125,7 @@ purchase() {
   printf 'rebalance_off() { echo rebalance-off >>"$ORDER"; [[ -z "${NO_REBALANCE:-}" ]] || { echo "still on"; return 1; }; echo off; }\n' >"$work/p/hack/lib/capacity-rebalance.sh"
   printf 'ttl_arm() { echo "arm $3" >>"$ORDER"; TTL_SCHEDULE_NAME=t; [[ -z "${NO_TTL:-}" ]]; }\n' >"$work/p/hack/lib/gpu-ttl.sh"
   : >"$work/order"
-  env ORDER="$work/order" LIB="$PWD/hack/lib/sched-session.sh" EXDIR="$work/p" "$@" bash -uc '
+  env SESSION_CONFIRM=yes ORDER="$work/order" LIB="$PWD/hack/lib/sched-session.sh" EXDIR="$work/p" "$@" bash -uc '
 cd "$EXDIR"
 . "$LIB"
 CLUSTER=c REGION=r TRAIN_GROUP=gpu SCHED_SHAPE=2x1 SCHED_TYPE=g4dn.xlarge SCHED_CAPACITY=SPOT SCHED_GPUS=1 SCHED_COMMIT=h SCHED_MAX_PRICE=0.45
@@ -154,6 +154,8 @@ expect "the purchase comes after the preparation, the price, the deadline and th
 purchase NO_GPUS=1
 expect "nodes that do not report their GPUs end the run before anything is measured" "$before returned 1 scaled=1 armed=1"
 grep -q '^bad S0: .*released now' "$work/p/said" && ok "and the session says that it releases them" || bad "S0 did not say that the nodes are released"
+purchase SESSION_CONFIRM=
+expect "the library refuses on its own when the session's confirmation is missing" "returned 1 scaled= armed="
 purchase FAIL_AT=prepare
 expect "a cluster that cannot be prepared buys nothing" "runner prepare returned 1 scaled= armed="
 purchase NO_MONEY=1
