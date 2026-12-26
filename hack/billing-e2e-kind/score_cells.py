@@ -31,11 +31,26 @@ Registered expectations per cell:
                  relaunch resumes from the committed position (the two executions' rateUsage reads sum to the rows)
                  and ends score.py PASS.
   engine-cut,    a harness error unless every stream had content, no [DONE] and a live client when the fault was due
-                 (streams_in_flight_at_fault) and none reached [DONE] after it (streams_done_after_fault);
-                 exercised only for streams that had content and no [DONE]; each has one row and one line, cut_short,
-  client-cancel  cut by the upstream (engine-cut) or by the client (client-cancel); a cut whose row carries
-                 no engine count keeps the invoice not final with an INCOMPLETE reconciliation, and a cut that carries
-                 a running engine count (engine_partial) is priced as the lower bound it is and may finalize.
+  client-cancel  (streams_in_flight_at_fault) and none ran to its own end after it.
+                 [DONE] alone is not an end: vLLM told to stop closes a stream it gave up with an error event, or with
+                 finish_reason "abort", and then sends [DONE] (issue #933).
+                 Each cut stream has one row and one line, and the row says how the stream ended:
+                   no [DONE]              cut_short, by the upstream (engine-cut) or by the client (client-cancel);
+                   an engine error event  failed, engine-cut only;
+                   finish_reason abort    incomplete, engine-cut only; completed in a run whose settings.json names no
+                                          abort_outcome, whose gateway had no other word for it, and that is noted.
+                 A cut the client saw no final count for keeps the invoice not final with an INCOMPLETE reconciliation.
+                 One the engine still counted is billed for exactly that count.
+                 A cell whose every cut was counted finalizes, and so may a running count (engine_partial), which is
+                 priced as the lower bound it is.
+  redelivery     exercised only when the control API's cursor was put back inside the cell's rows and came past their end
+                 again in the same ledger file; then score.py PASS and no conflict recorded, so the second copy of every
+                 record added no row, no line and no money.
+  mixed-late     exercised only when the control API was not caught up at the first launch and every long stream was in
+                 flight when its client was killed; first launch: Job failed, no line for any request of the cell,
+                 invoice not final, INCOMPLETE; second launch, once the records arrived: every finished request billed at
+                 the client's own count, every cut one still without a count and billed nothing, every refused one free,
+                 and the invoice OPEN with an INCOMPLETE reconciliation, because arriving late proves no count.
   gw-replaced    exercised only when the witnesses were in the gateway's file, not in the control API, and the file was
                  replaced; then at least one witness has no row, a replaced-file gap overlaps the window, and the
                  invoice exists, is OPEN and not final, with an INCOMPLETE reconciliation.
@@ -43,7 +58,9 @@ Registered expectations per cell:
                  content; then at least one of them has no row, a loss-row gap overlaps the window, and the invoice
                  exists, is OPEN and not final, with an INCOMPLETE reconciliation.
 
-    python3 hack/billing-e2e-kind/score_cells.py <run directory>     exit 0 on PASS, 1 otherwise
+    python3 hack/billing-e2e-kind/score_cells.py <run directory>          exit 0 on PASS, 1 otherwise
+    python3 hack/billing-e2e-kind/score_cells.py --cell <cell directory>  exit 0 when the cell is a result, PASS or FAIL,
+                                                                          and 3 when it is none, where a paid run stops
 """
 import collections
 import glob
@@ -94,7 +111,7 @@ def attempts(d, settings):
     out = []
     for i in range(settings["n"]):
         a = {"idx": i, "rid": "%s-%d" % (prefix, i // 2 if dup else i), "status": None, "content": False,
-             "done": False, "prompt": None, "completion": None, "exit": exits.get(i)}
+             "done": False, "error": None, "aborted": False, "prompt": None, "completion": None, "exit": exits.get(i)}
         hdr = os.path.join(raw, "%d.hdr" % i)
         if os.path.exists(hdr):
             codes = re.findall(r"HTTP/1\.[01] (\d{3})", open(hdr, errors="replace").read())
@@ -115,14 +132,21 @@ def attempts(d, settings):
                     continue
                 if not isinstance(obj, dict):
                     continue
+                if isinstance(obj.get("error"), dict):
+                    a["error"] = obj["error"].get("code") or "error"
                 for ch in obj.get("choices") or []:
                     if isinstance(ch, dict) and (ch.get("delta") or {}).get("content"):
                         a["content"] = True
+                    if isinstance(ch, dict) and ch.get("finish_reason") == "abort":
+                        a["aborted"] = True
                 if obj.get("usage"):
                     a["prompt"] = obj["usage"].get("prompt_tokens")
                     a["completion"] = obj["usage"].get("completion_tokens")
         a["served"] = a["status"] == 200 and a["content"]
-        a["complete"] = a["served"] and a["done"] and isinstance(a["prompt"], int) and isinstance(a["completion"], int)
+        a["counted"] = isinstance(a["prompt"], int) and isinstance(a["completion"], int)
+        # A stream its engine gave up ends with [DONE] too, so the marker alone does not say the answer is whole.
+        a["ended"] = a["done"] and a["error"] is None and not a["aborted"]
+        a["complete"] = a["served"] and a["ended"] and a["counted"]
         out.append(a)
     return out
 
@@ -144,6 +168,7 @@ def common(d, settings, at, reasons, checks):
     missing = [n for n in REQUIRED if load(d, n) is None]
     if not os.path.isdir(os.path.join(d, "client-raw", "out")):
         missing.append("client-raw/out")
+    checks["evidence_missing"] = missing
     if missing:
         reasons.append("the cell's evidence is missing or empty: %s" % ", ".join(missing))
     inv = load(d, "invoice.json") or {}
@@ -231,6 +256,153 @@ def held_open(f, d):
     return f["inv"].get("status") == "OPEN" and not f["final"] and last_outcome(d) == "INCOMPLETE"
 
 
+def ending(a):
+    """How a stream that had content stopped, by what its client received."""
+    if a["ended"]:
+        return "own end"
+    if a["done"]:
+        return "aborted" if a["error"] is None else "engine error"
+    return "dropped"
+
+
+def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised, checks):
+    """engine-cut and client-cancel: every stream the fault cut, its row, its line and the invoice's state."""
+    # The facts are read only when present, so a run from before the harness recorded them scores as it did.
+    live, late = fault.get("streams_in_flight_at_fault"), fault.get("streams_done_after_fault")
+    if fault.get("harness_error"):
+        harness.append(str(fault["harness_error"]))
+    if isinstance(live, int) and live < settings["n"]:
+        harness.append("%d of %d streams were in flight when the fault was due" % (live, settings["n"]))
+    grew = fault.get("streams_growing_at_fault")
+    if isinstance(grew, int) and grew < settings["n"]:
+        harness.append("%d of %d streams received tokens in the second before the fault" % (grew, settings["n"]))
+    marked = sum(1 for a in at if a["done"])
+    if isinstance(late, int) and late > marked:
+        harness.append("%d stream(s) reached [DONE] after the fault by the harness's count, and the kept bodies hold %d"
+                       % (late, marked))
+    whole = [a for a in at if a["served"] and a["ended"]]
+    if whole and isinstance(live, int) and live == settings["n"]:
+        harness.append("%d stream(s) ran to their own end after the fault, so it did not cut them" % len(whole))
+    targets = [a for a in at if a["served"] and not a["ended"]]
+    if not targets:
+        unexercised.append("no stream had content and was then cut")
+    rows = collections.defaultdict(list)
+    for r in f["ctl"]:
+        rows[r["request_id"]].append(r)
+    line_by_entry = {l["entry_id"]: l for l in f["lines"]}
+    side = "upstream" if cell == "engine-cut" else "client"
+    abort_outcome = settings.get("abort_outcome")
+    uncounted_cut, problems, notes = 0, [], []
+    for a in targets:
+        rs = rows.get(a["rid"], [])
+        if len(rs) != 1 or rs[0]["entry_id"] not in line_by_entry:
+            problems.append("%s: %d rows" % (a["rid"], len(rs)))
+            continue
+        r, how = rs[0], ending(a)
+        # The row must say how the stream ended; any other outcome could let a row with no engine count bill as nothing
+        # and still finalize.
+        if how == "dropped":
+            if r["outcome"] != "cut_short":
+                problems.append("%s: recorded %s, not cut_short" % (a["rid"], r["outcome"]))
+            elif not (r.get("cut_short") or "").startswith(side):
+                problems.append("%s: cut by %r, not the %s" % (a["rid"], r.get("cut_short"), side))
+        elif cell != "engine-cut":
+            problems.append("%s: the engine ended it (%s), not its client" % (a["rid"], how))
+        elif how == "engine error":
+            if r["outcome"] != "failed":
+                problems.append("%s: carried an engine error and is recorded %s, not failed" % (a["rid"], r["outcome"]))
+        elif abort_outcome is None and r["outcome"] == "completed":
+            notes.append("%s: the engine aborted it and its row says completed" % a["rid"])
+        elif r["outcome"] != "incomplete":
+            problems.append("%s: the engine aborted it and its row says %s, not incomplete" % (a["rid"], r["outcome"]))
+        proven = a["counted"] and a["done"]
+        if needs_engine_count(r["outcome"], r.get("accuracy")):
+            uncounted_cut += 1
+            if (r.get("input_tokens"), r.get("output_tokens")) != (0, 0):
+                problems.append("%s: tokens on a row without an engine count" % a["rid"])
+            if proven:
+                problems.append("%s: the client received the engine's final count and the row has none" % a["rid"])
+        elif r.get("accuracy") == "engine_final" and (
+                not proven or (r.get("input_tokens"), r.get("output_tokens")) != (a["prompt"], a["completion"])):
+            problems.append("%s: the row claims a final count of %s/%s and the client received %s/%s"
+                            % (a["rid"], r.get("input_tokens"), r.get("output_tokens"), a["prompt"], a["completion"]))
+        elif r.get("accuracy") == "unknown":
+            problems.append("%s: served content and its row needs no count" % a["rid"])
+    checks["cut"] = {"targets": len(targets), "rows_without_engine_count": uncounted_cut,
+                     "endings": dict(collections.Counter(ending(a) for a in targets)),
+                     "accuracies": dict(collections.Counter(
+                         (rows.get(a["rid"]) or [{}])[0].get("accuracy") for a in targets)),
+                     "causes": dict(collections.Counter(
+                         (rows.get(a["rid"]) or [{}])[0].get("cut_short") for a in targets)),
+                     "problems": problems[:10], "notes": notes[:10]}
+    if problems:
+        reasons.append("cut streams were not recorded as cut: " + "; ".join(problems[:5]))
+    if uncounted_cut:
+        if f["final"] or job.get("failed") != 1 or last_outcome(d) != "INCOMPLETE":
+            reasons.append("%d cut rows carry no engine count, and the invoice is final=%s with Job %s and last "
+                           "reconciliation %s" % (uncounted_cut, f["final"], job, last_outcome(d)))
+    elif targets and not problems and not f["over"] and not (f["final"] and job.get("succeeded") == 1):
+        reasons.append("every cut stream was counted and nothing is missing, and the invoice is final=%s with Job %s"
+                       % (f["final"], job))
+
+
+def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercised, checks):
+    """mixed-late: finished, cut and refused requests whose records reach the control API after billing first ran."""
+    if fault.get("harness_error"):
+        harness.append(str(fault["harness_error"]))
+    if fault.get("caught_at_first_launch") is not False:
+        unexercised.append("the control API was caught up at the first launch")
+    n_cut = fault.get("cut_streams") or 0
+    live = fault.get("streams_in_flight_at_fault")
+    if not isinstance(live, int) or live < n_cut:
+        harness.append("%s of %d streams were in flight when their client was killed" % (live, n_cut))
+    done = [a for a in at if a["complete"]]
+    cut = [a for a in at if a["served"] and not a["ended"]]
+    refused = [a for a in at if not a["served"] and (a["status"] or 0) >= 400]
+    want = (fault.get("finished_requests"), fault.get("cut_streams"), fault.get("refused_requests"))
+    got = (len(done), len(cut), len(refused))
+    if not all(isinstance(v, int) and v > 0 for v in want) or got != want:
+        harness.append("the client saw %d finished, %d cut and %d refused requests, and %s were sent" % (got + (want,)))
+    first = os.path.join(d, "first")
+    rids = {a["rid"] for a in at}
+    fj, finv = load(first, "job.json", {}) or {}, load(first, "invoice.json", {}) or {}
+    early = sum(1 for r in load(first, "control-api-ledger.json", []) or [] if r["request_id"] in rids)
+    checks["first_launch"] = {"job": fj, "final": finv.get("final"), "status": finv.get("status"),
+                              "last_reconciliation": last_outcome(first), "records_arrived": early}
+    if early:
+        unexercised.append("%d of the cell's records had reached the control API before the first launch" % early)
+    if fj.get("failed") != 1 or finv.get("status") != "OPEN" or finv.get("final") is True \
+            or last_outcome(first) != "INCOMPLETE":
+        reasons.append("the launch before the records arrived did not fail with the invoice OPEN and an INCOMPLETE "
+                       "reconciliation: %s" % json.dumps(checks["first_launch"]))
+    rows, lines = collections.defaultdict(list), {l["entry_id"]: l for l in f["lines"]}
+    for r in f["ctl"]:
+        rows[r["request_id"]].append(r)
+    problems = []
+    for group, name in ((done, "finished"), (cut, "cut"), (refused, "refused")):
+        for a in group:
+            rs = rows.get(a["rid"], [])
+            if len(rs) != 1 or rs[0]["entry_id"] not in lines:
+                problems.append("%s: %d rows for one %s request" % (a["rid"], len(rs), name))
+                continue
+            r, l = rs[0], lines[rs[0]["entry_id"]]
+            tok = (l.get("input_tokens"), l.get("output_tokens"))
+            if name == "finished" and (r.get("accuracy") != "engine_final" or tok != (a["prompt"], a["completion"])):
+                problems.append("%s: billed %s/%s as %s and its client received %s/%s"
+                                % (a["rid"], tok[0], tok[1], r.get("accuracy"), a["prompt"], a["completion"]))
+            if name == "cut" and (not needs_engine_count(r["outcome"], r.get("accuracy")) or tok != (0, 0)):
+                problems.append("%s: cut without a count and recorded %s, %s, %s/%s"
+                                % (a["rid"], r["outcome"], r.get("accuracy"), tok[0], tok[1]))
+            if name == "refused" and (r["outcome"] != "refused" or tok != (0, 0)):
+                problems.append("%s: refused and recorded %s, %s/%s" % (a["rid"], r["outcome"], tok[0], tok[1]))
+    checks["mixed"] = {"finished": len(done), "cut": len(cut), "refused": len(refused), "problems": problems[:10]}
+    if problems:
+        reasons.append("late records were not billed as what they prove: " + "; ".join(problems[:5]))
+    if cut and (not held_open(f, d) or job.get("failed") != 1):
+        reasons.append("%d requests have no count after every record arrived, and the invoice is %s, final=%s, last "
+                       "reconciliation %s, Job %s" % (len(cut), f["inv"].get("status"), f["final"], last_outcome(d), job))
+
+
 def score_cell(d):
     settings = load(d, "settings.json")
     cell = os.path.basename(d.rstrip("/"))
@@ -301,51 +473,20 @@ def score_cell(d):
         if f["inv"].get("status") != "RECONCILED" or not f["final"]:
             reasons.append("the invoice is %s, final=%s" % (f["inv"].get("status"), f["final"]))
     elif cell in ("engine-cut", "client-cancel"):
-        # Both facts are read only when present, so a run from before the harness recorded them scores as it did.
-        live, late = fault.get("streams_in_flight_at_fault"), fault.get("streams_done_after_fault")
-        if fault.get("harness_error"):
-            harness.append(str(fault["harness_error"]))
-        if isinstance(live, int) and live < settings["n"]:
-            harness.append("%d of %d streams were in flight when the fault was due" % (live, settings["n"]))
-        if isinstance(late, int) and late > 0:
-            harness.append("%d stream(s) reached [DONE] after the fault, so it did not cut them" % late)
-        targets = [a for a in at if a["served"] and not a["done"]]
-        if not targets:
-            unexercised.append("no stream had content and was then cut")
-        rows = collections.defaultdict(list)
-        for r in f["ctl"]:
-            rows[r["request_id"]].append(r)
-        line_by_entry = {l["entry_id"]: l for l in f["lines"]}
-        want = "upstream" if cell == "engine-cut" else "client"
-        uncounted_cut, problems = 0, []
-        for a in targets:
-            rs = rows.get(a["rid"], [])
-            if len(rs) != 1 or rs[0]["entry_id"] not in line_by_entry:
-                problems.append("%s: %d rows" % (a["rid"], len(rs)))
-                continue
-            r = rs[0]
-            # A stream that had content and then stopped is cut_short and nothing else; failed or unknown would let a
-            # row with no engine count bill as nothing and still finalize.
-            if r["outcome"] != "cut_short":
-                problems.append("%s: recorded %s, not cut_short" % (a["rid"], r["outcome"]))
-            elif not (r.get("cut_short") or "").startswith(want):
-                problems.append("%s: cut by %r, not the %s" % (a["rid"], r.get("cut_short"), want))
-            if needs_engine_count(r["outcome"], r.get("accuracy")):
-                uncounted_cut += 1
-                if (r.get("input_tokens"), r.get("output_tokens")) != (0, 0):
-                    problems.append("%s: tokens on a row without an engine count" % a["rid"])
-        checks["cut"] = {"targets": len(targets), "rows_without_engine_count": uncounted_cut,
-                         "accuracies": dict(collections.Counter(
-                             (rows.get(a["rid"]) or [{}])[0].get("accuracy") for a in targets)),
-                         "causes": dict(collections.Counter(
-                             (rows.get(a["rid"]) or [{}])[0].get("cut_short") for a in targets)),
-                         "problems": problems[:10]}
-        if problems:
-            reasons.append("cut streams were not recorded as cut: " + "; ".join(problems[:5]))
-        if uncounted_cut:
-            if f["final"] or job.get("failed") != 1 or last_outcome(d) != "INCOMPLETE":
-                reasons.append("%d cut rows carry no engine count, and the invoice is final=%s with Job %s and last "
-                               "reconciliation %s" % (uncounted_cut, f["final"], job, last_outcome(d)))
+        cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised, checks)
+    elif cell == "redelivery":
+        start, end, again = (fault.get(k) for k in ("cursor_put_back_to", "cursor_before", "cursor_after"))
+        if not (all(isinstance(v, int) for v in (start, end, again)) and end - start >= settings["n"] and again >= end
+                and fault.get("ledger_before") and fault.get("ledger_before") == fault.get("ledger_after")
+                and fault.get("resets_before") is not None and fault.get("resets_before") == fault.get("resets_after")):
+            unexercised.append("the cell's records were not all delivered a second time from the same file (cursor %s, "
+                               "put back to %s, then %s)" % (end, start, again))
+        if fault.get("conflicts_after") != fault.get("conflicts_before") or fault.get("conflicts_after") is None:
+            reasons.append("the second delivery left conflicts: %s before, %s after"
+                           % (fault.get("conflicts_before"), fault.get("conflicts_after")))
+        single(d, reasons, checks)
+    elif cell == "mixed-late":
+        mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercised, checks)
     elif cell == "gw-replaced":
         if not (fault.get("witnesses_in_gateway_file", 0) >= 1 and fault.get("witnesses_in_control_api") == 0
                 and fault.get("ledger_after") and fault.get("ledger_after") != fault.get("ledger_before")):
@@ -361,6 +502,13 @@ def score_cell(d):
                                "reconciliation %s, Job %s, with %d replaced-file gaps over it"
                                % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(replaced)))
     elif cell == "gw-killed":
+        # Read only when present, as for the cut cells: the first kind runs recorded neither.
+        for key, what in (("streams_in_flight_at_fault", "were in flight when the gateway was killed"),
+                          ("streams_growing_at_fault", "received tokens in the second before the gateway was killed")):
+            if isinstance(fault.get(key), int) and fault[key] < settings["n"]:
+                harness.append("%d of %d streams %s" % (fault[key], settings["n"], what))
+        if fault.get("harness_error"):
+            harness.append(str(fault["harness_error"]))
         ra, rb = fault.get("restarts_after"), fault.get("restarts_before")
         if not (fault.get("streams_with_content_at_fault", 0) >= 1 and isinstance(ra, int) and isinstance(rb, int)
                 and ra > rb and fault.get("ledger_after") == fault.get("ledger_before")):
@@ -454,7 +602,19 @@ def write_readme(out, verdict, docs):
         fh.write("\n".join(lines))
 
 
+def no_result(doc):
+    """Whether a cell answered nothing: its fault missed, or the evidence its verdict needs was not kept.
+
+    A FAIL on whole evidence is a result, because it refutes the chain.
+    """
+    return doc["verdict"] in ("HARNESS_ERROR", "NOT_EXERCISED") or bool(doc["checks"].get("evidence_missing", True))
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--cell":
+        one = score_cell(sys.argv[2])
+        print(json.dumps({k: one.get(k) for k in ("cell", "verdict", "reasons", "harness_errors", "not_exercised")}))
+        sys.exit(3 if no_result(one) else 0)
     if len(sys.argv) != 2:
-        sys.exit("usage: score_cells.py <run directory>")
+        sys.exit("usage: score_cells.py <run directory> | --cell <cell directory>")
     sys.exit(main(sys.argv[1]))
