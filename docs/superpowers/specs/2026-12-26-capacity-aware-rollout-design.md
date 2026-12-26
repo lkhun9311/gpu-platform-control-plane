@@ -64,7 +64,13 @@ The controller reported that as phase `Degraded`, and `services/control-api` end
 Now the phase stays `Progressing`, or `Pending` with nothing serving, while the cluster refuses the engine a place.
 `Available` then has the reason `CapacityBlocked`.
 An engine that got its GPU late has 600 s from that moment before it counts as failed.
-A new engine that has a GPU and fails still ends in `Degraded`, also while another one waits.
+
+After that deadline `Degraded` needs one of two things as evidence, and `candidateFailed` is the one place that says so:
+
+- a new engine that has had its place for the whole deadline and is not Ready, also while another one waits or is Ready
+- no new engine, and nothing that refuses one
+
+New engines that are all Ready beside a passed deadline are `Progressing` until the Deployment controller catches up.
 
 ## What it reads, and the cost
 

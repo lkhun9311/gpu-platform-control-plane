@@ -220,6 +220,16 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 	return since, found
 }
 
+// candidateFailed is the one place that says what evidence a passed progress deadline needs to count as a failed candidate.
+// It is a new engine that has had its place for the whole deadline and is not Ready, whatever the others do, or no new engine and nothing refusing one.
+// The deadline alone is not enough: it runs while an engine waits for room, and the Deployment carries it for a moment after a late engine has turned Ready.
+func (ro *engineRollout) candidateFailed(deadline time.Duration) bool {
+	if since, starting := ro.starting(); starting {
+		return ro.at.Sub(since) >= deadline
+	}
+	return len(ro.fresh) == 0 && ro.block == nil
+}
+
 // startOver drops what was read of the last rollout when dep now renders another template than before.
 func (ro *engineRollout) startOver(dep *appsv1.Deployment, before *corev1.PodTemplateSpec) {
 	if ro == nil || equality.Semantic.DeepEqual(*before, dep.Spec.Template) {
@@ -256,21 +266,19 @@ func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd
 	if dep.Status.ReadyReplicas == 0 {
 		waiting = infdPhasePending
 	}
-	since, starting := ro.starting()
-	left := time.Duration(*dep.Spec.ProgressDeadlineSeconds)*time.Second - ro.at.Sub(since)
-	refused := block != nil && block.proven
 	if cond.Reason == infdReasonDeadlineExceeded {
-		// An engine that has had its place for the whole deadline is a failed candidate, also while another one waits for room.
-		if starting && left <= 0 || !starting && !refused {
+		deadline := time.Duration(*dep.Spec.ProgressDeadlineSeconds) * time.Second
+		if ro.candidateFailed(deadline) {
 			return block, phase, cond, requeue, nil
 		}
 		phase = waiting
-		cond.Reason, cond.Message = infdReasonRollout, "a new engine got its place late and is still starting"
-		if starting {
-			lookAgain(left)
+		cond.Reason, cond.Message = infdReasonRollout, "no new engine has failed, and the Deployment has yet to report its progress"
+		if since, starting := ro.starting(); starting {
+			cond.Message = "a new engine got its place late and is still starting"
+			lookAgain(deadline - ro.at.Sub(since))
 		}
 	}
-	if refused {
+	if block != nil && block.proven {
 		cond.Reason, cond.Message = infdReasonCapacityBlocked, block.message
 	}
 	return block, phase, cond, requeue, nil

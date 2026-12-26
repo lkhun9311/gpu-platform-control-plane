@@ -367,6 +367,8 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"), "an engine that had its GPU for the whole deadline is a failed candidate")
 		ahead = 0
 		mark(fresh, corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue})
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"), "a Ready engine was judged by a deadline the Deployment has yet to take back")
 		observed(1, 1, 1)
 		look()
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))

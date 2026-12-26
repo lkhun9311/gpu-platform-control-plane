@@ -7,10 +7,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -108,6 +110,55 @@ func TestASpareGPUIsOnOneNodeThatTakesTheEngine(t *testing.T) {
 		}
 		if (b == nil) != c.spare {
 			t.Errorf("%s: blocked %+v, want spare %v", name, b, c.spare)
+		}
+	}
+}
+
+// Each row names the mutation of candidateFailed that turns it red.
+func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
+	const deadline = 10 * time.Minute
+	now := time.Now()
+	engine := func(placed time.Duration, ready corev1.ConditionStatus) corev1.Pod {
+		return corev1.Pod{Spec: corev1.PodSpec{NodeName: "a"}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{
+			{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(now.Add(-placed))},
+			{Type: corev1.PodReady, Status: ready}}}}
+	}
+	inTime, tooLong := engine(9*time.Minute, corev1.ConditionFalse), engine(deadline, corev1.ConditionFalse)
+	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{}
+	refusal := &capacityBlock{proven: true}
+	for name, c := range map[string]struct {
+		fresh  []corev1.Pod
+		block  *capacityBlock
+		failed bool
+	}{
+		// return false without a starting engine
+		"no engine and no refusal": {nil, nil, true},
+		// drop the block from the last line
+		"refused before it was made": {nil, refusal, false},
+		// drop the length from the last line, with the block kept
+		"Ready, the Deployment behind": {[]corev1.Pod{ready}, nil, false},
+		// return true for any starting engine
+		"starting in time": {[]corev1.Pod{inTime}, nil, false},
+		// return false for any starting engine
+		"starting too long": {[]corev1.Pod{tooLong}, nil, true},
+		// drop the length and the block from the last line
+		"refused": {[]corev1.Pod{unplaced}, refusal, false},
+		// ask for a Ready engine only when none is refused
+		"Ready and refused": {[]corev1.Pod{ready, unplaced}, refusal, false},
+		// let a Ready engine excuse one that is overdue
+		"Ready and starting too long": {[]corev1.Pod{ready, tooLong}, nil, true},
+		// let a refusal excuse one that is overdue
+		"refused and starting too long": {[]corev1.Pod{tooLong, unplaced}, refusal, true},
+		// let a refusal condemn one that is in time
+		"refused and starting in time": {[]corev1.Pod{inTime, unplaced}, refusal, false},
+		// judge by the engine placed last
+		"starting in time and too long": {[]corev1.Pod{tooLong, inTime}, nil, true},
+		// call a Ready engine beside one in time a failure
+		"Ready and starting in time": {[]corev1.Pod{ready, inTime}, nil, false},
+	} {
+		ro := &engineRollout{at: now, fresh: c.fresh, block: c.block}
+		if got := ro.candidateFailed(deadline); got != c.failed {
+			t.Errorf("%s: failed = %v, want %v", name, got, c.failed)
 		}
 	}
 }
