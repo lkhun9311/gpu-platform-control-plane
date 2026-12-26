@@ -153,13 +153,16 @@ log "== around the gateway"
 r=pass
 rows='[]'
 ip=$(engine_ip "$A" chat)
+# The caller verifies whom it reached, by name on the Pod's address too, because no certificate carries an address.
+# One CA issues every engine's certificate, so the other tenant's Secret holds the one that verifies this engine.
+engine_is=(--ca=/cert/ca.crt "--server-name=chat.$A.svc")
 n=0
 for at in "chat.$A.svc" "$ip"; do
   for how in none other plain; do
     n=$((n + 1))
     case $how in
-      none) o=$(probe "$AS_GATEWAY" "direct-$n" "--url=https://$at:8090/v1/chat/completions") ;;
-      other) o=$(probe "$AS_GATEWAY" "direct-$n" "--url=https://$at:8090/v1/chat/completions" --cert=/cert) ;;
+      none) o=$(probe "$AS_GATEWAY" "direct-$n" "--url=https://$at:8090/v1/chat/completions" "${engine_is[@]}") ;;
+      other) o=$(probe "$AS_GATEWAY" "direct-$n" "--url=https://$at:8090/v1/chat/completions" "${engine_is[@]}" --cert=/cert) ;;
       plain) o=$(probe "$AS_GATEWAY" "direct-$n" "--url=http://$at:8090/v1/chat/completions") ;;
     esac || r=fail
     # A timeout is no refusal by the engine: a policy that dropped the packets would look the same.
