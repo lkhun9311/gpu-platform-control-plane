@@ -127,6 +127,7 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 	inTime, tooLong := engine(9*time.Minute, corev1.ConditionFalse), engine(deadline, corev1.ConditionFalse)
 	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-deadline))}
 	unplaced.UID = "unplaced"
+	bound := corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-time.Hour)), Spec: corev1.PodSpec{NodeName: "a"}}
 	justMade := corev1.Pod{CreationTimestamp: metav1.NewTime(now)}
 	refusal := &capacityBlock{proven: true}
 	pods := func(p ...corev1.Pod) []corev1.Pod { return p }
@@ -161,6 +162,8 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 		"starting in time": {pods(inTime), nil, false, 1, 0, false},
 		// drop the overdue case
 		"starting too long": {pods(tooLong), nil, false, 1, 0, true},
+		// take the creation time where the condition has none yet
+		"on a node, the condition still to come": {pods(bound), nil, false, 1, 0, false},
 		// look at the engines without a place before the refusal
 		"refused": {pods(unplaced), refusal, false, 1, 0, false},
 		// let an engine within its deadline excuse one without a place too long

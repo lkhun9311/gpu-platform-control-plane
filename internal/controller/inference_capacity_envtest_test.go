@@ -338,7 +338,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"))
 	})
 
-	// Mutation that turns this red: drop readLetThrough.
+	// Mutations that turn this red: drop readLetThrough, or leave out an engine whose Workload has no time.
 	It("does not count a wait for quota against an engine Kueue has just let through", func() {
 		setGPUs(2)
 		running(object("vllm", 1, nil), 1)
@@ -348,11 +348,14 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		wl := workload(p)
 		p.Spec.SchedulingGates = nil
 		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		observed(2, 1, 1, gaveUp)
+		ahead = 2 * time.Hour
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"), "its deadline began before anything says the gate went")
 		// The Workload is admitted an hour after the Pod was made, which the clock and the stamp stand in for.
 		wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadAdmitted, Status: metav1.ConditionTrue, Reason: "Admitted",
 			LastTransitionTime: metav1.NewTime(time.Now().Add(time.Hour))}}
 		Expect(k8sClient.Status().Update(ctx, wl)).To(Succeed())
-		observed(2, 1, 1, gaveUp)
 		ahead = time.Hour + time.Second
 		look()
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))

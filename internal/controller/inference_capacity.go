@@ -74,7 +74,7 @@ type engineRollout struct {
 	block *capacityBlock
 	// createRefused is true while a new engine cannot be made for a reason that is not a quota, such as an admission webhook's.
 	createRefused bool
-	// letThrough is when Kueue admitted an engine that has no place yet, by the Pod's UID.
+	// letThrough is when the gate of an engine that has no place yet went, by the Pod's UID.
 	letThrough map[types.UID]time.Time
 }
 
@@ -237,10 +237,12 @@ func (r *InferenceDeploymentReconciler) readLetThrough(ctx context.Context, ro *
 		if err != nil {
 			return err
 		}
+		if ro.letThrough == nil {
+			ro.letThrough = map[types.UID]time.Time{}
+		}
+		// Without Kueue's time the gate has only just gone, as far as anything here shows.
+		ro.letThrough[p.UID] = ro.at
 		if c != nil && c.Status == metav1.ConditionTrue {
-			if ro.letThrough == nil {
-				ro.letThrough = map[types.UID]time.Time{}
-			}
 			ro.letThrough[p.UID] = c.LastTransitionTime.Time
 		}
 	}
@@ -270,7 +272,7 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 		if p.Spec.NodeName == "" || podReady(p) {
 			continue
 		}
-		if at := placedAt(p); !found || at.Before(since) {
+		if at := ro.placedAt(p); !found || at.Before(since) {
 			since, found = at, true
 		}
 	}
@@ -286,7 +288,7 @@ func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) b
 		p := &ro.fresh[i]
 		since := p.CreationTimestamp.Time
 		if p.Spec.NodeName != "" {
-			since = placedAt(p)
+			since = ro.placedAt(p)
 		} else if at, ok := ro.letThrough[p.UID]; ok {
 			since = at
 		}
@@ -315,11 +317,12 @@ func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) b
 }
 
 // placedAt is when a placed engine got its place.
-func placedAt(p *corev1.Pod) time.Time {
+// A Pod can carry its node before the condition that has the time, and then it has only just got it, so its deadline has not begun.
+func (ro *engineRollout) placedAt(p *corev1.Pod) time.Time {
 	if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue {
 		return c.LastTransitionTime.Time
 	}
-	return p.CreationTimestamp.Time
+	return ro.at
 }
 
 // startOver drops what was read of the last rollout when dep now renders another template than before.
