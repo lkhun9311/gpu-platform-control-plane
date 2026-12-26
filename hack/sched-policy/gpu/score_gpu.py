@@ -181,6 +181,14 @@ class Cell:
             return None
         return max(g[0] for g in got) - self.request, max(g[1] for g in got) - self.request
 
+    def unmeasured(self):
+        """What the readings of this cell do not say although a prediction asks for it, or None."""
+        if self.gpu_time()["used_share"] is None:
+            return "the GPU use"
+        if self.reclaimed and self.reclaim_latency() is None:
+            return "the time until the reclaimed GPUs were free"
+        return None
+
     def gpu_time(self):
         """GPU-seconds of the cell: held, read as busy, not read, spent on steps that lasted, spent on steps done again, and on saving and restoring."""
         out = dict.fromkeys(("allocated", "covered", "busy", "gap", "useful", "again", "saving"), 0.0)
@@ -323,8 +331,9 @@ def main(run):
     code = 0
     for (rep, arm), c in sorted(s.cells.items()):
         # Asked of every cell, because no prediction reads the use of every arm and a hole in one is still a hole in the study.
-        if c.gpu_time()["used_share"] is None:
-            print(f"not measured: the GPU use of r{rep}-{arm}")
+        hole = c.unmeasured()
+        if hole:
+            print(f"not measured: {hole} of r{rep}-{arm}")
             code = 2
     for n, holds, text in s.predictions():
         print(f"prediction {n}: {'NOT MEASURED' if holds is None else 'holds' if holds else 'REFUTED'}: {text}")
@@ -332,6 +341,8 @@ def main(run):
     if s.rehearsal:
         # Made-up GPU readings and a shortened job say that the apparatus works and nothing else.
         print("REHEARSAL: none of this is a result")
+    # A crash exits with 1 as a refutation does, so the runner looks for this line before it believes a 1.
+    print("scored to the end")
     return code
 
 

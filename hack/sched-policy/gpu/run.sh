@@ -115,7 +115,8 @@ print(" ".join(p["metadata"]["namespace"] + "/" + p["metadata"]["name"] for p in
   local rc=0
   python3 -B "$HERE/score_gpu.py" "$OUT" >"$OUT/verdict.txt" 2>&1 || rc=$?
   cat "$OUT/verdict.txt"
-  # A refuted prediction is a result; only 2 says that there is none.
+  # A refuted prediction is a result; 2 says that there is none, and so does a scorer that did not reach its end.
+  [ "$rc" -gt 1 ] || grep -qx 'scored to the end' "$OUT/verdict.txt" || die "the scorer crashed: $(tail -n 1 "$OUT/verdict.txt")"
   [ "$rc" -le 1 ] || die "the scorer found no result: $(grep -im1 'no result\|not measured:' "$OUT/verdict.txt" || echo "exit $rc")"
 }
 

@@ -235,7 +235,15 @@ class Drive(unittest.TestCase):
         with open(os.path.join(self.out, "config.json"), "w", encoding="utf-8") as f:
             json.dump(cells.config(STEP, 4), f)
         real = score_gpu.Cell.gpu_time
-        with mock.patch.object(score_gpu.Cell, "gpu_time", lambda c: {**real(c), "used_share": None}), self.assertRaisesRegex(drive.Stop, "too little of the GPU time was read"):
+        with mock.patch.object(score_gpu.Cell, "gpu_time", lambda c: {**real(c), "used_share": None}), self.assertRaisesRegex(drive.Stop, "the GPU use could not be read"):
+            drive.run("ctx", self.out)
+        self.assertEqual(os.listdir(os.path.join(self.out, "cells")), ["r1-any-interval"])
+
+    def test_a_cell_whose_freed_gpu_was_not_read_is_the_last_one_bought(self):
+        self.cluster()
+        with open(os.path.join(self.out, "config.json"), "w", encoding="utf-8") as f:
+            json.dump(cells.config(STEP, 20), f)
+        with mock.patch.object(score_gpu.Cell, "reclaim_latency", lambda c: None), self.assertRaisesRegex(drive.Stop, "reclaimed GPUs were free could not be read"):
             drive.run("ctx", self.out)
         self.assertEqual(os.listdir(os.path.join(self.out, "cells")), ["r1-any-interval"])
 
