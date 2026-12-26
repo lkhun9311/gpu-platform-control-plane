@@ -244,8 +244,9 @@ sequence() {
   # Fixed in both arms, so the time the quota stays short does not depend on what the RayJob does with it.
   sleep "$HOLD"
   mark hold-over
-  k -n "$NS" delete job keep --wait=false >/dev/null
+  # Marked before the request, because the watch can bring the deletion before kubectl returns.
   mark quota-freed
+  k -n "$NS" delete job keep --wait=false >/dev/null
   wait_for 600 "the RayJob ends" rayjob_ended || return 0
   mark rayjob-ended
 }

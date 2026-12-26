@@ -6,12 +6,12 @@ It reads through `kubectl proxy`, so this file holds no credentials and needs no
 Usage: record.py PORT NAMESPACE CLUSTERQUEUE OUT
 """
 
+import http.client
 import json
 import re
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
 
 # The API server drops a Pod address into probe messages; none belongs in a committed file.
@@ -105,8 +105,9 @@ class Recorder:
                                 raise RuntimeError(e["object"].get("message"))
                             rv = e["object"]["metadata"]["resourceVersion"]
                             self.write({"t": time.time(), "kind": kind, "type": e["type"], "obj": trim(kind, e["object"])})
-            except (OSError, RuntimeError, ValueError, KeyError, urllib.error.URLError) as err:
+            except (OSError, RuntimeError, ValueError, KeyError, http.client.HTTPException) as err:
                 # The scorer refuses a repetition with a gap, because a missed transition could hide a quota breach.
+                # A stream cut inside a chunk raises an HTTPException and no OSError, and it once ended the watch without a gap.
                 self.write({"t": time.time(), "kind": kind, "type": "GAP", "error": str(err)[:200]})
                 time.sleep(0.5)
 

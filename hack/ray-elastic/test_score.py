@@ -1,11 +1,16 @@
+import contextlib
 import copy
 import glob
+import http.client
+import io
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import driver
+import record
 import score
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -209,6 +214,31 @@ class Invalid(unittest.TestCase):
         rep = passing()
         rep[0]["image"] = "ray-elastic/kueue:revert"
         self.reason(rep, "image")
+
+    def test_a_stream_cut_inside_a_chunk_is_a_gap(self):
+        class Cut:
+            """A watch whose response ends in the middle of a chunk."""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def __iter__(self):
+                raise http.client.IncompleteRead(b"")
+
+        out = io.StringIO()
+        rec = record.Recorder("http://127.0.0.1:1", out)
+        rec.get = lambda path, timeout: Cut() if "watch=1" in path else contextlib.nullcontext(io.StringIO('{"metadata": {"resourceVersion": "1"}}'))
+        with mock.patch.object(record.time, "sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
+            rec.follow("pods", "/pods")
+        self.assertEqual([json.loads(line)["type"] for line in out.getvalue().splitlines()], ["WATCHING", "GAP"])
+
+    def test_the_runner_marks_the_freed_quota_before_it_asks(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run.sh"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertLess(text.index("mark quota-freed"), text.index("delete job keep"))
 
     def test_a_gap_or_a_missing_watch(self):
         rep = passing()
