@@ -12,7 +12,7 @@ bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/bin" "$work/repo/hack/lib" "$work/repo/hack/eks-serve/release-study"
+mkdir -p "$work/bin" "$work/repo/hack/lib" "$work/repo/hack/eks-serve/release-study" "$work/repo/hack/serving-failover"
 cat >"$work/bin/stub" <<'EOF'
 #!/usr/bin/env bash
 tool=$(basename "$0")
@@ -57,6 +57,7 @@ cp hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-le
   hack/lib/restart-session.sh hack/lib/train-session.sh hack/lib/gpu-ttl.sh hack/lib/lab-env.sh hack/lib/deploy-pin.sh \
   "$work/repo/hack/lib/"
 cp hack/eks-serve/release-study/lib.sh "$work/repo/hack/eks-serve/release-study/"
+cp hack/serving-failover/lib.sh "$work/repo/hack/serving-failover/"
 # The refusal copy replaces only cgroup entry because no case is allowed to reach a paid phase.
 printf '\nphase_supervisor_enter() { return 0; }\n' >>"$work/repo/hack/lib/phase-supervisor.sh"
 git -C "$work/repo" init -q
@@ -65,7 +66,7 @@ git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm in
 
 # The lab's coordinates come from outside the repository, so a run here is given AWS's documentation account and no lab file.
 lab=(LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key GPUAAS_LAB_ENV=/nonexistent
-  FAILOVER_STUDY_REOPENED=yes)
+  FAILOVER_STUDY_CONFIRM=yes)
 
 session() {
   local name=$1 want=$2 out rc calls
@@ -73,7 +74,7 @@ session() {
   calls="$work/$name.calls"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=574 \
     EXDIR="$work/$name" "$@" timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   local watchdog=""
@@ -94,13 +95,23 @@ session() {
   fi
 }
 
-session "of a closed study" "STUDY=failover is closed on EKS" FAILOVER_STUDY_REOPENED=
+session "without the study's own confirmation" "it needs FAILOVER_STUDY_CONFIRM=yes" FAILOVER_STUDY_CONFIRM=
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
-session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 638" TTL_MINUTES=637
+session "with another word for yes" "it needs FAILOVER_STUDY_CONFIRM=yes" FAILOVER_STUDY_CONFIRM=1
+session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 574" TTL_MINUTES=573
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes
 session "with TRAIN" "STUDY=failover refuses TRAIN=ddp" TRAIN=ddp
 session "with On-Demand" "STUDY=failover runs on Spot only" RELEASE_CAPACITY=ON_DEMAND
+session "with another instance type" "STUDY=failover is registered on g5.xlarge" SERVE_INSTANCE_TYPE=g5.2xlarge
 session "with a higher Spot ceiling" 'STUDY=failover fixes a Spot ceiling of $0.68 an hour' MAX_SPOT_PRICE=0.69
+
+# The budget is added up from the runner's library, so a runner that is not the committed one is not what it prices.
+printf 'ENGINE_START_WAIT_S=1\n' >>"$work/repo/hack/serving-failover/lib.sh"
+session "with an uncommitted runner" "STUDY=failover needs hack/serving-failover as it is committed"
+git -C "$work/repo" checkout -q -- hack/serving-failover
+printf 'study_budget_s() { echo none; }\n' >>"$work/repo/hack/serving-failover/lib.sh"
+session "with a budget that is not a number" "could not add up the runner's budget"
+git -C "$work/repo" checkout -q -- hack/serving-failover
 
 prebuild_case() {
   local name=$1 want=$2 occupied=${3:-} out rc calls dir watchdog="" armed=""
@@ -110,7 +121,7 @@ prebuild_case() {
   [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/$occupied"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 "${lab[@]}" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=574 EXDIR="$dir" \
     timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
@@ -140,8 +151,8 @@ dir="$work/$name"
 mkdir -p "$dir"
 : >"$calls"
 out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
-  STUB_CRED_LATER_SECONDS=$(((638 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
-  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" timeout 30 \
+  STUB_CRED_LATER_SECONDS=$(((574 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=574 EXDIR="$dir" timeout 30 \
   bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
 watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
 if [[ "$watchdog" =~ ^[0-9]+$ ]]; then
@@ -171,7 +182,7 @@ cat >"$handoff_dir/serving-failover/source/hack/serving-failover/run.sh" <<'EOF'
   printf 'CTRL_WINDOW=%s\n' "$CTRL_WINDOW"
   printf 'PINNED_COMMIT=%s\n' "$PINNED_COMMIT"
   printf 'ARMS=%s\n' "$ARMS"
-  printf 'TEARDOWN_RESERVE=%s\n' "$TEARDOWN_RESERVE"
+  printf 'CONFIRM=%s\n' "$FAILOVER_STUDY_CONFIRM"
   printf 'KEEP=%s\n' "$KEEP"
   printf 'ARG=%s\n' "$1"
 } >"$HANDOFF_RECORD"
@@ -186,9 +197,10 @@ FAILOVER_OPERATOR_IMAGE='registry.example/gpu-platform-e2e/controller@sha256:012
 GPU_DEADLINE=$(($(date +%s) + 3600))
 HANDOFF_RECORD="$handoff_record"
 ARMS=wrong-order
-TEARDOWN_RESERVE=1
+CTRL_WINDOW=1
 KEEP=1
-export HANDOFF_RECORD ARMS TEARDOWN_RESERVE KEEP
+FAILOVER_STUDY_CONFIRM=yes
+export HANDOFF_RECORD ARMS CTRL_WINDOW KEEP FAILOVER_STUDY_CONFIRM
 # The hand-off is sourced from the extracted production function and can reach only the local stub runner.
 # shellcheck source=/dev/null # the function is extracted at run time
 source "$handoff_function"
@@ -199,17 +211,17 @@ elif ! grep -Fxq 'TARGET=eks' "$handoff_record" ||
   ! grep -Fxq 'CONFIRM_CONTEXT=test-cluster' "$handoff_record" ||
   ! grep -Eq '^OPERATOR_IMAGE=.*@sha256:[[:xdigit:]]{64}$' "$handoff_record" ||
   ! grep -Fxq "DEADLINE=$((GPU_DEADLINE - 600))" "$handoff_record" ||
-  ! grep -Fxq 'CTRL_WINDOW=300' "$handoff_record" ||
+  ! grep -Fxq 'CTRL_WINDOW=' "$handoff_record" ||
   ! grep -Fxq "PINNED_COMMIT=$(cat "$handoff_dir/serving-failover/tooling-commit.txt")" "$handoff_record" ||
-  ! grep -Fxq 'ARMS=N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3' "$handoff_record" ||
-  ! grep -Fxq 'TEARDOWN_RESERVE=600' "$handoff_record" ||
+  ! grep -Fxq 'ARMS=' "$handoff_record" ||
+  ! grep -Fxq 'CONFIRM=yes' "$handoff_record" ||
   ! grep -Fxq 'KEEP=0' "$handoff_record" ||
   ! grep -Fxq "ARG=$EXDIR/serving-failover/run" "$handoff_record"; then
   bad "hand-off passed the wrong runner contract: $(tr '\n' ' ' <"$handoff_record")"
 else
   ok "hand-off"
 fi
-unset ARMS TEARDOWN_RESERVE KEEP
+unset ARMS CTRL_WINDOW KEEP FAILOVER_STUDY_CONFIRM
 
 prepare_body=$(awk '/^failover_prepare\(\) \{$/ { copying=1 } copying { print } copying && /^}$/ { exit }' hack/eks-gitops-session.sh)
 if [[ "$prepare_body" == *'git archive "$head" --'* ]] ||
@@ -307,7 +319,7 @@ else
 fi
 # The outer timeout must outlast every check bound and the namespace cleanup, or it would cut the cleanup it relies on.
 script_bounds=$(($(sed -n 's/^ *run_check [a-z-]* \([0-9][0-9]*\) .*/\1/p' hack/serving-failover/preflight-cpu.sh | paste -sd+)))
-cleanup_bound=$(sed -n 's/^  timeout --signal=KILL \([0-9][0-9]*\) bash.*delete namespace.*/\1/p' hack/serving-failover/preflight-cpu.sh)
+cleanup_bound=$(sed -n 's/^  if ! timeout --signal=KILL \([0-9][0-9]*\) python3.*undo ns.*/\1/p' hack/serving-failover/preflight-cpu.sh)
 outer_bound=$(bash -c "$(grep -m1 '^FAILOVER_PREFLIGHT_BOUND=' hack/eks-gitops-session.sh); echo \$FAILOVER_PREFLIGHT_BOUND")
 if [[ -n "$script_bounds" && -n "$cleanup_bound" && -n "$outer_bound" ]] && ((outer_bound >= script_bounds + cleanup_bound)); then
   ok "the session's preflight bound $outer_bound s covers the script's $script_bounds s of checks and $cleanup_bound s of cleanup"
