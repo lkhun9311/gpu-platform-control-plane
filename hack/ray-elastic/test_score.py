@@ -233,10 +233,10 @@ class Invalid(unittest.TestCase):
         rep[0]["image"] = "ray-elastic/kueue:revert"
         self.reason(rep, "image")
 
-    def test_a_stream_cut_inside_a_chunk_is_a_gap(self):
-        class Cut:
-            """A watch whose response ends in the middle of a chunk."""
+    def followed(self, ending):
+        """The types recorded when the list succeeds and the watch then ends as given."""
 
+        class Watch:
             def __enter__(self):
                 return self
 
@@ -244,14 +244,21 @@ class Invalid(unittest.TestCase):
                 return False
 
             def __iter__(self):
-                raise http.client.IncompleteRead(b"")
+                return ending()
 
         out = io.StringIO()
         rec = record.Recorder("http://127.0.0.1:1", out)
-        rec.get = lambda path, timeout: Cut() if "watch=1" in path else contextlib.nullcontext(io.StringIO('{"metadata": {"resourceVersion": "1"}}'))
+        rec.get = lambda path, timeout: Watch() if "watch=1" in path else contextlib.nullcontext(io.StringIO('{"metadata": {"resourceVersion": "1"}}'))
         with mock.patch.object(record.time, "sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
             rec.follow("pods", "/pods")
-        self.assertEqual([json.loads(line)["type"] for line in out.getvalue().splitlines()], ["WATCHING", "GAP"])
+        return [json.loads(line)["type"] for line in out.getvalue().splitlines()]
+
+    def test_a_watch_that_was_cut_is_a_gap(self):
+        def inside_a_chunk():
+            raise http.client.IncompleteRead(b"")
+
+        self.assertEqual(self.followed(inside_a_chunk), ["WATCHING", "GAP"])
+        self.assertEqual(self.followed(lambda: iter(())), ["WATCHING", "GAP"])
 
     def test_the_runner_marks_the_freed_quota_before_it_asks(self):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run.sh"), encoding="utf-8") as f:

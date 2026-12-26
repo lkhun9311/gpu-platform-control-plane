@@ -74,6 +74,9 @@ def trim(kind, o):
     return out
 
 
+WATCH_S = 3600
+
+
 class Recorder:
     def __init__(self, base, out):
         self.base, self.out, self.lock = base, out, threading.Lock()
@@ -98,13 +101,17 @@ class Recorder:
                 rv = listed["metadata"]["resourceVersion"]
                 self.write({"t": time.time(), "kind": kind, "type": "WATCHING"})
                 while True:
-                    with self.get(f"{path}?watch=1&timeoutSeconds=3600&resourceVersion={rv}&{select}", 3700) as r:
+                    began = time.monotonic()
+                    with self.get(f"{path}?watch=1&timeoutSeconds={WATCH_S}&resourceVersion={rv}&{select}", WATCH_S + 100) as r:
                         for line in r:
                             e = json.loads(line)
                             if e["type"] == "ERROR":
                                 raise RuntimeError(e["object"].get("message"))
                             rv = e["object"]["metadata"]["resourceVersion"]
                             self.write({"t": time.time(), "kind": kind, "type": e["type"], "obj": trim(kind, e["object"])})
+                    # The server ends a watch at its timeout; one that ends sooner was cut, and what it held back arrives with a later time.
+                    if time.monotonic() - began < WATCH_S - 60:
+                        raise RuntimeError("the watch ended before its timeout")
             except (OSError, RuntimeError, ValueError, KeyError, http.client.HTTPException) as err:
                 # The scorer refuses a repetition with a gap, because a missed transition could hide a quota breach.
                 # A stream cut inside a chunk raises an HTTPException and no OSError, and it once ended the watch without a gap.
