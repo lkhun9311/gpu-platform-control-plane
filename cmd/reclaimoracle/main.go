@@ -133,11 +133,7 @@ func replay(k reclaimoracle.Decider, files []string, out io.Writer) error {
 		if err := c.Cluster.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", f, err)
 		}
-		d, err := k.Decide(&c.Cluster)
-		if err != nil {
-			return err
-		}
-		j, err := c.Cluster.Judge(d)
+		d, j, err := reclaimoracle.Ask(&c.Cluster, k)
 		if err != nil {
 			return err
 		}

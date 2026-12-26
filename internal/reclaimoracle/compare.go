@@ -60,6 +60,20 @@ func (c *Cluster) Group() string {
 	return name
 }
 
+// Ask has a scheduler decide about a cluster and judges the decision.
+// A miss is confirmed with the scheduler before it is reported.
+func Ask(c *Cluster, d Decider) (Decision, Judgement, error) {
+	got, err := d.Decide(c)
+	if err != nil {
+		return got, Judgement{}, err
+	}
+	j, err := c.Judge(got)
+	if err == nil && j.Class == Missed {
+		err = confirm(c, j, d)
+	}
+	return got, j, err
+}
+
 // Compare asks a scheduler about the clusters of a seed.
 // It reduces the first disagreements of each kind, and lists the reduced ones smallest first.
 func Compare(d Decider, seed uint64, clusters, reduce int) (*Report, error) {
@@ -67,18 +81,11 @@ func Compare(d Decider, seed uint64, clusters, reduce int) (*Report, error) {
 	taken := map[string]int{}
 	for i := range clusters {
 		c := Generate(seed, i)
-		got, err := d.Decide(&c)
-		if err != nil {
-			return nil, err
-		}
-		j, err := c.Judge(got)
+		got, j, err := Ask(&c, d)
 		if err != nil {
 			return nil, err
 		}
 		if j.Class == Missed {
-			if err := confirm(&c, j, d); err != nil {
-				return nil, err
-			}
 			if c.BorrowWithin == Never && c.asksAboveNominal() {
 				r.MissedAboveNominal++
 			}

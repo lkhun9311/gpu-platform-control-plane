@@ -31,7 +31,7 @@ Its own page did not let such a job end anybody, and [kubernetes-sigs/kueue#1606
 - **On main 116 of the 153 misses** disappear when Kueue is not told about the nodes, so they are missed for want of a node.
 The other 37 stay and are missed on quota alone.
 - **The shares describe the generator's mix and no fleet.**
-Three quarters of the clusters are drawn to have a solution.
+Three quarters of the clusters are drawn to have a solution, a mix set after a first look at 300 clusters; the rules did not change after it.
 
 ## The defect, reduced
 

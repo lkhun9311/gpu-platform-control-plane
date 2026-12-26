@@ -77,6 +77,10 @@ func TestASetTheSchedulerRefusesStopsTheReport(t *testing.T) {
 	if r.Classes[Missed] != r.Solvable || r.Solvable == 0 || r.Classes[Agree] != 200-r.Solvable || len(r.Rows) != r.Solvable {
 		t.Errorf("a scheduler that ends nobody misses every solvable cluster, got %+v", r)
 	}
+	c := study(true, false)
+	if _, _, err := Ask(&c, refuses{}); err == nil {
+		t.Error("a miss was reported although the scheduler does not accept the set")
+	}
 	if _, err := Compare(refuses{}, 1, 200, 0); err == nil {
 		t.Error("a report was made although the scheduler accepts none of the oracle's sets")
 	}
