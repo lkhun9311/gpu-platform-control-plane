@@ -195,8 +195,9 @@ The same holds for a deployment that came under HoldCap after the request was ad
 5. Set `spec.engineTransport: MTLS` on a deployment.
 
 `status.engineTransport` is `MTLS` while any engine may expect TLS.
-The operator writes it before it renders the first one, and takes it back when none serves any more.
-The condition `EngineTransportInForce` is True when every engine has it.
+The operator writes it before it renders the first one, and takes it back when none can be reached any more.
+That is when the last Pod with the proxy is gone, its drain included, and the Service has no endpoint of a Pod that is gone.
+The condition `EngineTransportInForce` is True when every engine that can be reached has it, judged in the same way.
 The gateway uses TLS while the spec or the status says `MTLS`, and looks again after a request has waited in admission.
 So a change in either direction refuses requests while engines of the other kind still serve, and never sends a prompt in the clear to an engine that expects TLS.
 
@@ -205,7 +206,7 @@ To move without a gap, serve the model under a second name from a deployment on 
 
 ## Limits
 
-- A change of `engineTransport` in place is an outage for that deployment until its rollout ends.
+- A change of `engineTransport` in place is an outage for that deployment until its rollout ends and the last engine from before has drained.
 - `Delegated`, KServe and `engine.triton` are refused with `MTLS`.
   Triton needs a review of the flags that hold its server on the loopback address, and its rendering has to pass through `setEngineTLS`.
 - Between the proxy and the engine the traffic is plain HTTP inside the Pod's network namespace.

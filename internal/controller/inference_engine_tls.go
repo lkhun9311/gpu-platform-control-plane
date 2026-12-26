@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,6 +58,11 @@ const (
 // CertificateGVK is cert-manager's Certificate, handled unstructured so its Go module does not decide this one's versions.
 var CertificateGVK = schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "Certificate"}
 
+// engineTransportPoll is how soon a change of transport is looked at again.
+// A Pod that has finished terminating changes nothing on the Deployment, so no watch says so.
+const engineTransportPoll = 2 * time.Second
+
+// +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 
 func newCertificate() *unstructured.Unstructured {
@@ -230,22 +237,37 @@ func engineMetricsPort(infd *platformv1.InferenceDeployment, pod *corev1.Pod) in
 }
 
 // reportEngineTransport takes MTLS off the record once no engine expects it, and says for a deployment that asks for it whether every engine has it.
+// It returns when to look again, or zero when nothing is left to wait for.
 //
 // The gateway uses TLS while either the spec or the record says MTLS, so neither direction of a change sends a prompt in the clear to an engine that expects TLS.
-func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Context, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, st *platformv1.InferenceDeploymentStatus) error {
+func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Context, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, st *platformv1.InferenceDeploymentStatus) (time.Duration, error) {
 	settled := engineTransportSettled(infd, dep)
+	// The Pods are looked at only while a change can be under way, so a deployment that never had TLS costs no reads.
+	if settled && (mtlsRequested(infd) || st.EngineTransport == platformv1.EngineTransportMTLS) {
+		var err error
+		if settled, err = r.enginesHaveTransport(ctx, infd); err != nil {
+			return 0, err
+		}
+	}
+	var again time.Duration
+	if !settled {
+		again = engineTransportPoll
+	}
 	if !mtlsRequested(infd) {
 		setEngineTransportCondition(st, infd, metav1.Condition{})
 		if !settled {
-			return nil
+			if st.EngineTransport != platformv1.EngineTransportMTLS {
+				again = 0
+			}
+			return again, nil
 		}
 		st.EngineTransport = platformv1.EngineTransportHTTP
 		if r.EngineMTLSIssuer == "" {
-			return nil
+			return 0, nil
 		}
 		// Only now that no engine uses it: cert-manager stops renewing, and leaves the Secret it wrote.
 		_, err := deleteOwnedChild(ctx, r.Client, r.Scheme, infd, engineCertificateKey(infd), newCertificate())
-		return err
+		return 0, err
 	}
 	cond := metav1.Condition{Type: platformv1.ConditionEngineTransportInForce, Status: metav1.ConditionFalse,
 		Reason: infdReasonEngineTransportRollout, Message: "not every serving engine is behind mutual TLS yet, and the gateway sends nothing in the clear meanwhile",
@@ -256,14 +278,14 @@ func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Contex
 	cert := newCertificate()
 	// The cache may not have seen the one this very reconcile created, which then reads as one nobody has looked at.
 	if err := r.Get(ctx, engineCertificateKey(infd), cert); client.IgnoreNotFound(err) != nil {
-		return fmt.Errorf("get certificate %s: %w", engineCertificateKey(infd), err)
+		return 0, fmt.Errorf("get certificate %s: %w", engineCertificateKey(infd), err)
 	}
 	// It outranks the rollout, because it is what the rollout waits for, and what will end a running engine's service when a renewal fails.
 	if ok, why := certificateIsReady(cert); !ok {
 		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, infdReasonEngineCertNotReady, "Certificate "+engineCertificateKey(infd).Name+": "+why
 	}
 	setEngineTransportCondition(st, infd, cond)
-	return nil
+	return again, nil
 }
 
 // setEngineTransportCondition writes the condition, or removes it when the spec does not ask for MTLS.
@@ -275,7 +297,53 @@ func setEngineTransportCondition(st *platformv1.InferenceDeploymentStatus, infd 
 	meta.SetStatusCondition(&st.Conditions, cond)
 }
 
-// engineTransportSettled reports whether every Pod behind the Service runs the template with the transport the spec asks for.
+// sooner is the earlier of two waits, where zero is none.
+func sooner(a, b time.Duration) time.Duration {
+	if a == 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
+}
+
+// enginesHaveTransport reports whether every engine that can still be reached has the transport the spec asks for.
+//
+// The Deployment's counts leave out a Pod that is terminating, and before Kubernetes reports those apart nothing in its status says that one is there.
+// Such a Pod goes on answering through its drain, and a node can lead a connection to it for a while after its endpoint is gone.
+// So a change is complete only when the last Pod of the earlier transport is gone, and no endpoint of the Service is of a Pod that is not known here.
+// The endpoints are read first: a Pod that appears in them is then in the list of Pods read after it, or gone.
+func (r *InferenceDeploymentReconciler) enginesHaveTransport(ctx context.Context, infd *platformv1.InferenceDeployment) (bool, error) {
+	var endpoints discoveryv1.EndpointSliceList
+	if err := r.apiReader().List(ctx, &endpoints, client.InNamespace(infd.Namespace), client.MatchingLabels{discoveryv1.LabelServiceName: infd.Name}); err != nil {
+		return false, fmt.Errorf("list the endpointslices of %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	var pods corev1.PodList
+	if err := r.apiReader().List(ctx, &pods, client.InNamespace(infd.Namespace),
+		client.MatchingLabels{instanceLabel: infd.Name, appNameLabel: infdLabels(infd)[appNameLabel]}); err != nil {
+		return false, fmt.Errorf("list the engine pods of %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	known := map[types.UID]bool{}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		// One whose containers have all ended listens nowhere.
+		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if (p.Annotations[engineTransportAnnotation] == platformv1.EngineTransportMTLS) != mtlsRequested(infd) {
+			return false, nil
+		}
+		known[p.UID] = true
+	}
+	for i := range endpoints.Items {
+		for _, e := range endpoints.Items[i].Endpoints {
+			if e.TargetRef == nil || !known[e.TargetRef.UID] {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+// engineTransportSettled reports whether the Deployment has rolled the template with the transport the spec asks for out to every replica.
 func engineTransportSettled(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) bool {
 	rendered := dep.Spec.Template.Annotations[engineTransportAnnotation] == platformv1.EngineTransportMTLS
 	want, s := replicaTarget(infd, dep), dep.Status

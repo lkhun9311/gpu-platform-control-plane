@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -129,6 +130,36 @@ func TestTheManifestsAgreeWithTheProxy(t *testing.T) {
 	manager, _, _ = strings.Cut(manager, "\n---\n")
 	if want := fmt.Sprintf("{protocol: TCP, port: %d}", enginetls.OpsPort); !strings.Contains(manager, want) {
 		t.Errorf("a tenant's policies do not let the autoscaler reach %s", want)
+	}
+}
+
+// terminatingEngine is an engine Pod of an earlier template in its drain, and staleEndpoint an address the Service still has for one that is gone.
+// Each returns how it ends.
+func terminatingEngine(name, transport string) func() {
+	GinkgoHelper()
+	p := &corev1.Pod{Namespace: "engine-tls", Name: name + "-old", Labels: map[string]string{instanceLabel: name, appNameLabel: "inferencedeployment"},
+		Finalizers: []string{"example.com/draining"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "server", Image: "engine"}}}}
+	if transport == platformv1.EngineTransportMTLS {
+		p.Annotations = map[string]string{engineTransportAnnotation: transport}
+	}
+	Expect(k8sClient.Create(context.Background(), p)).To(Succeed())
+	Expect(k8sClient.Delete(context.Background(), p, client.GracePeriodSeconds(0))).To(Succeed())
+	return func() {
+		GinkgoHelper()
+		Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(p), p)).To(Succeed())
+		p.Finalizers = nil
+		Expect(k8sClient.Update(context.Background(), p)).To(Succeed())
+	}
+}
+
+func staleEndpoint(name, _ string) func() {
+	GinkgoHelper()
+	s := &discoveryv1.EndpointSlice{Namespace: "engine-tls", Name: name + "-stale", Labels: map[string]string{discoveryv1.LabelServiceName: name}, AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.7"}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Name: "gone", UID: "gone"}}}}
+	Expect(k8sClient.Create(context.Background(), s)).To(Succeed())
+	return func() {
+		GinkgoHelper()
+		Expect(k8sClient.Delete(context.Background(), s)).To(Succeed())
 	}
 }
 
@@ -281,6 +312,46 @@ var _ = Describe("mutual TLS to the engines", func() {
 		Expect(inForce(d)).To(Equal("none"))
 		Expect(k8sClient.Get(ctx, key, newCertificate())).NotTo(Succeed())
 	})
+
+	// The Deployment counts neither of these, and each can still get a request.
+	// Mutations that turn this red: believe the Deployment alone, leave out the endpoints, look only on the way out of TLS or only on the way in, and do not look again.
+	DescribeTable("waits for an engine of the earlier transport that can still be reached", func(name, from, to string, left func(name, transport string) func()) {
+		Expect(k8sClient.Create(ctx, in(genericInfD(), name))).To(Succeed())
+		set := func(transport string) *platformv1.InferenceDeployment {
+			GinkgoHelper()
+			var d platformv1.InferenceDeployment
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &d)).To(Succeed())
+			d.Spec.EngineTransport = transport
+			Expect(k8sClient.Update(ctx, &d)).To(Succeed())
+			look(name)
+			if transport == platformv1.EngineTransportMTLS {
+				issued(name, "True")
+			}
+			rollOut(name)
+			return look(name)
+		}
+		complete := func(d *platformv1.InferenceDeployment, transport string) bool {
+			if transport == platformv1.EngineTransportHTTP {
+				return d.Status.EngineTransport == platformv1.EngineTransportHTTP
+			}
+			return strings.HasPrefix(inForce(d), "True")
+		}
+		began := set(from)
+		Expect(complete(began, from)).To(BeTrue(), "%+v", began.Status)
+
+		gone := left(name, from)
+		Expect(complete(set(to), to)).To(BeFalse(), "the change is called complete while an engine of the earlier transport is there")
+		res, err := r.Reconcile(ctx, reconcile.Request{Namespace: ns, Name: name})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0), "nothing would look again once it is gone")
+		gone()
+		Expect(complete(look(name), to)).To(BeTrue())
+	},
+		Entry("out of TLS, a Pod that is terminating", "last-0", platformv1.EngineTransportMTLS, platformv1.EngineTransportHTTP, terminatingEngine),
+		Entry("into TLS, a Pod that is terminating", "last-1", platformv1.EngineTransportHTTP, platformv1.EngineTransportMTLS, terminatingEngine),
+		Entry("out of TLS, an endpoint whose Pod is gone", "last-2", platformv1.EngineTransportMTLS, platformv1.EngineTransportHTTP, staleEndpoint),
+		Entry("into TLS, an endpoint whose Pod is gone", "last-3", platformv1.EngineTransportHTTP, platformv1.EngineTransportMTLS, staleEndpoint),
+	)
 
 	// Mutations that turn this red: leave the condition as it was on a refusal, and take the transport off the record there.
 	It("does not call the transport in force while it refuses the deployment", func() {

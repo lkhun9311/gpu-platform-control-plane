@@ -282,9 +282,13 @@ engine "$A" chat HTTP
 r=pass
 s=$(settled "$A" chat HTTP) || r=fail
 left=$(k -n "$A" get certificate "$CERT" --ignore-not-found -o name)
-o=$(ask off-1 4)
-whole "$o" 4 && [ -z "$left" ] || r=fail
-check off "$r" "$(jq -cn --argjson s "$s" --argjson o "${o:-null}" --arg left "$left" '{deployment: $s, request: $o, certificateLeft: $left}')"
+# At once and for a while, because an engine of the earlier transport can still be behind the Service only in the first moments.
+for i in $(seq 1 20); do
+  o=$(ask "off-$i" 4)
+  whole "$o" 4 || { r=fail; break; }
+done
+[ -z "$left" ] || r=fail
+check off "$r" "$(jq -cn --argjson s "$s" --argjson o "${o:-null}" --argjson n "$i" --arg left "$left" '{deployment: $s, asked: $n, lastRequest: $o, certificateLeft: $left}')"
 
 k -n "$SYS" logs "$OP" >"$OUT/operator.log" 2>&1
 k -n "$SYS" logs deploy/gateway >"$OUT/gateway.log" 2>&1

@@ -326,9 +326,11 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	setAdmissionStatus(desired, infd, mode, admitCond)
 	setEngineStatus(desired, infd, engineInForce(infd, dep))
 	setAutoscalingStatus(desired, infd, scaling)
-	if err := r.reportEngineTransport(ctx, infd, dep, desired); err != nil {
+	again, err := r.reportEngineTransport(ctx, infd, dep, desired)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
+	requeue = sooner(requeue, again)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
