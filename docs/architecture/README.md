@@ -103,7 +103,7 @@ The browser signs in at Google, and the console server exchanges the code and ke
 The browser holds a session cookie and never the token.
 The Control API verifies that token on each request and alone decides the role and the tenant.
 Kubernetes and Prometheus are read for platform administrators only.
-The sign-in is design here: it has not run against Google, and the console server has no image and no manifest yet ([design](../superpowers/specs/2026-12-26-console-oidc-sign-in-design.md)).
+The sign-in is design here: on 2026-12-27 it signed one administrator in through Google on a single machine, and the console server has no image and no manifest yet ([design](../superpowers/specs/2026-12-26-console-oidc-sign-in-design.md)).
 
 ### G. Inside the Gateway and the Operator
 
