@@ -33,6 +33,9 @@ public class ServedRevisionService implements ServedRevisionUseCase {
 
     private static final String REVISION_FLAG = "--revision";
 
+    /** The controller's model fetcher takes it (internal/controller/inference_modelfetch.go). */
+    private static final String MANIFEST_FLAG = "--manifest-sha256";
+
     private final ModelReleaseUseCase releases;
     private final InferenceDeployments deployments;
     private final ServedModels served;
@@ -153,6 +156,10 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             }
             if (arguments.stream().noneMatch(a -> addresses.contains(a) || addresses.contains(afterEquals(a)))) {
                 return Finding.mismatch("its Pod was not started with " + want.storageUri());
+            }
+            // The files at one address can change with only the digest saying so, and the engine names just the directory.
+            if (state.digestPinned() && !values(arguments, MANIFEST_FLAG).equals(List.of(state.manifestSha256()))) {
+                return Finding.mismatch("its Pod was not started with manifest " + state.manifestSha256());
             }
             if (!wantRevision.isEmpty() && pinned.stream().anyMatch(v -> !v.equals(wantRevision))) {
                 return Finding.mismatch("its Pod was started with revision " + String.join(",", pinned) + ", not " + wantRevision);

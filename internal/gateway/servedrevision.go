@@ -186,12 +186,12 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	if !s.requestsReach(refs, d.Name) {
 		return nil, ErrNoRoute
 	}
-	engines, oneService, err := s.servingEndpoints(ctx, &d)
+	engines, _, err := s.servingEndpoints(ctx, &d)
 	if err != nil {
 		return nil, err
 	}
 	answer := &ServedRevision{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), Generation: d.Generation,
-		Model: d.Spec.Model.Name, Complete: oneService}
+		Model: d.Spec.Model.Name}
 	engines = engines[:min(len(engines), servedReplicaLimit)]
 	answer.Replicas = make([]ServedReplica, len(engines))
 	slots := make(chan struct{}, servedParallel)
@@ -205,10 +205,12 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	}
 	wg.Wait()
 	// An address can pass to another Pod while it is asked, and the answer would then be filed under the wrong replica.
-	now, _, err := s.servingEndpoints(ctx, &d)
+	now, oneService, err := s.servingEndpoints(ctx, &d)
 	if err != nil {
 		return nil, err
 	}
+	// Whose slices they are is judged on this look, because every answer kept below is held to it as well.
+	answer.Complete = oneService
 	for i, e := range engines {
 		if still, ok := endpointAt(now, e.addr); !ok || still.uid != e.uid {
 			answer.Replicas[i] = ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedPodLeft}

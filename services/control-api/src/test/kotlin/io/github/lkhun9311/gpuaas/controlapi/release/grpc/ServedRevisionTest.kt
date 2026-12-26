@@ -260,6 +260,23 @@ class ServedRevisionTest : PostgresTest() {
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
     }
 
+    /** Files re-uploaded under one address differ only in their digest, and the engine names just the directory. */
+    @Test
+    fun aDownloadedModelIsHeldToTheManifestItsPodFetched() {
+        val want = "c".repeat(64)
+        val old = "d".repeat(64)
+        cluster.editSpec { (it["model"] as MutableMap<String, Any?>)["manifestSHA256"] = want }
+        ready(2)
+        fun fetched(pod: String, digest: String) =
+            replica(pod, artifact = "/models/chat", args = listOf("--uri=$R1", "--manifest-sha256=$digest", "/models/chat"))
+        fetched("chat-a", want)
+        fetched("chat-b", old)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with manifest $want")
+
+        fetched("chat-b", want)
+        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+    }
+
     @Test
     fun aReplicaOnAnotherImageIsAMismatch() {
         replica("chat-b", image = "engine:v0")

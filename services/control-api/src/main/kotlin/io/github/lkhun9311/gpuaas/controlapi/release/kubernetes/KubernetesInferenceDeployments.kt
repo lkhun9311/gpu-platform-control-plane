@@ -347,7 +347,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             decode(annotations[RELEASE_ANNOTATION]),
             previous,
             engine != null,
-            !((spec["model"] as? Map<*, *>)?.get("manifestSHA256") as? String).isNullOrEmpty(),
+            ((spec["model"] as? Map<*, *>)?.get("manifestSHA256") as? String).orEmpty(),
             argoMarker(o),
             o.metadata.labels?.get(ModelReleaseService.OWNER_LABEL),
             fixedZero(spec),

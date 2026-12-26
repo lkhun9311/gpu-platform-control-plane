@@ -97,6 +97,7 @@ So two witnesses are compared, and both must agree:
 |---|---|---|
 | model name | `id` must be listed | |
 | `spec.model.storageUri` | `root`, when it is an address | an argument of some container must be it (`hf://` removed, as the controller renders it) |
+| `spec.model.manifestSHA256` | | the fetcher's `--manifest-sha256` |
 | `modelRevision` | `revision`, when the engine sends one | `--revision`, when given |
 | `spec.image` | | the container's image |
 
@@ -164,11 +165,12 @@ Mutations, each made by hand, run and reverted:
 | Suite | Guards removed one at a time | Result |
 |---|---|---|
 | the gateway's `served revision` specs | every replica asked, second look at the slices, one Service only, rate limit, ready replicas only, routing, model name, key kept from the engine, number of checks at once, replicas not asked, attempt cap, routing policy, shared-store refusal | 13 of 13 red |
-| `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 21 of 21 red |
+| `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, manifest digest, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 22 of 22 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.
-One more gateway mutation stayed green, because the limit was enforced twice; the second check was removed.
+Two more gateway mutations stayed green, because the limit and the one-Service rule were each enforced twice; the
+duplicates were removed.
 
 The kind rehearsal has the new steps and has not been run.
 It sets two replicas, requires both to name the release's address before `READY`, requires `UNVERIFIED` without the key,

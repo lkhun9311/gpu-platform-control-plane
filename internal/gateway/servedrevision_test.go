@@ -158,6 +158,22 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(got.Complete).To(BeFalse())
 	})
 
+	// Mutation: keep only the first look's word on whose slices they are.
+	It("says it is incomplete when a second Service takes the same Pods while they are asked", func() {
+		start(both()...)
+		plain := b.answer
+		b.answer = func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			second := ownedSlice(engineSlice("chat-b", b.addr, true), types.UID("uid-of-a-newer-service"))
+			second.Name = "chat-second"
+			Expect(s.Client.Create(context.Background(), second)).To(Succeed())
+			plain(w, r)
+		}
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(2))
+		Expect(got.Complete).To(BeFalse())
+	})
+
 	DescribeTable("refuses a caller the tenant's own requests would be refused for", func(key string, code int) {
 		start(both()...)
 		rr, _ := ask(key)
