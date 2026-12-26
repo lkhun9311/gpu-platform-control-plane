@@ -26,7 +26,7 @@ of the mechanics, not evidence.
      1.5 times the holding rate for 90 s, the baseline again for 240 s.
      Between steps the runner waits until the engine holds no request, then 30 s.
 3. Still on the card, `observe_fault_cell` in the session: the observe engine is deleted, Argo CD's applications are
-   cleared as `STUDY=e2e` clears them, the NVIDIA device plugin is applied again from this commit, images of this commit
+   cleared as `STUDY=e2e` clears them, the NVIDIA device plugin is applied again from this commit in `kube-system`, images of this commit
    are pushed to the `gpu-platform-e2e/*` repositories, and `hack/otel-load-kind.sh TARGET=existing ENGINE=vllm` runs
    **cell A, the collector fault cell** (`experiments/otel-collector-fault/CONTRACT.md`): nine blocks, control,
    graceful and abrupt three times each, tenant `otel-a` on the pinned vLLM engine with `max_tokens` 16 and `otel-b` on

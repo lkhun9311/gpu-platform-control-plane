@@ -1816,7 +1816,9 @@ observe_fault_cell() {
   done
   log "otel fault: clearing what Argo CD deployed"
   E2E_DIR="$dir" e2e_clear_gitops || { bad "otel fault: Argo CD's applications did not clear (see $dir/clear.log)"; return 1; }
-  kustomize build config/nvidia-device-plugin | kc apply -f - >>"$dir/clear.log" 2>&1 ||
+  # The plugin goes to kube-system: the clearing deleted the namespace its manifest names, and the harness below refuses
+  # a cluster that already holds that namespace, so creating it again here would only move the failure.
+  kustomize build config/nvidia-device-plugin | sed 's/^  namespace: .*/  namespace: kube-system/' | kc apply -f - >>"$dir/clear.log" 2>&1 ||
     { bad "otel fault: the NVIDIA device plugin could not be applied again"; return 1; }
   gpus=0
   for i in $(seq 1 60); do
