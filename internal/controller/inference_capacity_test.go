@@ -124,7 +124,8 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 			{Type: corev1.PodReady, Status: ready}}}}
 	}
 	inTime, tooLong := engine(9*time.Minute, corev1.ConditionFalse), engine(deadline, corev1.ConditionFalse)
-	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{}
+	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-deadline))}
+	justMade := corev1.Pod{CreationTimestamp: metav1.NewTime(now)}
 	refusal := &capacityBlock{proven: true}
 	for name, c := range map[string]struct {
 		fresh  []corev1.Pod
@@ -133,16 +134,20 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 	}{
 		// return false without a starting engine
 		"no engine and no refusal": {nil, nil, true},
-		// drop the block from the last line
+		// drop the block's own line
 		"refused before it was made": {nil, refusal, false},
-		// drop the length from the last line, with the block kept
+		// call every engine without a refusal a failure
 		"Ready, the Deployment behind": {[]corev1.Pod{ready}, nil, false},
 		// return true for any starting engine
 		"starting in time": {[]corev1.Pod{inTime}, nil, false},
 		// return false for any starting engine
 		"starting too long": {[]corev1.Pod{tooLong}, nil, true},
-		// drop the length and the block from the last line
+		// look at the engines without a place before the refusal
 		"refused": {[]corev1.Pod{unplaced}, refusal, false},
+		// let only an engine that was never made fail without a refusal
+		"without a place too long, nobody saying why": {[]corev1.Pod{unplaced}, nil, true},
+		// drop the age of an engine without a place
+		"just made": {[]corev1.Pod{justMade}, nil, false},
 		// ask for a Ready engine only when none is refused
 		"Ready and refused": {[]corev1.Pod{ready, unplaced}, refusal, false},
 		// let a Ready engine excuse one that is overdue

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -396,6 +397,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		}),
 		Entry("Kueue", "AwaitingQuotaAdmission", "1 more needed", func(rs *appsv1.ReplicaSet) {
 			p := engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
+			// The longest message Kueue may write, less a little, would not fit into this object's own condition beside other words.
 			wl := &kueuev1beta1.Workload{Name: "pod-" + p.Name, Namespace: ns,
 				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(p, corev1.SchemeGroupVersion.WithKind("Pod"))},
 				Spec: kueuev1beta1.WorkloadSpec{PodSets: []kueuev1beta1.PodSet{{Name: "main", Count: 1, Template: corev1.PodTemplateSpec{
@@ -403,7 +405,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 			Expect(k8sClient.Create(ctx, wl)).To(Succeed())
 			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, wl)).To(Succeed()) })
 			wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending", LastTransitionTime: metav1.Now(),
-				Message: "couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor gpu, 1 more needed"}}
+				Message: "couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor gpu, 1 more needed" + strings.Repeat("x", 32650)}}
 			Expect(k8sClient.Status().Update(ctx, wl)).To(Succeed())
 			observed(2, 1, 1, gaveUp)
 		}),

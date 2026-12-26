@@ -137,7 +137,19 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 			return nil, err
 		}
 	}
+	if ro.block != nil {
+		ro.block.message = clipMessage(ro.block.message)
+	}
 	return ro, nil
+}
+
+// clipMessage keeps a message from elsewhere well inside the length the API server allows a condition, because one too long would have every status update refused.
+func clipMessage(s string) string {
+	const most = 2048
+	if r := []rune(s); len(r) > most {
+		return string(r[:most]) + "..."
+	}
+	return s
 }
 
 // refusedPlace reads from the new engines, or from their ReplicaSet when one could not be made, who refused them a place.
@@ -221,13 +233,19 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 }
 
 // candidateFailed is the one place that says what evidence a passed progress deadline needs to count as a failed candidate.
-// It is a new engine that has had its place for the whole deadline and is not Ready, whatever the others do, or no new engine and nothing refusing one.
+// It is a new engine that has had its place for the whole deadline and is not Ready, whatever the others do, or nothing refusing an engine that was never made or has been without a place for that long.
 // The deadline alone is not enough: it runs while an engine waits for room, and the Deployment carries it for a moment after a late engine has turned Ready.
 func (ro *engineRollout) candidateFailed(deadline time.Duration) bool {
 	if since, starting := ro.starting(); starting {
 		return ro.at.Sub(since) >= deadline
 	}
-	return len(ro.fresh) == 0 && ro.block == nil
+	if ro.block != nil {
+		return false
+	}
+	// Those left here are Ready or without a place, and nobody has said why, as when no scheduler runs.
+	return len(ro.fresh) == 0 || slices.ContainsFunc(ro.fresh, func(p corev1.Pod) bool {
+		return p.Spec.NodeName == "" && ro.at.Sub(p.CreationTimestamp.Time) >= deadline
+	})
 }
 
 // startOver drops what was read of the last rollout when dep now renders another template than before.

@@ -68,7 +68,7 @@ An engine that got its GPU late has 600 s from that moment before it counts as f
 After that deadline `Degraded` needs one of two things as evidence, and `candidateFailed` is the one place that says so:
 
 - a new engine that has had its place for the whole deadline and is not Ready, also while another one waits or is Ready
-- no new engine, and nothing that refuses one
+- nothing that refuses an engine, while none was made or one has been without a place for the whole deadline, as when no scheduler runs
 
 New engines that are all Ready beside a passed deadline are `Progressing` until the Deployment controller catches up.
 
