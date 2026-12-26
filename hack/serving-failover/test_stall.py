@@ -48,6 +48,19 @@ class Stall(unittest.TestCase):
         self.assertEqual(stall.drive(CID, False), ({a: False, b: False}, True))
         self.assertNotIn("T", [self.state(p) for p in (a, b)])
 
+    def test_a_number_that_became_another_process_is_not_signalled(self):
+        mine, other = self.start(CID), self.start(OTHER)
+        look, looks = stall.processes, []
+
+        def stale(cid):
+            # The first look still names the number under which another process now runs.
+            looks.append(cid)
+            return {**look(cid), **({other: False} if len(looks) == 1 else {})}
+        self.addCleanup(setattr, stall, "processes", look)
+        stall.processes = stale
+        self.assertEqual(stall.drive(CID, True), ({mine: True}, True))
+        self.assertEqual([self.state(p) == "T" for p in (mine, other)], [True, False])
+
     def test_a_container_with_no_process_is_not_frozen(self):
         self.assertEqual(stall.drive(CID, True, limit_s=0.2), ({}, False))
 

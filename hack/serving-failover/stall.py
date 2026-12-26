@@ -21,6 +21,30 @@ import time
 PROC = "/proc"
 
 
+def inside(pid, cid):
+    with open(f"{PROC}/{pid}/cgroup", encoding="utf-8") as f:
+        return cid in f.read()
+
+
+def send(pid, cid, sig):
+    """Signals pid only while it is a process of the container.
+
+    A number read a moment ago may by now be another process of the node, which nothing here would ever thaw.
+    The descriptor holds on to one process, so what is asked after it was opened is true of what the signal reaches.
+    """
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return
+    try:
+        if inside(pid, cid):
+            signal.pidfd_send_signal(fd, sig)
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+    finally:
+        os.close(fd)
+
+
 def processes(cid):
     """{pid: stopped} of the container's live processes; one that ends while it is read is not there."""
     out = {}
@@ -28,9 +52,8 @@ def processes(cid):
         if not p.isdigit():
             continue
         try:
-            with open(f"{PROC}/{p}/cgroup", encoding="utf-8") as f:
-                if cid not in f.read():
-                    continue
+            if not inside(p, cid):
+                continue
             with open(f"{PROC}/{p}/stat", encoding="utf-8") as f:
                 state = f.read().rsplit(")", 1)[1].split()[0]
         except OSError:
@@ -50,10 +73,7 @@ def drive(cid, stop, limit_s=5.0):
         if same == 2 or time.monotonic() > end:
             return now, same == 2
         for p in wrong:
-            try:
-                os.kill(p, signal.SIGSTOP if stop else signal.SIGCONT)
-            except ProcessLookupError:
-                pass
+            send(p, cid, signal.SIGSTOP if stop else signal.SIGCONT)
         time.sleep(0.02)
 
 
