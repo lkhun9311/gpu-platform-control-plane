@@ -186,6 +186,18 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(k8sClient.Status().Update(ctx, rs)).To(Succeed())
 	}
 
+	// workload is what Kueue makes for one Pod.
+	workload := func(p *corev1.Pod) *kueuev1beta1.Workload {
+		GinkgoHelper()
+		wl := &kueuev1beta1.Workload{Name: "pod-" + p.Name, Namespace: ns,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(p, corev1.SchemeGroupVersion.WithKind("Pod"))},
+			Spec: kueuev1beta1.WorkloadSpec{PodSets: []kueuev1beta1.PodSet{{Name: "main", Count: 1, Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "c", Image: "example/c:1"}}}}}}}}
+		Expect(k8sClient.Create(ctx, wl)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, wl)).To(Succeed()) })
+		return wl
+	}
+
 	BeforeEach(func() {
 		ahead = 0
 		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{Name: ns}))).To(Succeed())
@@ -326,6 +338,29 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"))
 	})
 
+	// Mutation that turns this red: drop readLetThrough.
+	It("does not count a wait for quota against an engine Kueue has just let through", func() {
+		setGPUs(2)
+		running(object("vllm", 1, nil), 1)
+		release("vllm")
+		look()
+		p := engine(replicaSet("new"), corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
+		wl := workload(p)
+		p.Spec.SchedulingGates = nil
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		// The Workload is admitted an hour after the Pod was made, which the clock and the stamp stand in for.
+		wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadAdmitted, Status: metav1.ConditionTrue, Reason: "Admitted",
+			LastTransitionTime: metav1.NewTime(time.Now().Add(time.Hour))}}
+		Expect(k8sClient.Status().Update(ctx, wl)).To(Succeed())
+		observed(2, 1, 1, gaveUp)
+		ahead = time.Hour + time.Second
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
+		ahead = time.Hour + 601*time.Second
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"), "nobody placed or refused it for a whole deadline")
+	})
+
 	// Mutations that turn this red: read every failure to create an engine as a lack of quota, or none of them.
 	It("calls a rollout failed when admission refuses the rest of it for another reason than room", func() {
 		setGPUs(2)
@@ -417,12 +452,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Entry("Kueue", "AwaitingQuotaAdmission", "1 more needed", func(rs *appsv1.ReplicaSet) {
 			p := engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
 			// The longest message Kueue may write, less a little, would not fit into this object's own condition beside other words.
-			wl := &kueuev1beta1.Workload{Name: "pod-" + p.Name, Namespace: ns,
-				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(p, corev1.SchemeGroupVersion.WithKind("Pod"))},
-				Spec: kueuev1beta1.WorkloadSpec{PodSets: []kueuev1beta1.PodSet{{Name: "main", Count: 1, Template: corev1.PodTemplateSpec{
-					Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "c", Image: "example/c:1"}}}}}}}}
-			Expect(k8sClient.Create(ctx, wl)).To(Succeed())
-			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, wl)).To(Succeed()) })
+			wl := workload(p)
 			wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending", LastTransitionTime: metav1.Now(),
 				Message: "couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor gpu, 1 more needed" + strings.Repeat("x", 32650)}}
 			Expect(k8sClient.Status().Update(ctx, wl)).To(Succeed())

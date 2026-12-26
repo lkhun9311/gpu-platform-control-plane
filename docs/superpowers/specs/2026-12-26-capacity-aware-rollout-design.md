@@ -68,7 +68,7 @@ An engine that got its GPU late has 600 s from that moment before it counts as f
 After that deadline the rollout has failed unless one of these holds, and `candidateFailed` is the one place that says so:
 
 - as many new engines are Ready as the target asks for, so the Deployment controller has only to catch up
-- every missing engine is explained, by a refusal for room or by a new engine still within its own deadline
+- every missing engine is explained, by a refusal for room or by a new engine still within its own deadline, which starts when the engine gets its place, or when Kueue lets it go to the scheduler
 
 A new engine that had its place for the whole deadline and is not Ready is a failure whatever the others do.
 So is one that admission refuses for a reason other than a quota, such as a webhook's.

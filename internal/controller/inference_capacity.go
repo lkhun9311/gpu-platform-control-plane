@@ -74,6 +74,8 @@ type engineRollout struct {
 	block *capacityBlock
 	// createRefused is true while a new engine cannot be made for a reason that is not a quota, such as an admission webhook's.
 	createRefused bool
+	// letThrough is when Kueue admitted an engine that has no place yet, by the Pod's UID.
+	letThrough map[types.UID]time.Time
 }
 
 // observeRollout reads the engines of infd's Deployment before it is synced, or returns nil when infd renders no engine.
@@ -145,7 +147,7 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	if ro.block != nil {
 		ro.block.message = clipMessage(ro.block.message)
 	}
-	return ro, nil
+	return ro, r.readLetThrough(ctx, ro)
 }
 
 // createFailure is why the ReplicaSet cannot make an engine, or nil when it can.
@@ -215,17 +217,48 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 
 // addKueueWord adds what Kueue wrote on the held engine's Workload, so the condition carries Kueue's reason and not a guess at it.
 func (r *InferenceDeploymentReconciler) addKueueWord(ctx context.Context, block *capacityBlock) error {
-	var workloads kueuev1beta1.WorkloadList
-	if err := r.apiReader().List(ctx, &workloads, client.InNamespace(block.pod.Namespace)); err != nil {
-		return fmt.Errorf("list the workloads of %s: %w", block.pod.Namespace, err)
+	c, err := r.kueueCondition(ctx, block.pod, kueuev1beta1.WorkloadQuotaReserved)
+	if err == nil && c != nil {
+		block.message += ": " + c.Message
 	}
-	for i := range workloads.Items {
-		wl := &workloads.Items[i]
-		if c := meta.FindStatusCondition(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved); c != nil && metav1.IsControlledBy(wl, block.pod) {
-			block.message += ": " + c.Message
+	return err
+}
+
+// readLetThrough records when Kueue admitted each new engine that the scheduler has not looked at since.
+// Its wait for quota must not count against it, and nothing on the Pod says when the gate went.
+func (r *InferenceDeploymentReconciler) readLetThrough(ctx context.Context, ro *engineRollout) error {
+	for i := range ro.fresh {
+		p := &ro.fresh[i]
+		// The API server writes this reason on a gated Pod, and it stays until the scheduler writes its own.
+		if s := podCondition(p, corev1.PodScheduled); p.Spec.NodeName != "" || len(p.Spec.SchedulingGates) > 0 || s == nil || s.Reason != corev1.PodReasonSchedulingGated {
+			continue
+		}
+		c, err := r.kueueCondition(ctx, p, kueuev1beta1.WorkloadAdmitted)
+		if err != nil {
+			return err
+		}
+		if c != nil && c.Status == metav1.ConditionTrue {
+			if ro.letThrough == nil {
+				ro.letThrough = map[types.UID]time.Time{}
+			}
+			ro.letThrough[p.UID] = c.LastTransitionTime.Time
 		}
 	}
 	return nil
+}
+
+// kueueCondition is a condition of the Workload Kueue made for one Pod, or nil.
+func (r *InferenceDeploymentReconciler) kueueCondition(ctx context.Context, p *corev1.Pod, kind string) (*metav1.Condition, error) {
+	var workloads kueuev1beta1.WorkloadList
+	if err := r.apiReader().List(ctx, &workloads, client.InNamespace(p.Namespace)); err != nil {
+		return nil, fmt.Errorf("list the workloads of %s: %w", p.Namespace, err)
+	}
+	for i := range workloads.Items {
+		if wl := &workloads.Items[i]; metav1.IsControlledBy(wl, p) {
+			return meta.FindStatusCondition(wl.Status.Conditions, kind), nil
+		}
+	}
+	return nil, nil
 }
 
 // starting reports whether a new engine has a place and is not Ready, and since when the longest-waiting one has had it.
@@ -254,6 +287,8 @@ func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) b
 		since := p.CreationTimestamp.Time
 		if p.Spec.NodeName != "" {
 			since = placedAt(p)
+		} else if at, ok := ro.letThrough[p.UID]; ok {
+			since = at
 		}
 		overdue := ro.at.Sub(since) >= deadline
 		switch {
