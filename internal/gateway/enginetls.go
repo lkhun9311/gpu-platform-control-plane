@@ -41,14 +41,6 @@ func (s *Server) wantsTLSNow(ctx context.Context, t *BackendRef) bool {
 	return err != nil || wantsTLS(list.Items)
 }
 
-// encryptedTargets keeps the targets a request may still be sent to: all of them, or those over TLS once the model asks for it.
-func (s *Server) encryptedTargets(ctx context.Context, targets []*BackendRef) []*BackendRef {
-	if len(targets) == 0 || !s.wantsTLSNow(ctx, targets[0]) {
-		return targets
-	}
-	return slices.DeleteFunc(targets, func(t *BackendRef) bool { return t.URL.Scheme != schemeTLS })
-}
-
 // engineScheme is how d's engines are reached.
 //
 // The spec turns TLS on at once, so nothing goes out in the clear after somebody asked for it, and requests are refused until an engine answers with a certificate.

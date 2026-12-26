@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,6 +25,36 @@ import (
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls/enginetlstest"
 )
+
+// edit changes a deployment in the cluster s reads.
+func edit(s *Server, name string, change func(*platformv1.InferenceDeployment)) {
+	GinkgoHelper()
+	var d platformv1.InferenceDeployment
+	Expect(s.Client.Get(context.Background(), client.ObjectKey{Namespace: testTenantNS, Name: name}, &d)).To(Succeed())
+	change(&d)
+	Expect(s.Client.Update(context.Background(), &d)).To(Succeed())
+}
+
+// thenStatic and thenSerial are the real admitters, with something happening once a request has been charged.
+type thenStatic struct {
+	*staticCapAdmitter
+	then func()
+}
+
+func (a thenStatic) Admit(ctx context.Context, meta RequestMeta, b *BackendRef, tenant, tier string) (bool, string) {
+	defer a.then()
+	return a.staticCapAdmitter.Admit(ctx, meta, b, tenant, tier)
+}
+
+type thenSerial struct {
+	*serialPrefillAdmitter
+	then func()
+}
+
+func (a thenSerial) Reserve(ctx context.Context, meta RequestMeta, b *BackendRef, tenant, tier string) (*reservation, bool, string) {
+	defer a.then()
+	return a.serialPrefillAdmitter.Reserve(ctx, meta, b, tenant, tier)
+}
 
 // The whole request path against the real proxy, over real handshakes.
 // A cluster's DNS is played by a table from Service names to listeners, for both of the gateway's transports.
@@ -183,15 +214,12 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		s := gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
 		turnOn := func(name string) {
 			GinkgoHelper()
-			var d platformv1.InferenceDeployment
-			Expect(s.Client.Get(context.Background(), client.ObjectKey{Namespace: testTenantNS, Name: name}, &d)).To(Succeed())
-			d.Spec.EngineTransport = platformv1.EngineTransportMTLS
-			Expect(s.Client.Update(context.Background(), &d)).To(Succeed())
+			edit(s, name, func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS })
 		}
 		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { turnOn("first") }))
 		code, got := send(s)
 		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-		Expect(codeOf(got)).To(Equal(enginetls.CodeNotConfigured))
+		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
 		Expect(head.hits()).To(BeEmpty())
 		Expect(spare.hits()).To(BeEmpty())
 
@@ -217,15 +245,15 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		hosts[host("plain")] = plain.addr
 		a, b := deployment("tls", time.Hour, platformv1.EngineTransportMTLS), deployment("plain", 0, "")
 		change(a, b)
-		refused := func(s *Server) {
+		refused := func(s *Server, why string) {
 			GinkgoHelper()
 			code, got := send(s)
 			Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-			Expect(codeOf(got)).To(Equal(enginetls.CodeRequired))
+			Expect(codeOf(got)).To(Equal(why))
 			Expect(plain.hits()).To(BeEmpty())
 		}
 		routed := gateway(ca.Dir(enginetlstest.Gateway()), a, b)
-		refused(routed)
+		refused(routed, enginetls.CodeRequired)
 		// Already here, so such a request takes no turn in admission.
 		_, err := routed.backendsFor(context.Background(), &platformv1.GPUQuotaPolicy{Spec: platformv1.GPUQuotaPolicySpec{TargetNamespace: testTenantNS}}, testModel)
 		Expect(err).To(MatchError(errTLSRequired))
@@ -236,7 +264,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() {
 			Expect(s.Client.Create(context.Background(), a.DeepCopy())).To(Succeed())
 		}))
-		refused(s)
+		refused(s, codeAdmittedChanged)
 
 		// Another tenant's or another model's says nothing about this one.
 		other := deployment("other", time.Hour, platformv1.EngineTransportMTLS)
@@ -254,6 +282,112 @@ var _ = Describe("an engine behind mutual TLS", func() {
 			meta.SetStatusCondition(&tls.Status.Conditions, metav1.Condition{Type: platformv1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: platformv1.ReasonServiceConflict})
 		}),
 	)
+
+	// The first deployment is charged for the request, and the second becomes the only one allowed while the request waits.
+	// Each account is read afterwards: nothing may be left on the first and nothing may have reached the second unpaid.
+	Describe("a deployment that takes the place of the one a request was admitted to", func() {
+		var first, second *fakeEngine
+		var s *Server
+		var turn func()
+		ref := func(name string) *BackendRef {
+			return &BackendRef{Namespace: testTenantNS, Name: name, URL: &url.URL{Scheme: schemePlain, Host: host(name) + ":8080"}}
+		}
+		BeforeEach(func() {
+			first, second = startEngine("first"), startEngine("second")
+			hosts[host("first")], hosts[host("second")] = first.addr, proxied(enginetlstest.Engine("second", testTenantNS), second)
+			s = gateway(ca.Dir(enginetlstest.Gateway()), deployment("first", time.Hour, ""), deployment("second", 0, ""))
+			turn = sync.OnceFunc(func() {
+				edit(s, "second", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS })
+			})
+		})
+		refused := func() {
+			GinkgoHelper()
+			code, got := send(s)
+			Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+			Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+			Expect(first.hits()).To(BeEmpty())
+			Expect(second.hits()).To(BeEmpty())
+		}
+
+		// Mutations that turn this red: put the next candidate in the first one's place, and keep the tokens of a request that was refused.
+		It("gets nothing on the tokens of another's bucket", func() {
+			a := newStaticCapAdmitter(0, 1000, 1)
+			s.SetAdmitter(AdmissionStaticCap, thenStatic{a, turn})
+			refused()
+			left := func(name string) float64 { return a.limiterFor(backendKey(ref(name))).Tokens() }
+			Expect(left("first")).To(BeNumerically("==", 1000))
+			Expect(left("second")).To(BeNumerically("==", 1000))
+			// The client's retry is judged from the start, and pays where it is served.
+			code, got := send(s)
+			Expect(code).To(Equal(http.StatusOK), got)
+			Expect(got).To(Equal("second"))
+			Expect(left("second")).To(BeNumerically("<", 1000))
+		})
+
+		It("gets nothing on another's turn", func() {
+			a := newSerialPrefillAdmitter(time.Second)
+			s.SetAdmitter(AdmissionSerialPrefill, thenSerial{a, turn})
+			refused()
+			busy, waiting := a.state(ref("first"))
+			Expect(busy).To(BeFalse(), "the refused request kept the turn")
+			Expect(waiting).To(BeZero())
+		})
+
+		// Mutation that turns this red: place the request anew after the wait for a slot without looking at who is first.
+		It("gets nothing when the change comes during the wait for an in-flight slot", func() {
+			slots := &countingSlots{first: turn}
+			s.inflightLimits, s.inflight = InflightLimits{Default: 5}, slots
+			refused()
+			Expect(slots.held.Load()).To(BeZero(), "the refused request kept its slot")
+		})
+	})
+
+	// The turn was given for the engines behind TLS, and the ones without it keep another account.
+	// Mutation that turns this red: look only for a change towards TLS.
+	It("refuses a request whose deployment went back to plain engines while it waited", func() {
+		engine := startEngine("plain")
+		hosts[host("chat")] = engine.addr
+		s := gateway(ca.Dir(enginetlstest.Gateway()), deployment("chat", 0, platformv1.EngineTransportMTLS))
+		s.SetAdmitter(AdmissionSerialPrefill, thenSerial{newSerialPrefillAdmitter(time.Second), sync.OnceFunc(func() {
+			edit(s, "chat", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportHTTP })
+		})})
+		code, got := send(s)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(engine.hits()).To(BeEmpty())
+		code, got = send(s)
+		Expect(code).To(Equal(http.StatusOK), got)
+	})
+
+	// HoldCap counts a backend's work through the turns it gives, and a request admitted before it began has none.
+	// Mutation that turns this red: leave HoldCap out of the look after admission.
+	It("sends a request admitted without a turn to no deployment that has come under HoldCap", func() {
+		hold := func(d *platformv1.InferenceDeployment) {
+			d.Spec.Admission = &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap, MaxHold: &metav1.Duration{Duration: 5 * time.Second}}
+			d.Status.Admission = &platformv1.InferenceAdmissionStatus{Mode: platformv1.AdmissionModeHoldCap, ObservedGeneration: d.Generation}
+		}
+		first, second := startEngine("first"), startEngine("second")
+		hosts[host("first")], hosts[host("second")] = first.addr, second.addr
+		s := gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { edit(s, "first", hold) }))
+		code, got := send(s)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(first.hits()).To(BeEmpty())
+
+		// The same for a fallback, which turns while the first is dialled.
+		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "first.") {
+				edit(s, "second", hold)
+				return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
+			}
+			return dial(ctx, network, addr)
+		}
+		code, got = send(s)
+		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(second.hits()).To(BeEmpty())
+	})
 
 	// Mutation that turns this red: judge the head alone.
 	It("sends nothing to an older plain deployment either", func() {

@@ -886,6 +886,22 @@ var _ = Describe("delegated traffic", func() {
 		})
 	})
 
+	// The pick is an engine of the deployment that was charged, and that deployment is no longer the one allowed.
+	// Mutation that turns this red: put the next candidate in the first one's place.
+	It("sends nothing when another deployment asks for mutual TLS while the picker answers", func() {
+		p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {
+			later := newInfD("later", testTenantNS, testModel, 8090, time.Now())
+			later.Spec.EngineTransport = platformv1.EngineTransportMTLS
+			_ = s.Client.Create(ctx, later)
+			return names(a.addr)
+		})
+		start(p)
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
+		Expect(errorCodeOf(rr)).To(Equal(codeAdmittedChanged))
+		nobodyServed()
+	})
+
 	It("gives the in-flight slot back before it asks a second time", func() {
 		slots := &countingSlots{}
 		var heldWhileAsked atomic.Int32

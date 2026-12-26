@@ -26,7 +26,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
-	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 )
 
@@ -70,6 +69,9 @@ const (
 	codePickerRejected    = "endpoint_picker_rejected_request"
 	codePickInvalid       = "endpoint_pick_invalid"
 )
+
+// codeAdmittedChanged is a request whose deployment stopped being the one it was admitted to, for a reason no picker had a part in.
+const codeAdmittedChanged = "admitted_backend_changed"
 
 // The outcomes of endpointPicks.
 const (
@@ -135,27 +137,51 @@ func delegatedTargets(targets []*BackendRef) []*BackendRef {
 	return kept
 }
 
-// refreshDelegation reads each candidate's mode and transport again, because a request can wait in admission while either changes.
-func (s *Server) refreshDelegation(ctx context.Context, targets []*BackendRef) []*BackendRef {
+// refreshTargets reads the candidates again after admission, because a request can wait there while any of them changes.
+//
+// It only takes candidates away, and gives back none at all once the first is gone.
+// Admission was granted for that one, so another in its place would get work that no cap, turn or bucket of its own has counted.
+func (s *Server) refreshTargets(ctx context.Context, targets []*BackendRef) []*BackendRef {
 	out := make([]*BackendRef, 0, len(targets))
-	for _, t := range targets {
+	for i, t := range targets {
+		mode, err := s.targetNow(ctx, t)
+		if err != nil && i == 0 {
+			return nil
+		}
+		if err != nil {
+			continue
+		}
 		fresh := *t
-		fresh.Delegation, fresh.URL = s.targetNow(ctx, t)
+		fresh.Delegation = mode
 		out = append(out, &fresh)
 	}
-	return delegatedTargets(s.encryptedTargets(ctx, out))
+	return delegatedTargets(out)
 }
 
-// targetNow is one candidate's mode and address as the cache has them at this moment.
+var (
+	// errTransportChanged is a candidate whose engines are not reached the way they were when the request was admitted.
+	errTransportChanged = errors.New("the deployment changed how its engines are reached after the request was admitted")
+	// errHoldCapSince is a candidate that holds requests now, and this one was admitted without a turn there.
+	errHoldCapSince = errors.New("the deployment came under HoldCap after the request was admitted")
+)
+
+// targetNow is one candidate's mode as the cache has it at this moment, or why the admission of a request no longer covers the candidate.
 // A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
-func (s *Server) targetNow(ctx context.Context, t *BackendRef) (delegation, *url.URL) {
-	var d platformv1.InferenceDeployment
-	if t.Name == "" || t.URL == nil || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
-		return t.Delegation, t.URL
+func (s *Server) targetNow(ctx context.Context, t *BackendRef) (delegation, error) {
+	if t.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, t) {
+		return t.Delegation, errTLSRequired
 	}
-	u := *t.URL
-	u.Scheme = engineScheme(&d)
-	return delegationOf(&d), &u
+	var d platformv1.InferenceDeployment
+	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
+		return t.Delegation, nil
+	}
+	if engineScheme(&d) != t.URL.Scheme {
+		return t.Delegation, errTransportChanged
+	}
+	if mode, _ := backendAdmission(&d); mode == AdmissionHoldCap && t.Admission != AdmissionHoldCap {
+		return t.Delegation, errHoldCapSince
+	}
+	return delegationOf(&d), nil
 }
 
 // endpoint is one Pod of a Service, as the EndpointSlices give it.
@@ -493,7 +519,7 @@ func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, 
 	}
 	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "tenant", tenant, "model", model, "request_id", rid, "code", pe.code)
 	// No picker had a part in this one.
-	if pe.code != enginetls.CodeRequired {
+	if pe.code != codeAdmittedChanged {
 		endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()
 	}
 	requests.WithLabelValues(tenant, model, strconv.Itoa(pe.status)).Inc()
@@ -513,13 +539,11 @@ type placement struct {
 
 // place decides who chooses the engine of an admitted request, and has the picker choose when it is the picker.
 func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendRef) (placement, error) {
-	admitted := targets
-	targets = s.refreshDelegation(ctx, targets)
-	if len(targets) == 0 && len(admitted) > 0 && s.wantsTLSNow(ctx, admitted[0]) {
-		return placement{}, &pickError{status: http.StatusServiceUnavailable, code: enginetls.CodeRequired, msg: tlsRequiredMessage}
-	}
+	targets = s.refreshTargets(ctx, targets)
 	if len(targets) == 0 {
-		return placement{}, unavailable("of this model's deployments", "took over while the request waited", nil)
+		// Refused and not admitted again: a second wait could end in the same place, and the client's own retry is judged from the start.
+		return placement{}, &pickError{status: http.StatusServiceUnavailable, code: codeAdmittedChanged,
+			msg: "the deployment this request was admitted to changed while the request waited, and it is sent to no other; send it again"}
 	}
 	head := targets[0]
 	if head.Delegation == delegationInForce {
@@ -571,7 +595,7 @@ func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http
 
 // stands reports whether the placement still holds after the wait for an in-flight slot: the mode is the one it was made under, and a picked engine is still there.
 func (s *Server) stands(ctx context.Context, pl *placement) bool {
-	now := s.refreshDelegation(ctx, pl.targets)
+	now := s.refreshTargets(ctx, pl.targets)
 	switch inForce := len(now) > 0 && now[0].Delegation == delegationInForce; {
 	case pl.pick != nil:
 		return inForce && s.confirmPick(ctx, now[0], pl.pick) == nil
@@ -629,11 +653,12 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 				if t.URL.Host != to.Host {
 					continue
 				}
-				if mode, _ := s.targetNow(ctx, t); mode == delegationInForce {
-					return errFallbackDelegated
+				mode, err := s.targetNow(ctx, t)
+				if err != nil {
+					return err
 				}
-				if to.Scheme != schemeTLS && s.wantsTLSNow(ctx, t) {
-					return errTLSRequired
+				if mode == delegationInForce {
+					return errFallbackDelegated
 				}
 			}
 			return nil

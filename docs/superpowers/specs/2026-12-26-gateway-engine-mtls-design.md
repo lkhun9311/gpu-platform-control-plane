@@ -159,6 +159,7 @@ Nothing falls back to plain HTTP.
 | the engine's certificate is not the right one, or it speaks no TLS | 502 `engine_tls_handshake_failed` |
 | the engine refuses the gateway's certificate | 502 `engine_tls_peer_refused` |
 | the gateway's certificate expired on a connection still in use | 401 `engine_tls_client_certificate_expired` |
+| the deployment a request was admitted to changed while it waited | 503 `admitted_backend_changed` |
 | only plain deployments are left for a model that is on MTLS | 503 `engine_tls_required` |
 | the operator runs without its two flags | the deployment is Degraded with `EngineTLSUnavailable`, and nothing is rendered |
 | cert-manager has not issued the certificate | the Pod waits for its Secret, and `EngineTransportInForce` is False with `EngineCertificateNotReady` and cert-manager's own words |
@@ -171,7 +172,17 @@ When any deployment that serves a model for a tenant is on MTLS, no request for 
 It does not matter which deployment is older, or whether the one on MTLS can serve just now.
 If only plain ones are left, the answer is 503 `engine_tls_required`.
 The rule is applied to the whole set of deployments, when a request is routed, after it has waited in admission and before it enters a fallback.
-A fallback to another deployment on MTLS stays possible.
+
+### One rule for an admitted request
+
+A request goes only where its admission was granted.
+Admission charges the first deployment: a bucket, a turn or a reservation of that one.
+The gateway looks at the deployments again after the wait in admission, after the endpoint picker answered, after the wait for an in-flight slot and before it enters a fallback.
+If the first one may no longer get the request, or its engines are reached in another way than before, no other takes its place.
+The charge and the slot go back, and the answer is 503 `admitted_backend_changed` with `Retry-After`.
+The gateway does not admit the request a second time, because the second wait could end in the same way.
+A retry by the client is admitted from the start.
+The same holds for a deployment that came under HoldCap after the request was admitted without a turn there.
 
 ### Turning it on and off
 
