@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -73,10 +72,8 @@ type engineRollout struct {
 	holding bool
 	// block is a refusal by the cluster, never a count.
 	block *capacityBlock
-	// createRefused is true while a new engine cannot be made for a reason that is not a quota, such as an admission webhook's.
-	createRefused bool
-	// seen is when each state unrecordedState names was first seen.
-	seen map[string]time.Time
+	// createRefusal is why a new engine cannot be made, when that is not a quota, such as an admission webhook's words.
+	createRefusal string
 }
 
 // observeRollout reads the engines of infd's Deployment before it is synced, or returns nil when infd renders no engine.
@@ -137,8 +134,8 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 		}
 	}
 	ro.block = refusedPlace(making, ro.fresh, ro.at)
-	if c := createFailure(making); c != nil {
-		ro.createRefused = !isQuotaRefusal(c)
+	if c := createFailure(making); c != nil && !isQuotaRefusal(c) {
+		ro.createRefusal = clipMessage(c.Message)
 	}
 	if ro.block != nil && ro.block.reason == capacityReasonAwaitingQuota {
 		if err := r.addKueueWord(ctx, ro.block); err != nil {
@@ -148,13 +145,6 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	if ro.block != nil {
 		ro.block.message = clipMessage(ro.block.message)
 	}
-	var states []string
-	for i := range ro.fresh {
-		if s := unrecordedState(&ro.fresh[i]); s != "" {
-			states = append(states, s)
-		}
-	}
-	ro.seen = r.clocks.keep(client.ObjectKeyFromObject(infd), states, ro.at)
 	return ro, nil
 }
 
@@ -191,42 +181,36 @@ func clipMessage(s string) string {
 func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) *capacityBlock {
 	var first *capacityBlock
 	add := func(b *capacityBlock) {
-		if b != nil && (first == nil || b.since.Before(first.since)) {
+		if first == nil || b.since.Before(first.since) {
 			first = b
 		}
 	}
 	for i := range fresh {
-		add(refusalOf(&fresh[i], now))
+		p := &fresh[i]
+		if p.Spec.NodeName != "" {
+			continue
+		}
+		if slices.ContainsFunc(p.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return strings.HasPrefix(g.Name, kueueGatePrefix) }) {
+			if since := p.CreationTimestamp.Time; now.Sub(since) >= quotaGateSettle {
+				add(&capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since, pod: p,
+					message: "Kueue has not admitted the new engine"})
+			}
+			continue
+		}
+		if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			reason := capacityReasonUnschedulable
+			if strings.Contains(c.Message, "Insufficient "+string(nvidiaGPUResource)) {
+				reason = capacityReasonNoSpareGPU
+			}
+			add(&capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time,
+				message: "the scheduler finds no place for the new engine: " + c.Message})
+		}
 	}
 	if c := createFailure(making); c != nil && isQuotaRefusal(c) {
 		add(&capacityBlock{reason: capacityReasonQuotaExceeded, proven: true, since: c.LastTransitionTime.Time,
 			message: "a ResourceQuota refuses the new engine: " + c.Message})
 	}
 	return first
-}
-
-// refusalOf is who refused one engine a place, or nil.
-func refusalOf(p *corev1.Pod, now time.Time) *capacityBlock {
-	if p.Spec.NodeName != "" {
-		return nil
-	}
-	if slices.ContainsFunc(p.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return strings.HasPrefix(g.Name, kueueGatePrefix) }) {
-		if since := p.CreationTimestamp.Time; now.Sub(since) >= quotaGateSettle {
-			return &capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since, pod: p,
-				message: "Kueue has not admitted the new engine"}
-		}
-		return nil
-	}
-	c := podCondition(p, corev1.PodScheduled)
-	if c == nil || c.Status != corev1.ConditionFalse || c.Reason != corev1.PodReasonUnschedulable {
-		return nil
-	}
-	reason := capacityReasonUnschedulable
-	if strings.Contains(c.Message, "Insufficient "+string(nvidiaGPUResource)) {
-		reason = capacityReasonNoSpareGPU
-	}
-	return &capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time,
-		message: "the scheduler finds no place for the new engine: " + c.Message}
 }
 
 // addKueueWord adds what Kueue wrote on the held engine's Workload, so the condition carries Kueue's reason and not a guess at it.
@@ -244,111 +228,55 @@ func (r *InferenceDeploymentReconciler) addKueueWord(ctx context.Context, block 
 	return nil
 }
 
-// engineClocks remembers when an engine was first seen in a state whose beginning the Pod does not record.
-// The first sight is never earlier than the beginning, and it stays put, so the engine is judged in the end.
-// It is lost with the process, and then the deadline starts again, which is the late side.
-type engineClocks struct {
-	mu   sync.Mutex
-	seen map[types.NamespacedName]map[string]time.Time
-}
-
-// keep returns the first sight of each state, now for a new one, and forgets every other state of the deployment.
-func (c *engineClocks) keep(key types.NamespacedName, states []string, now time.Time) map[string]time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := make(map[string]time.Time, len(states))
-	for _, s := range states {
-		at, ok := c.seen[key][s]
-		if !ok {
-			at = now
+// failureEvidence is the one place that says what makes a rollout past its progress deadline a failed one, or returns "" when nothing seen does.
+// Only something that is there counts: an engine that has had its place for the whole deadline and is not Ready, a container that cannot start, or a refusal to make an engine that is not about room.
+// An engine that is missing, waiting or Ready is no evidence, because the deadline also passes while an engine waits for room and stands for a moment after it got it.
+func (ro *engineRollout) failureEvidence(deadline time.Duration) string {
+	for i := range ro.fresh {
+		p := &ro.fresh[i]
+		if podReady(p) {
+			continue
 		}
-		next[s] = at
+		if why := cannotStart(p); why != "" {
+			return "a new engine cannot start: " + why
+		}
+		if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue && ro.at.Sub(c.LastTransitionTime.Time) >= deadline {
+			return fmt.Sprintf("a new engine has had its place for %s and is not Ready", deadline)
+		}
 	}
-	if len(next) == 0 {
-		delete(c.seen, key)
-		return next
-	}
-	if c.seen == nil {
-		c.seen = map[types.NamespacedName]map[string]time.Time{}
-	}
-	c.seen[key] = next
-	return next
-}
-
-// unrecordedState names the state of an engine whose beginning the Pod does not record, or is empty.
-func unrecordedState(p *corev1.Pod) string {
-	c := podCondition(p, corev1.PodScheduled)
-	switch {
-	case p.Spec.NodeName != "" && (c == nil || c.Status != corev1.ConditionTrue):
-		// A Pod can carry its node before the condition that has the time.
-		return string(p.UID) + "/placed"
-	case p.Spec.NodeName == "" && len(p.Spec.SchedulingGates) == 0 && c != nil && c.Reason == corev1.PodReasonSchedulingGated:
-		// The API server writes this reason on a gated Pod, and it stays after the gate until the scheduler writes its own.
-		return string(p.UID) + "/let-through"
+	if ro.createRefusal != "" {
+		return "a new engine cannot be made: " + ro.createRefusal
 	}
 	return ""
 }
 
-// since is when an engine's own deadline began: when it got its place, or without one when it was made or its gate went.
-func (ro *engineRollout) since(p *corev1.Pod) time.Time {
-	if state := unrecordedState(p); state != "" {
-		if at, ok := ro.seen[state]; ok {
-			return at
+// cannotStart is why the kubelet cannot start one of the Pod's containers, or "".
+func cannotStart(p *corev1.Pod) string {
+	for _, st := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
+		if w := st.State.Waiting; w != nil {
+			switch w.Reason {
+			case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
+				"CreateContainerConfigError", "CreateContainerError", "RunContainerError", "CrashLoopBackOff":
+				return clipMessage(strings.TrimSuffix(st.Name+": "+w.Reason+": "+w.Message, ": "))
+			}
 		}
-		return ro.at
 	}
-	if p.Spec.NodeName != "" {
-		return podCondition(p, corev1.PodScheduled).LastTransitionTime.Time
-	}
-	return p.CreationTimestamp.Time
+	return ""
 }
 
-// starting reports whether a new engine has a place and is not Ready, and since when the longest-waiting one has had it.
-func (ro *engineRollout) starting() (time.Time, bool) {
-	var since time.Time
-	found := false
+// known says how far a rollout is that nothing has refused or failed.
+func (ro *engineRollout) known(target int32) string {
+	ready, placed := 0, 0
 	for i := range ro.fresh {
-		p := &ro.fresh[i]
-		if p.Spec.NodeName == "" || podReady(p) {
-			continue
-		}
-		if at := ro.since(p); !found || at.Before(since) {
-			since, found = at, true
-		}
-	}
-	return since, found
-}
-
-// candidateFailed is the one place that says what evidence a passed progress deadline needs to count as a failed candidate.
-// The deadline alone is not enough: it runs while an engine waits for room, and the Deployment carries it for a moment after a late engine has turned Ready.
-// So it is set aside when target new engines are Ready, or when each one missing is explained: by a refusal for room, or by an engine still within its own deadline.
-func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) bool {
-	ready, inTime, waitedOut := int32(0), false, false
-	for i := range ro.fresh {
-		p := &ro.fresh[i]
-		overdue := ro.at.Sub(ro.since(p)) >= deadline
-		switch {
+		switch p := &ro.fresh[i]; {
 		case podReady(p):
 			ready++
-		case overdue && p.Spec.NodeName != "":
-			// It had its place for the whole deadline, so nothing the others do explains it.
-			return true
-		case overdue && refusalOf(p, ro.at) == nil:
-			// Another engine's refusal says nothing about this one.
-			waitedOut = true
+		case p.Spec.NodeName != "":
+			placed++
 		}
-		// A Ready engine counts as well: the Deployment's verdict is older than it, and the next engine is made only after it.
-		inTime = inTime || !overdue
 	}
-	switch {
-	case ready >= target:
-		return false
-	case ro.createRefused || waitedOut:
-		return true
-	case ro.block != nil:
-		return false
-	}
-	return !inTime
+	return fmt.Sprintf("the rollout is past its progress deadline and nothing seen says that it failed: of %d engines %d new are Ready, %d are starting and %d have no place yet",
+		target, ready, placed, len(ro.fresh)-ready-placed)
 }
 
 // startOver drops what was read of the last rollout when dep now renders another template than before.
@@ -357,24 +285,21 @@ func (ro *engineRollout) startOver(dep *appsv1.Deployment, before *corev1.PodTem
 		return
 	}
 	ro.holding = ro.holding || len(ro.fresh) > 0
-	ro.fresh, ro.block, ro.createRefused = nil, nil, false
+	ro.fresh, ro.block, ro.createRefusal = nil, nil, ""
 }
 
 // reportCapacity says whether a new engine lacks room, and keeps a lack of room from reading as a failed candidate.
 //
 // The Deployment controller gives up on any rollout after progressDeadlineSeconds, whatever held it, and that is the Degraded a release API ends on.
-// So its verdict is set aside while the cluster refuses the engine a place, and for one more deadline after an engine got one late.
+// So its verdict is passed on only with evidence that an engine failed, and set aside otherwise.
 func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment,
 	ro *engineRollout, phase string, cond metav1.Condition, requeue time.Duration) (*capacityBlock, string, metav1.Condition, time.Duration, error) {
 	if ro == nil || phase == infdPhaseReady || replicaTarget(infd, dep) == 0 {
 		return nil, phase, cond, requeue, nil
 	}
-	lookAgain := func(in time.Duration) {
-		if requeue == 0 || in < requeue {
-			requeue = in
-		}
+	if requeue == 0 || capacityPoll < requeue {
+		requeue = capacityPoll
 	}
-	lookAgain(capacityPoll)
 
 	block := ro.block
 	if block == nil && ro.undecided(dep) {
@@ -388,16 +313,12 @@ func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd
 		waiting = infdPhasePending
 	}
 	if cond.Reason == infdReasonDeadlineExceeded {
-		deadline := time.Duration(*dep.Spec.ProgressDeadlineSeconds) * time.Second
-		if ro.candidateFailed(replicaTarget(infd, dep), deadline) {
+		if why := ro.failureEvidence(time.Duration(*dep.Spec.ProgressDeadlineSeconds) * time.Second); why != "" {
+			cond.Message += ": " + why
 			return block, phase, cond, requeue, nil
 		}
 		phase = waiting
-		cond.Reason, cond.Message = infdReasonRollout, "no new engine has failed, and the Deployment has yet to report its progress"
-		if since, starting := ro.starting(); starting {
-			cond.Message = "a new engine got its place late and is still starting"
-			lookAgain(deadline - ro.at.Sub(since))
-		}
+		cond.Reason, cond.Message = infdReasonRollout, ro.known(replicaTarget(infd, dep))
 	}
 	if block != nil && block.proven {
 		cond.Reason, cond.Message = infdReasonCapacityBlocked, block.message

@@ -114,90 +114,69 @@ func TestASpareGPUIsOnOneNodeThatTakesTheEngine(t *testing.T) {
 	}
 }
 
-// Each row names the mutation of candidateFailed that turns it red.
-func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
+// The rows with evidence are one for each kind, and the others are what must never be read as evidence.
+// Mutations that turn a row with evidence red: drop its kind from failureEvidence, or its reason from cannotStart.
+// Mutations that turn a row without evidence red: count a Ready engine, a missing one, one without a place, or one without the time of its place.
+func TestOnlyWhatIsSeenMakesARolloutAFailedOne(t *testing.T) {
 	const deadline = 10 * time.Minute
 	now := time.Now()
 	engine := func(placed time.Duration, ready corev1.ConditionStatus) corev1.Pod {
-		return corev1.Pod{Spec: corev1.PodSpec{NodeName: "a"}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{
-			{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(now.Add(-placed))},
-			{Type: corev1.PodReady, Status: ready}}}}
+		return corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-2 * time.Hour)), Spec: corev1.PodSpec{NodeName: "a"},
+			Status: corev1.PodStatus{Conditions: []corev1.PodCondition{
+				{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(now.Add(-placed))},
+				{Type: corev1.PodReady, Status: ready}}}}
 	}
-	inTime, tooLong := engine(9*time.Minute, corev1.ConditionFalse), engine(deadline, corev1.ConditionFalse)
-	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-deadline))}
+	inTime, tooLong, ready := engine(9*time.Minute, corev1.ConditionFalse), engine(deadline, corev1.ConditionFalse), engine(time.Hour, corev1.ConditionTrue)
+	unplaced := corev1.Pod{CreationTimestamp: inTime.CreationTimestamp}
+	untimed := *unplaced.DeepCopy()
+	untimed.Spec.NodeName = "a"
 	refused := *unplaced.DeepCopy()
-	refused.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
-	let := *unplaced.DeepCopy()
-	let.UID = "let"
-	let.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonSchedulingGated}}
-	bound := corev1.Pod{UID: "bound", CreationTimestamp: metav1.NewTime(now.Add(-time.Hour)), Spec: corev1.PodSpec{NodeName: "a"}}
-	justMade := corev1.Pod{CreationTimestamp: metav1.NewTime(now)}
-	refusal := &capacityBlock{proven: true}
+	refused.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable,
+		LastTransitionTime: inTime.CreationTimestamp}}
+	waiting := func(reason string, init bool) corev1.Pod {
+		p := *inTime.DeepCopy()
+		st := []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: "words"}}}}
+		if init {
+			p.Status.InitContainerStatuses = st
+		} else {
+			p.Status.ContainerStatuses = st
+		}
+		return p
+	}
 	pods := func(p ...corev1.Pod) []corev1.Pod { return p }
 	for name, c := range map[string]struct {
-		fresh  []corev1.Pod
-		block  *capacityBlock
-		create bool
-		target int32
-		// seen is how long ago an engine whose Pod has no time for it was first seen as it is; zero when this is the first look.
-		seen   time.Duration
-		failed bool
+		fresh   []corev1.Pod
+		refusal string
+		want    string
 	}{
-		// return false with no engine
-		"no engine and no refusal": {nil, nil, false, 1, 0, true},
-		// drop the block's case
-		"missing, create refused for quota": {nil, refusal, false, 1, 0, false},
-		// drop the createRefused case, with the block set beside it
-		"missing, create refused otherwise": {nil, nil, true, 1, 0, true},
-		// drop the ready case
-		"Ready, the Deployment behind": {pods(ready), nil, false, 1, 0, false},
-		// set the verdict aside for any Ready engine
-		"Ready, another missing and nobody saying why": {pods(ready), nil, false, 2, 0, true},
-		// let a Ready engine within the deadline explain nothing
-		"just Ready, the next not made yet": {pods(engine(time.Minute, corev1.ConditionTrue)), nil, false, 2, 0, false},
-		// let the block's case ask for no Ready engine
-		"Ready, another refused for quota": {pods(ready), refusal, false, 2, 0, false},
-		// drop the createRefused case
-		"just Ready, another refused otherwise": {pods(engine(time.Minute, corev1.ConditionTrue)), nil, true, 2, 0, true},
-		// ask for the createRefused case after the block's
-		"one without room, another refused otherwise": {pods(refused), refusal, true, 2, 0, true},
-		// call every engine that is not Ready overdue
-		"starting in time": {pods(inTime), nil, false, 1, 0, false},
-		// drop the overdue case
-		"starting too long": {pods(tooLong), nil, false, 1, 0, true},
-		// take the creation time where the condition has none yet
-		"on a node, the condition still to come": {pods(bound), nil, false, 1, 0, false},
-		// call every overdue engine without a place a failure
-		"refused": {pods(refused), refusal, false, 1, 0, false},
-		// let an engine within its deadline excuse one without a place too long
-		"without a place too long, another in time": {pods(unplaced, inTime), nil, false, 2, 0, true},
-		// count a let-through engine from its creation
-		"let through, first look": {pods(let), nil, false, 1, 0, false},
-		// forget the first sight, and start again at each look
-		"let through too long ago": {pods(let), nil, false, 1, deadline, true},
-		// forget the first sight, and start again at each look
-		"on a node too long, the condition never came": {pods(bound), nil, false, 1, deadline, true},
-		// let one engine's refusal explain another
-		"refused, another without a place too long": {pods(refused, unplaced), refusal, false, 2, 0, true},
-		// judge an engine without a place whatever its age
-		"just made": {pods(justMade), nil, false, 1, 0, false},
-		// let a refusal excuse one that is overdue
-		"refused and starting too long": {pods(tooLong, refused), refusal, false, 2, 0, true},
-		// let a refusal condemn one that is in time
-		"refused and starting in time": {pods(inTime, refused), refusal, false, 2, 0, false},
-		// let one in time excuse one that is overdue
-		"starting in time and too long": {pods(inTime, tooLong), nil, false, 2, 0, true},
-		// let a Ready engine excuse one that is overdue
-		"just Ready and starting too long": {pods(engine(time.Minute, corev1.ConditionTrue), tooLong), nil, false, 2, 0, true},
-		// let a Ready engine past the deadline hide one in time
-		"Ready and starting in time": {pods(inTime, ready), nil, false, 2, 0, false},
+		"placed too long":                 {pods(tooLong), "", "has had its place for 10m0s and is not Ready"},
+		"placed too long, another Ready":  {pods(ready, tooLong), "", "has had its place"},
+		"placed too long, another waits":  {pods(refused, tooLong), "", "has had its place"},
+		"no image":                        {pods(waiting("ErrImagePull", false)), "", "cannot start: server: ErrImagePull: words"},
+		"no image, backing off":           {pods(waiting("ImagePullBackOff", false)), "", "ImagePullBackOff"},
+		"no such image name":              {pods(waiting("InvalidImageName", false)), "", "InvalidImageName"},
+		"no image and none to be pulled":  {pods(waiting("ErrImageNeverPull", false)), "", "ErrImageNeverPull"},
+		"no configuration":                {pods(waiting("CreateContainerConfigError", false)), "", "CreateContainerConfigError"},
+		"not created":                     {pods(waiting("CreateContainerError", false)), "", "CreateContainerError"},
+		"not run":                         {pods(waiting("RunContainerError", false)), "", "RunContainerError"},
+		"a crash loop":                    {pods(waiting("CrashLoopBackOff", false)), "", "CrashLoopBackOff"},
+		"a crash loop of the download":    {pods(waiting("CrashLoopBackOff", true)), "", "CrashLoopBackOff"},
+		"admission refuses":               {nil, "denied", "cannot be made: denied"},
+		"admission refuses, one is Ready": {pods(ready), "denied", "cannot be made: denied"},
+
+		"no engine":                         {nil, "", ""},
+		"Ready":                             {pods(ready), "", ""},
+		"starting":                          {pods(inTime), "", ""},
+		"starting its container":            {pods(waiting("ContainerCreating", false)), "", ""},
+		"starting after its download":       {pods(waiting("PodInitializing", false)), "", ""},
+		"without a place":                   {pods(unplaced), "", ""},
+		"refused a place":                   {pods(refused), "", ""},
+		"on a node, the time still to come": {pods(untimed), "", ""},
+		"Ready, starting and refused":       {pods(ready, inTime, refused), "", ""},
 	} {
-		ro := &engineRollout{at: now, fresh: c.fresh, block: c.block, createRefused: c.create}
-		if c.seen > 0 {
-			ro.seen = map[string]time.Time{"let/let-through": now.Add(-c.seen), "bound/placed": now.Add(-c.seen)}
-		}
-		if got := ro.candidateFailed(c.target, deadline); got != c.failed {
-			t.Errorf("%s: failed = %v, want %v", name, got, c.failed)
+		ro := &engineRollout{at: now, fresh: c.fresh, createRefusal: c.refusal}
+		if got := ro.failureEvidence(deadline); !strings.Contains(got, c.want) || (got == "") != (c.want == "") {
+			t.Errorf("%s: evidence %q, want %q", name, got, c.want)
 		}
 	}
 }

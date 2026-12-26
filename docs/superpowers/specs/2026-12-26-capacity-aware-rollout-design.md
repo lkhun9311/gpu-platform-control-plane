@@ -63,18 +63,24 @@ The Deployment controller gives up on a rollout after 600 s, whatever held it.
 The controller reported that as phase `Degraded`, and `services/control-api` ends a release on it as FAILED.
 Now the phase stays `Progressing`, or `Pending` with nothing serving, while the cluster refuses the engine a place.
 `Available` then has the reason `CapacityBlocked`.
-An engine that got its GPU late has 600 s from that moment before it counts as failed.
 
-After that deadline the rollout has failed unless one of these holds, and `candidateFailed` is the one place that says so:
+**After the deadline a rollout is `Degraded` only on evidence that is there to be seen.**
+`failureEvidence` is the one place that says what counts:
 
-- as many new engines are Ready as the target asks for, so the Deployment controller has only to catch up
-- every missing engine is explained, by a refusal for room or by a new engine still within its own deadline, which starts when the engine gets its place, or when its scheduling gate goes
+- a new engine whose `PodScheduled` turned True longer ago than the deadline and that is not Ready
+- a new engine whose container cannot start, for its image, its configuration or a crash loop
+- a `ReplicaFailure` of the new ReplicaSet for a reason other than a quota, such as an admission webhook's
 
-A refusal explains only the engine it names.
-Where the Pod does not record the start, the operator takes the first time it saw it and keeps that in memory, so a restart of the operator starts the deadline again.
+The message of `Available` names the evidence.
+In every other state the phase stays as above, and the message says how many new engines are Ready, starting or without a place.
+A missing engine and a Ready one are never evidence.
+Earlier versions inferred a failure from what was missing, with clocks of their own, and each review found a healthy rollout they would have ended.
 
-A new engine that had its place for the whole deadline and is not Ready is a failure whatever the others do.
-So is one that admission refuses for a reason other than a quota, such as a webhook's.
+**The cost is a rollout that nobody refuses and nobody fails.**
+With no scheduler running, for example, it stays `Progressing` until somebody changes the release or rolls it back.
+The release API puts no limit on it either.
+A `StreamRollout` call ends after five minutes by default with `DEADLINE_EXCEEDED`, which asks the caller to open it again and is no verdict on the release.
+Until the deployment is Ready the API refuses a new release, and a rollback is the way out.
 
 ## What it reads, and the cost
 
