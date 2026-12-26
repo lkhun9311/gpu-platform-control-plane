@@ -1,0 +1,321 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/yaml"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
+)
+
+const (
+	proxyImage   = "registry.example/engine-proxy@sha256:1"
+	engineIssuer = "gpuaas-engine-ca"
+)
+
+func overMTLS(infd *platformv1.InferenceDeployment) *platformv1.InferenceDeployment {
+	infd.Spec.EngineTransport = platformv1.EngineTransportMTLS
+	return infd
+}
+
+// Mutations that turn this red: leave the engine's address out of its arguments, mount the certificate into the engine, leave a probe on the serving port, render the proxy as an ordinary container, and drop its startup probe.
+func TestAnEngineBehindMutualTLSIsRenderedForTheGatewayAlone(t *testing.T) {
+	r := &InferenceDeploymentReconciler{EngineProxyImage: proxyImage, EngineMTLSIssuer: engineIssuer, ModelFetchImage: fetchImage}
+	for name, infd := range map[string]*platformv1.InferenceDeployment{
+		"generic":         genericInfD(),
+		"vllm":            engineInfD(platformv1.AdmissionModeOff),
+		"generic fetched": fetched(genericInfD()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain, dep := &appsv1.Deployment{}, &appsv1.Deployment{}
+			r.mutateDeployment(infd, plain, "", engineCache{})
+			r.mutateDeployment(overMTLS(infd.DeepCopy()), dep, "", engineCache{})
+			pod := dep.Spec.Template.Spec
+			engine := pod.Containers[0]
+			if len(pod.Containers) != 1 || !slices.Contains(engine.Args, engineLoopbackArg) {
+				t.Errorf("the engine is started with %v", engine.Args)
+			}
+			for _, m := range engine.VolumeMounts {
+				if m.Name == engineTLSVolume {
+					t.Error("the engine, whose image the tenant chooses, is given the private key")
+				}
+			}
+			for _, p := range []*corev1.Probe{engine.StartupProbe, engine.ReadinessProbe, engine.LivenessProbe} {
+				if p != nil && (p.HTTPGet.Port.IntValue() != enginetls.OpsPort || p.HTTPGet.Path != "/health") {
+					t.Errorf("the kubelet, which has no certificate, probes %+v", p.HTTPGet)
+				}
+			}
+			if a := dep.Spec.Template.Annotations[renderedEngineAnnotation]; name == "vllm" && !strings.Contains(a, engineLoopbackArg) {
+				t.Errorf("the recorded engine leaves out an argument: %s", a)
+			}
+			proxy := pod.InitContainers[len(pod.InitContainers)-1]
+			if proxy.Name != engineProxyName || proxy.RestartPolicy == nil || *proxy.RestartPolicy != corev1.ContainerRestartPolicyAlways ||
+				proxy.StartupProbe == nil || proxy.StartupProbe.HTTPGet.Path != "/live" || proxy.ReadinessProbe == nil {
+				t.Fatalf("the engine can start before the proxy holds the port: %+v", proxy)
+			}
+			if want := fmt.Sprintf("--port=%d", servingPort(infd)); !slices.Contains(proxy.Args, want) || proxy.Image != proxyImage {
+				t.Errorf("proxy %s %v, want %s", proxy.Image, proxy.Args, want)
+			}
+			v := pod.Volumes[len(pod.Volumes)-1]
+			if v.Secret == nil || v.Secret.SecretName != infd.Name+engineTLSSuffix || v.Secret.Optional != nil {
+				t.Errorf("the certificate is mounted from %+v", v)
+			}
+
+			// Turned off again, nothing of it stays.
+			r.mutateDeployment(infd, dep, "", engineCache{})
+			got, _ := yaml.Marshal(dep.Spec)
+			want, _ := yaml.Marshal(plain.Spec)
+			if string(got) != string(want) {
+				t.Errorf("turned off, the Deployment is\n%s\nand was\n%s", got, want)
+			}
+		})
+	}
+}
+
+// The autoscaler has no certificate either, and two templates are mixed while one replaces the other.
+// Mutation that turns this red: choose the port by the spec.
+func TestTheAutoscalerReadsEachEngineWhereThatEngineAnswersIt(t *testing.T) {
+	infd := overMTLS(genericInfD())
+	if got := engineMetricsPort(infd, &corev1.Pod{}); got != 8080 {
+		t.Errorf("an engine from before mutual TLS is read on %d", got)
+	}
+	behind := &corev1.Pod{Annotations: map[string]string{engineTransportAnnotation: platformv1.EngineTransportMTLS}}
+	infd.Spec.EngineTransport = ""
+	if got := engineMetricsPort(infd, behind); got != enginetls.OpsPort {
+		t.Errorf("an engine behind the proxy is read on %d", got)
+	}
+}
+
+// Two sides of one agreement that no compiler sees.
+func TestTheManifestsAgreeWithTheProxy(t *testing.T) {
+	root := filepath.Join("..", "..", "config")
+	raw, err := os.ReadFile(filepath.Join(root, "gateway-engine-mtls", "certificate.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &unstructured.Unstructured{}
+	if err := yaml.Unmarshal(raw, &u.Object); err != nil {
+		t.Fatal(err)
+	}
+	uris, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "uris")
+	usages, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "usages")
+	if !slices.Equal(uris, []string{enginetls.GatewayURI}) || !slices.Contains(usages, "client auth") || slices.Contains(usages, "server auth") {
+		t.Errorf("the gateway asks for %v with %v, and the proxy lets %s in", uris, usages, enginetls.GatewayURI)
+	}
+	bundle, err := os.ReadFile(filepath.Join(root, "tenant", "bundle.yaml.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, manager, _ := strings.Cut(string(bundle), "name: allow-manager-to-engines")
+	manager, _, _ = strings.Cut(manager, "\n---\n")
+	if want := fmt.Sprintf("{protocol: TCP, port: %d}", enginetls.OpsPort); !strings.Contains(manager, want) {
+		t.Errorf("a tenant's policies do not let the autoscaler reach %s", want)
+	}
+}
+
+var _ = Describe("mutual TLS to the engines", func() {
+	const ns = "engine-tls"
+	ctx := context.Background()
+	var r *InferenceDeploymentReconciler
+	BeforeEach(func() {
+		r = &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), EngineProxyImage: proxyImage, EngineMTLSIssuer: engineIssuer}
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{Name: ns}))).To(Succeed())
+		DeferCleanup(func() {
+			Expect(k8sClient.DeleteAllOf(ctx, &platformv1.InferenceDeployment{}, client.InNamespace(ns))).To(Succeed())
+			Expect(k8sClient.DeleteAllOf(ctx, &appsv1.Deployment{}, client.InNamespace(ns))).To(Succeed())
+			Expect(k8sClient.DeleteAllOf(ctx, newCertificate(), client.InNamespace(ns))).To(Succeed())
+		})
+	})
+	in := func(infd *platformv1.InferenceDeployment, name string) *platformv1.InferenceDeployment {
+		infd.Name, infd.Namespace = name, ns
+		return infd
+	}
+	look := func(name string) *platformv1.InferenceDeployment {
+		GinkgoHelper()
+		key := types.NamespacedName{Namespace: ns, Name: name}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		var d platformv1.InferenceDeployment
+		Expect(k8sClient.Get(ctx, key, &d)).To(Succeed())
+		return &d
+	}
+	rollOut := func(name string) {
+		GinkgoHelper()
+		var dep appsv1.Deployment
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &dep)).To(Succeed())
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1}
+		Expect(k8sClient.Status().Update(ctx, &dep)).To(Succeed())
+	}
+	inForce := func(d *platformv1.InferenceDeployment) string {
+		c := meta.FindStatusCondition(d.Status.Conditions, platformv1.ConditionEngineTransportInForce)
+		if c == nil {
+			return "none"
+		}
+		return string(c.Status) + " " + c.Reason
+	}
+	issued := func(name, status string) {
+		GinkgoHelper()
+		u := newCertificate()
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + engineTLSSuffix}, u)).To(Succeed())
+		Expect(unstructured.SetNestedSlice(u.Object, []any{map[string]any{"type": "Ready", "status": status, "reason": "Said", "message": "by cert-manager",
+			"lastTransitionTime": "2026-12-26T00:00:00Z"}}, "status", "conditions")).To(Succeed())
+		Expect(k8sClient.Status().Update(ctx, u)).To(Succeed())
+	}
+
+	// Mutations that turn this red: drop any one of the rules on spec.engineTransport.
+	DescribeTable("is refused by the API server where it cannot work", func(want string, change func(*platformv1.InferenceDeployment)) {
+		d := in(overMTLS(genericInfD()), "refused")
+		change(d)
+		Expect(k8sClient.Create(ctx, d, client.DryRunAll)).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("KServe", "engineTransport MTLS refuses backend KServe", func(d *platformv1.InferenceDeployment) { d.Spec.Backend = platformv1.BackendKServe }),
+		Entry("a picker", "engineTransport MTLS refuses endpointSelection Delegated", func(d *platformv1.InferenceDeployment) {
+			d.Spec.EndpointSelection = platformv1.EndpointSelectionDelegated
+		}),
+		Entry("the ops port", "engineTransport MTLS refuses port 18081", func(d *platformv1.InferenceDeployment) { d.Spec.Port = enginetls.OpsPort }),
+		Entry("Triton", "engineTransport MTLS refuses engine.triton", func(d *platformv1.InferenceDeployment) {
+			d.Spec.GPUCount = 1
+			d.Spec.Engine = &platformv1.InferenceEngine{Triton: &platformv1.TritonEngine{Profile: "26.10-vllm-a10g", ModelRevision: measuredRevision, DefaultMaxTokens: 16}}
+			d.Spec.Image = "x@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b"
+		}),
+		Entry("a third transport", "engineTransport", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = "Plain" }),
+	)
+
+	// Mutation that turns this red: render without looking at the flags.
+	It("renders nothing while the operator cannot issue or serve a certificate", func() {
+		Expect(k8sClient.Create(ctx, in(overMTLS(genericInfD()), "no-flags"))).To(Succeed())
+		for _, half := range []func(){func() { r.EngineProxyImage = "" }, func() { r.EngineProxyImage, r.EngineMTLSIssuer = proxyImage, "" }} {
+			half()
+			d := look("no-flags")
+			Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonEngineTLSUnavailable))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(d), &appsv1.Deployment{})).NotTo(Succeed())
+		}
+	})
+
+	// Mutation that turns this red: adopt whatever holds the Certificate's name.
+	It("renders nothing on somebody else's Certificate", func() {
+		u := newCertificate()
+		u.SetName("taken" + engineTLSSuffix)
+		u.SetNamespace(ns)
+		u.Object["spec"] = map[string]any{"secretName": "theirs", "dnsNames": []any{"theirs"}, "issuerRef": map[string]any{"name": "theirs"}}
+		Expect(k8sClient.Create(ctx, u)).To(Succeed())
+		Expect(k8sClient.Create(ctx, in(overMTLS(genericInfD()), "taken"))).To(Succeed())
+		d := look("taken")
+		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonEngineCertConflict))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(d), &appsv1.Deployment{})).NotTo(Succeed())
+	})
+
+	// Mutations that turn this red: ask for client auth too, name the certificate after anything but the Service, report MTLS before the rollout, report HTTP while an engine still expects TLS, and leave the Certificate behind.
+	It("asks for a certificate of the engine's own and reports the transport once every engine has it", func() {
+		Expect(k8sClient.Create(ctx, in(genericInfD(), "chat"))).To(Succeed())
+		look("chat")
+		rollOut("chat")
+		d := look("chat")
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportHTTP))
+		Expect(inForce(d)).To(Equal("none"))
+
+		d.Spec.EngineTransport = platformv1.EngineTransportMTLS
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		d = look("chat")
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportHTTP), "it is in force before an engine has it")
+		Expect(inForce(d)).To(Equal("False " + infdReasonEngineCertNotReady))
+		cert := newCertificate()
+		key := types.NamespacedName{Namespace: ns, Name: "chat" + engineTLSSuffix}
+		Expect(k8sClient.Get(ctx, key, cert)).To(Succeed())
+		Expect(cert.Object["spec"]).To(Equal(map[string]any{
+			"secretName": "chat-engine-tls", "dnsNames": []any{"chat.engine-tls.svc"}, "usages": []any{"digital signature", "server auth"},
+			"duration": engineCertificateDuration, "privateKey": map[string]any{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Always"},
+			"issuerRef": map[string]any{"name": engineIssuer, "kind": "ClusterIssuer", "group": "cert-manager.io"},
+		}))
+		issued("chat", "True")
+		Expect(inForce(look("chat"))).To(Equal("False " + infdReasonEngineTransportRollout))
+		rollOut("chat")
+		d = look("chat")
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS))
+		Expect(inForce(d)).To(Equal("True " + infdReasonEngineTransportInForce))
+
+		issued("chat", "False")
+		d = look("chat")
+		Expect(inForce(d)).To(Equal("False " + infdReasonEngineCertNotReady))
+		Expect(meta.FindStatusCondition(d.Status.Conditions, platformv1.ConditionEngineTransportInForce).Message).To(ContainSubstring("by cert-manager"))
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS), "the engines still expect TLS")
+
+		d.Spec.EngineTransport = platformv1.EngineTransportHTTP
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		d = look("chat")
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS), "the gateway would send a prompt in the clear to an engine that expects TLS")
+		Expect(k8sClient.Get(ctx, key, newCertificate())).To(Succeed(), "an engine still serves with it")
+		rollOut("chat")
+		d = look("chat")
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportHTTP))
+		Expect(inForce(d)).To(Equal("none"))
+		Expect(k8sClient.Get(ctx, key, newCertificate())).NotTo(Succeed())
+	})
+
+	// Mutation that turns this red: leave the projected Secret's mode or the address's apiVersion to the API server.
+	It("is rendered as the API server stores it", func() {
+		c := &countedWrites{Client: k8sClient}
+		r.Client = c
+		for name, infd := range map[string]*platformv1.InferenceDeployment{"generic": genericInfD(), "vllm": engineInfD(platformv1.AdmissionModeOff)} {
+			Expect(k8sClient.Create(ctx, in(overMTLS(infd), "stored-"+name))).To(Succeed())
+			look("stored-" + name)
+			before := newCertificate()
+			key := types.NamespacedName{Namespace: ns, Name: "stored-" + name + engineTLSSuffix}
+			Expect(k8sClient.Get(ctx, key, before)).To(Succeed())
+			c.updates = 0
+			look("stored-" + name)
+			Expect(c.updates).To(BeZero(), "%s: a second look wrote the Deployment again", name)
+			after := newCertificate()
+			Expect(k8sClient.Get(ctx, key, after)).To(Succeed())
+			Expect(after.GetResourceVersion()).To(Equal(before.GetResourceVersion()))
+		}
+	})
+
+	// cert-manager's chart adds its kinds to the built-in role edit, so the test gives the tenant that right first.
+	// Mutation that turns this red: match no identity in the policy.
+	It("is not something a tenant can ask the CA for itself, whatever role it is given later", func() {
+		applyManifest(ctx, k8sClient, filepath.Join("..", "..", "config", "engine-mtls", "tenant-certificates.yaml"))
+		Expect(k8sClient.Create(ctx, &rbacv1.Role{Name: "edit-certificates", Namespace: ns,
+			Rules: []rbacv1.PolicyRule{{APIGroups: []string{"cert-manager.io"}, Resources: []string{"*"}, Verbs: []string{"*"}}}})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{Name: "edit-certificates", Namespace: ns,
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "edit-certificates"},
+			Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: "someone"}}})).To(Succeed())
+		as := func(groups ...string) client.Client {
+			conf := rest.CopyConfig(cfg)
+			conf.Impersonate = rest.ImpersonationConfig{UserName: "someone", Groups: append(groups, "system:authenticated")}
+			c, err := client.New(conf, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			return c
+		}
+		forged := func() *unstructured.Unstructured {
+			u := newCertificate()
+			u.SetName("forged")
+			u.SetNamespace(ns)
+			u.Object["spec"] = map[string]any{"secretName": "forged", "uris": []any{enginetls.GatewayURI}, "usages": []any{"client auth"},
+				"issuerRef": map[string]any{"name": engineIssuer, "kind": "ClusterIssuer"}}
+			return u
+		}
+		// The same person without the tenant's group shows that the right is there, and that the policy is what refuses.
+		Eventually(func() error { return as().Create(ctx, forged(), client.DryRunAll) }, "10s", "200ms").Should(Succeed())
+		Eventually(func() error { return as("tenant:serve-a").Create(ctx, forged(), client.DryRunAll) }, "10s", "200ms").Should(
+			MatchError(ContainSubstring("ValidatingAdmissionPolicy 'tenant-certificates'")))
+	})
+})

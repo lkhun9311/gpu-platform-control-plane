@@ -1,0 +1,33 @@
+# Whoever may ask the CA for a certificate may ask for the gateway's name, and with it reach every tenant's engines.
+#
+# The tenant role (config/tenant/) grants nothing in cert-manager.io, so this refuses only what somebody grants later.
+# cert-manager's chart does that by default: it adds its kinds to the built-in roles admin and edit, so a tenant given
+# edit in its own namespace could make a Certificate there.
+# It is a deny on tenant identities and no allow-list, for the reason config/policy/tenant-reserved-metadata.yaml gives.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-certificates
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates", "certificaterequests", "issuers"]
+  matchConditions:
+    - name: tenant-identity
+      expression: "request.userInfo.groups.exists(g, g.startsWith('tenant:'))"
+  validations:
+    - expression: "false"
+      message: "a tenant does not ask cert-manager for certificates: the platform's CA would sign the gateway's own name for it"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-certificates
+spec:
+  policyName: tenant-certificates
+  validationActions: ["Deny"]
