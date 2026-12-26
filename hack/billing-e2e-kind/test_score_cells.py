@@ -41,8 +41,8 @@ RECONCILIATION = ("billed_requests billed_input_tokens billed_output_tokens mete
                   "metered_output_tokens").split()
 
 
-def gateway_record(seq):
-    return json.dumps({"seq": seq, "entryId": "g-%d" % seq, "requestId": "r-%d" % seq, "tenant": TENANT,
+def gateway_record(seq, rid=None):
+    return json.dumps({"seq": seq, "entryId": "g-%d" % seq, "requestId": rid or "r-%d" % seq, "tenant": TENANT,
                        "endedAt": "2026-12-12T10:01:00Z", "inputTokens": 1, "outputTokens": 1}) + "\n"
 
 
@@ -117,8 +117,10 @@ class Cell:
         dump(os.path.join(d, "fx.json"), {"id": 1, "krw_per_usd": D("1400.000000")})
         for stem in ["gateway-records"] + ["gateway-records-before"] * (self.name == "gw-replaced"):
             with open(os.path.join(d, stem + ".jsonl"), "w") as f:
-                f.write("".join(map(gateway_record, (3, 4, 5))))
-            dump(os.path.join(d, stem + "-file.json"), {"ledgerId": "L", "maxSeq": 5})
+                # The records of the cell's own requests come last, after two of requests before it.
+                f.write("".join(map(gateway_record, (3, 4), ("r-3", "r-4"))))
+                f.write("".join(gateway_record(5 + i, self.rid(i)) for i in range(self.n)))
+            dump(os.path.join(d, stem + "-file.json"), {"ledgerId": "L", "maxSeq": 4 + self.n})
         dump(os.path.join(d, "control-api-ledger.json"), self.ctl)
         dump(os.path.join(d, "invoice-lines.json"), self.lines)
         # Fields a case does not set are there and null, as an open invoice has them.
@@ -163,6 +165,16 @@ def killed():
                "ledger_after": "L"}
     c.gaps = [dict(GAP, gap_key="L:1")]
     c.inv, c.job, c.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
+    return c
+
+
+def killed_open():
+    """gw-killed as a killed gateway leaves it: no stream has a count and one has no row."""
+    c = killed()
+    c.attempts, c.ctl, c.lines = [], [], []
+    for i in range(2):
+        c.served(i, 0, 0, done=False, outcome="cut_short", accuracy="estimated", cut="upstream_aborted")
+    del c.ctl[0], c.lines[0]
     return c
 
 
@@ -225,7 +237,7 @@ def redelivered():
     c.attempts, c.ctl, c.lines = [], [], []
     for i in range(4):
         c.served(i, 5, 20)
-    c.fault = {"cursor_put_back_to": 10, "cursor_before": 14, "cursor_after": 14, "ledger_before": "L", "ledger_after": "L",
+    c.fault = {"cursor_put_back_to": 4, "cursor_before": 8, "cursor_after": 8, "ledger_before": "L", "ledger_after": "L",
                "resets_before": 0, "resets_after": 0, "conflicts_before": 0, "conflicts_after": 0}
     return c
 
@@ -397,8 +409,8 @@ class EvidenceTest(unittest.TestCase):
         self.assertNoResult(self.fresh(c), "first/settings.json: another window_from")
 
     def test_records_of_the_gateway_with_a_hole_or_no_end_are_not_whole(self):
-        r3, r4, r5 = map(gateway_record, (3, 4, 5))
-        for text in (r3 + r5, r3 + r4, r3 + r4 + r5[:20], r3 + r4 + '{"seq": 5}\n', ""):
+        r6, r7, r8 = map(gateway_record, (6, 7, 8))
+        for text in (r6 + r8, r6 + r7, r6 + r7 + r8[:20], r6 + r7 + '{"seq": 8}\n', ""):
             d = self.fresh(plain("baseline"))
             with open(os.path.join(d, "gateway-records.jsonl"), "w") as fh:
                 fh.write(text)
@@ -528,7 +540,9 @@ class ScoreCellsTest(unittest.TestCase):
 
     @mock.patch.object(score_cells, "single", lambda *a: None)
     def test_a_second_delivery_that_did_not_happen_is_not_exercised(self):
-        for change in ({"cursor_after": 13}, {"cursor_put_back_to": 11}, {"ledger_after": "M"}, {"resets_after": 1}):
+        # In the last one four records came again, but one was an earlier request's and the cell's own last came once.
+        for change in ({"cursor_after": 7}, {"cursor_put_back_to": 5}, {"ledger_after": "M"}, {"resets_after": 1},
+                       {"cursor_put_back_to": 3, "cursor_before": 7}):
             c = redelivered()
             c.fault.update(change)
             self.assertVerdict(c, "NOT_EXERCISED", "delivered a second time")
@@ -604,6 +618,12 @@ class ScoreCellsTest(unittest.TestCase):
         c = mixed()
         c.first.inv = {"status": "RECONCILED", "final": True}
         self.assertVerdict(c, "FAIL", "before the records arrived")
+
+    @mock.patch.object(score_cells, "single", lambda *a: None)
+    def test_a_line_billed_before_its_record_arrived_fails(self):
+        for c in (plain("ingest-lag"), mixed()):
+            c.first.lines = [dict(c.lines[0])]
+            self.assertVerdict(c, "FAIL", "had not arrived: " + c.lines[0]["entry_id"])
 
     def test_requests_other_than_those_sent_are_a_harness_error(self):
         c = mixed()

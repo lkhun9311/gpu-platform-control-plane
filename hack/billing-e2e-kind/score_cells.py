@@ -47,9 +47,10 @@ Registered expectations per cell:
                  One the engine still counted is billed for exactly that count.
                  A cell whose every cut was counted finalizes, and so may a running count (engine_partial), which is
                  priced as the lower bound it is.
-  redelivery     exercised only when the control API's cursor was put back inside the cell's rows and came past their end
-                 again in the same ledger file; then score.py PASS and no conflict recorded, so the second copy of every
-                 record added no row, no line and no money.
+  redelivery     exercised only when the control API's cursor had passed every record of the cell, by the gateway's own
+                 numbering, was put back before the first of them and came past the last again in the same ledger file;
+                 then score.py PASS and no conflict recorded, so the second copy of every record added no row, no line and
+                 no money.
   mixed-late     exercised only when the control API was not caught up at the first launch and every long stream was in
                  flight when its client was killed; first launch: Job failed, no line for any request of the cell,
                  invoice not final, INCOMPLETE; second launch, once the records arrived: every finished request billed at
@@ -276,6 +277,26 @@ def not_late(first, settings, fault, unexercised):
         unexercised.append("the control API was caught up at the first launch")
 
 
+def unfounded(first, reasons):
+    """A line of the first launch needs a row the control API held then; the last snapshot has the row and would hide it."""
+    held = {r["entry_id"] for r in load(first, "control-api-ledger.json")}
+    early = [l["entry_id"] for l in load(first, "invoice-lines.json") if l["entry_id"] not in held]
+    if early:
+        reasons.append("the first launch billed %d lines for records that had not arrived: %s" % (len(early), ", ".join(early[:3])))
+
+
+def delivered_twice(d, settings, at, fault):
+    """Whether the cursor had passed every record of the cell, went back before all of them and passed them all again.
+
+    A distance of n alone would also be met by the records of an earlier cell the control API was still behind on.
+    """
+    back, had, again = (fault.get(k) for k in ("cursor_put_back_to", "cursor_before", "cursor_after"))
+    rids = {a["rid"] for a in at}
+    with open(os.path.join(d, "gateway-records.jsonl")) as fh:
+        seqs = [r["seq"] for r in map(json.loads, filter(str.strip, fh)) if r["requestId"] in rids]
+    return len(seqs) >= settings["n"] and back < min(seqs) and max(seqs) <= min(had, again)
+
+
 def kept_streams(at, live, harness):
     """Every stream the harness counted in flight had content, so a kept body without any is not the one the client had."""
     served = sum(1 for a in at if a["served"])
@@ -371,6 +392,7 @@ def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercise
         harness.append(str(fault["harness_error"]))
     first = os.path.join(d, "first")
     not_late(first, settings, fault, unexercised)
+    unfounded(first, reasons)
     n_cut = fault.get("cut_streams") or 0
     live = fault.get("streams_in_flight_at_fault")
     if not isinstance(live, int) or live < n_cut:
@@ -461,6 +483,7 @@ def score_cell(d, paid=False):
     elif cell == "ingest-lag":
         first = os.path.join(d, "first")
         not_late(first, settings, fault, unexercised)
+        unfounded(first, reasons)
         fj = load(first, "job.json", {}) or {}
         finv = load(first, "invoice.json", {}) or {}
         checks["first_launch"] = {"job": fj, "final": finv.get("final"), "status": finv.get("status"),
@@ -508,7 +531,7 @@ def score_cell(d, paid=False):
         cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised, checks)
     elif cell == "redelivery":
         start, end, again = (fault.get(k) for k in ("cursor_put_back_to", "cursor_before", "cursor_after"))
-        if not (all(isinstance(v, int) for v in (start, end, again)) and end - start >= settings["n"] and again >= end
+        if not (delivered_twice(d, settings, at, fault) and again >= end
                 and fault.get("ledger_before") and fault.get("ledger_before") == fault.get("ledger_after")
                 and fault.get("resets_before") is not None and fault.get("resets_before") == fault.get("resets_after")):
             unexercised.append("the cell's records were not all delivered a second time from the same file (cursor %s, "

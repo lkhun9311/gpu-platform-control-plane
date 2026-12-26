@@ -95,7 +95,7 @@ A `FAIL` on whole evidence, or a cell that `DISAGREES`, refutes it and is publis
 
 - fewer than 8 streams were in flight or receiving tokens when the fault was due, or a stream ran to its own end;
 - the gateway did not restart in place on the same ledger file, or no stream lost its record;
-- the records were not delivered a second time from the same file, or were not late;
+- not every record of the cell was delivered a second time from the same file, or the records were not late;
 - the client did not see the requests it was to send;
 - its record lacks a file, a snapshot, a planned request or a fact that `evidence.py` declares for it, or the harness died. That is checked before anything is scored, and what is missing is named.
 

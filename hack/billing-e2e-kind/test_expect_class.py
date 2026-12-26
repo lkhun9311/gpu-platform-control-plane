@@ -212,6 +212,25 @@ class CompareTest(unittest.TestCase):
         c.lines[2]["input_tokens"] = 1
         self.assertSays(c, "DISAGREES", "A4")
 
+    def test_a_line_no_request_of_the_client_explains_disagrees(self):
+        def extra(c, **line):
+            c.ctl.append(dict(c.ctl[0], entry_id="x", request_id="not-sent", accuracy="engine_final", input_tokens=10, output_tokens=20))
+            c.lines.append(dict(c.lines[0], entry_id="x", input_tokens=10, output_tokens=20, input_usd=cells.D("0.00003"),
+                                output_usd=cells.D("0.0003"), **line))
+            return c
+        c = cells.errored()
+        c.lines.append(dict(c.lines[0], entry_id="orphan"))
+        self.assertSays(c, "DISAGREES", "A7 line orphan: no row")
+        self.assertSays(extra(cells.errored()), "DISAGREES", "of not-sent, which the client did not send")
+        # The harness's own question to the restarted gateway, once and at its row's price.
+        self.assertSays(extra(cells.killed_open()), "AGREES")
+        c = extra(cells.killed_open())
+        c.lines[-1]["output_usd"] = cells.D(1)
+        self.assertSays(c, "DISAGREES", "A7")
+        c = extra(cells.killed_open())
+        c.lines.append(dict(c.lines[-1]))
+        self.assertSays(c, "DISAGREES", "A7")
+
     def test_a_proven_window_left_open_disagrees_unless_a_gap_explains_it(self):
         c = cells.dup()
         c.inv = dict(cells.OPEN)

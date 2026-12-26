@@ -80,7 +80,9 @@ class KeptSetTest(unittest.TestCase):
         def cell(root, change=None):
             d = os.path.join(root, "redelivery")
             shutil.copytree(os.path.join(self.set, "full", "cells", "after-gap"), d)
-            fault = {"cursor_put_back_to": 1, "cursor_before": 51, "cursor_after": 51, "ledger_before": "L", "ledger_after": "L",
+            with open(os.path.join(d, "gateway-records.jsonl")) as fh:
+                last = json.loads(fh.readlines()[-1])["seq"]
+            fault = {"cursor_put_back_to": last - 50, "cursor_before": last, "cursor_after": last, "ledger_before": "L", "ledger_after": "L",
                      "resets_before": 0, "resets_after": 0, "conflicts_before": 0, "conflicts_after": 0}
             with open(os.path.join(d, "fault.json"), "w") as fh:
                 json.dump(fault, fh)

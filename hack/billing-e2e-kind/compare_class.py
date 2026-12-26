@@ -18,7 +18,10 @@ A cell AGREES when all of these hold:
   A4  every refused request is refused or free, and billed no token;
   A5  the invoice is final only if every request is exact or refused, and then its amount is the expected counts at the
       seeded price, computed here;
-  A6  the invoice is final if every request is exact or refused and no recorded gap touches its window.
+  A6  the invoice is final if every request is exact or refused and no recorded gap touches its window;
+  A7  every line belongs to a row, and that row to a request the client sent.
+      In gw-replaced and gw-killed the harness itself asks the restarted gateway for an answer until one comes, inside the
+      window, so there a line of another request is accepted when it is its own row once, at the seeded price.
 A cell whose fault destroys records that were proven (gw-replaced) may lose exact requests, but only on an invoice that is
 not final; it then reads WEAKER, which is the safe direction, and never AGREES.
 Anything else is DISAGREES.
@@ -42,6 +45,7 @@ import evidence  # noqa: E402  what a cell's record must hold before it is compa
 D = decimal.Decimal
 # The one fault that throws away records the control API had not read, so a proven count can be gone for good.
 MAY_LOSE = ("gw-replaced",)
+PROBED = ("gw-replaced", "gw-killed")
 
 
 def load(cell, name):
@@ -143,6 +147,18 @@ def compare(cell):
                     problems.append("A3 %s: no count is proven (%s), platform %s, charged %s" % (rid, q["ending"], got, charged))
             elif got not in ("refused", "free") or any(any(c) for c in charged):
                 problems.append("A4 %s: refused, platform %s, charged %s" % (rid, got, charged))
+    row_of = {r["entry_id"]: r for r in rows}
+    for entry, mine in lines_of.items():
+        row = row_of.get(entry)
+        if row is not None and row["request_id"] in sent:
+            continue
+        p = price.get(row["model"]) if row else None
+        own = p and [(row["input_tokens"], row["output_tokens"], D(row["input_tokens"]) * D(p["input_usd_per_mtok"]) / 10**6,
+                      D(row["output_tokens"]) * D(p["output_usd_per_mtok"]) / 10**6)]
+        if name not in PROBED or not own or own != [
+                (ln["input_tokens"], ln["output_tokens"], ln["input_usd"], ln["output_usd"]) for ln in mine]:
+            problems.append("A7 line %s: %s" % (entry, "no row" if row is None else "of %s, which the client did not send"
+                                                % row["request_id"]))
     unknown = want["classes"].get("unknown", 0)
     if final and (unknown or lost):
         problems.append("A5 the invoice is final with %d unknown and %d lost requests" % (unknown, len(lost)))
