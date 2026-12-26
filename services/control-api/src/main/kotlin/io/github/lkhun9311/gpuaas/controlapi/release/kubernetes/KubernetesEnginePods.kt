@@ -1,16 +1,19 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
 
-import io.fabric8.kubernetes.api.model.Container
+import io.fabric8.kubernetes.api.model.Container as PodContainer
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientException
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods
+import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.Container
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.EnginePod
-import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.Image
 import java.util.Optional
 import org.springframework.stereotype.Component
 
 /** The names the controller gives the container that serves: its own rendering's, and KServe's. */
 private val SERVING_CONTAINERS = setOf("server", "kserve-container")
+
+/** The init container that downloads a model (internal/controller/inference_modelfetch.go). */
+private const val FETCHER = "model-fetch"
 
 /** A Pod name: a DNS-1123 subdomain. */
 private val POD_NAME = Regex("[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
@@ -37,15 +40,10 @@ class KubernetesEnginePods(private val client: KubernetesClient) : EnginePods {
         } ?: return Optional.empty()
         // Found by name and not by image, because a sidecar that runs the release's image serves nobody.
         val serving = pod.spec?.containers.orEmpty().firstOrNull { it.name in SERVING_CONTAINERS }
+        val fetcher = pod.spec?.initContainers.orEmpty().firstOrNull { it.name == FETCHER }
         val started = pod.status?.containerStatuses.orEmpty().firstOrNull { it.name == serving?.name }
-        fun words(c: Container) = c.command.orEmpty() + c.args.orEmpty()
-        return Optional.of(
-            EnginePod(
-                pod.metadata.uid.orEmpty(),
-                Image(serving?.image.orEmpty(), started?.imageID.orEmpty()),
-                serving?.let(::words).orEmpty(),
-                pod.spec?.initContainers.orEmpty().flatMap(::words),
-            ),
-        )
+        fun read(c: PodContainer?, imageId: String) =
+            if (c == null) Container.NONE else Container(c.image.orEmpty(), imageId, c.command.orEmpty(), c.args.orEmpty())
+        return Optional.of(EnginePod(pod.metadata.uid.orEmpty(), read(serving, started?.imageID.orEmpty()), read(fetcher, "")))
     }
 }

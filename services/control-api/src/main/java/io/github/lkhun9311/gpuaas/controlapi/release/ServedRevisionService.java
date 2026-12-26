@@ -1,5 +1,8 @@
 package io.github.lkhun9311.gpuaas.controlapi.release;
 
+import io.github.lkhun9311.gpuaas.controlapi.release.EngineCommandLine.Fetched;
+import io.github.lkhun9311.gpuaas.controlapi.release.EngineCommandLine.Grammar;
+import io.github.lkhun9311.gpuaas.controlapi.release.EngineCommandLine.Started;
 import io.github.lkhun9311.gpuaas.controlapi.release.ServedCheck.Verdict;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.EnginePod;
@@ -26,14 +29,6 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class ServedRevisionService implements ServedRevisionUseCase {
-
-    private static final String REVISION_FLAG = "--revision";
-
-    /** The controller's model fetcher takes it (internal/controller/inference_modelfetch.go). */
-    private static final String MANIFEST_FLAG = "--manifest-sha256";
-
-    /** Where the fetcher writes the model, which is what the engine then has to load. */
-    private static final String DIRECTORY_FLAG = "--dir";
 
     private final ModelReleaseUseCase releases;
     private final InferenceDeployments deployments;
@@ -113,15 +108,25 @@ public class ServedRevisionService implements ServedRevisionUseCase {
     }
 
     private Judged judge(DeploymentState state, ServedModels.Replica r) {
-        ModelRelease want = state.spec();
         EnginePod pod = pods.find(state.namespace(), r.pod()).filter(p -> p.uid().equals(r.podUid())).orElse(null);
-        List<String> arguments = pod == null ? List.of() : pod.arguments();
-        List<String> pinned = values(arguments, REVISION_FLAG);
-        String revision = !r.revision().isEmpty() ? r.revision() : String.join(",", pinned.stream().distinct().toList());
-        EnginePods.Image image = pod == null ? new EnginePods.Image("", "") : pod.serving();
-        Finding f = finding(state, r, pod, pinned, image);
+        EnginePods.Container serving = pod == null ? EnginePods.Container.NONE : pod.serving();
+        Started started = started(state, serving);
+        String revision = !r.revision().isEmpty() ? r.revision() : started.revision();
+        Finding f = finding(state, r, pod, started);
         return new Judged(f.verdict(), new ServedReplica(r.pod(), r.podUid(), f.verdict() == Verdict.MATCHES, f.reason(),
-                r.artifact(), revision, image.name(), image.id()));
+                r.artifact(), revision, serving.image(), serving.imageId()));
+    }
+
+    /** What the serving container was started with, by the grammar the controller rendered this deployment's engine in. */
+    private static Started started(DeploymentState state, EnginePods.Container serving) {
+        if (!state.hasEngine()) {
+            return EngineCommandLine.started(Grammar.GENERIC, serving.command(), serving.arguments());
+        }
+        // The CRD requires a revision of a vLLM engine, so one without it is another engine, which has no grammar here.
+        if (state.spec().modelRevision().isEmpty()) {
+            return new Started("", "", "", "its engine is not one whose command line this service reads");
+        }
+        return EngineCommandLine.started(Grammar.VLLM, serving.command(), serving.arguments());
     }
 
     private record Finding(Verdict verdict, String reason) {
@@ -134,10 +139,9 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         }
     }
 
-    private Finding finding(DeploymentState state, ServedModels.Replica r, EnginePod pod, List<String> pinned,
-            EnginePods.Image image) {
+    private Finding finding(DeploymentState state, ServedModels.Replica r, EnginePod pod, Started started) {
         ModelRelease want = state.spec();
-        // The controller hands an engine the repository of an hf:// address without the scheme.
+        // The controller hands a vLLM engine the repository of an hf:// address without the scheme.
         List<String> addresses = List.of(want.storageUri(), withoutHubScheme(want.storageUri()));
         // A model the platform downloads is held to its manifest and loaded from a directory, which has no revision.
         String wantRevision = state.digestPinned() ? "" : want.modelRevision();
@@ -147,40 +151,47 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         if (r.answered() && !wantRevision.isEmpty() && !r.revision().isEmpty() && !r.revision().equals(wantRevision)) {
             return Finding.mismatch("the engine serves revision " + r.revision() + ", not " + wantRevision);
         }
-        if (pod != null) {
-            if (!image.name().equals(want.image())) {
-                return Finding.mismatch("its Pod runs image " + image.name() + ", not " + want.image());
+        if (pod == null) {
+            return Finding.unproven(r.answered() ? "its Pod is gone or was replaced" : unanswered(r));
+        }
+        if (!pod.serving().image().equals(want.image())) {
+            return Finding.mismatch("its Pod runs image " + pod.serving().image() + ", not " + want.image());
+        }
+        String wantAddress = state.hasEngine() ? withoutHubScheme(want.storageUri()) : want.storageUri();
+        if (state.digestPinned()) {
+            // The manifest says what was downloaded, and the directory in both command lines ties that to the engine.
+            Fetched fetched = EngineCommandLine.fetched(pod.fetcher().command(), pod.fetcher().arguments());
+            if (!fetched.unplaced().isEmpty()) {
+                return Finding.unproven("its downloader's command line cannot be read: " + fetched.unplaced());
             }
-            // Where the platform downloads the model, its downloader is the one container given the address.
-            List<String> given = state.digestPinned() ? pod.initArguments() : pod.arguments();
-            if (given.stream().noneMatch(a -> addresses.contains(a) || addresses.contains(afterEquals(a)))) {
-                return Finding.mismatch("its Pod was not started with " + want.storageUri());
+            if (!fetched.uri().equals(want.storageUri())) {
+                return Finding.mismatch("its Pod downloaded " + fetched.uri() + ", not " + want.storageUri());
             }
-            // The files at one address can change with only the digest saying so, and the engine names just the directory.
-            if (state.digestPinned() && !values(given, MANIFEST_FLAG).equals(List.of(state.manifestSha256()))) {
-                return Finding.mismatch("its Pod was not started with manifest " + state.manifestSha256());
+            if (!fetched.manifestSha256().equals(state.manifestSha256())) {
+                return Finding.mismatch("its Pod downloaded manifest " + fetched.manifestSha256() + ", not " + state.manifestSha256());
             }
-            // The manifest says what was downloaded, and only the engine's own directory says that this is what it loaded.
-            List<String> fetched = values(given, DIRECTORY_FLAG);
-            if (state.digestPinned() && (fetched.isEmpty() || !pod.arguments().containsAll(fetched))) {
-                return Finding.mismatch("its engine was not started with the directory the model was downloaded to");
+            wantAddress = fetched.directory();
+            if (r.answered() && !r.artifact().isEmpty() && !r.artifact().equals(state.modelName()) && !r.artifact().equals(wantAddress)) {
+                return Finding.mismatch("the engine serves " + r.artifact() + ", not the downloaded " + wantAddress);
             }
-            if (r.answered() && state.digestPinned() && !r.artifact().isEmpty() && !r.artifact().equals(state.modelName())
-                    && !fetched.contains(r.artifact())) {
-                return Finding.mismatch("the engine serves " + r.artifact() + ", not the downloaded " + String.join(",", fetched));
-            }
-            if (!wantRevision.isEmpty() && pinned.stream().anyMatch(v -> !v.equals(wantRevision))) {
-                return Finding.mismatch("its Pod was started with revision " + String.join(",", pinned) + ", not " + wantRevision);
-            }
+        }
+        if (!started.unplaced().isEmpty()) {
+            return Finding.unproven("its command line cannot be read: " + started.unplaced());
+        }
+        if (!started.address().equals(wantAddress)) {
+            return Finding.mismatch("its engine was started with model " + started.address() + ", not " + wantAddress);
+        }
+        if (!started.servedName().equals(state.modelName())) {
+            return Finding.mismatch("its engine was started to serve " + started.servedName() + ", not " + state.modelName());
+        }
+        if (!wantRevision.isEmpty() && !started.revision().isEmpty() && !started.revision().equals(wantRevision)) {
+            return Finding.mismatch("its engine was started with revision " + started.revision() + ", not " + wantRevision);
         }
         if (!r.answered()) {
-            return Finding.unproven("the engine did not say what it serves (" + r.reason() + ")");
+            return Finding.unproven(unanswered(r));
         }
-        if (pod == null) {
-            return Finding.unproven("its Pod is gone or was replaced");
-        }
-        if (!wantRevision.isEmpty() && r.revision().isEmpty() && pinned.isEmpty()) {
-            return Finding.unproven("neither the engine nor its command line names a revision");
+        if (!wantRevision.isEmpty() && started.revision().isEmpty()) {
+            return Finding.unproven("its command line names no revision");
         }
         if (!state.digestPinned() && r.artifact().startsWith("/") && !addresses.contains(r.artifact())) {
             return Finding.unproven("the engine loaded the directory " + r.artifact() + ", and no manifest says what is in it");
@@ -189,12 +200,16 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             return Finding.unproven("the engine gives its served name where the address it loaded belongs");
         }
         // A pinned download records the revision its files were copied from, so naming that one contradicts nothing.
-        Optional<String> unasked = Stream.concat(Stream.of(r.revision()), pinned.stream())
+        Optional<String> unasked = Stream.of(r.revision(), started.revision())
                 .filter(v -> wantRevision.isEmpty() && !v.isEmpty() && !v.equals(want.modelRevision())).findFirst();
         if (unasked.isPresent()) {
             return Finding.unproven("it names revision " + unasked.get() + ", which the release does not");
         }
         return new Finding(Verdict.MATCHES, "");
+    }
+
+    private static String unanswered(ServedModels.Replica r) {
+        return "the engine did not say what it serves (" + r.reason() + ")";
     }
 
     /**
@@ -209,24 +224,5 @@ public class ServedRevisionService implements ServedRevisionUseCase {
 
     private static String withoutHubScheme(String uri) {
         return uri.startsWith("hf://") ? uri.substring("hf://".length()) : uri;
-    }
-
-    private static String afterEquals(String argument) {
-        int at = argument.indexOf('=');
-        return at < 0 ? argument : argument.substring(at + 1);
-    }
-
-    /** Every value given to a flag, in either of the forms a command line allows. */
-    private static List<String> values(List<String> arguments, String flag) {
-        List<String> out = new ArrayList<>();
-        for (int i = 0; i < arguments.size(); i++) {
-            String a = arguments.get(i);
-            if (a.startsWith(flag + "=")) {
-                out.add(afterEquals(a));
-            } else if (a.equals(flag) && i + 1 < arguments.size()) {
-                out.add(arguments.get(i + 1));
-            }
-        }
-        return out;
     }
 }

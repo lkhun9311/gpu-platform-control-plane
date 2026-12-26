@@ -248,28 +248,56 @@ class ServedRevisionTest : PostgresTest() {
             replica(pod, artifact = "org/model", args = listOf("org/model", "--served-model-name=chat", *flags))
         vllm("chat-a", "--revision=$want", "--tokenizer-revision=$want")
         vllm("chat-b", "--revision", old)
-        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was started with revision $old")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was started with revision $old")
 
         vllm("chat-b")
-        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: neither the engine nor its command line names a revision")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: its command line names no revision")
 
         vllm("chat-b", "--revision=$want")
         val e = follow()
         assertThat(e.states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
         assertThat(e.last.served.replicasList.map { it.modelRevision }).containsExactly(want, want)
 
-        replica("chat-b", artifact = "org/model", args = listOf("org/model", "--revision=$want"), revision = old)
+        replica("chat-b", artifact = "org/model", args = listOf("org/model", "--served-model-name=chat", "--revision=$want"), revision = old)
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves revision $old")
     }
 
     /** Triton's frontend and others name nothing there, and the command line the Pod was started with is the evidence. */
     @Test
     fun anEngineThatNamesNoAddressIsHeldToItsPodsCommandLine() {
-        replica("chat-b", artifact = "", args = listOf("--uri=$OLD"))
-        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with $R1")
+        replica("chat-b", artifact = "", args = listOf("--model", "chat", "--model-path", OLD))
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was started with model $OLD")
 
-        replica("chat-b", artifact = "", args = listOf("--uri=$R1"))
+        replica("chat-b", artifact = "")
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+    }
+
+    /** The new address in any other place, here the served name, says nothing about what a stale engine loaded. */
+    @Test
+    fun theNewAddressAsAServedNameDoesNotVouchForAnEngineOnTheOldOne() {
+        val want = "a".repeat(40)
+        cluster.editSpec {
+            it["model"] = mutableMapOf("name" to "org/new", "storageUri" to "hf://org/new")
+            it["engine"] = mutableMapOf("vllm" to mutableMapOf("modelRevision" to want))
+        }
+        ready(2)
+        answer = { it["model"] = "org/new" }
+        fun vllm(pod: String, model: String, name: String = "org/new") =
+            replica(pod, artifact = "", args = listOf(model, "--served-model-name=$name", "--revision=$want"))
+        vllm("chat-a", "org/new")
+        vllm("chat-b", "org/old")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was started with model org/old, not org/new")
+        vllm("chat-b", "org/new", name = "org/old")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was started to serve org/old, not org/new")
+        replica("chat-b", artifact = "", args = listOf("org/new", "--served-model-name=org/new", "--revision=$want", "--config=x.yaml"))
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: its command line cannot be read")
+        vllm("chat-b", "org/new")
+        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+
+        // An engine this service has no grammar for proves nothing by its command line.
+        cluster.editSpec { it["engine"] = mutableMapOf("triton" to mapOf<String, Any?>()) }
+        ready(2)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "is not one whose command line this service reads")
     }
 
     /** SGLang repeats the served name, and vLLM names a repository there that can be the one before, spelled the same. */
@@ -286,21 +314,26 @@ class ServedRevisionTest : PostgresTest() {
         val old = "d".repeat(64)
         cluster.editSpec { (it["model"] as MutableMap<String, Any?>)["manifestSHA256"] = want }
         ready(2)
+        fun pinned(directory: String) = listOf("--model", "chat", "--model-path", directory)
         fun fetched(pod: String, digest: String) =
-            replica(pod, artifact = "/model", args = listOf("/model"), init = listOf("--uri=$R1", "--manifest-sha256=$digest", "--dir=/model"))
+            replica(pod, artifact = "/model", args = pinned("/model"), init = listOf("--uri=$R1", "--manifest-sha256=$digest", "--dir=/model"))
         fetched("chat-a", want)
         fetched("chat-b", old)
-        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with manifest $want")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod downloaded manifest $old, not $want")
 
         fetched("chat-b", want)
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
         assertThat(follow().last.served.getReplicas(0).storageUri).isEqualTo("/model")
 
         val init = listOf("--uri=$R1", "--manifest-sha256=$want", "--dir=/model")
-        replica("chat-b", artifact = "/old-model", args = listOf("/model"), init = init)
+        replica("chat-b", artifact = "/model", args = pinned("/model"), init = listOf("--uri=$OLD") + init.drop(1))
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod downloaded $OLD, not $R1")
+        replica("chat-b", artifact = "/model", args = pinned("/model"))
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: its downloader's command line cannot be read")
+        replica("chat-b", artifact = "/old-model", args = pinned("/model"), init = init)
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves /old-model")
-        replica("chat-b", artifact = "", args = listOf("/old-model"), init = init)
-        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was not started with the directory")
+        replica("chat-b", artifact = "", args = pinned("/old-model"), init = init)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was started with model /old-model, not /model")
     }
 
     /** Without a manifest nobody held the directory's files to anything, so its name is no evidence of the release. */
@@ -315,14 +348,14 @@ class ServedRevisionTest : PostgresTest() {
     fun aRevisionTheReleaseDoesNotNameIsUnverified() {
         replica("chat-b", revision = "abc")
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: it names revision abc")
-        replica("chat-b", args = listOf("--model-path", R1, "--revision=def"))
+        replica("chat-b", args = listOf("--model=chat", "--model-path", R1, "--revision=def"))
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: it names revision def")
     }
 
     /** The old Pod of a surge rollout still answers while it drains, and no Deployment count includes it. */
     @Test
     fun anOldReplicaThatIsStillDrainingKeepsTheReleaseOutOfReady() {
-        replica("chat-old", artifact = OLD, args = listOf("--model-path", OLD))
+        replica("chat-old", artifact = OLD, args = listOf("--model=chat", "--model-path", OLD))
         replicas["chat-old"]!!["draining"] = true
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-old (being deleted): the engine serves $OLD")
 

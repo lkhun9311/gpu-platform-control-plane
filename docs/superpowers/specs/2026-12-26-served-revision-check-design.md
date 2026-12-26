@@ -104,12 +104,19 @@ So two witnesses are compared, and both must agree:
 
 | Field of the release | The engine, through the gateway | Its Pod, by the UID the gateway named |
 |---|---|---|
-| model name | `id` must be listed | |
-| `spec.model.storageUri` | `root`, when it is an address | an argument of the serving container must be it (`hf://` removed, as the controller renders it); of the fetcher, when the platform downloads the model |
-| `spec.model.manifestSHA256` | `root` must be the directory the fetcher wrote | the fetcher's `--manifest-sha256`, and its `--dir` among the engine's arguments |
-| `modelRevision` | `revision`, when the engine sends one | `--revision`, when given |
+| model name | `id` must be listed | the served name on the engine's command line |
+| `spec.model.storageUri` | `root`, when it is an address | the model on the engine's command line, without `hf://` for a rendered engine; the fetcher's `--uri`, when the platform downloads the model |
+| `spec.model.manifestSHA256` | `root` must be the directory the fetcher wrote | the fetcher's `--manifest-sha256`, and its `--dir` as the engine's model |
+| `modelRevision` | `revision`, when the engine sends one | `--revision` |
 | `spec.image` | | the image of the serving container, found by its name |
 
+- A command line is read by the grammar of the engine the controller renders (`EngineCommandLine`), into the model, the
+  revision and the served name, and only these three are compared.
+  A string that appears somewhere else on the line is no evidence: `--model` is the model for vLLM and the served name for
+  the generic container.
+  A repeated flag, a flag the controller does not render, a shortened one, a word with no flag, a reference to the
+  environment, or a command of its own leaves the line unread, and the replica is `UNVERIFIED`.
+  A test reads the controller's own goldens and flags, so a flag added there and not here fails.
 - A `root` that is only the served name is `UNVERIFIED`: SGLang always gives that, and a served name can also be the
   repository of the release before.
   An engine that gives no `root` is held to its Pod's command line.
@@ -117,7 +124,7 @@ So two witnesses are compared, and both must agree:
 - A revision that the engine or its Pod names and the release does not is `UNVERIFIED`.
 - With `spec.model.manifestSHA256` the engine loads a directory whose files were held to the manifest, so the revision is a
   record and is not compared.
-- A release with a revision that neither witness names is `UNVERIFIED`.
+- A release with a revision that the command line does not name is `UNVERIFIED`.
 - The image ID is reported and not compared, because a release names an image and not its ID.
 
 `revision` in the model list is this platform's addition; the stub sends it when it is started with `--revision`.
@@ -162,7 +169,7 @@ That is on purpose, and it is the one change an existing client notices.
   caught.
 - Several deployments can serve one model; the check covers the released one and says nothing about the share of requests
   it gets.
-- `engine.triton` has its own `modelRevision`, which a release does not carry and the check does not compare.
+- `engine.triton` has no grammar here and its `modelRevision` is not part of a release, so a Triton replica is `UNVERIFIED`.
 - On the KServe backend the Pod's arguments are written by KServe; the comparison was not run there.
 - `CreateRelease` still accepts a release on a deployment that is Ready and unverified; rollback targets proven healthy are
   #1016.
@@ -171,6 +178,8 @@ That is on purpose, and it is the one change an existing client notices.
   The handler takes the key out of the message first, into a type that prints none, so only the handler's first lines hold
   a message that could show it.
 - 16 tenants with hanging engines can still take every slot of one gateway for up to 8 s.
+- The image's entry point and the values of its environment are not read, so an image that starts another program under
+  the rendered arguments is not caught.
 - An address over 512 bytes never reaches `READY`.
 - A Pod that is neither ready nor being deleted is not asked.
 
@@ -189,6 +198,7 @@ Mutations, each made by hand, run and reverted:
 | `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, manifest digest, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 22 of 22 red |
 | the same specs, after the security review | one check per tenant, the bound on all tenants, the turn given back, draining Pods asked, draining told, long address, long revision | 7 of 7 red |
 | `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler, served name in place of an address, the engine's directory in its answer and on its command line | 14 of 14 red |
+| `EngineCommandLineTest` and `ServedRevisionTest`, after the push review | model, revision and served name each not compared; model, served name and repeated flag misread; unknown flag, own command, environment (twice) and late bare word accepted; unread line accepted; engine without a grammar; downloader's address and unread line | 14 of 14 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.

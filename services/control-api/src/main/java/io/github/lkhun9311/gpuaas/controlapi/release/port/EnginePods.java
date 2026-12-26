@@ -14,15 +14,15 @@ public interface EnginePods {
     /**
      * The parts of a Pod that cannot change while its containers live, apart from the image, whose change restarts them.
      *
-     * @param serving the serving container, found by its name; no name and no ID when the Pod has none
-     * @param arguments every command word and argument of the serving container
-     * @param initArguments the same of the init containers, which is where a model's downloader runs
+     * @param serving the serving container, found by its name; one with nothing set when the Pod has none
+     * @param fetcher the init container that downloads the model, found by its name; one with nothing set likewise
      */
-    record EnginePod(String uid, Image serving, List<String> arguments, List<String> initArguments) {
+    record EnginePod(String uid, Container serving, Container fetcher) {
     }
 
-    /** @param id what the kubelet reports it started, or empty before it has */
-    record Image(String name, String id) {
+    /** @param imageId what the kubelet reports it started, or empty before it has */
+    record Container(String image, String imageId, List<String> command, List<String> arguments) {
+        public static final Container NONE = new Container("", "", List.of(), List.of());
     }
 
     class NotReadableException extends RuntimeException {
