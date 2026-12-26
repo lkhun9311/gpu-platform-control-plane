@@ -408,7 +408,7 @@ type InferenceEngine struct {
 	// capacityPolicy is what a Surge rollout does when there is no room for the extra engine: Wait or ReplaceOne.
 	// Wait, and an absent capacityPolicy, keeps every old engine and waits for room.
 	// ReplaceOne lets the rollout stop one old engine at a time so that its GPU goes to the new one, and so serves with one engine fewer until the new one is Ready.
-	// It acts only once the cluster has refused the new engine a place for 30 s, and only where every old engine's node, and the quota that refused it, could then take the new one.
+	// It acts only once the cluster has refused the new engine a place for 30 s, and only where what an old engine frees is shown to be enough for all the new one asks for, on the node and under every quota.
 	// It refuses replicasOwner External, whose autoscaler could change the count while an engine is being given up.
 	// It never stops an engine of a deployment with fewer than two replicas; rollout Recreate is how a spec accepts serving nothing during a rollout.
 	// Under either value the CapacityBlocked condition is True while a new engine has no room.

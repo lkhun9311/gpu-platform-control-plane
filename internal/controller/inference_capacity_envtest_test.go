@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -143,7 +142,8 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		GinkgoHelper()
 		var node corev1.Node
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: nodeName}, &node)).To(Succeed())
-		gpus := corev1.ResourceList{nvidiaGPUResource: *resource.NewQuantity(n, resource.DecimalSI)}
+		gpus := corev1.ResourceList{nvidiaGPUResource: *resource.NewQuantity(n, resource.DecimalSI),
+			corev1.ResourceMemory: resource.MustParse("64Gi"), corev1.ResourcePods: resource.MustParse("110")}
 		node.Status.Capacity, node.Status.Allocatable = gpus, gpus
 		Expect(k8sClient.Status().Update(ctx, &node)).To(Succeed())
 	}
@@ -182,6 +182,17 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 			Message:            `pods "chat-x" is forbidden: exceeded quota: gpu, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1`,
 			LastTransitionTime: metav1.Now()}}
 		Expect(k8sClient.Status().Update(ctx, rs)).To(Succeed())
+	}
+
+	// quota writes the status too, because no quota controller runs here; it is made after the Pods it would have refused.
+	quota := func(limit string) {
+		GinkgoHelper()
+		q := &corev1.ResourceQuota{Name: "gpu", Namespace: ns}
+		Expect(k8sClient.Create(ctx, q)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, q)).To(Succeed()) })
+		q.Status.Hard = corev1.ResourceList{"requests.nvidia.com/gpu": resource.MustParse(limit), "services": resource.MustParse("0")}
+		q.Status.Used = corev1.ResourceList{"requests.nvidia.com/gpu": resource.MustParse("2"), "services": resource.MustParse("1")}
+		Expect(k8sClient.Status().Update(ctx, q)).To(Succeed())
 	}
 
 	BeforeEach(func() {
@@ -266,6 +277,11 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(maxUnavailable()).To(Equal("50%"))
 		Expect(condition(blocked).Message).To(ContainSubstring("replacing one old engine at a time"))
 
+		// The Deployment controller stops one old engine, and the scheduler gives its GPU to the new one.
+		var engines corev1.PodList
+		Expect(k8sClient.List(ctx, &engines, client.InNamespace(ns), client.MatchingLabels{appsv1.DefaultDeploymentUniqueLabelKey: "old"})).To(Succeed())
+		Expect(engines.Items).To(HaveLen(2))
+		Expect(k8sClient.Delete(ctx, &engines.Items[0], client.GracePeriodSeconds(0))).To(Succeed())
 		bind(fresh)
 		observed(2, 1, 1)
 		look()
@@ -323,7 +339,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
 	})
 
-	// Mutation that turns the first entry red: drop the target check from applyCapacityPolicy; the second: the node check from whyKeepOldEngines.
+	// Mutation that turns the first entry red: drop the target check from applyCapacityPolicy; the second: the nodeAdmits check from nodeShort.
 	DescribeTable("keeps the old engine under ReplaceOne", func(replicas int32, why string, before func()) {
 		setGPUs(int64(replicas))
 		running(object("triton", int64(replicas), map[string]any{"capacityPolicy": "ReplaceOne"}), replicas)
@@ -416,58 +432,34 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Pending"))
 	})
 
-	// A quota that fits what runs gives its room to the new engine, and one lowered below it does not.
-	// Mutations that turn an entry red: skip quotaStaysFull, or drop any one check inside it.
-	DescribeTable("gives up an engine only for a quota that would then take the new one", func(limit int64, queue metav1.ConditionStatus, want, why string) {
-		setGPUs(3)
-		kueue := queue != ""
-		if kueue {
-			Expect(k8sClient.Create(ctx, &platformv1.GPUQuotaPolicy{Name: "capacity-rollout", Spec: platformv1.GPUQuotaPolicySpec{
-				Tenant: "capacity", TargetNamespace: ns, GPUClass: "a10g", TrainingQuota: true, Limits: platformv1.GPUQuotaLimits{GPUCount: 2}}})).To(Succeed())
-			DeferCleanup(func() {
-				Expect(k8sClient.DeleteAllOf(ctx, &platformv1.GPUQuotaPolicy{})).To(Succeed())
-				Expect(k8sClient.DeleteAllOf(ctx, &kueuev1beta1.LocalQueue{}, client.InNamespace(ns))).To(Succeed())
-				Expect(k8sClient.Delete(ctx, &kueuev1beta1.ClusterQueue{Name: "gpu-capacity"})).To(Succeed())
-			})
-			quota := kueuev1beta1.ResourceQuota{Name: nvidiaGPUResource, NominalQuota: *resource.NewQuantity(limit, resource.DecimalSI)}
-			cq := &kueuev1beta1.ClusterQueue{Name: "gpu-capacity", Spec: kueuev1beta1.ClusterQueueSpec{ResourceGroups: []kueuev1beta1.ResourceGroup{{
-				CoveredResources: []corev1.ResourceName{nvidiaGPUResource},
-				Flavors:          []kueuev1beta1.FlavorQuotas{{Name: "gpu", Resources: []kueuev1beta1.ResourceQuota{quota}}}}}}}
-			Expect(k8sClient.Create(ctx, cq)).To(Succeed())
-			cq.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.ClusterQueueActive, Status: queue, Reason: "Ready", LastTransitionTime: metav1.Now()}}
-			cq.Status.FlavorsReservation = []kueuev1beta1.FlavorUsage{{Name: "gpu", Resources: []kueuev1beta1.ResourceUsage{{Name: nvidiaGPUResource, Total: resource.MustParse("2")}}}}
-			Expect(k8sClient.Status().Update(ctx, cq)).To(Succeed())
-			Expect(k8sClient.Create(ctx, &kueuev1beta1.LocalQueue{Name: "gpu-capacity", Namespace: ns,
-				Spec: kueuev1beta1.LocalQueueSpec{ClusterQueue: "gpu-capacity"}})).To(Succeed())
-		}
+	// The table in inference_capacity_room_test.go has every resource; these run the same rule against a real API server.
+	// Mutation that turns the entries expecting 0 red: return "" from whyNoRoomWithoutOne at once.
+	DescribeTable("gives up an engine only where that is shown to make room", func(want, why string, refuse func(rs *appsv1.ReplicaSet)) {
+		setGPUs(2)
 		running(object("triton", 2, map[string]any{"capacityPolicy": "ReplaceOne"}), 2)
 		release("triton")
 		look()
-		rs := replicaSet("new")
-		if kueue {
-			engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
-			observed(3, 1, 2)
-		} else {
-			// No quota controller runs here, so its status is written, and only after the Pods it would have refused.
-			q := &corev1.ResourceQuota{Name: "gpu", Namespace: ns}
-			Expect(k8sClient.Create(ctx, q)).To(Succeed())
-			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, q)).To(Succeed()) })
-			q.Status.Hard = corev1.ResourceList{"requests.nvidia.com/gpu": *resource.NewQuantity(limit, resource.DecimalSI), "services": resource.MustParse("0")}
-			q.Status.Used = corev1.ResourceList{"requests.nvidia.com/gpu": resource.MustParse("2"), "services": resource.MustParse("1")}
-			Expect(k8sClient.Status().Update(ctx, q)).To(Succeed())
-			overQuota(rs)
-			observed(2, 0, 2)
-		}
+		refuse(replicaSet("new"))
+		observed(3, 1, 2)
 		ahead = time.Minute
 		look()
 		Expect(condition(blocked).Message).To(ContainSubstring(why))
 		Expect(maxUnavailable()).To(Equal(want))
 	},
-		Entry("a ResourceQuota that fits what runs", int64(2), metav1.ConditionStatus(""), "50%", "replacing one old engine at a time"),
-		Entry("a ResourceQuota lowered below it", int64(1), metav1.ConditionStatus(""), "0", "ResourceQuota gpu would still be over its requests.nvidia.com/gpu"),
-		Entry("a queue that fits what runs", int64(2), metav1.ConditionTrue, "50%", "replacing one old engine at a time"),
-		Entry("a queue lowered below it", int64(1), metav1.ConditionTrue, "0", "the ClusterQueue gpu-capacity would still be over its GPUs"),
-		Entry("a queue that is stopped", int64(2), metav1.ConditionFalse, "0", "the ClusterQueue gpu-capacity admits nothing"),
+		Entry("a node with the memory for it", "50%", "replacing one old engine at a time", func(rs *appsv1.ReplicaSet) { refused(engine(rs)) }),
+		Entry("a node without the memory for it", "0", "an old engine's node would still be short of memory", func(rs *appsv1.ReplicaSet) {
+			rs.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory] = resource.MustParse("60Gi")
+			rs.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory] = resource.MustParse("60Gi")
+			refused(engine(rs))
+		}),
+		Entry("a ResourceQuota that fits what runs", "50%", "replacing one old engine at a time", func(rs *appsv1.ReplicaSet) {
+			quota("2")
+			overQuota(rs)
+		}),
+		Entry("a ResourceQuota lowered below it", "0", "ResourceQuota gpu would still be short of requests.nvidia.com/gpu", func(rs *appsv1.ReplicaSet) {
+			quota("1")
+			overQuota(rs)
+		}),
 	)
 
 	It("refuses ReplaceOne where an outside autoscaler owns the count", func() {

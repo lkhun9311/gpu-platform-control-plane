@@ -62,6 +62,8 @@ type capacityBlock struct {
 	proven bool
 	// since is when the refusal began; zero for a prediction.
 	since time.Time
+	// pod is the engine that was refused; nil when a quota kept it from being created, and for a prediction.
+	pod *corev1.Pod
 }
 
 // engineRollout is what the cluster shows of one Deployment's engines at one moment.
@@ -167,7 +169,7 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 		}
 		if slices.ContainsFunc(p.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return strings.HasPrefix(g.Name, kueueGatePrefix) }) {
 			if since := p.CreationTimestamp.Time; now.Sub(since) >= quotaGateSettle {
-				add(&capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since,
+				add(&capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since, pod: p,
 					message: "Kueue has not admitted the new engine to the namespace's queue"})
 			}
 			continue
@@ -177,7 +179,7 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 			if strings.Contains(c.Message, "Insufficient "+string(nvidiaGPUResource)) {
 				reason = capacityReasonNoSpareGPU
 			}
-			add(&capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time,
+			add(&capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time, pod: p,
 				message: "the scheduler finds no place for the new engine: " + c.Message})
 		}
 	}
@@ -196,7 +198,6 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 }
 
 // whyKeepOldEngines says why no old engine may be given up now, or returns "" when any one of them may.
-// Every old engine has to pass, because the Deployment controller chooses which one goes.
 func (r *InferenceDeploymentReconciler) whyKeepOldEngines(ctx context.Context, ns string, tmpl *corev1.PodTemplateSpec, ro *engineRollout) (string, error) {
 	if ro.at.Sub(ro.block.since) < replaceOneAfter {
 		return fmt.Sprintf("an old engine is given up only after %s without room", replaceOneAfter), nil
@@ -204,26 +205,7 @@ func (r *InferenceDeploymentReconciler) whyKeepOldEngines(ctx context.Context, n
 	if _, starting := ro.starting(); starting {
 		return "a new engine is still starting", nil
 	}
-	want := &corev1.Pod{Labels: tmpl.Labels, Spec: tmpl.Spec}
-	need := gpumeter.EffectiveGPURequest(want, nvidiaGPUResource)
-	placed := 0
-	for i := range ro.old {
-		p := &ro.old[i]
-		if p.Spec.NodeName == "" {
-			continue
-		}
-		placed++
-		var node corev1.Node
-		if err := r.Get(ctx, types.NamespacedName{Name: p.Spec.NodeName}, &node); err != nil && !apierrors.IsNotFound(err) {
-			return "", fmt.Errorf("get node %s: %w", p.Spec.NodeName, err)
-		} else if err != nil || !nodeAdmits(ctx, want, &node) || gpumeter.EffectiveGPURequest(p, nvidiaGPUResource) < need {
-			return "the GPU of an old engine would be no use to the new one, because its node does not take the new engine", nil
-		}
-	}
-	if placed == 0 {
-		return "no old engine holds a GPU", nil
-	}
-	return r.quotaStaysFull(ctx, ns, ro.block.reason, want, ro.old)
+	return r.whyNoRoomWithoutOne(ctx, ns, ro.block, tmpl, ro.old)
 }
 
 // starting reports whether a new engine has a place and is not Ready, and since when the longest-waiting one has had it.

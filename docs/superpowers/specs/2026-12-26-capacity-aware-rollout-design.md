@@ -62,17 +62,38 @@ A new engine that has a GPU and fails still ends in `Degraded`, also while anoth
 - `maxUnavailable` is a percentage that is one engine at the current count and none at one replica. A hand that scales the Deployment to one between two reconciles therefore cannot expose the last engine.
 - `replicasOwner: External` is refused with `ReplaceOne`. An autoscaler that raises the count between two reconciles would turn the same percentage into two engines, and a plain 1 would expose the last one.
 - It goes back to 0 once a new engine has its GPU, and is raised again only after that engine is Ready and the next one is refused.
-- Every old engine's node must take the new engine, because the Deployment controller chooses which old one goes. On a cordoned node the freed GPU would be lost to both.
-- The quota that refused the new engine must have room for it with one old engine gone. A quota lowered below what runs would otherwise take an engine and still refuse the new one.
+
+## When an old engine may go
+
+**An old engine is given up only when what it frees is shown to be enough for every resource the new one asks for, on a node that takes the new one and under every quota it has still to pass.**
+Anything that cannot be shown means wait, and the condition says what it was.
+`whyNoRoomWithoutOne` is the one place that decides, and every old engine has to pass, because the Deployment controller chooses which one goes.
+
+| Checked | What the new engine asks for | What there is |
+|---|---|---|
+| node | the refused Pod's requests, and one Pod | the old engine's node, read live, with that engine's requests given back |
+| ResourceQuota, while no Pod could be created | the template with the namespace's LimitRange defaults, raised to what the refusal states | the lower of the quota's spec and status, less its counted use |
+| Kueue, while its gate holds the Pod | what Kueue wrote into the new engine's Workload | the nominal quota of the flavor the old engine is charged to |
+
+Kueue's own numbers are used because its configuration may leave CPU and memory out.
+These are the cases that cannot be shown:
+
+- The scheduler names a reason that is not an amount, or words its message in a way the controller does not know.
+- The Pod has a required Pod affinity, a hard topology spread, a host port, a resource claim or a volume that a node may not have.
+- A quota has not been counted, or counts CPU or memory the new engine does not state.
+- Kueue has not said that quota is what the Pod waits for, as when an admission check holds it.
 
 ## What it reads, and the cost
 
-No right is added: the operator could already list Pods and watch Nodes.
+One right is added: to list LimitRanges, which `ReplaceOne` reads after a ResourceQuota's refusal.
+Without it the rollout waits and says so.
+The operator could already list Pods and watch Nodes.
 It may not watch Pods, and this change does not ask for that, because a Pod informer holds every Pod of the cluster in memory.
 
 - A converged engine costs no extra read.
 - An engine that is not Ready costs two lists in its own namespace every 10 s.
 - The prediction lists the Pods of one node at a time, for the GPU nodes that take the engine, and stops at the first spare GPU. It runs only while nobody has given or refused the engine a place, normally once or twice per rollout. With every GPU taken that is one list per such node.
+- `ReplaceOne` also reads each old engine's node and its Pods, and the namespace's quotas or Workloads, at every look while a refusal has stood for 30 s.
 
 ## Which deployments get it
 
@@ -102,6 +123,7 @@ It may not watch Pods, and this change does not ask for that, because a Pod info
 ## Evidence
 
 - `internal/controller/inference_capacity_envtest_test.go` writes what the scheduler and the Deployment controller would.
+- `internal/controller/inference_capacity_room_test.go` checks the rule for five resources against the node, Kueue and a ResourceQuota, each once enough and once not, and the cases that cannot be shown. Kueue is only checked there, against a fake client.
 - `internal/controller/inference_capacity_test.go` checks the arithmetic and the node rules.
 - `hack/triton-rollout-kind.sh` runs both real controllers over simulated GPUs and a stub server. It has not been run yet.
 - A GPU claim needs an approved paid session.
