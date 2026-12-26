@@ -68,12 +68,13 @@ class Refusals(Case):
         self.refused("by digest", **{**EKS, "OPERATOR_IMAGE": "r/controller:tag"})
 
     def test_the_paid_target_runs_only_what_is_registered(self):
-        self.refused("registered repetitions", **EKS, ARMS="N1 B1")
-        self.refused("CTRL_WINDOW", **EKS, CTRL_WINDOW="300")
+        self.refused("registered repetitions", **EKS, ARMS="H1 K1")
+        self.refused("WINDOW", **EKS, WINDOW="300")
+        self.refused("WINDOW", WINDOW="601")
         self.refused("always cleans up", **EKS, KEEP="1")
 
     def test_a_tag_that_is_not_registered_or_comes_twice_or_out_of_order_is_refused(self):
-        for arms in ("E1 E1", "E1 N1", "../../x", "E4", "E1 *"):
+        for arms in ("E1 E1", "E1 H1", "../../x", "E5", "E1 *"):
             self.refused("ARMS must be registered", ARMS=arms)
 
     def test_a_deadline_without_room_for_preparation_and_cleanup_is_refused(self):
@@ -94,24 +95,18 @@ class Registered(Case):
 
     def test_the_runner_and_the_scorer_hold_the_same_registration(self):
         self.assertEqual(tuple(self.lib("echo $STUDY_TAGS")), score.REGISTERED)
-        self.assertEqual([float(x) for x in self.lib("echo $SUSTAIN_S $RECOVER_BOUND_S $CONTROL_S $LOAD_INTERVAL_S")],
-                         [score.SUSTAIN_S, score.RECOVER_BOUND_S, score.CONTROL_S, score.INTERVAL_S])
-        steady, quiet = (float(x) for x in self.lib("echo $STEADY_S $QUIET_S"))
-        self.assertGreater(steady, score.STEADY_S)
-        self.assertGreater(quiet, score.QUIET_S)
+        self.assertEqual([float(x) for x in self.lib("echo $WINDOW_S $QUIET_S $LOAD_INTERVAL_S")], [score.WINDOW_S, score.QUIET_S, score.INTERVAL_S])
+        self.assertGreater(float(self.lib("echo $STEADY_S")[0]), score.STEADY_S)
 
-    def test_each_pair_differs_in_the_recovery_alone_and_the_order_alternates(self):
-        got = self.lib('for t in $STUDY_TAGS; do arm_recovers $t && r=on || r=off; echo "$t:$r:$(arm_rollout $t)"; done')
-        by = {x.split(":")[0]: x.split(":")[1:] for x in got}
-        order = list(by)
-        firsts = []
-        for off, on in score.PAIRS:
-            for i in "123":
-                self.assertEqual((by[off + i][0], by[on + i][0]), ("off", "on"))
-                self.assertEqual(by[off + i][1], by[on + i][1])
-                self.assertEqual(abs(order.index(off + i) - order.index(on + i)), 1)
-                firsts.append(order.index(off + i) < order.index(on + i))
-        self.assertEqual(firsts, [True, False, True] * 2)
+    def test_the_arms_come_in_blocks_and_never_twice_in_a_row(self):
+        tags = self.lib("echo $STUDY_TAGS")
+        middle = [t[0] for t in tags if t[0] in "KES"]
+        self.assertEqual([sorted(middle[i:i + 3]) for i in range(0, 12, 3)], [["E", "K", "S"]] * 4)
+        self.assertFalse([a for a, b in zip(middle, middle[1:]) if a == b])
+        got = self.lib('for a in H K E S F G; do echo "$a:$(arm_recovers $a && echo on):$(arm_rollout $a):$(arm_signals $a && echo signal):$(arm_stalls $a && echo stall)"; done')
+        self.assertEqual(got, ["H:on:Recreate::", "K::Recreate:signal:stall", "E:on:Recreate:signal:stall", "S:on:Surge:signal:stall",
+                               "F:on:Recreate:signal:", "G:on:Surge:signal:"])
+        self.assertEqual((score.STALLED, score.SURGE), (("K", "E", "S"), ("S", "G")))
 
     def test_every_wait_of_the_runner_is_in_the_budget(self):
         with open(os.path.join(HERE, "lib.sh")) as f:
@@ -120,6 +115,8 @@ class Registered(Case):
         waits = set(re.findall(r'wait_until "\$(\w+)"', SRC)) - {"wait_s"}
         self.assertEqual({w for w in waits if w not in budgets}, set())
         self.assertEqual(set(re.findall(r'set_rollout \S+(?: "\$tag"\)")? "\$(\w+)"', SRC)), {"ENGINE_START_WAIT_S", "ROLL_WAIT_S"})
+        # The two short looks at a load and at a Pod that was just deleted are among the calls.
+        self.assertEqual(set(re.findall(r'wait_until "?(\d+)', SRC)), {"20"})
 
     def test_the_fault_outlives_every_repetition(self):
         got = [int(x) for x in self.lib("for t in $STUDY_TAGS; do measure_budget_s $t; done; fault_offset_s")]
@@ -194,7 +191,8 @@ echo checked
         self.assertLess(AFTER.index("\ncheck_cluster\n"), AFTER.index("\nprepare\n"))
         # The client's own Pods live in a namespace this run made; everything else goes through the journal.
         deletes = [x.strip() for x in SRC.splitlines() if re.search(r"\bk\b.* delete ", x)]
-        self.assertTrue(all('"$RUNNER_NS" delete pod' in x for x in deletes), deletes)
+        # The one other delete is the frozen engine's Pod, by its UID.
+        self.assertEqual([x.split(" -f ")[0] for x in deletes], ['k delete --raw "/api/v1/namespaces/$NS/pods/$name"'])
         self.assertNotIn("k apply", SRC)
         self.assertNotIn("sh -c", SRC)
 
@@ -267,6 +265,58 @@ operator_runs {ask}""")
         self.assertEqual((r.returncode, r.stdout), (1, ""))
 
 
+    def test_an_engine_that_was_frozen_is_deleted_by_its_uid_before_the_next_one_is_waited_for(self):
+        body = """NS=n FROZEN="eng u-1"
+k() { case "$*" in *delete*) cat >"$OUT/body"; echo "$*" >"$OUT/path"; [[ -z "$GONE" ]] ;; *) echo "$NOW" ;; esac; }
+"""
+        r = self.bash(body + 'GONE= NOW=u-2 replace_frozen; echo "$? [$FROZEN]"')
+        self.assertEqual(r.stdout, "0 []\n", r.stderr)
+        self.assertEqual(json.loads(self.read("body"))["preconditions"], {"uid": "u-1"})
+        self.assertIn("/api/v1/namespaces/n/pods/eng", self.read("path"))
+        for i, (now, want) in enumerate((("", "0 []"), ("u-2", "0 []"), ("u-1", "1 [eng u-1]"))):
+            self.out = os.path.join(self.tmp, f"g{i}")
+            self.assertEqual(self.bash(body + f'GONE=1 NOW={now} replace_frozen; echo "$? [$FROZEN]"').stdout.strip(), want)
+
+    def test_a_new_rollout_waits_only_after_the_frozen_engine_was_replaced(self):
+        for frozen, want in (("eng u-1", ["replace", "wait"]), ("", ["wait"])):
+            self.out = os.path.join(self.tmp, "f" + frozen[-1:])
+            self.bash(f"""FROZEN="{frozen}"
+k() {{ :; }}
+replace_frozen() {{ echo replace >>"$OUT/calls"; }}
+wait_until() {{ echo wait >>"$OUT/calls"; }}
+set_rollout Recreate 600""")
+            self.assertEqual(self.calls(), want)
+
+    def test_the_engine_is_asked_where_nothing_but_the_engine_can_be_silent(self):
+        body = 'k() { echo "$*" >>"$OUT/calls"; echo pod-ip.test; }\nengine_answers eng 10 >/dev/null'
+        self.bash(body, **EKS)
+        self.assertTrue(self.calls()[0].startswith("-n serve-a exec eng -- python3 -c"), self.calls())
+        self.assertIn("http://localhost:8000/v1/chat/completions", self.read("calls"))
+        self.out = os.path.join(self.tmp, "kind")
+        self.bash(body)
+        self.assertIn("-n failover-client exec client", self.read("calls"))
+        self.assertIn("http://pod-ip.test:8090/", self.read("calls"))
+
+    def test_the_trial_freeze_stops_the_run_unless_silence_follows_an_answer(self):
+        def trial(answers):
+            self.out = tempfile.mkdtemp(dir=self.tmp)
+            r = self.bash(SESSION + f"""answers=({" ".join(answers)})
+engine_pod() {{ echo "eng u-old gpu-b"; }}
+engine_answers() {{ echo x >>"$OUT/n"; [[ "${{answers[$(($(wc -l <"$OUT/n") - 1))]}}" == y ]] && echo '{{"token": true}}' || echo '{{"token": false}}'; }}
+chg() {{ echo "$*" >>"$OUT/calls"; }}
+try_freeze""")
+            return r.returncode, self.calls()
+        self.assertEqual(trial("yny"), (0, ["freeze freeze failover eng failover-client stopper-1", "undo freeze"]))
+        self.assertEqual([trial(a)[0] for a in ("nny", "yyy", "ynn")], [1, 1, 1])
+
+    def test_the_pod_that_freezes_has_one_privilege(self):
+        got = subprocess.run(["bash", "-c", f". {HERE}/lib.sh; stopper_manifest s ns node 0"], capture_output=True, text=True, timeout=30).stdout
+        self.assertIn("hostPID: true", got)
+        for line in ("privileged: false", "allowPrivilegeEscalation: false", "capabilities: {drop: [ALL]}", "automountServiceAccountToken: false"):
+            self.assertIn(line, got)
+        for word in ("hostPath", "hostNetwork", "add:"):
+            self.assertNotIn(word, got)
+
     def test_each_node_has_one_card_and_real_ones_differ(self):
         for i, (env, a, b, rc) in enumerate((({}, "x", "x", 0), (EKS, "x", "y", 0), (EKS, "x", "x", 1), (EKS, "x\\nz", "y", 1), (EKS, "x", "", 1))):
             self.out = os.path.join(self.tmp, f"c{i}")
@@ -276,7 +326,7 @@ cards_json""", **env)
 
 
 class Cleaning(Case):
-    TAGS = "engine operator-args operator-image gateway-key quota gitops-engine exporter nodehealth-gpu-a rbac argo-operator argo-root runner-ns"
+    TAGS = "freeze engine operator-args operator-image gateway-key quota gitops-engine exporter nodehealth-gpu-a rbac argo-operator argo-root runner-ns"
 
     def clean(self, faulted="", stuck="", rc=0):
         """Runs the cleanup over a journal of every change, and returns its result and what it undid, in order."""
@@ -298,15 +348,15 @@ exit {rc}""")
         self.assertEqual(self.read("CLEANUP-INCOMPLETE"), "")
 
     def test_a_change_that_was_not_undone_fails_a_passing_run(self):
-        for stuck in ("engine", "quota", "gateway-key", "gitops-engine", "exporter", "argo-root"):
+        for stuck in ("freeze", "engine", "quota", "gateway-key", "gitops-engine", "exporter", "argo-root"):
             self.out = os.path.join(self.tmp, stuck)
             r, undone = self.clean(stuck=stuck)
-            self.assertEqual((r.returncode, len(undone)), (1, 12), stuck)
+            self.assertEqual((r.returncode, len(undone)), (1, 13), stuck)
             self.assertIn(f"not undone: {stuck}", self.read("CLEANUP-INCOMPLETE"))
 
     def test_the_fault_path_stays_whole_while_a_card_is_still_faulted(self):
         r, undone = self.clean(faulted="gpu-a (field 230)")
-        self.assertEqual((r.returncode, undone), (1, ["engine", "gateway-key", "quota", "gitops-engine", "runner-ns"]))
+        self.assertEqual((r.returncode, undone), (1, ["freeze", "engine", "gateway-key", "quota", "gitops-engine", "runner-ns"]))
         # The operator keeps the rights it needs for as long as it runs with the fault path on.
         self.assertIn("rbac", self.read("CLEANUP-INCOMPLETE"))
 
@@ -386,56 +436,79 @@ stop_watches() { trace "watches end"; }
 clock_probe() { trace clock; echo '{"offset_s": 0, "half_rtt_s": 0.1}'; }
 client() { trace load; echo '{"start": true}'; sleep 60; }
 stop_load() { trace "load end"; kill "$LOAD_PID"; LOAD_PID=""; }
-follow_recovery() { trace recover; }
-return_probe() { trace probe; }
-nap() { trace "nap $1"; }
+engine_answers() { trace "ask $1"; if [[ -e "$OUT/frozen" ]]; then echo '{"token": false}'; else echo '{"token": true}'; fi; }
+engine_at_end() { trace end; echo null; }
+freeze_state() { trace "state $1"; echo '{"stopped": 2, "running": 0}'; }
+chg() { trace "chg $1"; case "$1" in freeze) : >"$OUT/frozen"; echo '{"done": true}' ;; undo) rm -f "$OUT/frozen" ;; esac; }
+nap() { (($1 < 100)) && trace "nap $1" || trace "nap window"; }
 echo '[]' >"$OUT/questions.json"
 """
 
     def trace(self):
         return self.read("trace").splitlines()
 
-    def test_the_load_runs_from_before_the_fault_to_after_the_clear(self):
-        r = self.bash(self.STUBS + "run_rep E1")
+    def test_the_fault_comes_between_two_direct_questions_and_ends_after_the_evidence(self):
+        r = self.bash(self.STUBS + "run_rep K1")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.trace(), ["operator yes", "rollout Recreate", "watches", "clock", "load", "nap 35", "inject gpu-a 230 79", "recover",
-                                        "inject gpu-a 230 0", "probe", "load end", "clock", "watches end"])
-        m = json.loads(self.read("reps/E1/rep.json"))
-        self.assertEqual((m["complete"], m["protocol"], m["value"], m["stimulus_seen"], m["inject_ok"], m["clear_ok"], len(m["clock"])),
-                         (True, score.PROTOCOL, "79", "79", True, True, 2))
-        self.assertLessEqual({"session_nodes", "nodes_start", "nodes_end", "t_inj0", "t_inj1", "t_window_end", "t_clear0", "old_pod", "cards"}, set(m))
+        t = self.trace()
+        # The signal and the freeze are started side by side, so either can be first.
+        self.assertEqual(sorted(t[7:9]), ["chg freeze", "inject gpu-a 230 79"])
+        self.assertEqual(t[:7] + t[9:], ["operator no", "rollout Recreate", "ask eng", "watches", "clock", "load", "nap 35",
+                                         "ask eng", "nap window", "end", "state stopper-0", "load end", "clock", "watches end", "chg undo", "inject gpu-a 230 0"])
+        m = json.loads(self.read("reps/K1/rep.json"))
+        self.assertEqual([m[k] for k in ("complete", "protocol", "value", "stimulus_seen", "inject_ok", "freeze_ok", "window_s")],
+                         [True, score.PROTOCOL, "79", "79", True, True, 600])
+        self.assertEqual((m["direct_before"], m["direct_after"], m["freeze_end"]), ({"token": True}, {"token": False}, {"stopped": 2, "running": 0}))
+        self.assertLessEqual({"session_nodes", "nodes_start", "nodes_end", "t_fault0", "t_fault1", "t_window_end", "engine_end", "old_pod", "clock"}, set(m))
 
     def test_the_arms_differ_as_registered(self):
-        for tag, first, wait in (("C1", ["operator no", "rollout Recreate"], "nap 601"), ("D1", ["operator no", "rollout Surge"], "nap 601"),
-                                 ("S1", ["operator yes", "rollout Surge"], "recover"), ("N1", ["operator yes", "rollout Recreate"], "nap 130")):
+        for tag, first, stall, inject in (("K1", ["operator no", "rollout Recreate"], True, True), ("E1", ["operator yes", "rollout Recreate"], True, True),
+                                          ("S1", ["operator yes", "rollout Surge"], True, True), ("F1", ["operator yes", "rollout Recreate"], False, True),
+                                          ("G1", ["operator yes", "rollout Surge"], False, True), ("H1", ["operator yes", "rollout Recreate"], False, False)):
             self.out = os.path.join(self.tmp, tag)
-            self.bash(self.STUBS + f"run_rep {tag}")
+            r = self.bash(self.STUBS + f'run_rep {tag}; echo "$FROZEN"')
             self.assertEqual(self.trace()[:2], first)
-            self.assertIn(wait, self.trace())
-            self.assertEqual(any(x.startswith("inject") for x in self.trace()), tag != "N1")
+            self.assertEqual(("chg freeze" in self.trace(), "inject gpu-a 230 79" in self.trace()), (stall, inject), tag)
+            self.assertEqual(r.stdout.strip(), "eng u-old" if stall else "")
+            m = json.loads(self.read(f"reps/{tag}/rep.json"))
+            self.assertEqual((m["freeze_ok"], m["inject_ok"]), (True if stall else None, True if inject else None))
+
+    def test_every_arm_waits_to_the_same_moment_after_the_fault(self):
+        for tag, want in (("K1", 602), ("G1", 602), ("H1", 122)):
+            self.out = os.path.join(self.tmp, "w" + tag)
+            self.bash(self.STUBS + 'nap() { echo "$1" >>"$OUT/naps"; }\nrun_rep ' + tag)
+            self.assertAlmostEqual(int(self.read("naps").split()[-1]), want, delta=6)
+
+    def test_a_fault_that_failed_is_recorded_as_one(self):
+        self.bash(self.STUBS + 'inject() { return 1; }\nchg() { trace "chg $1"; [[ "$1" != freeze ]]; }\nrun_rep K1')
+        m = json.loads(self.read("reps/K1/rep.json"))
+        self.assertEqual((m["inject_ok"], m["freeze_ok"], m["stimulus_seen"]), (False, False, "0"))
+        # A freeze that failed may still have stopped something, so it is undone all the same.
+        self.assertIn("chg undo", self.trace())
 
     def test_the_clear_does_not_write_over_a_reading_that_is_not_the_runs(self):
-        self.bash(self.STUBS + 'follow_recovery() { echo 48 >"$OUT/gpu-a.230"; }\nrun_rep E1')
+        self.bash(self.STUBS + 'engine_at_end() { echo 48 >"$OUT/gpu-a.230"; echo null; }\nrun_rep E1')
         self.assertEqual([x for x in self.trace() if x.startswith("inject")], ["inject gpu-a 230 79"])
-        self.assertIs(json.loads(self.read("reps/E1/rep.json"))["clear_ok"], False)
 
-    def test_an_injection_that_failed_is_recorded_as_one(self):
-        self.bash(self.STUBS + 'inject() { trace "inject $*"; return 1; }\nrun_rep C1')
-        m = json.loads(self.read("reps/C1/rep.json"))
-        self.assertEqual((m["inject_ok"], m["clear_ok"], m["stimulus_seen"]), (False, False, "0"))
+    def test_an_engine_that_cannot_be_thawed_ends_the_study(self):
+        r = self.bash(self.STUBS + 'chg() { [[ "$1" != undo ]] && echo "{}"; }\nARMS="K1 E1"\nrun_study')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.listdir(os.path.join(self.out, "reps")), ["K1"])
+        self.assertIn("could not be thawed", self.read("rep-stops.txt") + self.read("not-run.txt"))
 
     def test_a_replaced_node_or_a_leftover_reading_stops_it_before_the_fault(self):
         for i, (body, want) in enumerate((("nodes_json() { echo '{\"gpu-a\": \"n-a\", \"gpu-b\": \"n-new\"}'; }", "not the two the session began with"),
                                           ('echo 1 >"$OUT/gpu-b.310"', "does not read 0"), ("untainted() { return 1; }", "is tainted"),
-                                          ("load_running() { return 0; }", "still running"))):
+                                          ("load_running() { return 0; }", "still running"),
+                                          ("engine_answers() { echo '{\"token\": false}'; }", "did not answer a direct request"))):
             self.out = os.path.join(self.tmp, f"r{i}")
             r = self.bash(self.STUBS + body + '\nrun_rep E1; rc=$?; echo "$WHY"; exit $rc')
             self.assertEqual(r.returncode, 1)
             self.assertIn(want, r.stdout)
-            self.assertFalse([x for x in self.trace() if x.startswith("inject")])
+            self.assertFalse([x for x in self.trace() if x.startswith(("inject", "chg freeze"))])
 
     def test_a_stopped_repetition_keeps_its_directory_says_why_and_leaves_no_fault(self):
-        r = self.bash(self.STUBS + 'follow_recovery() { return 0; }\nclock_probe() { return 1; }\necho 79 >"$OUT/x"\nARMS="E1 E2"\nrun_study')
+        r = self.bash(self.STUBS + 'clock_probe() { return 1; }\necho 79 >"$OUT/x"\nARMS="E1 E2"\nrun_study')
         self.assertEqual(r.returncode, 0, r.stderr)
         for tag in ("E1", "E2"):
             m = json.loads(self.read(f"reps/{tag}/rep.json"))
@@ -449,25 +522,25 @@ echo 7 >"$OUT/gpu-a.311"
 echo 79 >"$OUT/gpu-a.230"; echo 48 >"$OUT/gpu-b.230"; echo 5 >"$OUT/gpu-a.310"
 end_rep""")
         self.assertEqual([x for x in self.trace() if x.startswith("inject")], ["inject gpu-a 230 0"])
+        self.assertIn("chg undo", self.trace())
 
     def test_a_repetition_that_does_not_fit_is_not_begun(self):
-        r = self.bash(self.STUBS + 'CAP=$(($(date +%s) + 700))\nARMS="N1 E1"\nrun_study')
+        r = self.bash(self.STUBS + 'CAP=$(($(date +%s) + 700))\nARMS="H1 E1"\nrun_study')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual((os.listdir(os.path.join(self.out, "reps")), self.read("not-run.txt")[:3]), (["N1"], "E1 "))
+        self.assertEqual((os.listdir(os.path.join(self.out, "reps")), self.read("not-run.txt")[:3]), (["H1"], "E1 "))
 
-    def test_the_two_gpu_readings_are_taken_around_the_recovery(self):
-        body = self.STUBS.replace("follow_recovery() { trace recover; }\n", "") + """
-mkdir -p "$OUT/d"; clock_probe >"$OUT/d/clock-before.json"
-TARGET=eks n=0
-engine_pod() { n=$((n + 1)); [[ -s "$OUT/moved" ]] && echo "new u-new gpu-b" || { echo 1 >"$OUT/moved"; echo "eng u-old gpu-a"; }; }
-python3() { if [[ "$*" == *--progress* ]]; then echo x >>"$OUT/asked"; case $(wc -l <"$OUT/asked") in 1) echo waiting ;; 2) echo answered ;; *) echo sustained ;; esac; else command python3 "$@"; fi; }
-gpu_sample() { trace "sample $1 $2"; echo "{\\"n\\": \\"$(wc -l <"$OUT/asked")\\"}"; }
-follow_recovery "$OUT/d" E1 u-old gpu-a gpu-b "$(date +%s)"
+    def test_the_engine_at_the_end_is_named_with_every_card_seen(self):
+        body = SESSION + """TARGET=eks
+engine_pod() { echo "eng u-new gpu-b"; }
+k() { printf 'GPU-b\\nGPU-b\\n'; }
+card_label() { [[ "$1" == gpu-a ]] && echo GPU-a || printf 'GPU-b\\nGPU-c\\n'; }
 """
-        r = self.bash(body)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual([s["n"] for s in json.loads(self.read("d/rep.json"))["gpu_samples"]], ["2", "3"])
-        self.assertEqual([x for x in self.trace() if x.startswith("sample")], ["sample new u-new"] * 2)
+        got = json.loads(self.bash(body + "engine_at_end gpu-a gpu-b").stdout)
+        self.assertEqual((got["uid"], got["engine_uuids"], got["faulted_uuids"], got["other_uuids"]), ("u-new", ["GPU-b"], ["GPU-a"], ["GPU-b", "GPU-c"]))
+        self.out = os.path.join(self.tmp, "none")
+        self.assertEqual(self.bash(body + "k() { return 1; }\nengine_at_end gpu-a gpu-b").stdout.count('"engine_uuids": []'), 1)
+        self.out = os.path.join(self.tmp, "gone")
+        self.assertEqual(self.bash(body + "engine_pod() { return 1; }\nengine_at_end gpu-a gpu-b").stdout, "null\n")
 
     def test_a_load_that_will_not_stop_is_killed_at_its_bound(self):
         r = self.bash("""STOP_LOAD_WAIT_S=2
@@ -480,29 +553,10 @@ echo "$rc [$LOAD_PID]\"""")
         self.assertEqual((r.stdout, self.trace()), ("1 []\n", ["kill"]), r.stderr)
 
     def test_a_verdict_that_could_not_be_written_is_not_a_pass(self):
-        r = self.bash('python3() { echo "SERVING FAILOVER: PASS"; echo {} >"$OUT/verdict.json"; }\npublish')
-        self.assertEqual((r.returncode, self.read("verdict.txt")), (0, "SERVING FAILOVER: PASS\n"))
+        r = self.bash('python3() { echo "SERVING FAILOVER: COMPLETE"; echo {} >"$OUT/verdict.json"; }\npublish')
+        self.assertEqual((r.returncode, self.read("verdict.txt")), (0, "SERVING FAILOVER: COMPLETE\n"))
         self.out = os.path.join(self.tmp, "o2")
-        self.assertEqual(self.bash('python3() { echo "SERVING FAILOVER: PASS"; }\npublish').returncode, 1)
-
-
-class Counter(Case):
-    def counter(self, out, rc=0):
-        with open(os.path.join(self.tmp, "kubectl"), "w") as f:
-            f.write(f"#!/bin/sh\necho \"$*\" >>\"$KUBECTL_LOG\"\nprintf '%s' '{out}'\nexit {rc}\n")
-        return subprocess.run(["bash", os.path.join(HERE, "engine-success.sh"), "c", "ns", "pod", "8000"], env=self.env,
-                              capture_output=True, text=True, timeout=30)
-
-    def test_the_counter_is_summed_inside_the_engine(self):
-        r = self.counter('vllm:request_success_total{finished_reason="stop"} 3.0\nvllm:request_success_total{finished_reason="length"} 4.0\nother 9\n')
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "7"), r.stderr)
-        with open(self.env["KUBECTL_LOG"]) as f:
-            self.assertIn(" exec ", f.read())
-
-    def test_a_missing_counter_is_not_zero(self):
-        for out, rc in (("other 9\n", 0), ("", 1)):
-            r = self.counter(out, rc)
-            self.assertEqual((r.returncode, r.stdout), (1, ""), (out, rc))
+        self.assertEqual(self.bash('python3() { echo "SERVING FAILOVER: COMPLETE"; }\npublish').returncode, 1)
 
 
 if __name__ == "__main__":

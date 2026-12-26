@@ -2,7 +2,7 @@
 """Makes the failover runner's changes to a cluster, and undoes exactly those.
 
 Every change is written to --dir before it is made, so a run that dies in between still leaves what to undo.
-There are two kinds of change.
+There are three kinds of change.
 
 create  Creates the objects on stdin, each labelled failover-run=<run>.
         It never applies, so an object that is already there is refused and not taken over.
@@ -12,9 +12,12 @@ set     Sets one JSON pointer of an object that is already there, and keeps the 
         The patch tests the object's UID and the value it replaces, or the object's version where there is no value to test,
         so a change made in between is refused.
         Undo puts the found value back only while the field still holds a value this run wrote.
+freeze  Stops every process of a Pod's one container, through stall.py in a Pod of this run on the same node.
+        Undo lets them go on, unless that container is gone, in which case nothing is left to thaw.
 
   changes.py --context C --dir D --run ID create TAG            < manifests
   changes.py --context C --dir D --run ID set TAG KIND NS NAME POINTER VALUE    (VALUE is JSON, or "absent")
+  changes.py --context C --dir D --run ID freeze TAG NS POD STOPPER_NS STOPPER_POD
   changes.py --context C --dir D --run ID undo TAG [--wait S]    (S is how long an object may take to be gone)
   changes.py --context C --dir D --run ID tags
 
@@ -212,6 +215,29 @@ class Changes:
                          stdin=json.dumps(ops))
         return None if r.returncode == 0 else r.stderr.strip()[:300]
 
+    @staticmethod
+    def container(live):
+        """The running container's ID; a Pod with none, or with two, has no one engine to freeze."""
+        ids = [c.get("containerID") or "" for c in (live.get("status") or {}).get("containerStatuses") or []]
+        return ids[0].rsplit("/", 1)[-1] if len(ids) == 1 else ""
+
+    def freeze(self, tag, ns, pod, stopper_ns, stopper):
+        if self.read(tag) is not None:
+            raise Refused(f"{tag} is already in the journal")
+        live = self.get("Pod", ns, pod)
+        if live is None or not self.container(live):
+            raise Refused(f"{tag}: Pod {pod} has no one running container")
+        rec = {"what": "freeze", "ns": ns, "name": pod, "uid": live["metadata"]["uid"], "container": self.container(live),
+               "stopper": [stopper_ns, stopper], "order": time.time_ns()}
+        self.write(tag, rec)
+        print(self.stall("freeze", rec))
+
+    def stall(self, verb, rec):
+        r = self.kubectl("-n", rec["stopper"][0], "exec", rec["stopper"][1], "--", "python3", "/scripts/stall.py", verb, rec["container"])
+        if r.returncode != 0:
+            raise Refused(f"{verb} of Pod {rec['name']} did not finish: {(r.stdout + r.stderr).strip()[:300]}")
+        return r.stdout.strip()
+
     # -- undoing them -----------------------------------------------------------------------------------------------
 
     def undo(self, tag, wait_s):
@@ -227,6 +253,17 @@ class Changes:
                     left.append(str(e))
             if left:
                 raise Refused(f"{tag}: " + "; ".join(left))
+        elif rec["what"] == "freeze":
+            live = self.get("Pod", rec["ns"], rec["name"])
+            # A container the kubelet restarted, like a Pod that was replaced, is not the one that was frozen.
+            if live is not None and live["metadata"]["uid"] == rec["uid"] and self.container(live) == rec["container"]:
+                try:
+                    self.stall("thaw", rec)
+                except Refused:
+                    # The container can end between the read and the signal, and then there is nothing left to thaw.
+                    live = self.get("Pod", rec["ns"], rec["name"])
+                    if live is not None and live["metadata"]["uid"] == rec["uid"] and self.container(live) == rec["container"]:
+                        raise
         else:
             live = self.get(rec["kind"], rec["ns"], rec["name"])
             if live is None or live["metadata"]["uid"] != rec["uid"]:
@@ -281,6 +318,9 @@ def main():
     p = sub.add_parser("set")
     for a in ("tag", "kind", "ns", "name", "pointer", "value"):
         p.add_argument(a)
+    p = sub.add_parser("freeze")
+    for x in ("tag", "ns", "pod", "stopper_ns", "stopper"):
+        p.add_argument(x)
     p = sub.add_parser("undo")
     p.add_argument("tag")
     p.add_argument("--wait", type=float, default=15)
@@ -292,6 +332,8 @@ def main():
             c.create(a.tag, sys.stdin.read())
         elif a.verb == "set":
             c.set(a.tag, a.kind, a.ns, a.name, a.pointer, a.value)
+        elif a.verb == "freeze":
+            c.freeze(a.tag, a.ns, a.pod, a.stopper_ns, a.stopper)
         elif a.verb == "undo":
             c.undo(a.tag, a.wait)
         else:

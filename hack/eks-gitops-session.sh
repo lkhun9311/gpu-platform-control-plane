@@ -69,7 +69,7 @@
 #                     needs TTL_MINUTES of at least 252
 #                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
 #                     It runs the pinned serving failover study with the controller image built from HEAD.
-#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 574
+#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 637
 #                     and FAILOVER_STUDY_CONFIRM=yes (hack/serving-failover/README.md).
 #                     STUDY=sched buys two g4dn.xlarge on Spot in the `gpu` group and runs the GPU half of the scheduling policy
 #                     study; it needs SCHED_CONFIRM, and hack/lib/sched-session.sh documents its settings and its other shape.
@@ -1704,10 +1704,10 @@ failover_handoff() {
   local runner="$EXDIR/serving-failover/source/hack/serving-failover/run.sh"
   local out="$EXDIR/serving-failover/run" deadline=$((GPU_DEADLINE - 600)) pinned
   pinned=$(cat "$EXDIR/serving-failover/tooling-commit.txt") || return 1
-  # Empty takes the registered repetitions and control window from the runner, whatever the launching shell exported.
+  # Empty takes the registered repetitions and window from the runner, whatever the launching shell exported.
   TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" \
     FAILOVER_STUDY_CONFIRM="${FAILOVER_STUDY_CONFIRM:-}" DEADLINE="$deadline" PINNED_COMMIT="$pinned" \
-    CTRL_WINDOW="" ARMS="" KEEP=0 CLIENT_IMAGE="" bash "$runner" "$out"
+    WINDOW="" ARMS="" KEEP=0 CLIENT_IMAGE="" bash "$runner" "$out"
 }
 
 # failover_step supervises the paid runner and reports the first verdict or stop reason it left.

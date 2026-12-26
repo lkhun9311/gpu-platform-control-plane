@@ -12,10 +12,11 @@
 # It then makes these changes, each through changes.py, which writes it down first and undoes exactly it at the end:
 #   - a namespace of its own for the client, and a gateway key of its own;
 #   - on EKS, automated sync off on gpu-platform-root and gpu-platform-operator, which would undo the next change;
-#   - the operator's image and its fault path flags, with --gpu-fault-evict-serving in every arm but C and D;
+#   - the operator's image and its fault path flags, with --gpu-fault-evict-serving in every arm but K;
 #   - on EKS, config/dcgm-exporter-fault, the exporter with its own host engine so dcgmi can inject into its cache;
 #   - a NodeHealth for each GPU node that has none, and the eviction verbs when the operator's role lacks them;
 #   - the GitOps engine's replicas to 0, so its card is free, and the tenant's GPU quota to 2 for the surge.
+#   - in K, E and S, SIGSTOP to every process of the engine's container, thawed again at the end of the repetition.
 # It deletes nothing it did not create.
 #
 # Environment:
@@ -23,11 +24,12 @@
 #   CONTEXT           kube context (required, never the default); on eks repeated in CONFIRM_CONTEXT
 #   DEADLINE          epoch seconds by which this run must have finished its cleanup (required)
 #   OPERATOR_IMAGE    eks: the operator image built from this commit, by digest (required on eks)
-#   CTRL_WINDOW       kind only: seconds the control arms watch the engine stay (the registered 600 s on eks)
+#   WINDOW            kind only: seconds each arm's requests are counted over (the registered 600 s on eks)
 #   ARMS              kind only: some of the registered repetitions, in the registered order
 #   KEEP              kind only: 1 leaves this run's changes in place
 #
-# Exit 0 is a passing score and a cleanup that undid everything; anything else is 1, or 2 for a refusal that touched nothing.
+# Exit 0 says every repetition is there and valid, whatever the study found, and that the cleanup undid everything.
+# Anything else is 1, or 2 for a refusal that touched nothing.
 set -uo pipefail
 refuse() { echo "$*" >&2; exit 2; }
 OUT=$(realpath -m -- "${1:?usage: run.sh <out-dir>}") || exit 2
@@ -41,8 +43,8 @@ TARGET=${TARGET:?TARGET must be eks or kind}
 CONTEXT=${CONTEXT:?CONTEXT must name the cluster}
 DEADLINE=${DEADLINE:?DEADLINE must be epoch seconds}
 [[ "$DEADLINE" =~ ^[0-9]{1,12}$ ]] || refuse "DEADLINE must be epoch seconds"
-CTRL_WINDOW=${CTRL_WINDOW:-$CONTROL_S}
-[[ "$CTRL_WINDOW" =~ ^[1-9][0-9]{0,3}$ ]] || refuse "CTRL_WINDOW must be a number of seconds"
+WINDOW=${WINDOW:-$WINDOW_S}
+[[ "$WINDOW" =~ ^[1-9][0-9]{0,2}$ ]] && ((WINDOW <= WINDOW_S)) || refuse "WINDOW must be at most the registered $WINDOW_S seconds"
 ARMS=${ARMS:-$STUDY_TAGS}
 OPERATOR_IMAGE=${OPERATOR_IMAGE:-}
 SYS=gpu-platform-control-plane-system
@@ -61,19 +63,20 @@ case "$TARGET" in
     [[ "$CONTEXT" != kind-* ]] || refuse "TARGET=eks with a kind context"
     [[ "$OPERATOR_IMAGE" == *@sha256:* ]] || refuse "TARGET=eks needs OPERATOR_IMAGE, the operator built from this commit, by digest"
     [[ "$ARMS" == "$STUDY_TAGS" ]] || refuse "TARGET=eks runs the registered repetitions in the registered order, not ARMS=$ARMS"
-    ((CTRL_WINDOW == CONTROL_S)) || refuse "TARGET=eks needs the registered CTRL_WINDOW of $CONTROL_S s"
+    ((WINDOW == WINDOW_S)) || refuse "TARGET=eks needs the registered WINDOW of $WINDOW_S s"
     [[ "${KEEP:-0}" == 0 ]] || refuse "TARGET=eks always cleans up; KEEP=$KEEP is refused"
     MODE=dcgm NS=serve-a TENANT=serve-a ENGINE=failover MODEL=qwen25-failover PORT=8000
     GITOPS_ENGINE=qwen25-3b-holdcap QUOTA_POLICY=serve-a-quota
     EXPORTER_SELECTOR=app.kubernetes.io/component=dcgm-exporter
-    PROBE_IMAGE=$EKS_PROBE_IMAGE PROBE_PASS="Test PASSED"
+    # The vLLM image runs as root.
+    ENGINE_USER=0
     ;;
   kind)
     [[ "$CONTEXT" == kind-* ]] || refuse "TARGET=kind needs a kind context"
     MODE=fake NS=failover TENANT=failover ENGINE=eng MODEL=stub PORT=8090
     GITOPS_ENGINE=gitops-engine QUOTA_POLICY=failover-quota
     EXPORTER_SELECTOR=app.kubernetes.io/component=gpu-simulator
-    PROBE_IMAGE=$CLIENT_IMAGE PROBE_PASS="probe ok"
+    ENGINE_USER=65532
     ;;
   *) refuse "TARGET must be eks or kind" ;;
 esac
@@ -97,7 +100,7 @@ RUN_ID=failover-$(date +%s)-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n'
 echo "$RUN_ID" >"$OUT/run-id.txt" || exit 2
 # No wait below goes past this, so the cleanup keeps its reserve.
 CAP=$((DEADLINE - TEARDOWN_RESERVE_S))
-SESSION_NODES="" NODES=() CHILDREN=() WATCH_PIDS=() LOAD_PID="" WHY=""
+SESSION_NODES="" NODES=() CHILDREN=() WATCH_PIDS=() LOAD_PID="" WHY="" FROZEN=""
 
 # Every call ends by CALL_S whatever the API server does; --request-timeout alone does not bound an exec.
 k() { timeout -k 5 "$CALL_S" kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
@@ -413,7 +416,42 @@ set_rollout() {
         k -n "$NS" patch deploy "$ENGINE" --type json -p '[{"op":"replace","path":"/spec/strategy","value":{"type":"Recreate"}}]'
       fi ;;
   esac >>"$LOG" 2>&1 || { WHY="set the engine's rollout to $want"; return 1; }
+  # An engine that was frozen is replaced, so every repetition begins with one that has started and never been stopped.
+  [[ -z "$FROZEN" ]] || replace_frozen || { WHY="replace the engine that was frozen"; return 1; }
   wait_until "$wait_s" converged "$strategy" || { WHY="the engine did not settle within $wait_s s on $want"; return 1; }
+}
+
+# replace_frozen: deletes the engine Pod named in FROZEN, "name uid", by that UID; one that has gone already is fine.
+replace_frozen() {
+  local name=${FROZEN% *} uid=${FROZEN#* } live
+  echo "{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"preconditions\":{\"uid\":\"$uid\"}}" |
+    k delete --raw "/api/v1/namespaces/$NS/pods/$name" -f - >>"$LOG" 2>&1 || {
+    live=$(k -n "$NS" get pod "$name" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG") && [[ "$live" != "$uid" ]] || return 1
+  }
+  pod_left() { local got; got=$(k -n "$NS" get pod "$name" --ignore-not-found -o jsonpath='{.metadata.uid}') && [[ "$got" != "$uid" ]]; }
+  wait_until "$READ_WAIT_S" pod_left || return 1
+  FROZEN=""
+}
+
+# engine_answers POD LIMIT: asks the engine itself for one token, and prints what came back.
+# On EKS the tenant's NetworkPolicy lets only the gateway reach an engine, and a refused packet looks like a frozen one, so
+# the question is asked inside the engine's container; the stub's image has no Python, and nothing blocks the client on kind.
+engine_answers() {
+  local ip
+  if [[ "$TARGET" == eks ]]; then
+    k -n "$NS" exec "$1" -- python3 -c "$DIRECT_PROBE" "http://localhost:$PORT/v1/chat/completions" "$MODEL" "$2"
+  else
+    ip=$(k -n "$NS" get pod "$1" -o jsonpath='{.status.podIP}') && [[ -n "$ip" ]] || return 1
+    k -n "$RUNNER_NS" exec client -- python3 -c "$DIRECT_PROBE" "http://$ip:$PORT/v1/chat/completions" "$MODEL" "$2"
+  fi
+}
+gave_token() { [[ "$1" == *'"token": true'* ]]; }
+stopper_on() { local i; for i in 0 1; do [[ "${NODES[$i]}" != "$1" ]] || echo "stopper-$i"; done; }
+# freeze_state: how many processes of the frozen container are stopped and running now; none of either means it ended.
+freeze_state() {
+  local cid
+  cid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["container"])' "$SAVED/change-freeze.json") || return 1
+  k -n "$RUNNER_NS" exec "$1" -- python3 /scripts/stall.py state "$cid"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -476,7 +514,7 @@ spec:
 EOF
 }
 pod_phase_is() { [[ "$(k -n "$RUNNER_NS" get pod "$1" -o jsonpath='{.status.phase}')" == "$2" ]]; }
-client_ready() { [[ "$(k -n "$RUNNER_NS" get pod client -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == True ]]; }
+clients_ready() { [[ "$(k -n "$RUNNER_NS" get pods client stopper-0 stopper-1 -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}')" == "True True True" ]]; }
 
 prepare() {
   local n key good
@@ -507,9 +545,10 @@ prepare() {
   chg set quota GPUQuotaPolicy - "$QUOTA_POLICY" /spec/limits/gpuCount 2 || stop "raise the quota of $NS"
   wait_until "$QUOTA_WAIT_S" quota_is_two || stop "the ResourceQuota of $NS did not reach 2 GPUs"
   [[ "$TARGET" != eks ]] || prepull_engine
-  k -n "$RUNNER_NS" create configmap failover-client --from-file=load.py="$HERE/load.py" >>"$LOG" 2>&1 || stop "client ConfigMap"
+  k -n "$RUNNER_NS" create configmap failover-client --from-file=load.py="$HERE/load.py" --from-file=stall.py="$HERE/stall.py" >>"$LOG" 2>&1 || stop "client ConfigMap"
   client_manifest | k create -f - >>"$LOG" 2>&1 || stop "client Pod"
-  wait_until "$CLIENT_WAIT_S" client_ready || stop "client Pod not Ready"
+  for n in 0 1; do stopper_manifest "stopper-$n" "$RUNNER_NS" "${NODES[$n]}" "$ENGINE_USER" | k create -f - >>"$LOG" 2>&1 || stop "stopper Pod on ${NODES[$n]}"; done
+  wait_until "$CLIENT_WAIT_S" clients_ready || stop "the client or a stopper Pod is not Ready"
   [[ "$(k -n "$RUNNER_NS" exec client -- sha256sum /scripts/load.py | cut -d' ' -f1)" == "$(sha256sum "$HERE/load.py" | cut -d' ' -f1)" ]] ||
     stop "/scripts/load.py in the client is not the committed file"
   # The cleanup removes the key from the cluster and, with its journal entry, from this directory.
@@ -535,6 +574,7 @@ prepare() {
   done
   for n in "${NODES[@]}"; do wait_until "$CLEAR_WAIT_S" untainted "$n" || stop "$n did not read clear"; done
   CARDS=$(cards_json) || stop "each node's exporter must name one card, and the two must differ"
+  try_freeze
   calibrate
   {
     provenance_revision
@@ -632,6 +672,18 @@ EOF
   esac
 }
 
+# try_freeze: one freeze and thaw of the engine before any repetition rests on it, too short for a probe to give it up.
+# The answer before is what makes the silence after mean something.
+try_freeze() {
+  local eng name uid node got
+  eng=$(engine_pod) && read -r name uid node <<<"$eng" || stop "no single Ready engine"
+  got=$(engine_answers "$name" 10 2>>"$LOG") && gave_token "$got" || stop "the engine did not answer a direct request: $got"
+  chg freeze freeze "$NS" "$name" "$RUNNER_NS" "$(stopper_on "$node")" >"$OUT/freeze-trial.json" || stop "the engine could not be frozen"
+  got=$(engine_answers "$name" 3 2>>"$LOG") && ! gave_token "$got" || stop "a frozen engine still answered: $got"
+  chg undo freeze || stop "the engine could not be thawed"
+  got=$(engine_answers "$name" 10 2>>"$LOG") && gave_token "$got" || stop "the thawed engine did not answer: $got"
+}
+
 # client ARGS...: load.py in the client Pod.
 client() {
   kubectl --context "$CONTEXT" -n "$RUNNER_NS" exec client -- python3 /scripts/load.py --url "$URL" --key "$KEY" --model "$MODEL" \
@@ -669,14 +721,14 @@ PY
 bool() { if "$@" >>"$LOG" 2>&1; then echo true; else echo false; fi; }
 
 run_rep() {
-  local tag=$1 dir=$OUT/reps/$1 name uid faulted other n eng nodes field="" value=null inject_ok=null seen="" load_t0 t0 t1 clear0=null clear_ok=null
-  mkdir "$dir" && meta "$dir" protocol 2 tag "\"$tag\"" target "\"$TARGET\"" complete false session_nodes "$SESSION_NODES" cards "$CARDS" \
+  local tag=$1 dir=$OUT/reps/$1 name uid faulted other n eng nodes field value=null seen="" t0 left inject_pid="" freeze_pid="" inject_ok=null freeze_ok=null
+  mkdir "$dir" && meta "$dir" protocol 3 window_s "$WINDOW" tag "\"$tag\"" target "\"$TARGET\"" complete false session_nodes "$SESSION_NODES" cards "$CARDS" \
     engine_ns "\"$NS\"" engine "\"$ENGINE\"" runner_ns "\"$RUNNER_NS\"" || { WHY="its directory could not be written"; return 1; }
   if arm_recovers "$tag"; then n=yes; else n=no; fi
   set_operator "$n" || return 1
   set_rollout "$(arm_rollout "$tag")" "$ROLL_WAIT_S" || return 1
   # The setup can take a cold start, so the measurement's own budget is checked again once it is done.
-  if (($(date +%s) + $(measure_budget_s "$tag" "$CTRL_WINDOW") > CAP)); then
+  if (($(date +%s) + $(measure_budget_s "$tag" "$WINDOW") > CAP)); then
     WHY="after its setup, its measurement would pass the deadline"
     return 1
   fi
@@ -698,106 +750,83 @@ run_rep() {
   fi
   log "$tag: engine $name on $faulted, other $other"
   meta "$dir" nodes_start "$nodes" faulted "\"$faulted\"" other "\"$other\"" old_pod "{\"name\": \"$name\", \"uid\": \"$uid\"}" || return 1
+  # The same question the frozen engine is asked later, so that its silence then is not a blocked path.
+  n=$(engine_answers "$name" 10 2>>"$LOG") && gave_token "$n" || { WHY="the engine did not answer a direct request: $n"; return 1; }
+  meta "$dir" direct_before "$n" || return 1
   start_watches "$dir" "$uid" || return 1
 
   # The clock is probed before the first request and after the last record, so no request ran outside the two.
   clock_probe >"$dir/clock-before.json" || { WHY="the client's clock could not be read"; return 1; }
   client --questions "$(<"$OUT/questions.json")" --interval-s "$LOAD_INTERVAL_S" --duration-s 7200 --stop-file "/tmp/stop-$tag" >"$dir/load.jsonl" 2>"$dir/load.err" &
   LOAD_PID=$!
-  load_t0=$(date +%s)
   wait_until 20 test -s "$dir/load.jsonl" || { WHY="the load did not start"; return 1; }
   nap "$STEADY_S"
 
-  case "$tag" in
-    N*) field="" ;;
-    B*) field=$FIELD_SBE value='"1"' ;;
-    *) field=$FIELD_XID value='"79"' ;;
-  esac
   t0=$(now)
-  [[ -z "$field" ]] || inject_ok=$(bool inject "$faulted" "$field" "${value//\"/}")
-  t1=$(now)
-  meta "$dir" value "$value" inject_ok "$inject_ok" t_inj0 "$t0" t_inj1 "$t1"
-  if [[ -n "$field" ]]; then
+  # Side by side, so the signal and the stall are one event and neither arm sees one long before the other.
+  if arm_signals "$tag"; then inject "$faulted" "$FIELD_XID" 79 >>"$LOG" 2>&1 & inject_pid=$!; fi
+  if arm_stalls "$tag"; then chg freeze freeze "$NS" "$name" "$RUNNER_NS" "$(stopper_on "$faulted")" >"$dir/freeze.json" & freeze_pid=$!; fi
+  # shellcheck disable=SC2206 # empty when the arm has neither
+  CHILDREN=($inject_pid $freeze_pid)
+  if [[ -n "$inject_pid" ]]; then if wait "$inject_pid"; then inject_ok=true; else inject_ok=false; fi; value='"79"'; fi
+  if [[ -n "$freeze_pid" ]]; then if wait "$freeze_pid"; then freeze_ok=true; else freeze_ok=false; fi; FROZEN="$name $uid"; fi
+  CHILDREN=()
+  meta "$dir" t_fault0 "$t0" t_fault1 "$(now)" value "$value" inject_ok "$inject_ok" freeze_ok "$freeze_ok"
+  if [[ "$freeze_ok" == true ]]; then
+    n=$(engine_answers "$name" 10 2>>"$LOG") || n='{"token": null}'
+    meta "$dir" direct_after "$n" freeze "$(cat "$dir/freeze.json")"
+  fi
+  if [[ -n "$inject_pid" ]]; then
     # A read just after the write can still show the value before it.
     for n in 1 2 3 4 5; do
-      seen=$(readback "$faulted" "$field" 2>>"$LOG") && [[ "\"$seen\"" == "$value" ]] && break
+      seen=$(readback "$faulted" "$FIELD_XID" 2>>"$LOG") && [[ "$seen" == 79 ]] && break
       nap 1
     done
     meta "$dir" stimulus_seen "\"$seen\""
   fi
 
-  case "$tag" in
-    [ES]*) follow_recovery "$dir" "$tag" "$uid" "$faulted" "$other" "${t0%.*}" ;;
-    [CD]*) nap $((CTRL_WINDOW + 1)) ;;
-    *) nap "$QUIET_S" ;;
-  esac
-  meta "$dir" t_window_end "$(now)"
-
-  # The load goes on through the clear and the probe, so traffic never stops while the fault is on.
-  if [[ -n "$field" ]]; then
-    clear0=$(now)
-    clear_ok=$(bool clear_own "$faulted" "$field" "${value//\"/}")
-    meta "$dir" t_clear0 "$clear0" clear_ok "$clear_ok"
-    wait_until "$CLEAR_WAIT_S" untainted "$faulted" || log "$tag: $faulted still tainted $CLEAR_WAIT_S s after the clear"
-    [[ "$tag" != [ES]* ]] || return_probe "$dir" "$faulted" "$tag"
+  # The window is counted from t0 in every arm, whatever happens in it.
+  left=$WINDOW
+  arm_signals "$tag" || left=$QUIET_S
+  left=$((${t0%.*} + left + 2 - $(date +%s)))
+  ((left <= 0)) || nap "$left"
+  meta "$dir" t_window_end "$(now)" engine_end "$(engine_at_end "$faulted" "$other")"
+  if [[ "$freeze_ok" == true ]]; then
+    n=$(freeze_state "$(stopper_on "$faulted")" 2>>"$LOG") || n=null
+    meta "$dir" freeze_end "$n"
   fi
+
   # A load that will not stop leaves no end line and is INVALID for that, but what its clients saw before is kept.
   stop_load "/tmp/stop-$tag" || log "$tag: the load did not stop cleanly"
   clock_probe >"$dir/clock-after.json" || log "$tag: clock probe failed"
   stop_watches
   nodes=$(nodes_json) || nodes=null
-  meta "$dir" nodes_end "$nodes" load_ran_s "$(($(date +%s) - load_t0))" complete true \
+  # The evidence is whole before the engine is thawed and the signal cleared, so neither is part of any arm.
+  [[ -z "$freeze_pid" ]] || chg undo freeze || { WHY="the frozen engine could not be thawed"; exit_after=1; return 1; }
+  if [[ -n "$inject_pid" ]]; then
+    clear_own "$faulted" "$FIELD_XID" 79 >>"$LOG" 2>&1 || log "$tag: the signal was not cleared"
+    wait_until "$CLEAR_WAIT_S" untainted "$faulted" || log "$tag: $faulted still tainted $CLEAR_WAIT_S s after the clear"
+  fi
+  meta "$dir" nodes_end "$nodes" complete true \
     clock "[$(cat "$dir/clock-before.json"), $(grep . "$dir/clock-after.json" || echo null)]" || { WHY="its record could not be written"; return 1; }
   ! load_running || { WHY="its load is still running, so the next one would share the engine"; exit_after=1; }
 }
 
-# follow_recovery DIR TAG OLD_UID FAULTED OTHER T0: watches the engine move and the client recover, and takes the two GPU
-# readings around the recovery, until 120 s without a failed request have passed or the bound and those 120 s have.
-follow_recovery() {
-  local dir=$1 tag=$2 old=$3 faulted=$4 other=$5 end=$(($6 + RECOVER_BOUND_S + SUSTAIN_S + LOAD_TIMEOUT_S)) name="" uid node after="" state="" first="" second
-  ((end <= CAP)) || end=$CAP
-  while (($(date +%s) < end)); do
-    # engine_pod answers only for a single Pod, so the old one is gone once another UID is seen.
-    if [[ -z "$after" ]] && read -r name uid node < <(engine_pod 2>/dev/null) && [[ "$uid" != "$old" && "$node" == "$other" ]]; then
-      after=$(python3 -I -c 'import json,sys,time; print(time.time() + json.load(open(sys.argv[1]))["offset_s"])' "$dir/clock-before.json")
-      log "$tag: engine moved: $name on $node"
-    fi
-    if [[ -n "$after" ]]; then
-      state=$(python3 -I "$HERE/score.py" --progress "$dir/load.jsonl" --after "$after" 2>>"$LOG")
-      if [[ "$TARGET" == eks && -z "$first" && "$state" != waiting && -n "$state" ]]; then
-        first=$(gpu_sample "$name" "$uid" "$faulted" "$other")
-        meta "$dir" gpu_samples "[$first]"
-      fi
-      if [[ "$state" == sustained ]]; then
-        log "$tag: $SUSTAIN_S s without a failed request"
-        if [[ "$TARGET" == eks ]]; then
-          second=$(gpu_sample "$name" "$uid" "$faulted" "$other")
-          meta "$dir" gpu_samples "[$first, $second]"
-        fi
-        return 0
-      fi
-    fi
-    nap 2
-  done
-  log "$tag: no sustained recovery within the bound"
-}
-
-# gpu_sample POD UID FAULTED OTHER: the engine's card and its own count of answers, with when the count was read.
-# Every UUID each source gives is kept, and a source that failed gives none, so an ambiguous reading is seen as one.
-gpu_sample() {
-  local pod=$1 mine count t0 t1
-  mine=$(k -n "$NS" exec "$pod" -- nvidia-smi --query-gpu=uuid --format=csv,noheader 2>>"$LOG") ||
-    # Without nvidia-smi in the image, CUDA's own answer from inside the engine's container, in the same GPU-<uuid> form.
-    mine=$(k -n "$NS" exec "$pod" -- python3 -c 'import torch
+# engine_at_end FAULTED OTHER: the one Ready engine when the window ends, with every card its container and the two nodes'
+# exporters name, or null when there is none; a source that failed names no card, so it is seen as unread.
+engine_at_end() {
+  local eng name uid node mine=""
+  eng=$(engine_pod 2>>"$LOG") && read -r name uid node <<<"$eng" || { echo null; return; }
+  if [[ "$TARGET" == eks ]]; then
+    mine=$(k -n "$NS" exec "$name" -- nvidia-smi --query-gpu=uuid --format=csv,noheader 2>>"$LOG") ||
+      # Without nvidia-smi in the image, CUDA's own answer from inside the engine's container, in the same GPU-<uuid> form.
+      mine=$(k -n "$NS" exec "$name" -- python3 -c 'import torch
 for i in range(torch.cuda.device_count()): print("GPU-" + str(torch.cuda.get_device_properties(i).uuid))' 2>>"$LOG") || mine=""
-  t0=$(now)
-  count=$(timeout -k 5 "$CALL_S" bash "$HERE/engine-success.sh" "$CONTEXT" "$NS" "$pod" "$PORT" 2>>"$LOG") || count=""
-  t1=$(now)
+  fi
   python3 -I -c 'import json, sys
-pod, uid, t0, t1, count, mine, faulted, other = sys.argv[1:]
-print(json.dumps({"pod": pod, "pod_uid": uid, "t0": float(t0), "t1": float(t1), "success": float(count) if count else None,
-                  "engine_uuids": sorted(set(mine.split())), "faulted_uuids": faulted.split(), "other_uuids": other.split()}))' \
-    "$pod" "$2" "$t0" "$t1" "$count" "$mine" "$(card_label "$3" UUID 2>>"$LOG")" "$(card_label "$4" UUID 2>>"$LOG")"
+pod, uid, node, mine, faulted, other = sys.argv[1:]
+print(json.dumps({"pod": pod, "uid": uid, "node": node, "engine_uuids": sorted(set(mine.split())), "faulted_uuids": faulted.split(), "other_uuids": other.split()}))' \
+    "$name" "$uid" "$node" "$mine" "$(card_label "$1" UUID 2>>"$LOG")" "$(card_label "$2" UUID 2>>"$LOG")"
 }
 
 # load_running: treats an unreadable Pod as occupied because starting another client could overlap an unseen process.
@@ -851,48 +880,13 @@ clock_probe() {
   python3 -I -c 'import json,sys; a,b,c = map(float, sys.argv[1:4]); print(json.dumps({"offset_s": c - (a + b) / 2, "half_rtt_s": (b - a) / 2}))' "$a" "$b" "$c"
 }
 
-# return_probe DIR NODE TAG: a one-GPU Pod the scheduler must place on the cleared node, through its usual filters.
-return_probe() {
-  local dir=$1 node=$2 name cmd="" t_end phase got
-  name="probe-${3,,}"
-  [[ "$TARGET" == eks ]] || cmd='command: ["python3", "-c", "print(\"probe ok\")"]'
-  k create -f - >>"$LOG" 2>&1 <<EOF || { meta "$dir" return_probe '{"ok": false, "why": "create"}'; return; }
-apiVersion: v1
-kind: Pod
-metadata: {name: $name, namespace: $RUNNER_NS}
-spec:
-  restartPolicy: Never
-  tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
-  affinity:
-    nodeAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: ["$node"]}]}]
-  containers:
-    - name: probe
-      image: $PROBE_IMAGE
-      imagePullPolicy: IfNotPresent
-      resources: {limits: {nvidia.com/gpu: 1}}
-      $cmd
-EOF
-  probe_ended() { pod_phase_is "$name" Succeeded || pod_phase_is "$name" Failed; }
-  wait_until "$PROBE_WAIT_S" probe_ended
-  # Read before the logs and the delete, so they are not counted into the time the probe took.
-  t_end=$(now)
-  phase=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.status.phase}')
-  got=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.spec.nodeName}')
-  k -n "$RUNNER_NS" logs "$name" >"$dir/probe.log" 2>>"$LOG"
-  k -n "$RUNNER_NS" delete pod "$name" --wait=false >>"$LOG" 2>&1
-  meta "$dir" return_probe "$(python3 -I -c 'import json, sys
-phase, node, t_end, log, want = sys.argv[1:]
-print(json.dumps({"ok": phase == "Succeeded" and want in open(log).read(), "phase": phase, "node": node, "t_end": float(t_end)}))' \
-    "$phase" "$got" "$t_end" "$dir/probe.log" "$PROBE_PASS")"
-}
-
 # end_rep: a repetition that stopped early leaves its watches, its load and possibly its fault, which the next would inherit.
+# An engine it could not thaw ends the study, because the next repetition would begin with it.
 end_rep() {
   local node uid field last
   stop_watches
   [[ -z "$LOAD_PID" ]] || { kill_load; kill "$LOAD_PID" 2>/dev/null; LOAD_PID=""; }
+  chg undo freeze || { log "the frozen engine could not be thawed"; exit_after=1; }
   while IFS=$'\t' read -r node uid field last; do
     [[ "$(k get node "$node" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG")" != "$uid" ]] || clear_own "$node" "$field" "$last" >>"$LOG" 2>&1
   done < <(injected pending)
@@ -901,7 +895,7 @@ end_rep() {
 run_study() {
   local tag before="" need exit_after=""
   for tag in $ARMS; do
-    need=$(($(setup_budget_s "$tag" "$before") + $(measure_budget_s "$tag" "$CTRL_WINDOW")))
+    need=$(($(setup_budget_s "$tag" "$before") + $(measure_budget_s "$tag" "$WINDOW")))
     if (($(date +%s) + need > CAP)); then
       log "$tag NOT RUN: its $need s would pass the deadline"
       echo "$tag its $need s would pass the deadline" >>"$OUT/not-run.txt"

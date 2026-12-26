@@ -175,6 +175,8 @@ kind: NodeHealth
 metadata: {name: failover-preflight-dryrun}
 spec: {nodeName: $node}
 EOF
+  step "dry-run the Pod that freezes an engine"
+  stopper_manifest stopper "$NS" "$node" 0 | k create --dry-run=server -f - >&2 || { echo "server refused the hostPID Pod"; return 1; }
   for rollout in Recreate Surge; do
     step "dry-run InferenceDeployment $rollout"
     eks_engine_spec failover qwen25-failover "$rollout" "$ENGINE_NS" | k create --dry-run=server -f - >&2 ||
@@ -257,10 +259,6 @@ check_prepull() {
   exporters=$(awk '$1 == "image:" {gsub(/["\047]/, "", $2); print $2}' <<<"$rendered" | sort -u) ||
     { echo "collect fault exporter images"; return 1; }
   [[ -n "$exporters" ]] || { echo "the fault exporter overlay rendered no images"; return 1; }
-  if [[ "$TARGET" == eks ]]; then
-    exporters=$(printf '%s\n' "$exporters" "$EKS_PROBE_IMAGE" | sort -u) ||
-      { echo "collect prepull images"; return 1; }
-  fi
   mapfile -t images <<<"$exporters"
   for i in "${!images[@]}"; do
     pods+=("prepull-$i")
@@ -338,8 +336,8 @@ cleanup() {
 }
 
 # Exporting the check functions lets timeout supervise each worker and its kubectl children.
-export HERE RUN_ID CONTEXT TARGET OUT STEP NS PROBE_PORT PREFLIGHT_GRACE_S SYS REPO ENGINE_NS CLIENT_IMAGE EKS_PROBE_IMAGE OPERATOR_IMAGE
-export -f k chg step now_ms pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
+export HERE RUN_ID CONTEXT TARGET OUT STEP NS PROBE_PORT PREFLIGHT_GRACE_S SYS REPO ENGINE_NS CLIENT_IMAGE OPERATOR_IMAGE
+export -f k chg stopper_manifest step now_ms pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
 export -f check_namespace check_unclaimed check_argo check_rbac check_exec_proxy check_dry_run check_controller check_prepull
 
 trap cleanup EXIT

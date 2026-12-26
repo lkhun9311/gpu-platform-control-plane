@@ -7,7 +7,7 @@
 # nvidia.com/gpu from gpu-simulator, whose fake DCGM answers injection and readback over HTTP in place of dcgmi.
 # The engine is the benchharness stub behind the real gateway and the real operator, so what this exercises is the
 # control logic (detect, taint, evict or surge, reschedule, clear, return), the runner and the scorer.
-# It runs the study twice: once stopped by a signal while a fault is on, and once whole.
+# It runs the study twice: once stopped by a signal while an engine is frozen, and once whole.
 # After each it compares the cluster with a snapshot taken before, so a change the runner did not put back fails it.
 # The cluster starts as the EKS one does: a GitOps engine on one card, a quota of one GPU, and a node with no NodeHealth.
 # It measures no GPU, no vLLM cold start and no DCGM: the scorer labels it REHEARSAL from the recorded mode, and no
@@ -181,11 +181,11 @@ restored() {
 }
 # An array and not a function, so the runner started in the background is the very process the signal is sent to.
 RUN=(env TARGET=kind CONTEXT="$CONTEXT" DEADLINE=$(($(date +%s) + 8 * 3600)) STUB_IMAGE="benchharness:$TAG" CLIENT_IMAGE="failover-client:$TAG"
-  CTRL_WINDOW="${CTRL_WINDOW:-120}")
+  WINDOW="${WINDOW:-360}")
 snapshot "$OUT/before.txt" || die "snapshot"
 
-log "a run stopped by a signal while its fault is on"
-"${RUN[@]}" ARMS=E1 bash hack/serving-failover/run.sh "$OUT/interrupted" >>"$LOG" 2>&1 &
+log "a run stopped by a signal while its engine is frozen"
+"${RUN[@]}" ARMS=K1 bash hack/serving-failover/run.sh "$OUT/interrupted" >>"$LOG" 2>&1 &
 RUNNER=$!
 for _ in $(seq 400); do
   grep -qs $'\t230\t79$' "$OUT/interrupted/saved/injections.tsv" && break
@@ -205,4 +205,6 @@ log "the whole study"
 rc=$?
 restored run
 log "runner exit $rc; verdict: $(head -1 "$OUT/run/verdict.txt" 2>/dev/null || echo none)"
+# The runner accepts whatever the platform did; a rehearsal does not.
+grep -qx '  checks: all held' "$OUT/run/verdict.txt" || die "something that should have held did not: $(grep '^  checks:' "$OUT/run/verdict.txt")"
 exit "$rc"

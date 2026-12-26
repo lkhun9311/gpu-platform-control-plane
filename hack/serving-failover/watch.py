@@ -37,6 +37,8 @@ def project(kind, ev):
         # The engine process runs from here on, so what follows until Ready is the model's load.
         running = [bool((c.get("state") or {}).get("running")) for c in st.get("containerStatuses") or []]
         rec["started"] = bool(running) and all(running)
+        # A container restarted in place keeps its Pod, so only this count shows it.
+        rec["restarts"] = sum(c.get("restartCount") or 0 for c in st.get("containerStatuses") or [])
         rec["labels"] = md.get("labels") or {}
     elif kind == "node":
         rec["gpu_fault_taint"] = any(t.get("key") == GPU_FAULT_TAINT for t in (o.get("spec") or {}).get("taints") or [])

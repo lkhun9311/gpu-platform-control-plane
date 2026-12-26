@@ -74,7 +74,7 @@ session() {
   calls="$work/$name.calls"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=574 \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=637 \
     EXDIR="$work/$name" "$@" timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   local watchdog=""
@@ -98,7 +98,7 @@ session() {
 session "without the study's own confirmation" "it needs FAILOVER_STUDY_CONFIRM=yes" FAILOVER_STUDY_CONFIRM=
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "with another word for yes" "it needs FAILOVER_STUDY_CONFIRM=yes" FAILOVER_STUDY_CONFIRM=1
-session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 574" TTL_MINUTES=573
+session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 637" TTL_MINUTES=636
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes
 session "with TRAIN" "STUDY=failover refuses TRAIN=ddp" TRAIN=ddp
 session "with On-Demand" "STUDY=failover runs on Spot only" RELEASE_CAPACITY=ON_DEMAND
@@ -121,7 +121,7 @@ prebuild_case() {
   [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/$occupied"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 "${lab[@]}" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=574 EXDIR="$dir" \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=637 EXDIR="$dir" \
     timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
@@ -151,8 +151,8 @@ dir="$work/$name"
 mkdir -p "$dir"
 : >"$calls"
 out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
-  STUB_CRED_LATER_SECONDS=$(((574 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
-  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=574 EXDIR="$dir" timeout 30 \
+  STUB_CRED_LATER_SECONDS=$(((637 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=637 EXDIR="$dir" timeout 30 \
   bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
 watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
 if [[ "$watchdog" =~ ^[0-9]+$ ]]; then
@@ -179,7 +179,7 @@ cat >"$handoff_dir/serving-failover/source/hack/serving-failover/run.sh" <<'EOF'
   printf 'CONFIRM_CONTEXT=%s\n' "$CONFIRM_CONTEXT"
   printf 'OPERATOR_IMAGE=%s\n' "$OPERATOR_IMAGE"
   printf 'DEADLINE=%s\n' "$DEADLINE"
-  printf 'CTRL_WINDOW=%s\n' "$CTRL_WINDOW"
+  printf 'WINDOW=%s\n' "$WINDOW"
   printf 'PINNED_COMMIT=%s\n' "$PINNED_COMMIT"
   printf 'ARMS=%s\n' "$ARMS"
   printf 'CONFIRM=%s\n' "$FAILOVER_STUDY_CONFIRM"
@@ -197,10 +197,10 @@ FAILOVER_OPERATOR_IMAGE='registry.example/gpu-platform-e2e/controller@sha256:012
 GPU_DEADLINE=$(($(date +%s) + 3600))
 HANDOFF_RECORD="$handoff_record"
 ARMS=wrong-order
-CTRL_WINDOW=1
+WINDOW=1
 KEEP=1
 FAILOVER_STUDY_CONFIRM=yes
-export HANDOFF_RECORD ARMS CTRL_WINDOW KEEP FAILOVER_STUDY_CONFIRM
+export HANDOFF_RECORD ARMS WINDOW KEEP FAILOVER_STUDY_CONFIRM
 # The hand-off is sourced from the extracted production function and can reach only the local stub runner.
 # shellcheck source=/dev/null # the function is extracted at run time
 source "$handoff_function"
@@ -211,7 +211,7 @@ elif ! grep -Fxq 'TARGET=eks' "$handoff_record" ||
   ! grep -Fxq 'CONFIRM_CONTEXT=test-cluster' "$handoff_record" ||
   ! grep -Eq '^OPERATOR_IMAGE=.*@sha256:[[:xdigit:]]{64}$' "$handoff_record" ||
   ! grep -Fxq "DEADLINE=$((GPU_DEADLINE - 600))" "$handoff_record" ||
-  ! grep -Fxq 'CTRL_WINDOW=' "$handoff_record" ||
+  ! grep -Fxq 'WINDOW=' "$handoff_record" ||
   ! grep -Fxq "PINNED_COMMIT=$(cat "$handoff_dir/serving-failover/tooling-commit.txt")" "$handoff_record" ||
   ! grep -Fxq 'ARMS=' "$handoff_record" ||
   ! grep -Fxq 'CONFIRM=yes' "$handoff_record" ||
@@ -221,7 +221,7 @@ elif ! grep -Fxq 'TARGET=eks' "$handoff_record" ||
 else
   ok "hand-off"
 fi
-unset ARMS CTRL_WINDOW KEEP FAILOVER_STUDY_CONFIRM
+unset ARMS WINDOW KEEP FAILOVER_STUDY_CONFIRM
 
 prepare_body=$(awk '/^failover_prepare\(\) \{$/ { copying=1 } copying { print } copying && /^}$/ { exit }' hack/eks-gitops-session.sh)
 if [[ "$prepare_body" == *'git archive "$head" --'* ]] ||

@@ -243,18 +243,18 @@ class Preflight(unittest.TestCase):
         calls = self.calls()
         self.assertEqual(calls.count("get applications"), 1)
         self.assertEqual(calls.count("auth can-i"), 4)
-        self.assertEqual(calls.count("create --dry-run=server"), 3)
+        self.assertEqual(calls.count("create --dry-run=server"), 4)
+        self.assertIn("hostPID: true", calls)
         self.assertEqual(calls.count("namespace: serve-a"), 2)
         self.assertIn("rollout: Recreate", calls)
         self.assertIn("rollout: Surge", calls)
         self.assertIn("nodeName: cpu-node", calls)
         self.assertIn("--gpu-fault-evict-serving", calls)
         self.assertIn("--help", calls)
-        self.assertNotIn("tolerations:", calls)
+        self.assertNotIn("\n  tolerations:", calls.replace("  tolerations: [{operator: Exists}]", ""))
         # The API server reaches a node's Pods only on the ports the EKS node security group opens, 9400 among them.
         self.assertIn('- "http.server"\n        - "9400"', calls)
         self.assertEqual(calls.count('image: "exporter-one:tag"'), 1)
-        self.assertIn("vectoradd-cuda12.5.0", rows[-1][3])
         self.assertIn("sha256:controller", rows[-2][3])
 
     def test_first_failure_stops_the_checks_and_cleans_up(self):
@@ -325,13 +325,12 @@ class Preflight(unittest.TestCase):
     def test_existing_namespace_is_left_alone(self):
         self.assert_failed(self.run_preflight("namespace"), "namespace", "already exists")
 
-    def test_kind_skips_argo_and_the_vectoradd_image(self):
+    def test_kind_skips_argo(self):
         self.assert_passed(self.run_preflight(TARGET="kind", CONTEXT="kind-cpu", CONFIRM_CONTEXT="",
                                              OPERATOR_IMAGE="controller:local"))
         self.assertEqual(self.rows()[0][1:], ["SKIP", "0", "kind has no Argo CD"])
         self.assertNotIn("get applications", self.calls())
-        self.assertNotIn("vectoradd", self.calls())
-        self.assertEqual(self.calls().count("namespace: failover"), 2)
+        self.assertEqual(self.calls().count("namespace: failover\n"), 2)
 
     def test_explicit_engine_namespace_and_client_image_are_used(self):
         self.assert_passed(self.run_preflight(ENGINE_NS="custom-engine", CLIENT_IMAGE="custom-client:tag"))

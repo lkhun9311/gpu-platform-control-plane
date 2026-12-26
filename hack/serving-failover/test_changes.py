@@ -21,6 +21,12 @@ ns = "-"
 if args[0] == "-n":
     ns = args[1]; del args[:2]
 verb = args[0]
+if verb == "exec":
+    o = store.get("Pod/s/eng")
+    print(" ".join(args), file=open(path + ".exec", "a"))
+    if fault == "exec+gone": store.pop("Pod/s/eng", None); save()
+    if fault.startswith("exec"): sys.exit('{"done": false}')
+    print('{"done": true}'); sys.exit()
 def version(o): o["metadata"]["resourceVersion"] = str(int(o["metadata"].get("resourceVersion", 0)) + 1)
 if verb == fault.split("+")[0] and fault.endswith("+refuse"):
     sys.exit("Error from server: " + verb)
@@ -238,6 +244,50 @@ class Changes(unittest.TestCase):
         self.refused("", *self.SET, "2")
         self.refused("", "create", "ns", stdin=json.dumps(obj("Namespace", "a")))
         self.assertEqual(self.store(), self.dep(1))
+
+    CID = "ab" * 32
+    FREEZE = ("freeze", "freeze", "s", "eng", "c", "stopper-0")
+
+    def engine(self, uid="u-1", cid=CID):
+        self.put({"Pod/s/eng": {"kind": "Pod", "metadata": {"name": "eng", "namespace": "s", "uid": uid},
+                                "status": {"containerStatuses": [{"containerID": "containerd://" + cid}] if cid else []}}})
+
+    def execs(self):
+        path = os.path.join(self.tmp, "store.exec")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return [x.split()[-2] for x in f]
+
+    def test_a_frozen_engine_is_thawed_by_its_container(self):
+        self.engine()
+        self.assertEqual(json.loads(self.ok(*self.FREEZE).stdout), {"done": True})
+        self.ok("undo", "freeze")
+        self.assertEqual((self.execs(), os.listdir(self.saved)), (["freeze", "thaw"], []))
+
+    def test_a_container_that_is_not_the_frozen_one_is_not_signalled(self):
+        for over in ({"cid": "cd" * 32}, {"uid": "u-2"}):
+            self.engine()
+            self.ok(*self.FREEZE)
+            self.engine(**over)
+            n = len(self.execs())
+            self.ok("undo", "freeze")
+            self.assertEqual((len(self.execs()), os.listdir(self.saved)), (n, []))
+
+    def test_a_freeze_that_failed_is_in_the_journal_and_so_is_a_thaw_that_did(self):
+        self.engine()
+        self.refused("did not finish", *self.FREEZE, fault="exec+refuse")
+        self.assertEqual(self.ok("tags").stdout.split(), ["freeze"])
+        self.refused("did not finish", "undo", "freeze", fault="exec+refuse")
+        self.assertEqual(self.ok("tags").stdout.split(), ["freeze"])
+        # One that ends under the signal has nothing left to thaw.
+        self.ok("undo", "freeze", fault="exec+gone")
+        self.assertEqual(self.ok("tags").stdout.split(), [])
+
+    def test_a_pod_without_one_running_container_is_not_frozen(self):
+        self.engine(cid="")
+        self.refused("no one running container", *self.FREEZE)
+        self.assertEqual((self.execs(), os.listdir(self.saved)), ([], []))
 
     def test_changes_are_undone_newest_first(self):
         self.put(self.dep(1))
