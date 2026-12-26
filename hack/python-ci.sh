@@ -35,6 +35,7 @@ SUITES=(
   hack/model-release
   hack/ray-elastic
   hack/serving-failover
+  hack/autoscale-late
 )
 LOG=$(mktemp -d)
 fails=0

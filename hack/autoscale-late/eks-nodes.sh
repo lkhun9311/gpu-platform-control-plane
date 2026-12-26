@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Takes the second GPU node away and brings one back on EKS, for the starts that need a new node (issue 1125).
+#
+# Usage: CONTEXT=... REGION=... NODE_GROUP=... GPU_INSTANCES_FILE=... eks-nodes.sh down NODE | up
+# It moves the Auto Scaling group's own capacity between one and two, as a cluster autoscaler does, and never above two.
+# Every instance it sees is written to GPU_INSTANCES_FILE before anything else, because the session releases what that file names.
+set -euo pipefail
+: "${CONTEXT:?}" "${REGION:?}" "${NODE_GROUP:?}" "${GPU_INSTANCES_FILE:?}"
+POLL=${NODES_POLL:-5}
+die() { echo "eks-nodes.sh: $*" >&2; exit 1; }
+a() { aws "$@" --region "$REGION" --output text; }
+group=$(a eks describe-nodegroup --cluster-name "$CONTEXT" --nodegroup-name "$NODE_GROUP" --query 'nodegroup.resources.autoScalingGroups[].name') || die "could not read the node group"
+[[ "$group" =~ ^[^[:space:]]+$ && "$group" != None ]] || die "$NODE_GROUP is not one Auto Scaling group: $group"
+members() { a autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$group" --query 'AutoScalingGroups[].Instances[?LifecycleState==`InService`||LifecycleState==`Pending`||LifecycleState==`Pending:Wait`].InstanceId' | tr '\t' '\n' | grep -E '^i-[0-9a-f]+$' || true; }
+case ${1:-} in
+down)
+  id=$(kubectl --context "$CONTEXT" --request-timeout=30s get node "${2:?a node}" -o jsonpath='{.spec.providerID}') || die "could not read $2"
+  id=${id##*/}
+  now=$(members)
+  printf '%s\n' "$now" >>"$GPU_INSTANCES_FILE"
+  # The other member holds the engine that goes on serving, so the one named is ended and the group is not asked to choose.
+  [[ "$(grep -c . <<<"$now")" == 2 ]] && grep -qx "$id" <<<"$now" || die "$id is not one of two instances of $group: $now"
+  a autoscaling terminate-instance-in-auto-scaling-group --instance-id "$id" --should-decrement-desired-capacity >/dev/null || die "could not end $id"
+  echo "ended $id"
+  ;;
+up)
+  before=$(members)
+  [[ "$(grep -c . <<<"$before")" == 1 ]] || die "want one instance before a second is asked for, and there are: $before"
+  a autoscaling set-desired-capacity --auto-scaling-group-name "$group" --desired-capacity 2 --no-honor-cooldown >/dev/null || die "could not ask for a second instance"
+  for _ in $(seq 60); do
+    now=$(members)
+    if [[ "$(grep -c . <<<"$now")" == 2 ]]; then
+      printf '%s\n' "$now" >>"$GPU_INSTANCES_FILE"
+      echo "asked for a second instance and got $(grep -vxF "$before" <<<"$now")"
+      exit 0
+    fi
+    sleep "$POLL"
+  done
+  die "no second instance was launched within $((60 * POLL)) s, so there may be no Spot capacity"
+  ;;
+*) die "usage: eks-nodes.sh down NODE | up" ;;
+esac

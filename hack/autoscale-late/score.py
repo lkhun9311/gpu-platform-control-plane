@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Scores the late-autoscaling study against its registration (issue 1125).
+
+Usage: score.py start DIR              one start cell, as a line of starts.jsonl
+       score.py calibration DIR OUT    the KV-cache use of one engine at the rate it holds
+       score.py cell DIR PLAN          one cell of the plan
+       score.py study RUN_DIR          every cell, every arm and one line per prediction
+
+Exit 0 when a cell is a result or every prediction holds, 1 when a prediction does not hold, and 2 when something is no result.
+The registration is docs/superpowers/specs/2026-12-26-late-autoscaling-design.md, and the numbers below are its numbers.
+"""
+import json
+import os
+import statistics
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "..", "experiments", "a10g-capacity", "kit")]
+import analysis  # noqa: E402 -- found through the path set above
+import cells  # noqa: E402
+import phases  # noqa: E402
+
+OBJECTIVE_MS = 2000
+# The predictions' bounds.
+ALIKE, COSTS, HELPS, STILL = 0.05, 1.20, 0.15, 0.30
+TRIGGERS_ALIKE_S = 10
+# What makes a cell a test of the question at all.
+OVERLOADED, HOLDS = 0.20, 0.05
+START_LIKE = (0.6, 1.5)
+SPREAD = (0.35, 0.65)
+GAP_S, LAG_MS, LAGGED = 5, 100, 0.01
+
+
+class NoResult(Exception):
+    pass
+
+
+def read(d, name):
+    try:
+        with open(os.path.join(d, name), encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise NoResult(f"{os.path.basename(d)}: {type(e).__name__}: {name}") from None
+
+
+def lines(d, name):
+    try:
+        return [json.loads(x) for x in read(d, name).splitlines() if x]
+    except ValueError as e:
+        raise NoResult(f"{os.path.basename(d)}: {name}: {e}") from None
+
+
+class Cell:
+    """One recorded load with the engines that were there while it ran."""
+
+    def __init__(self, d):
+        self.dir, self.id = d, os.path.basename(os.path.normpath(d))
+        self.head = json.loads(read(d, "cell.json"))
+        self.contract = json.loads(read(d, "contract.json"))
+        self.watch, self.client = lines(d, "watch.jsonl"), lines(d, "client.jsonl")
+        try:
+            self.meta, self.rows = analysis.read_stage(os.path.join(d, "load"))
+        except (analysis.Refused, OSError, ValueError, KeyError) as e:
+            raise NoResult(f"{self.id}: {e}") from None
+        for name, rows in (("watch.jsonl", self.watch), ("client.jsonl", self.client)):
+            if not rows or not rows[-1].get("end"):
+                raise NoResult(f"{self.id}: {name} was cut, so what followed its last line is unknown")
+        want = [f"{s['name']}:{s['rateRps']:g}:{s['durationS']:g}" for s in self.meta["segments"]]
+        if ",".join(want) != self.head["segments"] or self.meta["seed"] != self.head["seed"]:
+            raise NoResult(f"{self.id}: the load was {want} with seed {self.meta['seed']} and not what the cell asked for")
+        self.origin = self.rows[0]["replayOriginUnixNanos"] / 1e9
+        seg = {s["name"]: s for s in self.meta["segments"]}
+        self.burst, self.burst_end = self.origin + seg["burst"]["startMs"] / 1e3, self.origin + seg["burst"]["endMs"] / 1e3
+        self.end = self.origin + self.meta["segments"][-1]["endMs"] / 1e3
+        self.engines()
+        self.sender()
+
+    def engines(self):
+        seen = [w for w in self.watch if "error" not in w and not w.get("end")]
+        at = [self.burst] + [w["t"] for w in seen if self.burst < w["t"] < self.end] + [self.end]
+        hole = max(b - a for a, b in zip(at, at[1:]))
+        if hole > GAP_S:
+            raise NoResult(f"{self.id}: nobody read the cluster for {hole:.1f} s")
+        self.pods = {}
+        for w in seen:
+            for name, p in w["pods"].items():
+                q = self.pods.setdefault(name, {"scheduled": None, "ready": None, "deleted": None, "gone": None, "restarts": 0})
+                q["restarts"] = max(q["restarts"], p["restarts"])
+                q["scheduled"] = q["scheduled"] or p["scheduled"]
+                q["ready"] = q["ready"] or p["ready"]
+                if p["deleted"] and not q["deleted"]:
+                    # deletionTimestamp is when the grace period ends, so the request came that much earlier.
+                    q["deleted"] = phases.stamp(p["deleted"]) - (p["grace"] or 0)
+            for name, q in self.pods.items():
+                if name not in w["pods"] and q["gone"] is None:
+                    q["gone"] = w["t"]
+        self.seen = seen
+        for name, q in self.pods.items():
+            if q["restarts"]:
+                raise NoResult(f"{self.id}: engine {name} restarted")
+        self.first = [n for n, q in self.pods.items() if q["ready"] and phases.stamp(q["ready"]) <= self.burst]
+        self.added = [n for n in self.pods if n not in self.first]
+
+    def sender(self):
+        sent = [r for r in self.rows if analysis.nanos(r, "sendNanos") is not None]
+        late = sum(analysis.nanos(r, "sendNanos") - analysis.nanos(r, "intendedNanos") > LAG_MS * 1e6 for r in sent)
+        if len(sent) != len(self.rows) or late > LAGGED * len(self.rows):
+            raise NoResult(f"{self.id}: {len(self.rows) - len(sent)} requests were never sent and {late} were sent late, so the load was not the one asked for")
+
+    def requests(self):
+        """The requests from the start of the burst on: how many, how many missed the objective, and how the streams that broke did."""
+        n = missed = 0
+        cut, refused = [], []
+        for r in self.rows:
+            at = self.origin + r["scheduledOffsetMs"] / 1e3
+            if at < self.burst:
+                continue
+            n += 1
+            how, http, stream = analysis.classify(r, self.contract, analysis.output_tokens(self.contract))
+            first = analysis.nanos(r, "firstContentNanos")
+            # From the moment the request was due and not from its send, so a sender that fell behind cannot hide a wait.
+            missed += how != "completed" or first is None or (first - analysis.nanos(r, "intendedNanos")) / 1e6 > OBJECTIVE_MS
+            if how == "completed" or stream == "timeout":
+                continue
+            ended = r["endUnixNanos"] / 1e9 if r.get("endUnixNanos") else None
+            (cut if http == "200" else refused).append(ended)
+        return n, missed, cut, refused
+
+    def added_start(self):
+        """The one engine that was added, and its start in phases."""
+        if len(self.added) != 1:
+            raise NoResult(f"{self.id}: {len(self.added)} engines were added and one was expected")
+        name = self.added[0]
+        right = [c["t"] for c in self.client if c.get("pod") == name and c.get("right")]
+        wrong = [c["answer"] for c in self.client if c.get("pod") == name and c.get("right") is False]
+        if not right:
+            raise NoResult(f"{self.id}: the added engine never gave the right answer{f' and said {wrong[0]!r}' if wrong else ''}")
+        pod = json.loads(read(self.dir, f"pod-{name}.json"))
+        events = json.loads(read(self.dir, f"events-{name}.json"))["items"]
+        nodes = {}
+        for w in self.seen:
+            nodes.update(w["nodes"])
+        image = next(c["image"] for c in pod["spec"]["containers"] if c["name"] == "server")
+        try:
+            made = phases.stamp(nodes[pod["spec"]["nodeName"]]["created"])
+            out = phases.split(self.burst, pod, events, read(self.dir, f"log-{name}.txt"), image, right[0], made, stand_in=self.head["rehearsal"])
+        except (phases.Unreadable, KeyError) as e:
+            raise NoResult(f"{self.id}: the start of {name} cannot be split: {e}") from None
+        out["wrong_answers"] = len(wrong)
+        return out
+
+    def gpu_seconds(self):
+        """The time engines held a GPU, from the start of the burst.
+
+        An engine an arm added is charged until its Pod is gone, also past the end of the load, or a late scale-down would look free.
+        """
+        total = 0.0
+        for name, q in self.pods.items():
+            if not q["scheduled"]:
+                continue
+            begin = max(self.burst, phases.stamp(q["scheduled"]))
+            stop = q["gone"] if q["gone"] is not None and q["deleted"] else self.end
+            if self.head["arm"].startswith("fixed"):
+                stop = self.end
+            total += max(0.0, stop - begin)
+        return total
+
+    def shares(self):
+        """Each engine's share of the requests served in the burst, from its own counter."""
+        served = {}
+        for c in self.client:
+            if "served" in c and self.burst <= c["t"] <= self.burst_end:
+                served.setdefault(c["pod"], []).append(c["served"])
+        got = {p: v[-1] - v[0] for p, v in served.items()}
+        return {p: g / sum(got.values()) for p, g in got.items()} if sum(got.values()) else {}
+
+
+def score_cell(d, plan):
+    c = Cell(d)
+    want = next((x for x in plan["cells"] if x["id"] == c.id), None)
+    if want is None or any(c.head.get(k) != want[k] for k in want):
+        raise NoResult(f"{c.id}: the cell is not the one in the plan")
+    if c.head["spec"] != cells.spec(want["arm"], plan["kv_target"]):
+        raise NoResult(f"{c.id}: its scaling block is not the plan's")
+    n, missed, cut, refused = c.requests()
+    out = {"id": c.id, "rep": want["rep"], "length": want["length"], "arm": want["arm"], "burst_s": want["burst_s"], "requests": n, "missed": missed,
+           "missed_share": missed / n, "gpu_s": round(c.gpu_seconds(), 1), "cut": len(cut), "refused": len(refused), "rehearsal": c.head["rehearsal"]}
+    lo = 2 if want["arm"] == "fixed-2" else 1
+    if len(c.first) != lo:
+        raise NoResult(f"{c.id}: {len(c.first)} engines were Ready when the burst began and the arm has {lo}")
+    if want["arm"].startswith("fixed"):
+        if c.added or any(q["deleted"] and q["deleted"] < c.end for q in c.pods.values()):
+            raise NoResult(f"{c.id}: the engines of a fixed arm changed")
+        if lo == 2 and not c.head["rehearsal"]:
+            share = c.shares()
+            if len(share) != 2 or not all(SPREAD[0] <= s <= SPREAD[1] for s in share.values()):
+                raise NoResult(f"{c.id}: the two engines served {share}, so requests were not spread and a second engine is not what was measured")
+        # Asked of each cell at once, because every further cell would be bought for a burst that tests nothing.
+        if not c.head["rehearsal"] and (out["missed_share"] < OVERLOADED if lo == 1 else out["missed_share"] > HOLDS):
+            raise NoResult(f"{c.id}: it missed {100 * out['missed_share']:.1f}%, so the burst was not one that two engines hold and one does not")
+        return out
+    s = c.added_start()
+    out["start"] = s
+    if not c.head["rehearsal"]:
+        if s["kind"] != "disk":
+            raise NoResult(f"{c.id}: the engine started as '{s['kind']}' and the cell is about an engine whose model is on the disk")
+        if not START_LIKE[0] * plan["start_s"] <= s["start_s"] <= START_LIKE[1] * plan["start_s"]:
+            raise NoResult(f"{c.id}: the engine took {s['start_s']:.0f} s and the bursts were sized for {plan['start_s']:.0f} s")
+    removed = [q["deleted"] for q in c.pods.values() if q["deleted"]]
+    out["forced"] = c.head.get("forced", False)
+    out["ready_after_burst"] = c.burst + s["start_s"] > c.burst_end
+    out["removed_s"] = round(min(removed) - c.burst, 1) if removed else None
+    out["removed_in_burst"] = bool(removed) and min(removed) < c.burst_end
+    # One whose end nobody recorded is counted, since it cannot be shown to have come before.
+    after = [t for t in cut + refused if removed and (t is None or t >= min(removed) - phases.STAMP_S)]
+    out["broken_after_removal"] = len(after)
+    out["served_by_added"] = round(sum(v for p, v in c.shares().items() if p in c.added), 3)
+    # An engine under overload that does not answer the controller in time holds the replicas, which would be a cause of lateness of its own.
+    out["unread_share"] = round(statistics.mean(w.get("active") != "SignalsRead" for w in c.seen if c.burst <= w["t"] < c.end), 3)
+    return out
+
+
+def score_start(d):
+    c = Cell(d)
+    s = c.added_start()
+    if not c.head["rehearsal"] and s["kind"] != c.head["kind"]:
+        raise NoResult(f"{c.id}: the start was prepared as '{c.head['kind']}' and happened as '{s['kind']}'")
+    return {"id": c.id, "rep": c.head["rep"], **s, "kind": c.head["kind"], "rehearsal": c.head["rehearsal"]}
+
+
+def score_calibration(d):
+    c = Cell(d)
+    n, missed, cut, refused = c.requests()
+    if len(c.first) != 1 or c.added:
+        raise NoResult(f"calibration: {len(c.first)} and {len(c.added)} engines, and it is about one")
+    kv = [x["kv"] for x in c.client if "kv" in x and c.burst <= x["t"] < c.burst_end]
+    if len(kv) < 0.9 * (c.burst_end - c.burst):
+        raise NoResult(f"calibration: {len(kv)} KV-cache readings in {c.burst_end - c.burst:.0f} s")
+    if missed > 0.01 * n and not c.head["rehearsal"]:
+        raise NoResult(f"calibration: one engine missed {missed} of {n} requests at the rate it held before, so the rates of this study are not its rates")
+    return {"kv_usage": kv, "requests": n, "missed": missed, "kv_target": cells.kv_target(kv)}
+
+
+# ---- the study ----
+
+def drain(d):
+    """What a scale-down did to streams of three lengths that were running on two engines when one was removed."""
+    rows = json.loads(read(d, "long.json"))
+    head = json.loads(read(d, "cell.json"))
+    watch = [w for w in lines(d, "watch.jsonl") if "pods" in w]
+    asked = [phases.stamp(p["deleted"]) - (p["grace"] or 0) for w in watch for p in w["pods"].values() if p["deleted"]]
+    if not asked:
+        raise NoResult("drain: no engine was removed")
+    at = min(asked)
+    gone = next(n for w in watch for n, p in w["pods"].items() if p["deleted"])
+    held = [c["running"] for c in lines(d, "client.jsonl") if c.get("pod") == gone and "running" in c and at - 3 <= c["t"] <= at + 1]
+    if not held or max(held) < 2:
+        raise NoResult(f"drain: the removed engine was seen with {held} running streams, so removing it tested nothing")
+    # Judged by the stream's end and not by its chunks, since one chunk can carry several tokens.
+    running = [r for r in rows if r["begun"] < at < r["ended"]]
+    if len(running) < len(rows) / 2:
+        raise NoResult(f"drain: only {len(running)} of {len(rows)} streams were running when the engine was removed")
+    whole = [r["done"] and r["finish"] == "length" and not r["error"] for r in running]
+    return {"removed_at": at, "running": len(running), "cut": whole.count(False), "bound_s": head["bound_s"],
+            "on_removed": max(held), "cut_after_s": sorted(round(r["ended"] - at, 1) for r, w in zip(running, whole) if not w)}
+
+
+def predictions(got, starts, plan, drained):
+    by = {(c["length"], c["arm"], c["rep"]): c for c in got}
+    reps = range(1, cells.REPS + 1)
+
+    def med(length, arm, f):
+        return statistics.median(f(by[length, arm, r], by[length, "fixed-1", r]) for r in reps)
+
+    def less(c, f):
+        return f["missed_share"] - c["missed_share"]
+
+    def dearer(c, f):
+        return c["gpu_s"] / f["gpu_s"]
+
+    signals = ("queue", "queue-kv")
+    pairs = [(n, a) for n in ("short", "equal") for a in signals]
+    saved, cost = {p: med(*p, less) for p in pairs}, {p: med(*p, dearer) for p in pairs}
+    yield (1, all(s <= ALIKE for s in saved.values()) and all(c >= COSTS for c in cost.values()),
+           "a burst no longer than an engine's start: " + "; ".join(f"{n} {a}: misses {-100 * saved[n, a]:+.1f} points, GPU time x{cost[n, a]:.2f}" for n, a in pairs))
+    long = {a: (med("long", a, less), statistics.median(by["long", a, r]["missed_share"] for r in reps)) for a in signals}
+    yield (2, all(s >= HELPS and m >= STILL for s, m in long.values()),
+           "a burst of three starts: " + "; ".join(f"{a}: misses {-100 * s:+.1f} points, {100 * m:.0f}% still missed" for a, (s, m) in long.items()))
+    apart = {n: statistics.median(by[n, "queue-kv", r]["missed_share"] - by[n, "queue", r]["missed_share"] for r in reps) for n in cells.LENGTHS}
+    trigger = {n: statistics.median(by[n, "queue-kv", r]["start"]["phases"]["trigger"][1] - by[n, "queue", r]["start"]["phases"]["trigger"][1] for r in reps)
+               for n in cells.LENGTHS}
+    yield (3, all(abs(v) <= ALIKE for v in apart.values()) and all(abs(v) <= TRIGGERS_ALIKE_S for v in trigger.values()),
+           "KV-cache use beside the queue: " + "; ".join(f"{n}: misses {100 * apart[n]:+.1f} points, asked {trigger[n]:+.1f} s later" for n in cells.LENGTHS))
+    scaled = [c for c in got if c["arm"] in signals]
+    ended = sum(c["broken_after_removal"] for c in scaled)
+    early = [s for s in drained["cut_after_s"] if s < drained["bound_s"] - 2]
+    # A stream that outlasts the drain and the engine's own shutdown is cut, and the page says so instead of promising otherwise.
+    yield (4, ended == 0 and not early,
+           f"scale-down ended {ended} streams of the {len(scaled)} scaled cells; of {drained['running']} long streams, {drained['on_removed']:.0f} on the removed engine, it cut {drained['cut']}, after {drained['cut_after_s']} s, "
+           f"with a bound of {drained['bound_s']} s")
+    kinds = {k: statistics.median(s["start_s"] for s in starts if s["kind"] == k) for k in cells.KINDS}
+    outside = statistics.median((s["phases"]["node"][1] - s["phases"]["node"][0]) + (s["phases"]["image"][1] - s["phases"]["image"][0])
+                                if "image" in s["phases"] else 0 for s in starts if s["kind"] == "node") / kinds["node"]
+    yield (5, kinds["disk"] < kinds["download"] < kinds["node"] and outside >= 0.5,
+           "starts: " + ", ".join(f"{k} {v:.0f} s" for k, v in kinds.items()) + f"; {100 * outside:.0f}% of a new node's is the node and the image")
+
+
+def study(run):
+    plan = json.loads(read(run, "plan.json"))
+    if cells.REPS != 3 and "rehearsal=1" not in read(run, "provenance.txt").splitlines():
+        raise NoResult(f"{cells.REPS} repetitions belong to the rehearsal")
+    calibration, starts = json.loads(read(run, "calibration.json")), lines(run, "starts.jsonl")
+    if plan != json.loads(json.dumps(cells.make_plan(calibration, starts))):
+        raise NoResult("the plan does not follow from the calibration and the starts")
+    print(f"an engine with its model on the disk was able to serve {plan['start_s']:.1f} s after the burst began (median of {plan['disk_starts_s']}); "
+          f"bursts {plan['burst_s']}; KV-cache target {plan['kv_target']}%")
+    for s in starts:
+        print(phases.show(s))
+    got, bad = [], []
+    for c in plan["cells"]:
+        try:
+            r = score_cell(os.path.join(run, "cells", c["id"]), plan)
+        except NoResult as e:
+            bad.append(str(e))
+            continue
+        got.append(r)
+        extra = "" if "start" not in r else (
+            f", engine after {r['start']['start_s']:.0f} s ({'after' if r['ready_after_burst'] else 'in'} the burst), {100 * r['served_by_added']:.0f}% of the burst on it, "
+            f"removed at {r['removed_s']} s{' in the burst' if r['removed_in_burst'] else ''}{' by the runner' if r['forced'] else ''}, "
+            f"signals unread {100 * r['unread_share']:.0f}% of the time")
+        print(f"{r['id']}: missed {r['missed']} of {r['requests']} ({100 * r['missed_share']:.1f}%), {r['gpu_s']:.0f} GPU seconds, {r['cut']} cut, {r['refused']} refused{extra}")
+    if bad:
+        for b in bad:
+            print(f"no result: {b}")
+        return 2
+    for n in cells.LENGTHS:
+        for a in cells.ARMS:
+            mine = [c for c in got if (c["length"], c["arm"]) == (n, a)]
+            m = sorted(c["missed_share"] for c in mine)
+            print(f"{n} ({plan['burst_s'][n]} s) {a}: missed {100 * statistics.median(m):.1f}% ({100 * m[0]:.1f} to {100 * m[-1]:.1f}), "
+                  f"{statistics.median(c['gpu_s'] for c in mine):.0f} GPU seconds")
+    rehearsal = any(c["rehearsal"] for c in got)
+    code = 0
+    for n, holds, text in predictions(got, starts, plan, drain(os.path.join(run, "drain"))):
+        print(f"prediction {n}: {'holds' if holds else 'REFUTED'}: {text}")
+        code = code if holds else 1
+    if rehearsal:
+        print("REHEARSAL: none of this is a result")
+    # A crash exits with 1 as a refutation does, so the runner looks for this line before it believes a 1.
+    print("scored to the end")
+    return code
+
+
+def main(argv):
+    try:
+        if argv[1:2] == ["start"] and len(argv) == 3:
+            print(json.dumps(score_start(argv[2])))
+        elif argv[1:2] == ["calibration"] and len(argv) == 4:
+            got = score_calibration(argv[2])
+            with open(argv[3], "x", encoding="utf-8") as f:
+                json.dump(got, f)
+        elif argv[1:2] == ["cell"] and len(argv) == 4:
+            with open(argv[3], encoding="utf-8") as f:
+                print(json.dumps(score_cell(argv[2], json.load(f))))
+        elif argv[1:2] == ["study"] and len(argv) == 3:
+            return study(argv[2])
+        else:
+            raise SystemExit(__doc__)
+    except NoResult as e:
+        print(f"no result: {e}")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

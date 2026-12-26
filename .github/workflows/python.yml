@@ -37,6 +37,8 @@ on:
       - hack/model-release/**
       - hack/ray-elastic/**
       - hack/serving-failover/**
+      - hack/autoscale-late/**
+      - experiments/gateway-sustained-capacity/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -78,6 +80,8 @@ on:
       - hack/model-release/**
       - hack/ray-elastic/**
       - hack/serving-failover/**
+      - hack/autoscale-late/**
+      - experiments/gateway-sustained-capacity/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
