@@ -19,6 +19,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import decide  # noqa: E402
 import evidence  # noqa: E402
 import score_cells  # noqa: E402
 
@@ -123,6 +124,9 @@ class Cell:
             dump(os.path.join(d, stem + "-file.json"), {"ledgerId": "L", "maxSeq": 4 + self.n})
         dump(os.path.join(d, "control-api-ledger.json"), self.ctl)
         dump(os.path.join(d, "invoice-lines.json"), self.lines)
+        if self.inv and self.inv["final"]:
+            # A final invoice carries the amount of its lines, whatever a case did to them.
+            self.inv = {"amount_usd_exact": sum(ln["input_usd"] + ln["output_usd"] for ln in self.lines), **self.inv}
         # Fields a case does not set are there and null, as an open invoice has them.
         dump(os.path.join(d, "invoice.json"), self.inv and {**dict.fromkeys(INVOICE), **self.inv})
         dump(os.path.join(d, "reconciliations.json"), [{**dict.fromkeys(RECONCILIATION), **r} for r in self.recs])
@@ -313,7 +317,7 @@ class EvidenceTest(unittest.TestCase):
         doc = score_cells.score_cell(d)
         self.assertEqual(doc["verdict"], "NO_RESULT", (d, text))
         self.assertIn(text, " ".join(doc["reasons"]))
-        self.assertTrue(score_cells.no_result(doc))
+        self.assertEqual(score_cells.judge_cell(d)["verdict"], "NO_RESULT")
         self.assertEqual(json.load(open(os.path.join(d, "cell-verdict.json")))["verdict"], "NO_RESULT")
 
     def test_every_cell_has_a_declared_record_and_a_whole_one_passes_the_check(self):
@@ -457,12 +461,12 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(evidence.missing(self.fresh(c)), [])
 
     def test_a_run_with_no_cell_or_one_that_is_no_result_is_no_result(self):
-        self.assertEqual(score_cells.main(self.root), 1)
+        self.assertEqual(score_cells.main(self.root), 3)
         self.assertEqual(json.load(open(os.path.join(self.root, "verdict.json")))["verdict"], "NO_RESULT")
         with open(os.path.join(self.root, "cells.txt"), "w") as fh:
             fh.write("engine-cut\nbaseline\n")
         cut().save(self.root)
-        self.assertEqual(score_cells.main(self.root), 1)
+        self.assertEqual(score_cells.main(self.root), 3)
         got = json.load(open(os.path.join(self.root, "verdict.json")))
         self.assertEqual(got, {"verdict": "NO_RESULT", "cells": {"engine-cut": "PASS", "baseline": "NO_RESULT"}})
 
@@ -634,13 +638,15 @@ class ScoreCellsTest(unittest.TestCase):
         silent, lacking = cut(), cut()
         silent.fault["streams_in_flight_at_fault"] = 1
         lacking.drop = ["prices.json"]
-        # A missed fault that also leaves the invoice in the wrong state scores FAIL, and the fault was missed all the same.
+        # A missed fault that also leaves the invoice in the wrong state is a missed fault all the same.
         both = mixed(final=True)
         both.fault["streams_in_flight_at_fault"] = 0
-        self.assertEqual(self.verdict(both)[0], "FAIL")
+        v, why = self.verdict(both)
+        self.assertEqual(v, "HARNESS_ERROR")
+        self.assertIn("have no count after every record arrived", why)
         early = mixed(final=True)
         early.fault["caught_at_first_launch"] = True
-        for c, want in ((cut(), 0), (cut(final=True), 0), (silent, 3), (cut(done=True), 3), (lacking, 3), (both, 3), (early, 3)):
+        for c, want in ((cut(), 0), (cut(final=True), 1), (silent, 3), (cut(done=True), 3), (lacking, 3), (both, 3), (early, 3)):
             with tempfile.TemporaryDirectory() as root:
                 p = subprocess.run([sys.executable, score_cells.__file__, "--cell", c.save(root)], capture_output=True)
                 self.assertEqual(p.returncode, want, p.stdout + p.stderr)
@@ -721,22 +727,23 @@ class ScoreCellsTest(unittest.TestCase):
         c.fault["streams_done_after_fault"] = 1
         self.assertVerdict(c, "HARNESS_ERROR", "1 stream")
 
-    def test_a_harness_error_does_not_hide_a_billing_failure(self):
+    def test_a_harness_error_outranks_a_billing_failure_and_still_lists_it(self):
         c = cut(final=True)
         c.fault["streams_in_flight_at_fault"] = 1
-        self.assertVerdict(c, "FAIL", "carry no engine count")
+        self.assertVerdict(c, "HARNESS_ERROR", "carry no engine count")
 
-    def test_a_run_with_a_harness_error_is_not_incomplete(self):
+    def test_a_run_with_a_harness_error_is_no_result(self):
         bad = cut(name="client-cancel", cause="client_cancelled", done=True, accuracy="engine_final", final=True)
         bad.fault["streams_in_flight_at_fault"] = 0
         with tempfile.TemporaryDirectory() as root:
             cut().save(root)
             bad.save(root)
             open(os.path.join(root, "cells.txt"), "w").write("engine-cut\nclient-cancel\n")
-            self.assertEqual(score_cells.main(root), 1)
+            self.assertEqual(score_cells.main(root), 3)
             got = json.load(open(os.path.join(root, "verdict.json")))
-        self.assertEqual(got["verdict"], "HARNESS_ERROR")
-        self.assertEqual(got["cells"], {"engine-cut": "PASS", "client-cancel": "HARNESS_ERROR"})
+            with open(os.path.join(root, "cells", "client-cancel", "cell-verdict.json")) as fh:
+                self.assertIn("HARNESS_ERROR", json.load(fh)["findings"])
+        self.assertEqual(got, {"verdict": "NO_RESULT", "cells": {"engine-cut": "PASS", "client-cancel": "NO_RESULT"}})
 
     def test_a_running_engine_count_may_finalize_as_a_lower_bound(self):
         self.assertVerdict(cut(accuracy="engine_partial", final=True), "PASS")
@@ -784,6 +791,82 @@ class ScoreCellsTest(unittest.TestCase):
                                    ("cut_short", "estimated", True), ("incomplete", "unknown", True),
                                    ("completed", None, True)]:
             self.assertEqual(score_cells.needs_engine_count(outcome, acc), want, (outcome, acc))
+
+
+class DecideTest(unittest.TestCase):
+    """The one rule, and that a cell, a run and a paid stop all take it from both programs that judge a cell."""
+
+    def test_no_result_outranks_fail_and_fail_outranks_pass(self):
+        for found, want in ((["PASS", "FAIL", "NO_RESULT"], "NO_RESULT"), (["PASS", "FAIL"], "FAIL"), (["PASS", "PASS"], "PASS"),
+                            (["AGREES", "WEAKER", "PASS"], "PASS"), (["PASS", "DISAGREES"], "FAIL"), ([], "NO_RESULT"),
+                            (["FAIL", "HARNESS_ERROR"], "NO_RESULT"), (["PASS", None], "NO_RESULT"), (["PASS", "a new word"], "NO_RESULT")):
+            self.assertEqual(decide.verdict(found), want, found)
+        self.assertEqual(decide.EXIT, {"PASS": 0, "FAIL": 1, "NO_RESULT": 3})
+
+    def files(self, *texts):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        paths = [os.path.join(root, str(i)) for i in range(len(texts))]
+        for p, text in zip(paths, texts):
+            if text is not None:
+                with open(p, "w") as fh:
+                    fh.write(text)
+        return paths
+
+    def cli(self, *argv):
+        p = subprocess.run([sys.executable, decide.__file__, *argv], capture_output=True, text=True)
+        return p.returncode, p.stdout.strip()
+
+    def test_a_program_is_believed_only_when_its_exit_code_and_its_verdict_agree(self):
+        ok, bad, none = '{"verdict": "PASS"}', '{"verdict": "FAIL"}', '{"verdict": "NO_RESULT"}'
+        # A program that died exits 1 as well, and has written nothing or half of it.
+        for rc, text, want in (("0", ok, 0), ("1", bad, 0), ("1", None, 3), ("1", '{"verdict": "FA', 3), ("1", "[]", 3), ("1", ok, 3),
+                               ("3", bad, 3), ("3", none, 3), ("0", bad, 3), ("1", '{"verdict": ["FAIL"]}', 3)):
+            self.assertEqual(self.cli("--result", rc, *self.files(text))[0], want, (rc, text))
+
+    def test_a_set_that_lacks_a_planned_file_is_no_result(self):
+        ok, bad = '{"verdict": "PASS"}', '{"verdict": "FAIL"}'
+        for texts, count, want in (((ok, ok), "2", (0, "PASS")), ((ok, bad), "2", (1, "FAIL")), ((ok, bad), "3", (3, "NO_RESULT")),
+                                   ((bad, None), "2", (3, "NO_RESULT")), ((), "0", (3, "NO_RESULT"))):
+            self.assertEqual(self.cli("--all", count, *self.files(*texts)), want, (texts, count))
+        self.assertEqual(self.cli("--all")[0], 2)
+
+    def judged(self, change=None, cell=None):
+        """The paid stop's exit code on one cell, the run's on the same cell, and what was written."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        c = cell or cut()
+        d = c.save(root)
+        if change:
+            change(d)
+        with open(os.path.join(root, "cells.txt"), "w") as fh:
+            fh.write(c.name + "\n")
+        one = subprocess.run([sys.executable, score_cells.__file__, "--cell", d], capture_output=True, text=True).returncode
+        run = subprocess.run([sys.executable, score_cells.__file__, root], capture_output=True, text=True).returncode
+        with open(os.path.join(d, "cell-verdict.json")) as fh:
+            return one, run, json.load(fh)
+
+    def test_an_answer_to_another_request_stops_a_paid_run_at_its_cell(self):
+        def other(d):
+            with open(os.path.join(d, "client-raw", "out", "1.hdr"), "w") as fh:
+                fh.write("  HTTP/1.1 200 X\n  X-Request-Id: another\n")
+        one, run, doc = self.judged(other)
+        # The scorer names a request by its index, so it alone sees nothing wrong.
+        self.assertEqual((one, run, doc["findings"]), (3, 3, ["PASS", "NO_RESULT"]))
+        self.assertIn("answered as another", " ".join(doc["reasons"]))
+
+    def test_a_cell_the_comparison_contradicts_fails_and_does_not_stop_the_run(self):
+        c = aborted()
+        c.inv["amount_usd_exact"] = D("0.1")
+        one, run, doc = self.judged(cell=c)
+        self.assertEqual((one, run, doc["findings"]), (1, 1, ["PASS", "DISAGREES"]))
+        self.assertIn("the records prove", " ".join(doc["reasons"]))
+
+    def test_no_invoice_is_an_answer_and_a_lost_invoice_file_is_not(self):
+        c = cut()
+        c.inv, c.lines, c.recs = None, [], []
+        self.assertEqual(self.judged(cell=c)[:2], (1, 1))
+        self.assertEqual(self.judged(lambda d: os.remove(os.path.join(d, "invoice.json")))[:2], (3, 3))
 
 
 if __name__ == "__main__":

@@ -128,9 +128,6 @@ class ExpectTest(unittest.TestCase):
 class CompareTest(unittest.TestCase):
 
     def got(self, cell):
-        # The builder's invoice has no amount, which a final one must carry.
-        if cell.inv.get("final") and "amount_usd_exact" not in cell.inv:
-            cell.inv["amount_usd_exact"] = sum(ln["input_usd"] + ln["output_usd"] for ln in cell.lines)
         with tempfile.TemporaryDirectory() as root:
             doc = compare_class.compare(cell.save(root))
         return doc["verdict"], " ".join(doc["problems"])
@@ -188,6 +185,8 @@ class CompareTest(unittest.TestCase):
         c = cells.aborted()
         c.inv["amount_usd_exact"] = cells.D("0.1")
         self.assertSays(c, "DISAGREES", "the records prove")
+        c.inv["amount_usd_exact"] = None
+        self.assertSays(c, "DISAGREES", "amount is None")
 
     def test_a_proven_count_lost_on_an_open_invoice_disagrees_except_where_the_fault_destroys_records(self):
         c = cells.aborted(accuracy="estimated")
@@ -257,7 +256,7 @@ class CompareTest(unittest.TestCase):
             os.makedirs(os.path.join(root, "client-raw", "out"))
             compare_class.expected(root)
 
-    def test_a_request_the_other_program_left_out_disagrees(self):
+    def test_a_request_the_other_program_left_out_is_no_result(self):
         real = compare_class.expected
 
         def fewer(cell):
@@ -265,7 +264,7 @@ class CompareTest(unittest.TestCase):
             doc["requests"].pop()
             return doc
         with mock.patch.object(compare_class, "expected", fewer):
-            self.assertSays(cells.cut(), "DISAGREES", "hold 1 requests and 2 were to be sent")
+            self.assertSays(cells.cut(), "NO_RESULT", "hold 1 requests and 2 were to be sent")
 
     def test_a_disagreement_exits_1_and_no_result_exits_3(self):
         with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
@@ -274,16 +273,19 @@ class CompareTest(unittest.TestCase):
             out = os.path.join(root, "classes.json")
             self.assertEqual(compare_class.main(["--json", out, root]), 0)
             with open(out) as fh:
-                self.assertEqual(json.load(fh)["requests"], {"unknown->unknown": 2})
+                doc = json.load(fh)
+            self.assertEqual((doc["verdict"], doc["requests"]), ("PASS", {"unknown->unknown": 2}))
         with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
             c = cells.errored(final=True)
-            c.inv["amount_usd_exact"] = cells.D(0)
             c.save(root)
+            out = os.path.join(root, "classes.json")
             self.assertEqual(compare_class.main([root]), 1)
             c = cells.dup()
             c.drop = ["invoice.json"]
             c.save(root)
-            self.assertEqual(compare_class.main([root]), 1, "a disagreement is not hidden by a cell that is no result")
+            self.assertEqual(compare_class.main(["--json", out, root]), 3, "a disagreement beside a cell that is no result")
+            with open(out) as fh:
+                self.assertEqual(json.load(fh)["verdict"], "NO_RESULT")
         with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
             c.save(root)
             self.assertEqual(compare_class.main([root]), 3)

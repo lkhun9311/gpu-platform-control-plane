@@ -43,8 +43,8 @@
 # faults act on workloads it adopts from the named run (the gateway, control API and engine Pods, the control API's
 # usage Service, which it restores), and it refuses a stack whose binaries lack the loss rows and gaps it scores.
 #
-# STOP_ON_NO_RESULT=1 scores each cell as it ends and runs no further cell after one that is no result, with exit 3, so a
-# paid session stops buying there.
+# STOP_ON_NO_RESULT=1 judges each cell as it ends, by score_cells.py and compare_class.py together, and runs no further cell
+# after one that is no result, with exit 3, so a paid session stops buying there.
 # ENGINE_STUB=1 with TARGET=eks says that the attached stack's engine is the CPU stub, as in the kind rehearsal of the EKS
 # path (hack/billing-e2e-kind/rehearse-eks-path.sh); it changes what the record calls the engine and nothing that runs.
 #
@@ -1125,8 +1125,8 @@ for cell in $CELLS; do
   if [ "$STOP_ON_NO_RESULT" = 1 ]; then
     vrc=0
     python3 hack/billing-e2e-kind/score_cells.py --cell "$CD" >>"$LOG" 2>&1 || vrc=$?
-    # 3 is no result, and any other code that is not 0 is a scorer that did not answer, which is no result either.
-    if [ "$vrc" != 0 ]; then
+    # Both programs that judge a cell have to have answered before more is bought.
+    if ! python3 hack/billing-e2e-kind/decide.py --result "$vrc" "$CD/cell-verdict.json" >>"$LOG" 2>&1; then
       STOPPED=$cell
       log "STOPPED: $cell is no result (score_cells.py --cell exited $vrc), so no further cell is run"
       break

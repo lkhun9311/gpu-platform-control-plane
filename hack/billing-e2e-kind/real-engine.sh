@@ -15,10 +15,9 @@
 #             set then says it is short
 #   ENGINE_STUB=1   the attached engine is the CPU stub, as in rehearse-eks-path.sh
 #
-# Exit 0 when every planned run finished, every cell passed and compare_class.py agrees with every invoice.
-# Exit 3 when the plan stopped at a cell that is no result, or ran out of time; nothing after it was run.
-# Exit 3 also when compare_class.py or a run's own verdict says that the evidence of a finished cell is not there.
-# Exit 1 when every planned run finished and a cell or an invoice contradicts the registered claim.
+# The set's verdict and the exit code are decide.py's, over every planned run and compare_class.py's comparison of them all.
+# Exit 0 is PASS, and 1 is FAIL: every planned run is a result, and a cell or an invoice contradicts the registered claim.
+# Exit 3 is NO RESULT: the plan stopped at a cell that is none or ran out of time, or evidence of a finished cell is not there.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 BASE=${BASE:?BASE names the new directory the runs are written under}
@@ -42,6 +41,7 @@ end=$(($(date +%s) + BUDGET_S))
 FIRST_CELLS="baseline redelivery ingest-lag mixed-late engine-cut gw-killed after-gap"
 stop=""
 runs=()
+verdicts=()
 for i in $(seq 1 "$REPS"); do
   cells=engine-cut need=$REP_S
   [ "$i" -gt "$KILLS" ] || cells="engine-cut gw-killed"
@@ -57,29 +57,25 @@ for i in $(seq 1 "$REPS"); do
   rc=0
   OUT=$d CELLS=$cells STOP_ON_NO_RESULT=1 bash hack/billing-e2e-kind.sh || rc=$?
   runs+=("$d")
-  # A run is a result when its verdict is PASS or FAIL; one that died left none, and every other verdict answers nothing.
-  if [ "$rc" = 3 ] || ! grep -qE '"verdict": "(PASS|FAIL)"' "$d/verdict.json" 2>>"$BASE/driver.log"; then
+  if ! python3 hack/billing-e2e-kind/decide.py --result "$rc" "$d/verdict.json" 2>>"$BASE/driver.log"; then
     stop="run $i ended at a cell that is no result (exit $rc)"
     break
   fi
+  verdicts+=("$d/verdict.json")
 done
-brc=0
 if [ ${#runs[@]} -gt 0 ]; then
-  python3 hack/billing-e2e-kind/compare_class.py --json "$BASE/classes.json" "${runs[@]}" >"$BASE/classes.txt" 2>&1 || brc=$?
+  # Its exit code is not read, because it writes its verdict into classes.json, and one that died wrote none.
+  python3 hack/billing-e2e-kind/compare_class.py --json "$BASE/classes.json" "${runs[@]}" >"$BASE/classes.txt" 2>&1
   cat "$BASE/classes.txt"
-  if [ "$brc" = 3 ]; then
-    stop=${stop:-"compare_class.py found a cell without its evidence"}
-  elif [ "$brc" != 0 ]; then
-    brc=1
-  fi
 fi
-for d in "${runs[@]}"; do
-  grep -q '"verdict": "PASS"' "$d/verdict.json" 2>/dev/null || brc=1
-done
+src=0
+word=$(python3 hack/billing-e2e-kind/decide.py --all $((REPS + 1)) "$BASE/classes.json" "${verdicts[@]}" 2>>"$BASE/driver.log") || src=$?
+# A rule that did not answer leaves no word, and its own exit code could be read as FAIL.
+[ -n "$word" ] || { word=NO_RESULT src=3; }
+[ "$src" != 3 ] || stop=${stop:-"the evidence of a finished cell is not there; classes.txt names it"}
 {
   echo "planned=$REPS ran=${#runs[@]} kills=$KILLS"
   echo "stopped=${stop:-no}"
-  if [ -n "$stop" ]; then echo "set=NO RESULT"; elif [ "$brc" = 0 ]; then echo "set=PASS"; else echo "set=FAIL"; fi
+  echo "set=${word/_/ }"
 } | tee "$BASE/set.txt"
-[ -z "$stop" ] || exit 3
-exit "$brc"
+exit "$src"

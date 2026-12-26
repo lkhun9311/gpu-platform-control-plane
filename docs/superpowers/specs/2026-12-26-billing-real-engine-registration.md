@@ -88,6 +88,11 @@ Then two programs judge the cell, and neither uses anything of the other:
 - `hack/billing-e2e-kind/score_cells.py` checks the cell's own rules on the platform's files;
 - `hack/billing-e2e-kind/expect_class.py` is given only the client's files and the engine's log, and decides each request's class. `hack/billing-e2e-kind/compare_class.py` holds that against the rows and the invoice and computes the money again.
 
+`hack/billing-e2e-kind/decide.py` turns what the two found into one verdict: `NO_RESULT` outranks `FAIL`, and `FAIL` outranks `PASS`.
+The stop after each cell, each run's verdict and the set's verdict all come from it.
+A cell is judged by both programs as soon as it ends, because its archive already holds its invoice.
+Whether every planned run is there is judged only at the end.
+
 The claim holds when all 10 runs finished, every cell is `PASS` and every cell `AGREES`.
 A `FAIL` on whole evidence, or a cell that `DISAGREES`, refutes it and is published as such; the plan goes on, because the other cells ask other questions.
 
@@ -96,7 +101,7 @@ A `FAIL` on whole evidence, or a cell that `DISAGREES`, refutes it and is publis
 - fewer than 8 streams were in flight or receiving tokens when the fault was due, or a stream ran to its own end;
 - the gateway did not restart in place on the same ledger file, or no stream lost its record;
 - not every record of the cell was delivered a second time from the same file, or the records were not late;
-- the client did not see the requests it was to send;
+- the client did not see the requests it was to send, or got the answer to another request;
 - its record lacks a file, a snapshot, a planned request or a fact that `evidence.py` declares for it, or the harness died. That is checked before anything is scored, and what is missing is named.
 
 **Stop rules.**

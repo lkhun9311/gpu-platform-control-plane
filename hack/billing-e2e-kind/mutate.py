@@ -14,9 +14,10 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCORE, EXPECT, COMPARE, REAL = "score_cells.py", "expect_class.py", "compare_class.py", "real-engine.sh"
-EVID = "evidence.py"
+EVID, DECIDE, REPS, HARNESS = "evidence.py", "decide.py", "summarize_reps.py", os.path.join("..", "billing-e2e-kind.sh")
 PY = ("test_score_cells", "test_expect_class")
 SH = ("test_real_engine",)
+SUM = ("test_summarize_reps", "test_repeat")
 
 MUTANTS = [
     # The scorer: how a stream ended, what its row may say, and what a paid run stops at.
@@ -43,10 +44,8 @@ MUTANTS = [
     (SCORE, PY, "a late finished request billed another count", 'if name == "finished" and (', "if False and ("),
     (SCORE, PY, "a charged refusal", 'if name == "refused" and (', "if False and ("),
     (SCORE, PY, "an uncounted late window final", 'if cut and (not held_open(f, d)', "if False and (not held_open(f, d)"),
-    (SCORE, PY, "missing evidence scored", "    if missing:\n        return record(", "    if False:\n        return record("),
-    (SCORE, PY, "missing evidence taken as a result", 'doc["verdict"] == "NO_RESULT" or ', ""),
-    (SCORE, PY, "a paid run judged as an older one", "score_cell(sys.argv[2], paid=True)", "score_cell(sys.argv[2])"),
-    (SCORE, PY, "a run without a cell's evidence called something else", 'not docs or any(d["verdict"] == "NO_RESULT" for d in docs)', "not docs"),
+    (SCORE, PY, "missing evidence scored", "    if missing:\n        return {", "    if False:\n        return {"),
+    (SCORE, PY, "a paid run judged as an older one", "judge_cell(sys.argv[2], paid=True)", "judge_cell(sys.argv[2])"),
     (SCORE, PY, "a wait that could not read the cursor taken as lateness", ' or (mark and score.ts(mark) >= score.ts(settings["window_to"]))', ""),
     (SCORE, PY, "a kept body without the content its stream had", "if isinstance(live, int) and served < live:", "if False:"),
     (SCORE, PY, "silent late streams accepted", "if not isinstance(grew, int) or grew < n_cut:", "if False:"),
@@ -81,8 +80,23 @@ MUTANTS = [
     (EVID, PY, "an older record's gap taken for any fact", "if older and not paid and key in LATER_FACTS", "if older and not paid"),
     (EVID, PY, "an older record bought", "    if older and paid:\n", "    if False:\n"),
     (EVID, PY, "an unknown cell", "    if cell not in FACTS:\n        return [", "    if cell not in FACTS:\n        return [] and ["),
-    (SCORE, PY, "a missed fault taken as a result", 'doc.get("harness_errors") or doc', "doc"),
-    (SCORE, PY, "an unexercised fault taken as a result", ' or doc.get("not_exercised")', ""),
+    # The one rule, and every place that takes a verdict from it.
+    (DECIDE, PY, "a failure outranks no result", "in (NO_RESULT, FAIL, PASS) if", "in (FAIL, NO_RESULT, PASS) if"),
+    (DECIDE, PY, "a pass outranks a failure", "in (NO_RESULT, FAIL, PASS) if", "in (NO_RESULT, PASS, FAIL) if"),
+    (DECIDE, PY, "an unknown word taken as a failure", "MEANS.get(f, NO_RESULT)", "MEANS.get(f, FAIL)"),
+    (DECIDE, PY, "nothing found taken as a pass", "or {NO_RESULT}", "or {PASS}"),
+    (DECIDE, PY, "a program that died taken as a failure", "if v != NO_RESULT and argv[1] == str(EXIT[v]) else", "if argv[1] in ('0', '1') else"),
+    (DECIDE, PY, "a verdict its program did not exit with", " and argv[1] == str(EXIT[v])", ""),
+    (DECIDE, PY, "a short set judged as a whole one", "found if len(found) == int(argv[1]) else found + [None]", "found"),
+    (SCORE, PY, "a cell judged by the scorer alone", '        findings.append(other["verdict"])\n', ""),
+    (SCORE, PY, "a paid stop judged by the scorer alone", "one = judge_cell(", "one = score_cell("),
+    (SCORE, PY, "a run judged by the scorer alone", "docs = [judge_cell(", "docs = [score_cell("),
+    (SCORE, PY, "a missed fault under a failure", '"HARNESS_ERROR" if harness else "NOT_EXERCISED" if unexercised else "FAIL" if reasons', '"FAIL" if reasons else "HARNESS_ERROR" if harness else "NOT_EXERCISED" if unexercised'),
+    (HARNESS, SH, "a paid run that goes on after no result", 'if ! python3 hack/billing-e2e-kind/decide.py --result "$vrc"', 'if false "$vrc"'),
+    (HARNESS, SH, "a paid stop that trusts the exit code", 'if ! python3 hack/billing-e2e-kind/decide.py --result "$vrc" "$CD/cell-verdict.json" >>"$LOG" 2>&1; then', 'if [ "$vrc" = 3 ]; then'),
+    (REPS, SUM, "an absent run", "            found.append(runs[name])\n            continue\n", "            continue\n"),
+    (REPS, SUM, "a cut cell not scored", '                found.append("ABSENT")\n', ""),
+    (REPS, SUM, "a cell's own record ignored", "            found.append(verdict)\n", ""),
     (SCORE, PY, "a charged refusal with no price", 'if (l.get("input_tokens"), l.get("output_tokens")) != (0, 0) or l.get("input_usd") is None', 'if l.get("input_usd") is None'),
     # The independent expectation.
     (EXPECT, PY, "an error status with tokens called refused", 'status >= 400 and s["content"] == 0', "status >= 400"),
@@ -110,26 +124,26 @@ MUTANTS = [
     (COMPARE, PY, "tokens on an unknown row", 'or (row and (row["input_tokens"] or row["output_tokens"])):', "or False:"),
     (COMPARE, PY, "a charged refusal", 'elif got not in ("refused", "free") or any(any(c) for c in charged):', "elif False:"),
     (COMPARE, PY, "an unknown on a final invoice", "if final and (unknown or lost):", "if False:"),
-    (COMPARE, PY, "a wrong total", 'and D(invoice["amount_usd_exact"]) != amount:', "and False:"),
+    (COMPARE, PY, "a wrong total", '(billed_usd is None or D(billed_usd) != amount):', "False:"),
+    (COMPARE, PY, "a final invoice with no amount", "billed_usd is None or D(billed_usd) != amount", "billed_usd is not None and D(billed_usd) != amount"),
     (COMPARE, PY, "a proven window left open", "if not final and not unknown and not lost and not over:", "if False:"),
     (COMPARE, PY, "a proven count lost anywhere", "if lost and name not in MAY_LOSE:", "if False:"),
-    (COMPARE, PY, "a request with no file", 'if len(want["requests"]) != settings["n"]:', "if False:"),
-    (COMPARE, PY, "a disagreement that exits 0", 'bad += doc["verdict"] == "DISAGREES"', "pass"),
+    (COMPARE, PY, "a request with no expectation", 'if len(want["requests"]) != n:', "if False:"),
+    (COMPARE, PY, "a cell left out of the verdict", '            found.append(doc["verdict"])\n', ""),
     (COMPARE, PY, "a line of no request the client sent", 'problems.append("A7 line', 'str("A7 line'),
     (COMPARE, PY, "a probe's line accepted in every cell", "if name not in PROBED or not own", "if not own"),
     (COMPARE, PY, "a probe's line at any charge", "not own or own != [", "not own or [] == ["),
-    (COMPARE, PY, "a run with no cell", '            print("%s holds no cell" % run)\n            none += 1\n', ""),
+    (COMPARE, PY, "a run with no cell", '            print("%s holds no cell" % run)\n            found.append(decide.NO_RESULT)\n', ""),
     (COMPARE, PY, "a missing record compared", "evidence.missing(cell), None", "[], None"),
     (COMPARE, PY, "files the other program refuses", "        raise NoResult(p.stderr.strip())\n", "        return {}\n"),
-    (COMPARE, PY, "no result that exits 0", 'none += doc["verdict"] == "NO_RESULT"', "pass"),
-    (COMPARE, PY, "a disagreement hidden by no result", "return 1 if bad else 3 if none else 0", "return 3 if none else 1 if bad else 0"),
+    (COMPARE, PY, "an exit code that is not the verdict's", "return decide.EXIT[verdict]", "return 0"),
     # The plan and what its Pods run.
-    (REAL, SH, "the plan goes on after no result", 'if [ "$rc" = 3 ] ||', "if"),
-    (REAL, SH, "a comparison without evidence called a failure", 'if [ "$brc" = 3 ]; then', "if false; then"),
-    (REAL, SH, "the plan goes on after a run that died", """ || ! grep -qE '"verdict": "(PASS|FAIL)"' "$d/verdict.json" 2>>"$BASE/driver.log\"""", ""),
+    (REAL, SH, "the plan goes on after no result", 'if ! python3 hack/billing-e2e-kind/decide.py --result "$rc" "$d/verdict.json"', "if ! true"),
+    (REAL, SH, "a run believed by its exit code alone", 'if ! python3 hack/billing-e2e-kind/decide.py --result "$rc" "$d/verdict.json"', 'if [ "$rc" = 3 ]'),
+    (REAL, SH, "a set not held to its plan", "--all $((REPS + 1))", "--all $((${#verdicts[@]} + 1))"),
     (REAL, SH, "a run started with no time left", 'if [ "$left" -lt "$need" ]; then', "if false; then"),
-    (REAL, SH, "the comparison ignored", '>"$BASE/classes.txt" 2>&1 || brc=$?', '>"$BASE/classes.txt" 2>&1'),
-    (REAL, SH, "a failed cell ignored", '"$d/verdict.json" 2>/dev/null || brc=1', '"$d/verdict.json" 2>/dev/null'),
+    (REAL, SH, "the comparison ignored", '--all $((REPS + 1)) "$BASE/classes.json"', "--all $REPS"),
+    (REAL, SH, "a failed run ignored", '|| src=$?', "|| src=3"),
     ("streams-growing.sh", SH, "a stream that stood still", '-gt "${was:-0}"', '-ge "${was:-0}"'),
     ("kill-process.sh", SH, "two processes", "[ $# = 1 ] ||", "[ $# -ge 1 ] ||"),
     ("kill-process.sh", SH, "a container id too short", '[ "${#cid}" -ge 32 ] ||', "true ||"),
@@ -147,7 +161,7 @@ def main():
         d = os.path.join(root, "hack", "billing-e2e-kind")
         shutil.copytree(HERE, d, ignore=shutil.ignore_patterns("runs", "__pycache__"))
         shutil.copy(os.path.join(os.path.dirname(HERE), "billing-e2e-kind.sh"), os.path.join(root, "hack"))
-        for modules in (PY, SH):
+        for modules in (PY, SH, SUM):
             p = suite(d, modules)
             if p.returncode != 0:
                 print("the unmutated copy fails %s:\n%s" % (" ".join(modules), p.stderr[-2000:]))

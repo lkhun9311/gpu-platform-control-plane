@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Scores every cell of one hack/billing-e2e-kind.sh run and writes verdict.json and README.md into the run directory.
 
-Each cell is PASS, FAIL, HARNESS_ERROR, NOT_EXERCISED or NO_RESULT.
+Each cell is PASS, FAIL or NO_RESULT, by decide.py from this program's finding and compare_class.py's together.
+This program's own finding is PASS, FAIL, HARNESS_ERROR, NOT_EXERCISED or NO_RESULT, and the last three are all no result.
 NO_RESULT is a cell whose record lacks something evidence.py declares it must have.
 It is decided before any scoring and names each file, because a file that is not there would otherwise be read as no rows,
 no gaps or no records, which several rules accept.
 NOT_EXERCISED is a fault that did not land where the cell's question needs it, which is never read as a pass.
 HARNESS_ERROR is a fault the harness itself recorded as untimely, which is the harness's defect and not the chain's,
 and is reported apart so it is neither read as a pass nor mistaken for a cell that could not be exercised.
-FAIL outranks it, because the billing invariants are checked whatever the fault did.
-The run is PASS only when every cell is PASS.
+Both outrank FAIL, because a fault that was not there leaves the cell's question open.
+The invariants are checked whatever the fault did, and one that is broken is listed beside it.
+The run's verdict is decide.py's over its cells.
 
 Invariants checked in every cell, any violation is FAIL:
   I1 no double billing: no entry id has two invoice lines or two control API rows, and every line is a control API row.
@@ -63,9 +65,8 @@ Registered expectations per cell:
                  content; then at least one of them has no row, a loss-row gap overlaps the window, and the invoice
                  exists, is OPEN and not final, with an INCOMPLETE reconciliation.
 
-    python3 hack/billing-e2e-kind/score_cells.py <run directory>          exit 0 on PASS, 1 otherwise
-    python3 hack/billing-e2e-kind/score_cells.py --cell <cell directory>  exit 0 when the cell is a result, PASS or FAIL,
-                                                                          and 3 when it is none, where a paid run stops
+    python3 hack/billing-e2e-kind/score_cells.py <run directory>          exit 0 PASS, 1 FAIL, 3 NO_RESULT
+    python3 hack/billing-e2e-kind/score_cells.py --cell <cell directory>  the same for one cell; a paid run stops at 3
 """
 import collections
 import glob
@@ -75,6 +76,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import compare_class  # noqa: E402  the second opinion on the same cell
+import decide  # noqa: E402  the one rule for a verdict and its exit code
 import evidence  # noqa: E402  what a cell's record must hold before it is scored
 import score  # noqa: E402  the single-window scorer beside this file
 
@@ -453,13 +456,25 @@ def record(d, doc):
     return doc
 
 
+def judge_cell(d, paid=False):
+    """The cell's verdict from all of its evidence, written to cell-verdict.json: every consumer of a cell reads this one."""
+    doc = score_cell(d, paid)
+    findings = [doc["verdict"]]
+    # What the record lacks is named already, and the comparison would name it again.
+    if doc["verdict"] != "NO_RESULT":
+        other = compare_class.compare(d)
+        findings.append(other["verdict"])
+        doc["reasons"] = doc["reasons"] + ["compare_class.py %s: %s" % (other["verdict"], p) for p in other["problems"]]
+    return record(d, dict(doc, verdict=decide.verdict(findings), findings=findings))
+
+
 def score_cell(d, paid=False):
-    """The cell's verdict; paid refuses the record of a harness that did not write everything a paid cell must have."""
+    """This program's own finding on the cell; paid refuses a record without everything a paid cell must have."""
     cell = os.path.basename(d.rstrip("/"))
     missing = evidence.missing(d, paid)
     if missing:
-        return record(d, {"cell": cell, "verdict": "NO_RESULT", "reasons": missing, "harness_errors": [], "not_exercised": [],
-                          "checks": {"evidence_missing": missing}})
+        return {"cell": cell, "verdict": "NO_RESULT", "reasons": missing, "harness_errors": [], "not_exercised": [],
+                "checks": {"evidence_missing": missing}}
     settings = load(d, "settings.json")
     reasons, checks, unexercised, harness = [], {}, [], []
     if evidence.older_harness(settings):
@@ -581,10 +596,9 @@ def score_cell(d, paid=False):
                                "reconciliation %s, Job %s, with %d loss-row gaps over it"
                                % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(loss_gaps)))
 
-    verdict = "FAIL" if reasons else "HARNESS_ERROR" if harness else "NOT_EXERCISED" if unexercised else "PASS"
-    doc = {"cell": cell, "verdict": verdict, "reasons": reasons, "harness_errors": harness, "not_exercised": unexercised,
-           "checks": checks}
-    return record(d, doc)
+    finding = "HARNESS_ERROR" if harness else "NOT_EXERCISED" if unexercised else "FAIL" if reasons else "PASS"
+    return {"cell": cell, "verdict": finding, "reasons": reasons, "harness_errors": harness, "not_exercised": unexercised,
+            "checks": checks}
 
 
 def main(out):
@@ -592,17 +606,8 @@ def main(out):
         cells = [c.strip() for c in open(os.path.join(out, "cells.txt")) if c.strip()]
     except OSError:
         cells = []
-    docs = [score_cell(os.path.join(out, "cells", c)) for c in cells]
-    if any(d["verdict"] == "FAIL" for d in docs):
-        verdict = "FAIL"
-    elif not docs or any(d["verdict"] == "NO_RESULT" for d in docs):
-        verdict = "NO_RESULT"
-    elif any(d["verdict"] == "HARNESS_ERROR" for d in docs):
-        verdict = "HARNESS_ERROR"
-    elif all(d["verdict"] == "PASS" for d in docs):
-        verdict = "PASS"
-    else:
-        verdict = "INCOMPLETE"
+    docs = [judge_cell(os.path.join(out, "cells", c)) for c in cells]
+    verdict = decide.verdict(d["verdict"] for d in docs)
     with open(os.path.join(out, "verdict.json"), "w") as fh:
         json.dump({"verdict": verdict, "cells": {d["cell"]: d["verdict"] for d in docs}}, fh, indent=1, sort_keys=True)
     write_readme(out, verdict, docs)
@@ -611,7 +616,7 @@ def main(out):
         print("  %-14s %s" % (d["cell"], d["verdict"]))
         for r in d["reasons"] + d.get("harness_errors", []) + d["not_exercised"]:
             print("      - " + r)
-    return 0 if verdict == "PASS" else 1
+    return decide.EXIT[verdict]
 
 
 def write_readme(out, verdict, docs):
@@ -654,20 +659,11 @@ def write_readme(out, verdict, docs):
         fh.write("\n".join(lines))
 
 
-def no_result(doc):
-    """Whether a cell answered nothing: its fault missed, or its record lacks something evidence.py declares.
-
-    A FAIL on whole evidence is a result, because it refutes the chain.
-    One beside a missed fault is not, because the verdict names only the worse of the two and the fault was still not there.
-    """
-    return doc["verdict"] == "NO_RESULT" or bool(doc.get("harness_errors") or doc.get("not_exercised"))
-
-
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--cell":
-        one = score_cell(sys.argv[2], paid=True)
-        print(json.dumps({k: one.get(k) for k in ("cell", "verdict", "reasons", "harness_errors", "not_exercised")}))
-        sys.exit(3 if no_result(one) else 0)
+        one = judge_cell(sys.argv[2], paid=True)
+        print(json.dumps({k: one.get(k) for k in ("cell", "verdict", "findings", "reasons", "harness_errors", "not_exercised")}))
+        sys.exit(decide.EXIT[one["verdict"]])
     if len(sys.argv) != 2:
         sys.exit("usage: score_cells.py <run directory> | --cell <cell directory>")
     sys.exit(main(sys.argv[1]))

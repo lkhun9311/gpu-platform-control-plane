@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import test_long_streams  # noqa: E402  the busybox PATH of the client Pod
+import test_score_cells as cells  # noqa: E402  the cell builder
 
 CHUNK = 'data: {"choices":[{"index":0,"delta":{"content":"a"}}]}\n\n'
 
@@ -28,6 +29,7 @@ case $r in
   "${NO_RESULT:-}") printf '{"verdict": "HARNESS_ERROR"}' >"$OUT/verdict.json"; exit 3 ;;
   "${DIES:-}") exit 1 ;;
   "${MISSED_AND_FAILED:-}") printf '{"verdict": "FAIL"}' >"$OUT/verdict.json"; exit 3 ;;
+  "${DIES_AFTER_PASS:-}") printf '{"verdict": "PASS"}' >"$OUT/verdict.json"; exit 1 ;;
   "${UNANSWERED:-}") printf '{"verdict": "NO_RESULT", "cells": {"engine-cut": "PASS"}}' >"$OUT/verdict.json"; exit 1 ;;
   "${FAILS:-}") printf '{"verdict": "FAIL"}' >"$OUT/verdict.json"; exit 1 ;;
 esac
@@ -37,12 +39,15 @@ printf '{"verdict": "PASS"}' >"$OUT/verdict.json"
 
 class DriverTest(unittest.TestCase):
 
-    def go(self, compare_rc=0, **env):
+    def go(self, compared="PASS", **env):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
         os.makedirs(os.path.join(root, "hack", "billing-e2e-kind"))
-        shutil.copy(os.path.join(HERE, "real-engine.sh"), os.path.join(root, "hack", "billing-e2e-kind"))
-        for name, text in (("billing-e2e-kind.sh", STUB), ("billing-e2e-kind/compare_class.py", "import sys\nsys.exit(%d)\n" % compare_rc)):
+        for name in ("real-engine.sh", "decide.py"):
+            shutil.copy(os.path.join(HERE, name), os.path.join(root, "hack", "billing-e2e-kind"))
+        # Without a verdict it is a comparison that died, which exits 1 as one that disagrees does.
+        compare = "import sys\nif %r:\n    open(sys.argv[2], 'w').write('{\"verdict\": \"%s\"}')\nsys.exit(1)\n" % (compared, compared)
+        for name, text in (("billing-e2e-kind.sh", STUB), ("billing-e2e-kind/compare_class.py", compare)):
             with open(os.path.join(root, "hack", name), "w") as fh:
                 fh.write(text)
         calls, base = os.path.join(root, "calls"), os.path.join(root, "set")
@@ -62,7 +67,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(calls[3:], ["run-%02d stop=1 cells=engine-cut" % i for i in range(4, 11)])
 
     def test_nothing_runs_after_a_cell_that_is_no_result(self):
-        for how in ("NO_RESULT", "DIES", "UNANSWERED", "MISSED_AND_FAILED"):
+        for how in ("NO_RESULT", "DIES", "DIES_AFTER_PASS", "UNANSWERED", "MISSED_AND_FAILED"):
             rc, calls, state = self.go(**{how: "run-02"})
             self.assertEqual((rc, len(calls)), (3, 2), state)
             self.assertIn("set=NO RESULT", state)
@@ -73,13 +78,20 @@ class DriverTest(unittest.TestCase):
         self.assertIn("set=FAIL", state)
 
     def test_an_invoice_the_records_contradict_fails_the_set(self):
-        rc, calls, state = self.go(compare_rc=1)
+        rc, calls, state = self.go(compared="FAIL")
         self.assertEqual((rc, len(calls)), (1, 10))
         self.assertIn("set=FAIL", state)
 
     def test_a_comparison_without_its_evidence_is_no_result(self):
-        rc, calls, state = self.go(compare_rc=3)
-        self.assertEqual((rc, len(calls)), (3, 10), state)
+        for env in ({"compared": "NO_RESULT"}, {"compared": ""}, {"compared": "NO_RESULT", "FAILS": "run-02"}):
+            rc, calls, state = self.go(**env)
+            self.assertEqual((rc, len(calls)), (3, 10), state)
+            self.assertIn("set=NO RESULT", state)
+            self.assertIn("stopped=the evidence", state)
+
+    def test_a_stop_after_a_failure_is_no_result(self):
+        rc, calls, state = self.go(FAILS="run-02", NO_RESULT="run-03")
+        self.assertEqual((rc, len(calls)), (3, 3), state)
         self.assertIn("set=NO RESULT", state)
 
     def test_a_run_that_may_not_fit_is_not_started(self):
@@ -174,6 +186,37 @@ class PrecheckTest(unittest.TestCase):
             rc, facts = self.due(live, grew)
             self.assertNotEqual(rc, 0, (live, grew))
             self.assertIn("harness_error", facts)
+
+
+class PerCellStopTest(unittest.TestCase):
+    """The harness's own stop after a cell, taken from it and run on real cell records with the real programs."""
+
+    def stopped(self, d):
+        with open(os.path.join(ROOT, "hack", "billing-e2e-kind.sh")) as fh:
+            block = re.search(r'^  if \[ "\$STOP_ON_NO_RESULT" = 1 \]; then\n.*?^  fi\n', fh.read(), re.S | re.M).group(0)
+        script = 'log() { :; }\nSTOPPED=""\nfor cell in one two; do\n%sdone\necho "$cell ${STOPPED:-no}"' % block
+        p = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True,
+                           env=dict(os.environ, STOP_ON_NO_RESULT="1", CD=d, LOG=os.devnull))
+        return p.stdout.split()
+
+    def test_it_stops_at_no_result_by_either_program_and_goes_on_after_a_failure(self):
+        def other(d):
+            with open(os.path.join(d, "client-raw", "out", "1.hdr"), "w") as fh:
+                fh.write("  HTTP/1.1 200 X\n  X-Request-Id: another\n")
+
+        def unreadable(d):
+            # A time that cannot be read makes the scorer die with exit 1, and it writes no verdict.
+            with open(os.path.join(d, "settings.json")) as fh:
+                text = fh.read().replace(cells.FROM, "no time")
+            with open(os.path.join(d, "settings.json"), "w") as fh:
+                fh.write(text)
+        for c, change, want in ((cells.cut(), None, ["two", "no"]), (cells.cut(final=True), None, ["two", "no"]),
+                                (cells.cut(), other, ["one", "one"]), (cells.cut(), unreadable, ["one", "one"])):
+            with tempfile.TemporaryDirectory() as root:
+                d = c.save(root)
+                if change:
+                    change(d)
+                self.assertEqual(self.stopped(d), want, change)
 
 
 if __name__ == "__main__":
