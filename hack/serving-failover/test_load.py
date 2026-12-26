@@ -94,6 +94,14 @@ class Load(unittest.TestCase):
         rows = self.load([["stall", "4"]], "--interval-s", "0.1", "--duration-s", "0.5")
         self.assertTrue(all(r["sent"] - r["sched"] < 0.1 for r in rows if "seq" in r), rows)
 
+    def test_a_question_is_kept_by_the_rule_its_answers_are_scored_by(self):
+        kinds = ["good", "wrong", "long", "refuse", "cut", "twice", "event", "bad", "stall", "done-then-stall"]
+        self.assertEqual(self.load([[k, "4"] for k in kinds], "--calibrate"), [[["good", "4"], ["done-then-stall", "4"]]])
+        base = {"status": 200, "error": None, "stream_error": None, "dones": 1, "finishes": 1, "tokens": 1, "ids": ["a"], "text": "4", "expected": "4"}
+        for over in ({}, {"finishes": 0}, {"tokens": 0}, {"dones": 0}, {"dones": 2}, {"finishes": 2}, {"ids": ["a", "b"]}, {"error": "late"},
+                     {"stream_error": "x"}, {"status": 502}, {"text": "5"}, {"ids": []}):
+            self.assertEqual(load.whole({**base, **over}), score.classify({**base, **over}) == "complete", over)
+
     def test_calibration_keeps_what_the_engine_answers_right(self):
         self.assertEqual(self.load([["good", "4"], ["wrong", "4"], ["refuse", "4"], ["good", "9"]], "--calibrate"), [[["good", "4"]]])
 

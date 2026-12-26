@@ -46,6 +46,12 @@ def right(text, expected):
     return text.strip().rstrip(".") == expected
 
 
+def whole(rec):
+    """One whole, right answer, by the rule score.py calls complete; a question is judged as its answers will be."""
+    return (rec["status"] == 200 and not rec["error"] and not rec["stream_error"] and rec["dones"] == 1 and rec["finishes"] == 1
+            and rec["tokens"] >= 1 and len(rec["ids"]) <= 1 and right(rec["text"], rec["expected"]))
+
+
 class Outcome:
     """One request's record, written once: by the request when it ends, or by its deadline if that comes first.
 
@@ -149,7 +155,7 @@ def calibrate(a, questions):
         for _ in range(3):
             out = Outcome(0, time.time(), a.timeout_s, q, sink=got.append)
             one(out, a, q)
-        ok = all(r["status"] == 200 and r["dones"] == 1 and right(r["text"], q[1]) for r in got)
+        ok = all(whole(r) for r in got)
         print(json.dumps({"question": q, "answers": [r["text"] for r in got], "right": ok}), file=sys.stderr)
         if ok:
             good.append(q)

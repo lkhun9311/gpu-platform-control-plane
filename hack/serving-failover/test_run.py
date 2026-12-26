@@ -230,7 +230,7 @@ echo checked
         self.assertEqual(self.calls(), [])
 
     def test_a_card_is_the_runs_to_clear_until_a_zero_was_accepted(self):
-        body = SESSION + "exporter_pod() { echo pod; }\nk() { [[ -z \"$FAIL\" ]]; }\n"
+        body = SESSION + "exporter_pod() { echo pod; }\nk() { cat >/dev/null; [[ -z \"$FAIL\" ]]; }\n"
         r = self.bash(body + "FAIL=\ninject gpu-a 230 79; inject gpu-b 310 0; FAIL=1; inject gpu-a 230 0; injected pending; "
                       "FAIL=; inject gpu-a 230 0; echo -; injected pending; echo -; injected")
         self.assertEqual(r.stdout, "gpu-a\tn-a\t230\t79\n-\n-\ngpu-a\tn-a\t230\t0\ngpu-b\tn-b\t310\t0\n", r.stderr)
@@ -426,6 +426,26 @@ untainted() { return 0; }
         for i, (answer, want) in enumerate((("echo n other/taint", 0), ("echo n", 0), (f"echo n other/taint {taint}", 1), ("return 1", 1), ("true", 1))):
             self.out = os.path.join(self.tmp, f"u{i}")
             self.assertEqual(self.bash(f"k() {{ {answer}; }}\nuntainted n").returncode, want, answer)
+
+    def test_a_fault_still_on_its_way_lands_before_the_cleanup_looks(self):
+        script = BEFORE + """
+chg() { [[ "$1" != undo ]] || echo "undo $2" >>"$OUT/trace"; [[ "$1" != tags || -e "$OUT/trace" && "$(tail -1 "$OUT/trace")" == undo* ]] || echo freeze; }
+still_faulted() { echo looked >>"$OUT/trace"; }
+trap cleanup EXIT
+trap 'exit 143' TERM
+(sleep 3; echo landed >>"$OUT/trace") & FAULT_PIDS=("$!")
+echo ready >"$OUT/ready"
+wait "${FAULT_PIDS[0]}"
+sleep 60
+"""
+        p = subprocess.Popen(["bash", "-c", script, os.path.join(HERE, "run.sh"), self.out], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(100):
+            if self.read("ready"):
+                break
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        _, err = p.communicate(timeout=40)
+        self.assertEqual((p.returncode, self.read("trace").split("\n")[:3]), (143, ["landed", "looked", "undo freeze"]), err)
 
     def test_a_signal_ends_the_wait_at_once_and_then_cleans_up_with_no_child_left(self):
         script = BEFORE + """

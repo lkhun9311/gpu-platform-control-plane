@@ -101,7 +101,7 @@ RUN_ID=failover-$(date +%s)-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n'
 echo "$RUN_ID" >"$OUT/run-id.txt" || exit 2
 # No wait below goes past this, so the cleanup keeps its reserve.
 CAP=$((DEADLINE - TEARDOWN_RESERVE_S))
-SESSION_NODES="" NODES=() CHILDREN=() WATCH_PIDS=() LOAD_PID="" WHY="" FROZEN=""
+SESSION_NODES="" NODES=() CHILDREN=() FAULT_PIDS=() WATCH_PIDS=() LOAD_PID="" WHY="" FROZEN=""
 
 # Every call ends by CALL_S whatever the API server does; --request-timeout alone does not bound an exec.
 k() { timeout -k 5 "$CALL_S" kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
@@ -172,6 +172,12 @@ cleanup() {
   local rc=$? tag faulted="" kept="" wait_s
   # A second signal must not end the cleanup half way.
   trap '' INT TERM HUP
+  # A signal or a freeze still on its way would land after the look at what there is to undo, so both are let finish.
+  # Killing them here would not stop what they started in a Pod; 6 s is longer than stall.py goes on without them.
+  if ((${#FAULT_PIDS[@]} > 0)); then
+    wait "${FAULT_PIDS[@]}"
+    sleep 6
+  fi
   CAP=$(($(date +%s) + TEARDOWN_RESERVE_S))
   stop_watches
   # shellcheck disable=SC2086 # empty when no load runs
@@ -284,7 +290,7 @@ inject() {
   # A value is written down before it is injected and a zero after, so a run that dies in either call has the card to clear.
   [[ "$value" == 0 ]] || printf '%s\t%s\t%s\t%s\n' "$node" "$uid" "$field" "$value" >>"$SAVED/injections.tsv" || return 1
   case "$MODE" in
-    fake) echo '{}' | k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$FAULT_OFFSET_S" -f - ;;
+    fake) k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$FAULT_OFFSET_S" -f - <<<'{}' ;;
     dcgm) k -n "$SYS" exec "$pod" -c hostengine -- dcgmi test --inject --gpuid 0 -f "$field" -v "$value" --offset "$FAULT_OFFSET_S" ;;
   esac || return 1
   [[ "$value" != 0 ]] || printf '%s\t%s\t%s\t0\n' "$node" "$uid" "$field" >>"$SAVED/injections.tsv"
@@ -782,10 +788,10 @@ run_rep() {
   if arm_signals "$tag"; then inject "$faulted" "$FIELD_XID" 79 >>"$LOG" 2>&1 & inject_pid=$!; fi
   if arm_stalls "$tag"; then chg freeze freeze "$NS" "$name" "$RUNNER_NS" "$(stopper_on "$faulted")" >"$dir/freeze.json" & freeze_pid=$!; fi
   # shellcheck disable=SC2206 # empty when the arm has neither
-  CHILDREN=($inject_pid $freeze_pid)
+  FAULT_PIDS=($inject_pid $freeze_pid)
   if [[ -n "$inject_pid" ]]; then if wait "$inject_pid"; then inject_ok=true; else inject_ok=false; fi; value='"79"'; fi
   if [[ -n "$freeze_pid" ]]; then if wait "$freeze_pid"; then freeze_ok=true; else freeze_ok=false; fi; FROZEN="$name $uid"; fi
-  CHILDREN=()
+  FAULT_PIDS=()
   meta "$dir" t_fault0 "$t0" t_fault1 "$(now)" value "$value" inject_ok "$inject_ok" freeze_ok "$freeze_ok"
   if [[ "$freeze_ok" == true ]]; then
     n=$(engine_answers "$name" 10 2>>"$LOG") || n='{"token": null}'

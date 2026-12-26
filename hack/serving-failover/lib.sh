@@ -68,7 +68,8 @@ prepare_budget_s() {
 }
 
 # setup_budget_s TAG PREVIOUS: a change of the operator's flags or of the rollout is a restart, and so is the engine that
-# replaces one that was frozen, as the preparation's trial leaves one; anything else is a read.
+# replaces one that was frozen, as K, L and the preparation's trial leave one; anything else is a read.
+# In E and S the platform has already replaced the frozen engine when the repetition ends.
 # The engine a repetition leaves behind is settled by then, or it failed; one that failed is given up to ROLL_WAIT_S from
 # the end of the session, and a later repetition that no longer fits is then not run.
 setup_budget_s() {
