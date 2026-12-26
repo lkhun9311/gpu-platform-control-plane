@@ -317,7 +317,7 @@ date() { if [[ "$*" == +%s ]]; then echo $((SECONDS * 100)); else command date "
 sleep() { command sleep 1; }
 k() { echo n-a; }
 inject() { echo "$*" >>"$OUT/wrote"; }
-readback() { echo 0; }
+readback() { if [[ -s "$OUT/wrote" ]]; then echo 0; else echo 79; fi; }
 untainted() { return 0; }
 """ + body + "\nstill_faulted")
         return r.stdout.strip()
@@ -329,6 +329,10 @@ untainted() { return 0; }
                                           ("k() { echo n-new; }\ninject() { return 1; }", ""))):
             self.out = os.path.join(self.tmp, f"f{i}")
             self.assertEqual(self.faulted(body), want, body)
+
+    def test_a_reading_that_replaced_the_runs_own_is_reported_and_kept(self):
+        self.assertEqual(self.faulted("readback() { echo 48; }", last=79), "gpu-a (field 230)")
+        self.assertEqual(self.read("wrote"), "")
 
     def test_a_reading_that_came_after_the_run_cleared_its_own_is_reported_and_kept(self):
         self.assertEqual(self.faulted("readback() { echo 48; }", last=0), "gpu-a (field 230)")
@@ -410,6 +414,11 @@ echo '[]' >"$OUT/questions.json"
             self.assertIn(wait, self.trace())
             self.assertEqual(any(x.startswith("inject") for x in self.trace()), tag != "N1")
 
+    def test_the_clear_does_not_write_over_a_reading_that_is_not_the_runs(self):
+        self.bash(self.STUBS + 'follow_recovery() { echo 48 >"$OUT/gpu-a.230"; }\nrun_rep E1')
+        self.assertEqual([x for x in self.trace() if x.startswith("inject")], ["inject gpu-a 230 79"])
+        self.assertIs(json.loads(self.read("reps/E1/rep.json"))["clear_ok"], False)
+
     def test_an_injection_that_failed_is_recorded_as_one(self):
         self.bash(self.STUBS + 'inject() { trace "inject $*"; return 1; }\nrun_rep C1')
         m = json.loads(self.read("reps/C1/rep.json"))
@@ -435,7 +444,8 @@ echo '[]' >"$OUT/questions.json"
 
     def test_end_rep_clears_what_a_stopped_repetition_left_and_nothing_else(self):
         self.bash(self.STUBS + """k() { [[ "$*" == *gpu-a* ]] && echo n-a || echo n-new; }
-printf '%s\\tn-%s\\t%s\\t%s\\n' gpu-a a 230 79 gpu-a a 310 1 gpu-a a 310 0 gpu-b b 230 79 >"$SAVED/injections.tsv"
+printf '%s\\tn-%s\\t%s\\t%s\\n' gpu-a a 230 79 gpu-a a 310 1 gpu-a a 310 0 gpu-b b 230 79 gpu-a a 311 1 >"$SAVED/injections.tsv"
+echo 7 >"$OUT/gpu-a.311"
 echo 79 >"$OUT/gpu-a.230"; echo 48 >"$OUT/gpu-b.230"; echo 5 >"$OUT/gpu-a.310"
 end_rep""")
         self.assertEqual([x for x in self.trace() if x.startswith("inject")], ["inject gpu-a 230 0"])

@@ -124,7 +124,7 @@ E and S, each repetition:
   No other engine Pod is placed on the faulted node until its taint is seen to be gone.
 - **P3** (EKS) The new engine runs on the other node's card, by UUID.
   Between two readings of its own success counter, both after the old Pod was gone and inside the window, it counted at least as many answers as the client got from it.
-- **P4** Sustained recovery begins within 900 s of the injection and holds for 120 s.
+- **P4** Sustained recovery begins within 900 s of the injection, by the end of its first request, and holds for 120 s.
 - **P5** Writing zero takes the taint off within 10 s, and a one-GPU job that the scheduler places on that node has ended well 120 s after the zero was written (CUDA vectorAdd on EKS).
 - **P6** Inside the window no other Pod is deleted outside the runner's namespace, and the other node is never tainted.
 - **P7** (S only) The new engine is Ready before the old one is deleted, and every request from the injection to the end of the window is complete.
@@ -178,6 +178,9 @@ with recovery on, the engine moved to the other card, right answers came back in
 with recovery off, the engine stayed on the flagged card for the 600 s it was watched;
 under Surge no request of this stream was lost;
 the cleared node ran a CUDA job again.
+
+While an injected value stands, and for about 32 minutes after a zero is written, DCGM shows that value and not a real one.
+A real fault on a card would then be seen by the clients and not by the operator.
 
 It may not claim:
 

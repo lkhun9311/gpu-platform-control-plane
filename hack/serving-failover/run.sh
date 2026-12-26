@@ -153,7 +153,7 @@ still_faulted() {
     [[ "$live" == "$uid" ]] || continue
     ok=""
     while :; do
-      [[ "$last" == 0 ]] || { inject "$node" "$field" 0 >>"$LOG" 2>&1 && last=0; }
+      [[ "$last" == 0 ]] || { clear_own "$node" "$field" "$last" >>"$LOG" 2>&1 && last=0; }
       got=$(readback "$node" "$field" 2>>"$LOG") || got=""
       if [[ "$last" == 0 && "$got" == 0 ]] && untainted "$node" 2>>"$LOG"; then ok=1; break; fi
       (($(date +%s) < end)) || break
@@ -294,6 +294,14 @@ readback() {
       out=$(k -n "$SYS" exec "$pod" -c hostengine -- dcgmi dmon -e "$field" -i 0 -c 1) || return 1
       awk '$1 == "GPU" && $2 == "0" {v = $3} END {if (v == "") exit 1; print v}' <<<"$out" ;;
   esac
+}
+# clear_own NODE FIELD VALUE: writes zero over VALUE, the value this run left there, or over a zero, and over nothing else.
+# A card that cannot be read, or that reads something the run did not write, is left as it is.
+clear_own() {
+  local got
+  got=$(readback "$1" "$2") || return 1
+  [[ "$got" == "$3" || "$got" == 0 ]] || { echo "$1 reads $got in field $2, which this run did not write; left as it is"; return 1; }
+  inject "$1" "$2" 0
 }
 readback_is() { local got; got=$(readback "$1" "$2") && [[ "$got" == "$3" ]]; }
 # never_faulted NODE: both fields read zero, or no value at all, before this run first writes to them.
@@ -728,7 +736,7 @@ run_rep() {
   # The load goes on through the clear and the probe, so traffic never stops while the fault is on.
   if [[ -n "$field" ]]; then
     clear0=$(now)
-    clear_ok=$(bool inject "$faulted" "$field" 0)
+    clear_ok=$(bool clear_own "$faulted" "$field" "${value//\"/}")
     meta "$dir" t_clear0 "$clear0" clear_ok "$clear_ok"
     wait_until "$CLEAR_WAIT_S" untainted "$faulted" || log "$tag: $faulted still tainted $CLEAR_WAIT_S s after the clear"
     [[ "$tag" != [ES]* ]] || return_probe "$dir" "$faulted" "$tag"
@@ -882,11 +890,11 @@ print(json.dumps({"ok": phase == "Succeeded" and want in open(log).read(), "phas
 
 # end_rep: a repetition that stopped early leaves its watches, its load and possibly its fault, which the next would inherit.
 end_rep() {
-  local node uid field
+  local node uid field last
   stop_watches
   [[ -z "$LOAD_PID" ]] || { kill_load; kill "$LOAD_PID" 2>/dev/null; LOAD_PID=""; }
-  while IFS=$'\t' read -r node uid field _; do
-    [[ "$(k get node "$node" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG")" != "$uid" ]] || inject "$node" "$field" 0 >>"$LOG" 2>&1
+  while IFS=$'\t' read -r node uid field last; do
+    [[ "$(k get node "$node" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG")" != "$uid" ]] || clear_own "$node" "$field" "$last" >>"$LOG" 2>&1
   done < <(injected pending)
 }
 

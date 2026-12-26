@@ -209,6 +209,10 @@ class ScoreTest(unittest.TestCase):
         self.rule("E1", stray(T0 + 172), "FAIL", "P2")
         self.passes("E1", stray(T0 + 173))
 
+    def test_p2_needs_the_pods_to_have_been_watched_until_the_taint_was_gone(self):
+        self.rule("E1", lambda f: f.marks["pod"].__setitem__(1, {"end": T0 + 172}), "INVALID", "V4")
+        self.passes("E1", lambda f: f.marks["pod"].__setitem__(1, {"end": T0 + 173}))
+
     def test_p2_a_terminating_pod_that_reads_ready_is_not_the_new_engine(self):
         def b(f):
             f.pods.insert(3, pod(T0 + 4, "u-brief", "eng-brief", OTHER, True, deleting=True))
@@ -239,6 +243,18 @@ class ScoreTest(unittest.TestCase):
             f.end = f.meta["t_window_end"] = T0 + 1050
             f.load = load_rows(T0 - 40, T0 + 1080, lambda t: t > T0 + 1.9)
         self.rule("E1", b, "FAIL", "P4")
+
+    def test_p4_the_recovery_begins_when_its_first_answer_is_there(self):
+        # Sent at 899 s and answered at 915 s, the first answer is not there within 900 s.
+        def b(f, took):
+            f.end = f.meta["t_window_end"] = T0 + 1050
+            f.meta.update(t_clear0=f.end + 1, target="kind")
+            f.meta["return_probe"]["t_end"] = f.end + 20
+            f.nodes[3]["t"] = f.end + 2
+            f.load = load_rows(T0 - 40, T0 + 1100, lambda t: T0 + 1.9 < t < T0 + 899)
+            f.recs(T0 + 898.9)[0]["end"] = T0 + 899 + took
+        self.rule("E1", lambda f: b(f, 16), "FAIL", "P4")
+        self.passes("E1", lambda f: b(f, 0.5))
 
     def test_p4_a_missing_record_is_not_a_late_recovery(self):
         def b(f):
