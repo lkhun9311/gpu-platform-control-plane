@@ -167,29 +167,95 @@ func init() {
 	utilruntime.Must(platformv1.AddToScheme(scheme))
 }
 
+// drainConfirmReads is how many consecutive empty reads call the queue drained.
+const drainConfirmReads = 5
+
 // sample is one reading of the operator's own counters.
 type sample struct {
-	AtMs  int64 `json:"atMs"`
-	Depth int   `json:"depth"`
-	Adds  int   `json:"adds"`
-	Done  int   `json:"reconciles"`
+	// SentMs is when the read was sent and AtMs when its answer had been read.
+	// The counters are the operator's at some instant between the two.
+	SentMs int64 `json:"sentAtMs"`
+	AtMs   int64 `json:"atMs"`
+	Depth  int   `json:"depth"`
+	Adds   int   `json:"adds"`
+	Done   int   `json:"reconciles"`
 }
 
 // record is what this run leaves behind.
 type record struct {
-	Objects            int      `json:"objects"`
-	Concurrency        int      `json:"concurrency"`
-	CreateMs           float64  `json:"createMs"`
-	CreatesPerSec      float64  `json:"createsPerSec"`
-	DrainMs            *float64 `json:"drainMs"`
-	Reconciles         int      `json:"reconciles"`
-	ReconcilesPerSec   *float64 `json:"reconcilesPerSec"`
-	PeakDepth          int      `json:"peakQueueDepth"`
-	SampleIntervalMs   float64  `json:"requestedSampleIntervalMs"`
-	AchievedIntervalMs float64  `json:"achievedSampleIntervalMs"`
-	Samples            []sample `json:"samples"`
-	Verdict            string   `json:"verdict"`
-	Caveat             string   `json:"caveat"`
+	Objects       int      `json:"objects"`
+	Concurrency   int      `json:"concurrency"`
+	CreateMs      float64  `json:"createMs"`
+	CreatesPerSec float64  `json:"createsPerSec"`
+	DrainMs       *float64 `json:"drainMs"`
+	Reconciles    int      `json:"reconciles"`
+	// ReconcilesPerSec is read from older records and no longer written.
+	// It divided every reconcile of the run by a drain time that began after the creates and ended after the confirming reads.
+	ReconcilesPerSec *float64 `json:"reconcilesPerSec"`
+	// The backlog window runs from the last empty sample before the depth rose to the first empty sample after it fell for good.
+	// The reconciles and the time are both taken between those two samples, so the rate has one window.
+	BacklogMs               *float64 `json:"backlogMs"`
+	BacklogReconciles       *int     `json:"backlogReconciles"`
+	BacklogReconcilesPerSec *float64 `json:"backlogReconcilesPerSec"`
+	FailedCreates           int      `json:"failedCreates"`
+	FailedSampleReads       int      `json:"failedSampleReads"`
+	PeakDepth               int      `json:"peakQueueDepth"`
+	SampleIntervalMs        float64  `json:"requestedSampleIntervalMs"`
+	AchievedIntervalMs      float64  `json:"achievedSampleIntervalMs"`
+	Samples                 []sample `json:"samples"`
+	Verdict                 string   `json:"verdict"`
+	Caveat                  string   `json:"caveat"`
+}
+
+// backlog returns the reconciles and the milliseconds between the two empty samples that bracket the backlog.
+//
+// It reports false when the samples do not bracket one: the depth never rose, was already up at the first sample, or never came back to zero.
+// It also reports false when the reconcile counter fell inside the window.
+// A rate over any other window would pair reconciles with time they did not happen in.
+func backlog(samples []sample) (reconciles int, ms int64, ok bool) {
+	first, last := -1, -1
+	for i, s := range samples {
+		if s.Depth > 0 {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first < 1 || last+1 >= len(samples) {
+		return 0, 0, false
+	}
+	from, to := samples[first-1], samples[last+1]
+	if to.AtMs <= from.AtMs {
+		return 0, 0, false
+	}
+	// A counter that fell is an operator that restarted, and a difference across the reset counts nothing.
+	for i := first; i <= last+1; i++ {
+		if samples[i].Done < samples[i-1].Done {
+			return 0, 0, false
+		}
+	}
+	return to.Done - from.Done, to.AtMs - from.AtMs, true
+}
+
+// achievedInterval is the mean gap between the samples that were read, and false when fewer than two were.
+// A failed read leaves no sample, so it lengthens the gap it fell in.
+func achievedInterval(samples []sample) (float64, bool) {
+	if len(samples) < 2 {
+		return 0, false
+	}
+	return float64(samples[len(samples)-1].AtMs-samples[0].AtMs) / float64(len(samples)-1), true
+}
+
+// sampledBetween reports whether any read was sent and answered inside the window, both ends included.
+// A read that crosses either edge may carry counters from outside the window.
+func sampledBetween(samples []sample, fromMs, toMs int64) bool {
+	for _, s := range samples {
+		if s.SentMs >= fromMs && s.AtMs <= toMs {
+			return true
+		}
+	}
+	return false
 }
 
 func main() {
@@ -268,38 +334,58 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	stop := make(chan struct{})
 	var samples []sample
 	var peak int
-	var achieved float64
+	var failedReads int
+	// The run of empty reads that confirms the drain is counted on the recorded samples, so no recorded backlog can lie after the time it gives.
+	var mu sync.Mutex
+	var createsDone bool
+	var empty int
+	var firstEmpty time.Time
+	drained := make(chan struct{})
 	var wgSample sync.WaitGroup
 	wgSample.Add(1)
 	t0 := time.Now()
 	go func() {
 		defer wgSample.Done()
-		var n int
-		last := time.Now()
-		var total time.Duration
 		for {
 			select {
 			case <-stop:
-				if n > 1 {
-					achieved = float64(total.Milliseconds()) / float64(n-1)
-				}
 				return
 			default:
 			}
-			m, err := readMetrics(metricsURL)
+			// Read before the request is sent, so an answer to a read from before the last create confirms nothing.
+			mu.Lock()
+			confirming := createsDone
+			mu.Unlock()
+			sent := time.Since(t0).Milliseconds()
+			m, err := readQueue(metricsURL)
+			mu.Lock()
 			if err == nil {
-				s := sample{AtMs: time.Since(t0).Milliseconds(), Depth: m.Depth, Adds: m.Adds, Done: m.Done}
+				s := sample{SentMs: sent, AtMs: time.Since(t0).Milliseconds(), Depth: m.Depth, Adds: m.Adds, Done: m.Done}
 				samples = append(samples, s)
 				if m.Depth > peak {
 					peak = m.Depth
 				}
+				if m.Depth > 0 || !confirming {
+					empty = 0
+				} else {
+					if empty == 0 {
+						firstEmpty = time.Now()
+					}
+					empty++
+				}
+			} else {
+				// A read that failed saw nothing, and the record says how many did so a gap in the samples has a cause.
+				failedReads++
+				// It also confirms nothing, and a requeue burst could hide behind it, so the run of empty reads starts again.
+				empty = 0
 			}
-			now := time.Now()
-			if n > 0 {
-				total += now.Sub(last)
+			// The sampler itself ends on the confirming read, so no later read can record a backlog after the drain it gave.
+			done := empty >= drainConfirmReads
+			mu.Unlock()
+			if done {
+				close(drained)
+				return
 			}
-			last = now
-			n++
 			time.Sleep(sampleEvery)
 		}
 	}()
@@ -308,6 +394,7 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	// This is the whole difference from the previous harness.
 	fmt.Printf("  creating %d MLTrainingJobs with %d concurrent writers\n", count, concurrency)
 	createStart := time.Now()
+	createFromMs := createStart.Sub(t0).Milliseconds()
 	var created, failed atomic.Int64
 	work := make(chan int, count)
 	for i := 1; i <= count; i++ {
@@ -325,7 +412,8 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 						GPUCount: 1, Parallelism: 1, Completions: 1,
 					},
 				}
-				if err := c.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
+				// A job that already existed was not created by this run, so it counts against the load like any other failure.
+				if err := c.Create(ctx, job); err != nil {
 					failed.Add(1)
 					continue
 				}
@@ -335,63 +423,55 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	}
 	wg.Wait()
 	createMs := float64(time.Since(createStart).Microseconds()) / 1000.0
+	createToMs := time.Since(t0).Milliseconds()
 	fmt.Printf("  created %d (failed %d) in %.1fms = %.1f/sec\n",
 		created.Load(), failed.Load(), createMs, float64(created.Load())/(createMs/1000.0))
 
 	// Wait for the queue to empty, requiring several consecutive empty reads: one can land between two bursts
 	// of requeues and call a queue drained that is not.
+	// The drain is stamped at the first read of the confirming run, because the queue was already empty then and the later reads only confirm it.
 	drainStart := time.Now()
+	mu.Lock()
+	// An empty read from before the last create says nothing about the drain.
+	createsDone = true
+	mu.Unlock()
 	var drainMs *float64
-	empty := 0
-	deadline := time.Now().Add(10 * time.Minute)
-	for time.Now().Before(deadline) {
-		m, err := readMetrics(metricsURL)
-		if err == nil {
-			if m.Depth <= 0 {
-				empty++
-				if empty >= 5 {
-					d := float64(time.Since(drainStart).Microseconds()) / 1000.0
-					drainMs = &d
-					break
-				}
-			} else {
-				empty = 0
-			}
-		}
-		time.Sleep(sampleEvery)
+	select {
+	case <-drained:
+		d := float64(firstEmpty.Sub(drainStart).Microseconds()) / 1000.0
+		drainMs = &d
+	case <-time.After(10 * time.Minute):
 	}
 	close(stop)
 	wgSample.Wait()
 
-	after, err := readMetrics(metricsURL)
-	if err != nil {
-		return fmt.Errorf("read %s after the drain: %w", metricsURL, err)
+	// A failed final read leaves the total unknown, and the record is still written because its samples are the evidence for whatever is refused.
+	after, afterErr := readQueue(metricsURL)
+	reconciles := 0
+	if afterErr == nil {
+		reconciles = after.Done - before.Done
 	}
-	reconciles := after.Done - before.Done
 
 	rec := record{
 		Objects: int(created.Load()), Concurrency: concurrency,
 		CreateMs: createMs, CreatesPerSec: float64(created.Load()) / (createMs / 1000.0),
 		DrainMs: drainMs, Reconciles: reconciles, PeakDepth: peak,
-		SampleIntervalMs: float64(sampleEvery.Microseconds()) / 1000.0, AchievedIntervalMs: achieved,
-		Samples: samples,
+		SampleIntervalMs: float64(sampleEvery.Microseconds()) / 1000.0,
+		Samples:          samples, FailedCreates: int(failed.Load()), FailedSampleReads: failedReads,
 	}
-	if drainMs != nil && *drainMs > 0 {
-		r := float64(reconciles) / (*drainMs / 1000.0)
-		rec.ReconcilesPerSec = &r
+	notJudged := rec.judge(count, createFromMs, createToMs)
+	if afterErr != nil {
+		notJudged = fmt.Sprintf("the read after the drain failed, so the run's reconcile total is unknown: %v", afterErr)
+		rec.Verdict = "not judged: " + notJudged
+	} else if drainMs != nil && after.Depth > 0 {
+		// The backlog came back after the reads that confirmed the drain, so neither the drain nor the window it closes stands.
+		rec.DrainMs, rec.BacklogMs, rec.BacklogReconciles, rec.BacklogReconcilesPerSec = nil, nil, nil, nil
+		notJudged = fmt.Sprintf("the read after the confirmed drain saw %d item(s) in the queue again", after.Depth)
+		rec.Verdict = "not judged: " + notJudged
 	}
-	switch peak {
-	case 0:
-		rec.Verdict = "the queue never held anything: this run measured the client, not the operator"
-	default:
-		rec.Verdict = fmt.Sprintf("the queue backed up to %d items, so the operator was the bottleneck", peak)
-	}
-	rec.Caveat = fmt.Sprintf(
-		"peak depth is a lower bound at a %.0fms achieved sampling interval; a spike opening and closing "+
-			"between two reads is invisible", achieved)
 
-	fmt.Printf("\n  peak queue depth   %d\n  drain              %s\n  reconciles         %d\n  sampling           %.0fms achieved\n  %s\n",
-		peak, msOrNever(drainMs), reconciles, achieved, rec.Verdict)
+	fmt.Printf("\n  peak queue depth   %d\n  drain              %s\n  reconciles         %d\n  sampling           %.0fms achieved, %d read(s) failed\n  %s\n",
+		peak, msOrNever(rec.DrainMs), reconciles, rec.AchievedIntervalMs, failedReads, rec.Verdict)
 
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -401,7 +481,50 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 		return fmt.Errorf("write %s: %w", out, err)
 	}
 	fmt.Printf("  record written to %s\n", out)
+	// The record is kept either way, since its samples are the evidence for the refusal.
+	if notJudged != "" {
+		return fmt.Errorf("no verdict: %s", notJudged)
+	}
 	return nil
+}
+
+// judge fills the derived figures, the verdict and the caveat from what the run read.
+// It returns why no verdict was reached, or the empty string when one was.
+func (rec *record) judge(count int, createFromMs, createToMs int64) string {
+	samples, peak := rec.Samples, rec.PeakDepth
+	achieved, haveInterval := achievedInterval(samples)
+	rec.AchievedIntervalMs = achieved
+	if n, ms, ok := backlog(samples); ok {
+		window, rate := float64(ms), float64(n)/(float64(ms)/1000.0)
+		rec.BacklogMs, rec.BacklogReconciles, rec.BacklogReconcilesPerSec = &window, &n, &rate
+	}
+	// A verdict is a claim about the operator under the load this run meant to apply.
+	// When the load was not applied, or the queue was not read while it arrived, the run has nothing to base one on.
+	var notJudged string
+	switch {
+	case rec.FailedCreates > 0:
+		notJudged = fmt.Sprintf("%d of %d creates failed, so the load this run meant to apply was not applied", rec.FailedCreates, count)
+	case peak == 0 && !sampledBetween(samples, createFromMs, createToMs):
+		notJudged = fmt.Sprintf("no metrics read succeeded while the creates ran (%d read(s) failed in the run), "+
+			"so the queue was not observed during the burst", rec.FailedSampleReads)
+	}
+	switch {
+	case notJudged != "":
+		rec.Verdict = "not judged: " + notJudged
+	case peak == 0:
+		rec.Verdict = "the queue never held anything: this run measured the client, not the operator"
+	default:
+		rec.Verdict = fmt.Sprintf("the queue backed up to %d items, so the operator was the bottleneck", peak)
+	}
+	if haveInterval {
+		rec.Caveat = fmt.Sprintf(
+			"peak depth is a lower bound at a %.0fms achieved sampling interval; a spike opening and closing "+
+				"between two reads is invisible", achieved)
+	} else {
+		rec.Caveat = fmt.Sprintf("%d sample(s) were read, so there is no achieved sampling interval and the peak depth is not a bound", len(samples))
+	}
+
+	return notJudged
 }
 
 func msOrNever(v *float64) string {
@@ -437,6 +560,19 @@ type metrics struct {
 //
 // Parsed by hand rather than with a Prometheus client library because the three series wanted are simple
 // gauges and counters, and the alternative is a dependency that would arrive with its own registry.
+// readQueue is readMetrics for a read that will be used as evidence about the queue.
+// An answer without the series this tool reads parses as zeros, and a zero depth would then pass for an empty queue.
+func readQueue(endpoint string) (metrics, error) {
+	m, err := readMetrics(endpoint)
+	if err != nil {
+		return metrics{}, err
+	}
+	if missing := m.missingSeries(); len(missing) > 0 {
+		return metrics{}, fmt.Errorf("%s served no %s", endpoint, strings.Join(missing, ", "))
+	}
+	return m, nil
+}
+
 func readMetrics(endpoint string) (metrics, error) {
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {

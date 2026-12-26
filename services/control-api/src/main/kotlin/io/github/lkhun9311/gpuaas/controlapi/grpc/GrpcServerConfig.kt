@@ -8,6 +8,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
+import io.github.lkhun9311.gpuaas.controlapi.security.TokenCallers
 import io.github.lkhun9311.gpuaas.controlapi.usage.grpc.UsageGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.grpc.BindableService
@@ -42,7 +43,7 @@ interface DrainsOnStop {
  */
 class GrpcServices(
     val services: List<BindableService>,
-    val auth: BasicAuthInterceptor,
+    val auth: CallAuthInterceptor,
 ) {
     fun <T : ServerBuilder<T>> bindTo(builder: ServerBuilder<T>): ServerBuilder<T> {
         services.forEach { builder.addService(ServerInterceptors.intercept(it, auth)) }
@@ -52,6 +53,29 @@ class GrpcServices(
 
 @Configuration(proxyBeanMethods = false)
 class GrpcServerConfig {
+
+    /**
+     * The port's one way in: signed tokens, and the REST accounts' passwords only when the development setting asks.
+     * The password check is the one the REST filter chain makes, built over the same accounts and encoder.
+     */
+    @Bean
+    fun callAuth(
+        props: GrpcProperties,
+        tokens: TokenCallers,
+        users: UserDetailsService,
+        encoder: PasswordEncoder,
+    ): CallAuthInterceptor {
+        val log = LoggerFactory.getLogger(CallAuthInterceptor::class.java)
+        if (props.basicAuth) {
+            log.warn("the gRPC port accepts passwords (control-api.grpc.basic-auth), which is for local development")
+        } else if (props.enabled && !tokens.configured()) {
+            log.warn("no token issuer is configured (control-api.tokens.issuers), so every gRPC call is refused")
+        }
+        // The provider is not a bean, because an AuthenticationProvider bean would change how Spring Security builds
+        // the REST port's authentication manager.
+        val basic = if (props.basicAuth) DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) } else null
+        return CallAuthInterceptor(tokens, basic)
+    }
 
     @Bean
     fun domainCalls(tx: PlatformTransactionManager, jdbc: JdbcClient, props: GrpcProperties): DomainCalls =
@@ -64,14 +88,10 @@ class GrpcServerConfig {
         releases: ModelReleaseUseCase,
         journal: ReleaseJournal,
         access: Access,
-        users: UserDetailsService,
-        encoder: PasswordEncoder,
+        auth: CallAuthInterceptor,
         calls: DomainCalls,
         props: GrpcProperties,
     ): GrpcServices {
-        // Not a bean, because an AuthenticationProvider bean would change how Spring Security builds the REST port's
-        // authentication manager.
-        val provider = DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) }
         return GrpcServices(
             listOfNotNull(
                 KeyGrpcService(resolving, calls),
@@ -90,7 +110,7 @@ class GrpcServerConfig {
                     null
                 },
             ),
-            BasicAuthInterceptor(provider),
+            auth,
         )
     }
 
@@ -117,14 +137,27 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
     @Volatile
     private var server: Server? = null
 
+    private var transport: GrpcTransport? = null
+
     /** The bound port, which differs from the configured one when that was 0. */
     val port: Int
         get() = server?.port ?: -1
 
     override fun start() {
-        val s = services.bindTo(NettyServerBuilder.forPort(props.port)).build().start()
+        val t = GrpcTransport.open(props)
+        val s = try {
+            services.bindTo(NettyServerBuilder.forAddress(t.address, t.credentials)).build().start()
+        } catch (e: Exception) {
+            t.close()
+            throw e
+        }
+        transport = t
         server = s
-        log.info("gRPC listening on port {}", s.port)
+        if (props.plaintext) {
+            log.warn("gRPC listening on loopback port {} in plaintext, for local development", s.port)
+        } else {
+            log.info("gRPC listening on port {} with TLS", s.port)
+        }
     }
 
     /**
@@ -139,6 +172,8 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
         }
         // Spring closes the database after this, so what an answered call still has to write is waited for here.
         services.services.filterIsInstance<DrainsOnStop>().forEach { it.drain(props.maxCallDuration) }
+        transport?.close()
+        transport = null
         server = null
     }
 

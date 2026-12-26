@@ -268,6 +268,7 @@ Read the dashboard's Gateway row first. Each panel answers one question, and two
 A panel showing "no series" is not a measured zero: either the counter has never been incremented since the gateway started, or Prometheus is not scraping the gateway at all.
 The "Gateway scrape targets up" panel tells the two apart; read it before reading an empty panel as good news.
 
+The alerts on lost and late streams are in section 8.7.
 The two serving alerts are in `config/prometheus/gateway_rules.yaml`:
 `GatewayUpstreamErrorsReachingClients` fires when a model's final-5xx rate over 5 minutes stays above 0.1 per second for 5 minutes;
 `GatewayModelDegraded` fires when a spare backend has been rescuing a model's requests for 10 minutes.
@@ -467,3 +468,73 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 6. The control API exports under service `control-api` once `MANAGEMENT_TRACING_ENABLED=true` and `MANAGEMENT_OTLP_TRACING_ENDPOINT` are set on its Deployment (`services/control-api/README.md`).
    A slow reconciliation shows its gateway reads as `GET /usage/records` and `GET /usage`, each with the gateway's `gateway.usage` span under it, and a slow key request shows its Secret write as `publish key snapshot`.
    On kind, `hack/control-api-tracing-kind.sh` records both; `hack/control-api-tracing-kind-20261207T073825Z/` is one such run, without a GPU or an inference backend.
+
+#### GatewayTraceExportFailing
+
+The gateway's exporter gave up on a batch of spans after its retries, so `gpuaas_gateway_trace_spans_total{stage="export_error"}` rose.
+Requests are served as before; only their traces are incomplete or missing.
+
+1. Check the collector: `kubectl -n <collector namespace> get pods` and its log; a collector with no ready Pod refuses every export.
+2. Once it is back, the alert resolves within five minutes, and new requests' traces reach the backend again.
+3. Traces of requests served while it fired are not re-sent; say so to whoever reads them.
+
+#### GatewayTraceSpansDropped
+
+In ten minutes the gateway ended more than 2560 spans beyond those it exported or failed to export, which its export queue (2048) and the batch in flight (512) cannot hold, so the queue dropped some.
+This follows an export stuck in its retries, usually beside GatewayTraceExportFailing, and is resolved the same way.
+A drop smaller than the queue's own growth does not fire it, so its absence does not prove no span was dropped; `ended − exported − export_error` read after traffic stops is the exact count.
+
+### 8.7 Lost and late streams
+
+A streamed answer sends its 200 before it can fail, so these alerts read `gpuaas_gateway_stream_outcomes_total{tenant,model,outcome}` and not status codes.
+The objectives, the windows and the reasons are in [the design](../superpowers/specs/2026-12-25-streaming-objectives-design.md); the rules are `config/prometheus/gateway_slo_rules.yaml`.
+
+Start every one of them by asking which outcome moved, and for whom:
+`sum by (tenant, outcome) (increase(gpuaas_gateway_stream_outcomes_total{namespace="<ns>",model="<model>"}[1h]))`.
+`model="_unresolved"` is a request whose model matched no deployment, or whose lookup failed.
+
+#### GatewayStreamLossBurnFast
+
+Streams are being lost at 14.4 times the budget's pace over an hour, or 6 times over six hours, and still are.
+
+- `cut_after_content` or `cut_before_content`: the engine or its connection died mid-answer, or the stream ended without `[DONE]`.
+  `sum by (cause) (increase(gpuaas_gateway_responses_cut_short_total{model="<model>"}[1h]))` splits engine deaths from the gateway's idle bound; go to section 8.1.
+  Cuts with no cause there mean the stream ended cleanly without `[DONE]`.
+- `engine_error`: the engine reported its own failure inside the stream; read the engine's log.
+- `failed`: the client got an error status; go to section 8.1 for 502 and 504, and 8.2 for 503.
+  An engine that answers 401, 403, 404 or 405 is here too, because by then the gateway has accepted the caller and the model: check the engine's served model name and its own authentication.
+
+It stops within about five minutes of the last loss when the hour-long pair fired it, and within about thirty when the six-hour pair did.
+
+#### GatewayStreamLossBurnSlow
+
+More than 1% of counted streams were lost over three days, and still are over the last six hours.
+Nobody needs to be woken; find the cause with the query above over `[3d]` before the month's budget is gone.
+
+#### GatewayStreamFirstContentBurnFast
+
+Many streams wait longer than 1.5 s for their first content, or their clients gave up after waiting that long (`client_left_late`).
+Compare `gpuaas_gateway_admission_wait_seconds` and `gpuaas_gateway_pre_proxy_seconds` with the first-content panel: if neither moved, the wait is in the engine's queue or prefill.
+Section 8.6 finds one slow request.
+
+#### GatewayStreamFirstContentBurnSlow
+
+More than 5% of streams had no content within 1.5 s over three days, and still over the last six hours.
+Treat it as a capacity question before the model gets busier.
+
+#### GatewayStreamObjectiveNotMeasured
+
+Prometheus has no series from any gateway, so the burn alerts are silent whatever is happening.
+`kubectl -n gpu-platform-control-plane-system get pods -l app.kubernetes.io/component=gateway` says whether the gateway is down; if it is up, the scrape is broken: check the `gateway-metrics` PodMonitor and the target's error in Prometheus.
+One gateway missing beside others that are still scraped does not fire this.
+On a cluster that has the rules and deliberately no gateway, silence it.
+
+#### GatewayStreamOutcomesMissing
+
+The gateway times first content for a model and counts no outcome for it.
+The gateway image is older than the rules: `kubectl -n gpu-platform-control-plane-system get deploy gateway -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'`.
+
+#### GatewayStreamOutcomesUnknown
+
+More than a tenth of a model's streaming requests were answered in a form the gateway cannot follow to its end: a compressed stream, or a 200 that is not an event stream.
+Find the client that asks for compression, or the engine that ignores `"stream": true`; until then those requests are in no objective.

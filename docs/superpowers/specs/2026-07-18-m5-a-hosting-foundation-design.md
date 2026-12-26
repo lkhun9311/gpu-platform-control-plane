@@ -121,6 +121,11 @@ Two v3.2 constraints are encoded as comments and variables so they are not lost:
   before 2026-07-15 (this one). A variable toggles whether the immutable-ID
   claim form is used, defaulting off with a comment explaining the opt-in.
 
+Correction, 2026-12-23: the first point is no longer true.
+AWS lists `job_workflow_ref`, `repository_id` and `repository_owner_id` among its GitHub OIDC condition keys.
+The three trust policies pin the two numeric IDs beside `sub` and do not pin `job_workflow_ref`.
+The variable of the second point was never read by any resource and has been removed.
+
 ### Network (design of record §1, apply-blocker fix)
 
 VPC with public subnets in two AZs, because EKS `CreateCluster` rejects fewer

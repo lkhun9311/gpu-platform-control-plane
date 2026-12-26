@@ -14,7 +14,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerLifecycle
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
-import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
@@ -33,6 +33,8 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenant
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
+import io.github.lkhun9311.gpuaas.controlapi.security.TestIssuer
 import io.grpc.Status
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
 import java.net.InetSocketAddress
@@ -111,7 +113,7 @@ class ReleaseAuditTest : PostgresTest() {
         if (::server.isInitialized) {
             server.close()
         }
-        val releases = ModelReleaseService(deployments, namespaces, journal)
+        val releases = ModelReleaseService(deployments, namespaces, journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(releases, journal, ClusterCalls(cap), Duration.ofSeconds(20), Duration.ofMillis(20))
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)
@@ -142,7 +144,7 @@ class ReleaseAuditTest : PostgresTest() {
                 expectedGeneration = generation
                 operationId = operation
             },
-            basic(user),
+            signedIn(user),
         )
     }
 
@@ -154,7 +156,7 @@ class ReleaseAuditTest : PostgresTest() {
                     this.name = this@ReleaseAuditTest.name
                 }
             },
-            basic(user),
+            signedIn(user),
         )
     }
 
@@ -171,7 +173,7 @@ class ReleaseAuditTest : PostgresTest() {
         assertThat(rows.map { it.action })
             .containsExactly("release.intent", "release.outcome", "release.intent", "release.outcome")
         val (released, back) = outcomes()
-        assertThat(released.actor).isEqualTo("alice")
+        assertThat(released.actor).isEqualTo(TestIssuer.name("alice"))
         assertThat(released.role).isEqualTo("TENANT_ADMIN")
         assertThat(released.tenant).isEqualTo("team-a")
         assertThat(released.target).isEqualTo("serving-a/$name")
@@ -215,7 +217,9 @@ class ReleaseAuditTest : PostgresTest() {
         assertThat(jdbc.releaseRows(name).map { it.action }).containsOnly("release.outcome")
         assertThat(outcomes().map { it.text("code") }).containsExactlyElementsOf(refusals.map { it.first.name })
         assertThat(outcomes().map { it.text("effect") }).containsOnly("NOT_APPLIED")
-        assertThat(outcomes().map { it.actor }).containsExactly("victor", "bob", "alice", "alice", "alice", "alice")
+        assertThat(outcomes().map { it.actor }).containsExactlyElementsOf(
+            listOf("victor", "bob", "alice", "alice", "alice", "alice").map(TestIssuer::name),
+        )
         // A caller refused before the object was read learns nothing of it, and neither does its record.
         assertThat(outcomes()[1].tenant).isEqualTo("team-b")
         assertThat(outcomes()[1].text("uid")).isNull()
@@ -240,7 +244,7 @@ class ReleaseAuditTest : PostgresTest() {
     fun anAdminsReleaseIsRecordedUnderTheNamespacesTenant() {
         create("r2", user = "root")
 
-        assertThat(outcomes().map { it.actor to it.tenant }).containsExactly("root" to "team-a")
+        assertThat(outcomes().map { it.actor to it.tenant }).containsExactly(TestIssuer.name("root") to "team-a")
     }
 
     /** Admission pins the image, and the record of a release names what was let through and not what was asked for. */
@@ -297,10 +301,10 @@ class ReleaseAuditTest : PostgresTest() {
             }
         }
         val service = ModelReleaseGrpcService(
-            ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal),
+            ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole()),
             slow, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
-        val lifecycle = GrpcServerLifecycle(GrpcServices(listOf(service), production.auth), GrpcProperties(port = 0))
+        val lifecycle = GrpcServerLifecycle(GrpcServices(listOf(service), production.auth), GrpcProperties(port = 0, plaintext = true))
         lifecycle.start()
         val channel = NettyChannelBuilder.forAddress("127.0.0.1", lifecycle.port).usePlaintext().build()
         try {

@@ -513,3 +513,24 @@ func TestAGPUPodCannotBeTakenOutOfKueueByAnUpdate(t *testing.T) {
 		t.Fatal("a Pod with no device was judged on update")
 	}
 }
+
+// The queue is read from the batch/v1 Job of the owner's name, so the owner must be that Job and not another resource of kind Job.
+// A custom resource called Job in another group would otherwise be admitted on the label of an unrelated batch Job that shares its name.
+//
+// Mutation that turns this red: compare the owner's kind alone and drop the API group.
+func TestAnOwnerOfKindJobInAnotherGroupDoesNotTraceToAQueue(t *testing.T) {
+	v := gpuValidator(t, queuedJob("train-1", "team-a-queue"))
+	yes := true
+	res := ask(t, v, jobControllerUser, gpuPod(1, func(p *corev1.Pod) {
+		p.OwnerReferences = []metav1.OwnerReference{{
+			APIVersion: "example.io/v1", Kind: "Job", Name: "train-1", UID: "other-uid", Controller: &yes,
+		}}
+	}))
+	if res.Allowed {
+		t.Fatal("a Pod owned by a Job of another API group was admitted on a batch Job's queue label")
+	}
+	// The same Pod under the batch/v1 owner is admitted, so the refusal above is the group and nothing else.
+	if res := ask(t, v, jobControllerUser, gpuPod(1, ownedBy("train-1"))); !res.Allowed {
+		t.Fatalf("the batch/v1 twin of that Pod was refused: %s", res.Result.Message)
+	}
+}

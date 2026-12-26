@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -29,9 +28,24 @@ type contentScanner struct {
 	expect scanStep
 	// hasContent is set once the current event has shown a non-empty content value.
 	hasContent bool
+	// errored is set once an event whose payload has a top-level "error" object has ended, and it stays set for the stream.
+	// Deeper ones are data the answer carries, such as a tool result, and not the engine's failure.
+	// Engines report a failure under the 200 they already sent this way, and end the stream properly after it.
+	// An error after [DONE] does not set it, because the answer had already ended.
+	errored bool
+	// errorKey is the same for the event still being read, half of which is nothing a client can parse.
+	errorKey bool
+	// depth is how many JSON objects and arrays the current event has open.
+	depth int
+	// ended is set once a [DONE] event has ended, doneLine once one of the current event's lines was [DONE], and donePos is how far the current line has matched it, -1 when it cannot.
+	// moreData is set at an event's second data line, whose text a client joins to the first, so the payload is not [DONE].
+	ended, doneLine, hasData, moreData bool
+	donePos                            int8
 	// atLineStart and pendingCR carry line-ending state across chunks.
 	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
 	atLineStart, pendingCR bool
+	// bom is how much of a leading byte order mark has been read, which a client discards, and -1 once the stream is past it.
+	bom int8
 	// field is how far the current line has matched "data:", fieldData once it has, and fieldSkip when it cannot.
 	// Its zero value is a line's start, so the first line of a stream is read like every other.
 	field int8
@@ -52,12 +66,29 @@ const (
 	stepColon
 	stepQuote
 	stepFirstByte
+	// stepErrorColon and stepErrorObject follow an "error" key, which counts only when its value opens an object, because engines also send "error": null.
+	stepErrorColon
+	stepErrorObject
 )
 
 // scan reads b and returns how many content-bearing events it completed.
 func (s *contentScanner) scan(b []byte) int {
 	done := 0
 	for _, ch := range b {
+		if s.bom >= 0 {
+			if ch == utf8BOM[s.bom] {
+				s.bom++
+				if int(s.bom) == len(utf8BOM) {
+					s.bom = -1
+				}
+				continue
+			}
+			if s.bom > 0 {
+				// Part of a mark is content after all, so the line it begins is no field this reads.
+				s.field, s.atLineStart = fieldSkip, false
+			}
+			s.bom = -1
+		}
 		if s.pendingCR {
 			s.pendingCR = false
 			if ch == '\n' {
@@ -69,28 +100,54 @@ func (s *contentScanner) scan(b []byte) int {
 				if s.hasContent {
 					done++
 				}
-				s.hasContent = false
+				s.errored = s.errored || s.errorKey && !s.ended
+				s.ended = s.ended || s.doneLine && !s.moreData
+				s.hasContent, s.errorKey, s.doneLine, s.hasData, s.moreData = false, false, false, false, false
+				s.depth = 0
 				s.expect = stepNone
 			}
+			if s.field == int8(len("data")) {
+				// A line that is only the field's name is an empty data line.
+				s.moreData, s.hasData = s.moreData || s.hasData, true
+			}
+			s.doneLine = s.doneLine || int(s.donePos) == len(donePayload)
 			if s.inString {
 				s.inString, s.escaped, s.expect = false, false, stepNone
 			}
-			s.atLineStart, s.pendingCR, s.field = true, ch == '\r', 0
+			s.atLineStart, s.pendingCR, s.field, s.donePos = true, ch == '\r', 0, 0
 			continue
 		}
 		s.atLineStart = false
 		switch {
 		case s.field == fieldData:
+			s.matchDone(ch)
 			s.lex(ch)
 		case s.field == fieldSkip:
 			// The rest of a comment or another field's line is not payload.
 		case ch == dataPrefix[s.field]:
 			s.field++
+			if s.field == fieldData {
+				s.moreData, s.hasData = s.moreData || s.hasData, true
+			}
 		default:
 			s.field = fieldSkip
 		}
 	}
 	return done
+}
+
+// donePayload is the data that ends an OpenAI-style stream.
+const donePayload = "[DONE]"
+
+// matchDone follows the current data line against donePayload, whose leading space is the field's own.
+func (s *contentScanner) matchDone(ch byte) {
+	switch {
+	case s.donePos == 0 && ch == ' ':
+	case s.donePos >= 0 && int(s.donePos) < len(donePayload) && ch == donePayload[s.donePos]:
+		s.donePos++
+	default:
+		s.donePos = -1
+	}
 }
 
 // lex advances the JSON lexer by one byte that is not a line ending.
@@ -111,8 +168,11 @@ func (s *contentScanner) lex(ch byte) {
 			s.escaped = true
 		case ch == '"':
 			s.inString = false
-			if s.isContentKey() {
+			switch {
+			case s.isContentKey():
 				s.expect = stepColon
+			case s.depth == 1 && s.keyLen == len("error") && string(s.key[:s.keyLen]) == "error":
+				s.expect = stepErrorColon
 			}
 		default:
 			if s.keyLen < len(s.key) {
@@ -125,14 +185,23 @@ func (s *contentScanner) lex(ch byte) {
 		}
 		return
 	}
-	if ch == ' ' || ch == '\t' {
+	switch ch {
+	case ' ', '\t':
 		return
+	case '{', '[':
+		s.depth++
+	case '}', ']':
+		s.depth--
 	}
 	switch {
 	case s.expect == stepColon && ch == ':':
 		s.expect = stepQuote
 	case s.expect == stepQuote && ch == '"':
 		s.inString, s.keyLen, s.expect = true, 0, stepFirstByte
+	case s.expect == stepErrorColon && ch == ':':
+		s.expect = stepErrorObject
+	case s.expect == stepErrorObject && ch == '{':
+		s.errorKey, s.expect = true, stepNone
 	case ch == '"':
 		s.inString, s.keyLen, s.expect = true, 0, stepNone
 	default:
@@ -165,6 +234,8 @@ type streamTiming struct {
 	scanner     contentScanner
 	// active is set when the committed response is a 2xx event stream; anything else is never scanned.
 	active bool
+	// opaque is set when the committed response is a 2xx the scanner cannot read, so finding no content in it means nothing.
+	opaque bool
 	// pending counts content events written but not yet flushed.
 	pending int
 	// last is when the previous content event was flushed, zero before the first.
@@ -195,10 +266,12 @@ func (t *streamTiming) start(code int, h http.Header) {
 	if t == nil || code < 200 || code > 299 {
 		return
 	}
-	if ce := h.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
+	if contentEncoded(h) {
+		t.opaque = true
 		return
 	}
 	t.active = isEventStream(h)
+	t.opaque = !t.active
 }
 
 // written scans bytes that the client's connection accepted.

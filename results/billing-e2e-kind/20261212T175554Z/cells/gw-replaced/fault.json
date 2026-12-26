@@ -1,0 +1,7 @@
+{
+  "witnesses_in_gateway_file": 20,
+  "witnesses_in_control_api": 0,
+  "gateway_pod": "gateway-7b87868587-bbz6q",
+  "ledger_before": "3a8b77bc9bf7db1c4f63d1bdfaa8ff0a",
+  "ledger_after": "568efa27c21e8c9abf0ba2d066b683ad"
+}

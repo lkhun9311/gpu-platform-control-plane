@@ -64,14 +64,14 @@ The gateway never calls the API, so the API being down only delays its copy.
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
 | Read usage totals and records (REST and gRPC) | any tenant | own tenant | own tenant | any tenant |
 
-The usage-reader (`USAGE_READER`) is the account billing reads as: it rates every tenant, and an admin account would
+The usage-reader (`USAGE_READER`) is the role billing reads as: it rates every tenant, and an admin account would
 also let it issue and revoke keys and create tenants.
 Like an admin it names no tenant; an account list that gives it one is refused at startup.
 
 A 401 carries no `WWW-Authenticate: Basic` challenge, so a browser never caches the credential and a forged
 cross-site POST has nothing to ride on; that is why CSRF tokens are off on this stateless API.
-Authentication is HTTP Basic over a configured account list; every decision is made in `security/Access.java` on
-the resolved caller, so an OIDC resource server would replace only the lookup.
+REST authentication is HTTP Basic over a configured account list, and gRPC callers send signed tokens.
+Every decision is made in `security/Access.java` on the resolved caller, whichever way it was authenticated.
 
 ## API
 
@@ -122,7 +122,10 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
 - `KeyService.ResolveKey`: whose key a secret is.
   It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
 - `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`, plus `ingested_through`: the
-  earliest time at which each configured gateway ledger was last read to its end, unset while any has never been.
+  earliest of the watermarks each configured gateway sent with the last page that read its ledger to its end, unset
+  while any has never sent one.
+  A gateway's watermark stays below every record still queued in its recorder, so a record that lands in its ledger
+  after the read cannot end before it.
   A caller that must not undercount, such as billing, waits until it passes the window's end.
 - `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
@@ -150,18 +153,141 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
   `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
+  `inferencedeployment-release-writer` may change the release fields of a labelled object;
+  it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
+  refused.
+  A release does not carry `spec.model.manifestSHA256`, so on a deployment that sets it a release of another
+  `storage_uri` is `FAILED_PRECONDITION` with nothing written; one that changes only the image goes through.
   The service is served only with `control-api.grpc.releases-enabled: true`, so a deployment without that RBAC does not
   offer RPCs that would fail.
 
-Calls carry the REST accounts as `authorization: Basic ...` metadata and get the same permissions.
+Calls carry a signed token as `authorization: Bearer ...` metadata (see "Callers" below) and get the permissions of the
+role it is bound to, which are the REST accounts' own.
 Domain refusals map to `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION` (a revoked key, a rollout not yet
 Ready, nothing to roll back to), `ALREADY_EXISTS` (the release is already served), `ABORTED` (the object changed during
 the write, or a newer generation superseded a followed one) and `PERMISSION_DENIED`;
 a call with no deadline is capped at `CONTROL_API_GRPC_MAX_CALL_DURATION` (10s by default, a setting, not a
 measurement), and a whole stream, each page still under that cap, at `CONTROL_API_GRPC_MAX_STREAM_DURATION` (5m by
 default, also a setting); at the stream cap the rows already sent arrive, then `DEADLINE_EXCEEDED`.
-Both ports are plaintext, as the rehearsal runs them.
 The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
+
+### Callers
+
+A gRPC caller proves itself with a token signed by an issuer the control API is configured to trust.
+The issuer says who the caller is, and this configuration alone says which tenant it acts for:
+
+```yaml
+control-api:
+  tokens:
+    issuers:
+      - issuer: https://kubernetes.default.svc.cluster.local   # the token's exact iss
+        kind: WORKLOAD                                          # the one kind of caller it may name
+        audience: control-api                                   # an aud the token must carry
+        jwk-set-file: /etc/control-api/jwks.json                # or jwk-set-uri, https only
+        callers:
+          - {subject: "system:serviceaccount:billing:billing", role: USAGE_READER}
+          - subject: "system:serviceaccount:release:pipeline"
+            role: TENANT_ADMIN
+            tenant: team-a
+      - issuer: https://token.actions.githubusercontent.com
+        kind: PIPELINE
+        audience: control-api
+        jwk-set-uri: https://token.actions.githubusercontent.com/.well-known/jwks
+        callers:
+          - subject: "repo:<owner>/<repository>:environment:release"
+            role: TENANT_ADMIN
+            tenant: team-a
+            claims:                                             # the token must carry each with exactly this value
+              - {name: ref, value: refs/heads/main}
+              - {name: repository_id, value: "<the repository's number>"}
+      - issuer: https://accounts.google.com
+        kind: PERSON
+        audience: <the OAuth client ID>
+        jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+        callers:
+          - {subject: "<the account's sub>", role: VIEWER, tenant: team-a}
+```
+
+| Kind | Who signs | What a subject must look like |
+|---|---|---|
+| `PERSON` | Google sign-in | the opaque `sub`, never an email address |
+| `PIPELINE` | GitHub Actions | `repo:<owner>/<repository>:` with a branch (`ref:refs/...`), or with an environment and the `ref` claim pinned |
+| `WORKLOAD` | a Kubernetes apiserver | `system:serviceaccount:<namespace>:<name>` |
+
+A binding of another shape stops the start, and so does one that pins an email claim.
+Pin `repository_id` for a pipeline too, because a repository made anew under an old name gets the old subject.
+
+- The signature (RS256 or ES256), issuer, audience and expiry are checked; a token that fails any of them, or carries no
+  expiry, ends the call `UNAUTHENTICATED`, and the log says which check failed.
+- A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`.
+  The log names its issuer, and its subject only for a `WORKLOAD`; no token, person or email address is logged.
+- `UNAVAILABLE` means the issuer's keys could not be read, or were read too recently to be read again for a key ID they
+  lack; try again.
+  An issuer that does not answer holds a call for 7 s at most, and is asked twice in 30 s however many calls arrive.
+- The audit log's actor is `<issuer>#<subject>`.
+- `hack/lib/kube-token-issuer.sh` reads a cluster's issuer and public keys, and
+  `kubectl create token NAME --audience=control-api` makes a token; on EKS use the cluster's OIDC issuer URL and its
+  public key set.
+
+**What is left of the password accounts.**
+`control-api.users` is the REST port's only way in until the console signs people in (#903).
+The gRPC port reads that list only with `CONTROL_API_GRPC_BASIC_AUTH=true`, which the control API refuses to start with
+unless `CONTROL_API_GRPC_PLAINTEXT=true` also confines the port to the loopback address.
+To switch the accounts off, leave `control-api.users` empty: every REST call is then refused, and gRPC callers with a token
+are not affected.
+
+**Upgrading a deployment whose callers send a password:** bind each caller's token first, and finish or drop retries that
+carry an operation ID, because an ID is remembered with the caller's name.
+A client that still sends a password gets `UNAUTHENTICATED`, "a valid bearer token is required".
+
+### TLS
+
+The gRPC port serves TLS, and the control API does not start without a certificate for it.
+The REST port is plaintext.
+
+- `CONTROL_API_GRPC_TLS_CERTIFICATE_FILE` and `CONTROL_API_GRPC_TLS_PRIVATE_KEY_FILE` name a PEM chain and its PKCS#8 key.
+- The certificate must carry the DNS name clients dial, such as `control-api.control-api.svc`, because they verify it.
+- The files are read again every `CONTROL_API_GRPC_TLS_RELOAD_INTERVAL` (1m), so a rotated certificate needs no restart.
+  A pair that cannot be read, is outside its dates, or whose key is not the certificate's, is logged as an error and the
+  previous one stays in service.
+  A certificate that expires with no replacement is logged as an error at every interval.
+- TLS 1.2 is the lowest version served.
+- `CONTROL_API_GRPC_ENABLED=false` turns the port off, for a deployment that wants REST only.
+- `CONTROL_API_GRPC_PLAINTEXT=true` is for local development: it serves plaintext on the loopback address only, and is
+  refused beside a certificate.
+
+**Upgrading a deployment that ran the plaintext port:** create the certificate and give every client its CA first.
+A new Pod without a certificate stops at startup, and a client that still speaks plaintext gets `UNAVAILABLE`.
+
+**Issue and rotation on kind.**
+`hack/lib/grpc-tls.sh` makes a CA and a certificate with `openssl`; the CA's key stays in the run's private directory.
+`deploy/kind.yaml` mounts the certificate from the Secret `control-api-grpc-tls`, and `deploy/billing-kind.yaml` mounts
+the CA from the ConfigMap `control-api-ca`.
+To rotate, call `grpc_tls_cert` again and replace the Secret; the kubelet updates the mount and the port reads it.
+
+**Issue and rotation on EKS.**
+cert-manager, which the operator's webhooks already use, issues and renews the certificate from a CA `Issuer`.
+This has not been run on EKS.
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: control-api-grpc, namespace: control-api}
+spec:
+  secretName: control-api-grpc-tls
+  dnsNames: [control-api.control-api.svc]
+  duration: 2160h
+  renewBefore: 720h
+  # cert-manager writes PKCS#1 keys unless told otherwise, and the control API reads PKCS#8.
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  issuerRef: {name: control-api-ca, kind: Issuer}
+```
+
+- Mount the Secret as a directory and not by `subPath`, because a `subPath` mount never sees a renewed Secret.
+- Clients get the CA certificate from a ConfigMap, and never the Secret, which also holds the server's key.
+- To replace the CA itself, first give clients a bundle with the old and the new CA and restart them, then change the
+  issuer, and drop the old CA once the certificate it signed has been replaced.
 
 ## Tests
 
@@ -169,15 +295,18 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-263 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
-fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (48, fabric8
+345 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
+`RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
+`GrpcTokenTest` (21, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
+issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (11,
+the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (51, fabric8
 CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
-`KubernetesAdaptersTest` (7, an unreachable or throttling apiserver, a change between read and write, a refused write
+`KubernetesAdaptersTest` (8, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
 the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
@@ -204,7 +333,13 @@ unique key.
 
 ## Limits
 
-- The Secret is limited to about 1MiB, roughly 10000 keys at about 90 bytes an entry.
+- The Secret holds every active key, and Kubernetes bounds a Secret's size.
+  An entry is its 71-byte name (`sha256-` and 64 hex characters) and the tenant name, at most 63 bytes, as its value.
+  An issue is refused with 409 once a tenant holds `CONTROL_API_KEYS_MAX_ACTIVE_PER_TENANT` active keys (1000) or all
+  tenants together hold `CONTROL_API_KEYS_MAX_ACTIVE` (7000); both are settings, and 7000 entries of the longest
+  tenant name are 938000 bytes of names and values.
+  A total above 7825 is refused at the start, because that many entries of the longest name fill the 1MiB of a Secret.
+  Entries added to the Secret by hand are not counted.
 - If the database is restored to a version older than the Secret's annotation, publishing stops and reports
   `secret is at version N and the database at M` until an operator clears the annotation; it never rolls keys back.
 - The rehearsal exposes the gateway's metrics port through a rehearsal-only Service; in production, reach it with a

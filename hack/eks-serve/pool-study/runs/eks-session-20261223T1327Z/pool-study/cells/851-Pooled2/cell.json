@@ -1,0 +1,13 @@
+{
+ "cell": "851-Pooled2",
+ "endedUnixNanos": 1798035452197139093,
+ "engine1": "pool-shared/qwen-a",
+ "engine1Node": "node-b",
+ "engine1UID": "ded80750-bce7-4355-aa2d-81eddbdf478e",
+ "engine2": "pool-shared/qwen-b",
+ "engine2Node": "node-c",
+ "engine2UID": "18783e98-4bc2-4f5b-ad78-bfbbb36f6bba",
+ "gatewayUID": "96ae00d8-17c8-44f5-830d-78a3095d9cfa",
+ "outcome": "complete",
+ "startedUnixNanos": 1798034978939943210
+}

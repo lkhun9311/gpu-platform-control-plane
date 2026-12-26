@@ -93,7 +93,7 @@ func (s *Server) usageHandler() http.Handler {
 // usageExportHandler serves the ledger's rows by cursor behind the same token as the report.
 // The rows carry every tenant's requests, which is more than the report reveals, so they are never served open either.
 func (s *Server) usageExportHandler() http.Handler {
-	return s.requireUsageToken(usage.ExportHandler(s.usage.Store))
+	return s.requireUsageToken(usage.RecorderExportHandler(s.usage.Store, s.usage.Recorder))
 }
 
 func (s *Server) requireUsageToken(next http.Handler) http.Handler {

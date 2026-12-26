@@ -15,6 +15,18 @@
 # A measurement that could not be taken is a FAIL reason, never a zero.
 # The cluster is deleted at the end unless KEEP=1.
 #
+#   BLOCKS="control graceful abrupt control graceful abrupt control graceful abrupt" C=64 bash hack/otel-load-kind.sh
+#                                                   the collector outage cell (experiments/otel-collector-fault/CONTRACT.md)
+#
+# BLOCKS replaces the one burst with paced blocks of PACE_RPS for BLOCK_S each, each followed by quiet until the
+# gateway's span counters stop moving (at most SETTLE_S).
+# A graceful block scales the collector to zero FAULT_AT_S into the block, so it gets SIGTERM and its own shutdown
+# flush; an abrupt block first SIGKILLs the collector process from the reader sidecar before the scale-down.
+# Both hold it at zero until FAULT_HOLD_S after the fault began, scale it back and wait for it, stamping each step;
+# a control block leaves it alone.
+# N is then the blocks' total, and the cell's verdict, cell-verdict.json from experiments/otel-collector-fault/score.py,
+# decides the exit status, because the run's own verdict.json fails by design whenever a fault lost a trace.
+#
 #   TARGET=existing KUBE_CONTEXT=ctx CONFIRM_CONTEXT=ctx IMAGE_PREFIX=registry/path IMAGE_TAG=tag \
 #     IMAGE_COMMIT=sha [NETPOL_ALLOW_ALL=yes] bash hack/otel-load-kind.sh
 #                                                   the same run on a cluster someone else made, such as an EKS session's
@@ -66,6 +78,121 @@ JAEGER_WAIT=${JAEGER_WAIT:-120}
 OWN_LABEL=otel-load.lkhun9311.github.io/run
 NETPOL_ALLOW_ALL=${NETPOL_ALLOW_ALL:-no}
 TOOLS="kind kubectl docker python3"
+BLOCKS=${BLOCKS:-}
+CONTRACT=${CONTRACT:-experiments/otel-collector-fault/contract.json}
+# The defaults are the registered cell's (experiments/otel-collector-fault/contract.json).
+PACE_RPS=${PACE_RPS:-10}
+BLOCK_S=${BLOCK_S:-210}
+FAULT_AT_S=${FAULT_AT_S:-30}
+FAULT_HOLD_S=${FAULT_HOLD_S:-90}
+# This is the gates.A2.max_follow_wait_s bound registered in the collector fault contract.
+MAX_FOLLOW_WAIT_S=15
+# The longest a block may wait after its load for the gateway's span counters to stop moving; a block whose counters
+# never settle is refused by the cell's scorer rather than read while spans are still queued.
+SETTLE_S=${SETTLE_S:-180}
+# ENGINE=vllm puts the first tenant on the pinned vLLM engine on one A10G, so the spans cross a real engine's stream.
+# The second tenant stays on the stub, because the card is one and the comparison is per tenant either way.
+# MAX_TOKENS caps each answer, which the stub does by its own profile and a real engine only when asked.
+ENGINE=${ENGINE:-stub}
+case "$ENGINE" in
+  stub) MAX_TOKENS=${MAX_TOKENS:-} ;;
+  vllm)
+    [ "$TARGET" = existing ] || [ "${1:-}" = --render-vllm ] ||
+      { echo "ABORT: ENGINE=vllm needs a GPU node, so TARGET=existing" >&2; exit 1; }
+    MAX_TOKENS=${MAX_TOKENS:-16}
+    ;;
+  *) echo "ABORT: ENGINE must be stub or vllm, not '$ENGINE'" >&2; exit 1 ;;
+esac
+case "$MAX_TOKENS" in "" | [1-9] | [1-9][0-9] | [1-9][0-9][0-9]) ;; *) echo "ABORT: MAX_TOKENS must be 1 to 999" >&2; exit 1 ;; esac
+VLLM_IMAGE=vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+VLLM_REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
+COLLECTOR_LOG_ERE=$'^(Timestamp: |[0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+\t(debug|info|warn|error)\t)'
+
+render_vllm_tenant() {
+  local t=$1
+  cat <<EOF
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: $t-quota}
+spec:
+  tenant: $t
+  targetNamespace: serving-$t
+  gpuClass: a10g
+  limits: {gpuCount: 1}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: model-$t, namespace: serving-$t}
+spec:
+  model:
+    name: model-$t
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: $VLLM_IMAGE
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: $VLLM_REVISION
+EOF
+}
+
+render_client_script() {
+  cat <<'SH'
+#!/bin/sh
+n_workers=$1
+target=$2
+plan=${3:-/work/plan.tsv}
+mkdir -p /work/out
+cs() { read -r up _ </proc/uptime; echo "${up%.*}${up#*.}"; }
+t0=$(( $(cs) + 100 ))
+[ -n "${4:-}" ] && echo "$t0" >"/work/out/t0.$4"
+w=0
+while [ "$w" -lt "$n_workers" ]; do
+  awk -v w="$w" -v c="$n_workers" 'NR % c == w' "$plan" | while IFS="$(printf '\t')" read -r idx tid pid tenant model rid plen off blk; do
+    if [ -n "$off" ]; then
+      wait_cs=$(( t0 + off - $(cs) ))
+      [ "$wait_cs" -gt 0 ] && sleep "$((wait_cs / 100)).$(printf %02d $((wait_cs % 100)))"
+    fi
+    content=$(head -c "$plen" /dev/zero | tr '\0' x)
+    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}]MAXTOK,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+    start=$(cs)
+    wget -S -T 60 -O "/work/out/$idx.body" \
+      --header "Authorization: Bearer $tenant-key" --header 'Content-Type: application/json' \
+      --header "X-Request-Id: $rid" --header "traceparent: 00-$tid-$pid-01" \
+      --post-data "$body" "$target" 2>"/work/out/$idx.hdr"
+    rc=$?
+    echo "$idx $start $(cs)" >>"/work/out/time.$w"
+    echo "$idx $rc" >>"/work/out/exit.$w"
+  done &
+  w=$((w + 1))
+done
+wait
+touch /work/out/done
+SH
+}
+
+substitute_max_tokens() {
+  local path=$1 max_tokens=$2
+  if [ -n "$max_tokens" ]; then
+    sed -i "s/]MAXTOK,/],\\\\\"max_tokens\\\\\":$max_tokens,/" "$path"
+  else
+    sed -i 's/]MAXTOK,/],/' "$path"
+  fi
+  ! grep -q MAXTOK "$path"
+}
+
+# The render-only entry point exercises production renderers without reaching any cluster-facing validation or command.
+if [ "${1:-}" = --render-vllm ]; then
+  [ "$#" -eq 2 ] || { echo "usage: $0 --render-vllm OUTPUT_DIR" >&2; exit 2; }
+  mkdir -p "$2"
+  render_vllm_tenant otel-a >"$2/manifests.yaml" || exit 1
+  render_client_script >"$2/run.sh" || exit 1
+  substitute_max_tokens "$2/run.sh" "$MAX_TOKENS" || exit 1
+  exit 0
+fi
 
 case "$TARGET" in
   kind) ;;
@@ -93,9 +220,27 @@ for tool in $TOOLS; do
   command -v "$tool" >/dev/null || { echo "ABORT: $tool not found" >&2; exit 1; }
 done
 python3 -c 'import yaml' 2>/dev/null || { echo "ABORT: python3 has no yaml module" >&2; exit 1; }
+[ -f "$CONTRACT" ] || { echo "ABORT: collector fault contract not found at $CONTRACT" >&2; exit 1; }
 [ -x "$KUSTOMIZE" ] || { echo "ABORT: kustomize not found at $KUSTOMIZE; set KUSTOMIZE" >&2; exit 1; }
 case "$N$C" in *[!0-9]*) echo "ABORT: N and C must be positive integers" >&2; exit 1 ;; esac
 [ "$N" -ge 1 ] && [ "$C" -ge 1 ] || { echo "ABORT: N and C must be positive integers" >&2; exit 1; }
+if [ -n "$BLOCKS" ]; then
+  for b in $BLOCKS; do
+    case "$b" in
+      control | graceful | abrupt) ;;
+      *) echo "ABORT: BLOCKS holds '$b'; each block is control, graceful or abrupt" >&2; exit 1 ;;
+    esac
+  done
+  case "$PACE_RPS$BLOCK_S$FAULT_AT_S$FAULT_HOLD_S$SETTLE_S" in
+    *[!0-9]*) echo "ABORT: PACE_RPS, BLOCK_S, FAULT_AT_S, FAULT_HOLD_S and SETTLE_S must be whole numbers" >&2; exit 1 ;;
+  esac
+  [ "$PACE_RPS" -ge 1 ] && [ "$BLOCK_S" -ge 1 ] || { echo "ABORT: PACE_RPS and BLOCK_S must be at least 1" >&2; exit 1; }
+  # The fault must end inside its block, or the block's last requests would not show recovery.
+  [ $((FAULT_AT_S + FAULT_HOLD_S)) -lt "$BLOCK_S" ] ||
+    { echo "ABORT: FAULT_AT_S + FAULT_HOLD_S must be less than BLOCK_S" >&2; exit 1; }
+  N=$(( $(wc -w <<<"$BLOCKS") * PACE_RPS * BLOCK_S ))
+  export JAEGER_MEMORY=${JAEGER_MEMORY:-2Gi}
+fi
 # The list is read whole before grep, because under pipefail grep -q's early exit can SIGPIPE kind and turn a match
 # into a failed pipeline, which would read an existing cluster as absent.
 if [ "$TARGET" = kind ] && grep -qxF -- "$CLUSTER" <<<"$(kind get clusters)"; then
@@ -104,6 +249,7 @@ if [ "$TARGET" = kind ] && grep -qxF -- "$CLUSTER" <<<"$(kind get clusters)"; th
 fi
 
 mkdir -p "$OUT"
+cp "$CONTRACT" "$OUT/contract.json" || { echo "ABORT: could not record collector fault contract $CONTRACT" >&2; exit 1; }
 LOG=$OUT/run.log
 WORK=$(mktemp -d)
 now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
@@ -170,7 +316,7 @@ probe() { k -n tracing exec deploy/probe -- "$@"; }
 # moved between releases; and a busybox sidecar sharing the file's volume, because the collector image has no shell.
 collector_overlay() {
   python3 -c '
-import sys, yaml
+import os, sys, yaml
 docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 for d in docs:
     name = d["metadata"]["name"]
@@ -188,8 +334,17 @@ for d in docs:
         col.setdefault("volumeMounts", []).append({"name": "otel-out", "mountPath": "/otel-out"})
         open(sys.argv[2], "w").write(col["image"])
         spec["volumes"].append({"name": "otel-out", "emptyDir": {}})
+        # One process namespace, so the abrupt fault can SIGKILL the collector from the reader: the kubelet sends
+        # SIGTERM first even to a force-deleted Pod, and on kind the collector finished its shutdown in that moment.
+        spec["shareProcessNamespace"] = True
+        # The reader exits on SIGTERM: a bare sleep as PID 1 ignores it, and the Pod then outlived a graceful stop by its
+        # whole 30 s grace, so a rehearsal timed the sidecar and not the collector.
         spec["containers"].append({"name": "reader", "image": "busybox:1.37.0", "imagePullPolicy": "IfNotPresent",
-            "command": ["sleep", "86400"], "volumeMounts": [{"name": "otel-out", "mountPath": "/otel-out"}]})
+            "command": ["sh", "-c", "trap \"exit 0\" TERM; while :; do sleep 1; done"],
+            "volumeMounts": [{"name": "otel-out", "mountPath": "/otel-out"}]})
+    # BLOCKS keeps the traces of every block in Jaeger memory until the end, several times what the default run keeps.
+    if d["kind"] == "Deployment" and name == "jaeger" and os.environ.get("JAEGER_MEMORY"):
+        d["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"] = os.environ["JAEGER_MEMORY"]
 print(yaml.safe_dump_all(docs))' "$WORK/collector-config.yaml" "$WORK/collector-image"
 }
 
@@ -248,6 +403,7 @@ EOF
   echo "run_id=$RUN_ID"
   echo "n=$N c=$C export_interval_ms=$EXPORT_INTERVAL_MS"
   echo "stub=$STUB_URI"
+  echo "engine=$ENGINE max_tokens=${MAX_TOKENS:-none}"
   echo "tenants=$TENANTS"
 } >"$OUT/provenance.txt"
 
@@ -398,7 +554,10 @@ for t in $TENANTS; do
   else
     own_ns "serving-$t" || die "namespace serving-$t"
   fi
-  k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and backend for $t"
+  if [ "$ENGINE" = vllm ] && [ "$t" = "${TENANTS%% *}" ]; then
+    render_vllm_tenant "$t" | k apply -f - >>"$LOG" 2>&1 || die "policy and vLLM engine for $t"
+  else
+    k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and backend for $t"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
 metadata: {name: $t-quota}
@@ -421,6 +580,7 @@ spec:
   replicas: 1
   port: 8090
 EOF
+  fi
   if [ "$TARGET" = existing ]; then
     k label gpuquotapolicy "$t-quota" "$OWN_LABEL=$RUN_ID" >>"$LOG" 2>&1 || die "label policy $t-quota"
   fi
@@ -428,7 +588,10 @@ done
 for t in $TENANTS; do
   wait_for "the backend Deployment of $t" 120 k -n "serving-$t" get deploy "model-$t" >/dev/null ||
     die "the operator made no Deployment for $t"
-  k -n "serving-$t" rollout status "deploy/model-$t" --timeout=300s >>"$LOG" 2>&1 || die "backend rollout for $t"
+  # A real engine downloads its weights and builds its graphs first, which took minutes on the A10G before.
+  wait_s=300
+  [ "$ENGINE" = vllm ] && wait_s=1800
+  k -n "serving-$t" rollout status "deploy/model-$t" --timeout="${wait_s}s" >>"$LOG" 2>&1 || die "backend rollout for $t"
 done
 
 if [ "$TARGET" = existing ]; then
@@ -482,39 +645,33 @@ done
 
 log "== the plan: $N requests, each with its own trace id"
 # Tenants alternate and prompt lengths cycle, so both series and token counts differ across requests.
-python3 - "$N" "$RUN_ID" "$TENANTS" >"$OUT/plan.tsv" <<'PY' || die "plan"
+# With BLOCKS, two more columns: the request's intended start in centiseconds from its block's start, evenly spaced
+# at PACE_RPS, and the block's index; the request id names the block too.
+python3 - "$N" "$RUN_ID" "$TENANTS" "$BLOCKS" "$PACE_RPS" "$BLOCK_S" >"$OUT/plan.tsv" <<'PY' || die "plan"
 import secrets, sys
 n, run, tenants = int(sys.argv[1]), sys.argv[2], sys.argv[3].split()
+blocks, rate, block_s = sys.argv[4].split(), int(sys.argv[5]), int(sys.argv[6])
 lengths = [4, 64, 400, 1600]
+per_block = rate * block_s
 for i in range(n):
     t = tenants[i % len(tenants)]
-    print("\t".join([str(i), secrets.token_hex(16), secrets.token_hex(8), t, "model-" + t,
-                     "otel-load-%s-%d" % (run, i), str(lengths[(i // len(tenants)) % len(lengths)])]))
+    row = [str(i), secrets.token_hex(16), secrets.token_hex(8), t, "model-" + t,
+           "otel-load-%s-%d" % (run, i), str(lengths[(i // len(tenants)) % len(lengths)])]
+    if blocks:
+        b, j = divmod(i, per_block)
+        row[5] = "otel-load-%s-b%d-%d" % (run, b, i)
+        row += [str(j * 100 // rate), str(b)]
+    print("\t".join(row))
 PY
 # Each worker takes every C-th line and sends them one after another, so at most C requests are in flight.
 # busybox wget is the client because the image is already in this run; -S puts the status line on stderr for both a
 # success and a refusal, and its exit code is kept apart so a connection that never got a status is not read as one.
-cat >"$WORK/run.sh" <<'SH'
-#!/bin/sh
-n_workers=$1
-target=$2
-mkdir -p /work/out
-w=0
-while [ "$w" -lt "$n_workers" ]; do
-  awk -v w="$w" -v c="$n_workers" 'NR % c == w' /work/plan.tsv | while IFS="$(printf '\t')" read -r idx tid pid tenant model rid plen; do
-    content=$(head -c "$plen" /dev/zero | tr '\0' x)
-    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-    wget -S -T 60 -O "/work/out/$idx.body" \
-      --header "Authorization: Bearer $tenant-key" --header 'Content-Type: application/json' \
-      --header "X-Request-Id: $rid" --header "traceparent: 00-$tid-$pid-01" \
-      --post-data "$body" "$target" 2>"/work/out/$idx.hdr"
-    echo "$idx $?" >>"/work/out/exit.$w"
-  done &
-  w=$((w + 1))
-done
-wait
-touch /work/out/done
-SH
+# A plan line with an offset waits for it, so BLOCKS pacing is open loop as long as a worker is free; each request's
+# start and end are written in centiseconds of the kernel's uptime, the one clock busybox reads finer than a second,
+# and the block's zero goes to t0.<block> so lag and latency can both be read back.
+render_client_script >"$WORK/run.sh" || die "render the client script"
+# The cap is written into the client here, because the client script is fixed text with no settings of its own.
+substitute_max_tokens "$WORK/run.sh" "$MAX_TOKENS" || die "max_tokens into the client"
 # The files go in as a base64 argument, not through `exec -i` stdin.
 # On EKS on 2026-12-11 the stdin push exited 0 and the Pod sent no request at all, so stdin was not trusted again.
 # The cause was not established, so each file is also checked by checksum before it is used.
@@ -543,12 +700,174 @@ push_to_pod loadclient "$WORK/run.sh" /work/run.sh
 lines_in_pod loadclient /work/plan.tsv "$N"
 log "the client Pod holds all $N planned requests and the client script, both checked by sha256"
 
-log "== load: $N requests at concurrency $C from the client Pod"
-LOAD_START=$(now)
-timeout "$LOAD_TIMEOUT" kubectl --context "$CTX" -n tracing exec loadclient -- \
-  sh /work/run.sh "$C" "http://gateway.$SYS.svc:8080/v1/chat/completions" >>"$LOG" 2>&1 ||
-  log "the load command exited non-zero; what the client wrote is still read"
-LOAD_END=$(now)
+# BLOCKS only: what each block needs read before, during and after it.
+nsnow() { date +%s%N; }
+# The client's uptime between two host readings, so a host stamp can be placed on the client's clock to within half
+# the bracket.
+clock_probe() {
+  local h1 u h2
+  h1=$(nsnow)
+  u=$(k -n tracing exec loadclient -- cat /proc/uptime 2>>"$LOG") || u="unread"
+  h2=$(nsnow)
+  echo "$h1 ${u%% *} $h2" >"$1"
+}
+# The gateway's and the collector's own series at a named moment; a collector that is down leaves an empty file and
+# an error line rather than nothing.
+snap() {
+  local d=$1 label=$2
+  probe wget -q -O - -T 10 "http://$GW_IP:8081/metrics" >"$d/gateway-metrics.$label.txt" 2>>"$LOG" ||
+    echo "$label $(nsnow) gateway metrics unread" >>"$d/snap-errors.txt"
+  k -n tracing exec deploy/otel-collector -c reader -- wget -q -O - -T 5 http://localhost:8888/metrics \
+    >"$d/collector-telemetry.$label.txt" 2>>"$LOG" || echo "$label $(nsnow) collector telemetry unread" >>"$d/snap-errors.txt"
+  # A replaced Pod shows no restart, so the two whose counts and traces must span the run are named at each moment.
+  echo "$label gateway $(pod_uids "$SYS" app.kubernetes.io/component=gateway || echo unread)" >>"$d/pods.tsv"
+  echo "$label jaeger $(pod_uids tracing app=jaeger || echo unread)" >>"$d/pods.tsv"
+  echo "$label $(nsnow)" >>"$d/snaps.tsv"
+}
+pod_uids() { k -n "$1" get pod -l "$2" -o jsonpath='{.items[*].metadata.uid}' 2>>"$LOG"; }
+collector_uids() { pod_uids tracing app=otel-collector; }
+# collector_gone: the list was read and is empty; a failed read says nothing about the Pod.
+collector_gone() { local uids; uids=$(collector_uids) && [ -z "$uids" ]; }
+# The collector's own counters and usage file live in its Pod and go with it, so they are copied out every 5 s and
+# just before a fault, each copy named by the host time it was taken.
+scrape_collector() {
+  local d=$1
+  mkdir -p "$d/collector"
+  while [ ! -e "$d/collector/stop" ]; do
+    k -n tracing exec deploy/otel-collector -c reader -- wget -q -O - -T 4 http://localhost:8888/metrics \
+      >"$d/collector/$(nsnow).prom" 2>/dev/null || true
+    sleep 5
+  done
+}
+# The outage: the collector scaled to zero (after abrupt first SIGKILLs it from the reader sidecar), held there, scaled back;
+# every step stamped in host nanoseconds.
+fault_block() {
+  local d=$1 started=$2 kind=$3 at end
+  at=$(( started + FAULT_AT_S * 1000000000 ))
+  while [ "$(nsnow)" -lt "$at" ]; do sleep 0.2; done
+  snap "$d" prefault
+  k -n tracing exec deploy/otel-collector -c reader -- cat /otel-out/metrics.jsonl >"$d/otlp-metrics.prefault.jsonl" 2>>"$LOG" ||
+    echo "prefault $(nsnow) usage export file unread" >>"$d/snap-errors.txt"
+  echo "old_uids $(collector_uids)" >>"$d/fault.tsv"
+  # The old collector's own log to its end, so whether a graceful stop finished its shutdown is read, not assumed.
+  k -n tracing logs -f -l app=otel-collector -c collector --tail=20 >"$d/collector-old.log" 2>&1 &
+  local follow=$!
+  # Wait for recognizable output so the follower cannot attach to a restarted collector after the abrupt fault.
+  at=$(( $(nsnow) + MAX_FOLLOW_WAIT_S * 1000000000 ))
+  while ! grep -Eq "$COLLECTOR_LOG_ERE" \
+      "$d/collector-old.log" 2>/dev/null && [ "$(nsnow)" -lt "$at" ]; do
+    sleep 0.2
+  done
+  if grep -Eq "$COLLECTOR_LOG_ERE" \
+      "$d/collector-old.log" 2>/dev/null; then
+    echo "follow_attached $(nsnow)" >>"$d/fault.tsv"
+  else
+    echo "follow_unattached $(nsnow)" >>"$d/fault.tsv"
+  fi
+  echo "fault_start $(nsnow)" >>"$d/fault.tsv"
+  # The abrupt fault is SIGKILL from the reader, before any scale-down, so no shutdown of the collector's own begins.
+  # The container the kubelet restarts meanwhile holds nothing from before, and the scale-down removes it.
+  # shellcheck disable=SC2016 # pidof runs in the reader.
+  if [ "$kind" = abrupt ]; then
+    if k -n tracing exec deploy/otel-collector -c reader -- sh -c 'p=$(pidof otelcol) && kill -9 $p' >>"$LOG" 2>&1; then
+      echo "sigkilled $(nsnow)" >>"$d/fault.tsv"
+    else
+      echo "sigkill_failed $(nsnow)" >>"$d/fault.tsv"
+    fi
+  fi
+  k -n tracing scale deploy/otel-collector --replicas=0 >>"$LOG" 2>&1 || echo "scale_down_failed $(nsnow)" >>"$d/fault.tsv"
+  end=$(( $(date +%s) + 120 ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if collector_gone; then echo "collector_gone $(nsnow)" >>"$d/fault.tsv"; break; fi
+    sleep 0.5
+  done
+  kill "$follow" 2>/dev/null
+  wait "$follow" 2>/dev/null
+  at=$(( $(awk '$1=="fault_start"{print $2}' "$d/fault.tsv") + FAULT_HOLD_S * 1000000000 ))
+  while [ "$(nsnow)" -lt "$at" ]; do sleep 0.2; done
+  echo "restore_start $(nsnow)" >>"$d/fault.tsv"
+  k -n tracing scale deploy/otel-collector --replicas=1 >>"$LOG" 2>&1 || echo "scale_up_failed $(nsnow)" >>"$d/fault.tsv"
+  if k -n tracing rollout status deploy/otel-collector --timeout=300s >>"$LOG" 2>&1; then
+    echo "ready $(nsnow)" >>"$d/fault.tsv"
+  fi
+  echo "new_uids $(collector_uids)" >>"$d/fault.tsv"
+}
+# spans_accounted COUNTERS: every span that ended was exported or refused by an export call.
+spans_accounted() {
+  awk '/stage="ended"/{e=$2; seen=1} /stage="exported"/{x=$2} /stage="export_error"/{f=$2} END{exit !(seen && e == x + f)}' <<<"$1"
+}
+trace_counters() { grep '^gpuaas_gateway_trace_spans_total' "$1" 2>/dev/null; }
+# After a block's load, the gateway's span counters are read every 5 s until nothing can still be queued or in an export call.
+# Every ended span accounted for says so at once.
+# Spans the queue dropped are never accounted for, and an export call in flight moves no counter until it returns.
+# So the counters must then stand still for longer than the 5 s batch delay and the 30 s an export call may take.
+settle() {
+  local d=$1 end prev="" cur same=0
+  end=$(( $(date +%s) + SETTLE_S ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    sleep 5
+    probe wget -q -O - -T 10 "http://$GW_IP:8081/metrics" >"$d/settle.txt" 2>>"$LOG" || continue
+    cur=$(trace_counters "$d/settle.txt")
+    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then same=$((same + 1)); else same=0; fi
+    if [ "$same" -ge 8 ] || { [ "$same" -ge 1 ] && spans_accounted "$cur"; }; then
+      echo "settled $(nsnow)" >>"$d/fault.tsv"
+      return 0
+    fi
+    prev=$cur
+  done
+  echo "unsettled $(nsnow)" >>"$d/fault.tsv"
+}
+
+if [ -n "$BLOCKS" ]; then
+  GW_POD=$(k -n "$SYS" get pod -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}')
+  GW_IP=$(k -n "$SYS" get pod "$GW_POD" -o jsonpath='{.status.podIP}')
+  log "== load: blocks '$BLOCKS' at $PACE_RPS req/s for ${BLOCK_S}s each, each followed by its settle, from the client Pod"
+  printf 'blocks=%s\npace_rps=%s\nblock_s=%s\nfault_at_s=%s\nfault_hold_s=%s\nsettle_s=%s\nconcurrency=%s\njaeger_memory=%s\ntarget=%s\nengine=%s\nmax_tokens=%s\n' \
+    "$BLOCKS" "$PACE_RPS" "$BLOCK_S" "$FAULT_AT_S" "$FAULT_HOLD_S" "$SETTLE_S" "$C" "$JAEGER_MEMORY" "$TARGET" "$ENGINE" \
+    "${MAX_TOKENS:-none}" >"$OUT/blocks.txt"
+  LOAD_START=$(now)
+  bi=0
+  for kind in $BLOCKS; do
+    d=$OUT/blocks/$bi
+    mkdir -p "$d"
+    echo "$kind" >"$d/kind.txt"
+    k -n tracing exec loadclient -- sh -c 'awk -F "\t" -v b="$1" "\$9 == b" /work/plan.tsv >"/work/plan.$1.tsv"' _ "$bi" ||
+      die "split block $bi's plan in the client Pod"
+    lines_in_pod loadclient "/work/plan.$bi.tsv" $((PACE_RPS * BLOCK_S))
+    clock_probe "$d/clock-before.txt"
+    snap "$d" start
+    started=$(nsnow)
+    echo "launch $started" >"$d/fault.tsv"
+    fpid=""
+    scrape_collector "$d" &
+    spid=$!
+    if [ "$kind" != control ]; then
+      fault_block "$d" "$started" "$kind" &
+      fpid=$!
+    fi
+    log "block $bi ($kind) started"
+    timeout "$LOAD_TIMEOUT" kubectl --context "$CTX" -n tracing exec loadclient -- \
+      sh /work/run.sh "$C" "http://gateway.$SYS.svc:8080/v1/chat/completions" "/work/plan.$bi.tsv" "$bi" >>"$LOG" 2>&1 ||
+      log "block $bi: the load command exited non-zero; what the client wrote is still read"
+    echo "load_end $(nsnow)" >>"$d/fault.tsv"
+    [ -z "$fpid" ] || wait "$fpid"
+    snap "$d" end
+    settle "$d"
+    snap "$d" settled
+    touch "$d/collector/stop"
+    wait "$spid"
+    clock_probe "$d/clock-after.txt"
+    bi=$((bi + 1))
+  done
+  LOAD_END=$(now)
+else
+  log "== load: $N requests at concurrency $C from the client Pod"
+  LOAD_START=$(now)
+  timeout "$LOAD_TIMEOUT" kubectl --context "$CTX" -n tracing exec loadclient -- \
+    sh /work/run.sh "$C" "http://gateway.$SYS.svc:8080/v1/chat/completions" >>"$LOG" 2>&1 ||
+    log "the load command exited non-zero; what the client wrote is still read"
+  LOAD_END=$(now)
+fi
 log "load from $LOAD_START to $LOAD_END"
 mkdir -p "$OUT/client-raw"
 k -n tracing exec loadclient -- tar cf - -C /work out | tar xf - -C "$OUT/client-raw" ||
@@ -660,6 +979,7 @@ k -n tracing logs deploy/otel-collector -c collector >"$OUT/collector.log" 2>&1
 k -n "$SYS" logs "$GW_POD" >"$OUT/gateway.log" 2>&1
 k -n "$SYS" logs "$GW_POD" --previous >"$OUT/gateway-previous.log" 2>/dev/null || : >"$OUT/gateway-previous.log"
 k -n "$SYS" get pod "$GW_POD" -o jsonpath='{.status.containerStatuses[0].restartCount}' >"$OUT/gateway-restarts.txt" 2>>"$LOG"
+k -n tracing get pod -l app=jaeger -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}' >"$OUT/jaeger-restarts.txt" 2>>"$LOG"
 probe wget -q -O - -T 10 "http://$GW_IP:8081/metrics" >"$OUT/gateway-metrics.txt" 2>>"$LOG" ||
   log "reading the gateway's /metrics failed"
 
@@ -680,7 +1000,8 @@ for f in glob.glob(os.path.join(raw, "exit.*")):
         idx, code = line.split()
         exits[idx] = int(code)
 client = []
-for idx, tid, pid, tenant, model, rid, plen in plan:
+# BLOCKS adds an offset and a block index after these seven columns; this verdict does not read them.
+for idx, tid, pid, tenant, model, rid, plen in (p[:7] for p in plan):
     row = {"idx": int(idx), "request_id": rid, "trace_id": tid, "tenant": tenant, "model": model,
            "prompt_chars": int(plen), "wget_exit": exits.get(idx), "status": None, "done": False,
            "content_chunks": 0, "prompt_tokens": None, "completion_tokens": None}
@@ -777,6 +1098,14 @@ checks["client_vs_ledger"] = {"key": "tenant|model: [requests, input_tokens, out
                               "client": client_tot, "ledger": ledger_tot}
 if ledger_ok and client_tot != ledger_tot:
     reasons.append("the ledger's totals for the load differ from the client's")
+# Two rows with their tokens swapped leave every total equal, so each answer is also held to its own row.
+rows_by_id = {r["requestId"]: r for r in load_rows}
+differ = [r["request_id"] for r in answered if r["request_id"] in rows_by_id and
+          (r["tenant"], r["model"], r["prompt_tokens"] or 0, r["completion_tokens"] or 0) !=
+          tuple(rows_by_id[r["request_id"]][k] or 0 for k in ("tenant", "model", "inputTokens", "outputTokens"))]
+checks["client_vs_ledger"]["requests_that_differ"] = len(differ)
+if ledger_ok and differ:
+    reasons.append("%d requests differ from their own ledger row (first: %s)" % (len(differ), differ[0]))
 
 # --- OTLP: the last exported value of each cumulative series, summed over gateway processes.
 # An empty string can be written as a value object with no field at all, and a refused row's model is exactly that.
@@ -893,4 +1222,11 @@ sys.exit(0 if not reasons else 1)
 PY
 rc=${PIPESTATUS[0]}
 log "raw files and verdict.json in $OUT"
+if [ -n "$BLOCKS" ]; then
+  # The run's own verdict fails whenever a fault lost a trace, which is what a fault block is for; the cell's scorer
+  # reads the same files by block and decides.
+  python3 experiments/otel-collector-fault/score.py "$OUT" "$OUT/contract.json" | tee -a "$LOG"
+  rc=${PIPESTATUS[0]}
+  log "cell-verdict.json in $OUT"
+fi
 exit "$rc"

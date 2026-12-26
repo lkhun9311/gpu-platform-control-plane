@@ -79,15 +79,19 @@ class NoFxRateException(message: String) : RuntimeException(message)
 /** The control API could not vouch that its ledger held the whole window, so the invoice stays open. */
 class LedgerIncompleteException(message: String) : RuntimeException(message)
 
+/** Some lines carry a zero the ledger does not establish, so the invoice stays open. */
+class UncountedUsageException(message: String) : RuntimeException(message)
+
 /**
  * rateUsageJob: open the invoice, rate the window's rows into lines, reconcile the lines with the ledger's totals.
  *
  * What a run with the same parameters does, which the JobRepository in billing's database decides:
  * - after COMPLETED, the launch is refused (JobInstanceAlreadyCompleteException) and nothing is read or written;
  * - after FAILED in the rate step, it restarts that step from the cursor of its last committed chunk;
- * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, or no exchange rate), it re-rates the whole
- *   window, because a late row is the likeliest cause and only a fresh read can add it; the upsert makes the re-rating
- *   write each line once;
+ * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, lines with no engine count, or no exchange
+ *   rate), it re-rates the whole window, because a late row is the likeliest cause and only a fresh read can add it;
+ *   the upsert makes the re-rating write each line once, so lines with no engine count keep the invoice open until an
+ *   operator resolves them;
  * - after a runner died between finalizing the invoice and recording COMPLETED, the released execution's restart finds
  *   the invoice final at the same price version and ends COMPLETED without touching it.
  */
@@ -135,7 +139,14 @@ class RateUsageJobConfig(
             val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             // Refused here, before any row is read, rather than discovered at the first unpriced row.
             check(prices.prices(p.priceVersion).isNotEmpty()) { "price table version ${p.priceVersion} lists no model" }
-            val inv = store.open(p.key, p.priceVersion)
+            var inv = store.open(p.key, p.priceVersion)
+            // The invoice row is written before any line, so an attempt that failed before its first line, such as one
+            // that met a model the version does not list, leaves the window bound to a version nothing was rated at.
+            // That version can no longer gain the price and no other version would be accepted, so an invoice with no
+            // line follows the version asked for; one with a line keeps its version, because its lines are priced by it.
+            if (inv.priceVersion != p.priceVersion && store.repin(p.key, inv.priceVersion, p.priceVersion)) {
+                inv = store.find(p.key) ?: error("invoice ${p.key} vanished after it was moved to version ${p.priceVersion}")
+            }
             if (inv.priceVersion != p.priceVersion) {
                 throw InvoiceNotOpenException("invoice ${p.key} is rated with price version ${inv.priceVersion}, not ${p.priceVersion}")
             }
@@ -171,23 +182,34 @@ class RateUsageJobConfig(
 
     @Bean
     @StepScope
-    fun ratingProcessor(prices: TokenPriceSource, @Value("#{stepExecution}") step: StepExecution): ItemProcessor<MeteredRow, RatedLine> {
+    fun ratingProcessor(
+        prices: TokenPriceSource,
+        @Value("#{stepExecution}") step: StepExecution,
+    ): ItemProcessor<MeteredRow, RatedLine> {
         val version = RateParams.of(step.jobParameters).priceVersion
-        val rater = TokenRater(version, prices.prices(version))
+        // The count goes into the step's ExecutionContext because the job is a short-lived process with no metrics
+        // exporter, and the context is what Spring Batch writes to its tables.
+        // It is at least once: a chunk rolled back and rated again on restart counts its rows again, which can only
+        // overstate how many legacy rows were zeroed, never hide one.
+        val rater = TokenRater(version, prices.prices(version)) { reason ->
+            val key = "${TokenRater.ZEROED_TOKENS_KEY}.$reason"
+            step.executionContext.putLong(key, step.executionContext.getLong(key, 0L) + 1L)
+        }
         return ItemProcessor { rater.rate(it) }
     }
 
     @Bean
     @StepScope
     fun invoiceLineWriter(store: InvoiceStore, @Value("#{stepExecution}") step: StepExecution): ItemWriter<RatedLine> {
-        val key = RateParams.of(step.jobParameters).key
-        return ItemWriter { chunk -> store.upsertLines(key, chunk.items) }
+        val p = RateParams.of(step.jobParameters)
+        return ItemWriter { chunk -> store.upsertLinesAt(p.key, p.priceVersion, chunk.items) }
     }
 
     @Bean
     fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step = StepBuilder("reconcileInvoice", jobs)
         .tasklet({ _, chunk ->
-            val key = RateParams.of(chunk.stepContext.stepExecution.jobParameters).key
+            val params = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
+            val key = params.key
             val billed = store.billedTotals(key)
             val answer = usage.totals(key)
             val metered = answer.totals
@@ -199,21 +221,38 @@ class RateUsageJobConfig(
                 // Recorded on its own, as a MISMATCH is, and the invoice stays OPEN: the job fails without a terminal
                 // state, so a later launch with the same parameters re-rates the window once the ledger has caught up.
                 TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.lockReconciled(key, params.priceVersion, billed)
                     store.recordIncomplete(key, billed, metered, incomplete)
                     store.setStatus(key, ReconcileStatus.OPEN)
                 }
                 throw LedgerIncompleteException("invoice $key left open: $incomplete")
             }
+            val uncounted = store.linesNeedingAnEngineCount(key)
+            if (uncounted > 0) {
+                // Rated at zero, these lines would make a final invoice that reads as exact while it bills nothing for
+                // requests that were served; it stays OPEN, recorded as INCOMPLETE, until the rows are resolved.
+                val reason = "$uncounted lines carry no engine token count (estimated, unknown on a served request, or no " +
+                    "accuracy sent), so their zero amount is not established"
+                TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.recordIncomplete(key, billed, metered, reason)
+                    store.setStatus(key, ReconcileStatus.OPEN)
+                }
+                throw UncountedUsageException("invoice $key left open: $reason")
+            }
             val outcome = reconcile(billed, metered)
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.
             TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                // A comparison another run has overtaken says nothing about the invoice as it is now, so it is not recorded.
+                store.lockReconciled(key, params.priceVersion, billed)
                 store.recordReconciliation(key, outcome, billed, metered)
                 store.setStatus(key, outcome)
             }
             if (outcome == ReconcileStatus.MISMATCH) {
                 throw InvoiceMismatchException(key, billed, metered)
             }
+            // Checked again, because the lock above ended with its own transaction.
+            store.lockReconciled(key, params.priceVersion, billed)
             val exact = store.exactAmount(key)
             val payable = Money.payable(exact)
             val date = Krw.rateDateFor(key.to)

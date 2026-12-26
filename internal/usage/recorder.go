@@ -133,11 +133,38 @@ type Recorder struct {
 	append func([]Record) ([]bool, error)
 	// sleep waits between attempts, replaceable in tests.
 	sleep func(time.Duration)
+	// now is the clock Submit stamps EndedAt with and Watermark reads, replaceable in tests.
+	now func() time.Time
+	// unsettled holds the EndedAt of every record Submit registered that is not yet written or counted lost, by entry
+	// id, so Watermark can stay below the oldest of them.
+	// An entry id may be submitted twice, so each id keeps a list.
+	unsettled map[string][]time.Time
+	// unknownAge counts records whose EndedAt this process never registered: those a previous process left in the
+	// spool, until the writer settles them.
+	// A frame the writer cannot read back is never untracked either, so its registered EndedAt stays in unsettled.
+	unknownAge int64
+	// reported is the latest watermark handed out, as a wall-clock time, so a stamp after a backward clock step is not
+	// placed below it.
+	// It starts at the floor the ledger file kept, so the same holds across a restart.
+	reported time.Time
+	// floorUnknown is set when that floor could not be read, and then no watermark is reported.
+	floorUnknown bool
+	// lossRecorded is how much of lost is in the file as loss rows; while lost is ahead of it, Watermark stays put.
+	lossRecorded int64
+	// runBegun is set once the start recorded any unclean exit before it and marked the file as held, so only then may a
+	// clean end clear the marker; a start that failed leaves the marker, and with it the earlier loss, to the next one.
+	runBegun bool
+	// latestEnd is the latest EndedAt this process registered, so a loss row can cover every record it may have lost
+	// even when the clock has since stepped back below that record's end.
+	latestEnd time.Time
+	// lossMu holds one RecordLosses from its read of lost to its raise of lossRecorded, across the file write.
+	lossMu sync.Mutex
 }
 
 // NewRecorder starts the writer over an in-memory queue; buffer is how many records may wait for it.
 func NewRecorder(store *Store, buffer int, onWritten func(Record), onError func(error)) *Recorder {
 	r := newRecorder(store.Append, buffer, onWritten, onError)
+	r.startAtFloor(store)
 	r.start()
 	return r
 }
@@ -146,26 +173,53 @@ func NewRecorder(store *Store, buffer int, onWritten func(Record), onError func(
 // A damaged segment tail found at open is counted lost here, so the count is in the process that found it.
 func NewSpooledRecorder(store *Store, sp *Spool, onWritten func(Record), onError func(error)) *Recorder {
 	r := newSpooledRecorder(store.Append, sp, onWritten, onError)
+	r.startAtFloor(store)
 	r.start()
 	return r
 }
 
 func newRecorder(appendFn func([]Record) ([]bool, error), buffer int, onWritten func(Record), onError func(error)) *Recorder {
 	return &Recorder{q: make(memQueue, buffer), onWritten: onWritten, onError: onError, append: appendFn,
-		sleep: time.Sleep}
+		sleep: time.Sleep, now: time.Now, unsettled: map[string][]time.Time{}}
 }
 
 func newSpooledRecorder(appendFn func([]Record) ([]bool, error), sp *Spool, onWritten func(Record),
 	onError func(error)) *Recorder {
 	r := &Recorder{q: sp, onWritten: onWritten, onError: onError, append: appendFn, sleep: time.Sleep,
-		pending: sp.Recovered(), lost: sp.Torn()}
+		now: time.Now, unsettled: map[string][]time.Time{}, pending: sp.Recovered(), lost: sp.Torn(),
+		unknownAge: sp.Recovered()}
 	sp.attach(func(n int64, err error) {
 		if onError != nil {
 			onError(err)
 		}
-		r.settle(n, n, nil)
+		// The damaged frames cannot be named, so their records stay registered and hold the watermark below them.
+		r.settle(n, n, nil, nil)
 	}, onError)
 	return r
+}
+
+// startAtFloor sets the stamp floor to the highest watermark the ledger file has advertised, before any record is taken.
+// A previous process may have advertised a time this process's clock has not reached, and a reader keeps that mark.
+// A floor that cannot be read leaves the recorder unable to vouch for a watermark at all, rather than guessing one.
+func (r *Recorder) startAtFloor(store *Store) {
+	floor, err := store.WatermarkFloor(context.Background())
+	if err != nil {
+		r.floorUnknown = true
+		if r.onError != nil {
+			r.onError(err)
+		}
+		return
+	}
+	r.reported = floor
+	// A file a previous process still held when it died gets its loss row now, before this process vouches for anything.
+	if err := store.beginRun(context.Background(), floor, time.Now()); err != nil {
+		r.floorUnknown = true
+		if r.onError != nil {
+			r.onError(err)
+		}
+		return
+	}
+	r.runBegun = true
 }
 
 func (r *Recorder) start() {
@@ -174,6 +228,11 @@ func (r *Recorder) start() {
 }
 
 // Submit queues a record and reports whether it was taken.
+//
+// A record with no EndedAt is stamped here, under the same lock that registers it for Watermark.
+// Stamping it earlier, in the handler, would leave a moment in which the record has an end time and is not yet
+// registered, and a watermark read then would pass it.
+// A caller that sets EndedAt itself owns that moment.
 //
 // A queue with no room drops the record and counts it lost rather than holding the request.
 // The ledger then reports fewer requests than were served, and Lost is published beside every total so that
@@ -187,6 +246,10 @@ func (r *Recorder) Submit(rec Record) bool {
 		r.acct.Unlock()
 		return false
 	}
+	if rec.EndedAt.IsZero() {
+		rec.EndedAt = r.stamp()
+	}
+	r.track(rec)
 	r.acct.Unlock()
 	counted := false
 	err := r.q.put(rec, func() {
@@ -196,6 +259,7 @@ func (r *Recorder) Submit(rec Record) bool {
 		if r.abandoned {
 			// The close already settled what was pending, so this record is settled now, by what the queue keeps.
 			r.deferOrLose(1)
+			r.untrack(rec)
 			return
 		}
 		r.pending++
@@ -205,6 +269,7 @@ func (r *Recorder) Submit(rec Record) bool {
 	}
 	// The failure is settled before the lock is released, so a close that gives up meanwhile cannot count it as kept.
 	r.acct.Lock()
+	r.untrack(rec)
 	switch {
 	case !counted:
 		r.lost++
@@ -222,10 +287,14 @@ func (r *Recorder) Submit(rec Record) bool {
 
 // settle accounts for n pending records, of which lost were lost and written were inserted.
 // The rest were already in the ledger, which a retry after an ambiguous commit or a resubmission can leave.
+// done names the settled records, so Watermark stops holding below them; nil when they cannot be named.
 // After a bounded close gave up, every pending record has been counted lost already, so nothing more is counted.
-func (r *Recorder) settle(n, lost int64, written []Record) {
+func (r *Recorder) settle(n, lost int64, done, written []Record) {
 	r.acct.Lock()
 	defer r.acct.Unlock()
+	for _, rec := range done {
+		r.untrack(rec)
+	}
 	if r.abandoned {
 		return
 	}
@@ -371,14 +440,14 @@ func (r *Recorder) write(batch []Record) bool {
 					written = append(written, rec)
 				}
 			}
-			r.settle(int64(len(batch)), 0, written)
+			r.settle(int64(len(batch)), 0, batch, written)
 			return true
 		}
 		if r.onError != nil {
 			r.onError(err)
 		}
 		if re, ok := errors.AsType[*RecordError](err); ok && re.Permanent && re.Index < len(batch) {
-			r.settle(1, 1, nil)
+			r.settle(1, 1, batch[re.Index:re.Index+1], nil)
 			batch = append(batch[:re.Index:re.Index], batch[re.Index+1:]...)
 			continue
 		}
@@ -392,7 +461,7 @@ func (r *Recorder) write(batch []Record) bool {
 		attempt++
 		if attempt >= appendAttempts {
 			if !r.q.durable() {
-				r.settle(int64(len(batch)), int64(len(batch)), nil)
+				r.settle(int64(len(batch)), int64(len(batch)), batch, nil)
 				return true
 			}
 			if r.isClosed() {
@@ -402,4 +471,97 @@ func (r *Recorder) write(batch []Record) bool {
 		r.sleep(min(time.Duration(attempt)*100*time.Millisecond, maxRetryWait))
 	}
 	return true
+}
+
+// stamp is the clock reading Submit gives a record, never below a watermark already reported.
+// A wall clock stepped back would otherwise end a new record before a time the reader was told is complete.
+// It must be called with acct held.
+func (r *Recorder) stamp() time.Time {
+	t := r.clock()
+	if t.Round(0).Before(r.reported) {
+		return r.reported
+	}
+	return t
+}
+
+// clock reads now, or the system clock for a recorder built without one.
+func (r *Recorder) clock() time.Time {
+	if r.now == nil {
+		return time.Now()
+	}
+	return r.now()
+}
+
+// track registers rec as not yet settled.
+// It must be called with acct held.
+func (r *Recorder) track(rec Record) {
+	if r.unsettled == nil {
+		r.unsettled = map[string][]time.Time{}
+	}
+	r.unsettled[rec.EntryID] = append(r.unsettled[rec.EntryID], rec.EndedAt)
+	// Round(0) drops the monotonic reading, so the comparison here and the loss bound are by wall-clock time.
+	if end := rec.EndedAt.Round(0); end.After(r.latestEnd) {
+		r.latestEnd = end
+	}
+}
+
+// untrack forgets one registration of rec, or, for a record this process never registered, one of unknown age.
+// It must be called with acct held.
+func (r *Recorder) untrack(rec Record) {
+	ends := r.unsettled[rec.EntryID]
+	for i, e := range ends {
+		if e.Equal(rec.EndedAt) {
+			if len(ends) == 1 {
+				delete(r.unsettled, rec.EntryID)
+			} else {
+				r.unsettled[rec.EntryID] = append(ends[:i:i], ends[i+1:]...)
+			}
+			return
+		}
+	}
+	if r.unknownAge > 0 {
+		r.unknownAge--
+	}
+}
+
+// Watermark is a time before which every record this recorder was given has been written to the store or counted
+// lost, and reports false when it cannot give one.
+//
+// It is the earlier of now and the oldest EndedAt still unsettled.
+// A record Submit stamps after this call ends at or after the time returned, because the stamp and the registration
+// happen under the lock this reads under, and the stamp never goes below a watermark already reported.
+// So a reader that takes the watermark before reading the store to its end has every row that ended before it, apart
+// from those counted lost, which the lost-records count reports.
+// There is none while records of unknown age remain from a previous process, and none once Close has begun, because
+// what is left then belongs to the next start.
+// Requests still being served are not covered and need not be: their records are stamped when they end, after now.
+func (r *Recorder) Watermark() (time.Time, bool) {
+	r.acct.Lock()
+	defer r.acct.Unlock()
+	if r.closed || r.abandoned || r.unknownAge > 0 || r.floorUnknown {
+		return time.Time{}, false
+	}
+	if r.lost > r.lossRecorded {
+		// A lost record ended at or after the last watermark sent, and moving past it before its loss row is in the file
+		// would vouch for a span that is missing a row.
+		if r.reported.IsZero() {
+			return time.Time{}, false
+		}
+		return r.reported, true
+	}
+	w := r.clock().Round(0)
+	if w.Before(r.reported) {
+		w = r.reported
+	}
+	for _, ends := range r.unsettled {
+		for _, e := range ends {
+			if e.Before(w) {
+				w = e.Round(0)
+			}
+		}
+	}
+	if w.After(r.reported) {
+		r.reported = w
+	}
+	return w, true
 }

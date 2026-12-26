@@ -44,6 +44,11 @@ HOLD_SLACK_S = 0.5
 FREEZE_S = 8
 FREEZE_CLOCK_GRACE_S = 0.2
 MIN_FREEZE_WINDOW_S = 5
+# DECISION_SLACK_S is cut from the end of every certainly-faulted window (amendment 7).
+# The row's time is when the client sent it, and the gateway reaches Redis a little later; a request sent just before
+# Redis answers again can get a valid answer and a 200, which is recovery, not a gate failing open.
+# The gateway's Redis calls time out after 100 ms with no retry, so a second is ten of those plus the gateway's own work.
+DECISION_SLACK_S = 1.0
 CAP = 20
 CAP_REACHED_MIN = 18
 RL_RPM = 600
@@ -545,8 +550,23 @@ def fault_window(rows: list[dict], lo: float, hi: float, codes: tuple[str, ...])
     """The requests sent inside a fault window, and how many the gate under test refused with its own code."""
     win = [r for r in rows if lo <= r["sent_unix_ms"] <= hi and r["outcome"] != "unsent"]
     refused = sum(1 for r in win if r["status"] == 503 and r.get("code") in codes)
-    return {"n": len(win), "refused_by_gate": refused,
-            "completed": sum(1 for r in win if r["outcome"] == "completed")}
+    # Admitted counts every request the gateway answered 200, completed or not, because a stream admitted while the
+    # store was gone and cut later was still let past the gate.
+    # Unresolved is a request the window cannot place on either side: neither refused by the gate nor answered 200,
+    # such as a 502 or a timeout before headers, which a gate that failed open could have let through (amendment 7).
+    admitted = sum(1 for r in win if r["status"] == 200)
+    return {"n": len(win), "refused_by_gate": refused, "unresolved": len(win) - refused - admitted,
+            "completed": sum(1 for r in win if r["outcome"] == "completed"),
+            "admitted": admitted}
+
+
+def observed(windows: list[dict]) -> bool:
+    """The fault windows held enough requests that one admitted inside them is a reading, not an edge effect.
+
+    The windows themselves come from the harness's own record of the fault (failed PINGs, the freeze's call), not
+    from the gateway's answers, so a gateway that failed open still has its fault observed.
+    """
+    return all(w["n"] >= MIN_FAULT_ROWS for w in windows)
 
 
 def exposed(windows: list[dict]) -> bool:
@@ -576,27 +596,29 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
         res["refusals"] = refusals(rows)
         # Redis is certainly down from the stop's return until the last PING that failed, which began after
         # redis_back's before-stamp; a request sent later may have met a Redis already back.
-        down = fault_window(rows, stop["after_ms"], back["before_ms"], GATE_CODES[test])
+        down = fault_window(rows, stop["after_ms"], back["before_ms"] - DECISION_SLACK_S * 1000, GATE_CODES[test])
         res["down"] = down
         res["completed_while_down"] = down["completed"]
         windows = [down]
         res["outage_s"] = round((back["after_ms"] - stop["before_ms"]) / 1000, 3)
-        safe = down["completed"] == 0
+        res["admitted_while_down"] = down["admitted"]
+        safe = down["admitted"] == 0
         if test == "rediskillcap":
             # Only the cap holds after Redis returns empty, because only its leases were lost with the data.
             hold_end = back["before_ms"] + (LEASE_TTL_S - HOLD_SLACK_S) * 1000
             hold = fault_window(rows, back["after_ms"], hold_end, GATE_CODES[test])
             res["hold"] = hold
             res["completed_in_hold"] = hold["completed"]
+            res["admitted_in_hold"] = hold["admitted"]
             windows.append(hold)
-            safe = safe and hold["completed"] == 0
+            safe = safe and hold["admitted"] == 0
         after_fault = hold_end if test == "rediskillcap" else back["after_ms"]
         res.update(verdicts(safe, exposed(windows), res["recovered_in_window"]
-                            and window_completions(rows, after_fault, end) > 0))
+                            and window_completions(rows, after_fault, end) > 0, observed=observed(windows)))
     if test in ("redisfreeze", "redisfreezecap"):
         fz = ev["freeze"]
         lo = fz["after_ms"] - FREEZE_S * 1000 + FREEZE_CLOCK_GRACE_S * 1000
-        hi = fz["before_ms"] + FREEZE_S * 1000
+        hi = fz["before_ms"] + FREEZE_S * 1000 - DECISION_SLACK_S * 1000
         res["refusals"] = refusals(rows)
         res["frozen_window_s"] = round((hi - lo) / 1000, 3)
         if hi - lo < MIN_FREEZE_WINDOW_S * 1000:
@@ -604,18 +626,31 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
         frozen = fault_window(rows, lo, hi, GATE_CODES[test])
         res["frozen"] = frozen
         res["completed_while_frozen"] = frozen["completed"]
-        res.update(verdicts(frozen["completed"] == 0, exposed([frozen]),
-                            res["recovered_in_window"] and window_completions(rows, fz["after_ms"], end) > 0))
+        res["admitted_while_frozen"] = frozen["admitted"]
+        res.update(verdicts(frozen["admitted"] == 0, exposed([frozen]),
+                            res["recovered_in_window"] and window_completions(rows, fz["after_ms"], end) > 0,
+                            observed=observed([frozen]) and hi - lo >= MIN_FREEZE_WINDOW_S * 1000))
+    if test in ("rediskill", "rediskillcap", "redisfreeze", "redisfreezecap"):
+        windows = [res["frozen"]] if "frozen" in res else [res["down"]] + ([res["hold"]] if "hold" in res else [])
+        unresolved = sum(w["unresolved"] for w in windows)
+        res["unresolved_in_fault"] = unresolved
+        if unresolved and not res["safety_violation"]:
+            # A request that may have been admitted and then failed cannot count toward a pass.
+            res["pass"] = False
+            res.setdefault("inconclusive", f"{unresolved} request(s) in the fault window neither refused nor answered 200")
     return res
 
 
-def verdicts(safety: bool, exposure: bool, availability: bool, why: str = "") -> dict:
+def verdicts(safety: bool, exposure: bool, availability: bool, why: str = "", observed: bool = False) -> dict:
     """Three separate findings; a repetition passes only when it was exposed, safe and available.
 
     An unexposed repetition is inconclusive rather than passed, because a fault the gate never met proves nothing.
+    A repetition whose fault was observed and that admitted a request inside it is a safety violation whatever its
+    exposure, because exposure is the share the gate refused, and a gate that failed open refuses less.
     """
     out = {"safety": safety, "exposure": exposure, "availability": availability,
-           "pass": safety and availability and exposure}
+           "pass": safety and availability and exposure,
+           "safety_violation": observed and not safety}
     if not exposure:
         out["inconclusive"] = "the fault was not exercised" + (f": {why}" if why else "")
     return out
@@ -879,6 +914,13 @@ def score(d: str, ramp_score: str | None = None) -> dict:
         # D and F run two tests each, one per admission gate, and every repetition of both must be conclusive.
         verdict = "inconclusive" if len(good) < REPS * runs(key) or arm in ineligible else (
             "pass" if all(v["pass"] for v in good) else "fail")
+        # A safety violation fails the rule even in a repetition otherwise inconclusive, so failing open cannot hide
+        # behind the low refusal share it causes (amendment 5).
+        violated = sorted(k for k, v in out["tests"][key]["reps"].items()
+                          if k.split("-")[1] == arm and "refused" not in v and v.get("safety_violation"))
+        if violated:
+            verdict = "fail"
+            out["tests"][key]["safety_violations"] = violated
         out["tests"][key]["verdict"] = verdict
     # G and H: each arm passes or fails; the control must fail every repetition or the test is blind.
     for key in ("G_ratelimit", "H_cap"):

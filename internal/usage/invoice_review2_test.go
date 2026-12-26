@@ -63,7 +63,7 @@ func TestAnExportedRequestIDAtTheByteBoundIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	ExportHandler(s).ServeHTTP(w, httptest.NewRequest("GET", "/usage/records", nil))
+	ExportHandler(s, noWatermark).ServeHTTP(w, httptest.NewRequest("GET", "/usage/records", nil))
 	if w.Code != 200 {
 		t.Fatalf("export answered %d: %s", w.Code, w.Body.String())
 	}

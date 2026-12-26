@@ -20,6 +20,8 @@ cd "$(dirname "$0")/../.." || exit 1
 # The cluster is created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . hack/lib/kind-owned.sh || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. hack/lib/grpc-tls.sh || exit 2
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
@@ -128,7 +130,7 @@ psql_c() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_ap
 image() { if [ -n "$IMAGE_PREFIX" ]; then echo "$IMAGE_PREFIX/$1:$TAG"; else echo "$1:$TAG"; fi; }
 
 step preflight
-for tool in docker kubectl jq curl python3 go; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in docker kubectl jq curl python3 go openssl; do command -v "$tool" >/dev/null || die "missing $tool"; done
 [ "$TARGET" = context ] || command -v kind >/dev/null || die "missing kind"
 mem_kb=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
 log "MemAvailable ${mem_kb} kB"
@@ -306,6 +308,9 @@ CREATED_NS+=("$CNS")
 head -c 18 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-pw"
 k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-pw" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic usage-token --from-file=token="$WORK/usage-token" >>"$LOG" 2>&1 || die "usage token copy"
+# The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
+{ grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || die "gRPC certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || die "gRPC TLS secret"
 # Pulls are made by this script at known points, so a scheduled pull cannot race the replay in the replay step.
 cat > "$WORK/application.yaml" <<EOF
 control-api:

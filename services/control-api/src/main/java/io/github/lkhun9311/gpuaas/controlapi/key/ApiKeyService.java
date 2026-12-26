@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.controlapi.key;
 
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ActiveKeys;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ApiKeyByHash;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.IssueKeyUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ListKeysUseCase;
@@ -62,12 +63,19 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
     private final TenantService tenants;
     private final AuditLog audit;
     private final ApiKeyByHash byHash;
+    private final ActiveKeys activeKeys;
+    private final KeyLimits limits;
+    private final Access access;
 
-    public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit, ApiKeyByHash byHash) {
+    public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit, ApiKeyByHash byHash,
+            ActiveKeys activeKeys, KeyLimits limits, Access access) {
         this.jdbc = jdbc;
         this.tenants = tenants;
         this.audit = audit;
         this.byHash = byHash;
+        this.activeKeys = activeKeys;
+        this.limits = limits;
+        this.access = access;
     }
 
     @Override
@@ -83,6 +91,9 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
         if (!SCOPES.containsAll(scopes)) {
             throw new UnknownScopeException("unknown scope in " + scopes + "; allowed: " + SCOPES);
         }
+        // The version row is locked first, so two issues cannot both count the last free place.
+        long version = bumpSnapshotVersion();
+        refuseAboveLimits(tenant);
         String secret = KeyMaterial.mint();
         UUID id = UUID.randomUUID();
         jdbc.sql("""
@@ -91,7 +102,6 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
                 .params(id, tenant, KeyMaterial.hash(secret), KeyMaterial.displayPrefix(secret),
                         scopes.toArray(String[]::new), actor.name())
                 .update();
-        long version = bumpSnapshotVersion();
         audit.record(actor, "key.issue", tenant, "api_key", id.toString(),
                 Map.of("scopes", List.copyOf(scopes), "snapshotVersion", version));
         return new IssuedKey(require(tenant, id), secret, version);
@@ -144,7 +154,7 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
     @Override
     public ApiKey resolve(Caller caller, String secret) {
         ApiKey key = secret == null || secret.isEmpty() ? null : byHash.find(KeyMaterial.hash(secret)).orElse(null);
-        if (key == null || !Access.mayRead(caller, key.tenantId())) {
+        if (key == null || !access.canReadKeys(caller, key.tenantId())) {
             throw new KeyNotFoundException("no such key");
         }
         if (!"active".equals(key.status())) {
@@ -157,6 +167,22 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
         return jdbc.sql("UPDATE key_snapshot_state SET version = version + 1 WHERE id = 1 RETURNING version")
                 .query(Long.class)
                 .single();
+    }
+
+    /**
+     * Refuses an issue that would take the active keys past a bound.
+     * A refused issue rolls back with its transaction, the version bump included, so it changes nothing.
+     */
+    private void refuseAboveLimits(String tenant) {
+        ActiveKeys.Counts active = activeKeys.count(tenant);
+        if (active.ofTenant() >= limits.maxActivePerTenant()) {
+            throw new KeyLimitException("tenant " + tenant + " already has " + active.ofTenant() + " active keys, the"
+                    + " most one tenant may hold (control-api.keys.max-active-per-tenant); revoke one first");
+        }
+        if (active.ofAll() >= limits.maxActive()) {
+            throw new KeyLimitException("there are already " + active.ofAll() + " active keys, the most the gateway's"
+                    + " key Secret is sized for (control-api.keys.max-active); revoke one first");
+        }
     }
 
     private long snapshotVersion() {

@@ -65,6 +65,9 @@ STACK="queuelab-gpu"
 
 say()  { printf '== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+# The studies this runner served are finished, so a start without the owner's word is a mistake that buys a card.
+# It is the first refusal, before the account is read, so an unapproved start asks AWS nothing.
+[ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 
 # Validated HERE rather than beside its default, because fail() does not exist yet up there.
 #
@@ -81,16 +84,23 @@ spot_fail() { fail "$@"; }
 # shellcheck source=hack/lib/spot-run.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/spot-run.sh"
 
+# Before the account is asked, so a refused run has made no AWS call.
+# The nonce makes the prefix this run's alone, and an OUT that holds files is refused, since both let a
+# second run collect the first run's results.
+# The tree is read first, because the claim below is a file of this run and OUT may lie inside the checkout.
+TREE_STATE=$(git status --porcelain) || fail "git could not say whether the working tree is clean"
+RUN_NONCE=$(spot_run_scope "$OUT") || fail "this run could not be given records of its own; the reason is above"
+RUN_ID="$(basename "$OUT")-$RUN_NONCE"
+
 ACCOUNT=$(spot_account) || fail "not authenticated"
 BUCKET="${BUCKET:-$STACK-$ACCOUNT}"
-RUN_ID="$(basename "$OUT")"
 
 # LAUNCH_IDENTITY names ONE launch attempt, and it is the only thing allowed to decide what gets terminated.
 #
-# This runner had no per-run random value at all: RUN_ID is the output directory's basename, a timestamp to
-# the second that OUT can override. A launch whose answer was lost has to be findable afterwards, and a
-# selector two concurrent runs can share is a selector that can terminate somebody else's instance. So the
-# token is built from 128 fresh bits rather than from anything a caller or a clock supplies.
+# The run id's nonce is 32 bits and labels records, so it is not used for this.
+# A launch whose answer was lost has to be findable afterwards, and a selector two concurrent runs can share
+# is a selector that can terminate somebody else's instance.
+# So the token is built from 128 fresh bits rather than from anything a caller or a clock supplies.
 #
 # Unlike the run id this MAY stop the session: a run that cannot name what it created must not create
 # anything. No ${LAUNCH_IDENTITY:-} default, because an identity a caller can choose is not an identity.
@@ -125,7 +135,7 @@ COMMIT=$(git rev-parse HEAD)
 # include them either. A tree carrying a new script somebody is about to add passed this guard and shipped
 # an archive without it, which is precisely the mismatch the guard exists to refuse. Found because the
 # characterization scenario that asserts this refusal could not make it fire.
-if [ -z "$(git status --porcelain)" ]; then
+if [ -z "$TREE_STATE" ]; then
   say "source $COMMIT, working tree clean"
 elif [ "$REQUIRE_CLEAN_TREE" = "1" ]; then
   fail "the working tree is dirty. This session records a commit as the provenance of its numbers, and a build from uncommitted changes is provenance that names nothing. Commit, or set REQUIRE_CLEAN_TREE=0 and accept that the archive will not match the tree you are looking at"
@@ -136,7 +146,7 @@ git archive --format=tar.gz -o "$OUT/source.tgz" HEAD || fail "git archive"
 SOURCE_SHA=$(sha256sum "$OUT/source.tgz" | cut -d' ' -f1)
 
 # ---------------------------------------------------------------- AWS scaffolding
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 
 # This instance reads as well as writes: it downloads the source archive it was sent.
 spot_ensure_profile "$STACK" \
@@ -379,9 +389,13 @@ kubectl apply --server-side -f config/crd/bases/ || exit 1
 # ImagePullBackOff -- while every command above it reported success.
 #
 # /src is a throwaway checkout of the archive, so editing it here changes nothing a reader will later read.
-sed -i -e 's|^    newName: .*|    newName: controller|' \
-       -e 's|^    digest: .*|    newTag: latest|' config/manager/kustomization.yaml
-grep -q '^    newName: controller$' config/manager/kustomization.yaml \
+#
+# The file writes its entry as `- digest:` with `newName:` two spaces in.
+# These patterns wanted four spaces and a bare `digest:`, matched no line, and the check below stopped every bring-up.
+# hack/test/check-queuelab-repoint.sh runs this block against the committed file, so the two cannot drift apart again.
+sed -i -e 's|^  newName: .*|  newName: controller|' \
+       -e 's|^- digest: .*|- newTag: latest|' config/manager/kustomization.yaml
+grep -q '^  newName: controller$' config/manager/kustomization.yaml && grep -q '^- newTag: latest$' config/manager/kustomization.yaml \
   || { echo "PREFLIGHT FAILED: could not repoint the operator image at the locally built one"; exit 1; }
 
 kubectl kustomize config/operator | kubectl apply --server-side -f - || exit 1
@@ -630,7 +644,8 @@ accepted=${#records[@]}
 shopt -u nullglob
 echo "records written: $accepted, study rc=$rc"
 if [ "$accepted" -gt 0 ]; then
-  touch /tmp/DONE && upload /tmp/DONE DONE
+  # The marker carries the run's nonce, which the wrapper reads back before it collects anything.
+  echo "RUN_NONCE_PLACEHOLDER" > /tmp/DONE && upload /tmp/DONE DONE
 else
   echo "no record was written; DONE withheld"
 fi
@@ -642,6 +657,7 @@ UD=$(mktemp)
   sed -e "s|BACKSTOP_SECONDS_PLACEHOLDER|$BACKSTOP_SECONDS|" \
       -e "s|BUCKET_PLACEHOLDER|$BUCKET|" \
       -e "s|RUN_ID_PLACEHOLDER|$RUN_ID|" \
+      -e "s|RUN_NONCE_PLACEHOLDER|$RUN_NONCE|" \
       -e "s|SOURCE_SHA_PLACEHOLDER|$SOURCE_SHA|" \
       -e "s|RUNNER_SHA_PLACEHOLDER|$RUNNER_SHA|" \
       -e "s|COMMIT_PLACEHOLDER|$COMMIT|" \
@@ -883,7 +899,8 @@ marker_rc=0
 ended_early=$(spot_wait_for_marker "$REGION" "$BUCKET" "$RUN_ID/DONE" "$IID" \
               "$((HARD_STOP_SECONDS / 30))" 30) || marker_rc=$?
 case "$marker_rc" in
-  0) say "records are up"; done_seen=1 ;;
+  0) spot_marker_is_ours "$BUCKET" "$RUN_ID/DONE" "$RUN_NONCE" || fail "the completion marker is not this run's, so nothing under s3://$BUCKET/$RUN_ID/ is collected"
+     say "records are up"; done_seen=1 ;;
   2) say "instance ended before writing DONE" ;;
 esac
 

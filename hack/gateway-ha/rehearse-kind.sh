@@ -426,14 +426,18 @@ smoke() {
 
 CURRENT_ARM=""
 REPLICAS=0
+OVERLAY_LINGER=$(grep -oE -- '--shutdown-linger=[0-9a-z.]+' config/gateway-ha/deployment-patch.yaml)
+[ "$(wc -l <<<"$OVERLAY_LINGER")" = 1 ] && [ -n "$OVERLAY_LINGER" ] || die "config/gateway-ha names no single --shutdown-linger"
 # apply_arm renders the arm's gateway, replaces whatever gateway runs, and returns once it serves.
 apply_arm() {
   local arm=$1 base args why dir="$WORK/render-$1"
   case "$arm" in
     asis) base=config/gateway; REPLICAS=1
       args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
+    # The patch replaces the overlay's whole argument list, so the overlay's linger is named again here; before it was,
+    # every to-be run went without the linger the overlay ships.
     tobe) base=config/gateway-ha; REPLICAS=3
-      args="[\"--rate-limit-store=redis\",\"--rate-limit-redis-addr=gateway-redis:6379\",\"--rate-limit-redis-failure-policy=closed\",\"--tenant-max-inflight=$CAPS\",\"--tenant-inflight-lease-ttl=${LEASE_TTL_S}s\"]" ;;
+      args="[\"--rate-limit-store=redis\",\"--rate-limit-redis-addr=gateway-redis:6379\",\"--rate-limit-redis-failure-policy=closed\",\"--tenant-max-inflight=$CAPS\",\"--tenant-inflight-lease-ttl=${LEASE_TTL_S}s\",\"$OVERLAY_LINGER\"]" ;;
     control) base=config/gateway; REPLICAS=3
       args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
   esac

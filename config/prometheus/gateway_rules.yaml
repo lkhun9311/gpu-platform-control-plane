@@ -122,7 +122,7 @@ spec:
         #
         # Still not time to first TOKEN: the status line and headers precede the first token on a streaming response, so this is a LOWER bound.
         # One honest statement follows from it and no more -- a request above a given edge had certainly not produced a token by then, while one below it may still have been slow to its first.
-        # time_to_first_content_seconds closes that gap on the gateway side, and no rule here reads it yet.
+        # time_to_first_content_seconds closes that gap on the gateway side, and gateway_slo_rules.yaml sets an objective on it.
         #
         # The le="1.5" series is where the declared ttftP95Ms: 1500 falls, and it is an edge of the histogram
         # (metrics.go) rather than an interpolated point, so the fraction there is counted. No rule singles it
@@ -248,3 +248,43 @@ spec:
             severity: critical
           annotations:
             summary: "Model {{ $labels.model }} is failing requests outright"
+
+    - name: gateway.tracing
+      rules:
+        # A collector outage costs nothing a client sees, so without these it showed only as traces missing when
+        # someone went looking for one.
+        # The SDK retries a failed export for up to a minute, so a batch counted as failed is gone for good.
+        - alert: GatewayTraceExportFailing
+          expr: |
+            sum by (namespace, pod) (increase(gpuaas_gateway_trace_spans_total{stage="export_error"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gateway {{ $labels.pod }} is losing trace spans to failed exports"
+            description: >-
+              Spans this gateway sent to the collector were refused or never answered after the exporter's retries, so
+              their traces are incomplete or missing. Serving is not affected; check the collector.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytraceexportfailing
+
+        # The batch processor drops a span without any error when its queue is full, which happens while an export is
+        # stuck in its retries.
+        # Over a window, ended minus exported minus failed is the queue's growth plus its drops.
+        # The queue holds at most 2048 spans (the SDK default, OTEL_BSP_MAX_QUEUE_SIZE unset), and the batch being
+        # exported holds up to 512 more (OTEL_BSP_MAX_EXPORT_BATCH_SIZE unset) that count as neither until its call returns.
+        # So a shortfall above 2560 cannot be spans held alone and some spans were dropped.
+        # A smaller drop beside a queue that grew is not provable from the counters, and this rule stays quiet on it.
+        - alert: GatewayTraceSpansDropped
+          expr: |
+            (
+                sum by (namespace, pod) (increase(gpuaas_gateway_trace_spans_total{stage="ended"}[10m]))
+              - sum by (namespace, pod) (increase(gpuaas_gateway_trace_spans_total{stage=~"exported|export_error"}[10m]))
+            ) > 2560
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gateway {{ $labels.pod }} dropped trace spans from its export queue"
+            description: >-
+              More spans ended in ten minutes than the export queue and the batch in flight can hold beyond those
+              exported or failed, so the queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped

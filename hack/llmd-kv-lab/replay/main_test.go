@@ -1,7 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -58,5 +65,58 @@ func TestReadStreamRecordsUsageAndRefusesATruncatedStream(t *testing.T) {
 	readStream(strings.NewReader("data: {\"choices\":[{\"text\":\"hi\"}]}\n\n"), &cut)
 	if cut.Done || cut.Error == "" || cut.CachedTokens != -1 {
 		t.Fatalf("truncated stream read as %+v", cut)
+	}
+}
+
+// deadConn refuses every write once armed, as a kept-alive connection to a pod that has gone away does.
+type deadConn struct {
+	net.Conn
+	armed *atomic.Bool
+}
+
+func (c deadConn) Write(p []byte) (int, error) {
+	if c.armed.Load() {
+		return 0, errors.New("write: broken pipe")
+	}
+	return c.Conn.Write(p)
+}
+
+// A row is one attempt.
+// So a request whose kept-alive connection was dead must be recorded as failed and not sent again.
+// Mutation that turns it red: leave GetBody set in sendOne.
+func TestSendOneDoesNotResendOnADeadConnection(t *testing.T) {
+	var served atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		served.Add(1)
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	var dials atomic.Int64
+	var armed atomic.Bool
+	dial := func(ctx context.Context, n, a string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, n, a)
+		if err != nil {
+			return nil, err
+		}
+		if dials.Add(1) == 1 {
+			return deadConn{c, &armed}, nil
+		}
+		return c, nil
+	}
+	client := &http.Client{Transport: &http.Transport{DialContext: dial}}
+	first := record{RequestID: "a"}
+	sendOne(context.Background(), client, srv.URL, "m", "p", 1, &first)
+	if first.Error != "" {
+		t.Fatalf("the first request failed: %+v", first)
+	}
+	armed.Store(true)
+	second := record{RequestID: "b"}
+	sendOne(context.Background(), client, srv.URL, "m", "p", 1, &second)
+	if second.Error == "" {
+		t.Errorf("the request on the dead connection was recorded as clean: %+v", second)
+	}
+	if dials.Load() != 1 || served.Load() != 1 {
+		t.Errorf("%d connection(s) dialed and %d request(s) served, want 1 and 1: the request was sent again",
+			dials.Load(), served.Load())
 	}
 }

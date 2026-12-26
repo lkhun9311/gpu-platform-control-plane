@@ -7,7 +7,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
-import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
@@ -21,6 +21,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
 import io.grpc.Status
 import java.time.Duration
 import kotlinx.coroutines.flow.toList
@@ -54,7 +55,7 @@ class ReleaseOwnershipTest : PostgresTest() {
     fun start() {
         cluster = ReleaseCluster(client)
         cluster.tenant()
-        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal)
+        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(
             releases, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
@@ -78,15 +79,15 @@ class ReleaseOwnershipTest : PostgresTest() {
                     expectedGeneration = generation
                     operationId = operation
                 },
-                basic(user),
+                signedIn(user),
             )
         }
 
     private fun rollback(): Release =
-        runBlocking { stub.rollbackRelease(rollbackReleaseRequest { deployment = ref() }, basic("alice")) }
+        runBlocking { stub.rollbackRelease(rollbackReleaseRequest { deployment = ref() }, signedIn("alice")) }
 
     private fun read(): List<RolloutState> = runBlocking {
-        stub.streamRollout(streamRolloutRequest { deployment = ref() }, basic("victor")).toList().map { it.state }
+        stub.streamRollout(streamRolloutRequest { deployment = ref() }, signedIn("victor")).toList().map { it.state }
     }
 
     private fun ref() = deploymentRef {

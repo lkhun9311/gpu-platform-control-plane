@@ -1,0 +1,32 @@
+{
+ "cell": "api-restart",
+ "checks": {
+  "fault": {
+   "cursor_at_kill": 325,
+   "gateway_max_seq_after_load": 521,
+   "how": "sigkill",
+   "killed_pod": "control-api-85cbf75656-76k2c",
+   "pod_after": "control-api-85cbf75656-76k2c",
+   "restarts_after": 4,
+   "start_seq": 221
+  },
+  "invariants": {
+   "final": true,
+   "gaps_over_window": [],
+   "lines": 300,
+   "mispriced_lines": 0,
+   "served_attempts": 300,
+   "served_attempts_without_a_line": 0,
+   "status": "RECONCILED",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  },
+  "score.py": "PASS"
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

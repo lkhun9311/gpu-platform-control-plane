@@ -7,6 +7,8 @@ import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
 import io.github.lkhun9311.gpuaas.billing.rating.TokenPrice
 import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
+import io.github.lkhun9311.gpuaas.billing.rating.Outcomes
+import io.github.lkhun9311.gpuaas.billing.rating.needsEngineCount
 import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.grpc.Status
@@ -25,6 +27,7 @@ import org.springframework.batch.core.BatchStatus
 import org.springframework.batch.core.Job
 import org.springframework.batch.core.JobExecution
 import org.springframework.batch.core.JobParametersInvalidException
+import org.springframework.batch.core.explore.JobExplorer
 import org.springframework.batch.core.launch.JobLauncher
 import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException
 import org.springframework.beans.factory.annotation.Autowired
@@ -39,6 +42,9 @@ class RateUsageJobTest : PostgresTest() {
 
     @Autowired
     lateinit var store: InvoiceStore
+
+    @Autowired
+    lateinit var jobExplorer: JobExplorer
 
     @BeforeEach
     fun seed() {
@@ -149,7 +155,7 @@ class RateUsageJobTest : PostgresTest() {
         val key = InvoiceKey("numeric-sum", from, to)
         store.open(key, 1)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.333333"), BigDecimal("0"))))
-        val lines = (0 until 3).map { rater.rate(MeteredRow("n-$it", QWEN, 987_654_321_987, 0, from.plusSeconds(it.toLong()), "completed")) }
+        val lines = (0 until 3).map { rater.rate(MeteredRow("n-$it", QWEN, 987_654_321_987, 0, from.plusSeconds(it.toLong()), "completed", "engine_final")) }
 
         store.upsertLines(key, lines)
 
@@ -173,11 +179,35 @@ class RateUsageJobTest : PostgresTest() {
         val open = InvoiceKey("rerun", from, to)
         store.open(open, 1)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
-        val lines = (0 until 10).map { rater.rate(MeteredRow("x-$it", QWEN, 10, 20, from.plusSeconds(it.toLong()), "completed")) }
+        val lines = (0 until 10).map { rater.rate(MeteredRow("x-$it", QWEN, 10, 20, from.plusSeconds(it.toLong()), "completed", "engine_final")) }
         assertThat(store.upsertLines(open, lines)).isEqualTo(10)
         assertThat(store.upsertLines(open, lines)).isEqualTo(0)
         assertThat(store.billedTotals(open).requests).isEqualTo(10)
         assertThat(store.entryIds(key)).isEqualTo(rs.map { it.entryId }.sorted())
+    }
+
+    /**
+     * A line written without an accuracy is provisional, so a rerate that now has the accuracy replaces its zero.
+     * A line that already has one stays as it is, so a replay still writes nothing.
+     * Mutation that turns this red: ON CONFLICT DO NOTHING for every line.
+     */
+    @Test
+    fun `a rerate replaces a line stored without an accuracy and leaves a stated one`() {
+        val (from, to) = day(15)
+        val open = InvoiceKey("provisional", from, to)
+        store.open(open, 1)
+        val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
+        val legacy = rater.rate(MeteredRow("p-0", QWEN, 0, 0, from.plusSeconds(1), "completed", null))
+        val stated = rater.rate(MeteredRow("p-1", QWEN, 10, 20, from.plusSeconds(2), "completed", "engine_final"))
+        assertThat(store.upsertLines(open, listOf(legacy, stated))).isEqualTo(2)
+
+        val known = rater.rate(MeteredRow("p-0", QWEN, 10, 20, from.plusSeconds(1), "completed", "engine_final"))
+        val restated = rater.rate(MeteredRow("p-1", QWEN, 99, 99, from.plusSeconds(2), "completed", "engine_final"))
+        assertThat(store.upsertLines(open, listOf(known, restated))).isEqualTo(1)
+
+        assertThat(store.billedTotals(open).requests).isEqualTo(2)
+        assertThat(store.billedTotals(open).inputTokens).isEqualTo(20)
+        assertThat(store.billedTotals(open).outputTokens).isEqualTo(40)
     }
 
     @Test
@@ -266,6 +296,173 @@ class RateUsageJobTest : PostgresTest() {
     }
 
     /**
+     * The late-arrival case end to end: a record still queued in the gateway when the control API read it lands later
+     * with an end time inside the window, and the control API's mark, the gateway's watermark, stays below it meanwhile.
+     * The first run must leave the invoice open, and the run after the record lands must bill it.
+     *
+     * Mutation that turns this red: finalize without comparing ingested_through with the window's end.
+     */
+    @Test
+    fun `a record that lands after the first read is billed, never left out of a final invoice`() {
+        val (from, to) = day(19)
+        val early = rows(from, 20)
+        val late = early[0].toBuilder().setEntryId("late-0").setEndedAt(FakeControlApi.ts(from.plusSeconds(30))).build()
+        fake.set("late", early)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val key = InvoiceKey("late", from, to)
+        fake.ingestedThrough = from.plusSeconds(30)
+
+        val first = run(key)
+
+        assertThat(first.status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.find(key)!!.final).isFalse()
+
+        fake.set("late", early + late)
+        fake.ingestedThrough = to.plusSeconds(60)
+        val second = run(key)
+
+        assertThat(second.status).isEqualTo(BatchStatus.COMPLETED)
+        val inv = store.find(key)!!
+        assertThat(inv.final).isTrue()
+        assertThat(inv.totals!!.requests).isEqualTo(21)
+        assertThat(store.entryIds(key)).contains("late-0")
+        assertThat(inv.amountUsdExact).isEqualByComparingTo(expectedUsd(early + late))
+    }
+
+    /**
+     * A row the engine never counted, an estimated stream or a served request the meter could not read, would rate at
+     * zero and sit in an immutable invoice as if it were free.
+     * So the invoice stays OPEN with the reason recorded, and the job ends FAILED, as for an incomplete ledger.
+     * A control API too old to send accuracy sends the empty string, which is read as unknown, never as exact.
+     *
+     * Mutation that turns this red: rate every non-refused row as exact, as TokenRater did before accuracy was carried.
+     */
+    @Test
+    fun `an invoice holding rows the engine did not count stays provisional`() {
+        val (from, to) = day(11)
+        val counted = rows(from, 20)
+        val uncounted = listOf("estimated", "unknown", "").mapIndexed { i, a ->
+            counted[0].toBuilder().setEntryId("uncounted-$i").setAccuracy(a).setInputTokens(0).setOutputTokens(0)
+                .setEndedAt(FakeControlApi.ts(from.plusSeconds(5L + i))).build()
+        }
+        fake.set("uncounted", counted + uncounted)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val key = InvoiceKey("uncounted", from, to)
+
+        val e = run(key)
+
+        assertThat(e.status).isEqualTo(BatchStatus.FAILED)
+        val inv = store.find(key)!!
+        assertThat(inv.final).isFalse()
+        assertThat(inv.status).isEqualTo(ReconcileStatus.OPEN)
+        assertThat(inv.totalUsd).isNull()
+        val reason = jdbc.sql("SELECT reason FROM invoice_reconciliations WHERE tenant_id = 'uncounted' ORDER BY id DESC LIMIT 1")
+            .query(String::class.java).single()
+        assertThat(reason).contains("3 lines")
+    }
+
+    /**
+     * The job's own rater must record zeroed legacy tokens in the persisted step context so the count survives the process.
+     *
+     * Mutation that turns this red: build the job's rater without the callback.
+     */
+    @Test
+    fun `the job counts a legacy row whose tokens it zeroes`() {
+        val (from, to) = day(22)
+        val counted = rows(from, 5)
+        val legacy = counted[0].toBuilder().setEntryId("legacy-0").setAccuracy("").setOutcome("refused")
+            .setInputTokens(7).setOutputTokens(3).setEndedAt(FakeControlApi.ts(from.plusSeconds(9))).build()
+        fake.set("legacy", counted + legacy)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+
+        val execution = run(InvoiceKey("legacy", from, to))
+        val rateUsage = step(execution, "rateUsage")
+        val persisted = jobExplorer.getStepExecution(execution.id, rateUsage.id)!!
+
+        assertThat(persisted.executionContext.getLong("${TokenRater.ZEROED_TOKENS_KEY}.refused_legacy"))
+            .isEqualTo(1L)
+    }
+
+    /**
+     * A stream cut short is priced on the engine's last running count, a lower bound, and a failed request whose
+     * response carried nothing the meter could read is a zero line.
+     * Both may be finalized, because each is what the ledger establishes, but neither silently: every line keeps its
+     * accuracy, so the final invoice says how much of it is a lower bound and how many requests it did not price.
+     *
+     * Mutation that turns this red: drop accuracy from the line insert, so the final invoice cannot say which lines are
+     * a lower bound.
+     */
+    @Test
+    fun `a final invoice keeps each line's accuracy, so a lower bound is never read as exact`() {
+        val (from, to) = day(12)
+        val exact = rows(from, 20)
+        val partial = exact[1].toBuilder().setEntryId("partial-0").setAccuracy("engine_partial").setOutcome("cut_short")
+            .setEndedAt(FakeControlApi.ts(from.plusSeconds(5))).build()
+        val failed = exact[0].toBuilder().setEntryId("failed-0").setAccuracy("unknown").setOutcome("failed").setStatus(502)
+            .setInputTokens(0).setOutputTokens(0).setEndedAt(FakeControlApi.ts(from.plusSeconds(6))).build()
+        fake.set("qualified", exact + partial + failed)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val key = InvoiceKey("qualified", from, to)
+
+        val e = run(key)
+
+        assertThat(e.status).isEqualTo(BatchStatus.COMPLETED)
+        val inv = store.find(key)!!
+        assertThat(inv.final).isTrue()
+        assertThat(inv.amountUsdExact).isEqualByComparingTo(expectedUsd(exact + partial))
+        val byAccuracy = jdbc.sql(
+            "SELECT accuracy, count(*) FROM invoice_lines WHERE tenant_id = 'qualified' GROUP BY accuracy ORDER BY accuracy",
+        ).query { r, _ -> r.getString(1) to r.getLong(2) }.list()
+        assertThat(byAccuracy).containsExactly("engine_final" to 20L, "engine_partial" to 1L, "unknown" to 1L)
+    }
+
+    /**
+     * The count of lines with no engine count follows [needsEngineCount] for every outcome and accuracy, a missing
+     * accuracy included, and is taken in the database rather than by reading every line back.
+     * A NULL accuracy is the case a plain SQL predicate gets wrong: `NOT (accuracy = 'unknown' AND ...)` is NULL for it,
+     * and the row would silently drop out of the count.
+     *
+     * Mutation that turns this red: compare accuracy with `=` in the free-failure exclusion, so a failed line with no
+     * accuracy is not counted.
+     */
+    @Test
+    fun `lines with no engine count are counted for every outcome and accuracy, a missing one included`() {
+        val (from, to) = day(21)
+        val accuracies = listOf("engine_final", "engine_partial", "estimated", "unknown", null)
+        val mismatches = mutableListOf<String>()
+        var actualTotal = 0L
+        var i = 0
+        for (outcome in Outcomes.ALL) {
+            for (accuracy in accuracies) {
+                val key = InvoiceKey("counting-${i++}", from, to)
+                store.open(key, 1)
+                jdbc.sql(
+                    """
+                    INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
+                        output_tokens, input_usd, output_usd, ended_at, accuracy)
+                    VALUES (?, ?, ?, ?, 'm', ?, 0, 0, 0, 0, ?, ?)""",
+                ).params(
+                    key.tenant, from.atOffset(ZoneOffset.UTC), to.atOffset(ZoneOffset.UTC), "c-$i", outcome,
+                    from.plusSeconds(i.toLong()).atOffset(ZoneOffset.UTC), accuracy,
+                ).update()
+                val expectedForLine = if (needsEngineCount(outcome, accuracy)) 1L else 0L
+                val actualForLine = store.linesNeedingAnEngineCount(key)
+                actualTotal += actualForLine
+                if (actualForLine != expectedForLine) {
+                    mismatches += "outcome=$outcome, accuracy=$accuracy: expected $expectedForLine but was $actualForLine"
+                }
+            }
+        }
+
+        val expected = Outcomes.ALL.sumOf { o -> accuracies.count { needsEngineCount(o, it) } }.toLong()
+
+        // Refused never counts; engine counts never count; unknown on a failed request does not; the rest do.
+        assertThat(expected).isEqualTo(11)
+        assertThat(mismatches).isEmpty()
+        assertThat(actualTotal).isEqualTo(11)
+    }
+
+    /**
      * A line cannot leave its invoice: not out of a final one into an open one, which a check of the new parent alone
      * would allow, and not between two open ones either.
      */
@@ -280,7 +477,7 @@ class RateUsageJobTest : PostgresTest() {
         val open2 = InvoiceKey("moving", from2, to2)
         store.open(open2, 1)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
-        store.upsertLines(open, listOf(rater.rate(MeteredRow("m-0", QWEN, 10, 20, from.plusSeconds(1), "completed"))))
+        store.upsertLines(open, listOf(rater.rate(MeteredRow("m-0", QWEN, 10, 20, from.plusSeconds(1), "completed", "engine_final"))))
 
         fun move(entry: String, src: InvoiceKey, dst: InvoiceKey, endedAt: Instant) = jdbc.sql(
             "UPDATE invoice_lines SET window_from = ?, window_to = ?, ended_at = ? WHERE tenant_id = 'moving' AND window_from = ? AND entry_id = ?",

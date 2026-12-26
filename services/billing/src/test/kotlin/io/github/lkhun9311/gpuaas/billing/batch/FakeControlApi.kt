@@ -45,6 +45,9 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     /** What GetTenantUsage reports as ingested_through; null leaves it unset, as a control API that cannot say would. */
     @Volatile var ingestedThrough: Instant? = CAUGHT_UP
 
+    /** Runs after GetTenantUsage has read its rows and before it answers, as another run between the two would. */
+    @Volatile var onTotals: (() -> Unit)? = null
+
     val streamsOpened = AtomicInteger()
     val rowsSent = AtomicInteger()
 
@@ -57,6 +60,7 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
         stallAfter = null
         inputTokensSkew = 0
         ingestedThrough = CAUGHT_UP
+        onTotals = null
         streamsOpened.set(0)
         rowsSent.set(0)
     }
@@ -98,6 +102,7 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
 
     override fun getTenantUsage(request: GetTenantUsageRequest, out: StreamObserver<TenantUsage>) {
         val rs = inWindow(request.tenantId, request.window.from, request.window.to)
+        onTotals?.invoke()
         out.onNext(
             TenantUsage.newBuilder()
                 .setTenantId(request.tenantId)
@@ -125,12 +130,15 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     }
 }
 
-/** Refuses a call without billing's Basic credentials, as the control API's interceptor would. */
-class RequireBasic : ServerInterceptor {
-    private val expected = "Basic " + Base64.getEncoder().encodeToString("${FakeControlApi.USER}:${FakeControlApi.PASSWORD}".toByteArray())
+/** Refuses a call without the credential billing is configured with, as the control API's interceptor would. */
+class RequireCredential(
+    @Volatile var expected: String =
+        "Basic " + Base64.getEncoder().encodeToString("${FakeControlApi.USER}:${FakeControlApi.PASSWORD}".toByteArray()),
+) : ServerInterceptor {
 
     override fun <Q, R> interceptCall(call: ServerCall<Q, R>, headers: Metadata, next: ServerCallHandler<Q, R>): ServerCall.Listener<Q> {
-        if (headers.get(Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)) != expected) {
+        val sent = headers.get(Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER))
+        if (sent != expected) {
             call.close(Status.UNAUTHENTICATED.withDescription("credentials required"), Metadata())
             return object : ServerCall.Listener<Q>() {}
         }
@@ -147,7 +155,7 @@ class FakeControlApiConfig {
 
     @Bean(destroyMethod = "shutdownNow")
     fun fakeControlApiServer(fake: FakeControlApi): Server =
-        InProcessServerBuilder.forName(name).addService(ServerInterceptors.intercept(fake, RequireBasic())).build().start()
+        InProcessServerBuilder.forName(name).addService(ServerInterceptors.intercept(fake, RequireCredential())).build().start()
 
     /** Replaces the production channel, so ControlApiUsage, its credentials and its deadlines are the real ones. */
     @Bean(destroyMethod = "shutdownNow")

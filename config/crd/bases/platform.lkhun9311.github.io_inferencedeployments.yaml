@@ -199,6 +199,38 @@ spec:
                     - Recreate
                     - Surge
                     type: string
+                  triton:
+                    description: |-
+                      triton selects a pinned Triton Inference Server, serving the model through its OpenAI-compatible frontend.
+                      It is accepted and not yet rendered: the deployment reports Degraded with the reason EngineNotRendered, and an engine rendered for an earlier spec is left as it was.
+                      It refuses HoldCap, autoscaling, endpointSelection Delegated and backend KServe, each with the reason in its message.
+                    properties:
+                      defaultMaxTokens:
+                        description: |-
+                          defaultMaxTokens is how many tokens a request that names no limit may generate, the frontend's --default-max-tokens.
+                          It has no default here: the frontend's own is 16, which would cut an answer short with nothing in the spec to say so.
+                          The maximum is the profile's max_model_len.
+                        format: int32
+                        maximum: 16384
+                        minimum: 1
+                        type: integer
+                      modelRevision:
+                        description: modelRevision pins the model to a Hub commit,
+                          as engine.vllm.modelRevision does.
+                        pattern: ^[0-9a-f]{40}$
+                        type: string
+                      profile:
+                        description: |-
+                          profile is the configuration measured on one A10G with Qwen2.5-3B-Instruct, by hack/eks-serve/gpu-case/triton.sh.
+                          It fixes the image, Triton's vLLM backend and that backend's settings, so none of them is a field here.
+                        enum:
+                        - 26.10-vllm-a10g
+                        type: string
+                    required:
+                    - defaultMaxTokens
+                    - modelRevision
+                    - profile
+                    type: object
                   vllm:
                     description: vllm renders the pinned vLLM profile.
                     properties:
@@ -227,9 +259,9 @@ spec:
                         - release
                         type: object
                       modelRevision:
-                        description: modelRevision pins the model and tokenizer to
-                          a Hub commit, as the admission sessions' engine validator
-                          required.
+                        description: |-
+                          modelRevision pins the model and tokenizer to a Hub commit, as the admission sessions' engine validator required.
+                          With model.manifestSHA256 the engine loads a directory, which has no revision: the manifest is the pin, and this only records the commit the files were copied from.
                         pattern: ^[0-9a-f]{40}$
                         type: string
                       profile:
@@ -251,9 +283,10 @@ spec:
                     x-kubernetes-validations:
                     - message: experimental is set exactly when profile is experimental-a10g
                       rule: has(self.experimental) == (self.profile == 'experimental-a10g')
-                required:
-                - vllm
                 type: object
+                x-kubernetes-validations:
+                - message: spec.engine names exactly one of vllm and triton
+                  rule: has(self.vllm) != has(self.triton)
               gpuClass:
                 description: |-
                   gpuClass is the illustrative GPU class (e.g. "l40s").
@@ -276,6 +309,16 @@ spec:
               model:
                 description: model is the model to serve.
                 properties:
+                  manifestSHA256:
+                    description: |-
+                      manifestSHA256 asks the platform to download the model, and pins every file of it.
+                      It is the SHA-256 of the object SHA256SUMS under storageUri, which lists the model's files in the format sha256sum writes.
+                      storageUri is then s3://<bucket>/<path>, a directory in the platform's object store.
+                      An init container of the platform's reads it with the namespace's model-reader credential, and the engine gets the checked files read-only and never the credential.
+                      Without it an s3:// address is handed to the container as it is, with no credential from the platform.
+                      docs/22_MODEL_ARTIFACT_ACCESS.md says who holds what.
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
                   name:
                     description: name is the logical model name.
                     type: string
@@ -287,6 +330,11 @@ spec:
                 - name
                 - storageUri
                 type: object
+                x-kubernetes-validations:
+                - message: model.manifestSHA256 requires model.storageUri of the form
+                    s3://<bucket>/<path>, with no empty part and none that begins
+                    with a dot
+                  rule: '!has(self.manifestSHA256) || self.storageUri.matches(''^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[A-Za-z0-9_-][A-Za-z0-9._=-]*)+$'')'
               port:
                 default: 8080
                 description: port is the serving container port.
@@ -396,21 +444,28 @@ spec:
             - message: 'spec.engine requires gpuCount 1: its only profile is one engine
                 on one A10G'
               rule: '!has(self.engine) || self.gpuCount == 1'
-            - message: spec.engine requires model.storageUri of the form hf://<org>/<repo>
-              rule: '!has(self.engine) || self.model.storageUri.matches(''^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'')'
+            - message: spec.engine requires model.storageUri of the form hf://<org>/<repo>,
+                or for engine.vllm s3://<bucket>/<path> with model.manifestSHA256
+              rule: '!has(self.engine) || self.model.storageUri.matches(''^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'')
+                || (has(self.engine.vllm) && has(self.model.manifestSHA256))'
+            - message: 'model.manifestSHA256 refuses backend KServe: the predictor
+                is not rendered with the container that downloads the model'
+              rule: '!has(self.model.manifestSHA256) || !has(self.backend) || self.backend
+                != ''KServe'''
             - message: spec.engine requires spec.image pinned to the vLLM v0.27.1
                 digest the profile was measured on, from any registry
-              rule: '!has(self.engine) || self.engine.vllm.profile == ''experimental-a10g''
-                || self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967'')'
+              rule: '!has(self.engine) || !has(self.engine.vllm) || self.engine.vllm.profile
+                == ''experimental-a10g'' || self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967'')'
             - message: engine.vllm.experimental requires spec.image pinned to the
                 digest reviewed for its release, from any registry
-              rule: '!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release
-                == ''v0.27.1'' && self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967''))
+              rule: '!has(self.engine) || !has(self.engine.vllm) || !has(self.engine.vllm.experimental)
+                || ((self.engine.vllm.experimental.release == ''v0.27.1'' && self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967''))
                 || (self.engine.vllm.experimental.release == ''v0.32.0'' && self.image.endsWith(''@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34'')))'
             - message: 'admission.mode HoldCap requires engine profile v0.27.1-a10g:
                 HoldCap was measured with prefix caching off'
               rule: '!has(self.admission) || self.admission.mode != ''HoldCap'' ||
-                !has(self.engine) || self.engine.vllm.profile == ''v0.27.1-a10g'''
+                !has(self.engine) || !has(self.engine.vllm) || self.engine.vllm.profile
+                == ''v0.27.1-a10g'''
             - message: 'spec.backend cannot change: serve the model from a second
                 InferenceDeployment on the other backend, then delete this one'
               rule: '(has(self.backend) ? self.backend : ''Native'') == (has(oldSelf.backend)
@@ -454,6 +509,30 @@ spec:
                 || !has(oldSelf.endpointSelection) || oldSelf.endpointSelection !=
                 ''Delegated'' || (has(self.port) ? self.port : 8080) == (has(oldSelf.port)
                 ? oldSelf.port : 8080)'
+            - message: engine.triton requires spec.image pinned to the Triton 26.10-vllm-python-py3
+                digest the profile was measured on, from any registry
+              rule: '!has(self.engine) || !has(self.engine.triton) || self.image.endsWith(''@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b'')'
+            - message: 'engine.triton requires model.name to start with a letter or
+                digit and hold only letters, digits, ''.'', ''_'' and ''-'': Triton
+                serves a model under the name of its directory in the model repository'
+              rule: '!has(self.engine) || !has(self.engine.triton) || self.model.name.matches(''^[A-Za-z0-9][A-Za-z0-9._-]*$'')'
+            - message: 'engine.triton refuses backend KServe: nobody has reviewed
+                a Triton predictor there'
+              rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.backend)
+                || self.backend != ''KServe'''
+            - message: 'engine.triton refuses admission.mode HoldCap: HoldCap sends
+                every request an engine priority, and Triton''s frontend refuses a
+                request field it does not know'
+              rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.admission)
+                || self.admission.mode != ''HoldCap'''
+            - message: 'engine.triton refuses autoscaling: the autoscaler reads vllm:num_requests_waiting
+                and vllm:kv_cache_usage_perc, and Triton''s vLLM backend exports neither'
+              rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.autoscaling)'
+            - message: 'engine.triton refuses endpointSelection Delegated: the endpoint
+                picker scores engines by their waiting queue and KV-cache use, and
+                Triton''s vLLM backend exports neither'
+              rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.endpointSelection)
+                || self.endpointSelection != ''Delegated'''
           status:
             description: status defines the observed state of InferenceDeployment
             properties:

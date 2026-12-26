@@ -68,6 +68,7 @@ The ratios to three decimals in the contender columns are computed from the same
   The stop message names 1,200 s, but the log shows the stop 702 s after the cell began.
   The runner at that session's commit gave the engine what the cell's 1,500 s budget left after 800 s reserved for the replay and export, about 700 s, and capped that at 1,200 s; the message printed the cap, not the wait.
   The runner's message now prints both.
+  The wait budget was not the cause: the session's GPU node was replaced during the cell (section "Why three sessions gave no verdict").
 - **Session 3:** the runner's sampler read four things one after another and then slept 5 s, so one slow tick put 15.2 s between two samples.
   The sampler was fixed and tested, and session 4 ran under the replacement rule registered on 2026-12-09.
   Session 3 is not withdrawn; it stands beside session 4.
@@ -112,6 +113,34 @@ The contender did, and it paid in time, not in lost work.
 Every session launches its own g5.xlarge Spot instance in a newly built cluster.
 October and session 4 both landed in ap-northeast-2c, on different EKS node images (`ami-00501fd44dd107e66` and `ami-0ff531f8ff3d1f864`), kernels and Kubernetes patch releases.
 The archives record no GPU serial or UUID, and the December instance IDs are redacted, so they show a different instance and node image but cannot prove a different physical card.
+
+## Why three sessions gave no verdict
+
+Diagnosed on 2026-12-12 from the committed archives alone, with [`diagnose.py`](../../hack/eks-serve/holdcap-study/diagnose.py):
+
+```
+python3 hack/eks-serve/holdcap-study/diagnose.py hack/eks-serve/holdcap-study/runs/20261021T021149Z hack/eks-serve/holdcap-study/runs/eks-session-2026120*
+```
+
+Every session ran the same engine image (`vllm/vllm-openai@sha256:0a51ea5b4ae2…`) with the same arguments, so the engine version is not what differs.
+The gateway image, the harness binary and the tooling commit differ between sessions, and the zone differs too; none of these lines up with the outcomes, because sessions 3 and 4 ran the same gateway image and only session 4 qualified.
+
+| Session | What the archive shows | Cause | Says something about HoldCap? |
+|---|---|---|---|
+| 1 | All 64 frame-short rows of 852-Off (63 premium, one contender) have their merged content event within one 3 ms window, 41.389 to 41.392 s after the replay origin; each shows a gap of about 104 ms followed by one of about 7 ms where the same row in session 4 shows two ordinary steps. | One pause on the serving path, at one instant, made every in-flight stream send two tokens in one event; the client-frame definition counted those answers as failed though the engine counted all 64 tokens. | No. Under the engine-token definition every block of session 1 meets all three latency and completion lines (post hoc, not a verdict). |
+| 2 | `cells/852-Off/failure-state.txt` shows the engine Pod on the study's node killed about three minutes into the cell and replacements assigned to two other nodes, the first of which pulled the 9.1 GB engine image for 4 min 33 s; `gpu-down.txt` lists three GPU instances terminated against one bought. | The session's GPU card was replaced mid-cell. The archive does not say why: a Spot reclaim and a health replacement both fit. Its engines had also taken 596 s and 711 s to load in cells 1 and 3, against 173 to 294 s in every cell of the other sessions. | No. |
+| 3 | A 15.2 s gap between samples in 851-HoldCap. | The sampler's serial reads, fixed before session 4. | No. |
+
+The 14 frame-short rows of every block-853 cell come from the same mechanism: 9 to 13 of them in each cell merge within one 10 ms window 2.33 to 2.69 s into the replay, in every session and both arms, so they are a property of that trace's opening seconds and not of any card.
+
+**Card and day against policy.**
+Across the five sessions, under the engine-token definition, the same block's premium TTFT p99 moved by at most 47.8 ms between sessions under HoldCap and 31.1 ms under Off, while Off less HoldCap was 1,031.6 to 1,086.0 ms in each of the 13 blocks where both cells completed.
+So the session-to-session variation is about one twentieth of the policy's effect, and none of the three failures came from a cell whose latency fell outside the qualifying sessions' range.
+
+**What changed in the runner.**
+Since this diagnosis the runner stops a cell as soon as the engine Pod is scheduled on a node other than the study's, naming both nodes, instead of waiting out the engine budget on a replacement card the frozen identity would void anyway (`engine_node_moved` in `lib.sh`, tested in `hack/test/check-holdcap-run-lib.sh`).
+
+**Still unknown.** Which component paused for about 100 ms in session 1, and why session 2's node was replaced: neither the rows nor the archived events record it.
 
 ## What this does not show
 

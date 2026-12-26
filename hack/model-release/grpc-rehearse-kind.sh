@@ -12,6 +12,8 @@
 # It creates its own cluster with the operator, its webhooks and the stub engine built from this tree,
 # checks that the webhooks answer, and then makes the release and the rollback as the tenant's own admin, in the
 # namespace the tenant's GPUQuotaPolicy targets; the tenant's viewer and another tenant's admin are refused there.
+# Each caller is a ServiceAccount that calls with a token the cluster's apiserver signed for the API's audience, so the
+# apiserver stands in for the issuer a CI platform would be; no password exists in the run.
 # The cluster is deleted at the end, through hack/lib/kind-owned.sh, so only a cluster this run created is removed.
 #
 # Kubectl is used to set up, to read the controller's status for comparison, and to clean up; every release, rollback
@@ -20,6 +22,10 @@
 # What it checks, each written to result.json and each failing the script when false:
 #   unowned        the tenant admin's release is FAILED_PRECONDITION until the object carries the release owner label,
 #                  while a read of it answers; setting the label moves no generation
+#   transport      the port answers a client that trusts the run's CA and expects the Service's name; another CA, another
+#                  name and plaintext are refused, and a rotated certificate is served without a restart
+#   identity       a call with no token, an unsigned, altered or expired one, or one for another audience is
+#                  UNAUTHENTICATED; a valid token of an account bound to no caller is PERMISSION_DENIED
 #   refused        the writes the tenant rule forbids are PERMISSION_DENIED, and the object is not changed
 #   tenant-read    a tenant's viewer streams a deployment in its namespace and gets READY, equal to the controller's status
 #   release        create r2 answers a generation above the one before, and its stream ends READY at that generation
@@ -47,6 +53,10 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$(dirname "$0")/../lib/grpc-tls.sh" || exit 2
+# shellcheck source=hack/lib/kube-token-issuer.sh
+. "$(dirname "$0")/../lib/kube-token-issuer.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
@@ -72,8 +82,7 @@ TAG=grpc-release-rh-$(git rev-parse --short=12 HEAD)
 CERT_MANAGER_VERSION=v1.17.0
 KUEUE_VERSION=v0.18.3
 OPNS=gpu-platform-control-plane-system
-ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-TENANT_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+AUDIENCE=control-api
 # The run's ID in the name makes a clash with another run unlikely; teardown still removes only the nodes ko_create recorded.
 KIND_CLUSTER=grpc-release-$RUN
 KCTX=kind-$KIND_CLUSTER
@@ -183,20 +192,38 @@ die() {
 trap 'on_signal INT' INT
 trap 'on_signal TERM' TERM
 
-# cli USER PASSWORD ARGS...: one ModelReleaseService call; prints its JSON lines.
+# The client dials the port-forward and must be answered by the Service's name, from the run's own CA.
+SERVER_NAME=control-api.$CNS.svc
+export RELEASE_CLI_CA_FILE=$WORK/ca.crt RELEASE_CLI_SERVER_NAME=$SERVER_NAME
+# token USER: the caller's signed token, which own_tokens made; its file name is the ServiceAccount's.
+token() { cat "$WORK/token-$1"; }
+# own_tokens USER...: a token for each caller, good for longer than the run.
+own_tokens() {
+  local user
+  for user in "$@"; do
+    (umask 077 && k -n "$CNS" create token "$user" --audience="$AUDIENCE" --duration=2h > "$WORK/token-$user" 2>>"$LOG") \
+      || return 1
+  done
+}
+# cli USER ARGS...: one ModelReleaseService call; prints its JSON lines.
 # Gradle turns every non-zero exit into 1, so a refusal is told from a broken client by the JSON it printed.
 cli() {
-  local user=$1 pw=$2
-  shift 2
-  (cd services/control-api && RELEASE_CLI_PASSWORD=$pw ./gradlew -q releaseCli --args="127.0.0.1:$GRPC_PORT $user $*") \
-    2>>"$LOG"
+  local user=$1
+  shift
+  call_with "$(token "$user")" "$@"
 }
-# cli_at PORT USER PASSWORD ARGS...: the same call without Gradle, so several can run at once.
+# call_with TOKEN ARGS...: the same call with a token of any kind, a bad one included.
+call_with() {
+  local t=$1
+  shift
+  (cd services/control-api && RELEASE_CLI_TOKEN=$t ./gradlew -q releaseCli --args="127.0.0.1:$GRPC_PORT $*") 2>>"$LOG"
+}
+# cli_at PORT USER ARGS...: the same call without Gradle, so several can run at once.
 cli_at() {
-  local port=$1 user=$2 pw=$3
-  shift 3
-  RELEASE_CLI_PASSWORD=$pw "$CLI_JAVA" -cp "$CLI_CP" \
-    io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt "127.0.0.1:$port" "$user" "$@" 2>>"$LOG"
+  local port=$1 user=$2
+  shift 2
+  RELEASE_CLI_TOKEN=$(token "$user") "$CLI_JAVA" -cp "$CLI_CP" \
+    io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt "127.0.0.1:$port" "$@" 2>>"$LOG"
 }
 # forward: the port-forward to the control API, replacing the one before it, which stays bound to a Pod that is gone.
 forward() {
@@ -207,12 +234,18 @@ forward() {
     >>"$LOG" 2>&1 &
   PF=$!
 }
+# served_serial: the serial number of the certificate the port presents, which is what a rotation changes.
+served_serial() {
+  # A forwarder that accepts the connection and relays nothing would otherwise hold the run and its cluster for ever.
+  timeout 10 openssl s_client -connect "127.0.0.1:$GRPC_PORT" -servername "$SERVER_NAME" </dev/null 2>/dev/null \
+    | openssl x509 -noout -serial 2>>"$LOG"
+}
 # answers: waits until the gRPC port streams a status.
 # It passes only on a status message: a refusal or an UNAVAILABLE line is valid JSON too, and once read as an answer
 # from a stale forwarder.
 answers() {
   for _ in $(seq 1 30); do
-    cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$WORK/probe.jsonl"
+    cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$WORK/probe.jsonl"
     jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/probe.jsonl" >/dev/null 2>&1 && return 0
     sleep 2
   done
@@ -345,7 +378,7 @@ RESULTS=()
 record() { RESULTS+=("\"$1\": $2"); log "  $1: $2"; }
 
 step "0. preflight"
-for tool in docker kind kubectl jq python3 git ss; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in docker kind kubectl jq python3 git ss curl openssl; do command -v "$tool" >/dev/null || die "missing $tool"; done
 # The Makefile's pinned kustomize, installed into bin/ when absent.
 [ -x bin/kustomize ] || make kustomize >>"$WORK/build.log" 2>&1 || die "make kustomize"
 KUSTOMIZE=$PWD/bin/kustomize
@@ -473,20 +506,31 @@ done
 record webhooks_answer true
 
 step "2. deploy the control API with its RBAC"
-USERS="    - {name: root, password: \"{noop}$ADMIN_PW\", role: ADMIN}
-    - {name: t-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: relrh}
-    - {name: t-viewer, password: \"{noop}$TENANT_PW\", role: VIEWER, tenant: relrh}
-    - {name: o-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: other}"
+# This cluster's apiserver is the issuer, and each caller is one of its ServiceAccounts.
+ISSUER=$(kube_token_issuer "$WORK" k 2>>"$LOG") || die "read the cluster's token issuer"
 cat > "$WORK/application.yaml" <<EOF
 control-api:
-  users:
-$USERS
+  tokens:
+    issuers:
+      - issuer: "$ISSUER"
+        kind: WORKLOAD
+        audience: $AUDIENCE
+        jwk-set-file: /etc/control-api/jwks.json
+        callers:
+          - {subject: "system:serviceaccount:$CNS:t-admin", role: TENANT_ADMIN, tenant: relrh}
+          - {subject: "system:serviceaccount:$CNS:t-viewer", role: VIEWER, tenant: relrh}
+          - {subject: "system:serviceaccount:$CNS:o-admin", role: TENANT_ADMIN, tenant: other}
   grpc:
     rollout-poll-interval: 200ms
     releases-enabled: true
     # The shortest age the service accepts beside its 10 s calls, so the run does not wait for the default 2 minutes.
     release-settle-after: 70s
     release-reconcile-interval: 5s
+    tls:
+      certificate-file: /etc/control-api-tls/tls.crt
+      private-key-file: /etc/control-api-tls/tls.key
+      # Short, so the rotation step waits for the kubelet to update the mount and for little else.
+      reload-interval: 2s
 EOF
 cat > "$WORK/cluster-scoped.yaml" <<EOF
 apiVersion: v1
@@ -518,11 +562,19 @@ subjects:
 EOF
 own_create "$WORK/cluster-scoped.yaml" || die "create the namespaces and RBAC; an object of the same name already exists"
 k -n "$CNS" create serviceaccount control-api >>"$LOG" 2>&1 || die "service account"
+# The callers, and one account that is bound to none; none of them has any right in the cluster.
+for user in t-admin t-viewer o-admin unbound; do
+  k -n "$CNS" create serviceaccount "$user" >>"$LOG" 2>&1 || die "service account $user"
+done
+own_tokens t-admin t-viewer o-admin unbound || die "the callers' tokens"
 # The secrets are created without echoing the command, so no password reaches the record.
 head -c 12 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-password"
 k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-password" >>"$LOG" 2>&1 || die "db secret"
-k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 \
-  || die "config secret"
+k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" \
+  --from-file=jwks.json="$WORK/jwks.json" >>"$LOG" 2>&1 || die "config secret"
+{ grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "$SERVER_NAME"; } >>"$LOG" 2>&1 || die "gRPC certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 \
+  || die "gRPC TLS secret"
 cat > "$WORK/control-api.yaml" <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -582,7 +634,10 @@ spec:
             periodSeconds: 2
           volumeMounts:
             - {name: config, mountPath: /etc/control-api, readOnly: true}
+            - {name: grpc-tls, mountPath: /etc/control-api-tls, readOnly: true}
       volumes:
+        - name: grpc-tls
+          secret: {secretName: control-api-grpc-tls}
         - name: config
           secret: {secretName: control-api-config}
 ---
@@ -620,24 +675,89 @@ G1=$(infd "$RNS" "$NAME" | jq -r .metadata.generation)
 log "r1 Ready at generation $G1"
 
 forward
-READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin WRITER_PW=$TENANT_PW
+READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin
 answers || die "the gRPC port does not answer through the port-forward: $(tail -1 "$WORK/probe.jsonl")"
 
+step "3b. the transport"
+# Each refusal is asked of the port that has just answered the same call, so it is the transport's and not an outage.
+mkdir "$WORK/other" && grpc_tls_ca "$WORK/other" >>"$LOG" 2>&1 || die "a second CA"
+# A refused connection can end the port-forward with it, so each case starts from a forward that answers.
+RELEASE_CLI_CA_FILE=$WORK/other/ca.crt cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$REC/refused-other-ca.json"
+expect_refused UNAVAILABLE "$REC/refused-other-ca.json"
+forward && answers || die "the port does not answer after the refused CA"
+RELEASE_CLI_SERVER_NAME=billing.$CNS.svc cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$REC/refused-other-name.json"
+expect_refused UNAVAILABLE "$REC/refused-other-name.json"
+forward && answers || die "the port does not answer after the refused name"
+record other_ca_and_other_name_refused true
+# A bare HTTP/2 request is answered with a status over TLS, and must not be over plaintext.
+# Never through a proxy, because the Service's name is not a local one to a proxy setting.
+over() { curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "$@" || true; }
+tls_status=$(over --http2 --cacert "$WORK/ca.crt" --resolve "$SERVER_NAME:$GRPC_PORT:127.0.0.1" "https://$SERVER_NAME:$GRPC_PORT/")
+plain_status=$(over --http2-prior-knowledge "http://127.0.0.1:$GRPC_PORT/")
+[ "$tls_status" != 000 ] || die "the port gives no HTTP status over TLS, so the plaintext check would prove nothing"
+[ "$plain_status" = 000 ] || die "the port answered a plaintext request with $plain_status"
+record plaintext_refused true
+forward && answers || die "the port does not answer after the plaintext request"
+SERIAL=$(served_serial)
+[ -n "$SERIAL" ] || die "read the served certificate"
+BEFORE=$(restarts)
+grpc_tls_cert "$WORK" "$SERVER_NAME" >>"$LOG" 2>&1 || die "a second certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" --dry-run=client -o yaml \
+  2>>"$LOG" | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "replace the certificate"
+rotated=""
+for _ in $(seq 1 90); do
+  now=$(served_serial)
+  [ -n "$now" ] || forward
+  [ -n "$now" ] && [ "$now" != "$SERIAL" ] && { rotated=1; break; }
+  sleep 2
+done
+[ -n "$rotated" ] || die "the rotated certificate was never served"
+[ "$now" = "$(openssl x509 -noout -serial -in "$WORK/tls.crt")" ] || die "the port serves a certificate that is not the rotated one"
+# The probe that saw the new certificate can have ended the port-forward, as every bare connection above can.
+forward && answers || die "the client does not accept the rotated certificate"
+[ "$(restarts)" = "$BEFORE" ] || die "the API restarted during the rotation"
+record rotated_certificate_served_without_restart true
+
+step "3c. the caller's identity"
+READ=(stream "$READ_NS" "$READ_NAME" 0)
+# refused_token CODE NAME TOKEN: the token is refused with CODE on a read its bound owner is allowed.
+refused_token() {
+  call_with "$3" "${READ[@]}" > "$REC/refused-token-$2.json"
+  expect_refused "$1" "$REC/refused-token-$2.json"
+}
+# The shortest life the apiserver grants; it is good now, and the last step calls with it once it has expired.
+(umask 077 && k -n "$CNS" create token t-viewer --audience="$AUDIENCE" --duration=10m > "$WORK/token-short" 2>>"$LOG") \
+  || die "the short token"
+SHORT_MADE=$(date +%s)
+call_with "$(cat "$WORK/token-short")" "${READ[@]}" > "$REC/short-token-while-good.jsonl"
+[ "$(tail -1 "$REC/short-token-while-good.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "the short token is not accepted while it is good"
+GOOD=$(token t-viewer)
+b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+refused_token UNAUTHENTICATED unsigned "$(printf '{"alg":"none","typ":"JWT"}' | b64url).$(cut -d. -f2 <<<"$GOOD")."
+# The viewer's token with the admin's claims in it: every part is genuine, and they were not signed together.
+refused_token UNAUTHENTICATED altered "$(cut -d. -f1 <<<"$GOOD").$(token t-admin | cut -d. -f2).$(cut -d. -f3 <<<"$GOOD")"
+OTHER_AUDIENCE=$(k -n "$CNS" create token t-viewer --duration=10m 2>>"$LOG") || die "a token for the apiserver"
+refused_token UNAUTHENTICATED other-audience "$OTHER_AUDIENCE"
+refused_token PERMISSION_DENIED unbound "$(token unbound)"
+cli "$READER" "${READ[@]}" > "$WORK/good.jsonl"
+[ "$(tail -1 "$WORK/good.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "the good token is not accepted after the bad ones"
+record bad_tokens_refused true
+
 step "4. writes the tenant rule refuses"
-cli t-viewer "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-viewer-create.json"
+cli t-viewer create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-viewer-create.json"
 expect_refused PERMISSION_DENIED "$REC/refused-viewer-create.json"
-cli t-viewer "$TENANT_PW" rollback "$RNS" "$NAME" > "$REC/refused-viewer-rollback.json"
+cli t-viewer rollback "$RNS" "$NAME" > "$REC/refused-viewer-rollback.json"
 expect_refused PERMISSION_DENIED "$REC/refused-viewer-rollback.json"
-cli o-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-other-tenant-create.json"
+cli o-admin create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-other-tenant-create.json"
 expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-create.json"
 [ "$(infd "$RNS" "$NAME" | jq -r .metadata.generation)" = "$G1" ] || die "a refused write changed the object"
 record refused_writes_left_the_object_unchanged true
 # Read and write are asked of the same unlabelled object, so the refusal is the label's and not the caller's.
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" > "$REC/refused-unowned-create.json"
+cli "$WRITER" create "$RNS" "$NAME" r2 "$R2" > "$REC/refused-unowned-create.json"
 expect_refused FAILED_PRECONDITION "$REC/refused-unowned-create.json"
 [[ "$(jq -r .description "$REC/refused-unowned-create.json")" == *"$OWNER_LABEL=control-api"* ]] \
   || die "the refusal does not name the label: $(cat "$REC/refused-unowned-create.json")"
-cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/unowned-read-stream.jsonl"
+cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$REC/unowned-read-stream.jsonl"
 [ "$(tail -1 "$REC/unowned-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "an unowned object could not be read"
 [ "$(generation)" = "$G1" ] || die "a refused release changed the unowned object"
 record unowned_object_read_and_not_written true
@@ -646,7 +766,7 @@ run k -n "$RNS" label inferencedeployment "$NAME" "$OWNER_LABEL=control-api" || 
 record owner_label_moved_no_generation true
 
 step "5. tenant-read: $READER in $READ_NS"
-cli "$READER" "$TENANT_PW" stream "$READ_NS" "$READ_NAME" 0 > "$REC/tenant-read-stream.jsonl"
+cli "$READER" stream "$READ_NS" "$READ_NAME" 0 > "$REC/tenant-read-stream.jsonl"
 [ "$(tail -1 "$REC/tenant-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "tenant read did not end READY"
 matches "$REC/tenant-read-stream.jsonl" "$READ_NS" "$READ_NAME" || die "tenant read disagrees with the controller"
 consistent "$REC/tenant-read-stream.jsonl" || die "tenant read has an inconsistent message"
@@ -654,7 +774,7 @@ record tenant_read_matches_controller true
 
 step "6. release r2 through the API as $WRITER and follow it"
 # One process writes and then follows, so the stream starts within milliseconds of the write.
-cli "$WRITER" "$WRITER_PW" create-follow "$RNS" "$NAME" r2 "$R2" > "$WORK/release.out"
+cli "$WRITER" create-follow "$RNS" "$NAME" r2 "$R2" > "$WORK/release.out"
 head -1 "$WORK/release.out" > "$REC/release.json"
 tail -n +2 "$WORK/release.out" > "$REC/release-stream.jsonl"
 jq -e '.error' "$REC/release.json" >/dev/null 2>&1 && die "release refused: $(cat "$REC/release.json")"
@@ -674,7 +794,7 @@ record release_ready_at_generation "$G2"
 
 step "7. roll back through the API as $WRITER and follow it"
 # The rollback names the release it reverts, as a pipeline would, so a release made since by anyone is not reverted.
-cli "$WRITER" "$WRITER_PW" rollback-follow "$RNS" "$NAME" "$(jq -r .uid "$REC/release.json")" "$G2" > "$WORK/rollback.out"
+cli "$WRITER" rollback-follow "$RNS" "$NAME" "$(jq -r .uid "$REC/release.json")" "$G2" > "$WORK/rollback.out"
 head -1 "$WORK/rollback.out" > "$REC/rollback.json"
 tail -n +2 "$WORK/rollback.out" > "$REC/rollback-stream.jsonl"
 jq -e '.error' "$REC/rollback.json" >/dev/null 2>&1 && die "rollback refused: $(cat "$REC/rollback.json")"
@@ -694,19 +814,19 @@ record rollback_states "$(states "$REC/rollback-stream.jsonl")"
 record rollback_ready_at_generation "$G3"
 
 step "8. the history is one deep"
-cli "$WRITER" "$WRITER_PW" rollback "$RNS" "$NAME" > "$REC/second-rollback.json"
+cli "$WRITER" rollback "$RNS" "$NAME" > "$REC/second-rollback.json"
 expect_refused FAILED_PRECONDITION "$REC/second-rollback.json"
 record second_rollback_refused true
 
 step "9. a release decided on a generation the object has left"
 OBJ_UID=$(jq -r .uid "$REC/rollback.json")
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" stale "$R2" "$OBJ_UID" "$G1" > "$REC/stale-create.json"
+cli "$WRITER" create "$RNS" "$NAME" stale "$R2" "$OBJ_UID" "$G1" > "$REC/stale-create.json"
 expect_refused ABORTED "$REC/stale-create.json"
 [ "$(generation)" = "$G3" ] || die "a stale release changed the object"
 record stale_release_aborted true
 
 step "10. a retry after the API was killed"
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G3" op-1 > "$REC/op1-first.json"
+cli "$WRITER" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G3" op-1 > "$REC/op1-first.json"
 G4=$(jq -r .generation "$REC/op1-first.json")
 [ "$G4" = "$((G3 + 1))" ] || die "op-1 did not write generation $((G3 + 1)): $(cat "$REC/op1-first.json")"
 [ "$(jq -r .operationId "$REC/op1-first.json")" = op-1 ] || die "the server did not echo op-1"
@@ -715,11 +835,11 @@ PID=$(api_pid) || die "find the API's process"
 crash "$PID" || die "kill the API"
 back_after "$BEFORE" || die "the API did not come back"
 log "  the container was restarted: $BEFORE -> $(restarts)"
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G3" op-1 > "$REC/op1-retry.json"
+cli "$WRITER" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G3" op-1 > "$REC/op1-retry.json"
 cmp "$REC/op1-first.json" "$REC/op1-retry.json" || die "the retry did not return the first answer: $(cat "$REC/op1-retry.json")"
 [ "$(generation)" = "$G4" ] || die "the retry wrote again"
 record retry_after_crash_wrote_once true
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R1" "$OBJ_UID" "$G3" op-1 > "$REC/op1-other-request.json"
+cli "$WRITER" create "$RNS" "$NAME" r2 "$R1" "$OBJ_UID" "$G3" op-1 > "$REC/op1-other-request.json"
 expect_refused INVALID_ARGUMENT "$REC/op1-other-request.json"
 record reused_id_refused true
 
@@ -727,7 +847,7 @@ step "11. the API is killed as soon as the write is seen"
 ready_at_generation "$RNS" "$NAME" || die "r2 never became Ready"
 BEFORE=$(restarts)
 PID=$(api_pid) || die "find the API's process"
-cli_at "$GRPC_PORT" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-first.json" &
+cli_at "$GRPC_PORT" "$WRITER" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-first.json" &
 CALL=$!
 SEEN=""
 for _ in $(seq 1 200); do
@@ -741,7 +861,7 @@ back_after "$BEFORE" || die "the API did not come back"
 # The kill races the answer, so which of the two happened is recorded and not assumed.
 if [ -n "$(jq -r '.generation // empty' "$REC/op2-first.json")" ]; then ANSWERED=true; else ANSWERED=false; fi
 record killed_call_had_been_answered "$ANSWERED"
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-retry.json"
+cli "$WRITER" create "$RNS" "$NAME" r1-again "$R1" "$OBJ_UID" "$G4" op-2 > "$REC/op2-retry.json"
 [ "$(jq -r .generation "$REC/op2-retry.json")" = "$((G4 + 1))" ] || die "the retry of op-2 answered $(cat "$REC/op2-retry.json")"
 [ "$(jq -r .current.storageUri "$REC/op2-retry.json")" = "$R1" ] || die "the retry of op-2 did not answer its release"
 [ "$(generation)" = "$((G4 + 1))" ] || die "op-2 was written twice"
@@ -767,7 +887,7 @@ done
 for p in 0 1; do
   up=""
   for _ in $(seq 1 30); do
-    cli_at "$((GRPC_PORT + p))" "$READER" "$TENANT_PW" stream "$RNS" "$NAME" 0 > "$WORK/up.jsonl"
+    cli_at "$((GRPC_PORT + p))" "$READER" stream "$RNS" "$NAME" 0 > "$WORK/up.jsonl"
     jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/up.jsonl" >/dev/null 2>&1 && { up=1; break; }
     sleep 1
   done
@@ -776,7 +896,7 @@ done
 CALLS=()
 for n in 1 2 3; do
   for p in 0 1; do
-    cli_at "$((GRPC_PORT + p))" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G5" op-3 \
+    cli_at "$((GRPC_PORT + p))" "$WRITER" create "$RNS" "$NAME" r2 "$R2" "$OBJ_UID" "$G5" op-3 \
       > "$WORK/op3-$p-$n.json" &
     CALLS+=($!)
   done
@@ -796,7 +916,7 @@ step "13. every call so far has one completed record"
 [ "$(sql "SELECT detail->>'effect', count(*) FROM audit_log WHERE action = 'release.outcome'
           AND detail->>'operationId' = 'op-3' GROUP BY 1 ORDER BY 1" | tr '\n' ' ')" = "APPLIED|1 REPLAYED|5 " ] \
   || die "op-3 was not recorded as one write and five replays"
-[ "$(sql "SELECT actor, detail->>'code' FROM audit_log WHERE action = 'release.outcome'
+[ "$(sql "SELECT regexp_replace(actor, '^.*#system:serviceaccount:$CNS:', ''), detail->>'code' FROM audit_log WHERE action = 'release.outcome'
           AND detail->>'code' = 'PERMISSION_DENIED' ORDER BY id" | tr '\n' ' ')" \
   = "t-viewer|PERMISSION_DENIED t-viewer|PERMISSION_DENIED o-admin|PERMISSION_DENIED " ] || die "the refused writes were not recorded"
 # The kill in step 11 can fall before op-2's outcome, and then the reconciler has to complete it first.
@@ -827,7 +947,7 @@ sql "CREATE FUNCTION hold_outcome() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEG
      EXECUTE FUNCTION hold_outcome()" || die "hold the outcome"
 BEFORE=$(restarts)
 PID=$(api_pid) || die "find the API's process"
-cli_at "$GRPC_PORT" "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-first.json" &
+cli_at "$GRPC_PORT" "$WRITER" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-first.json" &
 CALL=$!
 SEEN=""
 for _ in $(seq 1 200); do
@@ -848,7 +968,7 @@ expect_refused UNAVAILABLE "$REC/op4-first.json"
   || die "the killed call left more than its intent"
 record killed_call_left_only_its_intent true
 back_after "$BEFORE" || die "the API did not come back"
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-retry.json"
+cli "$WRITER" create "$RNS" "$NAME" lost "$R1" "$OBJ_UID" "$G6" op-4 > "$REC/op4-retry.json"
 [ "$(jq -r .generation "$REC/op4-retry.json")" = "$((G6 + 1))" ] || die "the retry of op-4 answered $(cat "$REC/op4-retry.json")"
 [ "$(generation)" = "$((G6 + 1))" ] || die "op-4 was written twice"
 record retry_after_a_lost_answer_wrote_once true
@@ -861,7 +981,7 @@ run k -n "$RNS" label inferencedeployment chat-edited "$OWNER_LABEL=control-api"
 ready_at_generation "$RNS" chat-edited || die "chat-edited never became Ready"
 # Without its update right the API is refused with a 403, which is a fault to its caller and a definite answer to the log.
 run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get"]}]' || die "take the right"
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" forbidden "$R2" > "$REC/forbidden.json"
+cli "$WRITER" create "$RNS" "$NAME" forbidden "$R2" > "$REC/forbidden.json"
 run k patch clusterrole "$ROLE" --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","update"]}]' || die "give it back"
 expect_refused INTERNAL "$REC/forbidden.json"
 [ "$(sql "SELECT detail->>'effect', detail->>'settledBy' FROM audit_log WHERE action = 'release.outcome'
@@ -890,8 +1010,8 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 [ -n "$failing" ] || die "the webhook nobody answers was never called"
-cli "$WRITER" "$WRITER_PW" create "$RNS" "$NAME" refused "$R2" > "$REC/unsettled-refused.json"
-cli "$WRITER" "$WRITER_PW" create "$RNS" chat-edited edited "$R2" > "$REC/unsettled-edited.json"
+cli "$WRITER" create "$RNS" "$NAME" refused "$R2" > "$REC/unsettled-refused.json"
+cli "$WRITER" create "$RNS" chat-edited edited "$R2" > "$REC/unsettled-edited.json"
 run k delete validatingwebhookconfiguration no-answer || die "remove the webhook"
 expect_refused UNAVAILABLE "$REC/unsettled-refused.json"
 expect_refused UNAVAILABLE "$REC/unsettled-edited.json"
@@ -921,7 +1041,16 @@ record every_call_completed_once true
 sql "SELECT json_build_object('id', id, 'actor', actor, 'action', action, 'tenant', tenant_id, 'target', target_id, 'detail', detail)
      FROM audit_log WHERE action LIKE 'release.%' ORDER BY id" > "$REC/audit.jsonl" || die "read the audit log"
 
-step "17. verdict and cleanup"
+step "17. a token that has expired"
+# Ten minutes of life, the 30 s the API allows the two clocks to differ, and a margin.
+left=$((SHORT_MADE + 600 + 30 + 10 - $(date +%s)))
+[ "$left" -le 0 ] || { log "  waiting $left s for the short token to expire"; sleep "$left"; }
+refused_token UNAUTHENTICATED expired "$(cat "$WORK/token-short")"
+cli "$READER" "${READ[@]}" > "$WORK/good.jsonl"
+jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/good.jsonl" >/dev/null || die "the good token is not accepted beside the expired one"
+record expired_token_refused true
+
+step "18. verdict and cleanup"
 # jq assembles the verdict, so the file is JSON by construction and each value keeps its own type.
 (IFS=,; printf '{"target": "%s", "commit": "%s", %s}' "$TARGET" "$(git rev-parse HEAD)" "${RESULTS[*]}") \
   | jq . > "$REC/result.json" || die "result.json is not JSON"

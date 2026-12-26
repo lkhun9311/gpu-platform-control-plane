@@ -1,0 +1,5 @@
+commit=6dedfb9996ae40f7b86a9ee73d3190f46532d05d
+target=kind run_id=1d8d377b n=200 c=8 cells=baseline dup-id api-restart ingest-lag batch-kill engine-cut client-cancel gw-replaced gw-killed after-gap
+engine=CPU stub (stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request; long streams stub://profile?tokens=2000&ttft-ms=5&itl-ms=5&usage=request), no GPU
+other_kind_clusters=eksint-kind platform 
+mem_available_kib=41947076

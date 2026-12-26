@@ -68,6 +68,7 @@ abstract class PostgresTest {
                 .setModel(if (i % 2 == 0) QWEN else LLAMA)
                 .setStatus(200)
                 .setOutcome("completed")
+                .setAccuracy("engine_final")
                 .setInputTokens(1_000L + i * 37)
                 .setOutputTokens(100L + i * 11)
                 .setStartedAt(FakeControlApi.ts(ended.minusMillis(800)))

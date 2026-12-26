@@ -24,6 +24,10 @@ RECONCILER_IMAGE=slo-reconciler:lab
 LOADGEN_IMAGE=slo-loadgen:lab
 export KUBECONFIG=$KCFG
 mkdir -p "$WORK"
+# The marker of the cluster up creates is kept beside the kubeconfig, since up and down are two runs.
+KO_MARK=$WORK/kind-owned
+# shellcheck source=hack/lib/kind-owned.sh
+. "$REPO/hack/lib/kind-owned.sh" || exit 2
 
 k() { kubectl --kubeconfig "$KCFG" "$@"; }
 
@@ -42,9 +46,21 @@ up() {
 	build_image "$ENGINE_IMAGE" hack/slo-autoscaling/engine
 	build_image "$RECONCILER_IMAGE" hack/slo-autoscaling/reconciler
 	build_image "$LOADGEN_IMAGE" hack/slo-autoscaling/loadgen
-	if ! kind get clusters | grep -qx "$CLUSTER"; then
-		kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --kubeconfig "$KCFG" --wait 120s
+	# A cluster of this name that this run did not create is left alone, unless the caller says it is theirs.
+	# up used to go on into whatever cluster carried the name and load images and apply manifests there.
+	local ko_rc=0
+	ko_listed "$CLUSTER" || ko_rc=$?
+	case $ko_rc in
+	0) # An earlier up of this checkout left its marker, and a cluster whose nodes are still those is this lab's own.
+	if [ "${REUSE_CLUSTER:-}" != 1 ] && ! { [ -f "$KO_MARK" ] && [ "$(sed -n 's/^node=//p' "$KO_MARK" | sort)" = "$(ko_nodes "$CLUSTER")" ]; }; then
+		echo "a kind cluster named $CLUSTER already exists and no up of this checkout created it; set REUSE_CLUSTER=1 to install into that one" >&2
+		exit 1
 	fi
+	# A cluster made from another checkout left no kubeconfig here, and every call below reads this one.
+	kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null ;;
+	1) ko_create "$CLUSTER" "$KO_MARK" --image "$KIND_NODE_IMAGE" --kubeconfig "$KCFG" --wait 120s ;;
+	*) echo "could not list the kind clusters, so $CLUSTER cannot be shown to be free" >&2; exit 1 ;;
+	esac
 	for img in "$ENGINE_IMAGE" "$RECONCILER_IMAGE" "$LOADGEN_IMAGE"; do
 		kind load docker-image --name "$CLUSTER" "$img" >/dev/null
 	done

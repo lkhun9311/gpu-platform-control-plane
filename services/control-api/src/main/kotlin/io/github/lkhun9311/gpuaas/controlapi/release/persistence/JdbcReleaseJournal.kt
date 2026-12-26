@@ -149,16 +149,19 @@ class JdbcReleaseJournal(
         tx.executeWithoutResult {
             jdbc.sql(
                 """
+                WITH ordered AS MATERIALIZED (SELECT pg_advisory_xact_lock(:lock))
                 INSERT INTO audit_log (actor, actor_role, action, tenant_id, target_type, target_id, detail)
                 SELECT i.actor, i.actor_role, 'release.outcome', i.tenant_id, i.target_type, i.target_id,
                        i.detail || jsonb_build_object('requested', i.detail->'to') || CAST(:found AS jsonb)
                        || jsonb_build_object('code', (SELECT u.detail->>'code' FROM audit_log u
                               WHERE u.action = 'release.unsettled' AND u.detail->>'attempt' = i.detail->>'attempt'
                               ORDER BY u.id LIMIT 1))
-                FROM audit_log i WHERE i.id = :id
+                FROM audit_log i, ordered WHERE i.id = :id
                 ON CONFLICT ((detail->>'attempt')) WHERE action = 'release.outcome' DO NOTHING
                 """,
             )
+                // The append lock of AuditLog.record, for the reason given there: this insert takes an id too.
+                .param("lock", AuditLog.APPEND_LOCK)
                 .param("found", found)
                 .param("id", intent.id)
                 .update()

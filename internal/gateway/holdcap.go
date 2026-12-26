@@ -19,9 +19,9 @@ import (
 const AdmissionHoldCap AdmissionMode = "hold-cap"
 
 const (
-	// reasonHoldCapRequiresStream refuses a standard request that does not stream, because the hold is released by the first content event and a non-streaming response has none until it is complete.
+	// reasonHoldCapRequiresStream refuses a standard request that does not stream, because the hold is released by the first generated delta event and a non-streaming response has none until it is complete.
 	reasonHoldCapRequiresStream = "holdcap_requires_stream"
-	// reasonHoldCapSingleChoice refuses a standard request asking for other than one choice, because each choice is its own prefill and the first content event of one says nothing about the others.
+	// reasonHoldCapSingleChoice refuses a standard request asking for other than one choice, because each choice is its own prefill and the first generated delta of one says nothing about the others.
 	reasonHoldCapSingleChoice = "holdcap_single_choice"
 )
 

@@ -43,9 +43,9 @@ class MoneyTest {
     @Test
     fun `a rater refuses a model its table does not list`() {
         val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2"))))
-        val line = rater.rate(MeteredRow("e", "m", 500_000, 250_000, Instant.EPOCH, "completed"))
+        val line = rater.rate(MeteredRow("e", "m", 500_000, 250_000, Instant.EPOCH, "completed", "engine_final"))
         assertThat(line.amountUsd).isEqualTo(BigDecimal("1.000000000000"))
-        assertThatThrownBy { rater.rate(MeteredRow("e", "other", 1, 1, Instant.EPOCH, "completed")) }
+        assertThatThrownBy { rater.rate(MeteredRow("e", "other", 1, 1, Instant.EPOCH, "completed", "engine_final")) }
             .isInstanceOf(UnpricedModelException::class.java)
     }
 
@@ -55,17 +55,53 @@ class MoneyTest {
 
         // Refused before routing: the body named no model, or one nothing serves.
         for (model in listOf("", "no-such-model")) {
-            val line = rater.rate(MeteredRow("r", model, 0, 0, Instant.EPOCH, "refused"))
+            val line = rater.rate(MeteredRow("r", model, 0, 0, Instant.EPOCH, "refused", "unknown"))
             assertThat(line.amountUsd).isEqualByComparingTo("0")
             assertThat(line.outcome).isEqualTo("refused")
             assertThat(line.model).isEqualTo(model)
         }
         // A failed request reached a backend, so it is billable and its model must be priced even with no tokens.
-        assertThatThrownBy { rater.rate(MeteredRow("f", "no-such-model", 0, 0, Instant.EPOCH, "failed")) }
+        assertThatThrownBy { rater.rate(MeteredRow("f", "no-such-model", 0, 0, Instant.EPOCH, "failed", "engine_final")) }
             .isInstanceOf(UnpricedModelException::class.java)
         // A refused row with tokens, or an outcome the ledger never records, is not what the rule assumes.
-        assertThatThrownBy { rater.rate(MeteredRow("r", "m", 1, 0, Instant.EPOCH, "refused")) }.hasMessageContaining("carries tokens")
-        assertThatThrownBy { rater.rate(MeteredRow("x", "m", 1, 0, Instant.EPOCH, "ok")) }.hasMessageContaining("never records")
+        assertThatThrownBy { rater.rate(MeteredRow("r", "m", 1, 0, Instant.EPOCH, "refused", "unknown")) }.hasMessageContaining("carries tokens")
+        assertThatThrownBy { rater.rate(MeteredRow("x", "m", 1, 0, Instant.EPOCH, "ok", "engine_final")) }.hasMessageContaining("never records")
+    }
+
+    /**
+     * A control API older than the accuracy field sends rows with tokens and no accuracy.
+     * Those tokens are not known to be an engine count, so the row becomes a zero line that stays provisional, and the
+     * run records the window INCOMPLETE rather than aborting before it can say why.
+     * Mutation that turns this red: refuse tokens on a row with no accuracy, as on one that says it has no count.
+     */
+    @Test
+    fun `a row from before the accuracy field is a provisional zero line, not a refusal`() {
+        val reasons = mutableListOf<String>()
+        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2")))) { reasons.add(it) }
+        val line = rater.rate(MeteredRow("legacy", "m", 500, 250, Instant.EPOCH, "completed", null))
+        assertThat(line.amountUsd).isEqualByComparingTo("0")
+        assertThat(line.accuracy).isNull()
+        assertThat(needsEngineCount(line.outcome, line.accuracy)).isTrue()
+        assertThat(reasons).containsExactly("legacy_accuracy")
+        // A row that says it has no engine count and still carries tokens is not what the rule assumes.
+        assertThatThrownBy { rater.rate(MeteredRow("e", "m", 1, 0, Instant.EPOCH, "completed", "estimated")) }
+            .hasMessageContaining("without an engine count")
+    }
+
+    @Test
+    fun `legacy refused tokens are zeroed visibly while ordinary rows do not increment the counter`() {
+        val reasons = mutableListOf<String>()
+        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2")))) { reasons.add(it) }
+
+        val ordinary = rater.rate(MeteredRow("ordinary", "m", 5, 2, Instant.EPOCH, "completed", "engine_final"))
+        assertThat(ordinary.amountUsd).isGreaterThan(BigDecimal.ZERO)
+        assertThat(reasons).isEmpty()
+
+        val legacy = rater.rate(MeteredRow("legacy-refused", "m", 5, 2, Instant.EPOCH, "refused", null))
+        assertThat(legacy.inputTokens).isZero()
+        assertThat(legacy.outputTokens).isZero()
+        assertThat(legacy.amountUsd).isEqualByComparingTo("0")
+        assertThat(reasons).containsExactly("refused_legacy")
     }
 
     @Test

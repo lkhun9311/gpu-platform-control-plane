@@ -1,8 +1,8 @@
 aws sts get-caller-identity --query Account --output text
-aws s3api head-bucket --bucket stub-bucket
+aws s3api head-bucket --bucket stub-bucket --expected-bucket-owner 111122223333
 aws iam get-instance-profile --instance-profile-name m5b-pop
-aws s3 cp <OUT>/benchharness s3://stub-bucket/run/bin/benchharness
-upload: <SIZE> bytes to stub-bucket/run/bin/benchharness
+aws s3 cp <OUT>/benchharness s3://stub-bucket/run-<NONCE>/bin/benchharness
+upload: <SIZE> bytes to stub-bucket/run-<NONCE>/bin/benchharness
 aws ssm get-parameter --region ap-northeast-2 --name /aws/service/deeplearning/ami/x86_64/base-oss-nvidia-driver-gpu-ubuntu-22.04/latest/ami-id --query Parameter.Value --output text
 aws ec2 describe-instance-type-offerings --region ap-northeast-2 --location-type availability-zone --filters Name=instance-type,Values=g5.xlarge --query InstanceTypeOfferings[].Location --output text
 aws ec2 describe-subnets --region ap-northeast-2 --filters Name=default-for-az,Values=true Name=map-public-ip-on-launch,Values=true Name=availability-zone,Values=ap-northeast-2a --query Subnets[0].SubnetId --output text
@@ -36,6 +36,7 @@ harness checksum: user-data matches the uploaded binary
 == i-0orphan is terminated
 FAIL: a launch in ap-northeast-2a gave no classifiable answer after 3 attempts; anything it created has been terminated. Re-run when the API is answering. See <OUT>/launch-errors.txt
 --- files
+./.run-claim
 ./benchharness
 ./launch-errors.txt
 ./pop.py

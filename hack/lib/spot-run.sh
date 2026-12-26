@@ -143,18 +143,68 @@ spot_deadline_refusal() {
 # Expiring on purpose: the results are a few kilobytes and interesting for about a week, nothing here is
 # worth paying storage for indefinitely, and a bucket that expires cannot become the next thing nobody
 # remembers deleting.
+#
+# The optional fourth argument is the account that must own the bucket; omitted, it is the account of the credentials.
+# Every call that can name an expected owner does, so a bucket of the same name in another account is refused by S3
+# and is never taken for this run's.
 spot_ensure_bucket() {
-  local bucket="$1" region="$2" expire_days="$3"
-  if aws s3api head-bucket --bucket "$bucket" 2>/dev/null; then
+  local bucket="$1" region="$2" expire_days="$3" owner="${4:-}" caller=""
+  if [ -z "$owner" ]; then
+    owner=$(aws sts get-caller-identity --query Account --output text) || return 1
+    caller=$owner
+  fi
+  case "$owner" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+    *) printf 'refusing the bucket %s: the account that must own it could not be read\n' "$bucket" >&2; return 1 ;;
+  esac
+  if aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$owner" 2>/dev/null; then
     return 0
   fi
+  # A bucket is created in the account of the credentials, whatever owner the caller named.
+  # With another account's credentials the create would succeed there, the owner-checked calls after it would fail,
+  # and a bucket with no expiry would be left holding the name.
+  if [ -z "$caller" ]; then
+    caller=$(aws sts get-caller-identity --query Account --output text) || return 1
+  fi
+  if [ "$caller" != "$owner" ]; then
+    printf 'refusing to create the bucket %s: the credentials are for account %s and the bucket must belong to %s\n' "$bucket" "$caller" "$owner" >&2
+    return 1
+  fi
   spot_say "creating results bucket $bucket"
+  # create-bucket takes no expected owner: it fails when the name is held by anyone, which is the refusal wanted here.
   aws s3api create-bucket --bucket "$bucket" --region "$region" \
     --create-bucket-configuration LocationConstraint="$region" >/dev/null || return 1
-  aws s3api put-public-access-block --bucket "$bucket" \
+  aws s3api put-public-access-block --bucket "$bucket" --expected-bucket-owner "$owner" \
     --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true || return 1
-  aws s3api put-bucket-lifecycle-configuration --bucket "$bucket" --lifecycle-configuration \
+  aws s3api put-bucket-lifecycle-configuration --bucket "$bucket" --expected-bucket-owner "$owner" --lifecycle-configuration \
     "{\"Rules\":[{\"ID\":\"expire\",\"Status\":\"Enabled\",\"Filter\":{\"Prefix\":\"\"},\"Expiration\":{\"Days\":$expire_days}}]}"
+}
+
+# spot_credential_minutes_left: the minutes until the credential JSON on stdin expires, as export-credentials prints it.
+#
+# The JSON comes on stdin and never as an argument, because an argument is readable in the process list.
+# On a failure it prints the reason and returns 1, so a caller can refuse with it.
+spot_credential_minutes_left() {
+  python3 -c '
+import datetime, json, sys
+try:
+    cred = json.load(sys.stdin)
+    exp = cred.get("Expiration", "") if isinstance(cred, dict) else None
+except ValueError:
+    exp = None
+if exp is None:
+    print("the exported credential is not JSON")
+    sys.exit(1)
+if not exp:
+    print("the exported credential carries no expiry, so it cannot be shown to outlast the session")
+    sys.exit(1)
+try:
+    end = datetime.datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+    left = int((end - datetime.datetime.now(datetime.timezone.utc)).total_seconds() // 60)
+except (ValueError, TypeError):
+    print("the exported credential carries an expiry that is not a zoned time")
+    sys.exit(1)
+print(left)'
 }
 
 # spot_ensure_profile creates an EC2 instance profile carrying the caller's S3 policy.
@@ -243,6 +293,12 @@ spot_launch() {
         max_price="$6" volume_gb="$7" user_data_file="$8" tags="$9" client_token="${10:-}" security_group="${11:-}" \
         cpu_credits="${12:-}" ebs_throughput="${13:-}" ebs_iops="${14:-}" market="${15:-spot}"
   local token_arg=() sg_arg=() credit_arg=() market_arg=() why ebs_extra=""
+  # Every runner is meant to refuse without the owner's approval, and five older ones never did.
+  # The rule is held here as well, so a runner that forgets its own refusal still cannot reach run-instances.
+  if [ "${SESSION_CONFIRM:-}" != yes ]; then
+    printf "refusing the launch: SESSION_CONFIRM=yes is required, since only the owner's approval buys an instance\n" >&2
+    return 1
+  fi
   case "$market" in
     spot) market_arg=(--instance-market-options "{\"MarketType\":\"spot\",\"SpotOptions\":{\"MaxPrice\":\"$max_price\",\"SpotInstanceType\":\"one-time\"}}") ;;
     on-demand) ;;
@@ -453,6 +509,31 @@ spot_reconcile_token() {
   return "$rc"
 }
 
+# spot_settle_lost_launch REGION TOKEN SUBNET RECORD: what a runner's cleanup does for a launch whose answer was lost.
+#
+# It reconciles by the token and appends the outcome to RECORD, the run's termination record.
+# One copy, because four runners carried this block and three of them went on to write "no instance was launched"
+# over the record of an instance the reconciliation had just found and terminated.
+# It returns 1 when the termination could not be confirmed, and the caller must stop on that.
+spot_settle_lost_launch() {
+  local region="$1" token="$2" subnet="$3" record="$4" said rc=0
+  # The reconciliation is not behind a redirection into the record.
+  # A record that cannot be opened would fail the redirection first, and the instance would never be looked for.
+  # Only the diagnostics are captured; what the reconciliation says to the session goes where it always went.
+  { said=$(spot_reconcile_token "$region" "$token" "$subnet" 6 2>&1 >&3) || rc=1; } 3>&1
+  [ -z "$said" ] || printf '%s\n' "$said" >&2
+  if [ "$rc" = 0 ]; then
+    said="${said:+$said
+}the launch under token $token lost its answer; every instance under that token was terminated and confirmed"
+  else
+    said="${said:+$said
+}TERMINATION UNCONFIRMED for the launch under token $token"
+    echo "TERMINATION UNCONFIRMED for the launch under token $token" >&2
+  fi
+  printf '%s\n' "$said" >>"$record" || echo "the termination record $record could not be written; what it would have said is above" >&2
+  return "$rc"
+}
+
 spot_instance_state() {
   local region="$1" instance_id="$2"
   # Per-call timeouts, because a loop deadline does not bound a call that never returns.
@@ -462,6 +543,66 @@ spot_instance_state() {
   aws ec2 describe-instances --region "$region" --instance-ids "$instance_id" \
     --cli-connect-timeout 5 --cli-read-timeout 10 \
     --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || echo unknown
+}
+
+# spot_run_scope OUT: what makes a run's records its own, in one place for every runner.
+#
+# It refuses an OUT that already holds files and prints a nonce for the run id and the completion marker.
+# Three older runners named their S3 prefix after OUT's basename alone and accepted a directory that existed.
+# A second run into the same directory found the first run's marker on its opening poll, downloaded the first
+# run's results as its own and terminated the instance it had just paid for.
+# The reason is on stderr and the status is 1, so the caller stops before any AWS call.
+spot_run_scope() {
+  local out="$1" nonce held
+  # A directory that cannot be listed is not an empty one, since it may hold an earlier run's records.
+  if [ -e "$out" ] && ! held=$(ls -A "$out" 2>/dev/null); then
+    echo "OUT $out cannot be listed, so it may hold another run's records; name a new OUT" >&2
+    return 1
+  fi
+  if [ -n "${held:-}" ]; then
+    echo "OUT $out already holds files, and a run's records must all be its own; name a new OUT" >&2
+    return 1
+  fi
+  # The name is written into the instance's shell and into S3 keys, so it carries only characters that mean nothing there.
+  if ! [[ "$(basename "$out")" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "OUT's name $(basename "$out") carries characters other than letters, digits, dot, underscore and hyphen" >&2
+    return 1
+  fi
+  # The payload is rendered by replacing placeholders one after another, and a name that holds one would be rewritten
+  # by a later replacement, so the instance and the wrapper would use two prefixes.
+  if [[ "$(basename "$out")" == *PLACEHOLDER* ]]; then
+    echo "OUT's name $(basename "$out") holds the word PLACEHOLDER, which the payload's rendering would rewrite" >&2
+    return 1
+  fi
+  # No default from the environment: a nonce the caller chooses can be the one an earlier run wrote.
+  nonce=$(openssl rand -hex 4 2>/dev/null || head -c4 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  if ! [[ "$nonce" =~ ^[0-9a-f]{8}$ ]]; then
+    echo "no source of random bits (openssl and /dev/urandom both refused), so this run's records could not be told from another's" >&2
+    return 1
+  fi
+  # The directory is claimed with a file that only one run can create.
+  # Two runs started in the same second share the default name, and both saw an empty directory above.
+  if ! mkdir -p "$out" || ! (set -o noclobber; printf '%s\n' "$nonce" >"$out/.run-claim") 2>/dev/null; then
+    echo "OUT $out was claimed by another run a moment ago, or cannot be written; name a new OUT" >&2
+    return 1
+  fi
+  printf '%s' "$nonce"
+}
+
+# spot_marker_is_ours BUCKET KEY NONCE: reads the completion marker back and compares its body with this run's nonce.
+#
+# The marker's presence says that some run finished under this key, and only its body says which one.
+# A read that fails is a refusal too, because an unread marker has proved nothing.
+spot_marker_is_ours() {
+  local bucket="$1" key="$2" nonce="$3" says
+  if ! says=$(aws s3 cp "s3://$bucket/$key" - 2>/dev/null | tr -d '[:space:]'); then
+    echo "the completion marker at s3://$bucket/$key could not be read, so it has not been shown to be this run's" >&2
+    return 1
+  fi
+  if [ -z "$nonce" ] || [ "$says" != "$nonce" ]; then
+    echo "the completion marker at s3://$bucket/$key says ${says@Q} and this run's nonce is ${nonce@Q}; that is another run's record" >&2
+    return 1
+  fi
 }
 
 # spot_wait_for_marker polls for a completion key and reports WHY it stopped.

@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.web;
 
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
+import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimitException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -29,6 +30,12 @@ public class ErrorHandling extends ResponseEntityExceptionHandler {
     /** No REST route raises it today; a revoked key is a state conflict, not a missing resource. */
     @ExceptionHandler(KeyRevokedException.class)
     ProblemDetail revoked(KeyRevokedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    /** The key set is full for now; revoking a key makes room, so it is a conflict with the current state. */
+    @ExceptionHandler(KeyLimitException.class)
+    ProblemDetail keyLimit(KeyLimitException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
