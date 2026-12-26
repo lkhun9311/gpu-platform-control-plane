@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -46,9 +47,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		} else {
 			e[engine] = map[string]any{"profile": platformv1.VLLMProfileV0271A10G, "modelRevision": measuredRevision}
 		}
-		for k, v := range extra {
-			e[k] = v
-		}
+		maps.Copy(e, extra)
 		return &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": platformv1.GroupVersion.String(), "kind": "InferenceDeployment",
 			"metadata": map[string]any{"name": key.Name, "namespace": ns},
@@ -163,14 +162,25 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		look()
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
 	}
-	release := func(engineName string) {
+	releaseAs := func(engineName, revision string) {
 		GinkgoHelper()
 		var o unstructured.Unstructured
 		o.SetAPIVersion(platformv1.GroupVersion.String())
 		o.SetKind("InferenceDeployment")
 		Expect(k8sClient.Get(ctx, key, &o)).To(Succeed())
-		Expect(unstructured.SetNestedField(o.Object, nextRev, "spec", "engine", engineName, "modelRevision")).To(Succeed())
+		Expect(unstructured.SetNestedField(o.Object, revision, "spec", "engine", engineName, "modelRevision")).To(Succeed())
 		Expect(k8sClient.Update(ctx, &o)).To(Succeed())
+	}
+	release := func(engineName string) {
+		GinkgoHelper()
+		releaseAs(engineName, nextRev)
+	}
+	overQuota := func(rs *appsv1.ReplicaSet) {
+		GinkgoHelper()
+		rs.Status.Conditions = []appsv1.ReplicaSetCondition{{Type: appsv1.ReplicaSetReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
+			Message:            `pods "chat-x" is forbidden: exceeded quota: gpu, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1`,
+			LastTransitionTime: metav1.Now()}}
+		Expect(k8sClient.Status().Update(ctx, rs)).To(Succeed())
 	}
 
 	BeforeEach(func() {
@@ -273,6 +283,43 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		observed(3, 2, 2)
 		look()
 		Expect(maxUnavailable()).To(Equal("50%"))
+
+		// Another release has been refused nothing yet, so it starts without giving up an engine.
+		releaseAs("triton", "cc8e72537993ba99e69dfaafa59ed015b17504d1")
+		look()
+		Expect(maxUnavailable()).To(Equal("0"), "the last release's refusal was taken for the new one's")
+	})
+
+	// Mutation that turns this red: keep the condition in markDegraded.
+	It("drops the condition when the object is refused and nothing is rendered", func() {
+		setGPUs(1)
+		running(object("vllm", 1, nil), 1)
+		release("vllm")
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
+		dep := deployment()
+		dep.OwnerReferences = nil
+		Expect(k8sClient.Update(ctx, dep)).To(Succeed())
+		look()
+		Expect(condition("Available").Reason).To(Equal("DeploymentConflict"))
+		Expect(condition(blocked)).To(Equal(metav1.Condition{}))
+	})
+
+	// The Deployment controller copies an old ReplicaSet's failure when the current one has none.
+	// Mutation that turns this red: read the failure from any ReplicaSet of the Deployment.
+	It("does not take an earlier engine's quota refusal for the new one's", func() {
+		setGPUs(2)
+		running(object("vllm", 1, nil), 1)
+		var old appsv1.ReplicaSet
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: "chat-old"}, &old)).To(Succeed())
+		overQuota(&old)
+		release("vllm")
+		look()
+		bind(engine(replicaSet("new")))
+		observed(2, 1, 1, appsv1.DeploymentCondition{Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
+			Message: old.Status.Conditions[0].Message, LastTransitionTime: metav1.Now()})
+		look()
+		Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
 	})
 
 	// Mutation that turns the first entry red: drop the target check from applyCapacityPolicy; the second: the node check from whyKeepOldEngines.
@@ -343,10 +390,9 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(c.Reason).To(Equal(reason))
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
 	},
-		Entry("a ResourceQuota", "QuotaExceeded", func(*appsv1.ReplicaSet) {
-			observed(1, 0, 1, gaveUp, appsv1.DeploymentCondition{Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
-				Message:            `pods "chat-new-x" is forbidden: exceeded quota: gpu, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1`,
-				LastTransitionTime: metav1.Now()})
+		Entry("a ResourceQuota", "QuotaExceeded", func(rs *appsv1.ReplicaSet) {
+			overQuota(rs)
+			observed(1, 0, 1, gaveUp)
 		}),
 		Entry("Kueue", "AwaitingQuotaAdmission", func(rs *appsv1.ReplicaSet) {
 			engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})

@@ -530,9 +530,11 @@ spec:
                 digest the profile was measured on, from any registry
               rule: '!has(self.engine) || !has(self.engine.triton) || self.image.endsWith(''@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b'')'
             - message: 'engine.triton requires model.name to start with a letter or
-                digit and hold only letters, digits, ''.'', ''_'' and ''-'': Triton
-                serves a model under the name of its directory in the model repository'
-              rule: '!has(self.engine) || !has(self.engine.triton) || self.model.name.matches(''^[A-Za-z0-9][A-Za-z0-9._-]*$'')'
+                digit and hold only letters, digits, ''.'', ''_'' and ''-'', at most
+                255 of them: Triton serves a model under the name of its directory
+                in the model repository'
+              rule: '!has(self.engine) || !has(self.engine.triton) || (size(self.model.name)
+                <= 255 && self.model.name.matches(''^[A-Za-z0-9][A-Za-z0-9._-]*$''))'
             - message: 'engine.triton refuses backend KServe: nobody has reviewed
                 a Triton predictor there'
               rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.backend)

@@ -33,7 +33,7 @@ The Pending Pod is the proof, and its scheduler message replaces the prediction 
 |---|---|---|
 | `NoSpareGPU` | the prediction, or an `Unschedulable` Pod whose message names `nvidia.com/gpu` | physical |
 | `Unschedulable` | an `Unschedulable` Pod held by something else, such as memory | physical |
-| `QuotaExceeded` | the Deployment's `ReplicaFailure`, when a ResourceQuota refused the Pod | quota |
+| `QuotaExceeded` | the `ReplicaFailure` of the current template's ReplicaSet, when a ResourceQuota refused the Pod | quota |
 | `AwaitingQuotaAdmission` | a Pod at Kueue's scheduling gate for 10 s or more | quota |
 
 The reason names the gate that holds the engine now.
@@ -85,7 +85,7 @@ It may not watch Pods, and this change does not ask for that, because a Pod info
 - **Set `maxSurge` to 0 for one-at-a-time.** The API server's rounding turns 0 and a percentage that rounds to 0 into one unavailable engine, which exposes the last one.
 - **Report `Degraded` with another reason.** The release API reads the phase, so a full cluster would end a good release.
 - **Refuse `ReplaceOne` with one replica at admission.** The count may be an autoscaler's, and the condition already says why nothing is stopped.
-- **A ConfigMap for Triton's `model.json`.** It needs a new right and can change under a running rollout. The file is a Pod template annotation that the downward API mounts.
+- **A ConfigMap for Triton's model settings.** It needs a new right and can change under a running rollout. The file is a Pod template annotation that the downward API mounts.
 
 ## Limits
 

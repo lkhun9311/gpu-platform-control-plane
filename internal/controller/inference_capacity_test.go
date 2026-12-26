@@ -69,7 +69,7 @@ func TestTheTritonModelIsTheOneTheSessionsRan(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("rendered %v\nmeasured %v", got, want)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(dep.Spec.Template.Annotations[tritonConfigAnnotation]), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(dep.Spec.Template.Annotations[tritonConfigAnnotation]), "\n") {
 		if !strings.Contains(string(raw), "    "+line+"\n") {
 			t.Errorf("config.pbtxt line %q is not in triton.sh", line)
 		}

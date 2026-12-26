@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -122,6 +123,9 @@ var _ = Describe("InferenceDeployment Triton contract", func() {
 		}),
 		Entry("a model name that is the parent directory", "engine.triton requires model.name", func(s map[string]any) {
 			s["model"].(map[string]any)["name"] = ".."
+		}),
+		Entry("a model name longer than a directory's may be", "at most 255 of them", func(s map[string]any) {
+			s["model"].(map[string]any)["name"] = strings.Repeat("q", 256)
 		}),
 		Entry("two GPUs", "spec.engine requires gpuCount 1", func(s map[string]any) { s["gpuCount"] = int64(2) }),
 		Entry("a model that is not on the Hub", "hf://<org>/<repo>", func(s map[string]any) {

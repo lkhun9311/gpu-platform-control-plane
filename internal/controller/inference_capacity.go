@@ -107,11 +107,15 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	if err := r.apiReader().List(ctx, &sets, inUse...); err != nil {
 		return nil, fmt.Errorf("list the replicasets of %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
-	// current maps each ReplicaSet of this Deployment to whether it renders the current template.
+	// current maps each ReplicaSet of this Deployment to whether it renders the current template, and making is the one that does.
 	current := map[types.UID]bool{}
+	var making *appsv1.ReplicaSet
 	for i := range sets.Items {
 		if rs := &sets.Items[i]; metav1.IsControlledBy(rs, &dep) {
 			current[rs.UID] = rendersTemplate(rs, &dep)
+			if current[rs.UID] {
+				making = rs
+			}
 		}
 	}
 	var pods corev1.PodList
@@ -136,7 +140,7 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 			ro.fresh = append(ro.fresh, p)
 		}
 	}
-	ro.block = refusedPlace(&dep, ro.fresh, ro.at)
+	ro.block = refusedPlace(making, ro.fresh, ro.at)
 	if ro.block == nil || infd.Spec.Engine.CapacityPolicy != platformv1.CapacityPolicyReplaceOne {
 		return ro, nil
 	}
@@ -146,9 +150,10 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	return ro, err
 }
 
-// refusedPlace reads from the new engines, or from the Deployment when none could be made, who refused them a place.
+// refusedPlace reads from the new engines, or from their ReplicaSet when one could not be made, who refused them a place.
 // The longest-standing refusal is returned.
-func refusedPlace(dep *appsv1.Deployment, fresh []corev1.Pod, now time.Time) *capacityBlock {
+// The Deployment's own ReplicaFailure is not read, because it may be copied from the ReplicaSet of an earlier template.
+func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) *capacityBlock {
 	var first *capacityBlock
 	add := func(b *capacityBlock) {
 		if first == nil || b.since.Before(first.since) {
@@ -176,14 +181,13 @@ func refusedPlace(dep *appsv1.Deployment, fresh []corev1.Pod, now time.Time) *ca
 				message: "the scheduler finds no place for the new engine: " + c.Message})
 		}
 	}
-	// A status from before the current template may carry the previous rollout's failure.
-	if dep.Status.ObservedGeneration < dep.Generation {
+	if making == nil {
 		return first
 	}
-	for i := range dep.Status.Conditions {
-		c := &dep.Status.Conditions[i]
+	for i := range making.Status.Conditions {
+		c := &making.Status.Conditions[i]
 		// Any other failure to create a Pod is not a lack of room, and is left to the Deployment's own deadline.
-		if c.Type == appsv1.DeploymentReplicaFailure && c.Status == corev1.ConditionTrue && strings.Contains(c.Message, "exceeded quota") {
+		if c.Type == appsv1.ReplicaSetReplicaFailure && c.Status == corev1.ConditionTrue && strings.Contains(c.Message, "exceeded quota") {
 			add(&capacityBlock{reason: capacityReasonQuotaExceeded, proven: true, since: c.LastTransitionTime.Time,
 				message: "a ResourceQuota refuses the new engine: " + c.Message})
 		}
