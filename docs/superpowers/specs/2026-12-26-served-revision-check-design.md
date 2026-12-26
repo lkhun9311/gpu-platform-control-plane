@@ -289,6 +289,11 @@ mismatch, and allowed to be missing.
 For what a request can reach and nobody asked, 15 of 15 mutations were red: each reason left out, the cache left out under a picker, each exception under a
 picker removed, the slices read from the cache, and `uncovered` ignored or read loosely by the control API.
 
+For engines behind mutual TLS, 22 of 22 mutations were red: 20 in the gateway and `internal/enginetls`, among them a fall
+back to plain HTTP, the address expected as the engine's name, and the deployment looked at once or by its transport alone;
+and `--host` left out of either engine's grammar in the control API.
+The specs use the real proxy and real handshakes on one host, and no cluster ran this.
+
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.
 Two more gateway mutations stayed green, because the limit and the one-Service rule were each enforced twice; the
