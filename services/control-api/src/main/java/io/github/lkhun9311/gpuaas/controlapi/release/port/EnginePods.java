@@ -14,7 +14,7 @@ public interface EnginePods {
     /**
      * The parts of a Pod that cannot change while its containers live, apart from the image, whose change restarts them.
      *
-     * @param serving the serving container, found by its name; one with nothing set when the Pod has none
+     * @param serving the serving container, found by its name; one with nothing set when the Pod has none or two
      * @param fetcher the init container that downloads the model, found by its name; one with nothing set likewise
      */
     record EnginePod(String uid, Container serving, Container fetcher) {

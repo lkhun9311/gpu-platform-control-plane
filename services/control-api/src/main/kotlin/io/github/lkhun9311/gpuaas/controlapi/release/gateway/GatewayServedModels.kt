@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.gateway
 
+import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -28,7 +29,9 @@ class GatewayServedModels(private val url: String) : ServedModels {
     // A redirect is never followed, because it would carry a tenant's key to whatever it names.
     private val http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build()
 
-    private val json = ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+    // A second value after the first, or a key given twice, would be dropped without a word.
+    private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
 
     override fun configured(): Boolean = url.isNotBlank()
 
@@ -79,26 +82,45 @@ class GatewayServedModels(private val url: String) : ServedModels {
         else -> "it could not check what is served"
     }
 
-    /** A missing field reads as empty, zero or false, and the comparison refuses each of those. */
-    private fun read(n: JsonNode) = Answer(
-        n.path("namespace").asText(),
-        n.path("name").asText(),
-        n.path("uid").asText(),
-        n.path("generation").asLong(),
-        n.path("model").asText(),
-        n.path("complete").asBoolean(),
-        n.path("replicas").map {
-            Replica(
-                it.path("pod").asText(),
-                it.path("podUID").asText(),
-                it.path("draining").asBoolean(),
-                it.path("answered").asBoolean(),
-                it.path("reason").asText(),
-                it.path("artifact").asText(),
-                it.path("revision").asText(),
-            )
-        },
-    )
+    /**
+     * Every field the gateway always sends must be there, and none may be there that this does not know.
+     * A gateway of another version can say something this would otherwise drop, such as that a replica is draining.
+     */
+    private fun read(n: JsonNode): Answer {
+        fields(n, setOf("namespace", "name", "uid", "generation", "model", "complete", "replicas"), emptySet())
+        val model = n["model"].asText()
+        return Answer(
+            n["namespace"].asText(),
+            n["name"].asText(),
+            n["uid"].asText(),
+            n["generation"].asLong(),
+            model,
+            n["complete"].asBoolean(),
+            n["replicas"].map {
+                fields(it, setOf("pod", "podUID", "draining", "answered"), setOf("reason", "model", "artifact", "revision"))
+                val answered = it["answered"].asBoolean()
+                if (answered && it.path("model").asText() != model) {
+                    throw NotAnsweredException("the gateway's answer names two models")
+                }
+                Replica(
+                    it["pod"].asText(),
+                    it["podUID"].asText(),
+                    it["draining"].asBoolean(),
+                    answered,
+                    it.path("reason").asText(),
+                    it.path("artifact").asText(),
+                    it.path("revision").asText(),
+                )
+            },
+        )
+    }
+
+    private fun fields(n: JsonNode, always: Set<String>, sometimes: Set<String>) {
+        val names = n.fieldNames().asSequence().toSet()
+        if (!names.containsAll(always) || !(always + sometimes).containsAll(names)) {
+            throw NotAnsweredException("the gateway is of another version than this check")
+        }
+    }
 
     private companion object {
         /** Past the gateway's own 8 s budget and below the 10 s a call here may take by default. */

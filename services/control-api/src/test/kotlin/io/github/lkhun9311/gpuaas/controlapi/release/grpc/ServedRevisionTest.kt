@@ -85,6 +85,9 @@ class ServedRevisionTest : PostgresTest() {
     /** The gateway's answer, for a case that changes more than its replicas. */
     @Volatile private var answer: (MutableMap<String, Any?>) -> Unit = {}
 
+    /** The answer as sent, for a case no JSON writer would produce. */
+    @Volatile private var raw: (String) -> String = { it }
+
     @Volatile private var status = 200
 
     @BeforeEach
@@ -105,7 +108,7 @@ class ServedRevisionTest : PostgresTest() {
                 "model" to "chat", "complete" to true, "replicas" to replicas.values.toList(),
             )
             answer(body)
-            val bytes = ObjectMapper().writeValueAsBytes(body)
+            val bytes = raw(ObjectMapper().writeValueAsString(body)).toByteArray()
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
@@ -146,10 +149,11 @@ class ServedRevisionTest : PostgresTest() {
         revision: String = "",
         init: List<String> = emptyList(),
         sidecar: String? = null,
+        sidecarName: String = "sidecar",
     ) {
         client.pods().inNamespace("serving-a").withName(pod).delete()
         val containers = listOfNotNull(
-            sidecar?.let { ContainerBuilder().withName("sidecar").withImage(it).build() },
+            sidecar?.let { ContainerBuilder().withName(sidecarName).withImage(it).build() },
             ContainerBuilder().withName("server").withImage(image).withArgs(args).build(),
         )
         val created = client.pods().inNamespace("serving-a").resource(
@@ -160,8 +164,8 @@ class ServedRevisionTest : PostgresTest() {
                 .build(),
         ).create()
         replicas[pod] = mutableMapOf(
-            "pod" to pod, "podUID" to created.metadata.uid, "answered" to true, "model" to "chat", "artifact" to artifact,
-            "revision" to revision,
+            "pod" to pod, "podUID" to created.metadata.uid, "draining" to false, "answered" to true, "model" to "chat",
+            "artifact" to artifact, "revision" to revision,
         )
     }
 
@@ -281,7 +285,10 @@ class ServedRevisionTest : PostgresTest() {
             it["engine"] = mutableMapOf("vllm" to mutableMapOf("modelRevision" to want))
         }
         ready(2)
-        answer = { it["model"] = "org/new" }
+        answer = { body ->
+            body["model"] = "org/new"
+            replicas.values.forEach { it["model"] = "org/new" }
+        }
         fun vllm(pod: String, model: String, name: String = "org/new") =
             replica(pod, artifact = "", args = listOf(model, "--served-model-name=$name", "--revision=$want"))
         vllm("chat-a", "org/new")
@@ -378,7 +385,7 @@ class ServedRevisionTest : PostgresTest() {
 
     @Test
     fun anAnswerTooLongToBeTheGatewaysIsNotRead() {
-        answer = { it["padding"] = "x".repeat(1 shl 20) }
+        answer = { it["name"] = "x".repeat(1 shl 20) }
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "too long")
     }
 
@@ -422,6 +429,49 @@ class ServedRevisionTest : PostgresTest() {
 
         gateway.stop(0)
         unverified("the gateway did not answer")
+    }
+
+    /** Whatever the answer says beside what is read, or leaves out, is not passed over. */
+    @Test
+    fun anAnswerThatIsNotReadWholeIsUnverified() {
+        fun unverified(reason: String) = assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, reason)
+        raw = { it + it }
+        unverified("could not be read")
+        raw = { it.replaceFirst("\"complete\":true", "\"complete\":false,\"complete\":true") }
+        unverified("could not be read")
+        raw = { it }
+        answer = { it["warning"] = "x" }
+        unverified("another version")
+        answer = {}
+        replicas["chat-b"]!!["stale"] = true
+        unverified("another version")
+        replica("chat-b")
+        replicas["chat-b"]!!.remove("draining")
+        unverified("another version")
+        replica("chat-b")
+        replicas["chat-b"]!!["model"] = "other"
+        unverified("names two models")
+    }
+
+    /** One Pod answers at two addresses, and both are held to the release and count as one replica. */
+    @Test
+    fun aPodAskedTwiceIsOneReplicaAndBothAnswersCount() {
+        replicas["chat-a again"] = LinkedHashMap(replicas["chat-a"]!!)
+        replicas.remove("chat-b")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "reached 1 replica(s)")
+        replica("chat-b")
+        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+        replicas["chat-a again"]!!["draining"] = true
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "reached 1 replica(s)")
+        replicas["chat-a again"]!!["draining"] = false
+        replicas["chat-a again"]!!["artifact"] = OLD
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-a: the engine serves $OLD")
+    }
+
+    @Test
+    fun aPodWithTwoServingContainersIsUnverified() {
+        replica("chat-b", sidecar = "engine:v1", sidecarName = "kserve-container")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: its Pod has not exactly one container that serves")
     }
 
     /** A replica that is known to be wrong is reported as wrong although another could not be asked. */

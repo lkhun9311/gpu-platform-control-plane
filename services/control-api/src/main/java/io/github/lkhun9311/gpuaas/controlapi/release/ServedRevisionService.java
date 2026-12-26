@@ -14,6 +14,8 @@ import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
@@ -95,7 +97,10 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             }
         }
         // A Pod being deleted must agree as well, because it still answers, and it stands in for no replica that is missing.
-        long distinct = answer.replicas().stream().filter(r -> !r.draining()).map(ServedModels.Replica::podUid).distinct().count();
+        // A Pod asked at two addresses is one replica, and is draining when either answer says so.
+        Set<String> draining = answer.replicas().stream().filter(ServedModels.Replica::draining)
+                .map(ServedModels.Replica::podUid).collect(Collectors.toSet());
+        long distinct = answer.replicas().stream().map(ServedModels.Replica::podUid).filter(u -> !draining.contains(u)).distinct().count();
         if (worst != Verdict.MISMATCH && (!answer.complete() || distinct == 0 || distinct < at.readyReplicas())) {
             worst = Verdict.UNVERIFIED;
             reasons.add("the gateway reached " + distinct + " replica(s) and cannot show that they are all; the controller counts "
@@ -153,6 +158,9 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         }
         if (pod == null) {
             return Finding.unproven(r.answered() ? "its Pod is gone or was replaced" : unanswered(r));
+        }
+        if (pod.serving().equals(EnginePods.Container.NONE)) {
+            return Finding.unproven("its Pod has not exactly one container that serves");
         }
         if (!pod.serving().image().equals(want.image())) {
             return Finding.mismatch("its Pod runs image " + pod.serving().image() + ", not " + want.image());

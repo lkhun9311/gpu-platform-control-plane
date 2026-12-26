@@ -39,7 +39,8 @@ class KubernetesEnginePods(private val client: KubernetesClient) : EnginePods {
             throw e
         } ?: return Optional.empty()
         // Found by name and not by image, because a sidecar that runs the release's image serves nobody.
-        val serving = pod.spec?.containers.orEmpty().firstOrNull { it.name in SERVING_CONTAINERS }
+        // With both names in one Pod nobody can say which of them serves, so neither is taken.
+        val serving = pod.spec?.containers.orEmpty().filter { it.name in SERVING_CONTAINERS }.singleOrNull()
         val fetcher = pod.spec?.initContainers.orEmpty().firstOrNull { it.name == FETCHER }
         val started = pod.status?.containerStatuses.orEmpty().firstOrNull { it.name == serving?.name }
         fun read(c: PodContainer?, imageId: String) =

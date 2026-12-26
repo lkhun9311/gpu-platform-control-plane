@@ -176,6 +176,62 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(got.Complete).To(BeFalse())
 	})
 
+	// Mutation: stop at the first entry of the name.
+	DescribeTable("reads the whole model list", func(list, reason string) {
+		a.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, strings.ReplaceAll(list, "ID", testModel))
+		}
+		start(both()...)
+		_, got := ask(testKey)
+		Expect(got.Replicas[0].Reason).To(Equal(reason))
+		Expect(got.Replicas[0].Answered).To(Equal(reason == ""))
+		want := ""
+		if reason == "" {
+			want = "r2"
+		}
+		Expect(got.Replicas[0].Artifact).To(Equal(want))
+	},
+		Entry("two entries that agree", `{"data":[{"id":"ID","root":"r2"},{"id":"x","root":"r1"},{"id":"ID","root":"r2"}]}`, ""),
+		Entry("an older root second", `{"data":[{"id":"ID","root":"r2"},{"id":"ID","root":"r1"}]}`, "model_listed_with_conflict"),
+		Entry("an older revision second", `{"data":[{"id":"ID","root":"r2","revision":"b"},{"id":"ID","root":"r2","revision":"a"}]}`, "model_listed_with_conflict"),
+		Entry("no root second", `{"data":[{"id":"ID","root":"r2"},{"id":"ID"}]}`, "model_listed_with_conflict"),
+		Entry("an adapter", `{"data":[{"id":"ID","root":"r2","parent":"base"}]}`, "model_is_an_adapter"),
+		Entry("a key given twice", `{"data":[{"id":"ID","root":"r1","root":"r2"}]}`, "model_list_unreadable"),
+		Entry("a key given twice in two cases", `{"data":[{"id":"ID","root":"r1","Root":"r2"}]}`, "model_list_unreadable"),
+		Entry("a second list", `{"data":[{"id":"ID","root":"r2"}]}{"data":[]}`, "model_list_unreadable"),
+	)
+
+	// Mutation: ask a Pod at its first address only.
+	It("asks a Pod at every address it is given", func() {
+		serving(b, testModel, "stub://chat/r1")
+		second := engineSlice("chat-a", b.addr, true)
+		second.Name = "chat-a-second"
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), second)
+		_, got := ask(testKey)
+		Expect(got.Complete).To(BeTrue())
+		Expect(got.Replicas).To(HaveLen(2))
+		Expect([]string{got.Replicas[0].Artifact, got.Replicas[1].Artifact}).To(ConsistOf("stub://chat/r2", "stub://chat/r1"))
+	})
+
+	// Mutation: take the first Pod an address is listed for.
+	It("does not say whose answer it is while two Pods are listed at one address", func() {
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), engineSlice("chat-b", a.addr, true))
+		_, got := ask(testKey)
+		for _, r := range got.Replicas {
+			Expect(r.Reason).To(Equal("left_while_asked"))
+		}
+	})
+
+	// Mutation: keep the first slice's word on whether a Pod drains.
+	It("calls a Pod draining when one of its two slices does", func() {
+		old := engineSlice("chat-a", a.addr, false)
+		old.Name, old.Endpoints[0].Conditions.Terminating = "chat-zz", new(true)
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), old)
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(1))
+		Expect(got.Replicas[0].Draining).To(BeTrue())
+	})
+
 	DescribeTable("refuses a caller the tenant's own requests would be refused for", func(key string, code int) {
 		start(both()...)
 		rr, _ := ask(key)

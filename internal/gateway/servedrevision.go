@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +54,8 @@ const (
 	servedBadStatus  = "model_list_status_"
 	servedUnreadable = "model_list_unreadable"
 	servedNotListed  = "model_not_listed"
+	servedConflict   = "model_listed_with_conflict"
+	servedAdapter    = "model_is_an_adapter"
 	servedPodLeft    = "left_while_asked"
 )
 
@@ -239,17 +243,19 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	// Whose slices they are is judged on this look, because every answer kept below is held to it as well.
 	answer.Complete = oneService
 	for i, e := range engines {
-		if still, ok := endpointAt(now, e.addr); !ok || still.uid != e.uid {
+		// Two slices can give one address to two Pods for a moment, and then the answer is nobody's.
+		holders := slices.DeleteFunc(slices.Clone(now), func(o endpoint) bool { return o.addr != e.addr })
+		if len(holders) != 1 || holders[0].uid != e.uid {
 			answer.Replicas[i] = ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedPodLeft}
 		} else {
 			// A Pod deleted while it was asked no longer counts as one of the deployment's own.
-			answer.Replicas[i].Draining = still.terminating
+			answer.Replicas[i].Draining = holders[0].terminating
 		}
 	}
 	// A replica past the limit, or one that appeared meanwhile, was not asked, so the list does not cover every
 	// replica that serves.
 	for _, e := range now {
-		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid }) {
+		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid && o.addr == e.addr }) {
 			answer.Complete = false
 		}
 	}
@@ -269,7 +275,8 @@ func (s *Server) requestsReach(refs []*BackendRef, name string) bool {
 	return slices.ContainsFunc(refs, func(b *BackendRef) bool { return b.Name == name })
 }
 
-// servingEndpoints lists the engines of d that can answer a request, one per Pod, in a stable order.
+// servingEndpoints lists the engines of d that can answer a request, each address of each Pod once, in a stable order.
+// A Pod with two addresses is asked at both, because either can be what a request reaches.
 // A Pod being deleted is one of them although it is not ready: it drains the requests it has, a pooled connection still
 // reaches it, and the Service sends to it when nothing else is ready.
 // It returns false when their slices belong to more than one Service, because then nobody can say which the name reaches.
@@ -287,7 +294,16 @@ func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDe
 	slices.SortFunc(eps, func(a, b endpoint) int {
 		return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.uid, b.uid), a.addr.Compare(b.addr))
 	})
-	return slices.CompactFunc(eps, func(a, b endpoint) bool { return a.uid == b.uid }), oneService, nil
+	// A Pod in two slices is draining when either says so.
+	out := eps[:0]
+	for _, e := range eps {
+		if n := len(out); n > 0 && out[n-1].uid == e.uid && out[n-1].addr == e.addr {
+			out[n-1].terminating = out[n-1].terminating || e.terminating
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, oneService, nil
 }
 
 // servedModels is the part of an OpenAI model list that says what is served.
@@ -297,6 +313,7 @@ type servedModels struct {
 		ID       string `json:"id"`
 		Root     string `json:"root"`
 		Revision string `json:"revision"`
+		Parent   string `json:"parent"`
 	} `json:"data"`
 }
 
@@ -322,21 +339,82 @@ func (s *Server) askServed(ctx context.Context, e endpoint, model string) Served
 		out.Reason = servedBadStatus + strconv.Itoa(resp.StatusCode)
 		return out
 	}
-	var list servedModels
-	if err := json.NewDecoder(io.LimitReader(resp.Body, servedBodyLimit)).Decode(&list); err != nil {
+	list, err := readServedModels(resp.Body)
+	if err != nil {
 		out.Reason = servedUnreadable
 		return out
 	}
 	for _, m := range list.Data {
-		if m.ID == model {
-			if len(m.Root) > servedFieldLimit || len(m.Revision) > servedFieldLimit {
-				out.Reason = servedUnreadable
-				return out
-			}
-			out.Answered, out.Model, out.Artifact, out.Revision = true, m.ID, m.Root, m.Revision
-			return out
+		if m.ID != model {
+			continue
 		}
+		if len(m.Root) > servedFieldLimit || len(m.Revision) > servedFieldLimit {
+			return ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedUnreadable}
+		}
+		// An adapter answers under the name as well, and what it is built on is not what the release names.
+		if m.Parent != "" {
+			return ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedAdapter}
+		}
+		// Every entry of the name is held to the others, because nobody can say which of two a request gets.
+		if out.Answered && (out.Artifact != m.Root || out.Revision != m.Revision) {
+			return ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedConflict}
+		}
+		out.Answered, out.Model, out.Artifact, out.Revision = true, m.ID, m.Root, m.Revision
+	}
+	if out.Answered {
+		return out
 	}
 	out.Reason = servedNotListed
 	return out
+}
+
+// readServedModels reads one model list and nothing after it.
+// encoding/json keeps the last of two equal keys and leaves what follows the first value unread, and either could hide
+// what the engine also said.
+// A field this does not know is left out, because vLLM's versions differ in the ones that say nothing of the model.
+func readServedModels(body io.Reader) (servedModels, error) {
+	var list servedModels
+	raw, err := io.ReadAll(io.LimitReader(body, servedBodyLimit+1))
+	if err != nil {
+		return list, err
+	}
+	if len(raw) > servedBodyLimit {
+		return list, errors.New("the model list is too long")
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return list, err
+	}
+	return list, noRepeatedKey(json.NewDecoder(bytes.NewReader(raw)))
+}
+
+// noRepeatedKey walks one JSON value and refuses an object that gives a key twice, in any case, as encoding/json matches
+// them.
+func noRepeatedKey(d *json.Decoder) error {
+	t, err := d.Token()
+	if err != nil {
+		return err
+	}
+	open, ok := t.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if open == '{' {
+			k, err := d.Token()
+			if err != nil {
+				return err
+			}
+			key := strings.ToLower(k.(string))
+			if seen[key] {
+				return errors.New("a key is given twice")
+			}
+			seen[key] = true
+		}
+		if err := noRepeatedKey(d); err != nil {
+			return err
+		}
+	}
+	_, err = d.Token()
+	return err
 }
