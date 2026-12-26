@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -306,15 +305,10 @@ func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDe
 	return out, oneService, nil
 }
 
-// servedModels is the part of an OpenAI model list that says what is served.
+// servedModel is the part of an OpenAI model list's entry that says what is served.
 // vLLM and the stub fill id and root; revision is this platform's addition, which only an engine built for it sends.
-type servedModels struct {
-	Data []struct {
-		ID       string `json:"id"`
-		Root     string `json:"root"`
-		Revision string `json:"revision"`
-		Parent   string `json:"parent"`
-	} `json:"data"`
+type servedModel struct {
+	ID, Root, Revision, Parent string
 }
 
 // askServed asks one replica for its model list, over the transport that refuses an answer from any other address.
@@ -344,7 +338,7 @@ func (s *Server) askServed(ctx context.Context, e endpoint, model string) Served
 		out.Reason = servedUnreadable
 		return out
 	}
-	for _, m := range list.Data {
+	for _, m := range list {
 		if m.ID != model {
 			continue
 		}
@@ -369,26 +363,46 @@ func (s *Server) askServed(ctx context.Context, e endpoint, model string) Served
 }
 
 // readServedModels reads one model list and nothing after it.
-// encoding/json keeps the last of two equal keys and leaves what follows the first value unread, and either could hide
-// what the engine also said.
-// A field this does not know is left out, because vLLM's versions differ in the ones that say nothing of the model.
-func readServedModels(body io.Reader) (servedModels, error) {
-	var list servedModels
+//
+// It reads objects into maps and never into a struct, because encoding/json fills a struct's field from any key that
+// folds to its name, so a look-alike would replace what the engine said under the name itself.
+// A field this does not know, a look-alike included, is left out: vLLM's versions differ in the ones that say nothing of
+// the model.
+func readServedModels(body io.Reader) ([]servedModel, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, servedBodyLimit+1))
 	if err != nil {
-		return list, err
+		return nil, err
 	}
 	if len(raw) > servedBodyLimit {
-		return list, errors.New("the model list is too long")
+		return nil, errors.New("the model list is too long")
 	}
+	var list map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return list, err
+		return nil, err
 	}
-	return list, noRepeatedKey(json.NewDecoder(bytes.NewReader(raw)))
+	if err := noRepeatedKey(json.NewDecoder(bytes.NewReader(raw))); err != nil {
+		return nil, err
+	}
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(list["data"], &entries); err != nil {
+		return nil, err
+	}
+	models := make([]servedModel, len(entries))
+	for i, e := range entries {
+		m := &models[i]
+		for name, to := range map[string]*string{"id": &m.ID, "root": &m.Root, "revision": &m.Revision, "parent": &m.Parent} {
+			if v, given := e[name]; given {
+				// A null, as vLLM gives for a parent it has not, leaves the field empty.
+				if err := json.Unmarshal(v, to); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return models, nil
 }
 
-// noRepeatedKey walks one JSON value and refuses an object that gives a key twice, in any case, as encoding/json matches
-// them.
+// noRepeatedKey walks one JSON value and refuses an object that gives a key twice, of which a map keeps only the last.
 func noRepeatedKey(d *json.Decoder) error {
 	t, err := d.Token()
 	if err != nil {
@@ -405,7 +419,7 @@ func noRepeatedKey(d *json.Decoder) error {
 			if err != nil {
 				return err
 			}
-			key := strings.ToLower(k.(string))
+			key := k.(string)
 			if seen[key] {
 				return errors.New("a key is given twice")
 			}

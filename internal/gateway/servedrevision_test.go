@@ -197,9 +197,28 @@ var _ = Describe("the served revision of a deployment", func() {
 		Entry("no root second", `{"data":[{"id":"ID","root":"r2"},{"id":"ID"}]}`, "model_listed_with_conflict"),
 		Entry("an adapter", `{"data":[{"id":"ID","root":"r2","parent":"base"}]}`, "model_is_an_adapter"),
 		Entry("a key given twice", `{"data":[{"id":"ID","root":"r1","root":"r2"}]}`, "model_list_unreadable"),
-		Entry("a key given twice in two cases", `{"data":[{"id":"ID","root":"r1","Root":"r2"}]}`, "model_list_unreadable"),
+		// Each look-alike folds to the field's name, and a struct would take its value.
+		Entry("a root in another case beside it", `{"data":[{"id":"ID","root":"r2","Root":"r1"}]}`, ""),
+		Entry("only a root in another case", `{"data":[{"id":"ID","root":"r2"},{"id":"ID","Root":"r2"}]}`, "model_listed_with_conflict"),
+		Entry("a list in another case", `{"data":[{"id":"ID","root":"r2"}],"Data":[{"id":"ID","root":"r1"}]}`, ""),
 		Entry("a second list", `{"data":[{"id":"ID","root":"r2"}]}{"data":[]}`, "model_list_unreadable"),
 	)
+
+	// The long s folds to s, so a struct would read the second value as the revision.
+	// Mutation: read the entries into a struct.
+	It("takes a field under its exact name only", func() {
+		a.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+testModel+`","root":"r2","revision":"old","revi\u017fion":"new"}]}`)
+		}
+		b.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+testModel+`","root":"r2","revi\u017fion":"new"}]}`)
+		}
+		start(both()...)
+		_, got := ask(testKey)
+		Expect(got.Replicas[0].Revision).To(Equal("old"))
+		Expect(got.Replicas[1].Answered).To(BeTrue())
+		Expect(got.Replicas[1].Revision).To(BeEmpty())
+	})
 
 	// Mutation: ask a Pod at its first address only.
 	It("asks a Pod at every address it is given", func() {
