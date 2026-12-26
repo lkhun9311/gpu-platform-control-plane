@@ -70,9 +70,6 @@ const (
 	codePickInvalid       = "endpoint_pick_invalid"
 )
 
-// codeAdmittedChanged is a request whose deployment stopped being the one it was admitted to, for a reason no picker had a part in.
-const codeAdmittedChanged = "admitted_backend_changed"
-
 // The outcomes of endpointPicks.
 const (
 	pickOutcomePicked     = "picked"
@@ -137,57 +134,19 @@ func delegatedTargets(targets []*BackendRef) []*BackendRef {
 	return kept
 }
 
-// refreshTargets reads the candidates again after admission, because a request can wait there while any of them changes.
-//
-// It only takes candidates away, and gives back none at all once the first is gone.
-// Admission was granted for that one, so another in its place would get work that no cap, turn or bucket of its own has counted.
-func (s *Server) refreshTargets(ctx context.Context, targets []*BackendRef) []*BackendRef {
+// refreshModes reads who chooses each candidate's engine again, because a mode can change while a request waits.
+func (s *Server) refreshModes(ctx context.Context, targets []*BackendRef) []*BackendRef {
 	out := make([]*BackendRef, 0, len(targets))
-	for i, t := range targets {
-		mode, err := s.targetNow(ctx, t)
-		if err != nil && i == 0 {
-			return nil
-		}
-		if err != nil {
-			continue
-		}
+	for _, t := range targets {
 		fresh := *t
-		fresh.Delegation = mode
+		var d platformv1.InferenceDeployment
+		// A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
+		if t.Name != "" && s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) == nil {
+			fresh.Delegation = delegationOf(&d)
+		}
 		out = append(out, &fresh)
 	}
 	return delegatedTargets(out)
-}
-
-var (
-	// errTransportChanged is a candidate whose engines are not reached the way they were when the request was admitted.
-	errTransportChanged = errors.New("the deployment changed how its engines are reached after the request was admitted")
-	// errModelChanged is a candidate that no longer serves the model the request asks for.
-	errModelChanged = errors.New("the deployment serves another model since the request was admitted")
-	// errHoldCapSince is a candidate that holds requests now, and this one was admitted without a turn there.
-	errHoldCapSince = errors.New("the deployment came under HoldCap after the request was admitted")
-)
-
-// targetNow is one candidate's mode as the cache has it at this moment, or why the admission of a request no longer covers the candidate.
-// A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
-func (s *Server) targetNow(ctx context.Context, t *BackendRef) (delegation, error) {
-	if t.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, t) {
-		return t.Delegation, errTLSRequired
-	}
-	var d platformv1.InferenceDeployment
-	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
-		return t.Delegation, nil
-	}
-	// Routed by the model it served then; what it serves now, and whether that may go out in the clear, was never asked.
-	if d.Spec.Model.Name != t.Model {
-		return t.Delegation, errModelChanged
-	}
-	if engineScheme(&d) != t.URL.Scheme {
-		return t.Delegation, errTransportChanged
-	}
-	if mode, _ := backendAdmission(&d); mode == AdmissionHoldCap && t.Admission != AdmissionHoldCap {
-		return t.Delegation, errHoldCapSince
-	}
-	return delegationOf(&d), nil
 }
 
 // endpoint is one Pod of a Service, as the EndpointSlices give it.
@@ -288,7 +247,7 @@ func invalidPick(picker, why string) *pickError {
 //
 // Asking again is not a fallback: every answer is still the picker's.
 // A nil pick with a nil error means the deployment stopped being delegated meanwhile, and its Service serves.
-func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Request, body []byte) (_ *pick, err error) {
+func (s *Server) pickEndpoint(ctx context.Context, g *grant, b *BackendRef, r *http.Request, body []byte) (_ *pick, err error) {
 	// Opened here, so a request no picker is asked about has the trace it always had.
 	ctx, span := s.tracer().Start(ctx, spanPick)
 	defer func() {
@@ -302,7 +261,7 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 	var last *pickError
 	failed := map[netip.AddrPort]bool{}
 	for {
-		p, err := s.askPicker(ctx, budget, b, r, body, failed)
+		p, err := s.askPicker(ctx, budget, g, b, r, body, failed)
 		if err == nil {
 			return p, nil
 		}
@@ -334,8 +293,12 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 // askPicker asks once.
 // budget bounds the wait for the answer; the stream of an answered question outlives it.
 // failed is the pickers this request got no usable pick from, which are asked again only when no other is ready.
-func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
+func (s *Server) askPicker(ctx, budget context.Context, g *grant, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
 	name := b.Name + platformv1.EndpointPickerSuffix
+	// The question carries the prompt, so it is sent under the grant as the request is.
+	if _, err := s.mayOpen(ctx, g, b); err != nil {
+		return nil, &pickError{status: http.StatusServiceUnavailable, code: codeGrantEnded, msg: grantEndedMessage, cause: err}
+	}
 	var d platformv1.InferenceDeployment
 	switch err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); {
 	case apierrors.IsNotFound(err):
@@ -525,7 +488,7 @@ func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, 
 	}
 	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "tenant", tenant, "model", model, "request_id", rid, "code", pe.code)
 	// No picker had a part in this one.
-	if pe.code != codeAdmittedChanged {
+	if pe.code != codeGrantEnded {
 		endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()
 	}
 	requests.WithLabelValues(tenant, model, strconv.Itoa(pe.status)).Inc()
@@ -541,33 +504,30 @@ type placement struct {
 	pick    *pick
 	// pending is a deployment that asks for a picker and is still served through its Service.
 	pending bool
+	// grant is the admission every one of these is opened under.
+	grant *grant
 }
 
 // place decides who chooses the engine of an admitted request, and has the picker choose when it is the picker.
-func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendRef) (placement, error) {
-	targets = s.refreshTargets(ctx, targets)
-	if len(targets) == 0 {
-		// Refused and not admitted again: a second wait could end in the same place, and the client's own retry is judged from the start.
-		return placement{}, &pickError{status: http.StatusServiceUnavailable, code: codeAdmittedChanged,
-			msg: "the deployment this request was admitted to changed while the request waited, and it is sent to no other; send it again"}
-	}
+func (s *Server) place(ctx context.Context, r *http.Request, g *grant) (placement, error) {
+	targets := s.refreshModes(ctx, g.may)
 	head := targets[0]
 	if head.Delegation == delegationInForce {
 		body, err := bodyOf(r)
 		if err != nil {
 			return placement{}, err
 		}
-		p, err := s.pickEndpoint(ctx, head, r, body)
+		p, err := s.pickEndpoint(ctx, g, head, r, body)
 		if err != nil {
 			return placement{}, err
 		}
 		if p != nil {
-			return placement{targets: targets, pick: p}, nil
+			return placement{targets: targets, pick: p, grant: g}, nil
 		}
 		// Turned off while the picker was being asked, so the response carries no claim about a picker at all.
-		return placement{targets: targets}, nil
+		return placement{targets: targets, grant: g}, nil
 	}
-	return placement{targets: targets, pending: head.Delegation == delegationPending}, nil
+	return placement{targets: targets, pending: head.Delegation == delegationPending, grant: g}, nil
 }
 
 // placeAndReserve settles where an admitted request goes and takes its in-flight slot, or answers it and returns false.
@@ -575,9 +535,9 @@ func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendR
 // The picker is asked before the slot is taken, because a slot stands for a request being served and this one may yet be refused.
 // So a slow picker costs a tenant none of its cap, whose reservation stays the last refusal.
 // The placement and the lease are always safe to give back.
-func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, targets []*BackendRef, tenant, model, rid string) (placement, InflightLease, bool) {
+func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, g *grant, tenant, model, rid string) (placement, InflightLease, bool) {
 	for range placeRounds {
-		pl, err := s.place(rs.ctx, r, targets)
+		pl, err := s.place(rs.ctx, r, g)
 		if err != nil {
 			s.refusePick(rs.ctx, w, tenant, model, rid, err)
 			return placement{}, noLease{}, false
@@ -601,11 +561,11 @@ func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http
 
 // stands reports whether the placement still holds after the wait for an in-flight slot: the mode is the one it was made under, and a picked engine is still there.
 func (s *Server) stands(ctx context.Context, pl *placement) bool {
-	now := s.refreshTargets(ctx, pl.targets)
-	switch inForce := len(now) > 0 && now[0].Delegation == delegationInForce; {
+	now := s.refreshModes(ctx, pl.targets)
+	switch inForce := now[0].Delegation == delegationInForce; {
 	case pl.pick != nil:
 		return inForce && s.confirmPick(ctx, now[0], pl.pick) == nil
-	case inForce || len(now) == 0:
+	case inForce:
 		return false
 	}
 	// A fallback that became delegated meanwhile is no longer one.
@@ -648,29 +608,13 @@ func (pl placement) urls() []*url.URL {
 	return out
 }
 
-// transportFor is the shared transport, or for a pick one that proves where the request went.
-func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl placement) http.RoundTripper {
+// transportFor is the way to every engine of a placement, and there is no other: it opens each request under the placement's grant.
+func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl placement) *grantedTransport {
 	if pl.pick == nil {
-		if len(pl.targets) < 2 {
-			return s.sharedTransport()
-		}
-		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, enter: func(to *url.URL) error {
-			for _, t := range pl.targets[1:] {
-				if t.URL.Host != to.Host {
-					continue
-				}
-				mode, err := s.targetNow(ctx, t)
-				if err != nil {
-					return err
-				}
-				if mode == delegationInForce {
-					return errFallbackDelegated
-				}
-			}
-			return nil
-		}}
+		return &grantedTransport{s: s, pl: pl, base: s.sharedTransport()}
 	}
-	return pickedTransport{base: s.engineTransport(), want: pl.pick.addr, onServed: func() {
+	// Under it, for a pick, is the one that proves where the request went.
+	return &grantedTransport{s: s, pl: pl, base: pickedTransport{base: s.engineTransport(), want: pl.pick.addr, onServed: func() {
 		// Looked up again now that the engine has answered; a draining Pod is no longer ready and still the one that served.
 		engines, err := s.endpointsOf(ctx, pl.targets[0].Namespace, pl.targets[0].Name)
 		if err != nil {
@@ -679,27 +623,7 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 		if e, ok := endpointAt(engines, pl.pick.addr); ok && e.uid == pl.pick.uid {
 			w.Header().Set(HeaderEndpointServed, e.pod)
 		}
-	}}
-}
-
-// errFallbackDelegated is a fallback that became delegated after the attempts were listed, and is entered only by its picker's choice.
-var errFallbackDelegated = errors.New("the fallback deployment is delegated to its endpoint picker now")
-
-// fallbackTransport looks at a fallback's mode when it is entered, because dialling the head can take seconds.
-type fallbackTransport struct {
-	base  http.RoundTripper
-	head  string
-	enter func(to *url.URL) error
-}
-
-// RoundTrip implements http.RoundTripper.
-func (t fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != t.head {
-		if err := t.enter(req.URL); err != nil {
-			return nil, err
-		}
-	}
-	return t.base.RoundTrip(req)
+	}}}
 }
 
 // engineTransport is the transport for picked addresses.

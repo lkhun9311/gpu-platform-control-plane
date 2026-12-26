@@ -946,7 +946,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
-	pl, lease, ok := s.placeAndReserve(rs, w, r, targets, tenant, meta.Model, rid)
+	pl, lease, ok := s.placeAndReserve(rs, w, r, newGrant(targets, pinnedToHead(res, reason)), tenant, meta.Model, rid)
 	// Both run on every way out, the pick last: one that was finished below is left as it is.
 	defer pl.abandon()
 	defer lease.Release()
@@ -956,13 +956,14 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		refundAdmission(admitter, meta, targets[0], reason, start)
 		return
 	}
+	charged := targets[0]
 	targets = pl.targets
 
 	// Bound only after admission, so a refused request is never rewritten, and before the handoff, so every attempt on
 	// every backend carries the same priority.
 	// Judged on the backends the request may still be sent to: a reservation pins it to the head, and a fallback it can
 	// no longer reach must not keep it unbound.
-	if err := s.settlePriority(w, r, tr, meta, tier, holdCap, forwardTargets(pinnedToHead(res, reason), targets)); err != nil {
+	if err := s.settlePriority(w, r, tr, meta, tier, holdCap, targets); err != nil {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}
@@ -1022,8 +1023,6 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// guards inside tryBackends stopped the loop before any final attempt ran, and a request nobody served
 	// went into requests_total as a success.
 	lastFailure := 0
-	targets = forwardTargets(pinnedToHead(res, reason), targets)
-	pl.targets = targets
 	urls := pl.urls()
 	// Recorded here rather than after the call, because this is the last line at which the answer is still
 	// "yes, the serving stack was asked" regardless of how the attempt turns out.
@@ -1045,6 +1044,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired, leaseLost)
+	// Opened nowhere, so nothing was spent; a reservation goes back by itself above.
+	if pl.grant.ended.Load() {
+		refundAdmission(admitter, meta, charged, reason, start)
+	}
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
 	so.stopped(cut)
 	ut.endStream()

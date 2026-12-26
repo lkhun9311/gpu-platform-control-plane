@@ -16,6 +16,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -219,7 +220,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { turnOn("first") }))
 		code, got := send(s)
 		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(head.hits()).To(BeEmpty())
 		Expect(spare.hits()).To(BeEmpty())
 
@@ -234,7 +235,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		}
 		code, got = send(s)
 		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-		Expect(codeOf(got)).To(Equal(enginetls.CodeRequired))
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(spare.hits()).To(BeEmpty())
 	})
 
@@ -264,7 +265,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() {
 			Expect(s.Client.Create(context.Background(), a.DeepCopy())).To(Succeed())
 		}))
-		refused(s, codeAdmittedChanged)
+		refused(s, codeGrantEnded)
 
 		// Another tenant's or another model's says nothing about this one.
 		other := deployment("other", time.Hour, platformv1.EngineTransportMTLS)
@@ -304,7 +305,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 			GinkgoHelper()
 			code, got := send(s)
 			Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-			Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+			Expect(codeOf(got)).To(Equal(codeGrantEnded))
 			Expect(first.hits()).To(BeEmpty())
 			Expect(second.hits()).To(BeEmpty())
 		}
@@ -353,7 +354,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		})})
 		code, got := send(s)
 		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(engine.hits()).To(BeEmpty())
 		code, got = send(s)
 		Expect(code).To(Equal(http.StatusOK), got)
@@ -368,7 +369,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { edit(s, "first", rename) }))
 		code, got := send(s)
 		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(first.hits()).To(BeEmpty())
 
 		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
@@ -384,6 +385,46 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		Expect(second.hits()).To(BeEmpty())
 	})
 
+	// Reaching a deployment takes time, whether it ends in a connection or not, and the one that was charged can change in it.
+	// Mutations that turn this red: look at the fallback alone, and ask only before the connection is looked for.
+	DescribeTable("sends nothing once the first deployment changed while it was dialled", func(change func(*platformv1.InferenceDeployment), reached bool) {
+		first, second := startEngine("first"), startEngine("second")
+		hosts[host("first")], hosts[host("second")] = first.addr, second.addr
+		s := gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		a := newStaticCapAdmitter(0, 1000, 1)
+		if reached {
+			s.SetAdmitter(AdmissionStaticCap, a)
+		}
+		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "first.") {
+				edit(s, "first", change)
+				if !reached {
+					return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
+				}
+			}
+			return dial(ctx, network, addr)
+		}
+		failures := upstreamErrors.WithLabelValues(testTenant, testModel)
+		before := testutil.ToFloat64(failures)
+		code, got := send(s)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
+		// Only the dial that failed is an upstream's failure.
+		Expect(testutil.ToFloat64(failures) - before).To(BeNumerically("==", map[bool]int{false: 1, true: 0}[reached]))
+		Expect(second.hits()).To(BeEmpty())
+		for _, h := range first.hits() {
+			Expect(h.body).To(BeEmpty(), "the prompt went out")
+		}
+		if reached {
+			Expect(a.limiterFor(backendKey(&BackendRef{Namespace: testTenantNS, Name: "first"})).Tokens()).To(BeNumerically("==", 1000), "nothing was sent, and the charge stayed")
+		}
+	},
+		Entry("its model, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }, false),
+		Entry("its model, and the dial succeeded", func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }, true),
+		Entry("its transport, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS }, false),
+		Entry("its transport, and the dial succeeded", func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS }, true),
+	)
+
 	// HoldCap counts a backend's work through the turns it gives, and a request admitted before it began has none.
 	// Mutation that turns this red: leave HoldCap out of the look after admission.
 	It("sends a request admitted without a turn to no deployment that has come under HoldCap", func() {
@@ -397,7 +438,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { edit(s, "first", hold) }))
 		code, got := send(s)
 		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
-		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(first.hits()).To(BeEmpty())
 
 		// The same for a fallback, which turns while the first is dialled.

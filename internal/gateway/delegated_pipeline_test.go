@@ -898,7 +898,7 @@ var _ = Describe("delegated traffic", func() {
 		start(p)
 		rr := send()
 		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
-		Expect(errorCodeOf(rr)).To(Equal(codeAdmittedChanged))
+		Expect(errorCodeOf(rr)).To(Equal(codeGrantEnded))
 		nobodyServed()
 	})
 

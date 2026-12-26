@@ -784,6 +784,11 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		// and the detail an operator needs is in the log beside the request id.
 		log.FromContext(r.Context()).Error(err, "upstream request failed",
 			"code", code, "backend", target.Host, "path", r.URL.Path)
+		if grantEnded(err) {
+			w.Header().Set("Retry-After", "1")
+			writeJSONErrorCode(w, http.StatusServiceUnavailable, codeGrantEnded, grantEndedMessage)
+			return
+		}
 		if tlsCode != "" {
 			writeJSONErrorCode(w, code, tlsCode, publicUpstreamMessage(code))
 			return
@@ -1092,7 +1097,8 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 		proxy := newReverseProxy(u, transport, func(c int, err error) {
 			att.failed = true
 			att.replayable = neverReachedBackend(err)
-			if onFailure != nil {
+			// No upstream failed: the gateway did not open the request.
+			if onFailure != nil && !grantEnded(err) {
 				onFailure(c, last)
 			}
 		})

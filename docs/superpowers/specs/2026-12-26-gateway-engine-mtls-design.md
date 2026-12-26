@@ -177,8 +177,9 @@ The rule is applied to the whole set of deployments, when a request is routed, a
 
 A request goes only where its admission was granted.
 Admission charges the first deployment: a bucket, a turn or a reservation of that one.
-The gateway looks at the deployments again after the wait in admission, after the endpoint picker answered, after the wait for an in-flight slot and before it enters a fallback.
-If the first one may no longer get the request, serves another model, or its engines are reached in another way than before, no other takes its place.
+Whatever sends the request, or the prompt in it, asks one function first: the first attempt, a fallback, a replay on a new connection and the question to an endpoint picker.
+It is asked before a connection is looked for and again before the prompt is written.
+If the first deployment may no longer get the request, serves another model, or its engines are reached in another way than before, the grant has ended and no other takes its place.
 The charge and the slot go back, and the answer is 503 `admitted_backend_changed` with `Retry-After`.
 The gateway does not admit the request a second time, because the second wait could end in the same way.
 A retry by the client is admitted from the start.
