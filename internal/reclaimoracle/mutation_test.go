@@ -36,10 +36,28 @@ var mutations = []struct{ name, file, from, to string }{
 	{"cost ignores priority", "judge.go", "return [4]int{s.Len(), sum[gpu], sum[cpu], top}", "return [4]int{s.Len(), sum[gpu], sum[cpu], 0}"},
 }
 
+// guards are single changes to what is accepted and confirmed around the rules, each of which has to turn a test red.
+var guards = []struct{ name, file, from, to string }{
+	{"fair sharing is judged above the nominal quota", "cluster.go", "c.FairSharing && !c.ownerIsEntitled()", "false && !c.ownerIsEntitled()"},
+	{"every waiting job must be inside its quota", "cluster.go", "c.FairSharing && !c.ownerIsEntitled()", "!c.ownerIsEntitled()"},
+	{"what runs in the queue is forgotten", "cluster.go", "need[r] > 0 && usage[q][r]+need[r] >", "need[r] > 0 && usage[q][r]*0+need[r] >"},
+	{"a reduced miss is not confirmed", "shrink.go", "sd, sj, err := Ask(&s, d)", "sd, err := d.Decide(&s)\n\t\t\tif err != nil {\n\t\t\t\treturn c, got, best, err\n\t\t\t}\n\t\t\tsj, err := s.Judge(sd)"},
+	{"no miss is confirmed", "compare.go", "err = confirm(c, j, d)", "err = nil"},
+}
+
 // TestAMutatedRuleTurnsAFixtureRed changes one rule at a time in a copy of the package and runs the fixtures there.
-// A mutant that does not compile would also fail, so the copy is built first and a build error fails this test.
 func TestAMutatedRuleTurnsAFixtureRed(t *testing.T) {
-	files := []string{"cluster.go", "oracle.go", "judge.go", "fixtures_test.go"}
+	testMutations(t, []string{"cluster.go", "oracle.go", "judge.go", "fixtures_test.go"}, mutations)
+}
+
+// TestAMutatedGuardTurnsATestRed does the same for the guards, with the tests that need the whole package.
+func TestAMutatedGuardTurnsATestRed(t *testing.T) {
+	testMutations(t, []string{"cluster.go", "oracle.go", "judge.go", "fixtures_test.go", "kueue.go", "compare.go", "generate.go", "shrink.go", "generate_test.go"}, guards)
+}
+
+// testMutations runs the tests of a copy of the files once for each mutation.
+// A mutant that does not compile would also fail, so the copy is built first and a build error fails this test.
+func testMutations(t *testing.T, files []string, mutations []struct{ name, file, from, to string }) {
 	run := func(t *testing.T, file, from, to string) (string, error) {
 		dir := t.TempDir()
 		for _, name := range files {
@@ -78,7 +96,7 @@ func TestAMutatedRuleTurnsAFixtureRed(t *testing.T) {
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
 			if out, err := run(t, m.file, m.from, m.to); err == nil {
-				t.Errorf("no fixture noticed: %s", out)
+				t.Errorf("no test noticed: %s", out)
 			}
 		})
 	}

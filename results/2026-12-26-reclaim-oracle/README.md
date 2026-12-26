@@ -89,7 +89,9 @@ File and line are of Kueue at `48134195f`; `preemption` is `site/content/en/docs
 - The oracle reads V3 in the wide sense when it accuses Kueue: any resource both jobs require will do.
 It reads V3 in the narrow sense when it claims a miss: the resource must also be short.
 - After each miss Kueue is asked again without the jobs the oracle names, and has to find that the waiting job fits; it did every time.
+The reducer asks the same about every smaller cluster on its way.
 - A set is cheaper if it ends no more jobs, GPUs or CPUs and no higher priority, and less of one of them.
+- With fair sharing a job above its queue's nominal quota is refused, in the generator, the reducer and the replay alike, because share values then decide and the oracle does not compute them.
 - The page of v0.18.3 has V1 to V4 and S2 in the same words.
 F1 is not on that page; there it is the comment on the `FairSharingPreemptWithinNominal` gate, which is on by default.
 

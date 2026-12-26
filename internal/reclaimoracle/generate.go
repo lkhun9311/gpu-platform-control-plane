@@ -75,10 +75,7 @@ func draw(r *rand.Rand, topology, fair bool) (Cluster, bool) {
 	c.Owner = drawJob(r, twoResources)
 	c.Owner.Name, c.Owner.Queue, c.Owner.At = ownerName, 0, seconds[0]
 	c.fill(r, twoResources, seconds[1:])
-	if !c.Owner.Total().within(total) || (c.FairSharing && !c.ownerIsEntitled()) {
-		return c, false
-	}
-	return c, true
+	return c, c.Owner.Total().within(total)
 }
 
 func drawJob(r *rand.Rand, twoResources bool) Job {
@@ -119,17 +116,4 @@ func (c *Cluster) fill(r *rand.Rand, twoResources bool, seconds []int) {
 			c.Running = append(c.Running, j)
 		}
 	}
-}
-
-// ownerIsEntitled says whether the waiting job is inside its queue's own quota.
-// Fair sharing is judged only there, because there the documentation says that share values are not compared.
-func (c *Cluster) ownerIsEntitled() bool {
-	usage, _ := c.used(0)
-	need, q := c.Owner.Total(), c.Owner.Queue
-	for r := range need {
-		if need[r] > 0 && usage[q][r]+need[r] > c.Queues[q].Nominal[r] {
-			return false
-		}
-	}
-	return true
 }

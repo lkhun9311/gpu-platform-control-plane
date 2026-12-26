@@ -164,7 +164,11 @@ func (c *Cluster) used(gone Set) (usage, free []Vec) {
 	return usage, free
 }
 
-// Validate refuses a cluster that could not exist, so that no answer is given about one.
+// errAboveNominal names the clusters whose answer the documentation leaves to share values, which the oracle does not compute.
+var errAboveNominal = errors.New("fair sharing is judged only for a waiting job inside its queue's nominal quota")
+
+// Validate refuses a cluster that could not exist or that the rules do not cover, so that no answer is given about one.
+// The generator, the reducer and the replay all ask here, so none of them can take a cluster that another leaves out.
 func (c *Cluster) Validate() error {
 	if len(c.Queues) == 0 || len(c.Nodes) == 0 || len(c.Nodes) > maxNodesPerCase || len(c.Running) > MaxRunning {
 		return errors.New("a cluster needs queues, one to eight nodes and at most ten running jobs")
@@ -199,7 +203,23 @@ func (c *Cluster) Validate() error {
 			return fmt.Errorf("queue %q uses more than it may", c.Queues[i].Name)
 		}
 	}
+	if c.FairSharing && !c.ownerIsEntitled() {
+		return errAboveNominal
+	}
 	return nil
+}
+
+// ownerIsEntitled says whether the waiting job is inside its queue's own quota.
+// Fair sharing is judged only there, because there the documentation says that share values are not compared.
+func (c *Cluster) ownerIsEntitled() bool {
+	usage, _ := c.used(0)
+	need, q := c.Owner.Total(), c.Owner.Queue
+	for r := range need {
+		if need[r] > 0 && usage[q][r]+need[r] > c.Queues[q].Nominal[r] {
+			return false
+		}
+	}
+	return true
 }
 
 // validateJobs refuses jobs that name what is not there, or that repeat a name or a second.

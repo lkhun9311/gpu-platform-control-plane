@@ -7,13 +7,11 @@ import (
 
 // Shrink makes a cluster smaller for as long as the decision about it stays in the same class, under the same rule,
 // and with a better set where there was one, so that a reader still sees what should have happened instead.
+// Every cluster on the way is asked about as the first one was, so a reduced miss is confirmed with the scheduler too.
+// A set that the scheduler refuses ends the reduction with an error, because the oracle is then wrong.
 // The result is smallest in this sense: no single step of steps, and no two unit steps together, keep the disagreement.
 func Shrink(c Cluster, d Decider) (Cluster, Decision, Judgement, error) {
-	got, err := d.Decide(&c)
-	if err != nil {
-		return c, got, Judgement{}, err
-	}
-	want, err := c.Judge(got)
+	got, want, err := Ask(&c, d)
 	if err != nil {
 		return c, got, want, err
 	}
@@ -21,14 +19,10 @@ func Shrink(c Cluster, d Decider) (Cluster, Decision, Judgement, error) {
 	for {
 		smaller := false
 		for _, s := range c.steps() {
-			if s.size() >= c.size() || s.Validate() != nil || s.serves(0, true) || (s.FairSharing && !s.ownerIsEntitled()) {
+			if s.size() >= c.size() || s.Validate() != nil || s.serves(0, true) {
 				continue
 			}
-			sd, err := d.Decide(&s)
-			if err != nil {
-				return c, got, best, err
-			}
-			sj, err := s.Judge(sd)
+			sd, sj, err := Ask(&s, d)
 			if err != nil {
 				return c, got, best, err
 			}

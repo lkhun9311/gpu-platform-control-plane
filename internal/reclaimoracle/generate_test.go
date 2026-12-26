@@ -1,6 +1,7 @@
 package reclaimoracle
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -83,6 +84,51 @@ func TestASetTheSchedulerRefusesStopsTheReport(t *testing.T) {
 	}
 	if _, err := Compare(refuses{}, 1, 200, 0); err == nil {
 		t.Error("a report was made although the scheduler accepts none of the oracle's sets")
+	}
+}
+
+// admitsFullSize ends nobody, and admits the waiting job only while the cluster has all the cards it began with.
+type admitsFullSize struct{ cards int }
+
+func (a admitsFullSize) Decide(c *Cluster) (Decision, error) {
+	cards := 0
+	for _, n := range c.Nodes {
+		cards += n[gpu]
+	}
+	if cards == a.cards && c.serves(0, true) {
+		return Decision{Mode: ModeFit}, nil
+	}
+	return Decision{Mode: ModePreempt}, nil
+}
+
+func TestAReducedMissIsConfirmedToo(t *testing.T) {
+	c, d := study(true, false), admitsFullSize{cards: 8}
+	if _, j, err := Ask(&c, d); err != nil || j.Class != Missed {
+		t.Fatalf("the cluster itself is a confirmed miss, got %+v, %v", j, err)
+	}
+	if small, _, _, err := Shrink(c, d); err == nil {
+		t.Errorf("a reduced miss was returned although the scheduler does not accept its set: %+v", small)
+	}
+}
+
+func TestFairSharingIsJudgedOnlyInsideTheNominalQuota(t *testing.T) {
+	c := study(true, true)
+	if err := c.Validate(); err != nil {
+		t.Fatalf("four cards of a quota of four: %v", err)
+	}
+	c.Queues[0].Nominal, c.Queues[1].Nominal = Vec{3, 0}, Vec{5, 0}
+	if err := c.Validate(); !errors.Is(err, errAboveNominal) {
+		t.Errorf("four cards of a quota of three: %v", err)
+	}
+	c.FairSharing = false
+	if err := c.Validate(); err != nil {
+		t.Errorf("the same without fair sharing: %v", err)
+	}
+	// What already runs in the queue counts against its quota as well.
+	c = study(true, true)
+	c.Running[0].Queue = 0
+	if err := c.Validate(); !errors.Is(err, errAboveNominal) {
+		t.Errorf("four cards beside one that runs, of a quota of four: %v", err)
 	}
 }
 
