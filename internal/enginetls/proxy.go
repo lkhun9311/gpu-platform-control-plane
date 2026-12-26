@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -24,12 +25,24 @@ const (
 
 	// gatewayIdle is longer than the gateway keeps an idle connection, so the gateway is the side that closes it.
 	gatewayIdle = time.Minute
+
+	// The ops port asks its callers for nothing, so each of them gets little: a request of a few headers, a short wait and a share of a bounded number of connections.
+	// The kubelet opens a connection per probe and Prometheus one per scrape, so opsConns is far above what they use.
+	opsTimeout      = 5 * time.Second
+	opsWriteTimeout = 30 * time.Second
+	opsHeaderBytes  = 8 << 10
+	opsConns        = 64
+
+	codeUnreachable = "engine_unreachable"
 )
 
 // Proxy stands in front of one engine: mutual TLS on the serving port, plain HTTP to the engine on the loopback address.
 type Proxy struct {
 	loader *Loader
 	engine *httputil.ReverseProxy
+	// at and transport reach the same engine for the readers without a certificate.
+	at        *url.URL
+	transport http.RoundTripper
 	// ErrorLog receives refused handshakes and each new pair of certificates; nil is the standard logger.
 	ErrorLog *log.Logger
 	// pair is the certificates of the last connection, so a renewal is one line in the log and a connection is none.
@@ -45,7 +58,7 @@ func NewProxy(l *Loader, engine *url.URL) *Proxy {
 	t.MaxIdleConns, t.MaxIdleConnsPerHost = 0, 600
 	// The gateway decided about compression; this side asking for it would decode what the client was to get encoded.
 	t.DisableCompression = true
-	p := &Proxy{loader: l}
+	p := &Proxy{loader: l, at: engine, transport: t}
 	p.engine = &httputil.ReverseProxy{
 		Transport: t,
 		// Flushed at once, because a token held back here is latency the engine did not cause.
@@ -62,7 +75,7 @@ func NewProxy(l *Loader, engine *url.URL) *Proxy {
 			r.Out.URL.RawQuery = r.In.URL.RawQuery
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			refuse(w, http.StatusBadGateway, "engine_unreachable", "the engine behind the proxy did not answer")
+			refuse(w, http.StatusBadGateway, codeUnreachable, "the engine behind the proxy did not answer")
 			p.logger().Printf("engine request failed: %v", err)
 		},
 	}
@@ -92,8 +105,12 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener, grace time.Duration)
 
 // ServeOps answers probes and metrics readers on ln until ctx ends.
 func (p *Proxy) ServeOps(ctx context.Context, ln net.Listener) error {
-	srv := &http.Server{Handler: p.OpsHandler(), ReadHeaderTimeout: readHeaderTimeout, ErrorLog: p.ErrorLog}
-	return serveUntil(ctx, srv, ln, time.Second)
+	return serveUntil(ctx, p.opsServer(), newLimitListener(ln, opsConns), time.Second)
+}
+
+func (p *Proxy) opsServer() *http.Server {
+	return &http.Server{Handler: p.OpsHandler(), ReadHeaderTimeout: opsTimeout, ReadTimeout: opsTimeout, WriteTimeout: opsWriteTimeout,
+		IdleTimeout: opsTimeout, MaxHeaderBytes: opsHeaderBytes, ErrorLog: p.ErrorLog}
 }
 
 func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Duration) error {
@@ -123,9 +140,46 @@ func (p *Proxy) OpsHandler() http.Handler {
 			refuse(w, http.StatusServiceUnavailable, ErrorCode(err), err.Error())
 		}
 	})
-	mux.Handle("GET /health", p.engine)
-	mux.Handle("GET /metrics", p.engine)
+	// GET matches HEAD as well, and nothing else.
+	for _, path := range []string{"/health", "/metrics"} {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { p.read(w, r, path) })
+	}
 	return mux
+}
+
+// read asks the engine for one path and answers with its status and body.
+//
+// The request to the engine is a new one and not the caller's passed on, so nothing the caller chose but the method and the accepted encodings reaches the engine.
+func (p *Proxy) read(w http.ResponseWriter, r *http.Request, path string) {
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, p.at.JoinPath(path).String(), nil)
+	if err != nil {
+		refuse(w, http.StatusBadGateway, codeUnreachable, "the engine cannot be asked")
+		return
+	}
+	for _, h := range []string{"Accept", "Accept-Encoding"} {
+		if v, ok := r.Header[h]; ok {
+			req.Header[h] = v
+		}
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		refuse(w, http.StatusBadGateway, codeUnreachable, "the engine behind the proxy did not answer")
+		p.logger().Printf("engine %s failed: %v", path, err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// Nothing asked for another protocol, and its body would be a connection both ways.
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		refuse(w, http.StatusBadGateway, "engine_switched_protocols", "the engine answered with another protocol")
+		return
+	}
+	for _, h := range []string{"Content-Type", "Content-Encoding", "Content-Length"} {
+		if v, ok := resp.Header[h]; ok {
+			w.Header()[h] = v
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
 }
 
 func (p *Proxy) serveGateway(w http.ResponseWriter, r *http.Request) {

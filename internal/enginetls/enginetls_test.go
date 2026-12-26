@@ -399,6 +399,136 @@ func TestTheOpsPortPassesHealthAndMetricsAndNothingElse(t *testing.T) {
 	}
 }
 
+// startOps serves the port without a certificate in front of an engine that answers with raw bytes on its connection, and returns the port's address and what the engine received.
+func startOps(t *testing.T, answer string) (string, *logBuffer) {
+	t.Helper()
+	engine, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	got := &logBuffer{}
+	go func() {
+		for {
+			c, err := engine.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				first := make([]byte, 4096)
+				n, _ := c.Read(first)
+				_, _ = got.Write(first[:n])
+				_, _ = io.WriteString(c, answer)
+				_, _ = io.Copy(got, c)
+			}()
+		}
+	}()
+	ca := enginetlstest.NewCA(t)
+	p := enginetls.NewProxy(open(t, ca.Dir(enginetlstest.Engine("chat", "serve-a"))), &url.URL{Scheme: "http", Host: engine.Addr().String()})
+	p.ErrorLog = log.New(io.Discard, "", 0)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = p.ServeOps(ctx, ln) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return ln.Addr().String(), got
+}
+
+// Mutations that turn this red: hand the request to the reverse proxy, pass the caller's headers on, and pass a 101 on.
+func TestTheOpsPortGivesTheEngineNothingOfTheCallers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		request, answer string
+		status          string
+	}{
+		"another protocol": {"GET /metrics HTTP/1.1\r\nHost: e\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAAP__\r\n\r\n",
+			"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n", "502"},
+		"a body": {"GET /metrics HTTP/1.1\r\nHost: e\r\nX-Prompt: SMUGGLED\r\nContent-Length: 8\r\n\r\nSMUGGLED",
+			"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", "200"},
+		"a chunked body and a query": {"GET /health?q=SMUGGLED HTTP/1.1\r\nHost: e\r\nTransfer-Encoding: chunked\r\n\r\n8\r\nSMUGGLED\r\n0\r\n\r\n",
+			"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", "200"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, got := startOps(t, tc.answer)
+			c, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }()
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			_, _ = io.WriteString(c, tc.request)
+			line, err := bufio.NewReader(c).ReadString('\n')
+			if err != nil || !strings.HasPrefix(line, "HTTP/1.1 "+tc.status) {
+				t.Errorf("answered %q %v, want %s", line, err, tc.status)
+			}
+			// What a caller would send once it had the connection to itself.
+			_, _ = io.WriteString(c, "SMUGGLED")
+			time.Sleep(200 * time.Millisecond)
+			if s := got.String(); strings.Contains(s, "SMUGGLED") || strings.Contains(strings.ToLower(s), "upgrade") {
+				t.Errorf("the engine received %q", s)
+			}
+		})
+	}
+	// The pass above says nothing unless what an engine sends back does arrive.
+	addr, _ := startOps(t, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nX-Engine: x\r\nContent-Length: 2\r\n\r\nok")
+	resp, err := http.Head("http://" + addr + "/metrics")
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/plain; version=0.0.4" || resp.Header.Get("X-Engine") != "" {
+		t.Errorf("HEAD: %v %v", resp, err)
+	}
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+// Mutations that turn this red: leave out the header bound, the idle timeout, or the listener's bound.
+func TestTheOpsPortKeepsLittleForACaller(t *testing.T) {
+	addr, _ := startOps(t, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+	dial := func() net.Conn {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	big, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/live", nil)
+	big.Header.Set("X-Big", strings.Repeat("x", 64<<10))
+	resp, err := http.DefaultClient.Do(big)
+	if err != nil || resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("64 KiB of headers: %v %v", resp, err)
+	}
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+
+	const live = "GET /live HTTP/1.1\r\nHost: e\r\n\r\n"
+	answered := func(c net.Conn, within time.Duration) bool {
+		_ = c.SetReadDeadline(time.Now().Add(within))
+		line, err := bufio.NewReader(c).ReadString('\n')
+		return err == nil && strings.HasPrefix(line, "HTTP/1.1 200")
+	}
+	held := make([]net.Conn, 64)
+	for i := range held {
+		held[i] = dial()
+		_, _ = io.WriteString(held[i], live)
+		if !answered(held[i], 5*time.Second) {
+			t.Fatalf("connection %d was not served", i)
+		}
+	}
+	late := dial()
+	_, _ = io.WriteString(late, live)
+	if answered(late, 500*time.Millisecond) {
+		t.Error("a connection past the bound was served beside the others")
+	}
+	// The held ones are idle, so each ends by itself and makes room.
+	if !answered(late, 15*time.Second) {
+		t.Error("idle connections kept the port from the next caller")
+	}
+}
+
 // What keeps an engine that ignores --host from answering without a certificate: the proxy has the port on the Pod's address.
 // 127.0.0.2 stands for that address.
 func TestAnEngineCannotTakeThePortTheProxyHolds(t *testing.T) {

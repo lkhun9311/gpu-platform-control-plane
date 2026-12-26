@@ -35,6 +35,8 @@ const (
 
 // The codes a request is refused with when its engine cannot be reached over mutual TLS.
 const (
+	// CodeRequired is a model that one of its deployments wants reached over mutual TLS, with only plain ones left to serve it.
+	CodeRequired           = "engine_tls_required"
 	CodeNotConfigured      = "engine_tls_not_configured"
 	CodeCertificateMissing = "engine_tls_certificate_missing"
 	CodeCertificateExpired = "engine_tls_certificate_expired"
@@ -67,6 +69,11 @@ func ErrorCode(err error) string {
 // NotConfigured is what a gateway without a certificate answers for an engine that asks for one.
 func NotConfigured() error {
 	return &Error{CodeNotConfigured, errors.New("the engine requires mutual TLS and this gateway has no client certificate")}
+}
+
+// Required is why a request is not sent to an engine without mutual TLS.
+func Required() error {
+	return &Error{CodeRequired, errors.New("a deployment of this model asks for mutual TLS, so no request for the model goes out in the clear")}
 }
 
 // Material is one side's certificate and the CA it verifies the other side against.
