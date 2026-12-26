@@ -1,0 +1,138 @@
+02:49:13Z  [session] API endpoint will admit this machine's address only (/32)
+02:49:14Z  [session] observe variant: full
+02:49:14Z  [session] the credential expires in 618 minutes, at least the 590 the session needs
+02:49:15Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+02:49:18Z  [session] the credential expires in 617 minutes, at least the 590 the session needs; that credential is now the session's, in its environment and no profile
+02:49:22Z  [session] session lease armed: /gpu-platform/session-lease/ex-20261226T024919Z, reaped from 2026-12-26T12:54:19Z if nothing tears down first
+02:49:22Z  [session] TTL kill switch armed: PID 842071, fires in 550m, log <home>/workspace/temp/tmp/eks-obs/ex/ttl-kill-switch.log
+02:49:22Z  [session] terraform init (cluster)
+02:49:41Z  [session] terraform apply (cluster) -- this is where the billing starts
+03:00:27Z  [session] cluster up in 646s
+03:00:31Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+03:01:36Z  [session] runbook: apply
+2026-12-26T03:01:36.260Z  context: gpu-platform
+2026-12-26T03:01:36.821Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-26T03:02:34.481Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-26T03:03:29.194Z  root resolved revision: 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7 (targetRevision is the mutable branch main)
+2026-12-26T03:03:31.185Z  gpu-platform-root deploys 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7; its history includes main's 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7
+2026-12-26T03:03:32.581Z  gpu-platform-operator deploys 3ea48e60ec046ef83a3f3f7ce8b1576a97ae3c02; its history includes main's 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7
+2026-12-26T03:03:33.796Z  gpu-platform-gateway deploys 3ea48e60ec046ef83a3f3f7ce8b1576a97ae3c02; its history includes main's 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7
+2026-12-26T03:03:33.798Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+03:03:33Z  [session] runbook: seed-key
+2026-12-26T03:03:33.829Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+03:03:35Z  [session] runbook: verify
+2026-12-26T03:03:35.678Z  context: gpu-platform
+2026-12-26T03:03:36.279Z  probing gateway-d6ff89f97-456t7 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-26T03:03:36.933Z     forwarding 127.0.0.1:39287 -> 8080 and 127.0.0.1:39007 -> 8081
+2026-12-26T03:03:37.770Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+03:03:37Z  [session] runbook: serve-sync
+2026-12-26T03:03:37.811Z  context: gpu-platform
+   ok   added a key for serve-a to gateway-api-keys (recorded in serve-key.txt)
+   ok   gpu-platform-serving synced at 3ea48e60ec046ef83a3f3f7ce8b1576a97ae3c02
+   ok   runbook serve-sync
+03:03:43Z  [session] runbook: serve-rehearse
+2026-12-26T03:03:43.354Z  context: gpu-platform
+   ok   the engine Pod was created: qwen25-3b-holdcap-bfbb6d478-vv6t2
+2026-12-26T03:03:52.197Z     phase=Pending used=1 scheduling: 0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+   ok   Pending for node affinity, as a cluster with no GPU node must leave it
+   ok   charged against gpuquota-serve-a-quota (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)
+   ok   status reports Off while no engine is ready
+   ok   serve-a's key was accepted and no backend answered: 502 bad_gateway
+   ok   runbook serve-rehearse
+03:03:54Z  [session] observe: prepare (hack/eks-serve/observe-study/run.sh)
+2026-12-26T03:03:54.636Z  prepare on gpu-platform; tooling at 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7, 0 of its files modified
+2026-12-26T03:04:01.269Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+2026-12-26T03:04:01.892Z  this study's engine, Pending until the card joins
+2026-12-26T03:04:02.640Z  the GPU exporter, with power and memory beside utilisation
+2026-12-26T03:04:03.819Z  tenant key
+2026-12-26T03:04:04.362Z  client Pod
+2026-12-26T03:04:35.675Z  prepared: gateway=http://gateway.gpu-platform-control-plane-system.svc:8080 direct=http://observe.serve-a.svc:8000 dcgm=http://dcgm-exporter.gpu-platform-control-plane-system.svc:9400/metrics 
+   ok   observe prepare: 2026-12-26T03:04:35.675Z  prepared: gateway=http://gateway.gpu-platform-control-plane-system.svc:8080 direct=http://observe.serve-a.svc:8000 dcgm=http://dcgm-exporter.gpu-platform-control-plane-system.svc:9400/metrics 
+   ok   Spot price at most $0.80 an hour in every zone (ap-northeast-2a 0.621100;ap-northeast-2d 0.596500;ap-northeast-2c 0.631300;)
+03:04:40Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu_single goes to desiredSize=0 at 2026-12-26T11:48:42Z (in 524m), schedule gpu-ttl-gpu-platform-gpu_single-20261226030442
+   ok   GPU deadline armed for 524 min: gpu-ttl-gpu-platform-gpu_single-20261226030442
+03:04:46Z  [session] scaling gpu_single to 1 -- the card(s) start billing here
+{
+    "update": {
+        "id": "35a59dcc-20c2-3b6f-8491-6fbc204d7318",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "1"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "1"
+            }
+        ],
+        "createdAt": "2026-12-26T12:04:47.268000+09:00",
+        "errors": []
+    }
+}
+   ok   GPU node joined: ip-<ip>.ap-northeast-2.compute.internal (<instance-id>)
+   ok   S1: a Ready plugin on each of ip-<ip>.ap-northeast-2.compute.internal , each advertising nvidia.com/gpu: 1, and no simulator runs
+03:05:53Z  [session] study: observe, until 11:48:46Z less the fault cell's share
+03:05:53Z  [session] observe: run (<home>/workspace/temp/tmp/eks-obs/ex/observe-study/tooling/hack/eks-serve/observe-study/run.sh)
+2026-12-26T03:05:53.492Z  run on gpu-platform until 09:08:46Z less 600s
+2026-12-26T03:13:18.186Z  timeline: warm-up, then two orders of idle, steady and burst
+2026-12-26T03:45:21.462Z  timeline: VALID
+2026-12-26T03:45:21.529Z  ladder: {"kind": "hold", "rep": 1, "path": "direct", "rate_rps": 6, "seed": 6860, "segments": "hold:6:900", "dir": "holds/r1-direct-6", "request_id_prefix": "r1-direct-6"}
+2026-12-26T04:00:26.787Z  ladder: r1-direct-6: held at 6 req/s, goodput 1.0000
+2026-12-26T04:00:56.928Z  ladder: {"kind": "hold", "rep": 1, "path": "gateway", "rate_rps": 6, "seed": 6860, "segments": "hold:6:900", "dir": "holds/r1-gateway-6", "request_id_prefix": "r1-gateway-6"}
+2026-12-26T04:16:01.374Z  ladder: r1-gateway-6: held at 6 req/s, goodput 1.0000
+2026-12-26T04:16:32.750Z  ladder: {"kind": "hold", "rep": 1, "path": "direct", "rate_rps": 7, "seed": 6870, "segments": "hold:7:900", "dir": "holds/r1-direct-7", "request_id_prefix": "r1-direct-7"}
+2026-12-26T04:31:36.748Z  ladder: r1-direct-7: held at 7 req/s, goodput 1.0000
+2026-12-26T04:32:07.445Z  ladder: {"kind": "hold", "rep": 1, "path": "gateway", "rate_rps": 7, "seed": 6870, "segments": "hold:7:900", "dir": "holds/r1-gateway-7", "request_id_prefix": "r1-gateway-7"}
+2026-12-26T04:47:12.303Z  ladder: r1-gateway-7: held at 7 req/s, goodput 1.0000
+2026-12-26T04:47:42.993Z  ladder: {"kind": "hold", "rep": 1, "path": "direct", "rate_rps": 8, "seed": 6880, "segments": "hold:8:900", "dir": "holds/r1-direct-8", "request_id_prefix": "r1-direct-8"}
+2026-12-26T05:02:47.896Z  ladder: r1-direct-8: did not hold at 8 req/s, goodput 0.7270; goodput 0.2333 in sub-window 1 of 3; p99 TTFT 7905.512399 ms in sub-window 1 of 3 (n=2336); goodput 0.9729 in sub-window 2 of 3; p99 TTFT 2185.880923 ms in sub-window 2 of 3 (n=2291)
+2026-12-26T05:03:18.590Z  ladder: {"kind": "hold", "rep": 1, "path": "gateway", "rate_rps": 8, "seed": 6880, "segments": "hold:8:900", "dir": "holds/r1-gateway-8", "request_id_prefix": "r1-gateway-8"}
+2026-12-26T05:18:23.650Z  ladder: r1-gateway-8: did not hold at 8 req/s, goodput 0.7239; goodput 0.2243 in sub-window 1 of 3; p99 TTFT 7974.282591 ms in sub-window 1 of 3 (n=2336); goodput 0.9729 in sub-window 2 of 3; p99 TTFT 2201.790383 ms in sub-window 2 of 3 (n=2291)
+2026-12-26T05:18:54.303Z  ladder: {"kind": "cycle", "rep": 1, "path": "direct", "sat_rps": 7, "seed": 6851, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r1-direct", "request_id_prefix": "r1-direct"}
+2026-12-26T05:26:59.933Z  ladder: r1-direct: overload established; recovery 40
+2026-12-26T05:27:30.642Z  ladder: {"kind": "cycle", "rep": 1, "path": "gateway", "sat_rps": 7, "seed": 6851, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r1-gateway", "request_id_prefix": "r1-gateway"}
+2026-12-26T05:35:36.298Z  ladder: r1-gateway: overload established; recovery 40
+2026-12-26T05:36:06.996Z  ladder: {"kind": "hold", "rep": 2, "path": "gateway", "rate_rps": 7, "seed": 6970, "segments": "hold:7:900", "dir": "holds/r2-gateway-7", "request_id_prefix": "r2-gateway-7"}
+2026-12-26T05:51:11.800Z  ladder: r2-gateway-7: held at 7 req/s, goodput 1.0000
+2026-12-26T05:51:42.502Z  ladder: {"kind": "hold", "rep": 2, "path": "direct", "rate_rps": 7, "seed": 6970, "segments": "hold:7:900", "dir": "holds/r2-direct-7", "request_id_prefix": "r2-direct-7"}
+2026-12-26T06:06:47.633Z  ladder: r2-direct-7: held at 7 req/s, goodput 1.0000
+2026-12-26T06:07:18.387Z  ladder: {"kind": "hold", "rep": 2, "path": "gateway", "rate_rps": 8, "seed": 6980, "segments": "hold:8:900", "dir": "holds/r2-gateway-8", "request_id_prefix": "r2-gateway-8"}
+2026-12-26T06:22:24.685Z  ladder: r2-gateway-8: did not hold at 8 req/s, goodput 0.9913; goodput 0.9851 in sub-window 1 of 3; p99 TTFT 2087.638854 ms in sub-window 1 of 3 (n=2219)
+2026-12-26T06:22:55.941Z  ladder: {"kind": "hold", "rep": 2, "path": "direct", "rate_rps": 8, "seed": 6980, "segments": "hold:8:900", "dir": "holds/r2-direct-8", "request_id_prefix": "r2-direct-8"}
+2026-12-26T06:38:01.859Z  ladder: r2-direct-8: did not hold at 8 req/s, goodput 0.9913; goodput 0.9847 in sub-window 1 of 3; p99 TTFT 2107.419538 ms in sub-window 1 of 3 (n=2219)
+2026-12-26T06:38:31.756Z  ladder: {"kind": "cycle", "rep": 2, "path": "gateway", "sat_rps": 7, "seed": 6852, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r2-gateway", "request_id_prefix": "r2-gateway"}
+2026-12-26T06:46:38.562Z  ladder: r2-gateway: overload established; recovery 40
+2026-12-26T06:47:09.222Z  ladder: {"kind": "cycle", "rep": 2, "path": "direct", "sat_rps": 7, "seed": 6852, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r2-direct", "request_id_prefix": "r2-direct"}
+2026-12-26T06:55:15.828Z  ladder: r2-direct: overload established; recovery 40
+2026-12-26T06:55:46.577Z  ladder: every search closed and every cycle with a holding rate ran
+2026-12-26T06:55:46.600Z  ladder: r1-direct: 7 req/s held, 8 did not;r1-gateway: 7 req/s held, 8 did not;r2-direct: 7 req/s held, 8 did not;r2-gateway: 7 req/s held, 8 did not;complete;
+2026-12-26T06:55:46.605Z  scores: timeline exit 0, ladder report exit 0
+   ok   observe run: 2026-12-26T06:55:46.605Z  scores: timeline exit 0, ladder report exit 0
+06:55:58Z  [session] otel fault: images observe-8b3a513d65b4
+06:56:17Z  [session] otel fault: clearing what Argo CD deployed
+   FAIL otel fault: the NVIDIA device plugin could not be applied again
+06:57:20Z  [session] scaling gpu_single to 0
+   ok   S6 (GPU half): gpu_single at desiredSize 0 and instance(s) <instance-id>  terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu_single-20261226030442
+07:04:09Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+07:15:50Z  [session] session lease removed
+07:15:50Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+07:15:50Z  [session] evidence in <home>/workspace/temp/tmp/eks-obs/ex
+07:15:50Z  [session] 1 check(s) failed

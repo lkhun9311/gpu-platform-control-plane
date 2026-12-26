@@ -36,6 +36,7 @@ case "$tool $*" in
   "aws ecr get-login-password"*) echo password ;;
   "docker login"*) cat >/dev/null ;;
   "docker push"*) exit 0 ;;
+  "kustomize build config/nvidia-device-plugin") cat "$STUB_PLUGIN" ;;
   "kustomize build"*) echo 'apiVersion: v1' ;;
   "gh "*) echo "stub gh refuses" >&2; exit 1 ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
@@ -251,6 +252,14 @@ EOF
   chmod +x "$root/hack/otel-load-kind.sh"
 }
 
+# The plugin's manifest as kustomize renders it, in the namespace that clearing Argo CD's applications deletes.
+{
+  echo "kind: DaemonSet"
+  echo "metadata:"
+  echo "  name: nvidia-device-plugin"
+  echo "  $(grep '^namespace: ' config/nvidia-device-plugin/kustomization.yaml)"
+} >"$work/device-plugin.yaml"
+
 # check_fault_cell supplies harmless shell functions for setup and verifies the registered contract reaches timeout.
 check_fault_cell() {
   local script=$1 tag=$2 contract=$3 blocks=$4 budget=$5 root exdir body capture timeouts expected actual run_out
@@ -270,7 +279,8 @@ check_fault_cell() {
     STUB_CALLS="$root/tool.calls"
     STUB_TIMEOUT_CALLS="$timeouts"
     OTEL_CAPTURE="$capture"
-    export PATH STUB_CALLS STUB_TIMEOUT_CALLS OTEL_CAPTURE
+    STUB_PLUGIN="$work/device-plugin.yaml"
+    export PATH STUB_CALLS STUB_TIMEOUT_CALLS OTEL_CAPTURE STUB_PLUGIN
     EXDIR="$exdir"
     CLUSTER=observe-context
     GPU_DEADLINE=$(($(date +%s) + 20000))
@@ -284,7 +294,10 @@ check_fault_cell() {
     ok() { :; }
     bad() { echo "FAIL: observe_fault_cell: $*"; }
     kc() {
-      [[ " $* " == *" apply -f - "* ]] && cat >/dev/null
+      # The API server refuses an object whose namespace the clearing deleted, which is how the 2026-12-26 cell ended.
+      if [[ " $* " == *" apply -f - "* ]]; then
+        [[ "$(grep '^  namespace: ')" == "  namespace: kube-system" ]] || { echo "namespace not found" >&2; return 1; }
+      fi
       [[ " $* " == *" get nodes "* ]] && echo 1
       return 0
     }
@@ -319,6 +332,18 @@ if fault_out="$(check_fault_cell "$repo/hack/eks-gitops-session.sh" reduced "$re
   ok "reduced observe_fault_cell passes three blocks, the reduced contract, and the 3,600-second timeout"
 else
   bad "${fault_out#FAIL: }"
+fi
+
+# The session as it ran on 2026-12-26 applied the plugin to its own, deleted namespace, and that copy must fail here.
+sed "/^observe_fault_cell() {/,/^}/ s/ | sed 's[^']*kube-system[^']*'//" "$repo/hack/eks-gitops-session.sh" >"$work/plugin-mutant.sh"
+if cmp -s "$repo/hack/eks-gitops-session.sh" "$work/plugin-mutant.sh"; then
+  bad "the device plugin mutant changed nothing"
+elif fault_out="$(check_fault_cell "$work/plugin-mutant.sh" plugin-mutant "$full_fault_contract" "$full_fault_blocks" 7200)"; then
+  bad "a device plugin applied to the deleted namespace still passed"
+elif [[ "$fault_out" == *"the NVIDIA device plugin could not be applied again"* ]]; then
+  ok "a device plugin applied to the deleted namespace is reported"
+else
+  bad "the device plugin mutant failed for another reason: $fault_out"
 fi
 
 # The ladder must end when the engine never drains, and it must still write its report.

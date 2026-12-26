@@ -1,0 +1,7 @@
+VALID
+order1/idle: util p50 0.0, power p50 58.721 W, kv p50 0.0, waiting max 0.0
+order1/steady: util p50 93.0, power p50 188.587 W, kv p50 0.0111083984375, waiting max 1.0
+order1/burst: util p50 95.0, power p50 236.374 W, kv p50 0.0914306640625, waiting max 35.0
+order2/idle: util p50 0.0, power p50 58.87 W, kv p50 0.0, waiting max 0.0
+order2/burst: util p50 95.0, power p50 233.696 W, kv p50 0.0819091796875, waiting max 42.0
+order2/steady: util p50 93.0, power p50 188.746 W, kv p50 0.010498046875, waiting max 1.0

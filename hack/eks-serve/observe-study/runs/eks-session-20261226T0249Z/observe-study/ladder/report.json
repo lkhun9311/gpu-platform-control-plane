@@ -1,0 +1,780 @@
+{
+ "complete": true,
+ "contract": "gateway-sustained-capacity-v1",
+ "invalid": [],
+ "paired": [
+  {
+   "direct": {
+    "goodput": 1.0,
+    "held": true,
+    "ttft": {
+     "n": 5074,
+     "p50": 146.915075,
+     "p90": 229.946325,
+     "p99": 377.480508
+    }
+   },
+   "gateway": {
+    "goodput": 1.0,
+    "held": true,
+    "ttft": {
+     "n": 5074,
+     "p50": 147.862541,
+     "p90": 231.663018,
+     "p99": 382.567884
+    }
+   },
+   "rate_rps": 6,
+   "rep": 1
+  },
+  {
+   "direct": {
+    "goodput": 1.0,
+    "held": true,
+    "ttft": {
+     "n": 5981,
+     "p50": 163.786855,
+     "p90": 275.218495,
+     "p99": 524.634158
+    }
+   },
+   "gateway": {
+    "goodput": 1.0,
+    "held": true,
+    "ttft": {
+     "n": 5981,
+     "p50": 165.747406,
+     "p90": 277.171503,
+     "p99": 527.350991
+    }
+   },
+   "rate_rps": 7,
+   "rep": 1
+  },
+  {
+   "direct": {
+    "goodput": 0.7269808842842551,
+    "held": false,
+    "ttft": {
+     "n": 6853,
+     "p50": 442.507275,
+     "p90": 3737.40902,
+     "p99": 7495.032078
+    }
+   },
+   "gateway": {
+    "goodput": 0.723916532905297,
+    "held": false,
+    "ttft": {
+     "n": 6853,
+     "p50": 453.799034,
+     "p90": 3754.477561,
+     "p99": 7561.438524
+    }
+   },
+   "rate_rps": 8,
+   "rep": 1
+  },
+  {
+   "direct": {
+    "goodput": 1.0,
+    "held": true,
+    "ttft": {
+     "n": 5856,
+     "p50": 160.917152,
+     "p90": 266.897477,
+     "p99": 423.000735
+    }
+   },
+   "gateway": {
+    "goodput": 1.0,
+    "held": true,
+    "ttft": {
+     "n": 5856,
+     "p50": 163.172494,
+     "p90": 269.48145,
+     "p99": 430.916988
+    }
+   },
+   "rate_rps": 7,
+   "rep": 2
+  },
+  {
+   "direct": {
+    "goodput": 0.9912925987089025,
+    "held": false,
+    "ttft": {
+     "n": 6661,
+     "p50": 219.378652,
+     "p90": 950.816514,
+     "p99": 1956.0481
+    }
+   },
+   "gateway": {
+    "goodput": 0.9912925987089025,
+    "held": false,
+    "ttft": {
+     "n": 6661,
+     "p50": 223.232747,
+     "p90": 949.405183,
+     "p99": 1934.232563
+    }
+   },
+   "rate_rps": 8,
+   "rep": 2
+  }
+ ],
+ "paths": {
+  "r1-direct": {
+   "cycle": {
+    "baseline": {
+     "ledger": {
+      "completed": 222,
+      "cross": {
+       "200/done": 222
+      },
+      "failed": 0,
+      "planned": 222,
+      "rejected": 0,
+      "sent": 222,
+      "unsent": 0,
+      "usage_unknown": 0
+     },
+     "ttft": {
+      "n": 222,
+      "p50": 96.161497,
+      "p90": 130.599384,
+      "p99": 144.175989
+     }
+    },
+    "dir": "r1-direct",
+    "overload": "established",
+    "overload_goodput": 0.18248945147679324,
+    "overload_ledger": {
+     "completed": 948,
+     "cross": {
+      "200/done": 948
+     },
+     "failed": 0,
+     "planned": 948,
+     "rejected": 0,
+     "sent": 948,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "overload_waiting_peak": 179.0,
+    "recovery": {
+     "limit_p90_ms": 220.89907599999998,
+     "recovered": true,
+     "recovery_s": 40,
+     "windows": [
+      {
+       "completed": 35,
+       "p90_ttft_ms": 18515.862874,
+       "sent": 35,
+       "start_s": 0,
+       "state": "not recovered"
+      },
+      {
+       "completed": 38,
+       "p90_ttft_ms": 2692.954806,
+       "sent": 38,
+       "start_s": 20,
+       "state": "not recovered"
+      },
+      {
+       "completed": 32,
+       "p90_ttft_ms": 105.630571,
+       "sent": 32,
+       "start_s": 40,
+       "state": "recovered"
+      },
+      {
+       "completed": 36,
+       "p90_ttft_ms": 146.512503,
+       "sent": 36,
+       "start_s": 60,
+       "state": "recovered"
+      },
+      {
+       "completed": 23,
+       "p90_ttft_ms": 97.813734,
+       "sent": 23,
+       "start_s": 80,
+       "state": "recovered"
+      },
+      {
+       "completed": 32,
+       "p90_ttft_ms": 106.304046,
+       "sent": 32,
+       "start_s": 100,
+       "state": "recovered"
+      },
+      {
+       "completed": 33,
+       "p90_ttft_ms": 140.766998,
+       "sent": 33,
+       "start_s": 120,
+       "state": "recovered"
+      },
+      {
+       "completed": 25,
+       "p90_ttft_ms": 103.252433,
+       "sent": 25,
+       "start_s": 140,
+       "state": "recovered"
+      },
+      {
+       "completed": 31,
+       "p90_ttft_ms": 124.575583,
+       "sent": 31,
+       "start_s": 160,
+       "state": "recovered"
+      },
+      {
+       "completed": 30,
+       "p90_ttft_ms": 137.063682,
+       "sent": 30,
+       "start_s": 180,
+       "state": "recovered"
+      },
+      {
+       "completed": 42,
+       "p90_ttft_ms": 145.809181,
+       "sent": 42,
+       "start_s": 200,
+       "state": "recovered"
+      },
+      {
+       "completed": 39,
+       "p90_ttft_ms": 147.286716,
+       "sent": 39,
+       "start_s": 220,
+       "state": "recovered"
+      }
+     ]
+    }
+   },
+   "highest_held": 7,
+   "holds": [
+    {
+     "goodput": 1.0,
+     "held": true,
+     "rate_rps": 6,
+     "reasons": [],
+     "ttft_p50_ms": 146.915075,
+     "ttft_p99_ms": 377.480508,
+     "valid": true
+    },
+    {
+     "goodput": 1.0,
+     "held": true,
+     "rate_rps": 7,
+     "reasons": [],
+     "ttft_p50_ms": 163.786855,
+     "ttft_p99_ms": 524.634158,
+     "valid": true
+    },
+    {
+     "goodput": 0.7269808842842551,
+     "held": false,
+     "rate_rps": 8,
+     "reasons": [
+      "goodput 0.2333 in sub-window 1 of 3",
+      "p99 TTFT 7905.512399 ms in sub-window 1 of 3 (n=2336)",
+      "goodput 0.9729 in sub-window 2 of 3",
+      "p99 TTFT 2185.880923 ms in sub-window 2 of 3 (n=2291)"
+     ],
+     "ttft_p50_ms": 442.507275,
+     "ttft_p99_ms": 7495.032078,
+     "valid": true
+    }
+   ],
+   "lowest_failed": 8,
+   "result": "7 req/s held, 8 did not"
+  },
+  "r1-gateway": {
+   "cycle": {
+    "baseline": {
+     "ledger": {
+      "completed": 222,
+      "cross": {
+       "200/done": 222
+      },
+      "failed": 0,
+      "planned": 222,
+      "rejected": 0,
+      "sent": 222,
+      "unsent": 0,
+      "usage_unknown": 0
+     },
+     "ttft": {
+      "n": 222,
+      "p50": 97.543907,
+      "p90": 131.466963,
+      "p99": 147.285148
+     }
+    },
+    "dir": "r1-gateway",
+    "overload": "established",
+    "overload_goodput": 0.18143459915611815,
+    "overload_ledger": {
+     "completed": 948,
+     "cross": {
+      "200/done": 948
+     },
+     "failed": 0,
+     "planned": 948,
+     "rejected": 0,
+     "sent": 948,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "overload_waiting_peak": 178.0,
+    "recovery": {
+     "limit_p90_ms": 222.2004445,
+     "recovered": true,
+     "recovery_s": 40,
+     "windows": [
+      {
+       "completed": 35,
+       "p90_ttft_ms": 18450.805591,
+       "sent": 35,
+       "start_s": 0,
+       "state": "not recovered"
+      },
+      {
+       "completed": 38,
+       "p90_ttft_ms": 2654.802907,
+       "sent": 38,
+       "start_s": 20,
+       "state": "not recovered"
+      },
+      {
+       "completed": 32,
+       "p90_ttft_ms": 105.994806,
+       "sent": 32,
+       "start_s": 40,
+       "state": "recovered"
+      },
+      {
+       "completed": 36,
+       "p90_ttft_ms": 143.960604,
+       "sent": 36,
+       "start_s": 60,
+       "state": "recovered"
+      },
+      {
+       "completed": 23,
+       "p90_ttft_ms": 101.006365,
+       "sent": 23,
+       "start_s": 80,
+       "state": "recovered"
+      },
+      {
+       "completed": 32,
+       "p90_ttft_ms": 111.616608,
+       "sent": 32,
+       "start_s": 100,
+       "state": "recovered"
+      },
+      {
+       "completed": 33,
+       "p90_ttft_ms": 137.916249,
+       "sent": 33,
+       "start_s": 120,
+       "state": "recovered"
+      },
+      {
+       "completed": 25,
+       "p90_ttft_ms": 105.422799,
+       "sent": 25,
+       "start_s": 140,
+       "state": "recovered"
+      },
+      {
+       "completed": 31,
+       "p90_ttft_ms": 123.214823,
+       "sent": 31,
+       "start_s": 160,
+       "state": "recovered"
+      },
+      {
+       "completed": 30,
+       "p90_ttft_ms": 137.625032,
+       "sent": 30,
+       "start_s": 180,
+       "state": "recovered"
+      },
+      {
+       "completed": 42,
+       "p90_ttft_ms": 149.957812,
+       "sent": 42,
+       "start_s": 200,
+       "state": "recovered"
+      },
+      {
+       "completed": 39,
+       "p90_ttft_ms": 146.015869,
+       "sent": 39,
+       "start_s": 220,
+       "state": "recovered"
+      }
+     ]
+    }
+   },
+   "highest_held": 7,
+   "holds": [
+    {
+     "goodput": 1.0,
+     "held": true,
+     "rate_rps": 6,
+     "reasons": [],
+     "ttft_p50_ms": 147.862541,
+     "ttft_p99_ms": 382.567884,
+     "valid": true
+    },
+    {
+     "goodput": 1.0,
+     "held": true,
+     "rate_rps": 7,
+     "reasons": [],
+     "ttft_p50_ms": 165.747406,
+     "ttft_p99_ms": 527.350991,
+     "valid": true
+    },
+    {
+     "goodput": 0.723916532905297,
+     "held": false,
+     "rate_rps": 8,
+     "reasons": [
+      "goodput 0.2243 in sub-window 1 of 3",
+      "p99 TTFT 7974.282591 ms in sub-window 1 of 3 (n=2336)",
+      "goodput 0.9729 in sub-window 2 of 3",
+      "p99 TTFT 2201.790383 ms in sub-window 2 of 3 (n=2291)"
+     ],
+     "ttft_p50_ms": 453.799034,
+     "ttft_p99_ms": 7561.438524,
+     "valid": true
+    }
+   ],
+   "lowest_failed": 8,
+   "result": "7 req/s held, 8 did not"
+  },
+  "r2-direct": {
+   "cycle": {
+    "baseline": {
+     "ledger": {
+      "completed": 252,
+      "cross": {
+       "200/done": 252
+      },
+      "failed": 0,
+      "planned": 252,
+      "rejected": 0,
+      "sent": 252,
+      "unsent": 0,
+      "usage_unknown": 0
+     },
+     "ttft": {
+      "n": 252,
+      "p50": 98.061371,
+      "p90": 141.151439,
+      "p99": 192.228438
+     }
+    },
+    "dir": "r2-direct",
+    "overload": "established",
+    "overload_goodput": 0.09733606557377049,
+    "overload_ledger": {
+     "completed": 976,
+     "cross": {
+      "200/done": 976
+     },
+     "failed": 0,
+     "planned": 976,
+     "rejected": 0,
+     "sent": 976,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "overload_waiting_peak": 198.0,
+    "recovery": {
+     "limit_p90_ms": 236.72715850000003,
+     "recovered": true,
+     "recovery_s": 40,
+     "windows": [
+      {
+       "completed": 31,
+       "p90_ttft_ms": 20530.200032,
+       "sent": 31,
+       "start_s": 0,
+       "state": "not recovered"
+      },
+      {
+       "completed": 22,
+       "p90_ttft_ms": 4713.184862,
+       "sent": 22,
+       "start_s": 20,
+       "state": "not recovered"
+      },
+      {
+       "completed": 33,
+       "p90_ttft_ms": 134.497536,
+       "sent": 33,
+       "start_s": 40,
+       "state": "recovered"
+      },
+      {
+       "completed": 26,
+       "p90_ttft_ms": 139.882749,
+       "sent": 26,
+       "start_s": 60,
+       "state": "recovered"
+      },
+      {
+       "completed": 41,
+       "p90_ttft_ms": 142.029099,
+       "sent": 41,
+       "start_s": 80,
+       "state": "recovered"
+      },
+      {
+       "completed": 38,
+       "p90_ttft_ms": 150.90738,
+       "sent": 38,
+       "start_s": 100,
+       "state": "recovered"
+      },
+      {
+       "completed": 44,
+       "p90_ttft_ms": 136.77369,
+       "sent": 44,
+       "start_s": 120,
+       "state": "recovered"
+      },
+      {
+       "completed": 26,
+       "p90_ttft_ms": 127.833335,
+       "sent": 26,
+       "start_s": 140,
+       "state": "recovered"
+      },
+      {
+       "completed": 41,
+       "p90_ttft_ms": 137.365295,
+       "sent": 41,
+       "start_s": 160,
+       "state": "recovered"
+      },
+      {
+       "completed": 38,
+       "p90_ttft_ms": 142.335814,
+       "sent": 38,
+       "start_s": 180,
+       "state": "recovered"
+      },
+      {
+       "completed": 43,
+       "p90_ttft_ms": 139.084965,
+       "sent": 43,
+       "start_s": 200,
+       "state": "recovered"
+      },
+      {
+       "completed": 41,
+       "p90_ttft_ms": 134.713703,
+       "sent": 41,
+       "start_s": 220,
+       "state": "recovered"
+      }
+     ]
+    }
+   },
+   "highest_held": 7,
+   "holds": [
+    {
+     "goodput": 1.0,
+     "held": true,
+     "rate_rps": 7,
+     "reasons": [],
+     "ttft_p50_ms": 160.917152,
+     "ttft_p99_ms": 423.000735,
+     "valid": true
+    },
+    {
+     "goodput": 0.9912925987089025,
+     "held": false,
+     "rate_rps": 8,
+     "reasons": [
+      "goodput 0.9847 in sub-window 1 of 3",
+      "p99 TTFT 2107.419538 ms in sub-window 1 of 3 (n=2219)"
+     ],
+     "ttft_p50_ms": 219.378652,
+     "ttft_p99_ms": 1956.0481,
+     "valid": true
+    }
+   ],
+   "lowest_failed": 8,
+   "result": "7 req/s held, 8 did not"
+  },
+  "r2-gateway": {
+   "cycle": {
+    "baseline": {
+     "ledger": {
+      "completed": 252,
+      "cross": {
+       "200/done": 252
+      },
+      "failed": 0,
+      "planned": 252,
+      "rejected": 0,
+      "sent": 252,
+      "unsent": 0,
+      "usage_unknown": 0
+     },
+     "ttft": {
+      "n": 252,
+      "p50": 100.293225,
+      "p90": 138.877813,
+      "p99": 192.006001
+     }
+    },
+    "dir": "r2-gateway",
+    "overload": "established",
+    "overload_goodput": 0.09631147540983606,
+    "overload_ledger": {
+     "completed": 976,
+     "cross": {
+      "200/done": 976
+     },
+     "failed": 0,
+     "planned": 976,
+     "rejected": 0,
+     "sent": 976,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "overload_waiting_peak": 200.0,
+    "recovery": {
+     "limit_p90_ms": 233.3167195,
+     "recovered": true,
+     "recovery_s": 40,
+     "windows": [
+      {
+       "completed": 31,
+       "p90_ttft_ms": 20636.796703,
+       "sent": 31,
+       "start_s": 0,
+       "state": "not recovered"
+      },
+      {
+       "completed": 22,
+       "p90_ttft_ms": 4818.33368,
+       "sent": 22,
+       "start_s": 20,
+       "state": "not recovered"
+      },
+      {
+       "completed": 33,
+       "p90_ttft_ms": 137.937998,
+       "sent": 33,
+       "start_s": 40,
+       "state": "recovered"
+      },
+      {
+       "completed": 26,
+       "p90_ttft_ms": 139.456087,
+       "sent": 26,
+       "start_s": 60,
+       "state": "recovered"
+      },
+      {
+       "completed": 41,
+       "p90_ttft_ms": 139.804925,
+       "sent": 41,
+       "start_s": 80,
+       "state": "recovered"
+      },
+      {
+       "completed": 38,
+       "p90_ttft_ms": 153.954166,
+       "sent": 38,
+       "start_s": 100,
+       "state": "recovered"
+      },
+      {
+       "completed": 44,
+       "p90_ttft_ms": 140.907552,
+       "sent": 44,
+       "start_s": 120,
+       "state": "recovered"
+      },
+      {
+       "completed": 26,
+       "p90_ttft_ms": 127.079265,
+       "sent": 26,
+       "start_s": 140,
+       "state": "recovered"
+      },
+      {
+       "completed": 41,
+       "p90_ttft_ms": 150.490126,
+       "sent": 41,
+       "start_s": 160,
+       "state": "recovered"
+      },
+      {
+       "completed": 38,
+       "p90_ttft_ms": 145.017146,
+       "sent": 38,
+       "start_s": 180,
+       "state": "recovered"
+      },
+      {
+       "completed": 43,
+       "p90_ttft_ms": 142.88778,
+       "sent": 43,
+       "start_s": 200,
+       "state": "recovered"
+      },
+      {
+       "completed": 41,
+       "p90_ttft_ms": 146.607893,
+       "sent": 41,
+       "start_s": 220,
+       "state": "recovered"
+      }
+     ]
+    }
+   },
+   "highest_held": 7,
+   "holds": [
+    {
+     "goodput": 1.0,
+     "held": true,
+     "rate_rps": 7,
+     "reasons": [],
+     "ttft_p50_ms": 163.172494,
+     "ttft_p99_ms": 430.916988,
+     "valid": true
+    },
+    {
+     "goodput": 0.9912925987089025,
+     "held": false,
+     "rate_rps": 8,
+     "reasons": [
+      "goodput 0.9851 in sub-window 1 of 3",
+      "p99 TTFT 2087.638854 ms in sub-window 1 of 3 (n=2219)"
+     ],
+     "ttft_p50_ms": 223.232747,
+     "ttft_p99_ms": 1934.232563,
+     "valid": true
+    }
+   ],
+   "lowest_failed": 8,
+   "result": "7 req/s held, 8 did not"
+  }
+ },
+ "repetitions_are": "within one session on one engine, not independent sessions"
+}

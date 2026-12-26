@@ -1,0 +1,38 @@
+{
+  "contract": "gateway-sustained-capacity-v1",
+  "seed": 6851,
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "outputTokens": 128,
+  "timeoutS": 60,
+  "poolSize": 199,
+  "segments": [
+    {
+      "name": "baseline",
+      "rateRps": 1.75,
+      "durationS": 150,
+      "startMs": 0,
+      "endMs": 150000,
+      "planned": 235
+    },
+    {
+      "name": "overload",
+      "rateRps": 10.5,
+      "durationS": 90,
+      "startMs": 150000,
+      "endMs": 240000,
+      "planned": 948
+    },
+    {
+      "name": "recovery",
+      "rateRps": 1.75,
+      "durationS": 240,
+      "startMs": 240000,
+      "endMs": 480000,
+      "planned": 396
+    }
+  ],
+  "startedUtc": "2026-12-26T05:27:32.055225837Z",
+  "endedUtc": "2026-12-26T05:35:33.347824671Z",
+  "rows": 1579,
+  "reconciled": true
+}

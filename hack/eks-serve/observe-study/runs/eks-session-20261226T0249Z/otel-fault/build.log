@@ -1,0 +1,288 @@
+
+WARNING! Your credentials are stored unencrypted in '<home>/.docker/config.json'.
+Configure a credential helper to remove this warning. See
+https://docs.docker.com/go/credential-store/
+
+Login Succeeded
+docker build -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:observe-8b3a513d65b4 .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.61kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#3 DONE 1.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#5 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 15.35kB done
+#7 DONE 0.0s
+
+#8 [builder 4/7] COPY go.sum go.sum
+#8 CACHED
+
+#9 [builder 5/7] RUN go mod download
+#9 CACHED
+
+#10 [builder 6/7] COPY . .
+#10 CACHED
+
+#11 [builder 3/7] COPY go.mod go.mod
+#11 CACHED
+
+#12 [builder 2/7] WORKDIR /workspace
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/manager .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:c42fb5607e67c7e21ec6a32c256c8ffb1b43bf3447b66b8be3fb084f4c8ca8c5 done
+#15 exporting config sha256:49a196f3c9703e4576c4df3cf7998d1ad7214c2934ce87f9422bb4c0c5b13cdb done
+#15 exporting attestation manifest sha256:3c03cdd13d4dc4c95a5480d5e0ae252fa6324476b332ab827178d94eadaf6a75 0.1s done
+#15 exporting manifest list sha256:90145c01e018a2da3cd08b6c73531e7bee16f84552dc59d7cf5bf5d9517cbb59
+#15 exporting manifest list sha256:90145c01e018a2da3cd08b6c73531e7bee16f84552dc59d7cf5bf5d9517cbb59 0.0s done
+#15 naming to <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:observe-8b3a513d65b4 done
+#15 unpacking to <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:observe-8b3a513d65b4 0.0s done
+#15 DONE 0.2s
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller]
+d6b1b89eccac: Waiting
+777e9d0975e4: Waiting
+dd64bf2dd177: Waiting
+fc4330146a1c: Waiting
+47022ed985f7: Waiting
+52630fc75a18: Waiting
+2780920e5dbf: Waiting
+8d5b9d904031: Waiting
+7c12895b777b: Waiting
+3214acf345c0: Waiting
+c172f21841df: Waiting
+f9d1d73b4f1b: Waiting
+b839dfae01f6: Waiting
+c3c9c2f21e6c: Waiting
+ec1b04bf2eb2: Waiting
+fc4330146a1c: Layer already exists
+47022ed985f7: Layer already exists
+52630fc75a18: Layer already exists
+2780920e5dbf: Layer already exists
+8d5b9d904031: Waiting
+7c12895b777b: Layer already exists
+3214acf345c0: Layer already exists
+c172f21841df: Layer already exists
+f9d1d73b4f1b: Waiting
+b839dfae01f6: Layer already exists
+c3c9c2f21e6c: Layer already exists
+ec1b04bf2eb2: Layer already exists
+d6b1b89eccac: Layer already exists
+777e9d0975e4: Layer already exists
+dd64bf2dd177: Layer already exists
+8d5b9d904031: Pushed
+f9d1d73b4f1b: Pushed
+observe-8b3a513d65b4: digest: sha256:90145c01e018a2da3cd08b6c73531e7bee16f84552dc59d7cf5bf5d9517cbb59 size: 856
+docker build -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:observe-8b3a513d65b4 -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#6 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 15.35kB done
+#5 DONE 0.0s
+
+#8 [builder 3/7] COPY go.mod go.mod
+#8 CACHED
+
+#9 [builder 6/7] COPY . .
+#9 CACHED
+
+#10 [builder 4/7] COPY go.sum go.sum
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 5/7] RUN go mod download
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:ce3875ce941672d3edbb73e08a929447ba7d81b8e7e402f486dfb0352953bf70 done
+#15 exporting config sha256:c658bbfcc99a96422d606637f07e4e6cad1d96eb97dfc2db1544ceee6ef5ac21 done
+#15 exporting attestation manifest sha256:b680f8b43593911c47da17cb4d196f6450e1c3ddb794b87690824bfe6fb3c872 0.1s done
+#15 exporting manifest list sha256:9efa1a21e2feb7eeabcc7d99eeaad2155a2ebca1277e747aadcada2624117afb 0.0s done
+#15 naming to <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:observe-8b3a513d65b4 done
+#15 unpacking to <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:observe-8b3a513d65b4 0.0s done
+#15 DONE 0.1s
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway]
+c172f21841df: Waiting
+ec1b04bf2eb2: Waiting
+c3c9c2f21e6c: Waiting
+20953627bed8: Waiting
+643d356c46bc: Waiting
+dd64bf2dd177: Waiting
+52630fc75a18: Waiting
+777e9d0975e4: Waiting
+47022ed985f7: Waiting
+3214acf345c0: Waiting
+7c12895b777b: Waiting
+2780920e5dbf: Waiting
+b839dfae01f6: Waiting
+d6b1b89eccac: Waiting
+fc4330146a1c: Waiting
+2780920e5dbf: Layer already exists
+b839dfae01f6: Layer already exists
+d6b1b89eccac: Layer already exists
+fc4330146a1c: Layer already exists
+c172f21841df: Layer already exists
+ec1b04bf2eb2: Layer already exists
+c3c9c2f21e6c: Layer already exists
+20953627bed8: Waiting
+643d356c46bc: Waiting
+dd64bf2dd177: Layer already exists
+52630fc75a18: Layer already exists
+777e9d0975e4: Layer already exists
+47022ed985f7: Layer already exists
+3214acf345c0: Layer already exists
+7c12895b777b: Layer already exists
+20953627bed8: Pushed
+643d356c46bc: Pushed
+observe-8b3a513d65b4: digest: sha256:9efa1a21e2feb7eeabcc7d99eeaad2155a2ebca1277e747aadcada2624117afb size: 856
+docker build -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:observe-8b3a513d65b4 -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#2 DONE 0.1s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#5 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
+#5 DONE 0.1s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#6 DONE 0.1s
+
+#7 [internal] load build context
+#7 transferring context: 15.35kB done
+#7 DONE 0.0s
+
+#8 [builder 4/7] COPY go.sum go.sum
+#8 CACHED
+
+#9 [builder 5/7] RUN go mod download
+#9 CACHED
+
+#10 [builder 6/7] COPY . .
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#12 CACHED
+
+#13 [builder 3/7] COPY go.mod go.mod
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:44b2a8b6efcce64506edc28cd1735395c1594a603efa0bb0c4c17b0614a7033f done
+#15 exporting config sha256:ba305d96ff5baa009df1fa8d6bb448b822e39b0f3e4c6e1aa3d88202fbb61d20 done
+#15 exporting attestation manifest sha256:938ac4754032ec74c4114e569be91f08e0296141d1d723bf8c3ba272114631a1 0.1s done
+#15 exporting manifest list sha256:350938fa43693f32f5a58cacebd4a58ee20b59ec4da921bbbe4b0784310b78ae
+#15 exporting manifest list sha256:350938fa43693f32f5a58cacebd4a58ee20b59ec4da921bbbe4b0784310b78ae 0.0s done
+#15 naming to <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:observe-8b3a513d65b4 done
+#15 unpacking to <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:observe-8b3a513d65b4 0.0s done
+#15 DONE 0.2s
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness]
+47022ed985f7: Waiting
+3214acf345c0: Waiting
+c3c9c2f21e6c: Waiting
+b65c45cff5c9: Waiting
+c172f21841df: Waiting
+777e9d0975e4: Waiting
+d6b1b89eccac: Waiting
+52630fc75a18: Waiting
+ec1b04bf2eb2: Layer already exists
+fc4330146a1c: Waiting
+2780920e5dbf: Waiting
+b839dfae01f6: Waiting
+fb289433a274: Waiting
+7c12895b777b: Layer already exists
+dd64bf2dd177: Waiting
+3214acf345c0: Layer already exists
+c3c9c2f21e6c: Layer already exists
+b65c45cff5c9: Waiting
+c172f21841df: Layer already exists
+777e9d0975e4: Layer already exists
+d6b1b89eccac: Layer already exists
+52630fc75a18: Layer already exists
+fc4330146a1c: Layer already exists
+2780920e5dbf: Layer already exists
+b839dfae01f6: Layer already exists
+fb289433a274: Waiting
+dd64bf2dd177: Layer already exists
+47022ed985f7: Layer already exists
+fb289433a274: Pushed
+b65c45cff5c9: Pushed
+observe-8b3a513d65b4: digest: sha256:350938fa43693f32f5a58cacebd4a58ee20b59ec4da921bbbe4b0784310b78ae size: 856
