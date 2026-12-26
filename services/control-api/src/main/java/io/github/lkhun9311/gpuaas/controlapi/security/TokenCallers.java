@@ -21,6 +21,7 @@ import java.net.URL;
 import java.nio.file.Path;
 import java.text.ParseException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,6 +39,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
@@ -203,13 +207,28 @@ public class TokenCallers {
         // Nimbus checks times with a tolerance of its own; the validators below are the one place that decides.
         processor.setJWTClaimsSetVerifier((claims, context) -> {});
         NimbusJwtDecoder decoder = new NimbusJwtDecoder(processor);
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+        List<OAuth2TokenValidator<Jwt>> checks = new ArrayList<>(List.of(
                 new JwtTimestampValidator(CLOCK_SKEW),
                 // The timestamp validator accepts a token that carries no expiry, which would be good for ever.
                 new JwtClaimValidator<>("exp", Objects::nonNull),
                 new JwtIssuerValidator(i.issuer()),
                 new JwtAudienceValidator(i.audience())));
+        if (i.kind() == CallerKind.PERSON) {
+            checks.add(jwt -> madeFor(i.audience(), jwt) ? OAuth2TokenValidatorResult.success()
+                    : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "the token was not made for this client alone", null)));
+        }
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(checks));
         return decoder;
+    }
+
+    /**
+     * Whether a sign-in token was made for this client and no other, as OpenID Connect asks (Core, "ID Token Validation").
+     * A token of several audiences can be presented here by each of them, and {@code azp} says which client asked for it.
+     * It is asked of people's tokens only, because an apiserver or a CI platform has no client and writes no {@code azp}.
+     */
+    private static boolean madeFor(String client, Jwt jwt) {
+        Object party = jwt.getClaims().get("azp");
+        return party == null ? jwt.getAudience().size() == 1 : client.equals(party);
     }
 
     private static JWKSource<SecurityContext> keys(TokenProperties.Issuer i, ResourceRetriever fetch) {

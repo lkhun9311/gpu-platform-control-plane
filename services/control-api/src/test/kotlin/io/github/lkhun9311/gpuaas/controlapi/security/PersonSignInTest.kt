@@ -93,6 +93,18 @@ class PersonSignInTest : PostgresTest() {
         assertThat(answer("/api/v1/me", "not-a-token").first).isEqualTo(401)
     }
 
+    /** A token of several recipients, or one made for another client, can be presented here by whoever else got it. */
+    @Test
+    fun aTokenIsTakenFromTheConsolesClientOnly() {
+        val shared = listOf("another-client", TestIssuer.PEOPLE_AUDIENCE)
+        assertThat(spoiled { audience(shared) }).describedAs("several audiences").isEqualTo(401)
+        assertThat(spoiled { audience(shared).claim("azp", "another-client") }).isEqualTo(401)
+        assertThat(spoiled { claim("azp", "another-client") }).describedAs("made for another client").isEqualTo(401)
+        assertThat(spoiled { claim("azp", 7) }).describedAs("an azp that is no client ID").isEqualTo(401)
+        assertThat(spoiled { audience(shared).claim("azp", TestIssuer.PEOPLE_AUDIENCE) }).isEqualTo(200)
+        assertThat(spoiled { claim("azp", TestIssuer.PEOPLE_AUDIENCE) }).isEqualTo(200)
+    }
+
     /** REST issues keys and gRPC does not, so the release pipeline's token must not work here. */
     @Test
     fun aPipelineAndAWorkloadAreNoCallersOfThisPort() {

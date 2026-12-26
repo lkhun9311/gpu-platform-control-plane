@@ -225,7 +225,8 @@ fails on the base.
 - A key an issuer withdraws is still accepted for up to 5 minutes when it is fetched, and at once when it is a file.
 - A ServiceAccount's token stays good until it expires after its Pod or the account is deleted, because only the
   apiserver that signed it knows; the 1 hour of billing's token bounds that.
-- A token that names several audiences is accepted when this API's is one of them, so its other recipients could replay it.
+- A workload's or pipeline's token that names several audiences is accepted when this API's is one of them, so its other
+  recipients could replay it; a person's is refused (`2026-12-26-console-oidc-sign-in-design.md`).
 - A call refused before it has a caller is logged and not written to the audit log.
 - Fetching keys over https is tested with a stand-in for the network, and no public issuer has been called.
 - The REST port still authenticates by password over plaintext; tokens there belong to the console's sign-in (#903).

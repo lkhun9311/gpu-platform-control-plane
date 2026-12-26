@@ -16,6 +16,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -33,6 +35,9 @@ class PersonTokenFilter extends OncePerRequestFilter {
     private static final String SCHEME = "Bearer ";
 
     private final TokenCallers tokens;
+
+    /** On the request alone, as the Basic filter keeps it, so no session is made. */
+    private final SecurityContextRepository contexts = new RequestAttributeSecurityContextRepository();
 
     PersonTokenFilter(TokenCallers tokens) {
         this.tokens = tokens;
@@ -66,6 +71,9 @@ class PersonTokenFilter extends OncePerRequestFilter {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(caller, null, caller.getAuthorities()));
         SecurityContextHolder.setContext(context);
+        // A failure is answered by a second dispatch that this filter does not see.
+        // Without the saved caller that dispatch would be anonymous, and an outage would be told as a 401.
+        contexts.saveContext(context, request, response);
         chain.doFilter(request, response);
     }
 }

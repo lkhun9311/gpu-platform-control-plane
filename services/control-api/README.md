@@ -226,6 +226,8 @@ Pin `repository_id` for a pipeline too, because a repository made anew under an 
 
 - The signature (RS256 or ES256), issuer, audience and expiry are checked; a token that fails any of them, or carries no
   expiry, ends the call `UNAUTHENTICATED`, and the log says which check failed.
+- A `PERSON` token must also be made for the configured client alone: an `azp`, when there is one, is that client ID, and
+  without one the token has a single audience.
 - A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`.
   The log names its issuer, and its subject only for a `WORKLOAD`; no token, person or email address is logged.
 - `UNAVAILABLE` means the issuer's keys could not be read, or were read too recently to be read again for a key ID they
@@ -301,7 +303,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-352 tests: `PermissionTest` (36), `PersonSignInTest` (7, a person's token on the REST port), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+354 tests: `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
