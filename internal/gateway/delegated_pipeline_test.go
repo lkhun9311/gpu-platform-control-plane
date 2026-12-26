@@ -463,7 +463,7 @@ var _ = Describe("delegated traffic", func() {
 			return nil, &net.OpError{Op: "dial", Err: fmt.Errorf("refused")}
 		}
 		rr := send()
-		Expect(rr.Code).To(Equal(http.StatusBadGateway), rr.Body.String())
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
 		nobodyServed()
 	})
 

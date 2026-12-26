@@ -36,7 +36,7 @@ const (
 	grantEndedMessage = "the deployment this request was admitted to changed before the request was sent, and it is sent to no other; send it again"
 )
 
-// grantEndedError is a request that is opened nowhere, because the deployment it was admitted to is no longer what it was.
+// grantEndedError is a request the gateway does not open, because the deployment it would go to, or the first one, is no longer what it was admitted to.
 type grantEndedError struct{ why error }
 
 func (e *grantEndedError) Error() string { return codeGrantEnded + ": " + e.why.Error() }
@@ -106,7 +106,12 @@ func (s *Server) mayOpen(ctx context.Context, g *grant, to *BackendRef) error {
 	if i == 0 {
 		return nil
 	}
-	return s.unchanged(ctx, g.may[i])
+	if err := s.unchanged(ctx, g.may[i]); err != nil {
+		// Refused by the gateway and not by that deployment, so it is answered as such and counted as nobody's failure.
+		// The grant itself stands, because what was charged has not changed.
+		return &grantEndedError{err}
+	}
+	return nil
 }
 
 // unchanged reports whether a deployment is not what the snapshot of it says.

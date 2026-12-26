@@ -360,7 +360,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		Expect(code).To(Equal(http.StatusOK), got)
 	})
 
-	// Mutation that turns this red: leave the model out of the look after admission.
+	// Mutations that turn this red: leave the model out of the look after admission, and pass a fallback's change on as an upstream error.
 	It("sends nothing to a deployment that serves another model by then, as the first or as a fallback", func() {
 		rename := func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }
 		first, second := startEngine("first"), startEngine("second")
@@ -380,8 +380,12 @@ var _ = Describe("an engine behind mutual TLS", func() {
 			}
 			return dial(ctx, network, addr)
 		}
+		failures := upstreamErrors.WithLabelValues(testTenant, testModel)
+		before := testutil.ToFloat64(failures)
 		code, got = send(s)
-		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(testutil.ToFloat64(failures)-before).To(BeNumerically("==", 1), "the fallback is blamed for a request it never got")
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(second.hits()).To(BeEmpty())
 	})
 
@@ -477,7 +481,8 @@ var _ = Describe("an engine behind mutual TLS", func() {
 			return dial(ctx, network, addr)
 		}
 		code, got = send(s)
-		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(codeGrantEnded))
 		Expect(second.hits()).To(BeEmpty())
 	})
 
