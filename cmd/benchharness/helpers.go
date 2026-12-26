@@ -721,6 +721,7 @@ func stubServe(args []string) error {
 	// that report from the `non-default args:` line and the `Iteration(` lines; a stub that printed neither
 	// could only rehearse the refusal, never the path.
 	port := fs.Int("port", 0, "vLLM's port flag; when set it overrides --addr and the vLLM-style non-default args line is printed")
+	host := fs.String("host", "", "vLLM's host flag; the address to listen on in place of --addr's, which the controller passes to an engine behind mutual TLS")
 	noAsync := fs.Bool("no-async-scheduling", false, "vLLM's flag; reported as async_scheduling False")
 	iterDetails := fs.Bool("enable-logging-iteration-details", false, "vLLM's flag; one Iteration( line per stub step")
 	// Session 3 pins the model and tokenizer revision on the engine's command line and refuses a cell whose engine does
@@ -766,6 +767,14 @@ func stubServe(args []string) error {
 			line = strings.TrimSuffix(line, "}") + ", 'enable_prefix_caching': True}"
 		}
 		fmt.Println(stubWithRevisions(line, *revision, *tokenizerRevision))
+	}
+
+	if *host != "" {
+		_, p, err := net.SplitHostPort(*addr)
+		if err != nil {
+			return fmt.Errorf("--host cannot replace the address of %q: %w", *addr, err)
+		}
+		*addr = net.JoinHostPort(*host, p)
 	}
 
 	profile := stubProfile{
