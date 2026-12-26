@@ -142,7 +142,7 @@ service ModelReleaseService {
 
   // Sends the rollout status of one generation each time it changes, and ends after READY or FAILED for it.
   // READY needs more than the controller's Ready: every serving replica, asked through the gateway with the tenant's own
-  // key, must answer with this release.
+  // key, must answer with this release, and the gateway must be sending the deployment's requests on.
   // Until then a Ready rollout is SERVED_MISMATCH or UNVERIFIED, and `served` says which replica and why.
   // Without tenant_api_key, or on a server with no gateway configured, the check can never run, so the stream ends after
   // UNVERIFIED.
@@ -254,7 +254,8 @@ enum RolloutState {
   // Phase Ready, and a replica that answers requests serves something else; RolloutStatus.served names it.
   // The stream goes on, because an old replica can still be on its way out.
   ROLLOUT_STATE_SERVED_MISMATCH = 6;
-  // Phase Ready, and what is served could not be established, which is neither READY nor a mismatch.
+  // Phase Ready, and what is served could not be established, or the gateway refuses the deployment's requests because its
+  // endpoint picker cannot be asked; this is neither READY nor a mismatch.
   // The stream goes on while a later check could succeed, and ends after it when none can.
   ROLLOUT_STATE_UNVERIFIED = 7;
 }
@@ -285,7 +286,7 @@ message RolloutStatus {
 
 // What the replicas behind the gateway serve, compared with the release.
 message ServedRevision {
-  // Why the state is not READY, naming each replica at fault; empty when it is READY.
+  // Why the state is not READY, naming each replica at fault and why the gateway refuses requests, if it does; empty when it is READY.
   string reason = 1;
   // Every replica that was asked; empty when none was.
   repeated ServedReplica replicas = 2;

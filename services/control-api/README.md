@@ -146,7 +146,10 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   The stream reports `READY` only after every serving replica, asked through the gateway with the tenant's own key,
   answered with the release; a replica that serves something else keeps it at `SERVED_MISMATCH` and is named, and a
   check that could not run is `UNVERIFIED`.
-  It needs `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` (the gateway's tenant-facing URL) on the server and `tenant_api_key` in
+  It is `UNVERIFIED` as well, with the gateway's reason, while the gateway refuses the deployment's requests because its
+  endpoint picker has no ready Pod or is held by something else, although every replica serves the release.
+  Gateway and control API are upgraded together, because the answer between them is read whole.
+  The check needs `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` (the gateway's tenant-facing URL) on the server and `tenant_api_key` in
   the request, and without either the stream ends `UNVERIFIED`; set both before upgrading a pipeline that waits for
   `READY`.
   Use an `https` URL where others can read the network to the gateway, because the key crosses it; the server warns at
@@ -315,7 +318,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-463 tests: `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+464 tests: `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
@@ -327,7 +330,7 @@ release, operation IDs over restarts and two replicas, and how long they are rem
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
 `EngineCommandLineTest` (36, which model, revision and served name a container was started with, and the lines nobody can
-read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (31, a
+read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (32, a
 rollout that is `READY` only once every replica serves the release),
 `KubernetesAdaptersTest` (10, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
 the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (9, the rehearsal client's own

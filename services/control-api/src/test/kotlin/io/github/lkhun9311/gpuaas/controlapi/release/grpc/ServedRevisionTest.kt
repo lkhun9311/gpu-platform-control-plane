@@ -105,7 +105,8 @@ class ServedRevisionTest : PostgresTest() {
             val o = cluster.get()
             val body = mutableMapOf<String, Any?>(
                 "namespace" to "serving-a", "name" to "chat", "uid" to o.metadata.uid, "generation" to o.metadata.generation,
-                "model" to "chat", "complete" to true, "replicas" to replicas.values.toList(),
+                "model" to "chat", "complete" to true, "refusal" to "",
+                "replicas" to replicas.values.toList(),
             )
             answer(body)
             val bytes = raw(ObjectMapper().writeValueAsString(body)).toByteArray()
@@ -446,6 +447,25 @@ class ServedRevisionTest : PostgresTest() {
         unverified("the gateway did not answer")
     }
 
+    /** Every replica serves the release, and no request reaches one, because the endpoint picker is not there. */
+    @Test
+    fun aDeploymentWhoseRequestsTheGatewayRefusesIsNotReady() {
+        val refusal = "endpoint_picker_unavailable: the endpoint picker chat-epp has no ready Pod"
+        answer = { it["refusal"] = refusal }
+        val e = follow()
+        assertKeptOut(e, RolloutState.ROLLOUT_STATE_UNVERIFIED, "the gateway refuses requests to this deployment ($refusal)")
+        assertThat(e.last.served.replicasList.map { it.matches }).containsExactly(true, true)
+
+        replica("chat-b", artifact = OLD)
+        val old = follow()
+        assertKeptOut(old, RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves $OLD")
+        assertThat(old.last.served.reason).contains(refusal)
+
+        replica("chat-b")
+        onAsk = { answer = {} }
+        assertThat(follow().states.last()).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
+    }
+
     /** Whatever the answer says beside what is read, or leaves out, is not passed over. */
     @Test
     fun anAnswerThatIsNotReadWholeIsUnverified() {
@@ -456,6 +476,8 @@ class ServedRevisionTest : PostgresTest() {
         unverified("could not be read")
         raw = { it }
         answer = { it["warning"] = "x" }
+        unverified("another version")
+        answer = { it.remove("refusal") }
         unverified("another version")
         answer = {}
         replicas["chat-b"]!!["stale"] = true
@@ -483,9 +505,9 @@ class ServedRevisionTest : PostgresTest() {
         val replica = replicas["chat-a"]!!
         val body = mutableMapOf<String, Any?>(
             "namespace" to "serving-a", "name" to "chat", "uid" to "u", "generation" to 1, "model" to "chat", "complete" to true,
-            "replicas" to listOf(replica),
+            "refusal" to "", "replicas" to listOf(replica),
         )
-        for (f in listOf("namespace", "name", "uid", "model")) refused(f, body) { it is String }
+        for (f in listOf("namespace", "name", "uid", "model", "refusal")) refused(f, body) { it is String }
         refused("generation", body) { it is Int }
         refused("complete", body) { it is Boolean }
         refused("replicas", body) { it is List<*> }

@@ -83,7 +83,10 @@ type ServedRevision struct {
 	Generation int64  `json:"generation"`
 	Model      string `json:"model"`
 	// Complete is false when some replica was not asked, or when the slices belong to more than one Service.
-	Complete bool            `json:"complete"`
+	Complete bool `json:"complete"`
+	// Refusal is why the gateway refuses chat requests to the deployment now, or empty when it sends them on.
+	// It is always sent, so a gateway that cannot say it is not read as one that refuses nothing.
+	Refusal  string          `json:"refusal"`
 	Replicas []ServedReplica `json:"replicas"`
 }
 
@@ -259,6 +262,13 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid && o.addr == e.addr }) {
 			answer.Complete = false
 		}
+	}
+	// Engines that answer here serve nobody while a request is refused before it reaches one.
+	// Asked last, so a picker lost while the engines answered counts.
+	if _, refused := s.pickerFor(ctx, d.Namespace, d.Name, nil); refused != nil {
+		// Without the cause, which is for the log and can name an address.
+		log.FromContext(ctx).Info("the deployment's picker refuses requests", "deployment", d.Name, "error", refused.Error())
+		answer.Refusal = refused.code + ": " + refused.msg
 	}
 	return answer, nil
 }

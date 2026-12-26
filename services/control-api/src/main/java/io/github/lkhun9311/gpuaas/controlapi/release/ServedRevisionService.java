@@ -110,6 +110,12 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             reasons.add("the gateway reached " + distinct + " replica(s) and cannot show that they are all; the controller counts "
                     + at.readyReplicas() + " ready");
         }
+        // Replicas that all serve the release serve nobody while the gateway refuses the requests to them.
+        // It takes nothing from what a replica said, so a mismatch stays one.
+        if (!answer.refusal().isEmpty()) {
+            worst = worst == Verdict.MISMATCH ? worst : Verdict.UNVERIFIED;
+            reasons.add("the gateway refuses requests to this deployment (" + answer.refusal() + ")");
+        }
         return new ServedCheck(worst, String.join("; ", reasons), true, List.copyOf(replicas));
     }
 

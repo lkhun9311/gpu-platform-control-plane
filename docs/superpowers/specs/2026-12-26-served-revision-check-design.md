@@ -30,6 +30,7 @@ with the release.
 | Every replica agrees, and there are as many as the controller counts | `READY` | ends |
 | A replica serves something else | `SERVED_MISMATCH`, naming it | goes on, because an old replica can be on its way out |
 | The check could not run, or did not cover every replica | `UNVERIFIED`, saying why | goes on |
+| Every replica agrees, and the gateway refuses the deployment's requests | `UNVERIFIED`, with the gateway's reason | goes on |
 | No key in the request, or no gateway configured | `UNVERIFIED` | ends, because no retry can help |
 
 A state that lasts ends at the stream's cap with `DEADLINE_EXCEEDED`, as an unfinished rollout always did.
@@ -51,6 +52,12 @@ the release out of `READY` until it is gone.
 
 A deployment that no request can reach is not found, by the rules a chat request follows: the attempt cap, HoldCap, the
 endpoint picker, the routing policy and the shared-store refusal.
+
+A delegated deployment whose picker has no ready Pod, or whose picker's name something else holds, is found, and its
+requests are refused with 503.
+The route asks `pickerFor`, the function the chat path asks before each question to a picker, and returns its reason as
+`refusal`.
+What each replica said stays in the answer, and only the deployment's verdict changes.
 
 The bounds are settings and not measurements: 64 replicas per check, 16 at a time, 2 s each, 8 s in all, 16 checks at once
 per gateway and one per tenant.
@@ -197,6 +204,8 @@ That is on purpose, and it is the one change an existing client notices.
 - An engine that does not answer `/v1/models`, or answers it as SGLang does, never reaches `READY`.
 - A mutable image tag that moved between two replicas is visible in `image_id` and not refused; pin images by digest.
 - An admission webhook that rewrites a Pod's image makes its replica a mismatch.
+- A picker that is Ready and gives no usable answer is not caught, because the route asks no picker: a question without a
+  request would enter the picker's own accounting.
 - The check describes one moment; a replica replaced later is not followed.
 - The gateway asks Pod addresses, so a broken Service address or DNS name between the gateway and the engines is not
   caught.
@@ -235,6 +244,11 @@ Mutations, each made by hand, run and reverted:
 | both suites, on answers read whole | first entry only, adapter, repeated key (twice), one address per Pod, two Pods at one address, draining told by one slice or one answer, trailing value, unknown and missing gateway field, two models, first serving container, entries read into a struct, address without its scheme taken from any engine, two Pods at one address before it was asked, value of another type | 17 of 17 red |
 | `ServedEvidenceTest` | one for each row of the table of evidence, which has to turn that row's own case red | 31 of 31 red |
 
+After the second push review, the picker's refusal was tested in both suites.
+Seven of seven mutations were red: the reason left out of the gateway's answer, the picker's conflict ignored, its
+readiness ignored, and the picker looked at before the engines answered; `refusal` ignored by the control API, put above a
+mismatch, and allowed to be missing.
+
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.
 Two more gateway mutations stayed green, because the limit and the one-Service rule were each enforced twice; the
@@ -244,4 +258,6 @@ The kind rehearsal has the new steps and has not been run.
 It sets two replicas, requires both to name the release's address before `READY`, requires `UNVERIFIED` without the key,
 and puts a Ready engine of the release before behind the Service, which must be named and must keep the stream out of
 `READY` until it is deleted.
+An engine that names a revision the release does not have must keep it `UNVERIFIED` in the same way.
+It has no delegated deployment, so the picker's refusal is shown by the two suites only.
 No result here comes from a real vLLM engine or a GPU.

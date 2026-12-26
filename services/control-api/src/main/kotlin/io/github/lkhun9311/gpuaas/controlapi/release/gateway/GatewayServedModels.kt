@@ -87,7 +87,7 @@ class GatewayServedModels(private val url: String) : ServedModels {
      * A gateway of another version can say something this would otherwise drop, such as that a replica is draining.
      */
     private fun read(n: JsonNode): Answer {
-        fields(n, setOf("namespace", "name", "uid", "generation", "model", "complete", "replicas"), emptySet())
+        fields(n, setOf("namespace", "name", "uid", "generation", "model", "complete", "refusal", "replicas"), emptySet())
         val model = n.text("model")
         return Answer(
             n.text("namespace"),
@@ -96,6 +96,7 @@ class GatewayServedModels(private val url: String) : ServedModels {
             n.typed("generation") { it.isIntegralNumber && it.canConvertToLong() }.longValue(),
             model,
             n.flag("complete"),
+            n.text("refusal"),
             n.typed("replicas", JsonNode::isArray).map {
                 fields(it, setOf("pod", "podUID", "draining", "answered"), setOf("reason", "model", "artifact", "revision"))
                 val answered = it.flag("answered")

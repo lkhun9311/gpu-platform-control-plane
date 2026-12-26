@@ -299,34 +299,51 @@ func (s *Server) pickEndpoint(ctx context.Context, b *BackendRef, r *http.Reques
 	}
 }
 
-// askPicker asks once.
-// budget bounds the wait for the answer; the stream of an answered question outlives it.
-// failed is the pickers this request got no usable pick from, which are asked again only when no other is ready.
-func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
-	name := b.Name + platformv1.EndpointPickerSuffix
+// pickerFor is the picker a request to this deployment is asked of now, or why the request is refused without asking.
+//
+// An invalid address with no error means that no picker chooses and the Service serves.
+// The served revision route asks it too, so what it calls served is what a request finds.
+// failed is as askPicker has it.
+func (s *Server) pickerFor(ctx context.Context, namespace, deployment string, failed map[netip.AddrPort]bool) (netip.AddrPort, *pickError) {
+	name := deployment + platformv1.EndpointPickerSuffix
 	var d platformv1.InferenceDeployment
-	switch err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); {
+	switch err := s.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: deployment}, &d); {
 	case apierrors.IsNotFound(err):
-		return nil, &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the deployment of the endpoint picker " + name + " was deleted"}
+		return netip.AddrPort{}, &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the deployment of the endpoint picker " + name + " was deleted"}
 	case err != nil:
-		return nil, unavailable(name, "could not be looked up", err)
+		return netip.AddrPort{}, unavailable(name, "could not be looked up", err)
 	case delegationOf(&d) != delegationInForce:
-		return nil, nil
+		return netip.AddrPort{}, nil
 	case pickerConflicted(&d):
 		e := unavailable(name, "is held by something else", nil)
 		e.again = false
-		return nil, e
+		return netip.AddrPort{}, e
 	}
-	pickers, err := s.endpointsOf(ctx, b.Namespace, name)
+	pickers, err := s.endpointsOf(ctx, namespace, name)
 	if err != nil {
-		return nil, unavailable(name, "could not be looked up", err)
+		return netip.AddrPort{}, unavailable(name, "could not be looked up", err)
 	}
 	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
 	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
 	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
 	at := choosePicker(behind(pickers, d.Status.EndpointPickerServiceUID), failed)
 	if !at.IsValid() {
-		return nil, unavailable(name, "has no ready Pod", nil)
+		return netip.AddrPort{}, unavailable(name, "has no ready Pod", nil)
+	}
+	return at, nil
+}
+
+// askPicker asks once.
+// budget bounds the wait for the answer; the stream of an answered question outlives it.
+// failed is the pickers this request got no usable pick from, which are asked again only when no other is ready.
+func (s *Server) askPicker(ctx, budget context.Context, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
+	name := b.Name + platformv1.EndpointPickerSuffix
+	at, refused := s.pickerFor(ctx, b.Namespace, b.Name, failed)
+	if refused != nil {
+		return nil, refused
+	}
+	if !at.IsValid() {
+		return nil, nil
 	}
 	wait, leave := context.WithCancelCause(budget)
 	defer leave(nil)

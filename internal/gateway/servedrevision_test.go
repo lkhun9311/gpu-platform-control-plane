@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -396,6 +397,72 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(got.Replicas[0].Draining).To(BeFalse())
 		Expect(got.Replicas[1]).To(Equal(ServedReplica{Pod: "chat-b", PodUID: "uid-chat-b", Draining: true, Answered: true,
 			Model: testModel, Artifact: "stub://chat/r1"}))
+	})
+
+	// The engines answer the check directly, so only the picker's own state says that no request reaches them.
+	// Mutation: leave the picker out of the answer, or its conflict or its readiness out of pickerFor.
+	DescribeTable("says why a delegated deployment's requests are refused, as a chat request finds it", func(want string, edit func(*platformv1.InferenceDeployment), pickers ...string) {
+		infd.Spec.EndpointSelection, infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+		infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+		edit(infd)
+		p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse { return names(a.addr) })
+		objs := both()
+		for _, service := range pickers {
+			objs = append(objs, pickerSlice("chat-epp-0", p.addr, types.UID(service)))
+		}
+		start(objs...)
+		rr, got := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		Expect(p.asked()).To(BeEmpty(), "a check is no request for the picker to place")
+		Expect(got.Replicas).To(HaveLen(2))
+		for _, r := range got.Replicas {
+			Expect(r.Answered).To(BeTrue(), "what a replica said does not depend on the picker")
+			Expect(r.Artifact).To(Equal("stub://chat/r2"))
+		}
+		chat := httptest.NewRecorder()
+		s.Handler().ServeHTTP(chat, authedRequest(`{"model":"`+testModel+`","messages":[{"role":"user","content":"hello"}]}`))
+		if want == "" {
+			Expect(got.Refusal).To(BeEmpty())
+			// The stub engine has only a model list, so what counts is that the picker placed the request and the engine got it.
+			Expect(p.asked()).To(HaveLen(1))
+			Expect(a.hits()).To(HaveLen(2))
+			return
+		}
+		Expect(got.Refusal).To(HavePrefix("endpoint_picker_unavailable: "))
+		Expect(got.Refusal).To(ContainSubstring(want))
+		Expect(chat.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(chat.Body.String()).To(ContainSubstring(want))
+	},
+		Entry("nothing, while its picker is ready", "", func(*platformv1.InferenceDeployment) {}, pickerServiceUID),
+		Entry("no picker Pod is ready", "has no ready Pod", func(*platformv1.InferenceDeployment) {}),
+		Entry("the picker is behind another Service", "has no ready Pod", func(*platformv1.InferenceDeployment) {}, "uid-of-the-replacement"),
+		Entry("the picker's name is somebody else's", "is held by something else", func(d *platformv1.InferenceDeployment) {
+			d.Status.Conditions = append(d.Status.Conditions, metav1.Condition{Type: platformv1.ConditionDelegatedRoutingReady,
+				Status: metav1.ConditionFalse, Reason: platformv1.ReasonDelegatedRoutingConflict, LastTransitionTime: metav1.Now()})
+		}, pickerServiceUID),
+	)
+
+	It("does not refuse a deployment whose first picker has not started, because the Service serves", func() {
+		infd.Spec.EndpointSelection = platformv1.EndpointSelectionDelegated
+		start(both()...)
+		_, got := ask(testKey)
+		Expect(got.Refusal).To(BeEmpty())
+	})
+
+	// Mutation: ask for the picker before the engines.
+	It("counts a picker that went away while the engines answered", func() {
+		infd.Spec.EndpointSelection, infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+		infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+		picker := pickerSlice("chat-epp-0", "127.0.0.1:9", pickerServiceUID)
+		start(append(both(), picker)...)
+		plain := b.answer
+		b.answer = func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			Expect(s.Client.Delete(context.Background(), picker)).To(Succeed())
+			plain(w, r)
+		}
+		_, got := ask(testKey)
+		Expect(got.Refusal).To(ContainSubstring("has no ready Pod"))
 	})
 
 	// Mutation: pass the fields on whatever their length.
