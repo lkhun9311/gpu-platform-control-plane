@@ -58,6 +58,10 @@ TWELVE_DIGITS = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
 # A Prometheus histogram's upper bound, such as the Go runtime prints for its heap sizes, can have twelve decimals on a _bucket line.
 # Only the decimals that end the le label of a line that begins as a _bucket sample are excused, so an account anywhere else still counts.
 BUCKET_BOUND = re.compile(r'\A[a-zA-Z_:][a-zA-Z0-9_:]*_bucket\{(?:[^{}]*,)?le="[0-9]+\.\Z')
+# The observe study's sampler writes vLLM's KV-cache gauge as a JSON decimal beside a "ttft_buckets" key, and it can have twelve decimals.
+# --redact put <lab-account> into 219 such samples of the 2026-12-26 run, and the scorer could no longer read them.
+# Only the decimals of that one field are excused, up to the comma or brace that ends the number.
+SAMPLE_DECIMAL = re.compile(r'"vllm:kv_cache_usage_perc": [0-9]+\.\Z')
 NAME_SUFFIX = re.compile(r"[a-z][a-z0-9]*-$")
 # A Terraform file has no other use for a twelve-digit literal.
 TERRAFORM_SUFFIXES = (".tf", ".tfvars", ".hcl")
@@ -183,6 +187,8 @@ def account_hits(text, path):
             continue
         # A window cut before the line's start excuses nothing, because the sample's name is then not seen.
         if BUCKET_BOUND.search(before) and around[col + 12 : col + 13] == '"' and m.start() - col == text.rfind("\n", 0, m.start()) + 1:
+            continue
+        if SAMPLE_DECIMAL.search(before) and around[col + 12 : col + 13] in (",", "}"):
             continue
         if terraform or NAME_SUFFIX.search(before[-40:]) or ACCOUNT_CONTEXT.search(around):
             yield m.start(), m.group(0)
