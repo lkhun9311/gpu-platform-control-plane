@@ -51,7 +51,9 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 make docker-build-gateway GATEWAY_IMG=gateway:$TAG >>"$LOG" 2>&1 || die "gateway image"
 docker pull --platform linux/amd64 "$CLIENT_IMAGE" >>"$LOG" 2>&1 || die "pull the client image"
-docker tag "$CLIENT_IMAGE" failover-client:$TAG >>"$LOG" 2>&1 || die "tag the client image"
+# Tagged as pulled, the image can keep its base's attestation, which containerd refuses to import into a node.
+# A build with a layer of metadata of its own writes one plain image.
+printf 'FROM %s\nLABEL purpose=failover-client\n' "$CLIENT_IMAGE" | docker build --provenance=false --sbom=false -q -t failover-client:$TAG - >>"$LOG" 2>&1 || die "build the client image"
 
 log "cluster"
 ko_create "$CLUSTER" "$KO_MARK" --config hack/serving-failover/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
