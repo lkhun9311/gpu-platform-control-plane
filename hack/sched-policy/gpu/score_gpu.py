@@ -60,7 +60,7 @@ class Cell:
         self.request = h["request"] + self.shift
         if h["request_done"] - h["request"] > CREATE_S:
             raise Disturbed(f"{self.name}: creating the owner's jobs took {h['request_done'] - h['request']:.1f} s")
-        self.jobs = {j: {"admitted": [], "evicted": None} for j in self.lent + self.asked}
+        self.jobs = {j: {"admitted": [], "evicted": 0, "going": False} for j in self.lent + self.asked}
         self.pods = {}
         for e in watch:
             e["t"] += self.shift
@@ -85,8 +85,10 @@ class Cell:
             j["admitted"].append([e["t"], None])
         elif was_on and not on:
             j["admitted"][-1][1] = e["t"]
-        if c.get("Preempted") == "True" and j["evicted"] is None:
-            j["evicted"] = e["t"]
+        # The condition stays up over several events, and each time it rises is one reclaim.
+        if c.get("Preempted") == "True" and not j["going"]:
+            j["evicted"] += 1
+        j["going"] = c.get("Preempted") == "True"
 
     def pod(self, e):
         p = self.pods.setdefault(e["name"], {"job": e["job"], "ns": e["namespace"], "cards": e["cards"], "node": None, "placed": None, "ran": None, "end": None})
@@ -138,13 +140,15 @@ class Cell:
             if sorted(last) != list(range(1, want + 1)):
                 raise NoResult(f"{self.name}: {j} did not do each of its {want} steps")
             self.done[j], self.again[j], self.lost_s[j] = sum(last.values()), count, seconds
-        self.reclaimed = [j for j in self.lent if self.jobs[j]["evicted"] is not None]
+        self.reclaimed = [j for j in self.lent if self.jobs[j]["evicted"]]
         if self.arm["policy"] == "never" and self.reclaimed:
             raise NoResult(f"{self.name}: {self.reclaimed} were reclaimed under the baseline that reclaims nothing")
-        # Kueue ended these and nothing else did, so a job that ran twice for another cause is not this study's loss.
-        twice = [j for j in self.lent + self.asked if len(self.of[j]) > 1]
-        if sorted(twice) != sorted(self.reclaimed):
-            raise NoResult(f"{self.name}: {twice} ran more than once and {self.reclaimed} were reclaimed")
+        for j, v in self.jobs.items():
+            if not v["admitted"]:
+                raise NoResult(f"{self.name}: no admission of {j} was heard")
+            # Each run beyond the first needs a reclaim of its own, or steps lost to another cause would be counted as the policy's.
+            if len(self.of[j]) != v["evicted"] + 1:
+                raise NoResult(f"{self.name}: {j} ran {len(self.of[j])} times and was reclaimed {v['evicted']} times")
 
     def comparable(self):
         self.at_request = {}

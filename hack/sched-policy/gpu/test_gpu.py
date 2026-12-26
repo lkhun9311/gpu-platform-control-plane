@@ -286,8 +286,26 @@ class Scoring(Temp):
         self.refused(no, "ran and reported nothing", x=lambda m: setattr(m, "events", [e for e in m.events if e["pod"] != "b1-1"]))
         self.refused(no, "was not watched", x=lambda m: setattr(m, "watch", [e for e in m.watch if e["name"] != "b1-1"]))
         self.refused(no, "under the baseline", name="never-off", x=lambda m: m.load("b1", m.request + 1, False, preempted=True))
-        self.refused(no, "ran more than once", x=lambda m: setattr(m, "watch", [e for e in m.watch if not (e["kind"] == "Workload" and e["conditions"][1]["status"] == "True")]))
+        self.refused(no, "ran 2 times", x=lambda m: setattr(m, "watch", [e for e in m.watch if not (e["kind"] == "Workload" and e["conditions"][1]["status"] == "True")]))
         self.refused(no, "made up for a rehearsal", x=lambda m: [r.update(text=r["text"].replace("Tesla T4", "FAKE")) for r in m.dcgm])
+
+    def test_a_restart_that_no_reclaim_explains_is_no_result(self):
+        def split(made):
+            # The carried-on Pod stops half way for a cause of its own, and a third one repeats its last steps.
+            es = [e for e in made.events if e["pod"] == "b1-2"]
+            cut = next(i for i, e in enumerate(es) if e["event"] == "step" and e["step"] == 1500)
+            head, tail = es[:cut + 1], copy.deepcopy(es[:3] + es[cut - 9:])
+            head.append({"job": "b1", "pod": "b1-2", "event": "stopped", "t": head[-1]["t"], "seq": 0, "step": 1500, "saved": 1200})
+            for part, pod in ((head, "b1-2"), (tail, "b1-3")):
+                for i, e in enumerate(part):
+                    e.update(seq=i, pod=pod, t=e["t"] if pod == "b1-2" else max(e["t"], head[-1]["t"] + 1))
+            made.events = [e for e in made.events if e["pod"] != "b1-2"] + head + tail
+            made.watch += [{**copy.deepcopy(e), "name": "b1-3"} for e in made.watch if e["name"] == "b1-2"]
+        self.refused(score_gpu.NoResult, "ran 3 times", x=split)
+
+    def test_an_admission_nobody_heard_is_no_result(self):
+        self.refused(score_gpu.NoResult, "no admission of o0 was heard",
+                     x=lambda m: setattr(m, "watch", [e for e in m.watch if not (e["kind"] == "Workload" and e["job"] == "o0")]))
 
     def test_cells_the_host_disturbed(self):
         off = score_gpu.Disturbed
