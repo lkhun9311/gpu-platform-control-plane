@@ -14,7 +14,8 @@ running count; free when a failed request carried nothing to count; unknown for 
 A cell AGREES when all of these hold:
   A1  no request has more rows or more lines than it was sent, so nothing delivered twice is charged twice;
   A2  every request the records prove is exact is exact in the platform, at the same two counts;
-  A3  every request the records leave unknown is unknown or missing in the platform, and billed no token;
+  A3  every request the records leave unknown is unknown in the platform and billed no token, or missing where the fault
+      was on the gateway (gw-replaced, gw-killed);
   A4  every refused request is refused or free, and billed no token;
   A5  the invoice is final only if every request is exact or refused, and then its amount is the expected counts at the
       seeded price, computed here; otherwise it exists and is OPEN;
@@ -145,7 +146,8 @@ def compare(cell):
                     problems.append("A2 %s: proven at %s/%s, platform %s at %s/%s, charged %s"
                                     % (rid, *tokens, got, row["input_tokens"], row["output_tokens"], charged))
             elif q["class"] == "unknown":
-                if got not in ("unknown", "missing") or any(any(c) for c in charged) \
+                # Only a fault on the gateway takes records with it; anywhere else a request without one was dropped by the platform.
+                if got not in (("unknown", "missing") if name in PROBED else ("unknown",)) or any(any(c) for c in charged) \
                         or (row and (row["input_tokens"] or row["output_tokens"])):
                     problems.append("A3 %s: no count is proven (%s), platform %s, charged %s" % (rid, q["ending"], got, charged))
             elif got not in ("refused", "free") or any(any(c) for c in charged):

@@ -201,6 +201,12 @@ class CompareTest(unittest.TestCase):
         lost.inv = {"status": "RECONCILED", "final": True, "amount_usd_exact": cells.D(1)}
         self.assertSays(lost, "DISAGREES", "2 lost requests")
 
+    def test_an_unknown_request_without_a_record_agrees_only_where_the_fault_was_on_the_gateway(self):
+        c = cells.errored()
+        del c.ctl[0], c.lines[0]
+        self.assertSays(c, "DISAGREES", "A3")
+        self.assertSays(cells.killed(), "AGREES")
+
     def test_a_record_charged_twice_disagrees(self):
         c = cells.redelivered()
         c.ctl.append(dict(c.ctl[0], entry_id="again"))

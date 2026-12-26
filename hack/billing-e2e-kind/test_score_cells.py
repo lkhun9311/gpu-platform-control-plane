@@ -695,6 +695,24 @@ class ScoreCellsTest(unittest.TestCase):
         c.served(1, 10, 20)
         self.assertVerdict(c, "HARNESS_ERROR")
 
+    def test_an_engine_error_without_done_is_failed_or_cut_at_the_gateway(self):
+        # The gateway calls it failed when the engine closed the connection and cut when it broke; its client sees one ending.
+        body = ENGINE_ERROR.replace("data: [DONE]\n\n", "")
+        for outcome, cause, want in (("failed", "", "PASS"), ("cut_short", "upstream_aborted", "PASS"), ("completed", "", "FAIL"),
+                                     ("cut_short", "client_cancelled", "FAIL")):
+            c = cut()
+            c.attempts, c.ctl, c.lines = [], [], []
+            for i in range(2):
+                c.served(i, 0, 0, outcome=outcome, accuracy="estimated", cut=cause, body=body)
+            self.assertVerdict(c, want, "" if want == "PASS" else "no [DONE]")
+
+    def test_a_line_billed_as_another_class_than_its_row_fails(self):
+        # With no tokens it charges nothing, and another cut request keeps the invoice open for it.
+        for key, value in (("outcome", "refused"), ("accuracy", "engine_final")):
+            c = cut()
+            c.lines[0] = dict(c.lines[0], **{key: value})
+            self.assertVerdict(c, "FAIL", "the row says cut_short, estimated")
+
     def test_a_missing_line_is_not_a_lost_record(self):
         # Every stream has its record and one has no line, so the kill destroyed nothing that has to be detected.
         c = killed()

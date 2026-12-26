@@ -71,7 +71,7 @@ class KeptSetTest(unittest.TestCase):
                 self.assertEqual(score_cells.main(os.path.join(work, run)), 0, run)
             with open(os.path.join(work, run, "cells", "engine-cut", "cell-verdict.json")) as fh:
                 cut = json.load(fh)["checks"]["cut"]
-            self.assertEqual(cut["endings"], {FOUR.get(run, ("dropped",))[0]: 8}, run)
+            self.assertEqual(cut["endings"], {FOUR.get(run, ("engine error, dropped",))[0]: 8}, run)
             self.assertEqual(len(cut["notes"]), 8 if run == "cuts-06" else 0, run)
             self.assertEqual(cut["rows_without_engine_count"], 0 if run == "cuts-06" else 8, run)
 

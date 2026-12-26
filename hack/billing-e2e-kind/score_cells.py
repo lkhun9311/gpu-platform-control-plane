@@ -207,6 +207,11 @@ def common(d, settings, at, reasons, checks):
         p = price.get(l.get("model"))
         if r is None:
             continue
+        # What a line is billed as decides whether it may be free and whether it holds the invoice open, so it is the row's own.
+        if (l.get("outcome"), l.get("accuracy")) != (r.get("outcome"), r.get("accuracy")):
+            mispriced.append("%s: billed as %s, %s, the row says %s, %s"
+                             % (l["entry_id"], l.get("outcome"), l.get("accuracy"), r.get("outcome"), r.get("accuracy")))
+            continue
         # A refused request keeps the model its caller asked for, which no price table has to list: it is free by its outcome.
         if l.get("outcome") == "refused" and r.get("outcome") == "refused":
             if (l.get("input_tokens"), l.get("output_tokens")) != (0, 0) or l.get("input_usd") is None \
@@ -269,7 +274,7 @@ def ending(a):
         return "own end"
     if a["done"]:
         return "aborted" if a["error"] is None else "engine error"
-    return "dropped"
+    return "dropped" if a["error"] is None else "engine error, dropped"
 
 
 def not_late(first, settings, fault, unexercised):
@@ -369,6 +374,10 @@ def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised
                 problems.append("%s: cut by %r, not the %s" % (a["rid"], r.get("cut_short"), side))
         elif cell != "engine-cut":
             problems.append("%s: the engine ended it (%s), not its client" % (a["rid"], how))
+        elif how == "engine error, dropped":
+            # The gateway calls it cut when its connection broke and failed when it closed, and the client saw neither.
+            if r["outcome"] != "failed" and not (r["outcome"] == "cut_short" and (r.get("cut_short") or "").startswith(side)):
+                problems.append("%s: carried an engine error and no [DONE], and is recorded %s by %r" % (a["rid"], r["outcome"], r.get("cut_short")))
         elif how == "engine error":
             if r["outcome"] != "failed":
                 problems.append("%s: carried an engine error and is recorded %s, not failed" % (a["rid"], r["outcome"]))
