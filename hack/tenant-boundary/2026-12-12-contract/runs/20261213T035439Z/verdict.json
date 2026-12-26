@@ -60,7 +60,7 @@
         "nvidia.com/gpu": "1"
       }
     },
-    "node": "ip-10-0-114-101.ap-northeast-2.compute.internal",
+    "node": "ip-<ip>.ap-northeast-2.compute.internal",
     "node_instance_type": "g5.xlarge",
     "node_gpu_taint": true,
     "cgroup_memory_peak_bytes": 10259443712,
