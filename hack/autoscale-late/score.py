@@ -74,6 +74,10 @@ class Cell:
         self.end = self.origin + self.meta["segments"][-1]["endMs"] / 1e3
         self.engines()
         self.sender()
+        # Asked of every engine, since one that answers wrongly is broken whether it was there before the burst or came for it.
+        wrong = [(x["pod"], x["answer"]) for x in self.client if x.get("right") is False]
+        if wrong:
+            raise NoResult(f"{self.id}: engine {wrong[0][0]} answered {wrong[0][1]!r}, which is not the right answer")
 
     def engines(self):
         seen = [w for w in self.watch if "error" not in w and not w.get("end")]
@@ -122,7 +126,9 @@ class Cell:
             missed += how != "completed" or first is None or (first - analysis.nanos(r, "intendedNanos")) / 1e6 > OBJECTIVE_MS
             if how == "completed" or stream == "timeout":
                 continue
-            ended = r["endUnixNanos"] / 1e9 if r.get("endUnixNanos") else None
+            # A request that was refused or lost its connection has no end of a stream, and the sender then writes only when it returned.
+            at = r.get("endUnixNanos") or r.get("returnedUnixNanos")
+            ended = at / 1e9 if at else None
             (cut if http == "200" else refused).append(ended)
         return n, missed, cut, refused
 
@@ -132,9 +138,8 @@ class Cell:
             raise NoResult(f"{self.id}: {len(self.added)} engines were added and one was expected")
         name = self.added[0]
         right = [c["t"] for c in self.client if c.get("pod") == name and c.get("right")]
-        wrong = [c["answer"] for c in self.client if c.get("pod") == name and c.get("right") is False]
         if not right:
-            raise NoResult(f"{self.id}: the added engine never gave the right answer{f' and said {wrong[0]!r}' if wrong else ''}")
+            raise NoResult(f"{self.id}: the added engine never gave the right answer")
         pod = json.loads(read(self.dir, f"pod-{name}.json"))
         events = json.loads(read(self.dir, f"events-{name}.json"))["items"]
         nodes = {}
@@ -146,7 +151,6 @@ class Cell:
             out = phases.split(self.burst, pod, events, read(self.dir, f"log-{name}.txt"), image, right[0], made, stand_in=self.head["rehearsal"])
         except (phases.Unreadable, KeyError) as e:
             raise NoResult(f"{self.id}: the start of {name} cannot be split: {e}") from None
-        out["wrong_answers"] = len(wrong)
         return out
 
     def gpu_seconds(self):

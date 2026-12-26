@@ -458,13 +458,29 @@ class OneCell(unittest.TestCase):
         self.assertEqual((s["removed_s"], s["removed_in_burst"], s["broken_after_removal"]), (205, False, 0))
         self.assertFalse(self.cell("r1-long-queue", removed_s=300)["ready_after_burst"])
 
-    def test_a_wrong_answer_is_not_the_first_correct_token(self):
-        def lie(d):
-            with open(os.path.join(d, "client.jsonl"), encoding="utf-8") as f:
-                rows = [json.loads(x) for x in f]
-            jsonl(d, "client.jsonl", [{"t": ORIGIN + 60, "pod": "late-new", "asked": ORIGIN + 59, "answer": "Lyon", "right": False}, *rows])
-        s = self.cell("r1-short-queue", lie)["start"]
-        self.assertEqual((round(s["first_token_s"]), s["wrong_answers"]), (123, 1))
+    def test_a_wrong_answer_of_any_engine_is_no_result(self):
+        def lie(pod):
+            def change(d):
+                with open(os.path.join(d, "client.jsonl"), encoding="utf-8") as f:
+                    rows = [json.loads(x) for x in f]
+                jsonl(d, "client.jsonl", [{"t": ORIGIN + 60, "pod": pod, "asked": ORIGIN + 59, "answer": "Lyon", "right": False}, *rows])
+            return change
+        self.refused("engine late-new answered 'Lyon'", "r1-short-queue", lie("late-new"))
+        self.refused("engine late-old answered 'Lyon'", "r1-short-fixed-1", lie("late-old"))
+
+    def test_a_request_refused_before_the_removal_is_not_blamed_on_it(self):
+        def lose(at):
+            def f(r):
+                # As the sender records a refusal: no stream and no end of one, only when the call returned.
+                if r["tenant"] == "tail" and r["scheduledOffsetMs"] == (30 + at) * 1000:
+                    r.update(disposition="http-error", httpStatus=502, streamTerminated=False, returnedUnixNanos=int((ORIGIN + 30 + at) * 1e9))
+                    del r["endUnixNanos"]
+                return r
+            return lambda d: self.rows(os.path.join(d, "load"), "raw.jsonl", f)
+        s = self.cell("r1-short-queue", lose(100))
+        self.assertEqual((s["refused"], s["broken_after_removal"]), (1, 0))
+        s = self.cell("r2-short-queue", lose(210))
+        self.assertEqual((s["refused"], s["broken_after_removal"]), (1, 1))
 
     def test_an_engine_taken_away_during_the_burst_is_named(self):
         self.assertTrue(self.cell("r1-long-queue", removed_s=300)["removed_in_burst"])
