@@ -201,14 +201,6 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		return ctrl.Result{}, err
 	}
 
-	// Checked before any other refusal, because clearing one of those would not make this engine run.
-	if tritonRequested(infd) {
-		if err := r.shrinkRefused(ctx, infd); err != nil {
-			return ctrl.Result{}, err
-		}
-		return r.refuse(ctx, infd, svcConflict, infdReasonEngineNotRendered, engineNotRenderedMessage)
-	}
-
 	// Checked before either backend renders, because both would put the devices into a Pod template.
 	if unmetered, err := r.unmeteredTenantGPUs(ctx, infd); err != nil {
 		return ctrl.Result{}, err
@@ -266,16 +258,24 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 		return ctrl.Result{}, err
 	}
 
+	rollout, err := r.observeRollout(ctx, infd)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
 	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, infd, req.NamespacedName, true,
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
 		func(d *appsv1.Deployment, _ bool) {
+			before := d.Spec.Template.DeepCopy()
 			r.mutateDeployment(infd, d, queue, cache)
 			writeContainerDefaults(d.Spec.Template.Spec.Containers)
 			writeContainerDefaults(d.Spec.Template.Spec.InitContainers)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
+			// Last, because the lines above decide the template.
+			rollout.startOver(d, before)
 		})
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync deployment %s/%s: %w", infd.Namespace, infd.Name, err)
@@ -303,6 +303,11 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
 
 	phase, cond := computeInfDPhase(infd, dep)
+	// Before the model download, whose own failure is the more specific reason of the two.
+	blocked, phase, cond, requeue, err := r.reportCapacity(ctx, infd, dep, rollout, phase, cond, requeue)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	phase, cond, requeue, err = r.reportModelFetch(ctx, infd, dep, phase, cond, requeue)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -316,6 +321,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	setAdmissionStatus(desired, infd, mode, admitCond)
 	setEngineStatus(desired, infd, engineInForce(infd, dep))
 	setAutoscalingStatus(desired, infd, scaling)
+	setCapacityStatus(desired, infd, blocked)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
@@ -750,8 +756,6 @@ const (
 	infdReasonAvailable       = "MinimumReplicasAvailable"
 	infdReasonConflict        = "DeploymentConflict"
 	infdReasonServiceConflict = platformv1.ReasonServiceConflict
-	// infdReasonEngineNotRendered marks an engine the API accepts and this controller has no rendering for yet.
-	infdReasonEngineNotRendered = platformv1.ReasonEngineNotRendered
 	// infdReasonQuotaPolicyAmbiguous is more than one training GPUQuotaPolicy claiming this namespace.
 	//
 	// Named as a conflict rather than a quota problem because that is what it is: the policies may each be
@@ -801,7 +805,7 @@ func computeInfDPhase(infd *platformv1.InferenceDeployment, dep *appsv1.Deployme
 	for i := range dep.Status.Conditions {
 		c := dep.Status.Conditions[i]
 		if c.Type == appsv1.DeploymentProgressing && c.Status == corev1.ConditionFalse && c.Reason == "ProgressDeadlineExceeded" {
-			return infdPhaseDegraded, avail(metav1.ConditionFalse, "ProgressDeadlineExceeded", "deployment rollout failed")
+			return infdPhaseDegraded, avail(metav1.ConditionFalse, infdReasonDeadlineExceeded, "deployment rollout failed")
 		}
 	}
 	// 4. Pending: no replicas are ready yet.
@@ -845,6 +849,8 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 	setAdmissionStatus(desired, infd, platformv1.AdmissionModeOff, metav1.Condition{
 		Type: infdCondAdmissionInForce, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation,
 	})
+	// Nothing was rendered, so what an earlier rendering lacked room for no longer describes this object.
+	meta.RemoveStatusCondition(&desired.Conditions, platformv1.ConditionCapacityBlocked)
 	// Nor may the gateway take the serving engine for a rendered one.
 	setEngineStatus(desired, infd, metav1.Condition{
 		Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionFalse, Reason: infdReasonEngineDegraded, Message: msg,
@@ -862,15 +868,6 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 		}
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
-}
-
-// engineNotRenderedMessage says what a Triton spec gets today, and what became of an engine that was already running.
-const engineNotRenderedMessage = "engine.triton is accepted and not yet rendered, so no Triton engine serves this deployment; " +
-	"an engine rendered for an earlier spec is left as it was, except that lower replicas still apply; set engine.vllm to have an engine rendered"
-
-// tritonRequested reports whether the spec asks for a Triton engine.
-func tritonRequested(infd *platformv1.InferenceDeployment) bool {
-	return infd.Spec.Engine != nil && infd.Spec.Engine.Triton != nil
 }
 
 // serviceConflictMessage is the status message of a ServiceConflict.

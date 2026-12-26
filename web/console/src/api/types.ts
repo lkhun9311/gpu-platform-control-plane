@@ -28,14 +28,16 @@ export interface Deployment {
 export interface TenantUsage {
   tenant: string;
   requests: number;
-  engineFinal: number;
-  enginePartial: number;
-  estimated: number;
-  unknown: number;
+  // Null when the source does not say how its requests were counted, which is the case for the control API.
+  engineFinal: number | null;
+  enginePartial: number | null;
+  estimated: number | null;
+  unknown: number | null;
   inputTokens: number;
   outputTokens: number;
   costUSD: number | null;
-  unpriced: number;
+  // Null when the source does not say how many records its cost leaves out.
+  unpriced: number | null;
 }
 
 export interface UsageReport {
@@ -43,7 +45,8 @@ export interface UsageReport {
   notice: string;
   from: string;
   to: string;
-  lostRecords: number;
+  // Null when the source does not say.
+  lostRecords: number | null;
   tenants: TenantUsage[];
 }
 
