@@ -773,14 +773,20 @@ done
 wget -q -O services.json -T 20 "$jaeger/api/services" || true'
   sleep 15
   kubectl --context "$CONTEXT" -n "$NS_C" exec client -- sh -c "$JSH" jaeger "$JAEGER" >>"$LOG" 2>&1 || true
-  local svc_ok=""
+  # Billing writes one trace for every statement outside a request, and Jaeger answers with the newest up to the limit.
+  # On 2026-12-26 one window had 125, and the two that cross to the control API were the 21st and the 43rd newest.
+  # So the query asks for traces with a gRPC span of billing, by the attribute's old name and then its stable one.
+  # The judge refuses an answer that reaches the limit, because what Jaeger left out is unknown.
+  local svc_ok="" tag BILL_TRACE_LIMIT=100
   for _ in $(seq 1 24); do
-    cx wget -q -O - -T 20 "$JAEGER/api/traces?service=billing&start=$BILL_START_US&end=$((($(date +%s) + 60) * 1000000))&limit=20" \
-      >"$WORK/billing-traces.json" 2>>"$LOG" && [ "$(jq '.data | length' "$WORK/billing-traces.json" 2>/dev/null)" -gt 0 ] 2>/dev/null &&
-      { svc_ok=1; break; }
+    for tag in rpc.system rpc.system.name; do
+      cx wget -q -O - -T 20 "$JAEGER/api/traces?service=billing&tags=%7B%22$tag%22%3A%22grpc%22%7D&start=$BILL_START_US&end=$((($(date +%s) + 60) * 1000000))&limit=$BILL_TRACE_LIMIT" \
+        >"$WORK/billing-traces.json" 2>>"$LOG" && [ "$(jq '.data | length' "$WORK/billing-traces.json" 2>/dev/null)" -gt 0 ] 2>/dev/null &&
+        { svc_ok=1; break 2; }
+    done
     sleep 5
   done
-  [ -n "$svc_ok" ] || log "trace-bill: Jaeger returned no billing trace within 120 s; the judge reports it"
+  [ -n "$svc_ok" ] || log "trace-bill: Jaeger returned no billing trace with a gRPC span within 120 s; the judge reports it"
   cp "$WORK/billing-traces.json" "$D/jaeger-billing.json" 2>/dev/null || echo '{"data":[]}' >"$D/jaeger-billing.json"
   mkdir -p "$D/jaeger"
   cx tar cf - -C /work jaeger | tar xf - -C "$D" || { echo "could not copy the traces"; return 1; }
@@ -805,11 +811,12 @@ wget -q -O services.json -T 20 "$jaeger/api/services" || true'
   jq -n --arg commit "$COMMIT" --arg tenant "$TENANT" --arg model "$MODEL" --argjson n "$N" --argjson c "$C" \
     --arg from "$FROM" --arg to "$TO" --arg prefix "$RID_PREFIX" --argjson pv "$PRICE_VERSION" --arg stub "$STUB_URI" \
     --argjson caught "$caught" --argjson smoke "$smoke" --arg target "$TARGET" --arg trace "$TRACE_HEX" \
-    --argjson maxtok "$MAX_TOKENS" --arg setup "$setup" --arg notshown "$not_shown" --arg stubimage "$ENGINE_STUB_IMAGE" '
+    --argjson maxtok "$MAX_TOKENS" --arg setup "$setup" --arg notshown "$not_shown" --arg stubimage "$ENGINE_STUB_IMAGE" \
+    --argjson tracelimit "$BILL_TRACE_LIMIT" '
     {commit: $commit, clean: true, tenant: $tenant, model: $model, n: $n, c: $c, window_from: $from, window_to: $to,
      request_id_prefix: $prefix, price_version: $pv, stub_uri: $stub, settle_after: "10s", smoke_tries: $smoke,
      caught_up_at_launch: $caught, accept_not_caught_up: [], target: $target, trace_prefix: $trace,
-     max_tokens: $maxtok, engine: (if $target == "eks" and $stubimage == "" then "vllm" else "stub" end),
+     max_tokens: $maxtok, billing_trace_limit: $tracelimit, engine: (if $target == "eks" and $stubimage == "" then "vllm" else "stub" end),
      setup_line: $setup, not_shown_line: $notshown}' >"$D/settings.json" || return 1
 
   log "trace-bill: judge"
