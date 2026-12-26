@@ -35,7 +35,8 @@
 #   rendered       after each, the Deployment's Pod template carries that release's storage URI and the rollout is done
 #   served         READY comes only with every replica's own answer, asked through the gateway with the tenant's key: both
 #                  replicas name the release's address, a stream without the key is UNVERIFIED, and an old engine that is
-#                  Ready behind the Service keeps a Ready rollout out of READY and is named until it is gone
+#                  Ready behind the Service keeps a Ready rollout out of READY and is named until it is gone;
+#                  an engine that names the release's address and a revision the release lacks keeps it UNVERIFIED likewise
 #   one-deep       a second rollback is FAILED_PRECONDITION
 #   stale          a release that expects a generation the object has left is ABORTED, and the object is not changed
 #   crash-retry    a release retried under its operation ID after the API was killed with SIGKILL returns the first
@@ -82,6 +83,8 @@ STUB_PORT=8090
 REPLICAS=2
 # An engine of an older release that somebody left behind the Service.
 STALE_POD=chat-rh-stale
+# An engine nothing can prove to serve the release.
+UNVERIFIABLE_POD=chat-rh-unverifiable
 R1="stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2"
 R2="stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2"
 GRPC_PORT=${GRPC_PORT:-39091}
@@ -361,6 +364,25 @@ served_by() {
   tail -1 "$1" | jq -e --arg u "$2" --argjson n "$REPLICAS" '
     .served.reason == "" and (.served.replicas | length) == $n
     and all(.served.replicas[]; .matches and .storageUri == $u and .imageId != "")' >/dev/null
+}
+# behind_service POD URI [ARG...]: puts a Ready stub that serves URI behind the Service, beside the controller's own replicas.
+behind_service() {
+  local pod=$1 uri=$2
+  shift 2
+  k -n "$RNS" get service "$NAME" -o json | jq --arg pod "$pod" --arg image "$STUB_IMAGE" --arg model "$MODEL" --arg uri "$uri" \
+    --argjson port "$STUB_PORT" '{apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: .spec.selector}, spec: {
+      terminationGracePeriodSeconds: 1, containers: [{name: "server", image: $image, imagePullPolicy: "IfNotPresent",
+      args: (["--model", $model, "--model-path", $uri] + $ARGS.positional), ports: [{name: "http", containerPort: $port}],
+      readinessProbe: {httpGet: {path: "/health", port: "http"}, periodSeconds: 1}}]}}' --args -- "$@" > "$WORK/$pod.json" \
+    || die "write the Pod $pod"
+  k -n "$RNS" create -f "$WORK/$pod.json" >>"$LOG" 2>&1 || die "create the Pod $pod"
+  run k -n "$RNS" wait --for=condition=Ready "pod/$pod" --timeout=60s || die "the Pod $pod is not Ready"
+  for _ in $(seq 1 30); do
+    k -n "$RNS" get endpointslices -l "kubernetes.io/service-name=$NAME" -o json \
+      | jq -e --arg p "$pod" 'any(.items[].endpoints[]?; .targetRef.name == $p and .conditions.ready)' >/dev/null && return 0
+    sleep 1
+  done
+  die "the Pod $pod never got behind the Service"
 }
 # states STREAM: the sequence of states streamed, as a JSON list.
 states() { jq -s -c '[.[].state | sub("ROLLOUT_STATE_"; "")]' "$1"; }
@@ -877,20 +899,7 @@ record rollback_served_by_every_replica true
 step "7b. an engine of the release before is still Ready behind the Service"
 # The Pod carries the Service's labels and no template hash, so no ReplicaSet adopts it and the controller goes on
 # calling the deployment Ready, while a share of the tenant's requests is answered by r2.
-k -n "$RNS" get service "$NAME" -o json | jq --arg pod "$STALE_POD" --arg image "$STUB_IMAGE" --arg model "$MODEL" --arg uri "$R2" \
-  --argjson port "$STUB_PORT" '{apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: .spec.selector}, spec: {
-    terminationGracePeriodSeconds: 1, containers: [{name: "server", image: $image, imagePullPolicy: "IfNotPresent",
-    args: ["--model", $model, "--model-path", $uri], ports: [{name: "http", containerPort: $port}],
-    readinessProbe: {httpGet: {path: "/health", port: "http"}, periodSeconds: 1}}]}}' > "$WORK/stale.json" || die "write the stale Pod"
-k -n "$RNS" create -f "$WORK/stale.json" >>"$LOG" 2>&1 || die "create the stale Pod"
-run k -n "$RNS" wait --for=condition=Ready "pod/$STALE_POD" --timeout=60s || die "the stale Pod is not Ready"
-listed_stale=""
-for _ in $(seq 1 30); do
-  k -n "$RNS" get endpointslices -l "kubernetes.io/service-name=$NAME" -o json \
-    | jq -e --arg p "$STALE_POD" 'any(.items[].endpoints[]?; .targetRef.name == $p and .conditions.ready)' >/dev/null && { listed_stale=1; break; }
-  sleep 1
-done
-[ -n "$listed_stale" ] || die "the stale Pod never got behind the Service"
+behind_service "$STALE_POD" "$R2"
 [ "$(infd "$RNS" "$NAME" | jq -r '.status.phase + " " + (.status.observedGeneration | tostring)')" = "Ready $G3" ] \
   || die "the controller no longer calls the deployment Ready, so the check below would prove nothing"
 cli_at "$GRPC_PORT" "$READER" stream "$RNS" "$NAME" "$G3" > "$REC/stale-replica-stream.jsonl" &
@@ -914,6 +923,31 @@ wait "$CALL"
 served_by "$REC/stale-replica-stream.jsonl" "$R1" || die "READY without both replicas naming r1"
 consistent "$REC/stale-replica-stream.jsonl" || die "the stale replica's stream has an inconsistent message"
 record stale_replica_states "$(states "$REC/stale-replica-stream.jsonl")"
+
+step "7c. a replica that cannot be verified"
+# It serves r1 and also names a revision, which the release does not have, so nothing refutes it and nothing proves it.
+behind_service "$UNVERIFIABLE_POD" "$R1" --revision 0123456789012345678901234567890123456789
+[ "$(infd "$RNS" "$NAME" | jq -r '.status.phase + " " + (.status.observedGeneration | tostring)')" = "Ready $G3" ] \
+  || die "the controller no longer calls the deployment Ready, so the check below would prove nothing"
+cli_at "$GRPC_PORT" "$READER" stream "$RNS" "$NAME" "$G3" > "$REC/unverifiable-replica-stream.jsonl" &
+CALL=$!
+named=""
+for _ in $(seq 1 60); do
+  jq -e -s --arg p "$UNVERIFIABLE_POD" 'any(.[]; .state == "ROLLOUT_STATE_UNVERIFIED"
+    and (.served.reason | contains($p + ": it names revision")))' "$REC/unverifiable-replica-stream.jsonl" >/dev/null 2>&1 && { named=1; break; }
+  sleep 1
+done
+[ -n "$named" ] || die "the unverifiable replica was not named: $(tail -1 "$REC/unverifiable-replica-stream.jsonl")"
+kill -0 "$CALL" 2>/dev/null || die "the stream ended while a replica could not be verified"
+jq -e -s 'any(.[]; .state == "ROLLOUT_STATE_READY" or .state == "ROLLOUT_STATE_SERVED_MISMATCH") | not' \
+  "$REC/unverifiable-replica-stream.jsonl" >/dev/null || die "an unverifiable replica was taken for a match or a mismatch"
+run k -n "$RNS" delete pod "$UNVERIFIABLE_POD" --wait=true --timeout=60s || die "delete the unverifiable Pod"
+wait "$CALL"
+[ "$(tail -1 "$REC/unverifiable-replica-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
+  || die "the stream did not reach READY once the unverifiable replica was gone: $(tail -1 "$REC/unverifiable-replica-stream.jsonl")"
+served_by "$REC/unverifiable-replica-stream.jsonl" "$R1" || die "READY without both replicas naming r1"
+consistent "$REC/unverifiable-replica-stream.jsonl" || die "the unverifiable replica's stream has an inconsistent message"
+record unverifiable_replica_states "$(states "$REC/unverifiable-replica-stream.jsonl")"
 
 step "8. the history is one deep"
 cli "$WRITER" rollback "$RNS" "$NAME" > "$REC/second-rollback.json"
