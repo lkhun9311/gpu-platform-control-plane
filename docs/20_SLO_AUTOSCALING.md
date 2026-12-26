@@ -153,6 +153,7 @@ So about half the violations come from connections opened to the first engine du
 The other half remain at four engines with random spreading and about 71% of the slots in use, under a ceiling of `maxReplicas: 4`.
 The gateway pooled its connections to the Service too, so the first effect applied to it as well.
 Since 2026-12-26 it opens one for each request to a backend with several engines (`spreadingTransport` in `internal/gateway/delegated.go`), and keeps the pool for a backend with one.
+Those requests go through a transport of their own that keeps no connection, so an idle one from the time of one engine is not used either.
 
 ## Codex review
 

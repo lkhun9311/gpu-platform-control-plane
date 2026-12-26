@@ -610,7 +610,7 @@ func (pl placement) urls() []*url.URL {
 // transportFor is the shared transport, or for a pick one that proves where the request went.
 func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl placement) http.RoundTripper {
 	if pl.pick == nil {
-		base := spreadingTransport{base: s.sharedTransport(), many: func(host string) bool {
+		base := spreadingTransport{pooled: s.sharedTransport(), unpooled: s.unpooledTransport(), many: func(host string) bool {
 			for _, t := range pl.targets {
 				if t.URL.Host == host {
 					return t.Engines > 1
@@ -649,20 +649,20 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 // pool lasts, and one being removed goes on receiving requests until the end of its drain, where it cuts them.
 // The CPU lab in docs/20_SLO_AUTOSCALING.md measured the first effect at 0.377 against 0.180 of requests over the bound.
 // The price is one handshake inside the cluster, and a backend with one engine keeps its pool.
+//
+// A second transport and not Request.Close on the shared one, because Close only ends a connection after its response.
+// The request would still take an idle connection from the time the backend had one engine, and go to that engine.
 type spreadingTransport struct {
-	base http.RoundTripper
-	many func(host string) bool
+	pooled, unpooled http.RoundTripper
+	many             func(host string) bool
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t spreadingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.many(req.URL.Host) {
-		// Cloned because a RoundTripper may not change the request it was given.
-		// ReverseProxy clears Close itself after its Director has run, so this is the first place that can set it.
-		req = req.Clone(req.Context())
-		req.Close = true
+		return t.unpooled.RoundTrip(req)
 	}
-	return t.base.RoundTrip(req)
+	return t.pooled.RoundTrip(req)
 }
 
 // errFallbackDelegated is a fallback that became delegated after the attempts were listed, and is entered only by its picker's choice.

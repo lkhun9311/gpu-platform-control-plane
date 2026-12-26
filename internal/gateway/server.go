@@ -176,8 +176,11 @@ type Server struct {
 	// The connection pool lives inside the Transport, so it is only a pool at all while one Transport outlives many requests.
 	//
 	// Construction is deferred rather than done at assembly because responseHeaderTimeout is set on the struct after it is built (production leaves it zero, tests shorten it), and a Transport built too early would capture the wrong bound.
-	transport     http.RoundTripper
+	transport     *http.Transport
 	transportOnce sync.Once
+	// unpooled is transport without reuse, for a backend with several engines, and unpooledOnce derives it on first use.
+	unpooled     *http.Transport
+	unpooledOnce sync.Once
 	// routingConfig sizes the routing policies' state, and router is built from it on first use, so a gateway whose
 	// backends name no policy never builds one.
 	routingConfig RoutingConfig
@@ -214,11 +217,24 @@ func (s *Server) routerFor() *router {
 // sharedTransport returns the process-wide outbound Transport, building it the first time it is asked for.
 //
 // sync.Once rather than a plain nil check because chatCompletions runs concurrently, and two requests racing to build a Transport would leave one of them with a pool nobody else uses.
-func (s *Server) sharedTransport() http.RoundTripper {
+func (s *Server) sharedTransport() *http.Transport {
 	s.transportOnce.Do(func() {
 		s.transport = newTransport(s.responseHeaderTimeout)
 	})
 	return s.transport
+}
+
+// unpooledTransport returns the shared transport's twin that opens a connection for each request and keeps none.
+//
+// It is cloned from the shared one and not built beside it, so a timeout, a proxy or a TLS setting cannot differ between the two.
+// It has a pool of its own that stays empty, so it can neither find an idle connection nor leave one behind.
+func (s *Server) unpooledTransport() *http.Transport {
+	s.unpooledOnce.Do(func() {
+		t := s.sharedTransport().Clone()
+		t.DisableKeepAlives = true
+		s.unpooled = t
+	})
+	return s.unpooled
 }
 
 // markReady marks the gateway ready to serve.

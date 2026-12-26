@@ -2,12 +2,16 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -138,6 +142,83 @@ var _ = Describe("routing through the whole pipeline", func() {
 				Expect(rr.Header().Get("Connection")).To(BeEmpty())
 			}
 			Expect(opened.Load()).To(Equal(want), "connections for %d engine(s)", engines)
+		}
+	})
+
+	// A backend that grows from one engine to several leaves idle connections to the first one in the pool.
+	// Mutation that turns this red: send the later requests through the shared transport with Request.Close set.
+	It("leaves the pool of the single engine alone once several answer, and keeps no connection of its own", func() {
+		var opened, closed atomic.Int64
+		var mu sync.Mutex
+		var from []string
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			from = append(from, r.RemoteAddr)
+			mu.Unlock()
+			_, _ = w.Write([]byte("{}"))
+		}))
+		srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+			switch st {
+			case http.StateNew:
+				opened.Add(1)
+			case http.StateClosed:
+				closed.Add(1)
+			}
+		}
+		srv.Start()
+		DeferCleanup(srv.Close)
+		s := newAdmissionServer("", tierPremium, AdmissionOff, offAdmitter{})
+		engines := int32(1)
+		s.refsOverride = func(string) []*BackendRef {
+			r := ref(&backend{srv: srv}, "a", "")
+			r.Engines = engines
+			return []*BackendRef{r}
+		}
+		ask := func() {
+			GinkgoHelper()
+			rr := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rr, authedRequest(body("hello")))
+			Expect(rr.Code).To(Equal(http.StatusOK))
+		}
+		ask()
+		ask()
+		Expect(opened.Load()).To(Equal(int64(1)), "the single engine's connection was not pooled, so this spec would test nothing")
+		engines = 2
+		for range 3 {
+			ask()
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(from[2:]).NotTo(ContainElement(from[0]), "a request took the connection opened to the first engine")
+		Expect(opened.Load()).To(Equal(int64(4)))
+		Eventually(closed.Load).Should(BeNumerically(">=", 3), "a connection opened for one request was kept")
+	})
+
+	// Mutation that turns this red: build the second transport beside the shared one instead of deriving it.
+	It("gives the transport without reuse every other setting of the shared one", func() {
+		s := &Server{responseHeaderTimeout: 7 * time.Second}
+		shared := s.sharedTransport()
+		shared.TLSClientConfig = &tls.Config{ServerName: "engine.test", MinVersion: tls.VersionTLS13}
+		shared.TLSHandshakeTimeout = 3 * time.Second
+		got := s.unpooledTransport()
+		Expect(got).NotTo(BeIdenticalTo(shared))
+		Expect(got.DisableKeepAlives).To(BeTrue())
+		Expect(shared.DisableKeepAlives).To(BeFalse())
+		Expect(got.TLSClientConfig.ServerName).To(Equal("engine.test"))
+		Expect(got.TLSClientConfig.MinVersion).To(Equal(uint16(tls.VersionTLS13)))
+		a, b := reflect.ValueOf(shared).Elem(), reflect.ValueOf(got).Elem()
+		for i := range a.NumField() {
+			f := a.Type().Field(i)
+			// TLSNextProto is filled by a transport itself when it is first used, and the twin has not been.
+			if !f.IsExported() || f.Name == "DisableKeepAlives" || f.Name == "TLSClientConfig" || f.Name == "TLSNextProto" {
+				continue
+			}
+			switch f.Type.Kind() {
+			case reflect.Func, reflect.Map:
+				Expect(b.Field(i).IsNil()).To(Equal(a.Field(i).IsNil()), f.Name)
+			default:
+				Expect(b.Field(i).Interface()).To(Equal(a.Field(i).Interface()), f.Name)
+			}
 		}
 	})
 

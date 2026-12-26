@@ -431,7 +431,7 @@ var _ = Describe("delegated traffic", func() {
 		p := startPicker(always(a.addr))
 		start(p, head)
 		// The head's Service leads nowhere; the delegated one's leads to the shared server.
-		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		s.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			switch {
 			case strings.HasPrefix(addr, "plain."):
 				return nil, &net.OpError{Op: "dial", Err: fmt.Errorf("refused")}
@@ -448,7 +448,7 @@ var _ = Describe("delegated traffic", func() {
 	It("does not enter a fallback that became delegated while the head was being dialled", func() {
 		infd.Status.EndpointSelection = ""
 		start(startPicker(always(a.addr)), newInfD("plain", testTenantNS, testModel, 8090, time.Now().Add(-time.Hour)))
-		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		s.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if !strings.HasPrefix(addr, "plain.") {
 				return (&net.Dialer{}).DialContext(ctx, network, service.addr)
 			}
