@@ -136,6 +136,12 @@ func (p *Proxy) serveGateway(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusServiceUnavailable, ErrorCode(err), "the engine's certificate cannot be used")
 		return
 	}
+	// Checked for each request, because the handshake checked it once and a busy connection has no end of its own.
+	if time.Now().After(r.TLS.PeerCertificates[0].NotAfter) {
+		w.Header().Set("Connection", "close")
+		refuse(w, http.StatusUnauthorized, CodeClientExpired, "the client certificate of this connection has expired")
+		return
+	}
 	if c, ok := r.Context().Value(connKey{}).(*servedConn); ok && c.with.Load() != m {
 		// The client is asked to leave a connection made with an earlier certificate; closing an idle one instead could lose the request that is just arriving on it.
 		w.Header().Set("Connection", "close")

@@ -219,6 +219,10 @@ func TestAStreamOutlivesARenewalAndTheNextRequestUsesTheNewCertificate(t *testin
 	})
 	addr, said := startProxy(t, engineDir, engine)
 
+	release := sync.OnceFunc(func() { close(more) })
+	// Before the engine is closed, which waits for its handler.
+	t.Cleanup(release)
+
 	c := clientOf(t, gatewayDir, addr)
 	serial := func(path string) (int64, *http.Response) {
 		t.Helper()
@@ -253,7 +257,7 @@ func TestAStreamOutlivesARenewalAndTheNextRequestUsesTheNewCertificate(t *testin
 		t.Fatalf("the proxy never served %s: %s", want, said)
 	}
 
-	close(more)
+	release()
 	got := 1
 	for lines.Scan() {
 		if want := fmt.Sprintf("data: %d", got); lines.Text() != want {
@@ -322,6 +326,27 @@ func TestACertificateThatIsMissingOrExpiredRefusesByName(t *testing.T) {
 	}
 	if _, _, err := get(t, c, chatURL); enginetls.ErrorCode(err) == "" {
 		t.Fatalf("a new connection was made to an engine whose certificate has expired: %v", err)
+	}
+}
+
+// The gateway's own transport stops at its expired certificate, so the client here is one that does not.
+func TestAConnectionDoesNotOutliveItsClientCertificate(t *testing.T) {
+	ca := enginetlstest.NewCA(t)
+	addr, _ := startProxy(t, ca.Dir(enginetlstest.Engine("chat", "serve-a")), text("ok"))
+	short := enginetlstest.Gateway()
+	short.TTL = 2 * time.Second
+	dir := ca.Dir(short)
+	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, "..data", "tls.crt"), filepath.Join(dir, "..data", "tls.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, Certificates: []tls.Certificate{pair}}}}
+	if code, _, err := get(t, c, "https://"+addr); err != nil || code != 200 {
+		t.Fatalf("while it was valid: %d %v", code, err)
+	}
+	time.Sleep(2100 * time.Millisecond)
+	if code, body, err := get(t, c, "https://"+addr); err != nil || code != http.StatusUnauthorized || !strings.Contains(body, enginetls.CodeClientExpired) {
+		t.Fatalf("on the kept connection: %d %q %v", code, body, err)
 	}
 }
 

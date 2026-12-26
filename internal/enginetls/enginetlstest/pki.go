@@ -51,6 +51,8 @@ type Leaf struct {
 	URI     string
 	Usage   x509.ExtKeyUsage
 	Expired bool
+	// TTL ends the certificate this long from now; zero is a day.
+	TTL time.Duration
 }
 
 // Gateway is the gateway's client certificate, as config/gateway-engine-mtls asks for it.
@@ -78,6 +80,9 @@ func (c *CA) Renew(dir string, leaf Leaf) int64 {
 	key := newKey(c.t)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(c.serial), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{leaf.Usage},
 		NotBefore: time.Now().Add(-24 * time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}
+	if leaf.TTL > 0 {
+		tmpl.NotAfter = time.Now().Add(leaf.TTL)
+	}
 	if leaf.Expired {
 		tmpl.NotAfter = time.Now().Add(-time.Hour)
 	}

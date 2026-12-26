@@ -87,7 +87,10 @@ func (r *InferenceDeploymentReconciler) prepareEngineTLS(ctx context.Context, in
 			return ctrl.Result{}, true, fmt.Errorf("sync certificate %s: %w", engineCertificateKey(infd), err)
 		}
 		if !conflict {
-			return ctrl.Result{}, false, nil
+			// Written before the first engine that expects TLS exists, so it is on record however soon the spec turns back.
+			return ctrl.Result{}, false, r.updateStatus(ctx, infd, func(st *platformv1.InferenceDeploymentStatus) {
+				st.EngineTransport = platformv1.EngineTransportMTLS
+			})
 		}
 		reason, message = infdReasonEngineCertConflict, "a Certificate named "+engineCertificateKey(infd).Name+" is not owned by this InferenceDeployment"
 	}
@@ -226,10 +229,9 @@ func engineMetricsPort(infd *platformv1.InferenceDeployment, pod *corev1.Pod) in
 	return servingPort(infd)
 }
 
-// reportEngineTransport records the transport in force and, for a deployment that asks for MTLS, why it is not in force yet.
+// reportEngineTransport takes MTLS off the record once no engine expects it, and says for a deployment that asks for it whether every engine has it.
 //
-// The recorded value changes only when every engine runs the new one.
-// The gateway uses TLS while either the spec or this says MTLS, so neither direction of a change sends a prompt in the clear to an engine that expects TLS.
+// The gateway uses TLS while either the spec or the record says MTLS, so neither direction of a change sends a prompt in the clear to an engine that expects TLS.
 func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Context, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, st *platformv1.InferenceDeploymentStatus) error {
 	settled := engineTransportSettled(infd, dep)
 	if !mtlsRequested(infd) {
@@ -249,7 +251,6 @@ func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Contex
 		Reason: infdReasonEngineTransportRollout, Message: "not every serving engine is behind mutual TLS yet, and the gateway sends nothing in the clear meanwhile",
 		ObservedGeneration: infd.Generation}
 	if settled {
-		st.EngineTransport = platformv1.EngineTransportMTLS
 		cond.Status, cond.Reason, cond.Message = metav1.ConditionTrue, infdReasonEngineTransportInForce, "every serving engine accepts only the gateway's certificate"
 	}
 	cert := newCertificate()

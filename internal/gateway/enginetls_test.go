@@ -3,12 +3,14 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -169,6 +171,40 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		code, got = send(gateway(dir, first(), deployment("second", 0, platformv1.EngineTransportMTLS)))
 		Expect(code).To(Equal(http.StatusOK), got)
 		Expect(got).To(Equal("spare"))
+	})
+
+	// A request can wait in admission, or for a head that does not answer, while somebody turns TLS on.
+	// Mutations that turn this red: keep the address a request was admitted with, and enter a fallback without looking again.
+	It("sends nothing in the clear once TLS was asked for while the request waited", func() {
+		head, spare := startEngine("head"), startEngine("spare")
+		hosts[host("first")], hosts[host("second")] = head.addr, spare.addr
+		s := gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		turnOn := func(name string) {
+			GinkgoHelper()
+			var d platformv1.InferenceDeployment
+			Expect(s.Client.Get(context.Background(), client.ObjectKey{Namespace: testTenantNS, Name: name}, &d)).To(Succeed())
+			d.Spec.EngineTransport = platformv1.EngineTransportMTLS
+			Expect(s.Client.Update(context.Background(), &d)).To(Succeed())
+		}
+		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { turnOn("first") }))
+		code, got := send(s)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(enginetls.CodeNotConfigured))
+		Expect(head.hits()).To(BeEmpty())
+		Expect(spare.hits()).To(BeEmpty())
+
+		// The head is plain here and gone, and the fallback turns to TLS while the head is dialled.
+		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "first.") {
+				turnOn("second")
+				return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
+			}
+			return dial(ctx, network, addr)
+		}
+		code, got = send(s)
+		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(spare.hits()).To(BeEmpty())
 	})
 
 	// The CRD refuses the two together, and an object from before that rule must not have its prompt sent to an address in the clear.

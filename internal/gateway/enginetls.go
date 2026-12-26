@@ -17,10 +17,14 @@ const (
 // Entering it would let whoever can make the head unreachable have the prompt sent in the clear.
 var errFallbackPlain = errors.New("the fallback deployment is reached over plain HTTP and the first one over mutual TLS")
 
+// errFallbackMoved is a fallback whose transport changed after the attempts were listed, so its address says http for an engine that is to get nothing in the clear, or the other way round.
+var errFallbackMoved = errors.New("the fallback deployment changed its transport while the first one was being tried")
+
 // engineScheme is how d's engines are reached.
 //
 // The spec turns TLS on at once, so nothing goes out in the clear after somebody asked for it, and requests are refused until an engine answers with a certificate.
 // The status keeps it on after the spec turned it off, until the controller reports that no engine expects TLS any more.
+// The controller writes it before it renders the first engine that does, so a change that is taken back halfway is covered too.
 func engineScheme(d *platformv1.InferenceDeployment) string {
 	if d.Spec.EngineTransport == platformv1.EngineTransportMTLS || d.Status.EngineTransport == platformv1.EngineTransportMTLS {
 		return schemeTLS

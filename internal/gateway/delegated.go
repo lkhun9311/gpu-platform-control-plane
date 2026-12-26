@@ -134,25 +134,27 @@ func delegatedTargets(targets []*BackendRef) []*BackendRef {
 	return kept
 }
 
-// refreshDelegation reads each candidate's mode again, because a request can wait in admission while a mode changes.
+// refreshDelegation reads each candidate's mode and transport again, because a request can wait in admission while either changes.
 func (s *Server) refreshDelegation(ctx context.Context, targets []*BackendRef) []*BackendRef {
 	out := make([]*BackendRef, 0, len(targets))
 	for _, t := range targets {
 		fresh := *t
-		fresh.Delegation = s.delegationNow(ctx, t)
+		fresh.Delegation, fresh.URL = s.targetNow(ctx, t)
 		out = append(out, &fresh)
 	}
 	return delegatedTargets(out)
 }
 
-// delegationNow is one candidate's mode as the cache has it at this moment.
+// targetNow is one candidate's mode and address as the cache has them at this moment.
 // A candidate that is gone or cannot be read keeps what it had: the cache answers these reads, and it has no transient failures.
-func (s *Server) delegationNow(ctx context.Context, t *BackendRef) delegation {
+func (s *Server) targetNow(ctx context.Context, t *BackendRef) (delegation, *url.URL) {
 	var d platformv1.InferenceDeployment
-	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
-		return t.Delegation
+	if t.Name == "" || t.URL == nil || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
+		return t.Delegation, t.URL
 	}
-	return delegationOf(&d)
+	u := *t.URL
+	u.Scheme = engineScheme(&d)
+	return delegationOf(&d), &u
 }
 
 // endpoint is one Pod of a Service, as the EndpointSlices give it.
@@ -614,13 +616,20 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 		if len(pl.targets) < 2 {
 			return s.sharedTransport()
 		}
-		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, encrypted: pl.targets[0].URL.Scheme == schemeTLS, enter: func(host string) bool {
+		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, encrypted: pl.targets[0].URL.Scheme == schemeTLS, enter: func(to *url.URL) error {
 			for _, t := range pl.targets[1:] {
-				if t.URL.Host == host {
-					return s.delegationNow(ctx, t) != delegationInForce
+				if t.URL.Host != to.Host {
+					continue
+				}
+				mode, now := s.targetNow(ctx, t)
+				switch {
+				case mode == delegationInForce:
+					return errFallbackDelegated
+				case now.Scheme != to.Scheme:
+					return errFallbackMoved
 				}
 			}
-			return true
+			return nil
 		}}
 	}
 	return pickedTransport{base: s.engineTransport(), want: pl.pick.addr, onServed: func() {
@@ -642,7 +651,7 @@ var errFallbackDelegated = errors.New("the fallback deployment is delegated to i
 type fallbackTransport struct {
 	base  http.RoundTripper
 	head  string
-	enter func(host string) bool
+	enter func(to *url.URL) error
 	// encrypted says the head is reached over mutual TLS.
 	encrypted bool
 }
@@ -652,8 +661,10 @@ func (t fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if t.encrypted && req.URL.Scheme != schemeTLS {
 		return nil, errFallbackPlain
 	}
-	if req.URL.Host != t.head && !t.enter(req.URL.Host) {
-		return nil, errFallbackDelegated
+	if req.URL.Host != t.head {
+		if err := t.enter(req.URL); err != nil {
+			return nil, err
+		}
 	}
 	return t.base.RoundTrip(req)
 }

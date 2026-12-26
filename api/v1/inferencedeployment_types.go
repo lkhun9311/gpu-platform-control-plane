@@ -591,8 +591,9 @@ type InferenceDeploymentStatus struct {
 	// +optional
 	EngineServiceUID types.UID `json:"engineServiceUID,omitempty"`
 
-	// engineTransport is the transport the serving engines run with, which is not always the one asked for.
-	// It changes only once every engine has it, and the gateway uses TLS while either this or the spec says MTLS.
+	// engineTransport is MTLS from before the first engine is rendered with it until no engine with it serves any more, and HTTP otherwise.
+	// The gateway uses TLS while either this or the spec says MTLS.
+	// The condition EngineTransportInForce says whether every engine has it.
 	// Absent before the first rollout and on the KServe backend, where it is HTTP.
 	// +kubebuilder:validation:Enum=HTTP;MTLS
 	// +optional

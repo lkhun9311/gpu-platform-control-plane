@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -131,6 +132,17 @@ func TestTheManifestsAgreeWithTheProxy(t *testing.T) {
 	}
 }
 
+// refusedStatus fails every status write.
+type refusedStatus struct{ client.Client }
+
+func (refusedStatus) Status() client.SubResourceWriter { return refusedWriter{} }
+
+type refusedWriter struct{ client.SubResourceWriter }
+
+func (refusedWriter) Update(context.Context, client.Object, ...client.SubResourceUpdateOption) error {
+	return errors.New("the status was not written")
+}
+
 var _ = Describe("mutual TLS to the engines", func() {
 	const ns = "engine-tls"
 	ctx := context.Background()
@@ -223,7 +235,7 @@ var _ = Describe("mutual TLS to the engines", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(d), &appsv1.Deployment{})).NotTo(Succeed())
 	})
 
-	// Mutations that turn this red: ask for client auth too, name the certificate after anything but the Service, report MTLS before the rollout, report HTTP while an engine still expects TLS, and leave the Certificate behind.
+	// Mutations that turn this red: ask for client auth too, name the certificate after anything but the Service, call it in force before the rollout, report HTTP while an engine still expects TLS, and leave the Certificate behind.
 	It("asks for a certificate of the engine's own and reports the transport once every engine has it", func() {
 		Expect(k8sClient.Create(ctx, in(genericInfD(), "chat"))).To(Succeed())
 		look("chat")
@@ -235,7 +247,7 @@ var _ = Describe("mutual TLS to the engines", func() {
 		d.Spec.EngineTransport = platformv1.EngineTransportMTLS
 		Expect(k8sClient.Update(ctx, d)).To(Succeed())
 		d = look("chat")
-		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportHTTP), "it is in force before an engine has it")
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS), "an engine that expects TLS may be there already")
 		Expect(inForce(d)).To(Equal("False " + infdReasonEngineCertNotReady))
 		cert := newCertificate()
 		key := types.NamespacedName{Namespace: ns, Name: "chat" + engineTLSSuffix}
@@ -268,6 +280,34 @@ var _ = Describe("mutual TLS to the engines", func() {
 		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportHTTP))
 		Expect(inForce(d)).To(Equal("none"))
 		Expect(k8sClient.Get(ctx, key, newCertificate())).NotTo(Succeed())
+	})
+
+	// Mutation that turns this red: put MTLS on record only once its rollout is complete.
+	It("keeps TLS on record when a rollout of it is taken back halfway", func() {
+		Expect(k8sClient.Create(ctx, in(genericInfD(), "back"))).To(Succeed())
+		look("back")
+		rollOut("back")
+		d := look("back")
+		d.Spec.EngineTransport = platformv1.EngineTransportMTLS
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		d = look("back")
+		d.Spec.EngineTransport = platformv1.EngineTransportHTTP
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS), "between the two looks")
+		Expect(look("back").Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS), "an engine that expects TLS may still serve")
+		rollOut("back")
+		Expect(look("back").Status.EngineTransport).To(Equal(platformv1.EngineTransportHTTP))
+	})
+
+	// The record has to be there before the engine, or a write that fails in between leaves an engine nobody knows of.
+	// Mutation that turns this red: render first and record afterwards.
+	It("renders no engine behind TLS that is not on record", func() {
+		Expect(k8sClient.Create(ctx, in(overMTLS(genericInfD()), "unrecorded"))).To(Succeed())
+		r.Client = refusedStatus{k8sClient}
+		key := types.NamespacedName{Namespace: ns, Name: "unrecorded"}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).To(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, &appsv1.Deployment{})).NotTo(Succeed())
 	})
 
 	// Mutation that turns this red: leave the projected Secret's mode or the address's apiVersion to the API server.

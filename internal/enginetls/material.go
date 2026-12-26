@@ -43,6 +43,8 @@ const (
 	// CodePeerRefused is an engine that did not accept this side's certificate.
 	// TLS 1.3 reports it on the first read, after the handshake looked complete to the client.
 	CodePeerRefused = "engine_tls_peer_refused"
+	// CodeClientExpired is what the proxy answers on a connection whose client certificate expired after the handshake.
+	CodeClientExpired = "engine_tls_client_certificate_expired"
 )
 
 // Error is a refusal with the code its caller is told.
