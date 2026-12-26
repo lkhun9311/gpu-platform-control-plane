@@ -47,6 +47,7 @@ object TestIssuer {
     const val PEOPLE = "https://people.test"
     const val PEOPLE_AUDIENCE = "console-client"
     const val PERSON = "100000000000000000001"
+    const val PERSON_ADMIN = "100000000000000000007"
     val PEOPLE_KEY: RSAKey = key("h1")
 
     val KEY: RSAKey = key("k1")
@@ -126,6 +127,8 @@ object TestIssuer {
             registry.add("$pipeline.claims[$n].name") { name }
             registry.add("$pipeline.claims[$n].value") { value }
         }
-        caller(issuer(2, PEOPLE, "PERSON", PEOPLE_AUDIENCE, published(PEOPLE_KEY)) + ".callers[0]", PERSON, "VIEWER", "team-a")
+        val people = issuer(2, PEOPLE, "PERSON", PEOPLE_AUDIENCE, published(PEOPLE_KEY))
+        caller("$people.callers[0]", PERSON, "VIEWER", "team-a")
+        caller("$people.callers[1]", PERSON_ADMIN, "ADMIN", null)
     }
 }

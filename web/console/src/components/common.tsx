@@ -156,7 +156,7 @@ export function LoadingState({ label, tiles = 4 }: { label: string; tiles?: numb
 function errorAdvice(error: Error): { title: string; advice: string } {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.status === 403)
-      return { title: "The source refused the request", advice: "Check the token in the top bar." };
+      return { title: "The source refused the request", advice: "Your account may not read this, or the credential the server holds for it is missing or wrong." };
     if (error.status === 0)
       return { title: "The source is unreachable", advice: "Check that the proxy to it is running." };
     return { title: `The source answered ${error.status}`, advice: "The details below are what it said." };
