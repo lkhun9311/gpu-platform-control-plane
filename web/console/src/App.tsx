@@ -101,6 +101,8 @@ export function App({
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState<Error>();
   const [tick, setTick] = useState(0);
+  // Set from a refused read until the session has been asked again, however long that takes.
+  const [refused, setRefused] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -109,12 +111,14 @@ export function App({
         if (ctrl.signal.aborted) return;
         setSession(s);
         setError(undefined);
+        setRefused(false);
       },
       (e: unknown) => {
         if (ctrl.signal.aborted) return;
         // What was on screen belonged to a session nobody can vouch for now.
         setSession(undefined);
         setError(e instanceof Error ? e : new Error(String(e)));
+        setRefused(false);
       },
     );
     return () => ctrl.abort();
@@ -133,7 +137,10 @@ export function App({
   const api = useMemo(
     () =>
       session?.state === "local" || session?.state === "sample" || session?.state === "signedIn"
-        ? makeApi(session, () => setTick((t) => t + 1))
+        ? makeApi(session, () => {
+            setRefused(true);
+            setTick((t) => t + 1);
+          })
         : undefined,
     [makeApi, session],
   );
@@ -168,15 +175,26 @@ export function App({
     default:
       return (
         api && (
-          <Console
-            // Another session, or another role in the same one, starts from empty screens, so nothing loaded before is shown to it.
-            key={JSON.stringify(session)}
-            viewer={session}
-            api={api}
-            onSignOut={() => {
-              if (session.state === "signedIn") leave(session.csrfToken);
-            }}
-          />
+          <>
+            {refused && (
+              <main className="gate">
+                <LoadingState label="Checking who is signed in" />
+              </main>
+            )}
+            {/* A refused read may mean the account has changed, so what the earlier one loaded is off the screen until that is known.
+                It stays mounted, because the same session may be confirmed and an unmount would load everything again. */}
+            <div hidden={refused}>
+              <Console
+                // Another session, or another role in the same one, starts from empty screens, so nothing loaded before is shown to it.
+                key={JSON.stringify(session)}
+                viewer={session}
+                api={api}
+                onSignOut={() => {
+                  if (session.state === "signedIn") leave(session.csrfToken);
+                }}
+              />
+            </div>
+          </>
         )
       );
   }

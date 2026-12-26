@@ -148,6 +148,26 @@ describe("App", () => {
     expect(screen.queryByText("No requests in this window")).toBeNull();
   });
 
+  it("takes loaded figures off the screen while a refused read's session is still being asked, and brings them back when it is the same", async () => {
+    let answer: () => Promise<Session> = () => Promise.resolve(ADMIN);
+    let refused: () => void = () => undefined;
+    renderApp(() => answer(), {
+      makeApi: (_, onRefused) => {
+        refused = onRefused;
+        return fakeApi({ listDeployments: () => never() });
+      },
+    });
+    expect(await screen.findByText("Platform administrator, every tenant")).toBeVisible();
+    let settle: (s: Session) => void = () => undefined;
+    answer = () => new Promise<Session>((resolve) => (settle = resolve));
+    refused();
+    expect(await screen.findByText("Checking who is signed in")).toBeVisible();
+    expect(screen.getByText("Platform administrator, every tenant")).not.toBeVisible();
+    settle(ADMIN);
+    await waitFor(() => expect(screen.getByText("Platform administrator, every tenant")).toBeVisible());
+    expect(screen.queryByText("Checking who is signed in")).toBeNull();
+  });
+
   it("shows an error, and no screen, when nobody can say who is signed in", async () => {
     let answer: () => Promise<Session> = () => Promise.reject(new Error("no answer"));
     renderApp(() => answer());
