@@ -94,6 +94,8 @@ var _ = BeforeSuite(func() {
 			filepath.Join("..", "..", "config", "kserve-crds"),
 			// Delegated routing's specs write InferencePools against the inference extension's own schema, at the pinned version.
 			filepath.Join("..", "..", "config", "inference-extension-crds"),
+			// The mutual TLS specs write Certificates against cert-manager's own schema, at the pinned version.
+			filepath.Join("..", "..", "config", "cert-manager-crds"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}

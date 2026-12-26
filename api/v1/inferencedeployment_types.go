@@ -63,6 +63,10 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="engine.triton refuses admission.mode HoldCap: HoldCap sends every request an engine priority, and Triton's frontend refuses a request field it does not know"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.autoscaling)",message="engine.triton refuses autoscaling: the autoscaler reads vllm:num_requests_waiting and vllm:kv_cache_usage_perc, and Triton's vLLM backend exports neither"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.endpointSelection) || self.endpointSelection != 'Delegated'",message="engine.triton refuses endpointSelection Delegated: the endpoint picker scores engines by their waiting queue and KV-cache use, and Triton's vLLM backend exports neither"
+// +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.backend) || self.backend != 'KServe'",message="engineTransport MTLS refuses backend KServe: KServe owns the predictor's Pod, and this controller cannot put the proxy that terminates TLS into it"
+// +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.endpointSelection) || self.endpointSelection != 'Delegated'",message="engineTransport MTLS refuses endpointSelection Delegated: the endpoint picker reads each engine's metrics on the serving port, and it has no client certificate"
+// +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.engine) || !has(self.engine.triton)",message="engineTransport MTLS refuses engine.triton: nobody has reviewed the Triton flags that keep its server on the loopback address"
+// +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.port) || self.port != 18081",message="engineTransport MTLS refuses port 18081: the proxy beside the engine answers probes and metrics there"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne' || (has(self.autoscaling) ? self.autoscaling.minReplicas >= 2 : self.replicas != 1)",message="engine.capacityPolicy ReplaceOne requires two or more replicas, or autoscaling.minReplicas of two or more: with one it would stop the only engine serving; use capacityPolicy Wait to keep it, or rollout Recreate to accept serving nothing during a rollout"
 // +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne'",message="replicasOwner External refuses engine.capacityPolicy ReplaceOne: ReplaceOne requires two or more replicas, and an autoscaler may leave one"
 type InferenceDeploymentSpec struct {
@@ -131,6 +135,17 @@ type InferenceDeploymentSpec struct {
 	// +optional
 	Engine *InferenceEngine `json:"engine,omitempty"`
 
+	// engineTransport is how the gateway reaches this deployment's engines: HTTP or MTLS.
+	// Absent is HTTP, which is unencrypted and proves nothing about the caller.
+	// MTLS puts the platform's proxy in front of each engine: it serves the engine's certificate and accepts only the gateway's, and the engine listens on the loopback address alone.
+	// The engine is started with --host=127.0.0.1, and one that listens on every address anyway does not start, because the proxy already holds the port.
+	// From the moment it is set the gateway sends this deployment nothing over plain HTTP, so requests are refused until an engine with the proxy is ready.
+	// The same holds for every other deployment of this model in the namespace: while one is on MTLS, the plain ones get no request for the model.
+	// It needs an operator started with --engine-mtls-issuer and --engine-proxy-image, and a gateway started with --engine-tls-dir.
+	// +kubebuilder:validation:Enum=HTTP;MTLS
+	// +optional
+	EngineTransport string `json:"engineTransport,omitempty"`
+
 	// admission selects how the gateway admits requests to this deployment.
 	// Absent leaves the gateway's own process-wide mode in charge.
 	// +optional
@@ -165,6 +180,16 @@ const (
 	EndpointSelectionService   = "Service"
 	EndpointSelectionDelegated = "Delegated"
 )
+
+// The values of spec.engineTransport and status.engineTransport.
+const (
+	EngineTransportHTTP = "HTTP"
+	EngineTransportMTLS = "MTLS"
+)
+
+// ConditionEngineTransportInForce is True when every serving engine is behind mutual TLS, and says why not while one is not.
+// It is absent on a deployment that does not ask for MTLS.
+const ConditionEngineTransportInForce = "EngineTransportInForce"
 
 // The routing policies an InferenceDeployment can ask for.
 const (
@@ -590,6 +615,14 @@ type InferenceDeploymentStatus struct {
 	// The gateway takes a picked address for an engine of this deployment only when it is behind that very Service.
 	// +optional
 	EngineServiceUID types.UID `json:"engineServiceUID,omitempty"`
+
+	// engineTransport is MTLS from before the first engine is rendered with it until no engine with it serves any more, and HTTP otherwise.
+	// The gateway uses TLS while either this or the spec says MTLS.
+	// The condition EngineTransportInForce says whether every engine has it.
+	// Absent before the first rollout and on the KServe backend, where it is HTTP.
+	// +kubebuilder:validation:Enum=HTTP;MTLS
+	// +optional
+	EngineTransport string `json:"engineTransport,omitempty"`
 
 	// url is the in-cluster address KServe reports for the predictor, set only on the KServe backend.
 	// The gateway does not read it: it routes to the same-name Service on both backends.

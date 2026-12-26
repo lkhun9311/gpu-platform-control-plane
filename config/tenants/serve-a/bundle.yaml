@@ -151,7 +151,7 @@ spec:
 ---
 # The controller-manager reads each engine's /metrics to autoscale it (docs/20_SLO_AUTOSCALING.md).
 # Without this the default deny times out every read, and the autoscaler holds its replicas forever.
-# It is held to the serving port, the only port an engine names, and to the manager's own Pods.
+# It is held to the serving port, the metrics port of an engine behind mutual TLS, and to the manager's own Pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -172,6 +172,8 @@ spec:
               control-plane: controller-manager
       ports:
         - {protocol: TCP, port: http}
+        # An engine behind mutual TLS gives its metrics here, by number because an engine without it names no such port.
+        - {protocol: TCP, port: 18081}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

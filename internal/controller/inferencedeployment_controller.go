@@ -88,6 +88,11 @@ type InferenceDeploymentReconciler struct {
 	// ModelFetchImage is the platform's model downloader; empty refuses every deployment that asks for a download.
 	ModelFetchImage string
 
+	// EngineMTLSIssuer is the cert-manager ClusterIssuer of the engines' certificates, and EngineProxyImage the proxy that serves them.
+	// Either one empty refuses every deployment that asks for engineTransport MTLS.
+	EngineMTLSIssuer string
+	EngineProxyImage string
+
 	// EndpointPickerImage replaces DefaultEndpointPickerImage in every picker; empty keeps the default.
 	EndpointPickerImage string
 
@@ -218,6 +223,11 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 			infd.Namespace, infd.Spec.GPUCount, infd.Namespace))
 	}
 
+	// Before the backends part, so neither renders an engine without the TLS its spec asks for.
+	if res, refused, err := r.prepareEngineTLS(ctx, infd, svcConflict); refused || err != nil {
+		return res, err
+	}
+
 	// Everything below renders the native Deployment, which a KServe-backed deployment never has.
 	if kserveBackend(infd) {
 		return r.reconcileKServe(ctx, infd, req, svcConflict)
@@ -325,6 +335,11 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	setAdmissionStatus(desired, infd, mode, admitCond)
 	setEngineStatus(desired, infd, engineInForce(infd, dep))
 	setAutoscalingStatus(desired, infd, scaling)
+	again, err := r.reportEngineTransport(ctx, infd, dep, desired)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	requeue = sooner(requeue, again)
 	setCapacityStatus(desired, infd, blocked)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
@@ -609,6 +624,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 			c.LivenessProbe = engineLiveness(c.StartupProbe, c.ReadinessProbe)
 		}
 		r.setModelFetch(infd, dep)
+		r.setEngineTLS(infd, dep)
 		applyDrain(infd, dep)
 		return
 	}
@@ -633,6 +649,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	}
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
 	r.setModelFetch(infd, dep)
+	r.setEngineTLS(infd, dep)
 	applyDrain(infd, dep)
 }
 
@@ -864,6 +881,10 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 		Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionFalse, Reason: infdReasonEngineDegraded, Message: msg,
 		ObservedGeneration: infd.Generation,
 	})
+	// status.engineTransport stays: an engine rendered earlier may still serve, and the gateway has to go on expecting TLS from it.
+	setEngineTransportCondition(desired, infd, metav1.Condition{
+		Type: platformv1.ConditionEngineTransportInForce, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation,
+	})
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
 		if err := r.Status().Update(ctx, infd); err != nil {
@@ -932,6 +953,11 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 		b = b.Owns(newInferenceService()).
 			// KServe owns the predictor Deployment, so its replica counts reach this controller only through this watch.
 			Watches(&appsv1.Deployment{}, handler.EnqueueRequestsFromMapFunc(mapPredictorToInferenceDeployment))
+	}
+	// Only a manager started for mutual TLS watches cert-manager's kind, for the same reason.
+	// A certificate that becomes ready, or stops being, is news for the deployment's status.
+	if r.EngineMTLSIssuer != "" {
+		b = b.Owns(newCertificate())
 	}
 	// A reading runs in the background and wakes its deployment through this channel when it has finished.
 	r.reads = newEngineReads()

@@ -1,0 +1,6 @@
+# The one CA behind engineTransport MTLS; docs/superpowers/specs/2026-12-26-gateway-engine-mtls-design.md says who may use it.
+# It needs cert-manager (config/argocd/cert-manager.yaml pins the version), and nothing else applies it.
+# The operator then runs with --engine-mtls-issuer=gpuaas-engine-ca, and the gateway from config/gateway-engine-mtls.
+resources:
+- ca.yaml
+- certificate-writers.yaml

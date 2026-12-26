@@ -1,0 +1,22 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gateway-engine-client
+spec:
+  secretName: gateway-engine-client-tls
+  duration: 2160h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  # internal/enginetls.GatewayURI, the one name an engine's proxy lets in; a test pins the two.
+  uris:
+  - spiffe://gpuaas/gateway
+  # Not server auth, so the gateway's certificate cannot pose as an engine.
+  usages:
+  - digital signature
+  - client auth
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: gpuaas-engine-ca

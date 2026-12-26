@@ -37,6 +37,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -178,6 +179,8 @@ type Server struct {
 	// Construction is deferred rather than done at assembly because responseHeaderTimeout is set on the struct after it is built (production leaves it zero, tests shorten it), and a Transport built too early would capture the wrong bound.
 	transport     http.RoundTripper
 	transportOnce sync.Once
+	// engineTLS reaches the engines that require mutual TLS; nil refuses every request to one.
+	engineTLS *enginetls.Transport
 	// routingConfig sizes the routing policies' state, and router is built from it on first use, so a gateway whose
 	// backends name no policy never builds one.
 	routingConfig RoutingConfig
@@ -218,7 +221,7 @@ func (s *Server) sharedTransport() http.RoundTripper {
 	s.transportOnce.Do(func() {
 		s.transport = newTransport(s.responseHeaderTimeout)
 	})
-	return s.transport
+	return engineRoundTripper{plain: s.transport, encrypted: s.engineTLS}
 }
 
 // markReady marks the gateway ready to serve.
@@ -832,6 +835,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusNotFound)
 		return
 	}
+	if errors.Is(err, errTLSRequired) {
+		log.FromContext(ctx).Error(err, "only plain deployments are left for a model that asks for mutual TLS; refusing", "tenant", tenant, "model", meta.Model, "request_id", rid)
+		requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, enginetls.CodeRequired, tlsRequiredMessage)
+		return
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "backend lookup failed", "tenant", tenant, "model", meta.Model, "request_id", rid)
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusBadGateway)
@@ -937,7 +946,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
-	pl, lease, ok := s.placeAndReserve(rs, w, r, targets, tenant, meta.Model, rid)
+	pl, lease, ok := s.placeAndReserve(rs, w, r, newGrant(targets, pinnedToHead(res, reason)), tenant, meta.Model, rid)
 	// Both run on every way out, the pick last: one that was finished below is left as it is.
 	defer pl.abandon()
 	defer lease.Release()
@@ -953,7 +962,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// every backend carries the same priority.
 	// Judged on the backends the request may still be sent to: a reservation pins it to the head, and a fallback it can
 	// no longer reach must not keep it unbound.
-	if err := s.settlePriority(w, r, tr, meta, tier, holdCap, forwardTargets(pinnedToHead(res, reason), targets)); err != nil {
+	if err := s.settlePriority(w, r, tr, meta, tier, holdCap, targets); err != nil {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}
@@ -1013,8 +1022,6 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// guards inside tryBackends stopped the loop before any final attempt ran, and a request nobody served
 	// went into requests_total as a success.
 	lastFailure := 0
-	targets = forwardTargets(pinnedToHead(res, reason), targets)
-	pl.targets = targets
 	urls := pl.urls()
 	// Recorded here rather than after the call, because this is the last line at which the answer is still
 	// "yes, the serving stack was asked" regardless of how the attempt turns out.
@@ -1036,6 +1043,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired, leaseLost)
+	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
 	so.stopped(cut)
 	ut.endStream()

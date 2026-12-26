@@ -116,6 +116,13 @@ func main() {
 		"The platform's model downloader (Dockerfile.model-fetch), run as an init container for InferenceDeployments with spec.model.manifestSHA256. "+
 			"Pin it by digest: it holds the tenant's object store credential. "+
 			"Empty refuses such deployments with ModelFetchUnavailable. Changing it restarts their engines.")
+	var engineMTLSIssuer, engineProxyImage string
+	flag.StringVar(&engineMTLSIssuer, "engine-mtls-issuer", "",
+		"The cert-manager ClusterIssuer that signs the engines' certificates for InferenceDeployments with engineTransport MTLS (config/engine-mtls makes gpuaas-engine-ca). "+
+			"Needs cert-manager's CRDs on the cluster and --engine-proxy-image. Empty refuses such deployments with EngineTLSUnavailable.")
+	flag.StringVar(&engineProxyImage, "engine-proxy-image", "",
+		"The platform's proxy that terminates mutual TLS beside those engines (Dockerfile.engine-proxy). "+
+			"Pin it by digest: it holds each engine's private key. Changing it restarts their engines.")
 	var engineWeightCacheDir string
 	flag.StringVar(&engineWeightCacheDir, "engine-weight-cache-dir", "",
 		"Lab profile only. Keep vLLM engines' downloaded weights in a hostPath directory per namespace below this node path, such as "+
@@ -315,6 +322,18 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	// The same for cert-manager's kind, and one flag without the other would refuse every deployment that asks for mutual TLS.
+	if (engineMTLSIssuer == "") != (engineProxyImage == "") {
+		setupLog.Error(nil, "--engine-mtls-issuer and --engine-proxy-image are set together or not at all")
+		os.Exit(1)
+	}
+	if engineMTLSIssuer != "" {
+		gvk := controller.CertificateGVK
+		if _, err := mgr.GetRESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
+			setupLog.Error(err, "--engine-mtls-issuer is set and the cluster does not serve cert-manager's Certificate", "gvk", gvk.String())
+			os.Exit(1)
+		}
+	}
 	if err := (&controller.InferenceDeploymentReconciler{
 		Client:        tracing.Client(mgr.GetClient(), nil),
 		Scheme:        mgr.GetScheme(),
@@ -322,6 +341,8 @@ func main() {
 		KServeEnabled: enableKServeBackend,
 
 		ModelFetchImage:      modelFetchImage,
+		EngineMTLSIssuer:     engineMTLSIssuer,
+		EngineProxyImage:     engineProxyImage,
 		EngineWeightCacheDir: engineWeightCacheDir,
 		EngineLivenessProbe:  engineLivenessProbe,
 		EndpointPickerImage:  endpointPickerImage,
