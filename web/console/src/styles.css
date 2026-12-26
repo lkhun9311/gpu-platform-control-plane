@@ -221,6 +221,7 @@ nav a[aria-current="page"] {
 
 .topbar {
   display: flex;
+  gap: var(--sp-3);
   justify-content: flex-end;
   align-items: center;
   padding: var(--sp-3) var(--sp-6);
@@ -276,26 +277,30 @@ input {
   color: var(--text-muted);
 }
 
-.token {
+/* The page before anyone is known: one card, or one message, in the middle. */
+.gate {
+  min-height: 100vh;
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.gate-card {
+  padding: var(--sp-6);
+}
+
+.gate-card .btn {
+  align-self: flex-start;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.gate-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
-  align-items: center;
-}
-
-.token label {
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-
-.token input {
-  min-height: 36px;
-  width: 16rem;
-  max-width: 100%;
-  padding: 0 var(--sp-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
 }
 
 .segmented {

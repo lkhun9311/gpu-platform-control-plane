@@ -109,30 +109,30 @@ describe("createSampleApi", () => {
 });
 
 describe("createSourcesApi", () => {
-  it("sends the token to the usage ledger and keeps a 401 as a 401", async () => {
+  it("keeps a 401 of the usage ledger as a 401", async () => {
     const fetchFn = vi.fn(async () => new Response("unauthorized", { status: 401 }));
-    const api = createSourcesApi({ ...DEFAULT_BASES, fetch: fetchFn, token: () => "secret" });
+    const api = createSourcesApi({ ...DEFAULT_BASES, fetch: fetchFn });
     const err = await api.getUsage(new Date(0), new Date(3600e3)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(401);
-    const init = (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1];
-    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret");
   });
 
-  it("never sends the token to the Kubernetes or Prometheus proxies", async () => {
+  // Mutation that turns this red: add an Authorization header in getJson.
+  it("sends no credential to any source, because the page holds none", async () => {
     const fetchFn = vi.fn(async (url: string | URL | Request) =>
-      String(url).startsWith("/k8s") ? json({ items: [] }) : json(vector([])),
+      String(url).startsWith("/prom") ? json(vector([])) : json({ items: [], tenants: [] }),
     );
-    const api = createSourcesApi({ ...DEFAULT_BASES, fetch: fetchFn, token: () => "secret" });
+    const api = createSourcesApi({ ...DEFAULT_BASES, fetch: fetchFn });
     await api.listDeployments();
     await api.getLatency("1h");
+    await api.getUsage(new Date(0), new Date(3600e3));
     for (const call of fetchFn.mock.calls as unknown as [string, RequestInit][]) {
-      expect((call[1].headers as Record<string, string>).Authorization).toBeUndefined();
+      expect(call[1].headers).toEqual({ Accept: "application/json" });
     }
   });
 
   it("serves audit events from the mock adapter, labelled as mock", async () => {
-    const api = createSourcesApi({ ...DEFAULT_BASES, fetch: vi.fn(), token: () => "" });
+    const api = createSourcesApi({ ...DEFAULT_BASES, fetch: vi.fn() });
     const res = await api.listAuditEvents(2);
     expect(res.source.kind).toBe("mock");
     expect(res.data).toHaveLength(2);

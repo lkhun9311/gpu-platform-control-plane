@@ -1,0 +1,50 @@
+# The study's hub on a CPU node: the GPU nodes' taint keeps it off them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sched-hub
+  namespace: sched-study
+spec:
+  replicas: 1
+  # Two hubs would split a cell's events between them.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: sched-hub}
+  template:
+    metadata:
+      labels: {app: sched-hub}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: hub
+          image: HUB_IMAGE
+          imagePullPolicy: IfNotPresent
+          command: [python, -u, /code/hub.py]
+          env:
+            - {name: DCGM, value: "DCGM_SOURCE"}
+            - {name: FAKE_CARDS, value: "FAKE_CARDS_COUNT"}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /clock, port: 8080}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: code, mountPath: /code}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: code
+          configMap: {name: sched-hub}
+        # Gone with the Pod, so a hub that restarted lost the cell's record and the scorer finds it not whole.
+        - name: data
+          emptyDir: {sizeLimit: 8Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sched-hub
+  namespace: sched-study
+spec:
+  selector: {app: sched-hub}
+  ports: [{port: 8080, targetPort: 8080}]
