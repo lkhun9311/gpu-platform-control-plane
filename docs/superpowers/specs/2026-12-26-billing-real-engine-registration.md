@@ -18,7 +18,7 @@ Does every request end with one accounting class that can be defended when the e
 
 On 2026-12-13 the engine was cut under 21 sets of 8 streams on EKS.
 [Scored again](../../../hack/billing-e2e-kind/runs/eks-20261213t093242z-c606ac/rescored-2026-12-26/README.md) from the unchanged files, all 21 pass, and a program that reads only the client's side agrees with every row and invoice.
-vLLM closed the cut streams in three ways: 17 sets dropped, 3 with an engine error and `[DONE]`, 1 with `finish_reason: "abort"`, its count and `[DONE]`.
+vLLM closed the cut streams in three ways: 17 sets sent an engine error and dropped, 3 sent one and `[DONE]`, and 1 ended with `finish_reason: "abort"`, its count and `[DONE]`.
 
 That set leaves these open, and this plan is for them:
 

@@ -130,8 +130,8 @@ MUTANTS = [
     (EXPECT, PY, "a silent log read as a silent engine", "return seen or None", "return seen"),
     # The comparison.
     (COMPARE, PY, "a doubled row or line", "if len(left) > len(qs) or len(billed) > len(qs):", "if False:"),
-    (COMPARE, PY, "a charged unknown", 'if got not in ("unknown", "missing") or any(any(c) for c in charged) \\', 'if got not in ("unknown", "missing") \\'),
-    (COMPARE, PY, "an unknown made free", 'if got not in ("unknown", "missing") or', "if"),
+    (COMPARE, PY, "a charged unknown", 'if got not in (("unknown", "missing") if name in PROBED else ("unknown",)) or any(any(c) for c in charged) \\', 'if got not in (("unknown", "missing") if name in PROBED else ("unknown",)) \\'),
+    (COMPARE, PY, "an unknown made free", 'if got not in (("unknown", "missing") if name in PROBED else ("unknown",)) or', "if"),
     (COMPARE, PY, "a wrong charge", 'or charged != [(*tokens, *cost)] \\', "\\"),
     (COMPARE, PY, "a wrong count in the row", '(row["input_tokens"], row["output_tokens"]) != tokens or', ""),
     (COMPARE, PY, "a line of another model", 'or mine[0]["model"] != row["model"]:', "or False:"),
