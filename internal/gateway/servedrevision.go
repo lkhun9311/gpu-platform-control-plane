@@ -263,7 +263,11 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	}
 	// Engines that answer here serve nobody while a request is refused before it reaches one.
 	// Asked last, so a picker lost while the engines answered counts.
-	if _, refused := s.pickerFor(ctx, d.Namespace, d.Name, nil); refused != nil {
+	last, err := s.backendNow(ctx, &BackendRef{Namespace: d.Namespace, Name: d.Name})
+	if err != nil {
+		return nil, err
+	}
+	if _, refused := s.pickerFor(ctx, last, nil); refused != nil {
 		// Without the cause, which is for the log and can name an address.
 		log.FromContext(ctx).Info("the deployment's picker refuses requests", "deployment", d.Name, "error", refused.Error())
 		answer.Refusal = refused.code + ": " + refused.msg

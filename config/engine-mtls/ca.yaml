@@ -1,0 +1,36 @@
+# cert-manager makes the CA's key and keeps it in its own namespace, where a ClusterIssuer reads its Secret by default.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: gpuaas-engine-ca-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gpuaas-engine-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: gpuaas-engine-ca
+  secretName: gpuaas-engine-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # A renewal with a new key would leave every certificate already issued unverifiable until each is renewed as well.
+    rotationPolicy: Never
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: gpuaas-engine-ca-bootstrap
+---
+# A ClusterIssuer and not an Issuer per tenant, because an Issuer would need a copy of the CA's key in the tenant's namespace.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: gpuaas-engine-ca
+spec:
+  ca:
+    secretName: gpuaas-engine-ca

@@ -1,0 +1,129 @@
+{
+ "baseline": {
+  "ledger": {
+   "completed": 222,
+   "cross": {
+    "200/done": 222
+   },
+   "failed": 0,
+   "planned": 222,
+   "rejected": 0,
+   "sent": 222,
+   "unsent": 0,
+   "usage_unknown": 0
+  },
+  "ttft": {
+   "n": 222,
+   "p50": 97.543907,
+   "p90": 131.466963,
+   "p99": 147.285148
+  }
+ },
+ "dir": "r1-gateway",
+ "overload": "established",
+ "overload_goodput": 0.18143459915611815,
+ "overload_ledger": {
+  "completed": 948,
+  "cross": {
+   "200/done": 948
+  },
+  "failed": 0,
+  "planned": 948,
+  "rejected": 0,
+  "sent": 948,
+  "unsent": 0,
+  "usage_unknown": 0
+ },
+ "overload_waiting_peak": 178.0,
+ "recovery": {
+  "limit_p90_ms": 222.2004445,
+  "recovered": true,
+  "recovery_s": 40,
+  "windows": [
+   {
+    "completed": 35,
+    "p90_ttft_ms": 18450.805591,
+    "sent": 35,
+    "start_s": 0,
+    "state": "not recovered"
+   },
+   {
+    "completed": 38,
+    "p90_ttft_ms": 2654.802907,
+    "sent": 38,
+    "start_s": 20,
+    "state": "not recovered"
+   },
+   {
+    "completed": 32,
+    "p90_ttft_ms": 105.994806,
+    "sent": 32,
+    "start_s": 40,
+    "state": "recovered"
+   },
+   {
+    "completed": 36,
+    "p90_ttft_ms": 143.960604,
+    "sent": 36,
+    "start_s": 60,
+    "state": "recovered"
+   },
+   {
+    "completed": 23,
+    "p90_ttft_ms": 101.006365,
+    "sent": 23,
+    "start_s": 80,
+    "state": "recovered"
+   },
+   {
+    "completed": 32,
+    "p90_ttft_ms": 111.616608,
+    "sent": 32,
+    "start_s": 100,
+    "state": "recovered"
+   },
+   {
+    "completed": 33,
+    "p90_ttft_ms": 137.916249,
+    "sent": 33,
+    "start_s": 120,
+    "state": "recovered"
+   },
+   {
+    "completed": 25,
+    "p90_ttft_ms": 105.422799,
+    "sent": 25,
+    "start_s": 140,
+    "state": "recovered"
+   },
+   {
+    "completed": 31,
+    "p90_ttft_ms": 123.214823,
+    "sent": 31,
+    "start_s": 160,
+    "state": "recovered"
+   },
+   {
+    "completed": 30,
+    "p90_ttft_ms": 137.625032,
+    "sent": 30,
+    "start_s": 180,
+    "state": "recovered"
+   },
+   {
+    "completed": 42,
+    "p90_ttft_ms": 149.957812,
+    "sent": 42,
+    "start_s": 200,
+    "state": "recovered"
+   },
+   {
+    "completed": 39,
+    "p90_ttft_ms": 146.015869,
+    "sent": 39,
+    "start_s": 220,
+    "state": "recovered"
+   }
+  ]
+ }
+}

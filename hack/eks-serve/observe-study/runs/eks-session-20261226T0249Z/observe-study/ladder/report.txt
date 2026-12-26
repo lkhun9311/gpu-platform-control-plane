@@ -1,0 +1,5 @@
+r1-direct: 7 req/s held, 8 did not
+r1-gateway: 7 req/s held, 8 did not
+r2-direct: 7 req/s held, 8 did not
+r2-gateway: 7 req/s held, 8 did not
+complete

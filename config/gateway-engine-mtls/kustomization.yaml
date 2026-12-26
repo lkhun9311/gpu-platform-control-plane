@@ -1,0 +1,11 @@
+# The gateway with the client certificate that engines with engineTransport MTLS ask for.
+# It needs config/engine-mtls first, which makes the CA.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The base rewrites only its own manifests' placeholder namespace, so the Certificate added here needs its own.
+namespace: gpu-platform-control-plane-system
+resources:
+- ../gateway
+- certificate.yaml
+patches:
+- path: deployment-patch.yaml

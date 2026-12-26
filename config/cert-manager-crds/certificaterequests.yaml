@@ -1,0 +1,181 @@
+# certificaterequests.cert-manager.io as cert-manager v1.21.1 ships it, copied from the release asset cert-manager.yaml
+# (https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml, sha256 5f6a499b8c1857d57f560f536e0dcc830914b45c420899fe7ad0692c8624e408).
+# Only the section anchors of its links to RFC 5280 are left out, because hack/check-lab-identifiers.py reads them as addresses.
+# envtest installs it so the rules on who may write one are checked against the real schema, pruning and defaults included.
+# Replace it only together with the version pinned in config/argocd/cert-manager.yaml.
+# Source: cert-manager/templates/crd-cert-manager.io_certificaterequests.yaml
+# Its field descriptions are left out, because the API server under test needs only the schema.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: certificaterequests.cert-manager.io
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app: cert-manager
+    app.kubernetes.io/name: cert-manager
+    app.kubernetes.io/instance: cert-manager
+    app.kubernetes.io/component: crds
+    app.kubernetes.io/version: v1.21.1
+spec:
+  group: cert-manager.io
+  names:
+    categories:
+    - cert-manager
+    kind: CertificateRequest
+    listKind: CertificateRequestList
+    plural: certificaterequests
+    shortNames:
+    - cr
+    - crs
+    singular: certificaterequest
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type == "Approved")].status
+      name: Approved
+      type: string
+    - jsonPath: .status.conditions[?(@.type == "Denied")].status
+      name: Denied
+      type: string
+    - jsonPath: .status.conditions[?(@.type == "Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .spec.issuerRef.name
+      name: Issuer
+      type: string
+    - jsonPath: .spec.username
+      name: Requester
+      type: string
+    - jsonPath: .status.conditions[?(@.type == "Ready")].message
+      name: Status
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              duration:
+                type: string
+              extra:
+                additionalProperties:
+                  items:
+                    type: string
+                  type: array
+                type: object
+              groups:
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+              isCA:
+                type: boolean
+              issuerRef:
+                properties:
+                  group:
+                    type: string
+                  kind:
+                    type: string
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+              request:
+                format: byte
+                type: string
+              uid:
+                type: string
+              usages:
+                items:
+                  enum:
+                  - signing
+                  - digital signature
+                  - content commitment
+                  - key encipherment
+                  - key agreement
+                  - data encipherment
+                  - cert sign
+                  - crl sign
+                  - encipher only
+                  - decipher only
+                  - any
+                  - server auth
+                  - client auth
+                  - code signing
+                  - email protection
+                  - s/mime
+                  - ipsec end system
+                  - ipsec tunnel
+                  - ipsec user
+                  - timestamping
+                  - ocsp signing
+                  - microsoft sgc
+                  - netscape sgc
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+              username:
+                type: string
+            required:
+            - issuerRef
+            - request
+            type: object
+          status:
+            properties:
+              ca:
+                format: byte
+                type: string
+              certificate:
+                format: byte
+                type: string
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    reason:
+                      type: string
+                    status:
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              failureTime:
+                format: date-time
+                type: string
+            type: object
+        type: object
+    selectableFields:
+    - jsonPath: .spec.issuerRef.group
+    - jsonPath: .spec.issuerRef.kind
+    - jsonPath: .spec.issuerRef.name
+    served: true
+    storage: true
+    subresources:
+      status: {}

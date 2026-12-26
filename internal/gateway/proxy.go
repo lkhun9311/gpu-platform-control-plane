@@ -36,6 +36,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 )
 
 // maxBodyBytes caps how much of a request body readRequestMeta will buffer.
@@ -765,6 +767,10 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		if errors.As(err, &ne) && ne.Timeout() {
 			code = http.StatusGatewayTimeout
 		}
+		tlsCode := enginetls.ErrorCode(err)
+		if refusedByGateway(tlsCode) {
+			code = http.StatusServiceUnavailable
+		}
 		onErr(code, err)
 		// The error goes to the LOG; the client gets a fixed sentence.
 		//
@@ -778,6 +784,15 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		// and the detail an operator needs is in the log beside the request id.
 		log.FromContext(r.Context()).Error(err, "upstream request failed",
 			"code", code, "backend", target.Host, "path", r.URL.Path)
+		if grantEnded(err) {
+			w.Header().Set("Retry-After", "1")
+			writeJSONErrorCode(w, http.StatusServiceUnavailable, codeGrantEnded, grantEndedMessage)
+			return
+		}
+		if tlsCode != "" {
+			writeJSONErrorCode(w, code, tlsCode, publicUpstreamMessage(code))
+			return
+		}
 		writeJSONError(w, code, publicUpstreamMessage(code))
 	}
 
@@ -1082,7 +1097,8 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 		proxy := newReverseProxy(u, transport, func(c int, err error) {
 			att.failed = true
 			att.replayable = neverReachedBackend(err)
-			if onFailure != nil {
+			// No upstream failed: the gateway did not open the request.
+			if onFailure != nil && !grantEnded(err) {
 				onFailure(c, last)
 			}
 		})
