@@ -1,0 +1,13 @@
+(APIServer pid=1) INFO 12-26 13:07:56 [launcher.py:112] [shutdown] API server: shutdown triggered
+(APIServer pid=1) INFO 12-26 13:07:56 [launcher.py:128] [shutdown] API server: stopping engine client mode=abort timeout=0s
+(APIServer pid=1) INFO 12-26 13:07:56 [core_client.py:686] [shutdown] MPClient: start timeout=0s
+(APIServer pid=1) INFO 12-26 13:07:56 [core_client.py:688] [shutdown] MPClient: stopping engine manager
+(APIServer pid=1) INFO 12-26 13:07:56 [utils.py:612] [shutdown] Process manager: send sigterm to process EngineCore
+(APIServer pid=1) WARNING 12-26 13:07:56 [utils.py:632] [shutdown] Process manager: force killing remaining processes count=1
+(APIServer pid=1) WARNING 12-26 13:07:56 [utils.py:637] [shutdown] Process manager: force killing remaining process EngineCore pid 206
+(APIServer pid=1) INFO 12-26 13:07:56 [core_client.py:690] [shutdown] MPClient: engine manager stopped
+(APIServer pid=1) INFO 12-26 13:07:56 [core_client.py:691] [shutdown] MPClient: cleaning up background resources
+(APIServer pid=1) INFO 12-26 13:07:56 [core_client.py:693] [shutdown] MPClient: complete
+(APIServer pid=1) INFO 12-26 13:07:57 [launcher.py:137] [shutdown] API server: engine client stopped
+(APIServer pid=1) INFO 12-26 13:07:57 [launcher.py:140] [shutdown] API server: signalling HTTP server shutdown
+(APIServer pid=1) INFO 12-26 13:07:57 [launcher.py:161] [shutdown] API server: shutting down FastAPI HTTP server

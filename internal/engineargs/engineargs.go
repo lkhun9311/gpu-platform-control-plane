@@ -88,6 +88,9 @@ type Deployment struct {
 	Revision string
 	// HoldCap appends the engine's per-step prefill cap that HoldCap was measured with.
 	HoldCap bool
+	// ShutdownTimeout is how many seconds the engine finishes the streams it holds after SIGTERM; zero renders nothing.
+	// Both reviewed releases abort every running stream at once without it, whatever grace period the Pod has left.
+	ShutdownTimeout int32
 }
 
 // Command is the argument list `vllm serve` receives: the model, the profile, then the deployment flags.
@@ -104,6 +107,9 @@ func Command(profile []string, d Deployment) []string {
 	}
 	if d.HoldCap {
 		args = append(args, fmt.Sprintf("--long-prefill-token-threshold=%d", HoldCapPrefillThreshold))
+	}
+	if d.ShutdownTimeout > 0 {
+		args = append(args, fmt.Sprintf("--shutdown-timeout=%d", d.ShutdownTimeout))
 	}
 	return args
 }

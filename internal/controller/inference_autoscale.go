@@ -73,6 +73,10 @@ const (
 	// drainShutdownSeconds is the time left after the drain for the engine's own shutdown.
 	drainShutdownSeconds = 30
 
+	// engineShutdownSeconds is how much of that time a vLLM engine may spend finishing its streams.
+	// The rest is for the process to go away, because the kubelet kills it at the end of the grace period.
+	engineShutdownSeconds = drainShutdownSeconds - 5
+
 	// drainAnnotation marks a pod template whose drain this controller rendered, so removing autoscaling can undo it.
 	drainAnnotation = "platform.lkhun9311.github.io/drain-seconds"
 
@@ -469,27 +473,32 @@ func decideReplicas(as *platformv1.InferenceAutoscaling, prev *platformv1.Infere
 	}
 }
 
-// applyDrain renders the drain onto the pod template, or removes one it rendered before.
-// The preStop sleep keeps a removed engine serving the streams it holds while the Service stops sending it new ones.
+// drainSeconds is how long a removed engine keeps serving before it is signalled, and zero when none is rendered.
 // An autoscaled engine drains for its drainSeconds, and a surging engine that is not autoscaled for surgeDrainSeconds.
 // A server without an engine drains for surgeDrainSeconds too, because its Deployment keeps the apiserver's default RollingUpdate, which is a surge.
-func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
-	tmpl := &dep.Spec.Template
-	var drain int32
+func drainSeconds(infd *platformv1.InferenceDeployment) int32 {
 	switch as := infd.Spec.Autoscaling; {
 	case as != nil:
-		drain = as.DrainSeconds
-		if drain <= 0 {
-			drain = 60
+		if as.DrainSeconds <= 0 {
+			return 60
 		}
+		return as.DrainSeconds
 	case infd.Spec.Engine != nil && engineStrategy(infd).Type == appsv1.RollingUpdateDeploymentStrategyType:
-		drain = surgeDrainSeconds
+		return surgeDrainSeconds
 	case infd.Spec.Engine == nil:
 		// The model-release rehearsal found this gap: 2 of 42 stable requests failed with 502 while a one-replica server rolled.
 		// Without a preStop hook the old Pod was signalled as soon as the new one was Ready.
 		// Its process exited at once, while the Service could still send it requests.
-		drain = surgeDrainSeconds
+		return surgeDrainSeconds
 	}
+	return 0
+}
+
+// applyDrain renders the drain onto the pod template, or removes one it rendered before.
+// The preStop sleep keeps a removed engine serving the streams it holds while the Service stops sending it new ones.
+func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
+	tmpl := &dep.Spec.Template
+	drain := drainSeconds(infd)
 	if drain == 0 {
 		if _, rendered := tmpl.Annotations[drainAnnotation]; rendered {
 			delete(tmpl.Annotations, drainAnnotation)

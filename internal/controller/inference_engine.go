@@ -165,12 +165,19 @@ func vllmArgs(infd *platformv1.InferenceDeployment, p vllmProfile) []string {
 		// A directory has no revision: its files were held to the manifest before the engine started.
 		revision = ""
 	}
+	// An engine that drains is one that is stopped while others serve, so it must also finish what the drain left running.
+	// Any other engine keeps the arguments it was measured with.
+	var shutdown int32
+	if drainSeconds(infd) > 0 {
+		shutdown = engineShutdownSeconds
+	}
 	return engineargs.Command(p.args, engineargs.Deployment{
-		Model:      strings.TrimPrefix(enginePath(infd), "hf://"),
-		Port:       servingPort(infd),
-		ServedName: infd.Spec.Model.Name,
-		Revision:   revision,
-		HoldCap:    holdCapRequested(infd),
+		Model:           strings.TrimPrefix(enginePath(infd), "hf://"),
+		Port:            servingPort(infd),
+		ServedName:      infd.Spec.Model.Name,
+		Revision:        revision,
+		HoldCap:         holdCapRequested(infd),
+		ShutdownTimeout: shutdown,
 	})
 }
 
