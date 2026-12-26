@@ -316,6 +316,17 @@ def outran(at, live, settings, harness):
         harness.append("%d stream(s) ran to their own end after the fault, so it did not cut them" % len(whole))
 
 
+def lost_records(at, f):
+    """Served attempts with no usage record at all, and records billing gave no line.
+
+    Only the first is what a dead gateway takes with it; a record that is there and has no line is billing's fault.
+    """
+    rows = collections.Counter(r["request_id"] for r in f["ctl"])
+    served = collections.Counter(a["rid"] for a in at if a["served"])
+    billed = {ln["entry_id"] for ln in f["lines"]}
+    return sum(max(0, n - rows[rid]) for rid, n in served.items()), sum(r["entry_id"] not in billed for r in f["ctl"] if r["request_id"] in served)
+
+
 def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised, checks):
     """engine-cut and client-cancel: every stream the fault cut, its row, its line and the invoice's state."""
     # The facts are read only when present, so a run from before the harness recorded them scores as it did.
@@ -567,10 +578,12 @@ def score_cell(d, paid=False):
         if not (fault.get("witnesses_in_gateway_file", 0) >= 1 and fault.get("witnesses_in_control_api") == 0
                 and fault.get("ledger_after") and fault.get("ledger_after") != fault.get("ledger_before")):
             unexercised.append("the witnesses were not all unread in a gateway file that was then replaced")
-        lost = sum(f["uncovered"].values())
+        lost, unbilled = lost_records(at, f)
         replaced = [g for g in f["over"] if str(g.get("gap_key", "")).startswith("replaced:")]
-        checks["replaced"] = {"served_attempts_lost": lost, "replaced_gaps_over_window": len(replaced)}
+        checks["replaced"] = {"served_attempts_lost": lost, "rows_without_a_line": unbilled, "replaced_gaps_over_window": len(replaced)}
         if not unexercised:
+            if unbilled:
+                reasons.append("%d usage records have no invoice line" % unbilled)
             if lost < 1:
                 reasons.append("no witness was lost although its file was replaced unread")
             if not replaced or not held_open(d):
@@ -591,11 +604,13 @@ def score_cell(d, paid=False):
         if not (fault.get("streams_with_content_at_fault", 0) >= 1 and isinstance(ra, int) and isinstance(rb, int)
                 and ra > rb and fault.get("ledger_after") == fault.get("ledger_before")):
             unexercised.append("the gateway did not restart in place on the same file with streams in flight")
-        lost = sum(f["uncovered"].values())
+        lost, unbilled = lost_records(at, f)
         lid = fault.get("ledger_after") or ""
         loss_gaps = [g for g in f["over"] if str(g.get("gap_key", "")).startswith(lid + ":")]
-        checks["killed"] = {"served_attempts_lost": lost, "loss_gaps_over_window": len(loss_gaps)}
+        checks["killed"] = {"served_attempts_lost": lost, "rows_without_a_line": unbilled, "loss_gaps_over_window": len(loss_gaps)}
         if not unexercised:
+            if unbilled:
+                reasons.append("%d usage records have no invoice line" % unbilled)
             if lost < 1:
                 unexercised.append("every stream in flight at the kill still has a row, so nothing was lost to detect")
             elif not loss_gaps or not held_open(d):

@@ -197,7 +197,6 @@ class CompareTest(unittest.TestCase):
         c.inv = dict(cells.OPEN)
         self.assertSays(c, "DISAGREES", "2 proven requests have no count")
         lost = cells.replaced()
-        lost.ctl, lost.lines = lost.ctl[2:], lost.lines
         self.assertSays(lost, "WEAKER")
         lost.inv = {"status": "RECONCILED", "final": True, "amount_usd_exact": cells.D(1)}
         self.assertSays(lost, "DISAGREES", "2 lost requests")

@@ -107,7 +107,7 @@ A `FAIL` on whole evidence, or a cell that `DISAGREES`, refutes it and is publis
 **Stop rules.**
 
 - The session stops buying at the first cell that is no result. No further cell runs, and the card is released.
-- It starts no run that may not fit in its budget (2,400 s for run 1, 900 s for each other).
+- It starts no run that may not fit in its budget (2,400 s for run 1, 900 s for each other), and it stops a run that outlasts its own share, which is no result.
 - A set that stopped is no result as a whole. Its finished cells are kept and named, and they are not a smaller study.
 - It does not start at all when the price is above the ceiling or the images were not built.
 

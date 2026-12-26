@@ -55,8 +55,14 @@ for i in $(seq 1 "$REPS"); do
   mkdir -p "$d" || exit 1
   echo "real-engine: run $i of $REPS ($cells) into $d"
   rc=0
-  OUT=$d CELLS=$cells STOP_ON_NO_RESULT=1 bash hack/billing-e2e-kind.sh || rc=$?
+  # A run is stopped at its allowance, because a slow engine alone can outlast it and the budget is only looked at before a run.
+  OUT=$d CELLS=$cells STOP_ON_NO_RESULT=1 timeout -k 60 "$need" bash hack/billing-e2e-kind.sh || rc=$?
   runs+=("$d")
+  # 124 is timeout's own, and 137 the kill of one that did not go.
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    stop="run $i was stopped after its ${need}s"
+    break
+  fi
   if ! python3 hack/billing-e2e-kind/decide.py --result "$rc" "$d/verdict.json" 2>>"$BASE/driver.log"; then
     stop="run $i ended at a cell that is no result (exit $rc)"
     break

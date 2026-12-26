@@ -153,6 +153,9 @@ def replaced(final=False, lost=True, gap=True):
     c = Cell("gw-replaced", 4)
     for i in range(4):
         c.served(i, 10, 20, line=not (lost and i < 2))
+    if lost:
+        # A record in the replaced file reached nobody, so there is no row of it either.
+        del c.ctl[:2]
     c.fault = {"witnesses_in_gateway_file": 4, "witnesses_in_control_api": 0, "ledger_before": "a", "ledger_after": "b"}
     c.gaps = [GAP] if gap else []
     c.inv = {"status": "RECONCILED", "final": True} if final else dict(OPEN)
@@ -691,6 +694,18 @@ class ScoreCellsTest(unittest.TestCase):
         # Counted in flight and billed at the client's own count, so without this check only the lost one would be judged.
         c.served(1, 10, 20)
         self.assertVerdict(c, "HARNESS_ERROR")
+
+    def test_a_missing_line_is_not_a_lost_record(self):
+        # Every stream has its record and one has no line, so the kill destroyed nothing that has to be detected.
+        c = killed()
+        c.attempts, c.ctl, c.lines = [], [], []
+        for i in range(2):
+            c.served(i, 0, 0, done=False, line=i > 0, outcome="cut_short", accuracy="estimated", cut="upstream_aborted")
+        self.assertVerdict(c, "NOT_EXERCISED", "still has a row")
+        # One was lost here and another was not billed, so the fault was there and billing failed on what was left.
+        c = killed()
+        c.lines = []
+        self.assertVerdict(c, "FAIL", "1 usage records have no invoice line")
 
     def test_a_killed_gateway_with_no_invoice_fails(self):
         c = killed()

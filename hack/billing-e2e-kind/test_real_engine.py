@@ -26,6 +26,7 @@ STUB = r'''#!/usr/bin/env bash
 r=${OUT##*/}
 echo "$r stop=$STOP_ON_NO_RESULT cells=$CELLS" >>"$CALLS"
 case $r in
+  "${SLOW:-}") printf '{"verdict": "PASS"}' >"$OUT/verdict.json"; sleep 30 ;;
   "${NO_RESULT:-}") printf '{"verdict": "HARNESS_ERROR"}' >"$OUT/verdict.json"; exit 3 ;;
   "${DIES:-}") exit 1 ;;
   "${MISSED_AND_FAILED:-}") printf '{"verdict": "FAIL"}' >"$OUT/verdict.json"; exit 3 ;;
@@ -39,12 +40,17 @@ printf '{"verdict": "PASS"}' >"$OUT/verdict.json"
 
 class DriverTest(unittest.TestCase):
 
-    def go(self, compared="PASS", **env):
+    def go(self, compared="PASS", rep_s=None, **env):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
         os.makedirs(os.path.join(root, "hack", "billing-e2e-kind"))
         for name in ("real-engine.sh", "decide.py"):
             shutil.copy(os.path.join(HERE, name), os.path.join(root, "hack", "billing-e2e-kind"))
+        if rep_s:
+            driver = os.path.join(root, "hack", "billing-e2e-kind", "real-engine.sh")
+            text = open(driver).read()
+            self.assertIn("REP_S=900", text)
+            open(driver, "w").write(text.replace("REP_S=900", "REP_S=%d" % rep_s))
         # Without a verdict it is a comparison that died, which exits 1 as one that disagrees does.
         compare = "import sys\nif %r:\n    open(sys.argv[2], 'w').write('{\"verdict\": \"%s\"}')\nsys.exit(1)\n" % (compared, compared)
         for name, text in (("billing-e2e-kind.sh", STUB), ("billing-e2e-kind/compare_class.py", compare)):
@@ -98,6 +104,12 @@ class DriverTest(unittest.TestCase):
         rc, calls, state = self.go(BUDGET_S="2399")
         self.assertEqual((rc, calls), (3, []), state)
         self.assertIn("run 1 was not started", state)
+
+    def test_a_run_that_outlasts_its_allowance_is_stopped_and_is_no_result(self):
+        # Its cells had passed, and a set that took longer than was paid for would read as one.
+        rc, calls, state = self.go(rep_s=1, SLOW="run-02")
+        self.assertEqual((rc, len(calls)), (3, 2), state)
+        self.assertIn("run 2 was stopped after its 1s", state)
 
     def test_bad_numbers_are_refused(self):
         for env in ({"REPS": "0"}, {"KILLS": "x"}, {"REPS": "2", "KILLS": "3"}):
