@@ -70,6 +70,8 @@
 #                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
 #                     It runs the pinned serving failover study with the controller image built from HEAD.
 #                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 638.
+#                     STUDY=sched buys two g4dn.xlarge on Spot in the `gpu` group and runs the GPU half of the scheduling policy
+#                     study; it needs SCHED_CONFIRM, and hack/lib/sched-session.sh documents its settings and its other shape.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -156,7 +158,7 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 # shellcheck source=hack/lib/phase-supervisor.sh
 . hack/lib/phase-supervisor.sh || exit 1
 # The two-card studies end through train_down so their scale-down is a supervised paid phase.
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover ]]; then
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover || "${STUDY:-}" == sched ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -584,7 +586,9 @@ case "$STUDY" in
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e)" ;;
+  # Its settings and gates are in hack/lib/sched-session.sh and run below, once the variables they fill exist.
+  sched) ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
@@ -1291,7 +1295,7 @@ if [[ "$STUDY" == e2e ]]; then
   done
 fi
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == e2e ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == e2e ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1333,6 +1337,13 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
     why="$(restart_corpus_refusal)" || die "$why"
     log "$why"
   fi
+fi
+
+# --- STUDY=sched: what must hold before anything is built (hack/lib/sched-session.sh) ------------------
+if [[ "$STUDY" == sched ]]; then
+  # shellcheck source=hack/lib/sched-session.sh
+  . hack/lib/sched-session.sh || die "could not source hack/lib/sched-session.sh"
+  sched_gates
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -2688,6 +2699,23 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
   else
     prefix_run || true
+  fi
+  train_down
+fi
+
+# --- STUDY=sched: the scheduling policy study on two GPU nodes (hack/lib/sched-session.sh) ---------------------
+if [[ "$STUDY" == sched ]]; then
+  # train_down iterates the training collectors, which this mode never starts.
+  DDP_COLLECTORS=()
+  AR_COLLECTORS=()
+  trap 'train_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
+  else
+    sched_run || true
   fi
   train_down
 fi

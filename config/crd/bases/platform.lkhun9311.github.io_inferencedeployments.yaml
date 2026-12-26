@@ -186,6 +186,20 @@ spec:
                   engine has the controller render an engine itself instead of the generic serving container.
                   Absent keeps the generic container, unchanged.
                 properties:
+                  capacityPolicy:
+                    description: |-
+                      capacityPolicy is how a Surge rollout uses GPUs: Wait or ReplaceOne.
+                      It is the owner's choice in advance; the controller never stops an engine because it judges that there is no room.
+                      Wait, and an absent capacityPolicy, starts the extra engine first, and with no room for it keeps every old engine and waits.
+                      ReplaceOne starts no extra engine: it stops one old engine, starts a new one in its place, and goes on to the next only once that one is Ready.
+                      So it serves with one engine fewer during every rollout, also where there was room for an extra one.
+                      The price is that a new engine that cannot start, for want of room or for a fault of its own, leaves the deployment one engine short until the release is changed or rolled back.
+                      It requires two or more replicas and refuses replicasOwner External, because with one replica the engine it stops is the only one serving.
+                      Under either value the CapacityBlocked condition is True while a new engine has no room.
+                    enum:
+                    - Wait
+                    - ReplaceOne
+                    type: string
                   rollout:
                     description: |-
                       rollout is how a new rendering of the engine replaces the running one.
@@ -193,7 +207,8 @@ spec:
                       Surge starts one new engine beside the old ones and stops an old engine only once a new one is Ready.
                       An old engine Surge stops keeps serving for 30 s after it leaves the Service's endpoints, or for autoscaling.drainSeconds when autoscaling is set.
                       So a new engine that never becomes Ready leaves the old engines in place, and the rollout does not finish.
-                      Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started and the old ones stay.
+                      Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started, the old ones stay, and the CapacityBlocked condition says why.
+                      capacityPolicy ReplaceOne gives up the extra engine, for a deployment that has no such room.
                       Surge refuses admission.mode HoldCap, whose cap holds only while one engine serves, and backend KServe, which owns its own rollout.
                     enum:
                     - Recreate
@@ -202,7 +217,7 @@ spec:
                   triton:
                     description: |-
                       triton selects a pinned Triton Inference Server, serving the model through its OpenAI-compatible frontend.
-                      It is accepted and not yet rendered: the deployment reports Degraded with the reason EngineNotRendered, and an engine rendered for an earlier spec is left as it was.
+                      The frontend loads the tokenizer by repository name, because it has no revision flag, so modelRevision pins the weights and not the chat template.
                       It refuses HoldCap, autoscaling, endpointSelection Delegated and backend KServe, each with the reason in its message.
                     properties:
                       defaultMaxTokens:
@@ -287,6 +302,11 @@ spec:
                 x-kubernetes-validations:
                 - message: spec.engine names exactly one of vllm and triton
                   rule: has(self.vllm) != has(self.triton)
+                - message: 'engine.capacityPolicy ReplaceOne requires engine.rollout
+                    Surge: Recreate already stops every old engine before a new one
+                    starts'
+                  rule: '!has(self.capacityPolicy) || self.capacityPolicy != ''ReplaceOne''
+                    || (has(self.rollout) && self.rollout == ''Surge'')'
               engineTransport:
                 description: |-
                   engineTransport is how the gateway reaches this deployment's engines: HTTP or MTLS.
@@ -526,9 +546,11 @@ spec:
                 digest the profile was measured on, from any registry
               rule: '!has(self.engine) || !has(self.engine.triton) || self.image.endsWith(''@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b'')'
             - message: 'engine.triton requires model.name to start with a letter or
-                digit and hold only letters, digits, ''.'', ''_'' and ''-'': Triton
-                serves a model under the name of its directory in the model repository'
-              rule: '!has(self.engine) || !has(self.engine.triton) || self.model.name.matches(''^[A-Za-z0-9][A-Za-z0-9._-]*$'')'
+                digit and hold only letters, digits, ''.'', ''_'' and ''-'', at most
+                255 of them: Triton serves a model under the name of its directory
+                in the model repository'
+              rule: '!has(self.engine) || !has(self.engine.triton) || (size(self.model.name)
+                <= 255 && self.model.name.matches(''^[A-Za-z0-9][A-Za-z0-9._-]*$''))'
             - message: 'engine.triton refuses backend KServe: nobody has reviewed
                 a Triton predictor there'
               rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.backend)
@@ -564,6 +586,19 @@ spec:
                 the engine answers probes and metrics there'
               rule: '!has(self.engineTransport) || self.engineTransport != ''MTLS''
                 || !has(self.port) || self.port != 18081'
+            - message: 'engine.capacityPolicy ReplaceOne requires two or more replicas,
+                or autoscaling.minReplicas of two or more: with one it would stop
+                the only engine serving; use capacityPolicy Wait to keep it, or rollout
+                Recreate to accept serving nothing during a rollout'
+              rule: '!has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy
+                != ''ReplaceOne'' || (has(self.autoscaling) ? self.autoscaling.minReplicas
+                >= 2 : self.replicas != 1)'
+            - message: 'replicasOwner External refuses engine.capacityPolicy ReplaceOne:
+                ReplaceOne requires two or more replicas, and an autoscaler may leave
+                one'
+              rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
+                || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy
+                != ''ReplaceOne'''
           status:
             description: status defines the observed state of InferenceDeployment
             properties:

@@ -58,7 +58,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="endpointSelection Delegated refuses admission.mode HoldCap: HoldCap was measured with no endpoint picker in the path"
 // +kubebuilder:validation:XValidation:rule="!has(self.endpointSelection) || self.endpointSelection != 'Delegated' || !has(oldSelf.endpointSelection) || oldSelf.endpointSelection != 'Delegated' || (has(self.port) ? self.port : 8080) == (has(oldSelf.port) ? oldSelf.port : 8080)",message="spec.port cannot change while endpointSelection is Delegated: a pool names its port by number, so every engine still on the old port would leave it at once; set endpointSelection to Service first"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || self.image.endsWith('@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b')",message="engine.triton requires spec.image pinned to the Triton 26.10-vllm-python-py3 digest the profile was measured on, from any registry"
-// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || self.model.name.matches('^[A-Za-z0-9][A-Za-z0-9._-]*$')",message="engine.triton requires model.name to start with a letter or digit and hold only letters, digits, '.', '_' and '-': Triton serves a model under the name of its directory in the model repository"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || (size(self.model.name) <= 255 && self.model.name.matches('^[A-Za-z0-9][A-Za-z0-9._-]*$'))",message="engine.triton requires model.name to start with a letter or digit and hold only letters, digits, '.', '_' and '-', at most 255 of them: Triton serves a model under the name of its directory in the model repository"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.backend) || self.backend != 'KServe'",message="engine.triton refuses backend KServe: nobody has reviewed a Triton predictor there"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="engine.triton refuses admission.mode HoldCap: HoldCap sends every request an engine priority, and Triton's frontend refuses a request field it does not know"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.autoscaling)",message="engine.triton refuses autoscaling: the autoscaler reads vllm:num_requests_waiting and vllm:kv_cache_usage_perc, and Triton's vLLM backend exports neither"
@@ -67,6 +67,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.endpointSelection) || self.endpointSelection != 'Delegated'",message="engineTransport MTLS refuses endpointSelection Delegated: the endpoint picker reads each engine's metrics on the serving port, and it has no client certificate"
 // +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.engine) || !has(self.engine.triton)",message="engineTransport MTLS refuses engine.triton: nobody has reviewed the Triton flags that keep its server on the loopback address"
 // +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.port) || self.port != 18081",message="engineTransport MTLS refuses port 18081: the proxy beside the engine answers probes and metrics there"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne' || (has(self.autoscaling) ? self.autoscaling.minReplicas >= 2 : self.replicas != 1)",message="engine.capacityPolicy ReplaceOne requires two or more replicas, or autoscaling.minReplicas of two or more: with one it would stop the only engine serving; use capacityPolicy Wait to keep it, or rollout Recreate to accept serving nothing during a rollout"
+// +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne'",message="replicasOwner External refuses engine.capacityPolicy ReplaceOne: ReplaceOne requires two or more replicas, and an autoscaler may leave one"
 type InferenceDeploymentSpec struct {
 	// backend selects what renders the serving engine: Native or KServe.
 	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
@@ -244,8 +246,10 @@ const ReasonDelegatedRoutingConflict = "DelegatedRoutingConflict"
 // EndpointPickerSuffix names the endpoint picker's objects after the deployment, <name>-epp.
 const EndpointPickerSuffix = "-epp"
 
-// ReasonEngineNotRendered is the Available=False reason for a spec.engine the API accepts and this controller does not render yet, which today is engine.triton.
-const ReasonEngineNotRendered = "EngineNotRendered"
+// ConditionCapacityBlocked is True while an engine this controller renders cannot start because the cluster has no room for it.
+// It says nothing about the model or its settings: the engine has not run, so a release blocked this way is not a failed candidate.
+// It appears once an engine has been blocked, and turns False when nothing is blocked any more.
+const ConditionCapacityBlocked = "CapacityBlocked"
 
 // ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
@@ -404,13 +408,14 @@ const ConditionScalingActive = "ScalingActive"
 
 // InferenceEngine selects an engine the controller renders.
 // +kubebuilder:validation:XValidation:rule="has(self.vllm) != has(self.triton)",message="spec.engine names exactly one of vllm and triton"
+// +kubebuilder:validation:XValidation:rule="!has(self.capacityPolicy) || self.capacityPolicy != 'ReplaceOne' || (has(self.rollout) && self.rollout == 'Surge')",message="engine.capacityPolicy ReplaceOne requires engine.rollout Surge: Recreate already stops every old engine before a new one starts"
 type InferenceEngine struct {
 	// vllm renders the pinned vLLM profile.
 	// +optional
 	VLLM *VLLMEngine `json:"vllm,omitempty"`
 
 	// triton selects a pinned Triton Inference Server, serving the model through its OpenAI-compatible frontend.
-	// It is accepted and not yet rendered: the deployment reports Degraded with the reason EngineNotRendered, and an engine rendered for an earlier spec is left as it was.
+	// The frontend loads the tokenizer by repository name, because it has no revision flag, so modelRevision pins the weights and not the chat template.
 	// It refuses HoldCap, autoscaling, endpointSelection Delegated and backend KServe, each with the reason in its message.
 	// +optional
 	Triton *TritonEngine `json:"triton,omitempty"`
@@ -420,12 +425,31 @@ type InferenceEngine struct {
 	// Surge starts one new engine beside the old ones and stops an old engine only once a new one is Ready.
 	// An old engine Surge stops keeps serving for 30 s after it leaves the Service's endpoints, or for autoscaling.drainSeconds when autoscaling is set.
 	// So a new engine that never becomes Ready leaves the old engines in place, and the rollout does not finish.
-	// Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started and the old ones stay.
+	// Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started, the old ones stay, and the CapacityBlocked condition says why.
+	// capacityPolicy ReplaceOne gives up the extra engine, for a deployment that has no such room.
 	// Surge refuses admission.mode HoldCap, whose cap holds only while one engine serves, and backend KServe, which owns its own rollout.
 	// +kubebuilder:validation:Enum=Recreate;Surge
 	// +optional
 	Rollout string `json:"rollout,omitempty"`
+
+	// capacityPolicy is how a Surge rollout uses GPUs: Wait or ReplaceOne.
+	// It is the owner's choice in advance; the controller never stops an engine because it judges that there is no room.
+	// Wait, and an absent capacityPolicy, starts the extra engine first, and with no room for it keeps every old engine and waits.
+	// ReplaceOne starts no extra engine: it stops one old engine, starts a new one in its place, and goes on to the next only once that one is Ready.
+	// So it serves with one engine fewer during every rollout, also where there was room for an extra one.
+	// The price is that a new engine that cannot start, for want of room or for a fault of its own, leaves the deployment one engine short until the release is changed or rolled back.
+	// It requires two or more replicas and refuses replicasOwner External, because with one replica the engine it stops is the only one serving.
+	// Under either value the CapacityBlocked condition is True while a new engine has no room.
+	// +kubebuilder:validation:Enum=Wait;ReplaceOne
+	// +optional
+	CapacityPolicy string `json:"capacityPolicy,omitempty"`
 }
+
+// Values of spec.engine.capacityPolicy.
+const (
+	CapacityPolicyWait       = "Wait"
+	CapacityPolicyReplaceOne = "ReplaceOne"
+)
 
 // Values of spec.engine.rollout.
 const (
