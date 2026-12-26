@@ -80,11 +80,11 @@ func ProfileArgs(release string, async bool) ([]string, error) {
 
 // Deployment is what one engine adds to its profile: the model it serves, where it listens, and the revision it pins.
 type Deployment struct {
-	// Model is the Hub repository, without any hf:// prefix.
+	// Model is the Hub repository, without any hf:// prefix, or a directory that holds the model.
 	Model      string
 	Port       int32
 	ServedName string
-	// Revision pins both the weights and the tokenizer to one Hub commit.
+	// Revision pins both the weights and the tokenizer to one Hub commit; it is empty for a directory, which has none.
 	Revision string
 	// HoldCap appends the engine's per-step prefill cap that HoldCap was measured with.
 	HoldCap bool
@@ -98,9 +98,10 @@ func Command(profile []string, d Deployment) []string {
 	args = append(args,
 		fmt.Sprintf("--port=%d", d.Port),
 		"--served-model-name="+d.ServedName,
-		"--revision="+d.Revision,
-		"--tokenizer-revision="+d.Revision,
 	)
+	if d.Revision != "" {
+		args = append(args, "--revision="+d.Revision, "--tokenizer-revision="+d.Revision)
+	}
 	if d.HoldCap {
 		args = append(args, fmt.Sprintf("--long-prefill-token-threshold=%d", HoldCapPrefillThreshold))
 	}

@@ -1,0 +1,177 @@
+apiVersion: v1
+items:
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: InferenceDeployment
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"InferenceDeployment","metadata":{"annotations":{},"name":"qwen-contender","namespace":"pool-contender"},"spec":{"engine":{"vllm":{"modelRevision":"aa8e72537993ba99e69dfaafa59ed015b17504d1","profile":"v0.27.1-a10g"}},"gpuClass":"a10g","gpuCount":1,"image":"vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967","model":{"name":"Qwen/Qwen2.5-3B-Instruct","storageUri":"hf://Qwen/Qwen2.5-3B-Instruct"},"port":8000,"replicas":0,"routing":{"policy":"LeastQueue"}}}
+    creationTimestamp: "2026-12-23T13:45:35Z"
+    generation: 1
+    name: qwen-contender
+    namespace: pool-contender
+    resourceVersion: "4456"
+    uid: bc6d28a7-acb1-4c3b-be9c-63ee2d5c84fa
+  spec:
+    engine:
+      vllm:
+        modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+        profile: v0.27.1-a10g
+    gpuClass: a10g
+    gpuCount: 1
+    image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+    model:
+      name: Qwen/Qwen2.5-3B-Instruct
+      storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+    port: 8000
+    replicas: 0
+    routing:
+      policy: LeastQueue
+  status:
+    conditions:
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: scaled to zero replicas
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "True"
+      type: Available
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: no engine is running
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "False"
+      type: EngineInForce
+    observedGeneration: 1
+    phase: Ready
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: InferenceDeployment
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"InferenceDeployment","metadata":{"annotations":{},"name":"qwen-premium","namespace":"pool-premium"},"spec":{"engine":{"vllm":{"modelRevision":"aa8e72537993ba99e69dfaafa59ed015b17504d1","profile":"v0.27.1-a10g"}},"gpuClass":"a10g","gpuCount":1,"image":"vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967","model":{"name":"Qwen/Qwen2.5-3B-Instruct","storageUri":"hf://Qwen/Qwen2.5-3B-Instruct"},"port":8000,"replicas":0,"routing":{"policy":"LeastQueue"}}}
+    creationTimestamp: "2026-12-23T13:45:35Z"
+    generation: 1
+    name: qwen-premium
+    namespace: pool-premium
+    resourceVersion: "4440"
+    uid: e91fee00-3dcf-4397-97f7-06775fd6859e
+  spec:
+    engine:
+      vllm:
+        modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+        profile: v0.27.1-a10g
+    gpuClass: a10g
+    gpuCount: 1
+    image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+    model:
+      name: Qwen/Qwen2.5-3B-Instruct
+      storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+    port: 8000
+    replicas: 0
+    routing:
+      policy: LeastQueue
+  status:
+    conditions:
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: scaled to zero replicas
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "True"
+      type: Available
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: no engine is running
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "False"
+      type: EngineInForce
+    observedGeneration: 1
+    phase: Ready
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: InferenceDeployment
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"InferenceDeployment","metadata":{"annotations":{},"name":"qwen-a","namespace":"pool-shared"},"spec":{"engine":{"vllm":{"modelRevision":"aa8e72537993ba99e69dfaafa59ed015b17504d1","profile":"v0.27.1-a10g"}},"gpuClass":"a10g","gpuCount":1,"image":"vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967","model":{"name":"Qwen/Qwen2.5-3B-Instruct","storageUri":"hf://Qwen/Qwen2.5-3B-Instruct"},"port":8000,"replicas":0,"routing":{"policy":"LeastQueue"}}}
+    creationTimestamp: "2026-12-23T13:45:35Z"
+    generation: 1
+    name: qwen-a
+    namespace: pool-shared
+    resourceVersion: "4463"
+    uid: 4d8668b4-4239-47e9-a5de-f2b8042ee423
+  spec:
+    engine:
+      vllm:
+        modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+        profile: v0.27.1-a10g
+    gpuClass: a10g
+    gpuCount: 1
+    image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+    model:
+      name: Qwen/Qwen2.5-3B-Instruct
+      storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+    port: 8000
+    replicas: 0
+    routing:
+      policy: LeastQueue
+  status:
+    conditions:
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: scaled to zero replicas
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "True"
+      type: Available
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: no engine is running
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "False"
+      type: EngineInForce
+    observedGeneration: 1
+    phase: Ready
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: InferenceDeployment
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"InferenceDeployment","metadata":{"annotations":{},"name":"qwen-b","namespace":"pool-shared"},"spec":{"engine":{"vllm":{"modelRevision":"aa8e72537993ba99e69dfaafa59ed015b17504d1","profile":"v0.27.1-a10g"}},"gpuClass":"a10g","gpuCount":1,"image":"vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967","model":{"name":"Qwen/Qwen2.5-3B-Instruct","storageUri":"hf://Qwen/Qwen2.5-3B-Instruct"},"port":8000,"replicas":0,"routing":{"policy":"LeastQueue"}}}
+    creationTimestamp: "2026-12-23T13:45:35Z"
+    generation: 1
+    name: qwen-b
+    namespace: pool-shared
+    resourceVersion: "4473"
+    uid: ca4519d2-71b8-4db9-8837-20be817eeb75
+  spec:
+    engine:
+      vllm:
+        modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+        profile: v0.27.1-a10g
+    gpuClass: a10g
+    gpuCount: 1
+    image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+    model:
+      name: Qwen/Qwen2.5-3B-Instruct
+      storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+    port: 8000
+    replicas: 0
+    routing:
+      policy: LeastQueue
+  status:
+    conditions:
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: scaled to zero replicas
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "True"
+      type: Available
+    - lastTransitionTime: "2026-12-23T13:45:35Z"
+      message: no engine is running
+      observedGeneration: 1
+      reason: ScaledToZero
+      status: "False"
+      type: EngineInForce
+    observedGeneration: 1
+    phase: Ready
+kind: List
+metadata:
+  resourceVersion: ""

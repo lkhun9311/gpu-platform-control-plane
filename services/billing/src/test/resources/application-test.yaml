@@ -8,6 +8,8 @@ billing:
     target: dns:///unused.invalid:9090
     user: billing
     password: billing-pw
+    # The production channel is still built beside the in-process one, and there is no CA to give it here.
+    plaintext: true
     # Short, so the stalled-stream test ends in seconds; long enough for every other test's in-process stream.
     stream-deadline: 3s
     call-deadline: 3s

@@ -2,7 +2,7 @@
 #
 # Exercises the study sweeper (infra/aws/bootstrap/sweeper.tf) before any paid session relies on it.
 #
-#   AWS_PROFILE=gpu-lab SWEEPER_ACCOUNT=<the lab account id> bash hack/sweeper-exercise.sh
+#   SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab SWEEPER_ACCOUNT=<the lab account id> bash hack/sweeper-exercise.sh
 #
 # The design (docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md, "The termination
 # sweeper, which exists before launch") requires: a t3.nano launched with a study-deadline two minutes ahead, and
@@ -27,6 +27,8 @@ OUT="hack/sweeper-exercise-$(date -u +%Y%m%dT%H%M%SZ)-$SUFFIX"
 say() { printf '== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+# The instance is a t3.nano for a few minutes, and it is still a purchase nobody asked for when the script is started by mistake.
+[ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this launches a billed instance, and only the owner's approval starts one"
 [ -n "${AWS_PROFILE:-}" ] || fail "set AWS_PROFILE to the account the paid sessions launch in"
 [ -n "${SWEEPER_ACCOUNT:-}" ] || fail "set SWEEPER_ACCOUNT to the account id you expect, so the exercise cannot run in another"
 account=$(aws sts get-caller-identity --query Account --output text) || fail "not authenticated; aws sso login --profile $AWS_PROFILE"

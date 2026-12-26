@@ -122,13 +122,13 @@ func TestOpenForReadRefusesAnotherSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE schema_migrations SET version = 3`); err != nil {
+	if _, err := s.db.Exec(`UPDATE schema_migrations SET version = 4`); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.Close()
 	if r, err := OpenForRead(path); err == nil {
 		_ = r.Close()
-		t.Fatal("a ledger at schema version 3 was read")
+		t.Fatal("a ledger at schema version 4 was read")
 	}
 }
 

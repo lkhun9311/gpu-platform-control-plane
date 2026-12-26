@@ -34,6 +34,12 @@ import (
 // channel serve's result arrives on and a counter of how many times the admitter's stop was called.
 func startServe(t *testing.T, ctx context.Context, h http.Handler, grace time.Duration) (string, <-chan error, *atomic.Int32) {
 	t.Helper()
+	return startServeLinger(t, ctx, h, grace, 0)
+}
+
+// startServeLinger is startServe with a linger between the signal and the drain.
+func startServeLinger(t *testing.T, ctx context.Context, h http.Handler, grace, linger time.Duration) (string, <-chan error, *atomic.Int32) {
+	t.Helper()
 	apiLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +52,7 @@ func startServe(t *testing.T, ctx context.Context, h http.Handler, grace time.Du
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, &http.Server{Handler: h}, apiLn, &http.Server{Handler: http.NotFoundHandler()},
-			metricsLn, grace, func() { stops.Add(1) })
+			metricsLn, grace, linger, func() { stops.Add(1) })
 	}()
 	return "http://" + apiLn.Addr().String(), done, &stops
 }

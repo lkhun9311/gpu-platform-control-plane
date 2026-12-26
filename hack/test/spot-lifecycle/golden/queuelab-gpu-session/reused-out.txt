@@ -1,0 +1,7 @@
+
+--- exit 1
+--- messages
+OUT <OUT> already holds files, and a run's records must all be its own; name a new OUT
+FAIL: this run could not be given records of its own; the reason is above
+--- files
+./results.json

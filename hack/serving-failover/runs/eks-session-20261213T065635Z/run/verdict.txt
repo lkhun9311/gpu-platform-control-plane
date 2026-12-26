@@ -1,0 +1,17 @@
+SERVING FAILOVER: NOT PASS (RESULT)
+  arm B: PASS
+  arm C: PASS
+  arm E: FAIL
+  arm N: PASS
+  arm S: PASS
+  {"arm": "B", "dir": "B1", "failed": 0, "rep": 1, "requests": 240, "verdict": "PASS"}
+  {"arm": "C", "clear_s": 1.719, "detect_s": [0.571, 1.559], "dir": "C1", "failed": 0, "on_flagged_card_s": 300.589, "rep": 1, "requests": 605, "verdict": "PASS"}
+  {"arm": "C", "clear_s": 1.865, "detect_s": [1.484, 2.275], "dir": "C2", "failed": 0, "on_flagged_card_s": 299.567, "rep": 2, "requests": 604, "verdict": "PASS"}
+  {"arm": "C", "clear_s": 1.431, "detect_s": [0.932, 1.801], "dir": "C3", "failed": 0, "on_flagged_card_s": 300.063, "rep": 3, "requests": 604, "verdict": "PASS"}
+  {"arm": "E", "detect_s": [1.099, 1.924], "dir": "E1", "displaced_s": 2.064, "handoff_s": 33.336, "new_ready_s": 192.611, "old_gone_s": 33.336, "rep": 1, "serving_again_s": 193.08, "verdict": "FAIL", "why": "P4 the 120 s after the first success were not all successes"}
+  {"arm": "E", "detect_s": [0.918, 1.902], "dir": "E2", "displaced_s": 2.031, "handoff_s": 33.684, "new_ready_s": 172.495, "old_gone_s": 33.684, "rep": 2, "serving_again_s": 172.954, "verdict": "FAIL", "why": "P4 the 120 s after the first success were not all successes"}
+  {"arm": "E", "detect_s": [0.795, 1.645], "dir": "E3", "displaced_s": 1.785, "handoff_s": 3.698, "new_ready_s": 172.223, "old_gone_s": 3.698, "rep": 3, "serving_again_s": 172.883, "verdict": "FAIL", "why": "P4 the 120 s after the first success were not all successes"}
+  {"arm": "N", "dir": "N1", "failed": 0, "rep": 1, "requests": 240, "verdict": "PASS"}
+  {"arm": "S", "clear_s": 2.276, "detect_s": [0.937, 1.854], "dir": "S1", "displaced_s": 2.045, "failed": 0, "gpu": {"faulted_card_uuid": "GPU-91db2e4e-72a0-132f-1add-22d811f8c251", "new_pod_success_delta": 335.0, "new_pod_uuid": "GPU-e50511d0-f285-081c-953c-c5e3a00992ef", "other_card_uuid": "GPU-e50511d0-f285-081c-953c-c5e3a00992ef", "success_after": 344.0, "success_before": 9.0}, "handoff_s": 194.311, "new_ready_s": 162.516, "old_gone_s": 194.311, "rep": 1, "requests": 631, "return_probe_s": 5.006, "serving_again_s": 195.087, "verdict": "PASS"}
+  {"arm": "S", "clear_s": 1.746, "detect_s": [0.869, 1.73], "dir": "S2", "displaced_s": 1.873, "failed": 0, "gpu": {"faulted_card_uuid": "GPU-e50511d0-f285-081c-953c-c5e3a00992ef", "new_pod_success_delta": 335.0, "new_pod_uuid": "GPU-91db2e4e-72a0-132f-1add-22d811f8c251", "other_card_uuid": "GPU-91db2e4e-72a0-132f-1add-22d811f8c251", "success_after": 341.0, "success_before": 6.0}, "handoff_s": 183.93, "new_ready_s": 152.359, "old_gone_s": 183.93, "rep": 2, "requests": 609, "return_probe_s": 7.543, "serving_again_s": 184.307, "verdict": "PASS"}
+  {"arm": "S", "clear_s": 2.06, "detect_s": [1.098, 1.906], "dir": "S3", "displaced_s": 2.048, "failed": 0, "gpu": {"faulted_card_uuid": "GPU-91db2e4e-72a0-132f-1add-22d811f8c251", "new_pod_success_delta": 335.0, "new_pod_uuid": "GPU-e50511d0-f285-081c-953c-c5e3a00992ef", "other_card_uuid": "GPU-e50511d0-f285-081c-953c-c5e3a00992ef", "success_after": 340.0, "success_before": 5.0}, "handoff_s": 193.975, "new_ready_s": 162.553, "old_gone_s": 193.975, "rep": 3, "requests": 629, "return_probe_s": 7.564, "serving_again_s": 194.336, "verdict": "PASS"}

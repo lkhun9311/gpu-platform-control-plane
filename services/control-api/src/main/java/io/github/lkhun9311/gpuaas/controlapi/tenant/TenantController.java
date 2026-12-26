@@ -1,6 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.tenant;
 
-import io.github.lkhun9311.gpuaas.controlapi.config.Role;
+import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -28,9 +28,11 @@ public class TenantController {
             @NotBlank @Size(max = 200) String displayName) {}
 
     private final TenantService tenants;
+    private final Access access;
 
-    public TenantController(TenantService tenants) {
+    public TenantController(TenantService tenants, Access access) {
         this.tenants = tenants;
+        this.access = access;
     }
 
     @PostMapping
@@ -43,14 +45,14 @@ public class TenantController {
     /** An admin sees every tenant and anyone else sees only the one it is bound to. */
     @GetMapping
     public List<TenantService.Tenant> list(@AuthenticationPrincipal Caller caller) {
-        if (caller.role() == Role.ADMIN) {
+        if (access.isAdmin(caller)) {
             return tenants.list();
         }
         return tenants.find(caller.tenant()).stream().toList();
     }
 
     @GetMapping("/{tenant}")
-    @PreAuthorize("@access.canRead(authentication, #tenant)")
+    @PreAuthorize("@access.canReadTenant(authentication, #tenant)")
     public TenantService.Tenant get(@PathVariable String tenant) {
         return tenants.require(tenant);
     }

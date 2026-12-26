@@ -114,6 +114,10 @@ var experimentalReleases = engineargs.Releases()
 // The CRD refuses each such combination first; refusing here as well means a CRD that drifts from the table renders nothing rather than guessed flags.
 func engineProfile(infd *platformv1.InferenceDeployment) (vllmProfile, bool) {
 	v := infd.Spec.Engine.VLLM
+	// Triton has no rendering here, and reconcileServing refuses it before this is reached.
+	if v == nil {
+		return vllmProfile{}, false
+	}
 	// HoldCap was measured on one profile only, so the cap is never rendered onto another.
 	if holdCapRequested(infd) && v.Profile != platformv1.VLLMProfileV0271A10G {
 		return vllmProfile{}, false
@@ -153,14 +157,19 @@ func holdCapRequested(infd *platformv1.InferenceDeployment) bool {
 	return infd.Spec.Admission != nil && infd.Spec.Admission.Mode == platformv1.AdmissionModeHoldCap
 }
 
-// vllmArgs renders the engine's command line: the Hub repository, the profile, the routing names and the pinned revision.
-// The CEL rule on the spec guarantees the hf:// form, so the prefix is only removed here.
+// vllmArgs renders the engine's command line: the model, the profile, the routing names and the pinned revision.
+// The CEL rule on the spec guarantees the hf:// form of an address the engine reads itself, so the prefix is only removed here.
 func vllmArgs(infd *platformv1.InferenceDeployment, p vllmProfile) []string {
+	revision := infd.Spec.Engine.VLLM.ModelRevision
+	if fetchesModel(infd) {
+		// A directory has no revision: its files were held to the manifest before the engine started.
+		revision = ""
+	}
 	return engineargs.Command(p.args, engineargs.Deployment{
-		Model:      strings.TrimPrefix(infd.Spec.Model.StorageURI, "hf://"),
+		Model:      strings.TrimPrefix(enginePath(infd), "hf://"),
 		Port:       servingPort(infd),
 		ServedName: infd.Spec.Model.Name,
-		Revision:   infd.Spec.Engine.VLLM.ModelRevision,
+		Revision:   revision,
 		HoldCap:    holdCapRequested(infd),
 	})
 }

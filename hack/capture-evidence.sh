@@ -90,13 +90,24 @@ for run in "${RUNS[@]}"; do
     continue
   fi
 
-  # Up to date already. Compared against the series rather than the directory, because a directory's mtime
-  # moves when anything in it is touched and that would redraw the same picture forever.
-  newest_src="${series:-${cards:-${records[0]}}}"
-  if [ -f "$dest/numbers.md" ] && [ "$dest/numbers.md" -nt "$newest_src" ]; then
+  # Up to date already, judged by what the sources hold and not by when a file was written.
+  #
+  # This compared the capture's time with one source file: the series, else the card list, else the first record.
+  # A record that changed later was never captured again, and a copy or a restore that moved that one file's
+  # time captured an unchanged run again under a new stamp.
+  # The digest covers every file the capture reads, so it moves when any of them does and only then.
+  src_digest=$(
+    for f in "$series" "$cards" "${records[@]}" "$run/commit.txt" "$run/instance-id" "$run/preflight-why.txt"; do
+      [ -n "$f" ] && [ -f "$f" ] || continue
+      printf '%s %s\n' "$(sha256sum <"$f" 2>/dev/null | cut -d' ' -f1 || echo unreadable)" "${f#"$run"}"
+    done | LC_ALL=C sort -u | sha256sum | cut -c1-32
+  )
+  if [ -f "$dest/numbers.md" ] && grep -qxF "source digest: $src_digest" "$dest/numbers.md"; then
     skipped=$((skipped + 1))
     continue
   fi
+  # The run's own time, which a runner writes into the directory's name as UTC.
+  stamp=$(sed -nE 's/.*-([0-9]{4})([0-9]{2})([0-9]{2})[-T]([0-9]{2})([0-9]{2})([0-9]{2})Z?$/\1-\2-\3T\4:\5:\6Z/p' <<<"$id")
 
   if [ "$CHECK_ONLY" = "1" ]; then
     note "WOULD capture $id (series=${series:-none}, cards=${cards:-none}, records=${#records[@]})"
@@ -116,7 +127,13 @@ for run in "${RUNS[@]}"; do
     # dirtied the working tree on any session that rebuilt a capture -- and the session runner refuses to
     # launch from a dirty tree, which means the automation could block the very thing it exists to record.
     # A capture of evidence that has not changed must not change.
-    echo "captured $(date -u -r "$newest_src" +%FT%TZ) from $run (stamped from the evidence, not the clock)"
+    # A file's modification time is not the evidence either: it moved with every copy, restore and re-download.
+    if [ -n "$stamp" ]; then
+      echo "captured $stamp from $run (stamped from the run's name, not the clock or a file's time)"
+    else
+      echo "captured from $run (the run's name carries no time, so none is stated)"
+    fi
+    echo "source digest: $src_digest"
     [ -s "$run/commit.txt" ] && echo "session commit: $(cat "$run/commit.txt")"
     [ -s "$run/instance-id" ] && echo "instance: $(cat "$run/instance-id")"
     echo

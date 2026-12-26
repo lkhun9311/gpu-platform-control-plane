@@ -69,6 +69,9 @@ data class Invoice(
 
 data class ModelSubtotal(val model: String, val lines: Long, val inputTokens: Long, val outputTokens: Long, val usd: BigDecimal)
 
+/** The lines of one accuracy; null accuracy is a line that came without one. */
+data class AccuracySubtotal(val accuracy: String?, val lines: Long, val inputTokens: Long, val outputTokens: Long, val usd: BigDecimal)
+
 @Repository
 class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTemplate) {
 
@@ -81,6 +84,51 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         ).params(key.tenant, utc(key.from), utc(key.to), priceVersion).update()
         return find(key) ?: error("invoice $key vanished after its insert")
     }
+
+    /**
+     * Moves an invoice that holds no line and is not final to another price version.
+     * Nothing was rated at the old version then, so no figure changes its price.
+     *
+     * The invoice row is locked first, in a statement of its own, and the caller's transaction holds that lock.
+     * A run that is writing lines at the old version holds the row too ([upsertLinesAt]), so this waits for its chunk
+     * and then sees the lines; an update alone would wait and then go on with what it saw before the wait.
+     *
+     * @return false when the invoice has a line, is final, or is not at [from] any more
+     */
+    fun repin(key: InvoiceKey, from: Long, to: Long): Boolean {
+        jdbc.sql("SELECT 1 FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE")
+            .params(key.tenant, utc(key.from), utc(key.to)).query(Int::class.java).optional()
+        return jdbc.sql(
+            """
+            UPDATE invoices i SET price_version = ?
+            WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
+              AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
+                  AND l.window_from = i.window_from AND l.window_to = i.window_to)""",
+        ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
+    }
+
+    /**
+     * The windows of [tenants] that start at or after [since], end at or before [until] and have an invoice that is
+     * not final, oldest first.
+     * Such an invoice is what a failed rating leaves behind, so these are the windows a later run owes a retry.
+     * Each comes with the price version its lines were rated at, or null when it holds no line and so follows the run.
+     */
+    fun notFinal(tenants: List<String>, since: Instant, until: Instant): List<Pair<InvoiceKey, Long?>> =
+        jdbc.sql(
+            """
+            SELECT i.tenant_id, i.window_from, i.window_to,
+                CASE WHEN EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
+                    AND l.window_from = i.window_from AND l.window_to = i.window_to) THEN i.price_version END
+            FROM invoices i
+            WHERE NOT i.final AND i.tenant_id = ANY (?) AND i.window_from >= ? AND i.window_to <= ?
+            ORDER BY i.window_from, i.tenant_id""",
+        ).params(tenants.toTypedArray(), utc(since), utc(until)).query { rs, _ ->
+            InvoiceKey(
+                rs.getString(1),
+                rs.getObject(2, OffsetDateTime::class.java).toInstant(),
+                rs.getObject(3, OffsetDateTime::class.java).toInstant(),
+            ) to (rs.getObject(4) as Long?)
+        }.list()
 
     fun find(key: InvoiceKey): Invoice? =
         jdbc.sql(
@@ -104,10 +152,30 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         }.optional().orElse(null)
 
     /**
+     * Writes lines that were rated at [priceVersion], and refuses them when the invoice names another version.
+     * The check locks the invoice row until the caller's transaction ends, so [repin] cannot move the version between
+     * the check and the insert and leave lines priced at one version under an invoice that names another.
+     */
+    fun upsertLinesAt(key: InvoiceKey, priceVersion: Long, lines: List<RatedLine>): Int {
+        val pinned = jdbc.sql(
+            "SELECT price_version FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR SHARE",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).optional().orElse(null)
+        check(pinned == priceVersion) {
+            "invoice $key names price version $pinned and these lines were rated at $priceVersion; another run moved it"
+        }
+        return upsertLines(key, lines)
+    }
+
+    /**
      * Writes lines; a line already present under the same (tenant, window, entry id) is left as it is.
      * That makes a replayed chunk, or a whole rerun, write nothing twice.
+     * The one exception is a line stored without an accuracy, from before billing kept it or from a control API that
+     * did not send it.
+     * Its zero amount was provisional, so a rerun that now has the accuracy replaces it, or the invoice would stay
+     * INCOMPLETE however often it was rated.
+     * A final invoice holds no such line, because a line without an accuracy keeps its invoice open.
      *
-     * @return how many lines were new
+     * @return how many lines were new or replaced a provisional one
      */
     fun upsertLines(key: InvoiceKey, lines: List<RatedLine>): Int {
         if (lines.isEmpty()) {
@@ -116,13 +184,17 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         val counts = template.batchUpdate(
             """
             INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
-                output_tokens, input_usd, output_usd, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO NOTHING""",
+                output_tokens, input_usd, output_usd, ended_at, accuracy)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO UPDATE SET model = EXCLUDED.model,
+                outcome = EXCLUDED.outcome, input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+                input_usd = EXCLUDED.input_usd, output_usd = EXCLUDED.output_usd, ended_at = EXCLUDED.ended_at,
+                accuracy = EXCLUDED.accuracy
+            WHERE invoice_lines.accuracy IS NULL AND EXCLUDED.accuracy IS NOT NULL""",
             lines.map {
-                arrayOf<Any>(
+                arrayOf<Any?>(
                     key.tenant, utc(key.from), utc(key.to), it.entryId, it.model, it.outcome, it.inputTokens, it.outputTokens,
-                    it.inputUsd, it.outputUsd, utc(it.endedAt),
+                    it.inputUsd, it.outputUsd, utc(it.endedAt), it.accuracy,
                 )
             },
         )
@@ -154,6 +226,36 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             .query { rs, _ -> ModelSubtotal(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getBigDecimal(5)) }
             .list()
 
+    /**
+     * The lines by accuracy, so a reader of a final invoice sees how much of it is a lower bound and how many requests
+     * it did not price.
+     */
+    fun accuracySubtotals(key: InvoiceKey): List<AccuracySubtotal> =
+        jdbc.sql(
+            """
+            SELECT accuracy, count(*), sum(input_tokens), sum(output_tokens), sum(input_usd + output_usd) FROM invoice_lines
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ? GROUP BY accuracy ORDER BY accuracy NULLS FIRST""",
+        ).params(key.tenant, utc(key.from), utc(key.to))
+            .query { rs, _ -> AccuracySubtotal(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getBigDecimal(5)) }
+            .list()
+
+    /**
+     * How many lines carry a zero the ledger does not establish, by [needsEngineCount], counted in the database so a
+     * month of lines is never read back to be counted.
+     * A NULL accuracy must count, so the free-failure exclusion compares with IS NOT DISTINCT FROM: with `=` the whole
+     * NOT would be NULL for it and the line would drop out of the count.
+     * RateUsageJobTest checks this predicate against [needsEngineCount] for every outcome and accuracy.
+     */
+    fun linesNeedingAnEngineCount(key: InvoiceKey): Long =
+        jdbc.sql(
+            """
+            SELECT count(*) FROM invoice_lines
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ?
+                AND outcome <> 'refused'
+                AND (accuracy IS NULL OR accuracy NOT IN ('engine_final', 'engine_partial'))
+                AND NOT (accuracy IS NOT DISTINCT FROM 'unknown' AND outcome = 'failed')""",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).single()
+
     fun entryIds(key: InvoiceKey): List<String> =
         jdbc.sql("SELECT entry_id FROM invoice_lines WHERE tenant_id = ? AND window_from = ? AND window_to = ? ORDER BY entry_id")
             .params(key.tenant, utc(key.from), utc(key.to)).query(String::class.java).list()
@@ -184,6 +286,22 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             key.tenant, utc(key.from), utc(key.to), reason, billed.requests, billed.inputTokens, billed.outputTokens,
             metered.requests, metered.inputTokens, metered.outputTokens,
         ).update()
+    }
+
+    /**
+     * Locks the invoice for the rest of the caller's transaction and refuses it unless it still is what was reconciled:
+     * at [priceVersion], with lines that add up to [billed].
+     * Another run may have moved the version or written lines since the comparison, and the invoice would then store the
+     * totals of one state beside the lines of the other.
+     * A line writer takes the same row ([upsertLinesAt]), so no line can be added between this check and the commit.
+     */
+    fun lockReconciled(key: InvoiceKey, priceVersion: Long, billed: UsageTotals) {
+        val pinned = jdbc.sql(
+            "SELECT price_version FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).optional().orElse(null)
+        check(pinned == priceVersion) { "invoice $key names price version $pinned and was reconciled at $priceVersion; another run moved it" }
+        val now = billedTotals(key)
+        check(now == billed) { "invoice $key was reconciled at $billed and its lines now add up to $now; another run wrote lines" }
     }
 
     fun setStatus(key: InvoiceKey, status: ReconcileStatus) {

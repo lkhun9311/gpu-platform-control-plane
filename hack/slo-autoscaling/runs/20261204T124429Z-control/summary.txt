@@ -4,4 +4,4 @@ phase 0 rate 1/s 60s: requests 60, broken 0, first-byte wait > 1.0s or broken 0 
 phase 1 rate 6/s 120s: requests 721, broken 338, first-byte wait > 1.0s or broken 717 (0.994), stub first-byte wait p95 111.773s
 decisions 
 max terminating pods seen at once 0
-control: fixed replicas, decisions 0 (want 0): PASS
+control: fixed replicas, spec replicas seen [1] over 283 timeline samples, decisions 0 in 0 log line(s) (want 1 replica throughout and 0 decisions): PASS

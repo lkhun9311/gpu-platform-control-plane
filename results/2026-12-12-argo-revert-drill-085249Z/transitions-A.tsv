@@ -1,0 +1,5 @@
+elapsed_s	app_revision	app_sync	app_health	op_phase	op_revision	app_condition	gateway_pods	pod	running_digest	ready	terminating
+0.004	-	-	-	-	-	-	0	-	-	0	0
+1.065	f603c16b4bd3d6cd72cc98d750b0f0c318663e54	Synced	Degraded	Succeeded	f603c16b4bd3d6cd72cc98d750b0f0c318663e54	-	3	gateway-79857bc84c-ttrks,gateway-79857bc84c-w6w2k,gateway-79857bc84c-zb8kc	-	0	0
+2.125	f603c16b4bd3d6cd72cc98d750b0f0c318663e54	Synced	Degraded	Succeeded	f603c16b4bd3d6cd72cc98d750b0f0c318663e54	-	3	gateway-79857bc84c-ttrks,gateway-79857bc84c-w6w2k,gateway-79857bc84c-zb8kc	sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f	0	0
+12.829	f603c16b4bd3d6cd72cc98d750b0f0c318663e54	Synced	Healthy	Succeeded	f603c16b4bd3d6cd72cc98d750b0f0c318663e54	-	3	gateway-79857bc84c-ttrks,gateway-79857bc84c-w6w2k,gateway-79857bc84c-zb8kc	sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f	3	0

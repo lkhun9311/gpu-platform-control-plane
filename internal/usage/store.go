@@ -72,9 +72,19 @@ const (
 // schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
 // Version 1 summed counted events into tokens and priced records at report time, so its rows cannot be read as
 // version 2's.
+// The request's trace id is an added column, not a new version, so a gateway rolled back to a build without it still
+// opens the file and writes rows that take the column's default.
 const schemaVersion = 2
 
-// schema is version 2.
+// traceIDMarkedVersion is the version earlier builds of this change wrote when they added the trace id column.
+// Its rows are version 2 rows with that column, so such a file is read and written the same way.
+const traceIDMarkedVersion = 3
+
+// traceIDColumn is the column a version 2 file gains, written once so a fresh file and an extended one cannot differ.
+// The empty string is a request with no sampled trace, so a billed row never depends on whether tracing was on.
+const traceIDColumn = `trace_id TEXT NOT NULL DEFAULT '' CHECK (trace_id = '' OR (length(trace_id) = 32 AND trace_id NOT GLOB '*[^0-9a-f]*'))`
+
+// schema is version 3.
 //
 // entry_id is the primary key so that a write retried after an ambiguous commit leaves one row, not two.
 // The CHECK constraints encode what a record means, so a row that contradicts itself cannot be stored and later
@@ -102,6 +112,7 @@ var schema = []string{
 		price_source          TEXT NOT NULL,
 		started_at_unix_nanos INTEGER NOT NULL,
 		ended_at_unix_nanos   INTEGER NOT NULL,
+		` + traceIDColumn + `,
 		CHECK (length(entry_id) > 0),
 		CHECK (length(tenant) BETWEEN 1 AND 256),
 		CHECK (length(CAST(request_id AS BLOB)) <= 256),
@@ -150,6 +161,9 @@ type Record struct {
 	PriceSource string
 	StartedAt   time.Time
 	EndedAt     time.Time
+	// TraceID is the W3C trace id of the request's span, lower-case hex, or empty when the request had no trace.
+	// It is what lets a reader of the ledger, and of every copy made from it, find the request's trace.
+	TraceID string
 }
 
 // Store is an open usage ledger.
@@ -158,6 +172,9 @@ type Store struct {
 	path string
 	// id is the file's identity, which an export reader keys its cursor by.
 	id string
+	// noTraceID marks a file opened read-only from before the trace id column, whose rows read as having no trace.
+	// A file Open returns always has the column, so the zero value is right for the writer.
+	noTraceID bool
 }
 
 // maxOpenConns bounds the connections the ledger holds: one writer, and a few report readers that WAL lets run beside
@@ -179,6 +196,22 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := s.ensureIdentity(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(watermarkFloorSchema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("usage ledger %s watermark floor table: %w", path, err)
+	}
+	if _, err := db.Exec(lossesSchema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("usage ledger %s loss tables: %w", path, err)
+	}
+	if err := s.stampCreated(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.ensurePruning(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -220,10 +253,34 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&have); err != nil {
 		return fmt.Errorf("read usage ledger %s schema version: %w", s.path, err)
 	}
-	if have != schemaVersion {
+	if have != schemaVersion && have != traceIDMarkedVersion {
 		return fmt.Errorf("usage ledger %s is at schema version %d and this binary understands %d", s.path, have, schemaVersion)
 	}
+	return s.addTraceIDColumn()
+}
+
+// addTraceIDColumn adds the trace id column to a file that lacks it and leaves the version alone.
+// A gateway rolled forward keeps its ledger, and with it the rows the control API has not read yet.
+// ALTER TABLE is one statement, so a crash leaves the column either added with its check or absent.
+func (s *Store) addTraceIDColumn() error {
+	has, err := hasTraceIDColumn(s.db)
+	if err != nil {
+		return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
+	}
+	if has {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE usage_records ADD COLUMN ` + traceIDColumn); err != nil {
+		return fmt.Errorf("usage ledger %s add the trace id column: %w", s.path, err)
+	}
 	return nil
+}
+
+// hasTraceIDColumn reports whether the file's usage_records table has the trace id column.
+func hasTraceIDColumn(db *sql.DB) (bool, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('usage_records') WHERE name = 'trace_id'`).Scan(&n)
+	return n == 1, err
 }
 
 // ErrCommitUnknown wraps a failed commit.
@@ -262,8 +319,8 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 	}
 	stmt, err := tx.Prepare(`INSERT INTO usage_records (entry_id, request_id, tenant, model, status, outcome, cut_short,
 		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
-		started_at_unix_nanos, ended_at_unix_nanos)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
+		started_at_unix_nanos, ended_at_unix_nanos, trace_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("prepare usage append: %w", err)
@@ -276,7 +333,7 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 		}
 		res, err := stmt.Exec(r.EntryID, r.RequestID, r.Tenant, r.Model, r.Status, r.Outcome, r.CutShort,
 			r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents, cost, r.PriceSource,
-			r.StartedAt.UnixNano(), r.EndedAt.UnixNano())
+			r.StartedAt.UnixNano(), r.EndedAt.UnixNano(), r.TraceID)
 		if err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
@@ -303,6 +360,9 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 // SQLite numbers a new row one past the highest rowid present, so deleting that row would let the next rows reuse
 // numbers an export reader's cursor has already passed, and the reader would skip them.
 // Keeping it makes rowid strictly increasing for the life of the file, at the price of one row outliving the retention.
+//
+// The file itself records how far the delete reached, through the trigger ensurePruning installs.
+// Without that mark an invoice of a period retention had already reached summed the rows left and looked complete.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?
 		AND rowid < (SELECT MAX(rowid) FROM usage_records)`, before.UnixNano())

@@ -1,32 +1,34 @@
 #!/usr/bin/env bash
-# Drives the HoldCap study's sample tick (hack/eks-serve/holdcap-study/run.sh) without a cluster.
+# Checks how the HoldCap study samples a cell (hack/eks-serve/holdcap-study/run.sh), without a cluster.
 #
 # WHY THIS EXISTS
 #
-# Session 3 of the split HoldCap repeat, 2026-12-08, finished its six cells and was scored inconclusive.
-# Block 851's HoldCap cell had one interval of 15.2 s between samples, past the scorer's 15 s line.
-# The sampler read four things one after another and then slept 5 s, so an interval was the sum of four reads plus 5 s.
-# The prefix study's sampler had the same defect and was fixed on 2026-12-07; this runner was not.
+# Session 3 of the split HoldCap repeat, 2026-12-08, lost block 851 to one 15.2 s interval between samples, because the
+# sampler read four things one after another from the operator's machine.
+# The reads were made concurrent, but they still crossed the API server from the operator's machine on every tick.
+# On 2026-12-12 that path voided 7 of 15 complete cells: 78 of 1,153 gateway-mode reads (each a kubectl exec) failed
+# for their whole 4 s window, and get reads took up to 21 s, leaving 22.0 s and 18.7 s gaps.
+# The sampler now runs inside the collector (benchharness holdcap-sample, tested in cmd/benchharness).
+# This check pins how the runner uses it.
 #
 # WHAT IT REFUSES
 #
-#   - a tick whose reads run in sequence, so that its length is their sum rather than the slowest one
-#   - a tick that leaves no per-read elapsed time and exit status in sampler-reads.tsv
-#   - a tick whose sample line does not have the keys score.py reads
-#   - a failed read that is not written as the unreadable value the sequential sampler wrote
-#   - a sampler loop that sleeps a flat 5 s after the tick instead of the rest of 5 s from its start
-#   - a cell checksum list that leaves out sampler-reads.tsv
+#   - any per-tick read left on the operator's side (sample_tick, timed_read, a background sampler loop)
+#   - a sampler not started in the replay's own exec, or one that needs the operator to stop it
+#   - a sampler without a deadline of its own
+#   - a replay start that a reset could end the study on, or that a repeat would launch twice
+#   - samples or read timings missing from the checksum-verified export, or from the cell's checksum list
+#   - a cell that copies its samples before the sampler has finished
+#   - a sampler account that may do anything but list Pods and get the study's own InferenceDeployment
 #
 # WHAT IT DOES NOT ESTABLISH
 #
-# That kubectl and the gateway behave as these stubs do.
-# That concurrent reads stay under the gap line on a real cluster; this only shows the tick waits for its slowest read.
+# That the in-cluster reads behave on a real cluster; the kind rehearsal does, with exec failures injected.
 set -uo pipefail
 
 cd "$(dirname "$0")/../.."
 
 failures=0
-say() { echo; echo "== $*"; }
 ok() { echo "   ok: $*"; }
 bad() {
 	echo "   FAIL: $*" >&2
@@ -34,116 +36,191 @@ bad() {
 }
 
 SRC=${SRC:-hack/eks-serve/holdcap-study/run.sh}
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+LIB=${LIB:-hack/eks-serve/holdcap-study/lib.sh}
 
-extract() {
-	awk -v fn="$1" '
-		$0 ~ "^" fn "\\(\\) \\{" { inside = 1 }
-		inside { print }
-		inside && /^\}/ { exit }
-	' "$SRC"
-}
-
-for fn in timed_read modes_read tick_value sample_line sample_tick; do
-	extract "$fn" >>"$WORK/fn.sh"
-	grep -q "^$fn() {" "$WORK/fn.sh" || bad "$fn was not extracted from $SRC; the harness is testing nothing"
-done
-for fn in engine_read gateway_read status_read; do
-	grep "^$fn() {" "$SRC" >>"$WORK/fn.sh" || bad "$fn was not found in $SRC"
+for gone in 'sample_tick' 'timed_read' 'modes_read' '\.stop-sampling' 'SAMPLER=\$!'; do
+	if grep -qE "$gone" "$SRC"; then
+		bad "run.sh still has the operator-side sampler ($gone)"
+	else
+		ok "no operator-side sampler: $gone is gone"
+	fi
 done
 
-# ---------------------------------------------------------------------------------------------------------------------
-say "(a) the loop and the checksum list"
-grep -qE '^\s+sample_tick "\$t" \|\|$' "$SRC" && ok "the sampler loop calls sample_tick" ||
-	bad "the sampler loop does not call sample_tick"
-reads=$(extract sample_tick | grep -c '^\s*timed_read ')
-backgrounded=$(extract sample_tick | grep -cE '^\s*timed_read .*&$')
-[[ $reads == 4 && $backgrounded == 4 ]] && ok "all four of sample_tick's reads run in the background" ||
-	bad "sample_tick has $reads reads, $backgrounded of them in the background"
-# The sampler loop alone; other loops in the runner may sleep a flat interval.
-# [[:space:]] rather than \s, which mawk does not read as whitespace and so would run the extract to the end of the file.
-loop="$(awk '/while \[\[ ! -f "\$D\/\.stop-sampling" \]\]; do/ { inside = 1 } inside { print } inside && /^[[:space:]]+done$/ { exit }' "$SRC")"
-[[ -n "$loop" ]] || bad "the sampler loop was not found in $SRC"
-n=$(wc -l <<<"$loop")
-((n < 20)) && ok "the sampler loop alone was extracted ($n lines)" || bad "the loop extract ran to $n lines; it is not the sampler loop alone"
-grep -qE '^[[:space:]]+if \(\(rest_ms < 1000\)\); then rest_ms=1000; fi$' <<<"$loop" &&
-	ok "at least 1 s is kept between ticks" || bad "the 1 s floor between ticks is gone"
-grep -qF 'sleep "$((rest_ms / 1000)).$(printf '"'"'%03d'"'"' $((rest_ms % 1000)))"' <<<"$loop" &&
-	ok "the sleep is the computed rest in seconds and milliseconds" || bad "the sleep is not the computed rest"
-grep -qE '^  local bm left retry_end=\$\(\(SECONDS \+ 4\)\)$' <(extract modes_read) &&
-	ok "the gateway modes read keeps its 4 s deadline" || bad "the gateway modes read no longer has its 4 s deadline"
-grep -qE '^\s+sleep 5$' <<<"$loop" && bad "the sampler loop still sleeps a flat 5 s; the tick's own length is added to it" ||
-	ok "no flat 5 s sleep after the tick"
-grep -qE 'rest_ms=\$\(\(5000 - ' <<<"$loop" && ok "the loop sleeps the rest of 5 s from the tick's start" ||
-	bad "the loop does not compute the rest of 5 s"
-grep -qE 'sha256sum .*samples\.jsonl sampler-reads\.tsv ' "$SRC" && ok "SHA256SUMS lists sampler-reads.tsv" ||
-	bad "SHA256SUMS does not list sampler-reads.tsv"
+# The launch: one exec starts the sampler and then the replay, so the sampler's first tick precedes the first request.
+launch=$(awk '/benchharness holdcap-sample/,/benchharness replay/' "$SRC")
+if [[ -n "$launch" ]] && grep -q 'in_collector sh -c' <<<"$(grep -B3 'benchharness holdcap-sample' "$SRC")"; then
+	ok "the sampler starts in the replay's own exec, before it"
+else
+	bad "the sampler is not started in the exec that starts the replay"
+fi
+for flag in '--stop-file replay-\$CN.rc' '--until \$\(\(CELL_END - 300\)\)' '--done sampler-\$CN.done' \
+	'--out samples-\$CN.jsonl' '--reads sampler-reads-\$CN.tsv'; do
+	if grep -qE -- "$flag" <<<"$launch"; then
+		ok "the sampler is given $flag"
+	else
+		bad "the sampler launch lacks $flag"
+	fi
+done
 
-# ---------------------------------------------------------------------------------------------------------------------
-say "(b) one tick's reads run at once"
-# Every read sleeps READ_SLEEP; in sequence a tick would take four times that.
-run_tick() {
-	local d="$WORK/b-$1"
-	rm -rf "$d"
-	mkdir -p "$d"
-	printf 'tick_unix_ns\tread\telapsed_ms\texit\n' >"$d/sampler-reads.tsv"
-	D="$d" READ_SLEEP="$2" FAIL_GATEWAY="${3:-}" FAIL_MODES="${4:-}" bash -c '
-		set -euo pipefail
-		SERVE_NS=serve SERVE_INFD=qwen GW_IP=10.0.0.9
-		engine_pods_json() { sleep "$READ_SLEEP"; echo engine; }
-		gateway_pods_json() { sleep "$READ_SLEEP"; [[ -n "$FAIL_GATEWAY" ]] && return 1; echo gateway; }
-		live_one() { read -r e; echo "$e-pod uid-$e 10.0.0.1 0 ready node"; }
-		k() { sleep "$READ_SLEEP"; echo "HoldCap 3 3"; }
-		backend_modes() { sleep "$READ_SLEEP"; [[ -n "$FAIL_MODES" ]] && { echo "- -"; return 0; }; echo "HoldCap HoldCap"; }
-		. "$1"
-		sample_tick 1796742653014652483
-	' _ "$WORK/fn.sh"
+# A reset can come after the collector ran the start, so the start must be safe to repeat, and it is repeated.
+if grep -qE 'mkdir started-\$CN-\$RUN_NONCE 2>/dev/null \|\| exit 0' "$SRC" &&
+	grep -qE 'log "cell \$name: starting the replay, attempt \$attempt failed"' "$SRC"; then
+	ok "the replay start is idempotent and retried"
+else
+	bad "the replay start is a single exec, or repeating it would launch twice"
+fi
+if grep -qE '^RUN_NONCE=.*(/dev/urandom|uuidgen)' "$SRC" &&
+	grep -q 'run nonce \$RUN_NONCE' "$SRC" && grep -q 'started-\$CN-\$RUN_NONCE' "$SRC"; then
+	ok "the replay start marker includes a random nonce recorded for this run"
+else
+	bad "the replay start marker is not isolated by a recorded run nonce"
+fi
+
+# The injected-failure audit must reject a one-row sample file without asking max() for an empty gaps list.
+if awk '/if len\(rows\) < 2:/{guard=NR} /max\(gaps\)/{if (!first) first=NR} END{exit !(guard && first && guard < first)}' \
+	hack/eks-serve/holdcap-study/rehearse-kind.sh; then
+	ok "the rehearsal checks the sample count before computing the longest interval"
+else
+	bad "the rehearsal computes max(gaps) before rejecting a one-row sample file"
+fi
+if grep -qE 'in_collector sha256sum "/study/raw-' "$SRC"; then
+	bad "a single-shot checksum exec after the verified copy can still end the cell"
+else
+	ok "no single-shot checksum exec follows the verified copy"
+fi
+
+# The samples are copied only after the sampler wrote its done file, and only by the verified copy.
+if grep -qE 'in_collector test -e "/study/sampler-\$CN.done"' "$SRC" &&
+	grep -qE 'cell_failed "the in-cluster sampler did not finish after the replay"' "$SRC"; then
+	ok "the cell waits for the sampler's done file and fails without it"
+else
+	bad "the cell does not wait for the sampler to finish"
+fi
+for pair in '"samples-\$name.jsonl:samples.jsonl"' '"sampler-reads-\$name.tsv:sampler-reads.tsv"'; do
+	if grep -qE -- "$pair" "$LIB"; then
+		ok "export_replay_files copies $pair with copy_verified"
+	else
+		bad "export_replay_files does not copy $pair"
+	fi
+done
+if grep -qE 'sha256sum .*samples\.jsonl sampler-reads\.tsv ' "$SRC"; then
+	ok "SHA256SUMS lists samples.jsonl and sampler-reads.tsv"
+else
+	bad "SHA256SUMS does not list the sampler's files"
+fi
+
+# The account: list Pods in two namespaces and get one named InferenceDeployment, nothing that writes.
+if grep -qE '^  serviceAccountName: holdcap-sampler$' "$SRC"; then
+	ok "the collector runs as the sampler's account"
+else
+	bad "the collector does not run as holdcap-sampler"
+fi
+# The whole of each Role is compared, not its verbs alone: one more resource such as secrets in the gateway's namespace
+# would hand the collector every tenant's API key while the verbs stayed the same.
+roles=$(awk '/^kind: Role$/{f=1} f&&/^---$|^EOF$/{f=0} f' "$SRC")
+want='kind: Role
+metadata:
+  name: holdcap-sampler
+  namespace: $SERVE_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [platform.lkhun9311.github.io]
+    resources: [inferencedeployments]
+    resourceNames: [$SERVE_INFD]
+    verbs: [get]
+kind: Role
+metadata:
+  name: holdcap-sampler
+  namespace: $GW_NS
+  labels: {holdcap-run: "$COLLECTOR_RUN"}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]'
+if [[ "$roles" == "$want" ]]; then
+	ok "the sampler's two Roles are exactly: list Pods in each namespace, get the one InferenceDeployment"
+else
+	bad "the sampler's Roles differ from the registered grant: $(diff <(echo "$want") <(echo "$roles") | head -5)"
+fi
+if grep -qE '^kind: (ClusterRole|ClusterRoleBinding)$' "$SRC"; then
+	bad "run.sh creates a cluster-wide grant"
+else
+	ok "no cluster-wide grant"
+fi
+if grep -qE '^    resourceNames: \[\$SERVE_INFD\]$' "$SRC"; then
+	ok "get is limited to the study's own InferenceDeployment"
+else
+	bad "get is not limited by resourceNames"
+fi
+
+# The collector holds a read grant, so it runs as the restricted Pod Security profile requires, in a namespace that
+# enforces it.
+pod=$(awk '/^kind: Pod$/{f=1} f&&/^EOF$/{f=0} f' "$SRC")
+hard=1
+for line in '    runAsNonRoot: true' '    seccompProfile: {type: RuntimeDefault}' '        allowPrivilegeEscalation: false' \
+	'        capabilities: {drop: [ALL]}' '        - {name: study, mountPath: /study}'; do
+	grep -qxF -- "$line" <<<"$pod" || { hard=0; bad "the collector Pod lacks: $line"; }
+done
+((hard)) && ok "the collector runs non-root, without privilege escalation or capabilities, under RuntimeDefault seccomp"
+if grep -qF 'k label namespace "$COLLECTOR_NS" --overwrite pod-security.kubernetes.io/enforce=restricted' "$SRC"; then
+	ok "the study's namespace enforces the restricted profile"
+else
+	bad "the study's namespace does not enforce restricted"
+fi
+
+# The rehearsal's injected resets: a run shaped like a real one must see every kind of call fail at least once, and
+# every retry loop the runner has must still succeed, or the rehearsal would fail for its schedule, not for a defect.
+# The shim is taken from rehearse-kind.sh as written, with a stand-in for kubectl that succeeds.
+REH=${REH:-hack/eks-serve/holdcap-study/rehearse-kind.sh}
+shim_dir=$(mktemp -d)
+trap 'rm -rf "$shim_dir"' EXIT
+awk "/<<'SHIM'/{f=1;next} /^SHIM\$/{f=0} f" "$REH" | sed -e "s|@REAL@|/bin/true|; s|@DIR@|$shim_dir|" >"$shim_dir/kubectl"
+chmod +x "$shim_dir/kubectl"
+: >"$shim_dir/injected.log"
+call() { "$shim_dir/kubectl" --context c --request-timeout=30s -n holdcap-study "$@" >/dev/null 2>&1; }
+until_ok() { # MAX CMD...: the runner's retry loop, true when an attempt within MAX succeeds
+	local max=$1 i
+	shift
+	for ((i = 0; i < max; i++)); do call "$@" && return 0; done
+	return 1
 }
-t0=$(date +%s%N)
-run_tick par 2 && rc=0 || rc=$?
-took=$((($(date +%s%N) - t0) / 1000000))
-# Every read sleeps 2 s, so any two of them run in sequence make the tick at least 4 s.
-[[ $rc == 0 ]] && ((took < 3500)) && ok "a tick whose reads sleep 2 s took ${took} ms" ||
-	bad "a tick whose reads sleep 2 s took ${took} ms (rc $rc); some read ran in sequence"
-python3 -c '
-import json, sys
-lines = open(sys.argv[1]).read().splitlines()
-assert len(lines) == 1, lines
-d = json.loads(lines[0])
-assert set(d) == {"t", "statusMode", "statusObservedGeneration", "generation", "backendMode", "processMode",
-                  "engineUID", "engineRestarts", "gatewayUID", "gatewayRestarts"}, sorted(d)
-assert d["t"] == 1796742653014652483 and d["engineUID"] == "uid-engine" and d["gatewayUID"] == "uid-gateway", d
-assert d["statusMode"] == "HoldCap" and d["generation"] == "3" and d["backendMode"] == "HoldCap", d
-' "$WORK/b-par/samples.jsonl" && ok "the sample line has score.py's keys and the tick's values" ||
-	bad "sample line: $(cat "$WORK/b-par/samples.jsonl")"
-python3 -c '
-import sys
-rows = [l.split("\t") for l in open(sys.argv[1]).read().splitlines()]
-assert rows[0] == ["tick_unix_ns", "read", "elapsed_ms", "exit"], rows[0]
-body = rows[1:]
-assert sorted(r[1] for r in body) == ["admission-status", "engine-pod", "gateway-modes", "gateway-pod"], body
-for r in body:
-    assert r[0] == "1796742653014652483" and r[3] == "0" and int(r[2]) >= 1900, r
-' "$WORK/b-par/sampler-reads.tsv" && ok "sampler-reads.tsv has one timed row per read" ||
-	bad "sampler-reads.tsv: $(cat "$WORK/b-par/sampler-reads.tsv")"
+sim_ok=1
+for cell in 851-Off 851-HoldCap 852-HoldCap 852-Off 853-HoldCap 853-Off; do
+	until_ok 3 exec collector -- sh -c "cd /study && { mkdir started-$cell 2>/dev/null || exit 0; } && x --api-keys premium-1=secret-p,standard-noisy=secret-s" || sim_ok=0
+	for ((i = 0; i < 84; i++)); do call exec collector -- cat "/study/replay-$cell.rc"; done
+	until_ok 15 exec collector -- test -e "/study/sampler-$cell.done" || sim_ok=0
+	for f in "raw-$cell.jsonl" "raw-$cell.jsonl.sender.json" "raw-$cell.jsonl.status.json" "replay-$cell.log" \
+		"samples-$cell.jsonl" "sampler-reads-$cell.tsv" "sampler-$cell.err"; do
+		copied=0
+		for ((a = 0; a < 3; a++)); do
+			call cp "collector:/study/$f" "/dev/null" && call exec collector -- sha256sum "/study/$f" && { copied=1; break; }
+		done
+		((copied)) || sim_ok=0
+	done
+done
+if ((sim_ok)); then
+	ok "under the injected schedule every start, poll and copy succeeds within the runner's retries"
+else
+	bad "the injected schedule defeats one of the runner's retry loops in a healthy run"
+fi
+missing=""
+for kind in 'mkdir started-' 'cat /study/replay-' 'test -e /study/sampler-' 'sha256sum /study/' 'cp collector:/study/'; do
+	grep -qF -- "$kind" "$shim_dir/injected.log" || missing+=" '$kind'"
+done
+if [[ -z "$missing" ]]; then
+	ok "every kind of call the rehearsal requires was injected in a run of six cells"
+else
+	bad "the schedule never injected:$missing"
+fi
+if grep -q 'secret-' "$shim_dir/injected.log"; then
+	bad "the injection log records the study's API keys"
+else
+	ok "the injection log masks the study's API keys"
+fi
 
-# ---------------------------------------------------------------------------------------------------------------------
-say "(c) a failed read is written as unreadable, as before"
-run_tick fail 0 yes yes && rc=0 || rc=$?
-python3 -c '
-import json, sys
-d = json.loads(open(sys.argv[1]).read())
-assert d["gatewayUID"] == "-" and d["gatewayRestarts"] == "-", d
-assert d["backendMode"] == "-" and d["processMode"] == "-", d
-assert d["engineUID"] == "uid-engine" and d["statusMode"] == "HoldCap", d
-' "$WORK/b-fail/samples.jsonl" && ok "a failed gateway read and a modes read that never answered are written as -" ||
-	bad "failed reads: rc $rc, $(cat "$WORK/b-fail/samples.jsonl" 2>/dev/null)"
-grep -qP '\tgateway-pod\t\d+\t1$' "$WORK/b-fail/sampler-reads.tsv" &&
-	grep -qP '\tgateway-modes\t\d+\t1$' "$WORK/b-fail/sampler-reads.tsv" &&
-	ok "the two failed reads are recorded with exit 1" || bad "failed reads not recorded: $(cat "$WORK/b-fail/sampler-reads.tsv")"
-
-echo
 if ((failures)); then
 	echo "check-holdcap-sampler: $failures failure(s)" >&2
 	exit 1

@@ -1,0 +1,43 @@
+# An S3-compatible object store for kind, so a tenant's credential can be tried against a store that enforces it.
+# It speaks S3 and reads the same policy documents IAM does, which is why it was chosen; nothing here is meant for production.
+#
+# The root user's keys are in the Secret root, which hack/tenant-artifact-kind.sh makes for one run; no key is in this repository.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: model-store
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store
+  namespace: model-store
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: store}}
+  template:
+    metadata: {labels: {app: store}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: minio
+          # Chainguard's build of MinIO RELEASE.2026-11-23T00-10-37Z.
+          image: cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589
+          args: [server, /data]
+          envFrom: [{secretRef: {name: root}}]
+          ports: [{name: s3, containerPort: 9000}]
+          readinessProbe: {httpGet: {path: /minio/health/ready, port: s3}, periodSeconds: 2}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {sizeLimit: 1Gi}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: store
+  namespace: model-store
+spec:
+  selector: {app: store}
+  ports: [{name: s3, port: 9000, targetPort: s3}]

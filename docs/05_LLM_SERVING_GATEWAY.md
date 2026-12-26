@@ -128,7 +128,7 @@ On a HoldCap backend:
 
 - every request carries its tier's engine priority, whether or not `--bind-priority` is set;
 - a request is never sent to another backend, premium included, and a fallback never enters a HoldCap backend;
-- a standard-tier request that does not stream, or asks for other than one choice, is refused with 400 (`holdcap_requires_stream`, `holdcap_single_choice`), because the hold is released by the first content event.
+- a standard-tier request that does not stream, or asks for other than one choice, is refused with 400 (`holdcap_requires_stream`, `holdcap_single_choice`), because the hold is released by the first event that carries a generated delta: content, reasoning or a tool call.
 
 `gpuaas_gateway_backend_admission_mode{namespace,name,mode}` shows, per backend, whether it gets `hold-cap` or the process-wide mode (`gateway`).
 
@@ -146,6 +146,30 @@ Known gaps *(corrected 2026-11-07: this line said none of them holds requests fo
 - When HoldCap is turned off and the gateway's cache lags the new engine becoming ready, requests can be held briefly for the uncapped engine: no protection, and holds bounded by `maxHold`. The window is the cache lag plus up to `maxHold`, not the cache lag alone, because a request keeps the admission it was routed with while it waits. It has not been measured.
 - A plain deployment ahead of a HoldCap one for the same model no longer falls back into it, so if the plain one is down, its requests fail.
 - serial-prefill state lives in one gateway process. Until 2026-11-21 a gateway rollout under the default RollingUpdate briefly ran two, each admitting on its own; the manifest now uses `strategy: Recreate`, which trades that overlap for a gap with no gateway during a rollout. Nothing stops a hand-scaled second replica (see "Running more than one replica").
+
+### Triton engine (accepted, not yet rendered)
+
+`engine.triton` names a pinned Triton Inference Server instead of `engine.vllm`, and exactly one of the two is set.
+The controller does not render it yet: the deployment reports `Degraded` with the `Available` reason `EngineNotRendered`, and an engine rendered for an earlier spec is left as it was, except that lower `replicas` still apply.
+
+```yaml
+model:
+  name: qwen                  # a directory name in Triton's model repository, so no "/"
+  storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+image: nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
+engine:
+  triton:
+    profile: 26.10-vllm-a10g  # the configuration hack/eks-serve/gpu-case/triton.sh measured
+    modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+    defaultMaxTokens: 1024    # required; the frontend's own default is 16
+```
+
+It is refused with HoldCap, `autoscaling`, `endpointSelection: Delegated` and `backend: KServe`, and `docs/21_FEATURE_COMPATIBILITY.md` gives each reason.
+The gateway binds no priority for it on its own, because the frontend answers a request field it does not know with 422, and it removes a caller's `priority`.
+`--bind-priority` still writes one into every request, so a gateway started with it cannot serve a Triton engine.
+
+What is known of the frontend's protocol was read from the source in the pinned image: it takes `stream_options.include_usage` and ends such a stream with a usage chunk of empty `choices` before `[DONE]`, as vLLM does.
+No response bytes of it are recorded in this repository, so the gateway's parsing has not been tested against them.
 
 ### Experimental engine profile
 
@@ -229,6 +253,8 @@ Each of those earlier steps is observed on its own in `gpuaas_gateway_pre_proxy_
 
 A response that had started and then ended before its upstream finished it is counted in `gpuaas_gateway_responses_cut_short_total{tenant,model,cause}`, with `cause` one of `upstream_aborted`, `client_gone` or `idle_timeout`, and the request record's done line carries the same value as `cutShort` (`internal/gateway/cutshort.go`).
 `requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
+`gpuaas_gateway_stream_outcomes_total{tenant,model,outcome}` counts each request that asked for a stream once, by how it ended for the client, refusals included (`internal/gateway/slo.go`); the objectives and burn-rate alerts over it are in `config/prometheus/gateway_slo_rules.yaml` and the reasons in [the design](superpowers/specs/2026-12-25-streaming-objectives-design.md).
+Its `complete` needs a `[DONE]`, while the usage ledger also accepts a `finish_reason` on every choice, so an engine that never sends `[DONE]` is complete in the ledger and cut in the objective.
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
 Before that abort, a server-sent event stream cut by its upstream or by the idle bound gets one last event, `data: {"error":{"code":"upstream_aborted"|"idle_timeout","message":...}}`, and no `[DONE]`.
 On 2026-12-06 such a cut reached the end-to-end client with no `[DONE]` and no error event, so a client that checks neither would take the truncated answer as whole ([results](../results/2026-12-06-e2e-control-plane/README.md)); whether a proxy in front of the gateway passes the abort on is up to the proxy, and the event does not depend on it.
@@ -239,6 +265,7 @@ A cut in the middle of an event is left to the abort, so the absence of an error
 
 `--usage-ledger-path` keeps one record per request of an identified tenant in a SQLite file (`internal/usage`, issue #718).
 It is per-tenant usage metering, not a billing record, and a record can still be lost; `/usage` says so in its `notice` field.
+`platformctl usage invoice` prices the same records and carries the same limit in its own `notice`: it covers the records in the ledgers it read and nothing else.
 By default the queue in front of the writer is in memory: a record still queued when the process is killed is gone, and that loss is not counted anywhere, because the counter dies with the process.
 `--usage-spool-dir` replaces that queue with a durable local spool, below.
 
@@ -257,7 +284,7 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
   The count is per process and starts at 0 again after a restart.
 - `GET /usage?from=&to=` (RFC 3339) on `:8081` answers per tenant, model and hour. `to` defaults to now and `from` to 24 hours before it, and a window over 31 days is refused. It demands `--usage-bearer-token-file`, or the metrics token when that is not set, and the gateway refuses to start with `--usage-ledger-path` and neither, because the report names every tenant. Each replica answers for its own file only.
 - Series: `gpuaas_gateway_usage_tokens_total{tenant,model,kind,accuracy}`, `gpuaas_gateway_usage_requests_total{tenant,model,outcome,accuracy}` and `gpuaas_gateway_usage_cost_usd_total{tenant,model}`; the model label is empty for a refused request.
-- `--usage-retention` (default 30 days, 0 keeps everything) deletes older records hourly. Measured on 200,000 records: 272 bytes each with their indexes, so a day at 8 req/s is about 190 MB and at 42 req/s about 1 GB, and 30 days at those rates about 5.6 GB and 30 GB. SQLite reuses deleted pages without shrinking the file, so the volume must hold the peak.
+- `--usage-retention` (default 30 days, 0 keeps everything) deletes older records hourly. The ledger file records the latest end among the records deleted from it, and `platformctl usage invoice -ledger` refuses a period that starts at or before it unless `-allow-partial` is given, which marks the invoice partial; a file that already held records when a gateway first recorded pruning starts its mark at the time of that open; with the default, an invoice for a 31-day month read from the file is therefore always refused or partial, so set the retention above the invoice period or read the export before the cutoff reaches it. Measured on 200,000 records: 272 bytes each with their indexes, so a day at 8 req/s is about 190 MB and at 42 req/s about 1 GB, and 30 days at those rates about 5.6 GB and 30 GB. SQLite reuses deleted pages without shrinking the file, so the volume must hold the peak.
 - `config/gateway/usage-prices.json` prices `qwen2.5-3b-instruct` at the #733 cost basis: $0.1661 per 1M output tokens at 8 req/s over the 50 s pilot window on a g5.xlarge Spot instance, and input at 0 because that method charges the whole instance-hour to output tokens. It is a cost, not a list price.
   Correction, 2026-12-23: $0.1661 counts the tokens of the requests that arrived in that window; by an estimate of the tokens emitted inside it the figure is $0.1624, and the price file keeps the registered $0.1661.
 - The capture in `hack/usage-ledger-kind/20261202T143311Z/` predates schema version 2: its counts are the version 1 fields, with counted events summed into output tokens.
@@ -322,6 +349,7 @@ The default, `memory`, is the store above, and the manifests in `config/gateway/
 - `--rate-limit-redis-failure-policy=local` (default) decides on each replica's own bucket while Redis cannot answer, up to N times the limit across N replicas; `closed` answers 503 `rate_limit_unavailable`. A failure keeps the replica off Redis for one second.
 - Two profiles are supported, and nothing else is claimed. **single-instance**: the memory store at one replica with `strategy: Recreate`, which is what `config/gateway/` ships and `TestGatewayManifestIsTheSingleInstanceProfile` checks; any admission mode and backend. **shared-limit**: the redis store, `--admission-mode=off`, and backends with default ordering, `RoundRobin` or `LeastQueue`.
 - Under the redis store the gateway refuses every `--admission-mode` but `off` at start, and answers 503 `single_gateway_required` for a HoldCap or `PrefixAffinity` backend, which can appear after start. Scaling the memory-store Deployment past one is not prevented: the gateway cannot read Deployments.
+- [21_FEATURE_COMPATIBILITY.md](21_FEATURE_COMPATIBILITY.md) answers every pair of these features, and a test fails when a rule changes and the page does not.
 - New series: `gpuaas_gateway_ratelimit_redis_seconds`, `gpuaas_gateway_ratelimit_redis_errors_total`, `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}`, `gpuaas_gateway_ratelimit_redis_available` and `gpuaas_gateway_single_gateway_refusals_total{feature}`.
 
 The kind measurement at one and three replicas, with Redis stopped and with a gateway Pod deleted under load, is `hack/gateway-shared-ratelimit/2026-11-21-run1/README.md`.

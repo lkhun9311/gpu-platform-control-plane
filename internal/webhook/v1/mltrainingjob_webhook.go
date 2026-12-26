@@ -79,6 +79,7 @@ func (v *MLTrainingJobValidator) ValidateCreate(
 	ctx context.Context, mltj *platformv1.MLTrainingJob,
 ) (admission.Warnings, error) {
 	errs := validateRunnable(&mltj.Spec)
+	errs = append(errs, jobName(mltj)...)
 	errs = append(errs, distributedName(mltj)...)
 	claimErrs, err := v.distributedClaim(ctx, mltj)
 	if err != nil {
@@ -91,6 +92,21 @@ func (v *MLTrainingJobValidator) ValidateCreate(
 		return nil, apierrors.NewInvalid(mltjGroupKind, mltj.Name, errs)
 	}
 	return nil, nil
+}
+
+// jobName refuses, before any child exists, a name the job's Job could not be created under.
+//
+// The CR's name may be 253 characters, and the Job carries it as its own name.
+// The API server labels the Job's pod template with that name, and a label value ends at 63 characters, so it refuses
+// the Job on every reconcile of an object it accepted.
+// Checked on create only, as the name cannot change afterwards.
+func jobName(mltj *platformv1.MLTrainingJob) field.ErrorList {
+	if len(mltj.Name) <= validation.LabelValueMaxLength {
+		return nil
+	}
+	return field.ErrorList{field.Invalid(field.NewPath("metadata", "name"), mltj.Name, fmt.Sprintf(
+		"must be at most %d characters: the Job created for it carries this name as a label value on its Pods",
+		validation.LabelValueMaxLength))}
 }
 
 // distributedName refuses, before any child exists, a distributed job whose rendezvous Service could not be named.

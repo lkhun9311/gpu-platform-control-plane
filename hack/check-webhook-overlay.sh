@@ -11,14 +11,23 @@
 # whether the names MATCH each other.
 set -euo pipefail
 
+#
+#   KUSTOMIZE=bin/kustomize hack/check-webhook-overlay.sh [OVERLAY]    (default config/webhook-enabled)
+#
+# The render goes to python through a file.
+# It was passed as one argument, and once the render grew past the 128 KiB Linux allows a single argument the script
+# died with "Argument list too long" before its first assertion; no gate ran it, so nobody saw.
 cd "$(dirname "$0")/.."
 KUSTOMIZE=${KUSTOMIZE:-./bin/kustomize}
-RENDERED=$("$KUSTOMIZE" build config/webhook-enabled)
+OVERLAY=${1:-config/webhook-enabled}
+RENDERED=$(mktemp)
+trap 'rm -f "$RENDERED"' EXIT
+"$KUSTOMIZE" build "$OVERLAY" >"$RENDERED"
 
-python3 - "$RENDERED" <<'PY'
+python3 - "$RENDERED" "$OVERLAY" <<'PY'
 import re, sys
 
-docs = sys.argv[1].split('\n---\n')
+docs = open(sys.argv[1]).read().split('\n---\n')
 d = {}
 for doc in docs:
     if 'kind: ValidatingWebhookConfiguration' in doc: d['wh'] = doc
@@ -81,5 +90,5 @@ if failures:
     for f in failures:
         print('FAIL: %s' % f)
     sys.exit(1)
-print('webhook overlay cross-references resolve')
+print('%s: webhook overlay cross-references resolve' % sys.argv[2])
 PY

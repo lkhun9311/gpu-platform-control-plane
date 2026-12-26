@@ -42,7 +42,16 @@ The 100-round revoke figure agrees with the control API's own rehearsal (p99 29.
 - A real engine or GPU: the stub sends one token per event and usage only at the end; vLLM's behaviour on a kill may differ.
 - More than one node, more than one gateway replica, or a network between the client and the cluster: requests went to NodePorts on 127.0.0.1.
 - Load: 60 streams 4 at a time, not a capacity figure.
-- EKS. `run.sh` can target an existing cluster (`E2E_CONTEXT`), but no run on EKS has been made yet.
+
+## The same check on EKS, 2026-12-11
+
+The harness ran once on a disposable EKS cluster with images from ECR, a Postgres volume on EBS (gp3) and the same CPU stub engine, and scored PASS ([record](../../hack/e2e-kind/runs/20261211T125813Z/verdict.json)).
+All 65 authenticated requests have one row in each ledger with the same entry ids, the 22 refused probes left none, and the replay inserted 0 of 165.
+Revoke to first 401 was p50 70.5 ms and p99 130.1 ms over 100 rounds.
+These went through `kubectl port-forward`, so they include the API server's tunnel and are not comparable with the kind figures above.
+The stream whose engine was killed got 42 events, then an `upstream_aborted` error event and no `[DONE]`, and the ledger recorded it as `cut_short` with an estimated count.
+The kind runs above sent no such error event.
+The session's cost was not recorded; it also held the [OpenTelemetry check](../2026-12-11-otel-eks/README.md), whose page says what the teardown found.
 
 ## Raw record
 

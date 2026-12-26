@@ -1,5 +1,8 @@
 # The control API and its Postgres for the kind rehearsal (hack/control-api-kind.sh).
 # The script fills the gateway namespace, the image tag and the account Secret; nothing here is a production setting.
+# It also creates the Secret control-api-grpc-tls (tls.crt, tls.key) through hack/lib/grpc-tls.sh, for the name
+# control-api.control-api.svc; without it the Pod does not start, because the gRPC port does not fall back to plaintext.
+# With no token issuer in the account Secret's application.yaml (control-api.tokens), every gRPC call is refused.
 #
 # The control API writes the gateway's key Secret, so its Role is the gateway's read Role plus update, on that one
 # Secret by name.
@@ -127,6 +130,8 @@ spec:
             - {name: CONTROL_API_KEY_SNAPSHOT_ENABLED, value: "true"}
             - {name: CONTROL_API_KEY_SNAPSHOT_NAMESPACE, value: GATEWAY_NS}
             - {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/control-api/"}
+            - {name: CONTROL_API_GRPC_TLS_CERTIFICATE_FILE, value: /etc/control-api-tls/tls.crt}
+            - {name: CONTROL_API_GRPC_TLS_PRIVATE_KEY_FILE, value: /etc/control-api-tls/tls.key}
           ports:
             - {name: http, containerPort: 8080}
             - {name: grpc, containerPort: 9090}
@@ -136,11 +141,15 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/control-api, readOnly: true}
             - {name: usage-token, mountPath: /etc/usage-token, readOnly: true}
+            # The directory and not single files by subPath, because a subPath mount never sees a rotated Secret.
+            - {name: grpc-tls, mountPath: /etc/control-api-tls, readOnly: true}
       volumes:
         - name: config
           secret: {secretName: control-api-config}
         - name: usage-token
           secret: {secretName: usage-token}
+        - name: grpc-tls
+          secret: {secretName: control-api-grpc-tls}
 ---
 apiVersion: v1
 kind: Service

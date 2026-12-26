@@ -110,7 +110,7 @@ docs/superpowers/*
 !/docs/09*.md
 # Numbered by pattern rather than by name, because naming each one is how docs/08 and docs/11 ended up
 # invisible: a document the repository cannot see is not a document a reader can check.
-!/docs/1[0-9]_*.md
+!/docs/[12][0-9]_*.md
 !/docs/superpowers/specs/*.md
 
 # Terraform local state, cache and secrets (state lives in the remote backend, not here)
@@ -345,3 +345,6 @@ infra/aws/bootstrap/.build/
 /hack/**/*-key.txt
 /hack/**/terraform.log
 /hack/**/ttl.pid
+
+# A hold-cap kind rehearsal keeps the study keys it used and the injected-failure log beside its evidence.
+/hack/eks-serve/holdcap-study/rehearsal-*/

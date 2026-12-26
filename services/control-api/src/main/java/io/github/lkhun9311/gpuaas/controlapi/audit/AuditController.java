@@ -19,7 +19,7 @@ public class AuditController {
     }
 
     @GetMapping("/api/v1/audit")
-    @PreAuthorize("@access.isAdmin(authentication)")
+    @PreAuthorize("@access.canReadAudit(authentication)")
     public List<AuditLog.Entry> list(
             @RequestParam(required = false) String tenant,
             @RequestParam(defaultValue = "0") long after,

@@ -1,0 +1,5 @@
+
+--- exit 1
+--- messages
+FAIL: SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one
+--- files

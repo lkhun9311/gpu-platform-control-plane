@@ -24,13 +24,15 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
 	// Registers the pure-Go "sqlite" driver, for the reason internal/usage uses it: the images build with
 	// CGO_ENABLED=0.
-	_ "modernc.org/sqlite"
+	// Named because Apply reads its error codes.
+	"modernc.org/sqlite"
 )
 
 // schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
@@ -306,6 +308,21 @@ type ApplyResult struct {
 	Closed int
 	// Gone is how many open intervals became unobserved_end because their pod was no longer listed.
 	Gone int
+	// Refused names the pods whose observation a constraint of the ledger refused.
+	// Each was left as the ledger held it, and the rest of the list was recorded.
+	Refused []string
+}
+
+// metaLastCompleteList is the meter_meta key of the start of the latest list that was recorded in full.
+// A reader has no other way to tell a meter that stopped from one that is running, because an open row looks the
+// same in both.
+const metaLastCompleteList = "last_complete_list_unix_nanos"
+
+// refusedByConstraint reports whether the ledger refused a statement by one of its own constraints.
+// The primary result code is the low byte, and SQLITE_CONSTRAINT is 19.
+func refusedByConstraint(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == 19
 }
 
 // The upserts never rewrite the tenant a row was first written under; markPolicyChanged records a different later
@@ -371,6 +388,11 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		if o.StartIncomplete {
 			incomplete = 1
 		}
+		// One observation the ledger's constraints refuse must not undo the others: the whole list is one
+		// transaction, and a single such pod would otherwise stop every tenant's metering for as long as it existed.
+		if _, err := tx.ExecContext(ctx, `SAVEPOINT observation`); err != nil {
+			return res, fmt.Errorf("begin recording pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
+		}
 		switch {
 		case o.Start.IsZero():
 			var r sql.Result
@@ -389,11 +411,24 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 			_, err = tx.ExecContext(ctx, upsertEndUnknown, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
 				o.Start.UnixNano(), incomplete)
 		}
+		if refusedByConstraint(err) {
+			// ROLLBACK TO leaves the savepoint in place, so it is released with it.
+			for _, stmt := range []string{`ROLLBACK TO observation`, `RELEASE observation`} {
+				if _, rerr := tx.ExecContext(ctx, stmt); rerr != nil {
+					return res, fmt.Errorf("undo refused pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, rerr)
+				}
+			}
+			res.Refused = append(res.Refused, fmt.Sprintf("%s/%s (%s): %v", o.Namespace, o.Name, o.UID, err))
+			continue
+		}
 		if err != nil {
 			return res, fmt.Errorf("record pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
 		}
 		if _, err := tx.ExecContext(ctx, markPolicyChanged, o.UID, o.Tenant, o.Unattributed); err != nil {
 			return res, fmt.Errorf("record policy change of pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `RELEASE observation`); err != nil {
+			return res, fmt.Errorf("finish recording pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
 		}
 		res.Upserted++
 	}
@@ -426,10 +461,41 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		}
 		res.Gone++
 	}
+	// Written with the rows it describes, so it never names a list whose rows were rolled back.
+	// A list with a refused row is not complete: that pod's row keeps its earlier sighting, and a fresh time here
+	// would vouch for it.
+	if len(res.Refused) > 0 {
+		if err := tx.Commit(); err != nil {
+			return res, fmt.Errorf("commit gpu meter apply: %w", err)
+		}
+		return res, nil
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meter_meta VALUES (?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, metaLastCompleteList, strconv.FormatInt(seen, 10)); err != nil {
+		return res, fmt.Errorf("record the time of this list: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return res, fmt.Errorf("commit gpu meter apply: %w", err)
 	}
 	return res, nil
+}
+
+// LastCompleteList is the start of the latest list the meter recorded in full, and false when the ledger names none.
+// A ledger written before this was recorded names none, which is not the same as a meter that never listed.
+func (s *Store) LastCompleteList(ctx context.Context) (time.Time, bool, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meter_meta WHERE key = ?`, metaLastCompleteList).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read the last list time from %s: %w", s.path, err)
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("the last list time in %s is %q: %w", s.path, v, err)
+	}
+	return time.Unix(0, n).UTC(), true, nil
 }
 
 // The ledger keeps times as int64 nanoseconds since the epoch, which spans the years 1677 to 2262.

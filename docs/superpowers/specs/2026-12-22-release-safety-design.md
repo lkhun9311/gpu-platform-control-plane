@@ -1,7 +1,7 @@
 # Release safety: intent across calls, ownership, and an audit trail
 
 Date: 2026-12-22.
-Issues: #958, #960, #962, all part of #944.
+Issues: #958, #960, #961, #962, all part of #944.
 Scope: `ModelReleaseService` in `services/control-api`, and its kind rehearsal under `hack/model-release/`.
 It builds on `2026-12-16-grpc-model-release-design.md`; the Go controller and the CRD are not changed.
 
@@ -227,6 +227,8 @@ it.
 **Who may set it.**
 Whoever may update the object in Kubernetes: the tenant's own admins through the tenant bundle's role, or a platform
 operator.
+Where the admission policy of #961 is installed, an object that already carries release annotations is marked by a
+platform operator, and only an operator takes the label off.
 The API never sets it, and its refusal says how to.
 An API that marked what it was asked to write would turn the opt-in into a side effect of the first call.
 The label is not copied to the Deployment or its Pods, so setting it starts no rollout and moves no generation.
@@ -268,6 +270,107 @@ On kind (`hack/model-release/grpc-runs/20261222062413-26512-tenant/`) the tenant
 `kubectl label` moved no generation; and every release after it was the rehearsal's own.
 It ran at `2fc08951f`, a commit this branch was later rebased from, before the last review fix to the replay table;
 the owner check it exercised is unchanged.
+
+## The release fields at admission (#961)
+
+**Invariant.**
+In every namespace, what a marked object serves and the record its rollback reads are changed by the release API
+only.
+
+**The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision`, and
+the annotations `release`, `previous-release` and `release-operations`.
+`spec.model.manifestSHA256` is held with them although the API does not write it: it pins the files the address stands
+for.
+A release that changes the address of a pinned model is refused before anything is written, because the old digest would
+fail the new model after the old engine was gone.
+Everything else on the object stays its owner's: labels, replicas, the engine's other settings.
+
+**A ValidatingAdmissionPolicy, `config/policy/release-owned-fields.yaml`, and not the webhook.**
+
+| Alternative | Why not |
+|---|---|
+| The operator's validating webhook | it has no InferenceDeployment handler today; one with `failurePolicy: Fail` would refuse every edit of these objects while the operator is down, and one with `Ignore` would stop protecting them then |
+| Taking `update` on InferenceDeployments from the tenant role | RBAC has no fields, so the tenant would lose its replicas and labels too |
+| A deny on users in a `tenant:` group | it stops applying, without a word, when people sign in another way |
+
+**Who is held to it: everyone but the release API.**
+The policy reads neither the namespace's tenant label nor the caller's groups, so it does not depend on how a request signed in.
+Its first version held only in tenants' namespaces; a platform administrator can release in one that is no tenant's, so that limit was removed on 2026-12-25.
+A platform administrator and a GitOps controller are held to it as well, because their direct edit skips the same
+precondition and leaves the same hole in the audit trail.
+
+**Who the release API is: the subjects of the ClusterRoleBinding `inferencedeployment-release-writer`.**
+The policy takes that binding as its parameter, so a cluster that runs the API under another ServiceAccount patches one
+object and no rule.
+Its role is empty; it names an identity and grants nothing.
+
+| Alternative | Why not |
+|---|---|
+| The user name written in the rule | another namespace means another copy of the policy |
+| A ConfigMap | whoever may edit ConfigMaps in its namespace could name themselves |
+| A verb of its own, asked of RBAC | every role with all verbs holds it, so administrators and GitOps controllers would be exempt without being named |
+
+A missing binding refuses creating or updating a marked object, and leaves unmarked ones alone, because the policy's object
+selector never matches those.
+
+**What each request meets.**
+
+| Request | On a marked object |
+|---|---|
+| update, any patch, server-side apply | the same check; admission sees the object that would be stored, whatever made it |
+| taking the label off or changing it | a platform operator only |
+| setting the label | the owner, as before; a platform operator only when the object already carries release annotations, because nothing says who wrote them |
+| create with the label | allowed without release annotations: the first version is its owner's, as #960 has it |
+| delete | allowed, because a tenant must be able to stop what it pays for |
+| create again under the same name | a new object with a new UID and no history; a release that names the old UID is `ABORTED` |
+| `status` | not judged; the apiserver drops everything but the status from such a write |
+| `scale` | the kind has no such subresource, and replicas are not a release field |
+
+**A platform operator is whoever RBAC allows the verb `handover` on `inferencedeployments`.**
+Nothing serves that verb.
+A role with every verb holds it, such as `cluster-admin` and `inferencedeployment-admin-role`, and the tenant role lists
+its verbs without it.
+
+**In an incident**, when the release API cannot make the change:
+
+1. take the label off: `kubectl label inferencedeployment <name> platform.lkhun9311.github.io/release-owner-`
+2. make the change
+3. set the label again
+
+The first two are two requests on purpose, so the apiserver's audit log shows the releases being taken back.
+While the label is off the object is its owner's again, so before step 3 the operator checks the release annotations or
+removes all three.
+A change to the spec raises the generation, so the API answers a rollback across it with a refusal.
+
+**What it does not do.**
+It does not say which images or models may be released; that is #1096.
+Other spec fields shape how a release runs, such as the engine profile, and stay with the owner; the API compares them
+before a rollback.
+
+### Evidence for #961
+
+`internal/webhook/v1/release_owned_fields_e2e_test.go` asks a real apiserver (envtest) that holds the shipped tenant
+bundle and everything in `config/policy`, as each writer by impersonation.
+The release it sends is the one the control API sends: `KubernetesAdaptersTest` holds the adapter to
+`release-write.json`, and the Go test sends that file.
+
+Without the policy, 11 of the 14 cases of `TestReleaseOwnedFields` fail on what was admitted or could not be handed over;
+the three that pass pin what must stay: the owner's other fields, objects that are not the release API's, and the
+controller's status writes.
+
+| Mutation | Red case of `TestReleaseOwnedFields` |
+|---|---|
+| drop the requester match; exempt every caller | only the release API changes what it owns |
+| exempt by the name alone, by the namespace alone, or operators as well | the same |
+| judge only `tenant:` groups, or skip ServiceAccounts | the same |
+| write the identity into the rule; admit when the binding is missing; drop the object selector | the binding alone says who the release API is |
+| drop the check of the model, the image, the revision or the record; leave one of the three annotations out | only the release API changes what it owns |
+| let the tenant or the release API take the label off, or refuse it to an operator | the label is taken off by an operator only |
+| let a tenant mark an object that carries a release record; match `UPDATE` only | a tenant hands over an object with no release record |
+| match `CREATE` only, or the status subresource; audit instead of deny | only the release API changes what it owns |
+| match tenants' namespaces only | a marked object outside a tenant's namespace is held as well |
+| drop the check of the digest | the digest of a downloaded model is held as its address is |
+| treat any value of the label as this API | an object that is not the release API's keeps its behaviour |
 
 ## The audit trail (#962)
 

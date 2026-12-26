@@ -228,11 +228,17 @@ func compareRecords(recs []runRecord) (comparison, error) {
 	for _, a := range arms {
 		c.Arms = append(c.Arms, summariseArm(a, byArm[a]))
 	}
+	// Interleaving is a property of a pair, because a finding differences two arms and drift between those two is what confounds it.
+	// One flag over every record let two arms that alternated vouch for a third taken as a single block hours later.
+	// The document's own flag is true only when every pair alternated, so it never says more than its weakest finding.
 	for i := 0; i < len(c.Arms); i++ {
 		for j := i + 1; j < len(c.Arms); j++ {
+			pair := append(append([]runRecord{}, byArm[c.Arms[i].Arm]...), byArm[c.Arms[j].Arm]...)
+			interleaved := armsInterleave(pair)
+			c.Interleaved = c.Interleaved && interleaved
 			floor, ok := differenceFloor(c.Arms[i], c.Arms[j])
-			c.Findings = append(c.Findings, compareWaste(c.Arms[i], c.Arms[j], floor, ok, c.Interleaved))
-			c.Findings = append(c.Findings, compareOwnerWait(c.Arms[i], c.Arms[j], floor, ok, c.Interleaved))
+			c.Findings = append(c.Findings, compareWaste(c.Arms[i], c.Arms[j], floor, ok, interleaved))
+			c.Findings = append(c.Findings, compareOwnerWait(c.Arms[i], c.Arms[j], floor, ok, interleaved))
 		}
 	}
 	return c, nil
@@ -352,6 +358,11 @@ func armsInterleaveBy(recs []runRecord, key func(runRecord) string) bool {
 	for i, s := range seq {
 		if i == 0 || seq[i-1].group != s.group {
 			blocks++
+		}
+		// Start times are whole seconds, and two groups that share one have no order between them.
+		// Counting blocks over an order the sort chose would read alternation out of a tie, so a tie across groups is unknown.
+		if i > 0 && seq[i-1].group != s.group && seq[i-1].at.Equal(s.at) {
+			return false
 		}
 	}
 	return blocks > len(distinct)
@@ -551,10 +562,15 @@ func renderComparison(c comparison) string {
 		fmt.Fprintf(&b, "worstRunFloor=%.3fs -- orientation only; each finding below is tested against the SUM "+
 			"of its two arms' floors, because a difference carries both of their errors\n", c.WorstRunFloorSeconds)
 	}
-	if !c.Interleaved {
+	switch {
+	case !c.Interleaved && len(c.Arms) > 2:
+		// With three or more arms some pairs may have alternated, and each finding carries its own pair's mark.
+		b.WriteString("NOT INTERLEAVED: not every pair of arms alternated in time; a finding below marked " +
+			"CONFOUNDED is confounded with the order the runs were taken in\n")
+	case !c.Interleaved:
 		b.WriteString("NOT INTERLEAVED: the arms did not alternate in time, so every difference below is " +
 			"confounded with the order the runs were taken in\n")
-	} else {
+	default:
 		b.WriteString("interleaved: the arms alternated in time\n")
 	}
 	b.WriteString("no effect is claimed: this tool reports resolution and confounding, not inference\n")
@@ -1038,19 +1054,30 @@ func computeBaseline(recs []runRecord) (baseline, error) {
 	// under ITS floor as though it were measured.
 	// The rule does not become optional when the figure is one this lab wants to quote -- an unresolved
 	// baseline is exactly the case where a later session would difference against a number nobody measured.
-	b.Resolved = queuelab.ResolvesAgainst(queuelab.SecondsToNs(b.OwnerWaitSecondsMean), queuelab.SecondsToNs(b.FloorSeconds))
+	// A run with no resolution leaves the pool with no floor, and the 0 that stands in for it is not a floor the mean can clear.
+	b.Resolved = b.Bounded && queuelab.ResolvesAgainst(queuelab.SecondsToNs(b.OwnerWaitSecondsMean), queuelab.SecondsToNs(b.FloorSeconds))
+	floorText := fmt.Sprintf("a worst-run floor of %.3f s", b.FloorSeconds)
 	qualifier := ""
-	if !b.Resolved {
+	switch {
+	case !b.Bounded:
+		floorText = "no floor, because a contributing run carried no resolution"
+		qualifier = " THIS MEAN IS UNBOUNDED and is therefore UNRESOLVED: nothing bounds how far it lies from the " +
+			"true duration, and it must not be quoted as a measured duration or differenced against."
+	case !b.Resolved:
 		qualifier = fmt.Sprintf(" THIS MEAN IS BELOW ITS OWN FLOOR and is therefore UNRESOLVED: it lies "+
 			"somewhere in [0, %.3f s] and must not be quoted as a measured duration, only differenced against "+
 			"with both floors added.", b.FloorSeconds)
 	}
+	// The differencing guidance is for a baseline that has a floor to add, so an unbounded one does not carry it beside the refusal.
+	guidance := " A session differencing against this must add its own floor to that one; the difference of " +
+		"two independently measured means carries both of their errors."
+	if !b.Bounded {
+		guidance = ""
+	}
 	b.Statement = fmt.Sprintf("under %s the quota owner was running %.3f s after admission, over %d runs "+
-		"spanning %d dose regime(s) and %d node(s), with a spread of %.0f ms against a worst-run floor of "+
-		"%.3f s. A session differencing against this must add its own floor to that one; the difference of "+
-		"two independently measured means carries both of their errors.%s",
+		"spanning %d dose regime(s) and %d node(s), with a spread of %.0f ms against %s.%s%s",
 		arm, b.OwnerWaitSecondsMean, b.N, len(b.Doses), len(b.Nodes), b.OwnerWaitSpreadSeconds*1000,
-		b.FloorSeconds, qualifier)
+		floorText, guidance, qualifier)
 	return b, nil
 }
 

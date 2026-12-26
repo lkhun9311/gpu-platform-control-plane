@@ -668,6 +668,87 @@ class ScoreTest(unittest.TestCase):
         self._complete_at(d, "redisfreezecap-tobe-r1", 24)
         self.assertEqual(score.score(d)["tests"]["F_redisfreeze"]["verdict"], "fail")
 
+    # Amendment 7: a baseline error makes a freeze repetition inconclusive, but must not hide an admission inside it.
+    # Mutation that turns this red: require the repetition to be otherwise conclusive before a violation counts.
+    def test_a_baseline_error_does_not_hide_an_admission_while_frozen(self):
+        d = self.copy()
+        name = "redisfreeze-tobe-r2"
+        start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
+        rows = load(d, name)
+        early = [x for x in rows if x["sched_unix_ms"] >= start + 15_000][0]
+        early.update(outcome="http_5xx", status=502, code="", ttft_ms=-1)
+        save(d, name, rows)
+        self._admit_between(d, name, 24, 24.02)
+        x = score.score_drill(d, "redisfreeze", "tobe", 2)
+        self.assertIn("errors before the event", x["inconclusive"])
+        self.assertTrue(x["safety_violation"], x)
+        self.assertEqual(score.score(d)["tests"]["F_redisfreeze"]["verdict"], "fail")
+
+    # Amendment 7: a 502 inside the window may be a request the gate let through, so the repetition cannot pass.
+    # Mutation that turns this red: count only 200s and gate refusals, as before amendment 7.
+    def test_unresolved_requests_in_the_fault_window_keep_a_repetition_from_passing(self):
+        d = self.copy()
+        name = "redisfreezecap-tobe-r1"
+        start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
+        rows = load(d, name)
+        hit = [x for x in rows if start + 22_000 <= x["sched_unix_ms"] <= start + 26_000][::40]
+        for x in hit:
+            x.update(outcome="http_5xx", status=502, code="")
+        save(d, name, rows)
+        x = score.score_drill(d, "redisfreezecap", "tobe", 1)
+        self.assertTrue(x["exposure"], x)
+        self.assertEqual(x["unresolved_in_fault"], len(hit))
+        self.assertFalse(x["pass"])
+        self.assertIn("neither refused nor answered 200", x["inconclusive"])
+
+    # Amendment 7: a request sent in the last moment before Redis answers again may be decided after it does.
+    # Mutation that turns this red: end the down window at the last failed PING without the decision slack.
+    def test_an_admission_just_before_redis_answers_again_is_not_a_violation(self):
+        d = self.copy()
+        name = "rediskill-tobe-r3"
+        ev = [json.loads(l) for l in open(os.path.join(d, "runs", name + ".events.jsonl"))]
+        start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
+        back = [e for e in ev if e["event"] == "redis_back"][0]["before_ms"]
+        self._admit_between(d, name, (back - start) / 1000 - 0.5, (back - start) / 1000 - 0.01)
+        x = score.score_drill(d, "rediskill", "tobe", 3)
+        self.assertEqual(x["admitted_while_down"], 0, x["down"])
+        self.assertFalse(x["safety_violation"])
+
+    def _admit_between(self, d, name, lo_s, hi_s, outcome="completed", every=1):
+        start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
+        rows = load(d, name)
+        hit = [x for x in rows if start + lo_s * 1000 <= x["sched_unix_ms"] <= start + hi_s * 1000]
+        for x in hit[::every]:
+            x.update(outcome=outcome, status=200, code="", ttft_ms=30.0)
+        save(d, name, rows)
+
+    # Amendment 5: a gateway failing open refuses less, so its exposure share drops under the bar.
+    # Mutation that turns this red: aggregate D from the conclusive repetitions alone, as before amendment 5.
+    def test_failing_open_for_half_the_outage_fails_d_rather_than_going_inconclusive(self):
+        d = self.copy()
+        self._admit_between(d, "rediskill-tobe-r2", 20.5, 29.5, every=2)
+        r = score.score(d)["tests"]["D_rediskill"]
+        x = r["reps"]["rediskill-tobe-r2"]
+        self.assertFalse(x["exposure"])
+        self.assertTrue(x["safety_violation"])
+        self.assertEqual(r["verdict"], "fail")
+        self.assertEqual(r["safety_violations"], ["rediskill-tobe-r2"])
+
+    def test_failing_open_while_frozen_fails_f(self):
+        d = self.copy()
+        self._admit_between(d, "redisfreeze-tobe-r3", 21, 27)
+        r = score.score(d)["tests"]["F_redisfreeze"]
+        self.assertEqual(r["verdict"], "fail")
+
+    # Mutation that turns this red: judge safety on completed requests rather than admitted ones.
+    def test_a_stream_admitted_while_redis_is_down_and_cut_later_fails_d(self):
+        d = self.copy()
+        self._admit_between(d, "rediskill-tobe-r1", 21.4, 21.6, outcome="stream_cut")
+        r = score.score(d)["tests"]["D_rediskill"]
+        self.assertEqual(r["reps"]["rediskill-tobe-r1"]["completed_while_down"], 0)
+        self.assertGreater(r["reps"]["rediskill-tobe-r1"]["admitted_while_down"], 0)
+        self.assertEqual(r["verdict"], "fail")
+
     def _forever_503(self, d, name, from_s, code="unrelated"):
         start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
         rows = load(d, name)

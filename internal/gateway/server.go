@@ -690,6 +690,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.traceOf(span)
 	span.SetAttributes(boundedString("gateway.request_id", rid))
 	ut.identify(rid)
+	ut.traceOf(span.SpanContext())
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)
@@ -794,6 +795,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// It does not make the pool immune to a stale connection: once bytes are on the wire, Go refuses to replay a POST at all (see readRequestMeta).
 	r.GetBody = body
 	ut.model(meta.Model)
+	// From here a request that asked for a stream is counted once by how it ended, refusals included (slo.go).
+	so, w := traceStream(w, r, entry, tenant, meta.Stream)
+	defer so.finish()
 	tr.correlate(meta.Correlation)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
@@ -833,6 +837,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusBadGateway)
 		return
 	}
+	so.resolved(meta.Model)
 	// Refused before routing, so a refused request leaves nothing in the prefix index or the outstanding counts.
 	// 503 without Retry-After, because the same request is refused again until the deployment changes.
 	if feature := s.singleGatewayFeature(targets); feature != "" {
@@ -937,6 +942,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer pl.abandon()
 	defer lease.Release()
 	if !ok {
+		// The picker or the in-flight cap refused, so no backend is asked and the head's bucket gets its tokens back.
+		// A reservation needs nothing here, because the deferred release above already returns it.
+		refundAdmission(admitter, meta, targets[0], reason, start)
 		return
 	}
 	targets = pl.targets
@@ -973,10 +981,11 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		log.FromContext(ctx).Info("ending a response its upstream left silent past the idle bound",
 			"request_id", rid, "bound", s.bodyIdleBound().String())
 		idleExpired.Store(true)
+		so.end(endCut)
 		cancelAttempt()
 	})
 	defer idle.stop()
-	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, cancelAttempt)
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); cancelAttempt() })
 	defer stopLeaseWatch()
 	tw := &eventTailWriter{ResponseWriter: w}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
@@ -984,6 +993,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
 	// without any, which the deferred done above covers.
 	rec.stream.onFirst = routed.firstContent
+	so.follow(rec, tw)
 	tr.watch(rec.stream)
 	// Each candidate is tried until one answers, and the two conditions below are what make that safe rather
 	// than merely useful.
@@ -1026,6 +1036,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired, leaseLost)
+	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
+	so.stopped(cut)
 	ut.endStream()
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
@@ -1034,6 +1046,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	pl.pick.finish(rec.code, cut == "")
+	so.proxied()
 	tr.outcome(rec.code, rec.answered)
 	ut.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {
@@ -1167,7 +1180,7 @@ func reportObserved(w http.ResponseWriter, admitter Admitter, targets []*Backend
 }
 
 // responseHooks returns what releases the reservation as the response passes: at the first body byte, or, for a
-// reservation held until first content, at the first complete content event.
+// reservation held until the engine is generating, at the first complete event carrying a generated delta.
 func responseHooks(r *http.Request, tr *requestTrace, res *reservation) (func(), func([]byte)) {
 	if res == nil || !res.onContent {
 		return tr.release(res), nil
@@ -1178,9 +1191,10 @@ func responseHooks(r *http.Request, tr *requestTrace, res *reservation) (func(),
 	// Without the client's header, Go's transport negotiates compression on its own and hands the proxy a decoded
 	// body.
 	r.Header.Del("Accept-Encoding")
-	// Released at the first complete content event instead, seen by a watcher of its own rather than by streamTiming.
+	// Released at the first complete event carrying a generated delta instead, seen by a watcher of its own rather than by streamTiming.
 	// That watcher fires at the write, is not gated on status or content type, and released the arms already measured, so moving the release onto the stricter flush-time detector would change an admission behaviour, not just a measurement.
-	var cw contentWatcher
+	// It also counts reasoning and tool-call deltas, which streamTiming's first content does not.
+	var cw deltaWatcher
 	release := tr.release(res)
 	return nil, func(b []byte) {
 		if cw.observe(b) {

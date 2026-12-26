@@ -365,7 +365,7 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
-spot_ensure_bucket "$BUCKET" "$REGION" 7 2>>"$OUT/setup-errors.txt" || fail "could not prepare the results bucket"
+spot_ensure_bucket "$BUCKET" "$REGION" 7 "$ACCOUNT" 2>>"$OUT/setup-errors.txt" || fail "could not prepare the results bucket"
 spot_ensure_profile "$STACK" \
   "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}" \
   20 2>>"$OUT/setup-errors.txt" || fail "could not prepare the instance profile $STACK"

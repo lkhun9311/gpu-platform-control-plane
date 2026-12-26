@@ -107,5 +107,58 @@ done
 grep -qE '^lines_in_pod deploy/probe /jq/ids "\$N"$' "$SCRIPT" && ok "the trace id list is counted in the probe Pod" ||
   bad "the trace id list is not counted in the probe Pod"
 
+# settle, cut from the script as well, against a gateway whose counters follow a list, one line of "ended exported error" per read.
+sed -n -e '/^trace_counters() /p' -e '/^spans_accounted() {$/,/^}$/p' -e '/^settle() {$/,/^}$/p' "$SCRIPT" >"$TMP/settle.sh"
+# reads LIST prints how many reads settle took and the stamp it left; the last line of LIST repeats.
+reads() {
+  mkdir -p "$TMP/block"
+  : >"$TMP/block/fault.tsv"
+  echo 0 >"$TMP/reads"
+  LIST="$1" T="$TMP" bash -c '
+    SETTLE_S=180 GW_IP=x LOG=/dev/null
+    sleep() { :; }
+    nsnow() { echo 1; }
+    probe() {
+      local n line
+      n=$(($(cat "$T/reads") + 1)); echo "$n" >"$T/reads"
+      line=$(sed -n "${n}p" <<<"$LIST"); [ -n "$line" ] || line=$(tail -1 <<<"$LIST")
+      set -- $line
+      printf "gpuaas_gateway_trace_spans_total{stage=\"%s\"} %s\n" ended "$1" exported "$2" export_error "$3"
+    }
+    . "$T/settle.sh"
+    settle "$T/block"'
+  echo "$(cat "$TMP/reads") $(cut -d' ' -f1 "$TMP/block/fault.tsv")"
+}
+got=$(reads '100 100 0')
+[ "$got" = "2 settled" ] && ok "a gateway that accounted for every span settles on the second read" || bad "accounted spans settled as '$got'"
+got=$(reads $'100 60 0\n100 60 0\n100 60 0\n100 60 0\n100 60 0\n100 60 40')
+[ "$got" = "7 settled" ] && ok "an export call in flight for 25 s is waited for" || bad "an export in flight settled as '$got'"
+got=$(reads '100 60 0')
+[ "$got" = "9 settled" ] && ok "dropped spans settle after 40 s without a change" || bad "dropped spans settled as '$got'"
+
+# A collector counts as gone only when the list was read.
+sed -n -e '/^pod_uids() /p' -e '/^collector_uids() /p' -e '/^collector_gone() /p' "$SCRIPT" >"$TMP/gone.sh"
+gone() { # OUTPUT EXIT
+  WHAT="$1" RC="$2" T="$TMP" bash -c 'LOG=/dev/null; k() { printf %s "$WHAT"; return "$RC"; }; . "$T/gone.sh"; collector_gone && echo gone || echo kept'
+}
+got="$(gone '' 0) $(gone uid-1 0) $(gone '' 1)"
+[ "$got" = "gone kept kept" ] && ok "a failed Pod listing is not a collector that is gone" || bad "gone, running and unread gave '$got'"
+
+# The verdict's comparison of each answer with its own ledger row, cut from the script.
+sed -n '/^rows_by_id = /,/^    reasons.append("%d requests differ/p' "$SCRIPT" >"$TMP/compare.py"
+differ() {
+  python3 -I - "$TMP/compare.py" "$1" "$2" <<'PY'
+import sys
+row = lambda i, n: {"requestId": i, "tenant": "t", "model": "m", "inputTokens": n, "outputTokens": 1}
+ans = lambda i, n: {"request_id": i, "tenant": "t", "model": "m", "prompt_tokens": n, "completion_tokens": 1}
+env = {"load_rows": [row("a", int(sys.argv[2])), row("b", int(sys.argv[3]))], "answered": [ans("a", 10), ans("b", 20)],
+       "checks": {"client_vs_ledger": {}}, "ledger_ok": True, "reasons": []}
+exec(open(sys.argv[1]).read(), env)
+print(env["checks"]["client_vs_ledger"]["requests_that_differ"], len(env["reasons"]))
+PY
+}
+got="$(differ 10 20) $(differ 20 10)"
+[ "$got" = "0 0 2 1" ] && ok "two rows with their tokens swapped are told although the totals agree" || bad "the comparison by request gave '$got'"
+
 if [ "$fail" != 0 ]; then echo "check-otel-load-push: FAILED"; exit 1; fi
 echo "check-otel-load-push: ok"

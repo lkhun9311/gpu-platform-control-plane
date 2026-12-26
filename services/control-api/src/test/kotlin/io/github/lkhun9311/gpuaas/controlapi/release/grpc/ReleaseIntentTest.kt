@@ -15,7 +15,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
-import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
@@ -35,13 +35,14 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseUnchangedException
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
-import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.OPERATIONS_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
 import io.grpc.Status
 import io.grpc.StatusException
 import java.net.InetSocketAddress
@@ -117,7 +118,7 @@ class ReleaseIntentTest : PostgresTest() {
         wrap: (InferenceDeployments) -> InferenceDeployments = { it },
     ): ModelReleaseServiceCoroutineStub {
         val own = KubernetesClientBuilder().withConfig(config).build()
-        val releases = ModelReleaseService(wrap(KubernetesInferenceDeployments(own)), KubernetesTenantNamespaces(own), journal)
+        val releases = ModelReleaseService(wrap(KubernetesInferenceDeployments(own)), KubernetesTenantNamespaces(own), journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(
             releases, journal, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
         )
@@ -148,7 +149,7 @@ class ReleaseIntentTest : PostgresTest() {
             expectedGeneration = generation
             operationId = operation
         },
-        basic(user),
+        signedIn(user),
     )
 
     private fun create(
@@ -176,7 +177,7 @@ class ReleaseIntentTest : PostgresTest() {
                 this.generation = generation
                 operationId = operation
             },
-            basic("alice"),
+            signedIn("alice"),
         )
     }
 
@@ -697,7 +698,7 @@ class ReleaseIntentTest : PostgresTest() {
                 expectedGeneration = generation
                 operationId = operation
             },
-            basic("alice"),
+            signedIn("alice"),
         )
     }
 
@@ -735,7 +736,7 @@ class ReleaseIntentTest : PostgresTest() {
         val answers = HashMap<String, Int>()
         for ((admission, mutate) in admissions) {
             val admitted = KubernetesClientBuilder().withConfig(admittingConfig(mutate)).build().also { replicas += it }
-            val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent)
+            val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent, TestAccess.byRole())
             for (image in listOf("engine:v1", PINNED)) {
                 for ((what, content) in sent) {
                     // A release may keep the image it finds, and then only its model is a change.
@@ -1091,7 +1092,7 @@ class ReleaseIntentTest : PostgresTest() {
         repeat(16) { pinning.sendImage("engine:v2", uid, gen, "op-$it") }
         val reads = AtomicInteger()
         // The second read is the check after the service's own read of the object.
-        val service = ModelReleaseService(KubernetesInferenceDeployments(client), losingTheNamespaceAfter(2, reads), journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), losingTheNamespaceAfter(2, reads), journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
 
         assertThatThrownBy {
@@ -1123,7 +1124,7 @@ class ReleaseIntentTest : PostgresTest() {
         ).build().also { replicas += it }
         val reads = AtomicInteger()
         // The third read is the check before the first update.
-        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), losingTheNamespaceAfter(3, reads), journal)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), losingTheNamespaceAfter(3, reads), journal, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
 
         assertThatThrownBy {
@@ -1157,7 +1158,7 @@ class ReleaseIntentTest : PostgresTest() {
             override fun namespace(namespace: String): Optional<TenantNamespaces.Namespace> =
                 if (updates.get() > 0) Optional.of(TenantNamespaces.Namespace("team-b", false)) else live.namespace(namespace)
         }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), changing, silent)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(adding), changing, silent, TestAccess.byRole())
         val root = Caller("root", "", Role.ADMIN, null)
 
         assertThatThrownBy {
@@ -1197,12 +1198,12 @@ class ReleaseIntentTest : PostgresTest() {
     fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite() {
         val seen = HashMap<String, Int>()
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
-        val clean = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), silent)
+        val clean = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), silent, TestAccess.byRole())
         val step = AtomicReference<(ObjectNode) -> Unit> { }
         val admitted = KubernetesClientBuilder().withConfig(
             admittingConfig { body -> MAPPER.writeValueAsString((MAPPER.readTree(body) as ObjectNode).also { step.get()(it) }) },
         ).build().also { replicas += it }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent, TestAccess.byRole())
         val treatments = Treatment.entries
         val specs = treatments - Treatment.MODELS_REWRITTEN
         for (release in treatments) for (previous in treatments) for (operations in treatments) for (spec in specs) {
@@ -1357,7 +1358,7 @@ class ReleaseIntentTest : PostgresTest() {
                         name = "chat"
                     }
                 },
-                basic("alice"),
+                signedIn("alice"),
             )
         }
         assertThat(back.current.releaseId).isEqualTo(a)
@@ -1411,7 +1412,7 @@ class ReleaseIntentTest : PostgresTest() {
                         name = "chat"
                     }
                 },
-                basic("alice"),
+                signedIn("alice"),
             )
         }
 
@@ -1484,7 +1485,7 @@ class ReleaseIntentTest : PostgresTest() {
                 if (added.get() == 0) kept else annotate(kept, "example.com/webhook", "w".repeat(added.get()))
             },
         ).build().also { replicas += it }
-        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent)
+        val service = ModelReleaseService(KubernetesInferenceDeployments(admitted), KubernetesTenantNamespaces(admitted), silent, TestAccess.byRole())
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         fun count(what: String) = seen.merge(what, 1, Int::plus)
         for (seed in 1..40) {

@@ -65,7 +65,12 @@ BOUND = {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTEN
 # The GPU-hours-saved study (score_saved.py) builds its cells with this class on the same bound product, so its rows
 # carry the same priorities; it is not one of this registration's runs and is not in STUDIES.
 SAVED = "gpu-hours-saved-2026-12-12"
-PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, **{s: BOUND for s in SPLIT}}
+# The capacity study (score_capacity.py) builds its HoldCap and Off cells with this class on the same bound product too.
+CAPACITY = "holdcap-capacity-2026-12-12"
+# The reproduction study (score_reproduce.py) runs the capacity study's two shared arms at 1x on the same bound product.
+REPRODUCE = "holdcap-reproduce-2026-12-13"
+PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, CAPACITY: BOUND, REPRODUCE: BOUND,
+                     **{s: BOUND for s in SPLIT}}
 
 
 def expected_priority(study: str, arm: str, tenant: str) -> str:
@@ -184,14 +189,26 @@ def refused(row: dict) -> bool:
     return (row.get("httpStatus") or 0) >= 400
 
 
+def keys_identity() -> tuple[str, ...]:
+    """The sample fields that name the engine and gateway Pods a cell was measured on."""
+    return ("engineUID", "engineRestarts", "gatewayUID", "gatewayRestarts")
+
+
 class Cell:
     """One cell's evidence, checked for completeness on construction."""
 
     def __init__(self, run: str, seed: int, arm: str, trace_dir: str, study: str = STUDY,
-                 name: str | None = None, trace_file: str | None = None):
+                 name: str | None = None, trace_file: str | None = None,
+                 tolerated_refusals: dict[str, frozenset[str]] | None = None, monotonic: bool = False):
         # arm is the engine's admission mode, which every validity check reads; name and trace_file let another
         # study's cell run in a mode under a name of its own and replay a trace other than the block's full one.
+        # tolerated_refusals names, per tenant, the refusal reasons a study registers as its treatment's own outcome
+        # rather than as a sign the arm did not run; none is tolerated unless a study names it.
         self.seed, self.arm, self.study = seed, arm, study
+        self.tolerated_refusals = tolerated_refusals or {}
+        # monotonic reads each dispatch lag from the replay's monotonic clock, which a wall-clock step cannot move;
+        # the studies registered before that clock existed keep the wall-clock reading they were scored with.
+        self.monotonic = monotonic
         self.name = name or cell_name(seed, arm)
         self.dir = os.path.join(run, "cells", self.name)
         if not os.path.isdir(self.dir):
@@ -204,6 +221,9 @@ class Cell:
         self.rows = read_jsonl(os.path.join(self.dir, "raw.jsonl"))
         self.sender = read_json(os.path.join(self.dir, "raw.jsonl.sender.json"))
         self.samples = read_jsonl(os.path.join(self.dir, "samples.jsonl"))
+        # One malformed sample voids this cell and must not stop the other cells from being scored.
+        if not all(isinstance(x, dict) and isinstance(x.get("t"), (int, float)) for x in self.samples):
+            raise Unscorable(f"cell {self.name}: a sample has no time")
         self.engine_before = read_prom(os.path.join(self.dir, "metrics-engine-before.prom"), ENGINE_SERIES)
         self.engine_after = read_prom(os.path.join(self.dir, "metrics-engine-after.prom"), ENGINE_SERIES)
         self.gateway_reads = [read_prom(os.path.join(self.dir, f"metrics-gateway-{side}.prom"), GATEWAY_SERIES)
@@ -305,6 +325,16 @@ class Cell:
             raise Unscorable(f"cell {self.name}: the engine was not drained when its preemptions were read after the replay")
         return delta
 
+    def dispatch_lag(self, row: dict) -> int:
+        """How long after its scheduled instant the replay dispatched the row, in nanoseconds."""
+        if not self.monotonic:
+            return row["sendUnixNanos"] - scheduled(row)
+        c = row.get("clock")
+        ok = isinstance(c, dict) and c.get("originUnixNanos") == row.get("replayOriginUnixNanos")
+        if not ok or c.get("intendedNanos") != row["scheduledOffsetMs"] * 1_000_000 or not isinstance(c.get("sendNanos"), int):
+            raise Unscorable(f"cell {self.name}: row {row.get('index')} has no monotonic dispatch time")
+        return c["sendNanos"] - c["intendedNanos"]
+
     def validity(self, identity_start: dict) -> list[str]:
         problems = []
         start, end = self.window
@@ -321,29 +351,44 @@ class Cell:
             if x.get("statusObservedGeneration") != x.get("generation") or x.get("generation") in (None, "-"):
                 problems.append(f"a sample's status is for generation {x.get('statusObservedGeneration')!r} of {x.get('generation')!r}")
                 break
-            keys = ("engineUID", "engineRestarts", "gatewayUID", "gatewayRestarts")
+            keys = keys_identity()
             if first and any(x.get(k) != first.get(k) for k in keys):
                 problems.append("the engine or gateway Pod changed during the replay")
                 break
         if first and first.get("engineUID") != self.meta.get("enginePodUID"):
             problems.append("the sampled engine is not the cell's")
+        # A field the sampler could never read is "-" in every sample, which equals itself, so the change check above
+        # cannot see it; an unreadable field is no evidence that the Pod held, so it voids the cell.
+        unreadable = [k for k in keys_identity() if any(x.get(k) in (None, "", "-") for x in during)]
+        if unreadable:
+            problems.append(f"samples during the replay leave {', '.join(unreadable)} unreadable")
+        # The sampled gateway must be the one the run froze at its start, restarts included, or a constant wrong answer
+        # (another Pod, a stale list) would pass as an unchanged gateway.
+        gateway = ((identity_start or {}).get("pods") or {}).get("gateway") if isinstance(identity_start, dict) else None
+        if gateway and any(x.get("gatewayUID") != gateway.get("uid")
+                           or str(x.get("gatewayRestarts")) != str(gateway.get("restarts")) for x in during
+                           if x.get("gatewayUID") not in (None, "", "-")):
+            problems.append("a sample's gateway Pod or restart count is not the frozen gateway's")
         # HoldCap must run exactly the registered cap and Off none at all, since any cap changes Off's prefill.
         caps = CAP_VALUE.findall(self.meta.get("engineNonDefaultArgs") or "")
         if caps != (["384"] if self.arm == "HoldCap" else []):
             problems.append(f"the cap is {caps or 'absent'} in the engine's non-default args")
         # Every row the gateway answered, failures included, as the registration says; a row with no status was never answered.
-        for row in self.rows:
-            if (row.get("httpStatus") or 0) > 0 and row.get("enginePriority", "") != expected_priority(self.study, self.arm, row["tenant"]):
+        # A refusal the study registers as its treatment's own was decided before any priority was bound, so it carries
+        # neither the priority nor an admission reason of an admitted row, and is judged as not served instead.
+        answered = [row for row in self.rows if (row.get("httpStatus") or 0) > 0 and not self.tolerated(row)]
+        for row in answered:
+            if row.get("enginePriority", "") != expected_priority(self.study, self.arm, row["tenant"]):
                 problems.append(f"row {row['index']} carries engine priority {row.get('enginePriority', '')!r}")
                 break
-        for row in self.rows:
-            if (row.get("httpStatus") or 0) > 0 and row.get("admissionReason") not in ADMISSION_REASONS[self.arm][row["tenant"]]:
+        for row in answered:
+            if row.get("admissionReason") not in ADMISSION_REASONS[self.arm][row["tenant"]]:
                 problems.append(f"row {row['index']} carries admission reason {row.get('admissionReason')!r}")
                 break
         # The registration drains every cell, Off too, before its after metrics are read.
         if not self.drained():
             problems.append("the engine was not drained when the after metrics were read")
-        lags = [(row["tenant"], row["sendUnixNanos"] - scheduled(row)) for row in self.rows]
+        lags = [(row["tenant"], self.dispatch_lag(row)) for row in self.rows]
         if any(lag > DISPATCH_MAX_NS for _, lag in lags):
             problems.append("a request was dispatched more than 50 ms late")
         premium = [lag for tenant, lag in lags if tenant == PREMIUM]
@@ -360,6 +405,10 @@ class Cell:
         if self.identity != identity_start:
             problems.append("the frozen identity changed")
         return problems
+
+    def tolerated(self, row: dict) -> bool:
+        """Whether a row is a refusal whose reason the study registers for the row's tenant."""
+        return refused(row) and row.get("admissionReason") in self.tolerated_refusals.get(row.get("tenant"), ())
 
     def premium_ttft_p99_ms(self) -> float:
         values = [(r["firstTokenUnixNanos"] - scheduled(r)) / 1e6 if succeeded(r) else math.inf

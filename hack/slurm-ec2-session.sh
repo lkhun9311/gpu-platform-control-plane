@@ -243,11 +243,9 @@ sw_can=$(aws iam simulate-principal-policy --policy-source-arn "$sw_role" --acti
 say "the termination sweeper: Active, ENABLED rate(5 minutes), runs [$sw_runs], errors [${sw_errors:-none}] in the last 30 minutes"
 
 cred_left() {
-  local j e
+  local j
   j=$(aws configure export-credentials --format process 2>&1) || { echo "export failed: $j"; return 1; }
-  e=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("Expiration",""))' "$j") || { echo "not JSON"; return 1; }
-  [ -n "$e" ] || { echo "no expiry"; return 1; }
-  python3 -c 'import datetime,sys; e=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")); print(int((e-datetime.datetime.now(datetime.timezone.utc)).total_seconds()//60))' "$e"
+  spot_credential_minutes_left <<<"$j"
 }
 left_min=$(cred_left) || fail "the credential's expiry could not be read: $left_min"
 [ "$left_min" -ge "$CRED_MIN_MINUTES" ] || fail "the credentials expire in $left_min minutes; the session needs $CRED_MIN_MINUTES. Re-authenticate first"
@@ -360,7 +358,7 @@ owned_or_absent() {
 }
 owned_or_absent bucket "$BUCKET"
 owned_or_absent role "$STACK"
-spot_ensure_bucket "$BUCKET" "$REGION" 30 || fail "could not prepare the results bucket $BUCKET"
+spot_ensure_bucket "$BUCKET" "$REGION" 30 "$ACCOUNT" || fail "could not prepare the results bucket $BUCKET"
 aws s3api put-bucket-tagging --bucket "$BUCKET" --tagging "TagSet=[{Key=purpose,Value=$PURPOSE}]" >>"$OUT/launch-errors.txt" 2>&1 ||
   fail "could not tag the bucket $BUCKET as this session's"
 # The bucket is this session's own (named for it), so its lifecycle is written on every run rather than trusted:

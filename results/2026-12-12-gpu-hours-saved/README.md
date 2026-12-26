@@ -86,6 +86,33 @@ Read against the callback time, 851-Shared and 852-Shared would exceed the 0.1% 
 No row records when a request left the host or when the gateway read it.
 The registration's [post-hoc amendment](../../docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md#post-hoc-amendment-2026-12-12) withdraws its sentence that gateway saturation would show in dispatch lateness.
 
+## How to read the 600 ms line
+
+The line was drawn from the 14 earlier `HoldCap` cells, 123.8 ms above the highest of them (476.2 ms), and the registration predicted "held".
+So the shared arm meeting it is a check that nothing regressed by more than about a quarter since those cells, not a test HoldCap could have failed on its own merits.
+What the session measured that was not known before is the dedicated reference: each tenant alone met the SLO with a wide margin (premium p99 59.1 to 64.8 ms), so the line is attainable on a card of one's own and the shared card's cost has a denominator.
+Whether sharing without admission would miss the same line is the 2026-12-12 capacity session's in-session `SharedOff` arm; this session does not measure it.
+
+For the sessions after that one, an exploratory tolerance was fixed on 2026-12-12 from data the 600 ms line was not fitted to: the highest shared p99 of this session (446.0 ms, block 852) plus twice the largest per-block range of `HoldCap` p99 across the five earlier product sessions (47.8 ms, block 852), **541.7 ms**.
+The capacity session is its first validation, not its calibration, so a poor night cannot loosen it.
+Beside it, a relative line reads Shared over the same session's SharedOff premium p99 at most 0.5 per block, and only when both cells are complete, finite and served at least 99.5%.
+Neither line changes any registered verdict; [`combined.py`](../../hack/eks-serve/holdcap-study/combined.py) prints both.
+
+## GPU time, from the archive
+
+No GPU-hour was measured by the registration, so [`gpu_time.py`](../../hack/eks-serve/holdcap-study/gpu_time.py) reads what the archive holds, reported and not judged:
+
+| Quantity | Value | Source |
+|---|---:|---|
+| Scale-request interval, GPU group scaled up to scaled down | 6,427 s (1.79 h) | `session.log`, 16:28:54 to 18:16:01 UTC |
+| Replays, first origin to last return, nine cells | 3,797 s, 59.1% of that interval | raw rows |
+| Engine loads and warm-ups, nine cells | 1,635 s, 25.4% | `run.log` and each `cell.json` |
+| Shared replays, three cells | 1,277 s; 755,952 generated and 5,433,033 prompt tokens | engine counters before and after each replay |
+| Dedicated pair replays, six cells | 2,520 s for the same tokens | the same |
+
+The scale-request interval is not an instance lifetime: the card starts after the first request and terminates after the second, and the archive records neither.
+The two arms processed the same tokens, the shared card in about half the replay time, which is the allocation arithmetic measured as replay throughput and nothing more: the loads, warm-ups and the time a dedicated card would sit idle are outside it, and no GPU utilisation is recorded.
+
 ## What is not claimed
 
 - **One card.** One g5.xlarge Spot instance, one session; another card or another day may differ.

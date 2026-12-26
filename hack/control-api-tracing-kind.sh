@@ -14,6 +14,8 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$(dirname "$0")/lib/grpc-tls.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=${CLUSTER:-cap-trace}
@@ -35,7 +37,7 @@ hex() { python3 -c "import secrets; print(secrets.token_hex($1))"; }
 KEY_TRACE=$(hex 16)
 RECON_TRACE=$(hex 16)
 
-for tool in kind kubectl docker python3; do
+for tool in kind kubectl docker python3 openssl; do
   command -v "$tool" >/dev/null || { echo "ABORT: $tool not found" >&2; exit 1; }
 done
 if kind get clusters | grep -qx "$CLUSTER"; then
@@ -158,6 +160,9 @@ log "== control API and Postgres, tracing on"
 k create namespace "$CNS" >>"$LOG" 2>&1 || die "namespace $CNS"
 k -n "$CNS" create secret generic control-api-db --from-literal=password="$(hex 12)" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token copy"
+# The control API's gRPC port serves TLS only, and its Pod waits for this Secret.
+{ grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "control-api.$CNS.svc"; } >>"$LOG" 2>&1 || die "gRPC certificate"
+k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 || die "gRPC TLS secret"
 # The background pull runs once at start and then rarely, so the two traces below are the requests' and not the timer's.
 cat >"$WORK/application.yaml" <<EOF
 control-api:

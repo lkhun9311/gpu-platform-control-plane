@@ -1,0 +1,23 @@
+# The tenant bundle lets an engine out to public addresses on 443 alone, which covers S3 itself.
+# A store inside the cluster needs its own way out, for engines and to the store's port only.
+# hack/tenant-artifact-kind.sh replaces __NAMESPACE__.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-engine-to-model-store
+  namespace: "__NAMESPACE__"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inferencedeployment
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: model-store
+          podSelector:
+            matchLabels:
+              app: store
+      ports:
+        - {protocol: TCP, port: s3}

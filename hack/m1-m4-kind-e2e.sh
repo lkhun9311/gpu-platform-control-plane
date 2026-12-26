@@ -5,8 +5,9 @@
 # log showed the four of them behaving on a real cluster -- the same gap M6 had before hack/m6-kind-e2e.sh,
 # closed the same way: drive them end to end on kind and commit what happened.
 #
-# Evidence goes to hack/m1-m4-e2e-evidence.log. The cluster is left standing so the final state can be
-# inspected; tear it down with `kind delete cluster --name m1m4`.
+# Each run writes its transcript to a new directory under tmp/m1-m4-kind-e2e/.
+# hack/m1-m4-e2e-evidence.log is the committed transcript, and a run that passed prints the copy that replaces it.
+# The cluster is left standing so the final state can be inspected; tear it down with `kind delete cluster --name m1m4`.
 #
 # On its own cluster, deliberately. The long-lived `platform` cluster carries 47 days of state from M6 and M7,
 # and this repository has already been bitten once by an old cluster that made an incomplete procedure look
@@ -36,11 +37,15 @@ CLUSTER="${CLUSTER:-m1m4}"
 KCTX="kind-${CLUSTER}"
 NS=gpu-platform-control-plane-system
 NS_TENANT="${NS_TENANT:-m1m4-tenant}"
-LOG="${LOG:-hack/m1-m4-e2e-evidence.log}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
-
-: >"$LOG"
+# A cluster is created through kind-owned, so a name that is taken is refused and not taken over.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$ROOT/hack/lib/kind-owned.sh" || exit 2
+# Each run writes a transcript of its own, so a run that stops early leaves the committed one as it was.
+# shellcheck source=hack/lib/run-log.sh
+. "$ROOT/hack/lib/run-log.sh" || exit 2
+LOG=$(rl_new_log m1-m4-kind-e2e "${LOG:-}") || exit 2
 log()  { echo -e "$*" | tee -a "$LOG"; }
 step() { echo -e "\n===== $* =====" | tee -a "$LOG"; }
 run()  { echo "+ $*" | tee -a "$LOG"; "$@" >>"$LOG" 2>&1; }
@@ -136,11 +141,17 @@ nodes:
   - role: worker
   - role: worker
 YAML
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-  log "cluster $CLUSTER already exists; reusing it"
-else
-  run kind create cluster --name "$CLUSTER" --config "$CFG" || die "kind create cluster"
-fi
+# A cluster of this name that this run did not create is left alone.
+# This script used to print "reusing it" and then load images, replace the CRDs and the operator and patch the device plugin there.
+ko_rc=0
+ko_listed "$CLUSTER" || ko_rc=$?
+case $ko_rc in
+  0) [ "${REUSE_CLUSTER:-}" = 1 ] \
+       || die "a kind cluster named $CLUSTER already exists and this run did not create it; name another with CLUSTER=, or set REUSE_CLUSTER=1 to install into that one"
+     log "REUSE_CLUSTER=1: installing into the existing cluster $CLUSTER" ;;
+  1) run ko_create "$CLUSTER" "$KO_MARK" --config "$CFG" || die "kind create cluster" ;;
+  *) die "could not list the kind clusters, so $CLUSTER cannot be shown to be free" ;;
+esac
 cap k get nodes -o custom-columns='NODE:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion'
 
 step "1. build and load images, install CRDs, deploy the operator and the fake device plugin"
@@ -416,5 +427,6 @@ want_field "-n $NS_TENANT inferencedeployment/m1m4-serving" \
   || die "zero replicas did not report ScaledToZero"
 
 step "done"
-log "evidence: $LOG"
+log "transcript: $LOG"
+log "to make it the committed evidence: cp $LOG hack/m1-m4-e2e-evidence.log"
 log "the cluster is left standing; tear it down with: kind delete cluster --name $CLUSTER"

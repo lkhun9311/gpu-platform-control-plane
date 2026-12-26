@@ -1,0 +1,8 @@
+6185902b2d4439b271d5044f73a6fd65845d0036  chore: seed the gateway manifests from 34f9830d548b
+  pins: - digest: sha256:1780f24e2d8800670990a9a2768b766ddcb1e811e8e3d9f77da98b1f7051603c  newName: <account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway 
+47e104368098ef11fadb5de72670154b03ab37ae 6185902b2d4439b271d5044f73a6fd65845d0036 chore: pin gateway image to digest 4dfeb8e59bd8
+  pins: - digest: sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f  newName: localhost:5055/gateway-drill 
+9d12842b7a8e383718d7ecb30e8e8ba26f058fc5 47e104368098ef11fadb5de72670154b03ab37ae chore: pin gateway image to digest 5a2eec4dd64f
+  pins: - digest: sha256:5a2eec4dd64f35689134306c159d0d2e96a5d85e0a5295a3f3e3e82a38734282  newName: localhost:5055/gateway-drill 
+d624a3639bae3fd8701baff5a1a0073a2ce9a228 9d12842b7a8e383718d7ecb30e8e8ba26f058fc5 Revert "chore: pin gateway image to digest 5a2eec4dd64f"
+  pins: - digest: sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f  newName: localhost:5055/gateway-drill 

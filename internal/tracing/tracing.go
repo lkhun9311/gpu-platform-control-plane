@@ -31,6 +31,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // Propagator is W3C trace context only.
@@ -64,6 +66,11 @@ func MarkFailed(span trace.Span, what string, err error) {
 }
 
 // ErrorType is a short, address-free name for err's kind.
+//
+// It names the cause and not the wrapping.
+// A reconciler returns its errors through fmt.Errorf with %w, so the outermost type was *fmt.wrapError for every
+// failed reconcile, and an apiserver refusal was *errors.StatusError whether it was a conflict or a missing object.
+// MarkFailed leaves the error's text out on purpose, which made that one value all a trace said about the cause.
 func ErrorType(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -71,7 +78,48 @@ func ErrorType(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "canceled"
 	}
-	return fmt.Sprintf("%T", err)
+	// Only a reason from the API's own list is used, because the field is a string that a webhook may fill with any text.
+	if reason := apierrors.ReasonForError(err); apiReasons[reason] {
+		return string(reason)
+	}
+	// A wrapper adds text and no kind, so the kind is that of the first error under such wrappers.
+	for {
+		inner := soleCause(err)
+		if inner == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = inner
+	}
+}
+
+// soleCause is the one error under a %w wrapper or under a join of exactly one error, and nil for anything else.
+//
+// A reconciler joins the errors of two steps even when only one of them failed, which leaves a join with one cause.
+// A join of several has no single kind to report and is named as the join it is.
+func soleCause(err error) error {
+	switch fmt.Sprintf("%T", err) {
+	case "*fmt.wrapError":
+		return errors.Unwrap(err)
+	case "*errors.joinError", "*fmt.wrapErrors":
+		if many, ok := err.(interface{ Unwrap() []error }); ok {
+			if causes := many.Unwrap(); len(causes) == 1 {
+				return causes[0]
+			}
+		}
+	}
+	return nil
+}
+
+// apiReasons are the reasons the Kubernetes API defines for a refused request.
+var apiReasons = map[metav1.StatusReason]bool{
+	metav1.StatusReasonUnauthorized: true, metav1.StatusReasonForbidden: true, metav1.StatusReasonNotFound: true,
+	metav1.StatusReasonAlreadyExists: true, metav1.StatusReasonConflict: true, metav1.StatusReasonGone: true,
+	metav1.StatusReasonInvalid: true, metav1.StatusReasonServerTimeout: true, metav1.StatusReasonTimeout: true,
+	metav1.StatusReasonTooManyRequests: true, metav1.StatusReasonBadRequest: true,
+	metav1.StatusReasonMethodNotAllowed: true, metav1.StatusReasonNotAcceptable: true,
+	metav1.StatusReasonRequestEntityTooLarge: true, metav1.StatusReasonUnsupportedMediaType: true,
+	metav1.StatusReasonInternalError: true, metav1.StatusReasonExpired: true,
+	metav1.StatusReasonServiceUnavailable: true, metav1.StatusReasonStoreReadError: true,
 }
 
 // Enabled reports whether the environment asks for traces to be exported.
@@ -113,7 +161,9 @@ func Setup(ctx context.Context, service string, getenv func(string) string) (fun
 	}
 	// The sampler is left to the SDK, which reads OTEL_TRACES_SAMPLER and defaults to parent-based always-on.
 	// Parent-based is safe at the gateway because an external caller's request is a new root there, so the gateway's root sampler decides and not the caller's sampled flag.
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res), sdktrace.WithRawSpanLimits(spanLimits()))
+	a := &spanAccounts{}
+	tp := newAccountedProvider(exp, a, nil, sdktrace.WithResource(res), sdktrace.WithRawSpanLimits(spanLimits()))
 	otel.SetTracerProvider(tp)
+	active.Store(a)
 	return tp.Shutdown, nil
 }

@@ -1,0 +1,13 @@
+{
+ "cell": "853-Dedicated2",
+ "endedUnixNanos": 1798037540975922828,
+ "engine1": "pool-premium/qwen-premium",
+ "engine1Node": "node-b",
+ "engine1UID": "70124f57-4996-4ed9-bcee-c28758ef2920",
+ "engine2": "pool-contender/qwen-contender",
+ "engine2Node": "node-c",
+ "engine2UID": "789af591-c798-486c-abef-ede5bc4831ae",
+ "gatewayUID": "52800c37-b70a-4af1-acd1-c9741b6ed507",
+ "outcome": "complete",
+ "startedUnixNanos": 1798037071924579335
+}

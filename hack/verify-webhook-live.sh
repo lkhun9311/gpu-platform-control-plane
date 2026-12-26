@@ -9,6 +9,11 @@
 # Requires: cert-manager, and `kubectl apply -k config/webhook-enabled` already applied.
 set -uo pipefail
 
+# The cluster is named and checked before anything is asked of it or changed in it.
+# shellcheck source=hack/lib/kube-context.sh
+. "$(dirname "$0")/lib/kube-context.sh" || exit 2
+kc_check || exit 1
+
 NS=${NS:-default}
 SYS=${SYS:-gpu-platform-control-plane-system}
 WHC=gpu-platform-control-plane-validating-webhook-configuration
@@ -19,18 +24,18 @@ ok()  { echo "OK    $1"; pass=$((pass+1)); }
 bad() { echo "FAIL  $1"; fail=$((fail+1)); }
 
 cleanup() {
-  kubectl -n "$NS" delete mltrainingjob live-ok --ignore-not-found >/dev/null 2>&1
-  kubectl -n "$NS" delete job live-ok --ignore-not-found >/dev/null 2>&1
+  k -n "$NS" delete mltrainingjob live-ok --ignore-not-found >/dev/null 2>&1
+  k -n "$NS" delete job live-ok --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
 
-CA=$(kubectl get validatingwebhookconfiguration "$WHC" -o jsonpath='{.webhooks[0].clientConfig.caBundle}' 2>/dev/null)
+CA=$(k get validatingwebhookconfiguration "$WHC" -o jsonpath='{.webhooks[0].clientConfig.caBundle}' 2>/dev/null)
 [ -n "$CA" ] && ok "caBundle injected (${#CA} bytes)" || bad "caBundle is empty; cainjector never ran"
 
 # The control, and the most important check here. failurePolicy is Fail, so a broken Service, a wrong
 # caBundle, or a TLS name mismatch ALL surface as a rejection — identical in shape to the rejections below.
 # Without this, a completely non-functional webhook scores full marks.
-OUT=$(kubectl apply -f - <<'EOF' 2>&1
+OUT=$(k apply -f - <<'EOF' 2>&1
 apiVersion: platform.lkhun9311.github.io/v1
 kind: MLTrainingJob
 metadata: {name: live-ok, namespace: default}
@@ -43,7 +48,7 @@ else
   bad "a runnable spec was refused, so nothing below is attributable: $(head -1 <<<"$OUT")"
 fi
 
-OUT=$(kubectl apply -f - <<'EOF' 2>&1
+OUT=$(k apply -f - <<'EOF' 2>&1
 apiVersion: platform.lkhun9311.github.io/v1
 kind: MLTrainingJob
 metadata: {name: live-blank, namespace: default}
@@ -54,8 +59,8 @@ if grep -q "spec.image" <<<"$OUT"; then ok "blank image refused, and refused FOR
 elif grep -qE "created|configured" <<<"$OUT"; then bad "blank image accepted; the webhook was not consulted"
 else bad "refused for another reason: $(head -1 <<<"$OUT")"; fi
 
-kubectl -n "$NS" create job live-ok --image=busybox >/dev/null 2>&1
-OUT=$(kubectl -n "$NS" patch mltrainingjob live-ok --type=merge -p '{"spec":{"image":"trainer:v9"}}' 2>&1)
+k -n "$NS" create job live-ok --image=busybox >/dev/null 2>&1
+OUT=$(k -n "$NS" patch mltrainingjob live-ok --type=merge -p '{"spec":{"image":"trainer:v9"}}' 2>&1)
 if grep -q "spec.image" <<<"$OUT"; then ok "image edit refused once the Job exists"
 elif grep -q "patched" <<<"$OUT"; then bad "the edit was stored; the silent no-op is still there"
 else bad "unexpected response: $(head -1 <<<"$OUT")"; fi
@@ -64,7 +69,7 @@ else bad "unexpected response: $(head -1 <<<"$OUT")"; fi
 # An unreadable or empty log therefore fails them instead, with kubectl's own error.
 # kubectl's stderr is kept out of the log, or a notice it prints with no log at all would read as a log.
 LOGERR=$(mktemp)
-if ! LOGS=$(kubectl -n "$SYS" logs "$MGR" --tail=300 2>"$LOGERR"); then
+if ! LOGS=$(k -n "$SYS" logs "$MGR" --tail=300 2>"$LOGERR"); then
   bad "the manager log could not be read, so neither log check ran: $(head -1 "$LOGERR")"
 elif [ -z "$LOGS" ]; then
   bad "the manager log is empty, so neither log check ran"

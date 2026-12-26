@@ -47,7 +47,7 @@ class ReleaseCliTest {
         val server = InProcessServerBuilder.forName(name).addService(silent).build().start()
         val channel = InProcessChannelBuilder.forName(name).build()
         try {
-            val args = arrayOf("in-process", "alice", *verbArgs)
+            val args = arrayOf("in-process", *verbArgs)
             val short = Duration.ofMillis(300)
             // The outer bound turns a client without a deadline into a failed test rather than a hung build.
             return runBlocking {
@@ -100,7 +100,7 @@ class ReleaseCliTest {
             assertThatThrownBy {
                 runBlocking {
                     runVerb(ModelReleaseServiceCoroutineStub(unusedChannel), Metadata(),
-                        arrayOf("in-process", "alice", "rollback", "serving-a", "chat", *pair)) {}
+                        arrayOf("in-process", "rollback", "serving-a", "chat", *pair)) {}
                 }
             }.describedAs(pair.joinToString()).isInstanceOf(IllegalArgumentException::class.java)
         }
@@ -114,7 +114,7 @@ class ReleaseCliTest {
         var thrown: Throwable? = null
         try {
             runBlocking {
-                runVerb(ModelReleaseServiceCoroutineStub(unusedChannel), Metadata(), arrayOf("in-process", "alice", *verbArgs)) {}
+                runVerb(ModelReleaseServiceCoroutineStub(unusedChannel), Metadata(), arrayOf("in-process", *verbArgs)) {}
             }
         } catch (e: Throwable) {
             thrown = e
@@ -127,7 +127,7 @@ class ReleaseCliTest {
         assertThat(refusalOf(verb, *rest))
             .describedAs("$verb ${rest.joinToString(" ")}")
             .isInstanceOf(IllegalArgumentException::class.java)
-            .hasMessageStartingWith("usage: <host:port> <user> $verb <namespace> <name>")
+            .hasMessageStartingWith("usage: <host:port> $verb <namespace> <name>")
     }
 
     @Test
