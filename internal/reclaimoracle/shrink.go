@@ -5,7 +5,8 @@ import (
 	"slices"
 )
 
-// Shrink makes a cluster smaller for as long as the decision about it stays in the same class, and under the same rule.
+// Shrink makes a cluster smaller for as long as the decision about it stays in the same class, under the same rule,
+// and with a better set where there was one, so that a reader still sees what should have happened instead.
 // The result is smallest in this sense: no single step of steps, and no two unit steps together, keep the disagreement.
 func Shrink(c Cluster, d Decider) (Cluster, Decision, Judgement, error) {
 	got, err := d.Decide(&c)
@@ -31,7 +32,7 @@ func Shrink(c Cluster, d Decider) (Cluster, Decision, Judgement, error) {
 			if err != nil {
 				return c, got, best, err
 			}
-			if sj.Class == want.Class && sj.Rule == want.Rule {
+			if sj.Class == want.Class && sj.Rule == want.Rule && (len(sj.Better) > 0) == (len(want.Better) > 0) {
 				c, got, best, smaller = s, sd, sj, true
 				break
 			}
@@ -264,7 +265,8 @@ func (c *Cluster) dropResource(r int) {
 
 // closeUpSeconds keeps the order of the jobs and removes the gaps between them.
 func (c *Cluster) closeUpSeconds() {
-	jobs := []*Job{&c.Owner}
+	jobs := make([]*Job, 0, 1+len(c.Running))
+	jobs = append(jobs, &c.Owner)
 	for i := range c.Running {
 		jobs = append(jobs, &c.Running[i])
 	}

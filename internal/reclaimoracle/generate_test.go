@@ -57,7 +57,30 @@ func TestTheClustersCoverWhatTheReportCounts(t *testing.T) {
 // stops is a scheduler that ends nobody, so every solvable cluster is a missed one.
 type stops struct{}
 
-func (stops) Decide(*Cluster) (Decision, error) { return Decision{Mode: "Preempt"}, nil }
+func (stops) Decide(c *Cluster) (Decision, error) {
+	if c.serves(0, true) {
+		return Decision{Mode: "Fit"}, nil
+	}
+	return Decision{Mode: "Preempt"}, nil
+}
+
+// refuses never admits anybody, so it does not accept the oracle's sets either.
+type refuses struct{}
+
+func (refuses) Decide(*Cluster) (Decision, error) { return Decision{Mode: "Preempt"}, nil }
+
+func TestASetTheSchedulerRefusesStopsTheReport(t *testing.T) {
+	r, err := Compare(stops{}, 1, 200, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Classes[Missed] != r.Solvable || r.Solvable == 0 || r.Classes[Agree] != 200-r.Solvable || len(r.Rows) != r.Solvable {
+		t.Errorf("a scheduler that ends nobody misses every solvable cluster, got %+v", r)
+	}
+	if _, err := Compare(refuses{}, 1, 200, 0); err == nil {
+		t.Error("a report was made although the scheduler accepts none of the oracle's sets")
+	}
+}
 
 func TestShrinkingKeepsTheDisagreementAndEndsSmall(t *testing.T) {
 	shrunk := 0

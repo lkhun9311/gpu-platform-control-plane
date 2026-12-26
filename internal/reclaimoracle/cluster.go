@@ -172,27 +172,8 @@ func (c *Cluster) Validate() error {
 	if c.Owner.Name != ownerName || len(c.Owner.Nodes) != 0 {
 		return errors.New("the waiting job is named owner and holds no node")
 	}
-	names := map[string]bool{ownerName: true}
-	at := map[int]bool{c.Owner.At: true}
-	for _, j := range append([]Job{c.Owner}, c.Running...) {
-		if j.Queue < 0 || j.Queue >= len(c.Queues) || j.Pods < 1 || j.Pods > maxPodsPerJob ||
-			j.PerPod[gpu] < 0 || j.PerPod[cpu] < 0 || j.PerPod == (Vec{}) {
-			return fmt.Errorf("job %q names no queue of the cluster or asks for nothing", j.Name)
-		}
-	}
-	for _, j := range c.Running {
-		if names[j.Name] || at[j.At] {
-			return fmt.Errorf("job %q repeats a name or a second", j.Name)
-		}
-		names[j.Name], at[j.At] = true, true
-		if len(j.Nodes) != j.Pods {
-			return fmt.Errorf("job %q has %d pods on %d nodes", j.Name, j.Pods, len(j.Nodes))
-		}
-		for _, n := range j.Nodes {
-			if n < 0 || n >= len(c.Nodes) {
-				return fmt.Errorf("job %q is on node %d of %d", j.Name, n, len(c.Nodes))
-			}
-		}
+	if err := c.validateJobs(); err != nil {
+		return err
 	}
 	for _, q := range c.Queues {
 		for r := range q.Nominal {
@@ -216,6 +197,33 @@ func (c *Cluster) Validate() error {
 	for i := range c.Queues {
 		if !(Vec{}).within(c.available(usage, i)) {
 			return fmt.Errorf("queue %q uses more than it may", c.Queues[i].Name)
+		}
+	}
+	return nil
+}
+
+// validateJobs refuses jobs that name what is not there, or that repeat a name or a second.
+func (c *Cluster) validateJobs() error {
+	names := map[string]bool{ownerName: true}
+	at := map[int]bool{c.Owner.At: true}
+	for _, j := range append([]Job{c.Owner}, c.Running...) {
+		if j.Queue < 0 || j.Queue >= len(c.Queues) || j.Pods < 1 || j.Pods > maxPodsPerJob ||
+			j.PerPod[gpu] < 0 || j.PerPod[cpu] < 0 || j.PerPod == (Vec{}) {
+			return fmt.Errorf("job %q names no queue of the cluster or asks for nothing", j.Name)
+		}
+	}
+	for _, j := range c.Running {
+		if names[j.Name] || at[j.At] {
+			return fmt.Errorf("job %q repeats a name or a second", j.Name)
+		}
+		names[j.Name], at[j.At] = true, true
+		if len(j.Nodes) != j.Pods {
+			return fmt.Errorf("job %q has %d pods on %d nodes", j.Name, j.Pods, len(j.Nodes))
+		}
+		for _, n := range j.Nodes {
+			if n < 0 || n >= len(c.Nodes) {
+				return fmt.Errorf("job %q is on node %d of %d", j.Name, n, len(c.Nodes))
+			}
 		}
 	}
 	return nil

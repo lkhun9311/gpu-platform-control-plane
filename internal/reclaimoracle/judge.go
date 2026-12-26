@@ -34,9 +34,16 @@ const (
 	RuleMinimal  = "minimal"   // S2: a victim could be left running.
 )
 
+// Kueue's words for what it decided; Preempt with no target means that it found nobody to end.
+const (
+	ModeFit     = "Fit"
+	ModePreempt = "Preempt"
+	ModeNoFit   = "NoFit"
+)
+
 // Decision is what a Kueue release decided.
 type Decision struct {
-	// Mode is Kueue's own word: Fit, Preempt or NoFit.
+	// Mode is one of the words above.
 	Mode    string   `json:"mode"`
 	Targets []string `json:"targets"`
 	Error   string   `json:"error,omitempty"`
@@ -56,8 +63,8 @@ func (c *Cluster) Judge(d Decision) (Judgement, error) {
 	if err != nil {
 		return Judgement{}, err
 	}
-	if c.serves(0, true) || d.Mode == "Fit" {
-		if c.serves(0, true) && d.Mode == "Fit" && victims == 0 {
+	if c.serves(0, true) || d.Mode == ModeFit {
+		if c.serves(0, true) && d.Mode == ModeFit && victims == 0 {
 			return Judgement{Class: Agree}, nil
 		}
 		return Judgement{Class: OracleWrong}, nil

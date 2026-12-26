@@ -8,15 +8,20 @@ import (
 // Generate returns cluster number index of a seed.
 // Each cluster has its own random stream, so a run of 100 clusters is the first 100 of a run of 10,000.
 // Only clusters where the waiting job really waits are returned.
+//
+// What Kueue is told and whether a legal set exists are drawn first, and the rest is drawn again until it matches.
+// Otherwise two thirds of the clusters would have no solution and one in twenty fair sharing, so the shares in a report
+// describe this mix and no fleet.
 func Generate(seed uint64, index int) Cluster {
 	r := rand.New(rand.NewPCG(seed, uint64(index)))
+	topology, fair, solvable := r.IntN(2) == 0, r.IntN(4) == 0, r.IntN(4) > 0
 	for {
-		c, ok := draw(r)
+		c, ok := draw(r, topology, fair)
 		if !ok {
 			continue
 		}
 		c.Seed, c.Index = seed, index
-		if c.Validate() == nil && !c.serves(0, true) {
+		if c.Validate() == nil && !c.serves(0, true) && (len(c.Solve()) > 0) == solvable {
 			return c
 		}
 	}
@@ -25,10 +30,10 @@ func Generate(seed uint64, index int) Cluster {
 func pick[T any](r *rand.Rand, from ...T) T { return from[r.IntN(len(from))] }
 
 // draw makes one cluster, and says false when its waiting job could never fit.
-func draw(r *rand.Rand) (Cluster, bool) {
+func draw(r *rand.Rand, topology, fair bool) (Cluster, bool) {
 	c := Cluster{
-		Topology:     r.IntN(2) == 0,
-		FairSharing:  r.IntN(4) == 0,
+		Topology:     topology,
+		FairSharing:  fair,
 		OneNode:      r.IntN(2) == 0,
 		WithinQueue:  pick(r, Never, LowerPriority, LowerOrNewerEq),
 		Reclaim:      pick(r, Any, Any, LowerPriority),

@@ -76,7 +76,7 @@ func (k *Kueue) Decide(c *Cluster) (Decision, error) {
 	if d.Error != "" {
 		return d, fmt.Errorf("the Kueue harness refused cluster %d of seed %d: %s", c.Index, c.Seed, d.Error)
 	}
-	if d.Mode != "Fit" && d.Mode != "Preempt" && d.Mode != "NoFit" {
+	if d.Mode != ModeFit && d.Mode != ModePreempt && d.Mode != ModeNoFit {
 		return d, fmt.Errorf("the Kueue harness answered mode %q", d.Mode)
 	}
 	return d, nil
