@@ -1,0 +1,96 @@
+# Who may have the engine CA sign something.
+#
+# The CA signs the names it is asked for, the gateway's among them, so asking it is a right of its own and not part of the right to write Certificates.
+# cert-manager's chart gives that second right to the built-in roles admin and edit.
+#
+# RBAC says who has the right, as two verbs on the ClusterIssuer that nothing serves:
+#   issue    write a Certificate that names it: the operator, for the engines
+#   request  write a CertificateRequest that names it: cert-manager, on behalf of such a Certificate
+# A role with every verb holds both, which is how a platform administrator and the GitOps controller write the CA's and the gateway's Certificates.
+# cert-manager does not hold issue, because it also writes Certificates that an annotation on an Ingress or a Gateway asks for, and whoever may write those is not known here.
+# A cluster that runs either under another ServiceAccount changes the subjects below and leaves the rule alone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpuaas-engine-ca-issue
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    resourceNames: ["gpuaas-engine-ca"]
+    verbs: ["issue"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpuaas-engine-ca-issue
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpuaas-engine-ca-issue
+subjects:
+  - kind: ServiceAccount
+    name: gpu-platform-control-plane-controller-manager
+    namespace: gpu-platform-control-plane-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpuaas-engine-ca-request
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    resourceNames: ["gpuaas-engine-ca"]
+    verbs: ["request"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpuaas-engine-ca-request
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpuaas-engine-ca-request
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: cert-manager
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: engine-ca-writers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    # A patch and a server-side apply arrive as one of these two operations.
+    # The status subresource is left out: it cannot change what is asked for.
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates", "certificaterequests"]
+  matchConditions:
+    # Judged by the old object as well, so one of the platform's cannot be turned to another issuer by somebody without the right.
+    - name: names-the-engine-ca
+      expression: >-
+        [object, oldObject].exists(o, o != null && o.spec.issuerRef.name == 'gpuaas-engine-ca' && o.spec.issuerRef.?kind.orValue('Issuer') == 'ClusterIssuer')
+    # The garbage collector takes off owners and finalizers, and refusing that would hold an object in deletion.
+    # Nothing is signed for a change that leaves the spec alone.
+    - name: changes-what-is-asked-for
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: verb
+      expression: "request.resource.resource == 'certificates' ? 'issue' : 'request'"
+  validations:
+    - expression: "authorizer.group('cert-manager.io').resource('clusterissuers').name('gpuaas-engine-ca').check(variables.verb).allowed()"
+      messageExpression: "'the ClusterIssuer gpuaas-engine-ca signs only for the platform: this needs the verb ' + variables.verb + ' on it, which config/engine-mtls/certificate-writers.yaml gives'"
+      message: "the ClusterIssuer gpuaas-engine-ca signs only for the platform"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: engine-ca-writers
+spec:
+  policyName: engine-ca-writers
+  validationActions: ["Deny"]

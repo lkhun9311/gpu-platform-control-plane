@@ -3,4 +3,4 @@
 # The operator then runs with --engine-mtls-issuer=gpuaas-engine-ca, and the gateway from config/gateway-engine-mtls.
 resources:
 - ca.yaml
-- tenant-certificates.yaml
+- certificate-writers.yaml

@@ -329,33 +329,76 @@ var _ = Describe("mutual TLS to the engines", func() {
 		}
 	})
 
-	// cert-manager's chart adds its kinds to the built-in role edit, so the test gives the tenant that right first.
-	// Mutation that turns this red: match no identity in the policy.
-	It("is not something a tenant can ask the CA for itself, whatever role it is given later", func() {
-		applyManifest(ctx, k8sClient, filepath.Join("..", "..", "config", "engine-mtls", "tenant-certificates.yaml"))
-		Expect(k8sClient.Create(ctx, &rbacv1.Role{Name: "edit-certificates", Namespace: ns,
-			Rules: []rbacv1.PolicyRule{{APIGroups: []string{"cert-manager.io"}, Resources: []string{"*"}, Verbs: []string{"*"}}}})).To(Succeed())
-		Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{Name: "edit-certificates", Namespace: ns,
-			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "edit-certificates"},
-			Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: "someone"}}})).To(Succeed())
-		as := func(groups ...string) client.Client {
+	// Everyone here may write Certificates and CertificateRequests by RBAC, so what is refused is refused by the policy.
+	// Mutations that turn this red: match nothing, drop the kind from the comparison, ask one verb for both kinds, judge the new object alone, and judge an update that changes nothing asked for.
+	It("lets only the platform ask the CA for a signature", func() {
+		applyManifest(ctx, k8sClient, filepath.Join("..", "..", "config", "engine-mtls", "certificate-writers.yaml"))
+		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRole{Name: "certificate-editor",
+			Rules: []rbacv1.PolicyRule{{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "certificaterequests", "issuers"}, Verbs: []string{"*"}}}})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{Name: "certificate-editor",
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "certificate-editor"},
+			Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "Group", Name: "system:authenticated"}}})).To(Succeed())
+		as := func(user string, groups ...string) client.Client {
 			conf := rest.CopyConfig(cfg)
-			conf.Impersonate = rest.ImpersonationConfig{UserName: "someone", Groups: append(groups, "system:authenticated")}
+			conf.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: append(groups, "system:authenticated")}
 			c, err := client.New(conf, client.Options{Scheme: k8sClient.Scheme()})
 			Expect(err).NotTo(HaveOccurred())
 			return c
 		}
-		forged := func() *unstructured.Unstructured {
+		operator := as("system:serviceaccount:gpu-platform-control-plane-system:gpu-platform-control-plane-controller-manager")
+		certManager := as("system:serviceaccount:cert-manager:cert-manager")
+		admin, editor, tenant := as("root", "system:masters"), as("someone"), as("someone", "tenant:serve-a")
+
+		certificate := func(kind, issuer string) *unstructured.Unstructured {
 			u := newCertificate()
-			u.SetName("forged")
+			u.SetName("asked")
 			u.SetNamespace(ns)
-			u.Object["spec"] = map[string]any{"secretName": "forged", "uris": []any{enginetls.GatewayURI}, "usages": []any{"client auth"},
-				"issuerRef": map[string]any{"name": engineIssuer, "kind": "ClusterIssuer"}}
+			ref := map[string]any{"name": issuer}
+			if kind != "" {
+				ref["kind"] = kind
+			}
+			u.Object["spec"] = map[string]any{"secretName": "asked", "uris": []any{enginetls.GatewayURI}, "usages": []any{"client auth"}, "issuerRef": ref}
 			return u
 		}
-		// The same person without the tenant's group shows that the right is there, and that the policy is what refuses.
-		Eventually(func() error { return as().Create(ctx, forged(), client.DryRunAll) }, "10s", "200ms").Should(Succeed())
-		Eventually(func() error { return as("tenant:serve-a").Create(ctx, forged(), client.DryRunAll) }, "10s", "200ms").Should(
-			MatchError(ContainSubstring("ValidatingAdmissionPolicy 'tenant-certificates'")))
+		request := func() *unstructured.Unstructured {
+			u := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"request": "Y3Ny", "issuerRef": map[string]any{"name": engineIssuer, "kind": "ClusterIssuer"}}}}
+			u.SetAPIVersion("cert-manager.io/v1")
+			u.SetKind("CertificateRequest")
+			u.SetName("asked")
+			u.SetNamespace(ns)
+			return u
+		}
+		refusal := MatchError(ContainSubstring("ValidatingAdmissionPolicy 'engine-ca-writers'"))
+		create := func(c client.Client, u *unstructured.Unstructured) error { return c.Create(ctx, u, client.DryRunAll) }
+		// A policy and a right are in force a moment after they are stored.
+		Eventually(func() error { return create(editor, certificate("ClusterIssuer", engineIssuer)) }, "10s", "200ms").Should(refusal)
+		Eventually(func() error { return create(operator, certificate("ClusterIssuer", engineIssuer)) }, "10s", "200ms").Should(Succeed())
+		Expect(create(admin, certificate("ClusterIssuer", engineIssuer))).To(Succeed())
+		Expect(create(admin, request())).To(Succeed())
+		Expect(create(certManager, request())).To(Succeed())
+		// The way of an annotated Ingress, whose Certificate cert-manager writes.
+		Expect(create(certManager, certificate("ClusterIssuer", engineIssuer))).To(refusal)
+		Expect(create(operator, request())).To(refusal)
+		Expect(create(tenant, certificate("ClusterIssuer", engineIssuer))).To(refusal)
+		Expect(create(tenant, request())).To(refusal)
+		Expect(create(editor, request())).To(refusal)
+		// Another issuer is not this policy's, and an Issuer of the same name in a namespace is another one.
+		Expect(create(editor, certificate("ClusterIssuer", "another"))).To(Succeed())
+		Expect(create(editor, certificate("Issuer", engineIssuer))).To(Succeed())
+		Expect(create(editor, certificate("", engineIssuer))).To(Succeed())
+
+		theirs := certificate("ClusterIssuer", "another")
+		theirs.SetName("theirs")
+		Expect(editor.Create(ctx, theirs)).To(Succeed())
+		Expect(unstructured.SetNestedField(theirs.Object, engineIssuer, "spec", "issuerRef", "name")).To(Succeed())
+		Expect(editor.Update(ctx, theirs, client.DryRunAll)).To(refusal)
+		ours := certificate("ClusterIssuer", engineIssuer)
+		ours.SetName("ours")
+		Expect(operator.Create(ctx, ours)).To(Succeed())
+		away := ours.DeepCopy()
+		Expect(unstructured.SetNestedField(away.Object, "another", "spec", "issuerRef", "name")).To(Succeed())
+		Expect(editor.Update(ctx, away, client.DryRunAll)).To(refusal)
+		ours.SetFinalizers([]string{"example.com/held"})
+		Expect(editor.Update(ctx, ours, client.DryRunAll)).To(Succeed())
 	})
 })
