@@ -229,7 +229,7 @@ func (r *InferenceDeploymentReconciler) addKueueWord(ctx context.Context, block 
 }
 
 // failureEvidence is the one place that says what makes a rollout past its progress deadline a failed one, or returns "" when nothing seen does.
-// Only something that is there counts: an engine that has had its place for the whole deadline and is not Ready, a container that cannot start, or a refusal to make an engine that is not about room.
+// Only something that is there counts: an engine that has had its place and not been Ready for the whole deadline, a container that cannot start, or a refusal to make an engine that is not about room.
 // An engine that is missing, waiting or Ready is no evidence, because the deadline also passes while an engine waits for room and stands for a moment after it got it.
 func (ro *engineRollout) failureEvidence(deadline time.Duration) string {
 	for i := range ro.fresh {
@@ -240,8 +240,11 @@ func (ro *engineRollout) failureEvidence(deadline time.Duration) string {
 		if why := cannotStart(p); why != "" {
 			return "a new engine cannot start: " + why
 		}
-		if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue && ro.at.Sub(c.LastTransitionTime.Time) >= deadline {
-			return fmt.Sprintf("a new engine has had its place for %s and is not Ready", deadline)
+		// An engine that was Ready and has just stopped being so is not one that never started.
+		ready := podCondition(p, corev1.PodReady)
+		unreadyLong := ready == nil || ro.at.Sub(ready.LastTransitionTime.Time) >= deadline
+		if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue && ro.at.Sub(c.LastTransitionTime.Time) >= deadline && unreadyLong {
+			return fmt.Sprintf("a new engine has had its place for %s and has not been Ready in that time", deadline)
 		}
 	}
 	if ro.createRefusal != "" {

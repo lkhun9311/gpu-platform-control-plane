@@ -67,7 +67,7 @@ Now the phase stays `Progressing`, or `Pending` with nothing serving, while the 
 **After the deadline a rollout is `Degraded` only on evidence that is there to be seen.**
 `failureEvidence` is the one place that says what counts:
 
-- a new engine whose `PodScheduled` turned True longer ago than the deadline and that is not Ready
+- a new engine whose `PodScheduled` turned True longer ago than the deadline and that has not been Ready for that long either
 - a new engine whose container cannot start, for its image, its configuration or a crash loop
 - a `ReplicaFailure` of the new ReplicaSet for a reason other than a quota, such as an admission webhook's
 

@@ -143,13 +143,15 @@ func TestOnlyWhatIsSeenMakesARolloutAFailedOne(t *testing.T) {
 		}
 		return p
 	}
+	blinked := *tooLong.DeepCopy()
+	blinked.Status.Conditions[1].LastTransitionTime = metav1.NewTime(now.Add(-time.Second))
 	pods := func(p ...corev1.Pod) []corev1.Pod { return p }
 	for name, c := range map[string]struct {
 		fresh   []corev1.Pod
 		refusal string
 		want    string
 	}{
-		"placed too long":                 {pods(tooLong), "", "has had its place for 10m0s and is not Ready"},
+		"placed too long":                 {pods(tooLong), "", "has had its place for 10m0s and has not been Ready in that time"},
 		"placed too long, another Ready":  {pods(ready, tooLong), "", "has had its place"},
 		"placed too long, another waits":  {pods(refused, tooLong), "", "has had its place"},
 		"no image":                        {pods(waiting("ErrImagePull", false)), "", "cannot start: server: ErrImagePull: words"},
@@ -172,6 +174,7 @@ func TestOnlyWhatIsSeenMakesARolloutAFailedOne(t *testing.T) {
 		"without a place":                   {pods(unplaced), "", ""},
 		"refused a place":                   {pods(refused), "", ""},
 		"on a node, the time still to come": {pods(untimed), "", ""},
+		"Ready until a moment ago":          {pods(blinked), "", ""},
 		"Ready, starting and refused":       {pods(ready, inTime, refused), "", ""},
 	} {
 		ro := &engineRollout{at: now, fresh: c.fresh, createRefusal: c.refusal}
