@@ -162,7 +162,8 @@ class Cell:
     def gpu_seconds(self):
         """The time engines held a GPU, from the start of the burst.
 
-        An engine an arm added is charged until its Pod is gone, also past the end of the load, or a late scale-down would look free.
+        The engine that is removed is charged until its Pod is gone, also past the end of the load, or a late scale-down would look free.
+        That holds for the first engine too: two GPUs are held until either one leaves, so the sum does not depend on which one Kubernetes picks.
         """
         total = 0.0
         for name, q in self.pods.items():

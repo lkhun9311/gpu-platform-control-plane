@@ -550,6 +550,24 @@ class OneCell(unittest.TestCase):
         early, late = self.cell("r1-short-queue", removed_s=205)["gpu_s"], self.cell("r2-short-queue", removed_s=305)["gpu_s"]
         self.assertAlmostEqual(late - early, 100, delta=1)
 
+    def test_the_added_capacity_costs_the_same_whichever_engine_is_removed(self):
+        def swap(d):
+            kept = {}
+
+            def pods(r):
+                if "pods" not in r:
+                    return r
+                old, new = r["pods"].get("late-old"), r["pods"].get("late-new")
+                if new and not new["deleted"]:
+                    kept.update(new)
+                elif kept:
+                    # From the removal on, the old engine leaves in the added one's place and the added one stays.
+                    r["pods"] = {"late-new": dict(kept), **({"late-old": {**old, "deleted": new["deleted"], "grace": new["grace"]}} if new else {})}
+                return r
+            self.rows(d, "watch.jsonl", pods)
+        added, old = self.cell("r1-short-queue", removed_s=305), self.cell("r2-short-queue", swap, removed_s=305)
+        self.assertAlmostEqual(old["gpu_s"], added["gpu_s"], delta=1)
+
     def test_a_stream_cut_after_the_removal_is_counted_and_one_before_is_not_blamed_on_it(self):
         s = self.cell("r1-short-queue", cut_at=30 + 210)
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 1))
