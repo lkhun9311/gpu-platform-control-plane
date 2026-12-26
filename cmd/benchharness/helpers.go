@@ -346,10 +346,13 @@ type stubProfile struct {
 	pilot *stubPilotLog
 	// model is the served model name each chunk carries, as vLLM's chunks do; empty leaves the field out.
 	// The serving release smoke reads it to tell the candidate's Pod from an old one that is still answering.
-	model  string
-	tokens int
-	ttft   time.Duration
-	itl    time.Duration
+	model string
+	// modelPath and revision are what the engine was started with, which /v1/models reports.
+	modelPath string
+	revision  string
+	tokens    int
+	ttft      time.Duration
+	itl       time.Duration
 	// readyAfter is how long after start /health reports healthy.
 	//
 	// A real engine loads weights and profiles memory before it serves; this stub is ready the instant it
@@ -727,6 +730,7 @@ func stubServe(args []string) error {
 	// that report from the `non-default args:` line and the `Iteration(` lines; a stub that printed neither
 	// could only rehearse the refusal, never the path.
 	port := fs.Int("port", 0, "vLLM's port flag; when set it overrides --addr and the vLLM-style non-default args line is printed")
+	host := fs.String("host", "", "vLLM's host flag; the address to listen on in place of --addr's, which the controller passes to an engine behind mutual TLS")
 	noAsync := fs.Bool("no-async-scheduling", false, "vLLM's flag; reported as async_scheduling False")
 	iterDetails := fs.Bool("enable-logging-iteration-details", false, "vLLM's flag; one Iteration( line per stub step")
 	// Session 3 pins the model and tokenizer revision on the engine's command line and refuses a cell whose engine does
@@ -774,8 +778,18 @@ func stubServe(args []string) error {
 		fmt.Println(stubWithRevisions(line, *revision, *tokenizerRevision))
 	}
 
+	if *host != "" {
+		_, p, err := net.SplitHostPort(*addr)
+		if err != nil {
+			return fmt.Errorf("--host cannot replace the address of %q: %w", *addr, err)
+		}
+		*addr = net.JoinHostPort(*host, p)
+	}
+
 	profile := stubProfile{
 		model:             *model,
+		modelPath:         *modelPath,
+		revision:          *revision,
 		tokens:            *tokens,
 		ttft:              time.Duration(*ttftMs) * time.Millisecond,
 		itl:               time.Duration(*itlMs) * time.Millisecond,
@@ -1029,6 +1043,19 @@ func (p stubProfile) coalesces(tokens int) bool {
 	return p.coalesceUpTo > 0 && tokens <= p.coalesceUpTo && p.pilot == nil
 }
 
+// stubModel is one entry of the stub's model list: vLLM's id and root, and a revision vLLM does not send.
+type stubModel struct {
+	ID       string `json:"id"`
+	Object   string `json:"object"`
+	Root     string `json:"root"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// stubModels is the model list for what the stub was started with, so a Pod of an older release keeps naming its own.
+func stubModels(p stubProfile) map[string]any {
+	return map[string]any{"object": "list", "data": []stubModel{{ID: p.model, Object: "model", Root: p.modelPath, Revision: p.revision}}}
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -1158,6 +1185,12 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	// observable to show: the replacement is healthy before the next poll, and the evidence trail records a
 	// platform that never changed.
 	mux.HandleFunc("/health", stubHealth(profile.readyAfter, time.Now()))
+	// A release is READY only once every replica says what it serves, so a stub that kept silent could rehearse the
+	// refusal and never the pass.
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(stubModels(profile))
+	})
 	if profile.metrics {
 		mux.HandleFunc("/metrics", stubMetrics(profile, stats))
 	}

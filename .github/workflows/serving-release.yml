@@ -17,6 +17,7 @@ on:
       # hack/test/check-serving-release-paths.sh checks that list against these paths.
       - internal/bench/**
       - internal/engineargs/**
+      - internal/enginetls/**
       - internal/gpufault/**
       - internal/webhook/**
       - internal/tracing/**

@@ -37,6 +37,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -110,6 +111,11 @@ type Server struct {
 	pickerLook pickerLooks
 	picked     http.RoundTripper
 	pickedOnce sync.Once
+	// LiveSlices reads EndpointSlices from the apiserver and not from the cache, for the served revision check alone.
+	// Without it that check is refused, because the cache leaves out the slices the operator's labels are not on.
+	LiveSlices client.Reader
+	// served bounds how many served revision checks run at once.
+	served servedRuns
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
@@ -178,9 +184,12 @@ type Server struct {
 	// Construction is deferred rather than done at assembly because responseHeaderTimeout is set on the struct after it is built (production leaves it zero, tests shorten it), and a Transport built too early would capture the wrong bound.
 	transport     *http.Transport
 	transportOnce sync.Once
-	// unpooled is transport without reuse, for a backend with several engines, and unpooledOnce derives it on first use.
-	unpooled     *http.Transport
-	unpooledOnce sync.Once
+	// unpooledPlain is transport without reuse, for a backend with several engines, and unpooledOnce derives it on first use.
+	unpooledPlain *http.Transport
+	unpooledOnce  sync.Once
+	// engineTLS reaches the engines that require mutual TLS; nil refuses every request to one.
+	// engineTLSUnpooled is the same without reuse, and UseEngineTLS sets both, so neither can be there without the other.
+	engineTLS, engineTLSUnpooled *enginetls.Transport
 	// routingConfig sizes the routing policies' state, and router is built from it on first use, so a gateway whose
 	// backends name no policy never builds one.
 	routingConfig RoutingConfig
@@ -217,24 +226,29 @@ func (s *Server) routerFor() *router {
 // sharedTransport returns the process-wide outbound Transport, building it the first time it is asked for.
 //
 // sync.Once rather than a plain nil check because chatCompletions runs concurrently, and two requests racing to build a Transport would leave one of them with a pool nobody else uses.
-func (s *Server) sharedTransport() *http.Transport {
+func (s *Server) sharedTransport() http.RoundTripper {
+	return engineRoundTripper{plain: s.plainTransport(), encrypted: s.engineTLS}
+}
+
+// plainTransport is the one pool of connections to engines that do not require mutual TLS.
+func (s *Server) plainTransport() *http.Transport {
 	s.transportOnce.Do(func() {
 		s.transport = newTransport(s.responseHeaderTimeout)
 	})
 	return s.transport
 }
 
-// unpooledTransport returns the shared transport's twin that opens a connection for each request and keeps none.
+// unpooledTransport is the shared transport's twin that opens a connection for each request and keeps none.
 //
-// It is cloned from the shared one and not built beside it, so a timeout, a proxy or a TLS setting cannot differ between the two.
-// It has a pool of its own that stays empty, so it can neither find an idle connection nor leave one behind.
-func (s *Server) unpooledTransport() *http.Transport {
+// Both of its halves are cloned from the shared one's and not built beside them, so a timeout, a proxy or a certificate cannot differ between the two.
+// Each has a pool of its own that stays empty, so it can neither find an idle connection nor leave one behind.
+func (s *Server) unpooledTransport() http.RoundTripper {
 	s.unpooledOnce.Do(func() {
-		t := s.sharedTransport().Clone()
+		t := s.plainTransport().Clone()
 		t.DisableKeepAlives = true
-		s.unpooled = t
+		s.unpooledPlain = t
 	})
-	return s.unpooled
+	return engineRoundTripper{plain: s.unpooledPlain, encrypted: s.engineTLSUnpooled}
 }
 
 // markReady marks the gateway ready to serve.
@@ -848,6 +862,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusNotFound)
 		return
 	}
+	if errors.Is(err, errTLSRequired) {
+		log.FromContext(ctx).Error(err, "only plain deployments are left for a model that asks for mutual TLS; refusing", "tenant", tenant, "model", meta.Model, "request_id", rid)
+		requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, enginetls.CodeRequired, tlsRequiredMessage)
+		return
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "backend lookup failed", "tenant", tenant, "model", meta.Model, "request_id", rid)
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusBadGateway)
@@ -884,7 +904,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer routed.done()
 	// HoldCap backends are taken out of the tail before the cap, so the attempts the cap allows go to backends a fallback may enter.
 	// Capping first would spend the second attempt on a HoldCap backend that is then dropped, and a plain backend after it would never be tried.
-	targets = capBackendAttempts(delegatedTargets(holdCapTargets(targets)))
+	targets = reachableTargets(targets)
 	routingAttributes(st.span, targets)
 	st.end()
 
@@ -953,7 +973,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
-	pl, lease, ok := s.placeAndReserve(rs, w, r, targets, tenant, meta.Model, rid)
+	pl, lease, ok := s.placeAndReserve(rs, w, r, newGrant(targets, pinnedToHead(res, reason)), tenant, meta.Model, rid)
 	// Both run on every way out, the pick last: one that was finished below is left as it is.
 	defer pl.abandon()
 	defer lease.Release()
@@ -969,7 +989,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// every backend carries the same priority.
 	// Judged on the backends the request may still be sent to: a reservation pins it to the head, and a fallback it can
 	// no longer reach must not keep it unbound.
-	if err := s.settlePriority(w, r, tr, meta, tier, holdCap, forwardTargets(pinnedToHead(res, reason), targets)); err != nil {
+	if err := s.settlePriority(w, r, tr, meta, tier, holdCap, targets); err != nil {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}
@@ -1029,8 +1049,6 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// guards inside tryBackends stopped the loop before any final attempt ran, and a request nobody served
 	// went into requests_total as a success.
 	lastFailure := 0
-	targets = forwardTargets(pinnedToHead(res, reason), targets)
-	pl.targets = targets
 	urls := pl.urls()
 	// Recorded here rather than after the call, because this is the last line at which the answer is still
 	// "yes, the serving stack was asked" regardless of how the attempt turns out.
@@ -1052,6 +1070,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired, leaseLost)
+	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
 	so.stopped(cut)
 	ut.endStream()
@@ -1166,6 +1185,13 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 	return ordered, dec
 }
 
+// reachableTargets is the candidates a request may be sent to, given the order routing left them in.
+// HoldCap is applied before the attempt cap, so no attempt is spent on a backend that is then dropped.
+// The served revision check uses it too, so it never vouches for a deployment no request can reach.
+func reachableTargets(targets []*BackendRef) []*BackendRef {
+	return capBackendAttempts(delegatedTargets(holdCapTargets(targets)))
+}
+
 // publishedCode is the status a finished proxy attempt should be counted under.
 //
 // answered is the recorder's latch: true once a backend wrote a status line or a byte of body. code is
@@ -1256,6 +1282,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
+	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
 }

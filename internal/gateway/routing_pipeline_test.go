@@ -17,6 +17,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 )
 
 // refuseAll refuses every request, so a spec can check what a refusal leaves behind.
@@ -197,10 +198,10 @@ var _ = Describe("routing through the whole pipeline", func() {
 	// Mutation that turns this red: build the second transport beside the shared one instead of deriving it.
 	It("gives the transport without reuse every other setting of the shared one", func() {
 		s := &Server{responseHeaderTimeout: 7 * time.Second}
-		shared := s.sharedTransport()
+		shared := s.plainTransport()
 		shared.TLSClientConfig = &tls.Config{ServerName: "engine.test", MinVersion: tls.VersionTLS13}
 		shared.TLSHandshakeTimeout = 3 * time.Second
-		got := s.unpooledTransport()
+		got := s.unpooledTransport().(engineRoundTripper).plain.(*http.Transport)
 		Expect(got).NotTo(BeIdenticalTo(shared))
 		Expect(got.DisableKeepAlives).To(BeTrue())
 		Expect(shared.DisableKeepAlives).To(BeFalse())
@@ -220,6 +221,17 @@ var _ = Describe("routing through the whole pipeline", func() {
 				Expect(b.Field(i).Interface()).To(Equal(a.Field(i).Interface()), f.Name)
 			}
 		}
+	})
+
+	// Mutation that turns this red: give the transport without reuse the pooled way to the engines that require mutual TLS.
+	It("reaches engines that require mutual TLS without reuse too", func() {
+		s := &Server{}
+		Expect(s.unpooledTransport().(engineRoundTripper).encrypted).To(BeNil())
+		s.UseEngineTLS(enginetls.NewTransport(nil, newTransport(0)))
+		got := s.unpooledTransport().(engineRoundTripper).encrypted
+		Expect(got).NotTo(BeNil())
+		Expect(got).To(BeIdenticalTo(s.engineTLSUnpooled))
+		Expect(got).NotTo(BeIdenticalTo(s.engineTLS))
 	})
 
 	// A refused request must give its outstanding place back, or later requests would avoid a backend doing nothing.
