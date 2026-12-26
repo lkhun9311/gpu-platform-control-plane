@@ -1,0 +1,100 @@
+# What the repository holds and no drawing shows, one item and its reason per line, with a tab between them.
+#
+# drawings.py check names an item here when it is new and in no drawing.
+# Draw it if it changes a path a reader follows; name it here if it does not.
+# A line whose item is gone or is drawn fails too, so the list cannot rot.
+tf:bootstrap/aws_ecr_repository.e2e	images of the end-to-end harness only
+tf:bootstrap/aws_ecr_repository.mirror	copies of public images that no manifest points at by default
+tf:bootstrap/aws_kms_alias	a second name of the drawn key
+tf:bootstrap/aws_kms_key_policy	permissions of the drawn key
+tf:bootstrap/aws_lambda_permission	lets the drawn rule call the drawn function
+tf:bootstrap/aws_s3_bucket_policy	a setting of the drawn state bucket
+crd:GPUQuotaPolicy#spec.gpuClass	a label for reports, not a path
+crd:GPUQuotaPolicy#status.lastTransitionTime	bookkeeping every status carries
+crd:GPUQuotaPolicy#status.observedGeneration	bookkeeping every status carries
+crd:GpuSharingBenchmark#spec.gpuClass	a label for reports, not a path
+crd:GpuSharingBenchmark#spec.minRequestsPerRun	a detail of the load protocol
+crd:GpuSharingBenchmark#spec.warmupRequests	a detail of the load protocol
+crd:GpuSharingBenchmark#status.observedGeneration	bookkeeping every status carries
+crd:InferenceDeployment#spec.gpuClass	a label for reports, not a path
+crd:InferenceDeployment#spec.port	the port is on the line in drawing J
+crd:InferenceDeployment#spec.replicasOwner	says who scales, which the autoscaling field implies
+crd:InferenceDeployment#status.endpointPickerServiceUID	bookkeeping of the optional picker
+crd:InferenceDeployment#status.engineServiceUID	bookkeeping of the optional picker
+crd:InferenceDeployment#status.lastTransitionTime	bookkeeping every status carries
+crd:InferenceDeployment#status.observedGeneration	bookkeeping every status carries
+crd:MLTrainingJob#spec.command	a detail of the container
+crd:MLTrainingJob#spec.completions	a detail of the Job beside parallelism
+crd:MLTrainingJob#spec.gpuClass	a label for reports, not a path
+crd:MLTrainingJob#status.admitToRunningSeconds	a time derived from the drawn fields
+crd:MLTrainingJob#status.lastTransitionTime	bookkeeping every status carries
+crd:MLTrainingJob#status.observedGeneration	bookkeeping every status carries
+crd:MLTrainingJob#status.runningObservedAt	a time beside the drawn admittedAt
+crd:NodeHealth#status.lastTransitionTime	bookkeeping every status carries
+crd:NodeHealth#status.observedGeneration	bookkeeping every status carries
+crd:WorkloadRun#status.lastObservedAt	bookkeeping of one observation
+crd:WorkloadRun#status.observedGeneration	bookkeeping every status carries
+crd:WorkloadRun#status.observedUnhealthy	a part of the drawn verdict
+crd:WorkloadRun#status.reason	why a run was refused, beside phase
+crd:WorkloadRun#status.recoveredAtSeconds	a part of the drawn verdict
+crd:WorkloadRun#status.relapsedAtSeconds	a part of the drawn verdict
+crd:WorkloadRun#status.startedAt	bookkeeping of one observation
+crd:WorkloadRun#status.targetUID	bookkeeping of one observation
+k8s:config/argocd/cert-manager.yaml#Application/cert-manager	issues the certificate of the operator's webhooks
+k8s:config/argocd/device-plugin.yaml#Application/gpu-platform-device-plugin	the simulated GPU, off while a real GPU node is up
+k8s:config/argocd/samples.yaml#Application/gpu-platform-samples	example objects, synced by hand
+k8s:config/argocd/storage.yaml#Application/gpu-platform-storage	one StorageClass for the EBS volumes
+k8s:config/certmanager/certificate.yaml#Certificate/gpu-platform-control-plane-serving-cert	the certificate of the drawn webhooks
+k8s:config/certmanager/certificate.yaml#Issuer/gpu-platform-control-plane-selfsigned-issuer	signs the webhook certificate
+k8s:config/device-plugin/daemonset.yaml#DaemonSet/gpu-simulator	stands in for a GPU on kind
+k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-device-plugin-mps	a card sharing study, not the platform's profile
+k8s:config/nvidia-device-plugin-timeslicing/daemonset.yaml#DaemonSet/nvidia-device-plugin-timeslicing	a card sharing study, not the platform's profile
+k8s:config/nvidia-device-plugin-whole-card/daemonset.yaml#DaemonSet/nvidia-device-plugin-whole-card	the control arm of the card sharing study
+k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-mps-control-daemon	a card sharing study, not the platform's profile
+k8s:config/vllm-shared/mps-shm-patch.yaml#Deployment/any	a patch target of the card sharing study
+k8s:config/model-store/kind/store.yaml#Deployment/store	stands in for Amazon S3 on kind
+k8s:config/vllm/deployment.yaml#Deployment/vllm-qwen25-3b	an engine of the early studies, before the operator rendered engines
+k8s:config/vllm-shared/engine-a.yaml#Deployment/vllm-shared-a	an engine of the card sharing study
+k8s:config/vllm-shared/engine-b.yaml#Deployment/vllm-shared-b	an engine of the card sharing study
+k8s:services/control-api/deploy/kind.yaml#Service/control-api	the Control API's port on kind; on EKS it is reached inside the cluster
+go:cmd/benchharness	drives and scores the studies
+go:cmd/capacityrun	a load generator of the studies
+go:cmd/featurematrix	writes the feature compatibility page
+go:cmd/gpu-simulator	stands in for a GPU on kind
+go:cmd/modelfetch	the main package of the drawn init container
+go:cmd/platformctl	a command line reader of the ledgers
+go:cmd/queuelabrun	drives the queue studies
+go:cmd/queueload	a load generator of the queue studies
+go:cmd/strandedrun	drives the stranded GPU study
+go:cmd/workloadrunctl	runs the drawn WorkloadRun controller alone, for one evidence run
+go:internal/bench	scores the studies
+go:internal/controller/admit_to_running.go	a time derived for the MLTrainingJob status
+go:internal/controller/inference_kserve.go	the KServe backend, off by default and named in the README
+go:internal/controller/metrics.go	the operator's metric names
+go:internal/controller/takeover_failpoint_off.go	a crash point built only for the takeover drill
+go:internal/controller/takeover_failpoint_on.go	a crash point built only for the takeover drill
+go:internal/engineargs	the engine's arguments, a part of the drawn renderer
+go:internal/exputil	helpers of the studies
+go:internal/featurematrix	the feature compatibility page's data
+go:internal/gateway/diagnostics.go	lets a tenant read back its own request, off by default
+go:internal/gateway/fairline.go	the order in which waiting tenants take turns inside admission
+go:internal/gateway/fixedspacing.go	an admission arm of a study
+go:internal/gateway/metrics.go	the gateway's metric names
+go:internal/gateway/metricsauth.go	the token check of the metrics port
+go:internal/gateway/prospective.go	an admission arm of a study
+go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
+go:internal/ledger	the operations ledger, projected once by hand
+go:internal/queuelab	scores the queue studies
+k8s:config/webhook-component/manager_webhook_volume_patch.yaml#Deployment/controller-manager	a patch of the drawn operator
+tf:bootstrap/aws_ecr_lifecycle_policy	identity and data protection, drawn on its own later
+tf:bootstrap/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later
+tf:bootstrap/aws_iam_role_policy	identity and data protection, drawn on its own later
+tf:bootstrap/aws_cloudwatch_log_group	identity and data protection, drawn on its own later
+tf:bootstrap/aws_s3_bucket_versioning	identity and data protection, drawn on its own later
+tf:bootstrap/aws_s3_bucket_public_access_block	identity and data protection, drawn on its own later
+tf:bootstrap/aws_s3_bucket_ownership_controls	identity and data protection, drawn on its own later
+tf:bootstrap/aws_lambda_function.sweeper	identity and data protection, drawn on its own later
+tf:cluster/aws_iam_role	identity and data protection, drawn on its own later
+tf:cluster/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later
+tf:cluster/aws_eks_access_entry	identity and data protection, drawn on its own later
+tf:cluster/aws_eks_access_policy_association	identity and data protection, drawn on its own later
