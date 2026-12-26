@@ -161,6 +161,8 @@ func (s *Server) refreshTargets(ctx context.Context, targets []*BackendRef) []*B
 var (
 	// errTransportChanged is a candidate whose engines are not reached the way they were when the request was admitted.
 	errTransportChanged = errors.New("the deployment changed how its engines are reached after the request was admitted")
+	// errModelChanged is a candidate that no longer serves the model the request asks for.
+	errModelChanged = errors.New("the deployment serves another model since the request was admitted")
 	// errHoldCapSince is a candidate that holds requests now, and this one was admitted without a turn there.
 	errHoldCapSince = errors.New("the deployment came under HoldCap after the request was admitted")
 )
@@ -174,6 +176,10 @@ func (s *Server) targetNow(ctx context.Context, t *BackendRef) (delegation, erro
 	var d platformv1.InferenceDeployment
 	if t.Name == "" || s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d) != nil {
 		return t.Delegation, nil
+	}
+	// Routed by the model it served then; what it serves now, and whether that may go out in the clear, was never asked.
+	if d.Spec.Model.Name != t.Model {
+		return t.Delegation, errModelChanged
 	}
 	if engineScheme(&d) != t.URL.Scheme {
 		return t.Delegation, errTransportChanged

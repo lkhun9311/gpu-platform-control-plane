@@ -41,9 +41,9 @@ type thenStatic struct {
 	then func()
 }
 
-func (a thenStatic) Admit(ctx context.Context, meta RequestMeta, b *BackendRef, tenant, tier string) (bool, string) {
+func (a thenStatic) Admit(ctx context.Context, m RequestMeta, b *BackendRef, tenant, tier string) (bool, string) {
 	defer a.then()
-	return a.staticCapAdmitter.Admit(ctx, meta, b, tenant, tier)
+	return a.staticCapAdmitter.Admit(ctx, m, b, tenant, tier)
 }
 
 type thenSerial struct {
@@ -51,9 +51,9 @@ type thenSerial struct {
 	then func()
 }
 
-func (a thenSerial) Reserve(ctx context.Context, meta RequestMeta, b *BackendRef, tenant, tier string) (*reservation, bool, string) {
+func (a thenSerial) Reserve(ctx context.Context, m RequestMeta, b *BackendRef, tenant, tier string) (*reservation, bool, string) {
 	defer a.then()
-	return a.serialPrefillAdmitter.Reserve(ctx, meta, b, tenant, tier)
+	return a.serialPrefillAdmitter.Reserve(ctx, m, b, tenant, tier)
 }
 
 // The whole request path against the real proxy, over real handshakes.
@@ -357,6 +357,31 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		Expect(engine.hits()).To(BeEmpty())
 		code, got = send(s)
 		Expect(code).To(Equal(http.StatusOK), got)
+	})
+
+	// Mutation that turns this red: leave the model out of the look after admission.
+	It("sends nothing to a deployment that serves another model by then, as the first or as a fallback", func() {
+		rename := func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }
+		first, second := startEngine("first"), startEngine("second")
+		hosts[host("first")], hosts[host("second")] = first.addr, second.addr
+		s := gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() { edit(s, "first", rename) }))
+		code, got := send(s)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(codeAdmittedChanged))
+		Expect(first.hits()).To(BeEmpty())
+
+		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
+		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "first.") {
+				edit(s, "second", rename)
+				return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
+			}
+			return dial(ctx, network, addr)
+		}
+		code, got = send(s)
+		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(second.hits()).To(BeEmpty())
 	})
 
 	// HoldCap counts a backend's work through the turns it gives, and a request admitted before it began has none.
