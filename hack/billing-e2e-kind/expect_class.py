@@ -10,7 +10,7 @@ Its rules come from the OpenAI stream format and from what vLLM v0.27.1 sends, n
 Its inputs are the client's:
   <i>.hdr     busybox wget -S: the status line and headers the client received, with the X-Request-Id it was given;
   <i>.body    the response bytes the client received, whose events are the engine's own frames as the gateway passed them;
-  sent.*      "<i> <request id>", written before each request was sent, when the run's load wrote them;
+  sent.*      one line "<i> <request id>" for each request, written before it was sent, when the run's load wrote them;
 and, when a second argument names it, the engine's log with --enable-log-requests --enable-log-outputs.
 
 The class of a request:
