@@ -210,6 +210,14 @@ def common(d, settings, at, reasons, checks):
         p = price.get(l.get("model"))
         if r is None:
             continue
+        # A refused request keeps the model its caller asked for, which no price table has to list: it is free by its outcome.
+        if l.get("outcome") == "refused" and r.get("outcome") == "refused":
+            if (l.get("input_tokens"), l.get("output_tokens")) != (0, 0) or l.get("input_usd") is None \
+                    or l.get("output_usd") is None or score.D(str(l["input_usd"])) or score.D(str(l["output_usd"])):
+                mispriced.append("%s: a refused request billed %s/%s tokens for %s/%s USD"
+                                 % (l["entry_id"], l.get("input_tokens"), l.get("output_tokens"), l.get("input_usd"),
+                                    l.get("output_usd")))
+            continue
         if p is None:
             mispriced.append("%s: no price for %s" % (l["entry_id"], l.get("model")))
             continue
@@ -606,8 +614,9 @@ def no_result(doc):
     """Whether a cell answered nothing: its fault missed, or the evidence its verdict needs was not kept.
 
     A FAIL on whole evidence is a result, because it refutes the chain.
+    One beside a missed fault is not, because the verdict names only the worse of the two and the fault was still not there.
     """
-    return doc["verdict"] in ("HARNESS_ERROR", "NOT_EXERCISED") or bool(doc["checks"].get("evidence_missing", True))
+    return bool(doc.get("harness_errors") or doc.get("not_exercised")) or bool(doc["checks"].get("evidence_missing", True))
 
 
 if __name__ == "__main__":

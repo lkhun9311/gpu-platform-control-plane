@@ -116,10 +116,13 @@ def compare(cell):
                 amount += sum(cost)
                 if got in ("missing", "unknown") and all(c[:2] == (0, 0) for c in charged):
                     lost.append(rid)
-                elif got != "exact" or charged != [(*tokens, *cost)]:
-                    problems.append("A2 %s: proven at %s/%s, platform %s, charged %s" % (rid, *tokens, got, charged))
+                elif got != "exact" or (row["input_tokens"], row["output_tokens"]) != tokens or charged != [(*tokens, *cost)] \
+                        or mine[0]["model"] != row["model"]:
+                    problems.append("A2 %s: proven at %s/%s, platform %s at %s/%s, charged %s"
+                                    % (rid, *tokens, got, row["input_tokens"], row["output_tokens"], charged))
             elif q["class"] == "unknown":
-                if got not in ("unknown", "missing") or any(any(c) for c in charged):
+                if got not in ("unknown", "missing") or any(any(c) for c in charged) \
+                        or (row and (row["input_tokens"] or row["output_tokens"])):
                     problems.append("A3 %s: no count is proven (%s), platform %s, charged %s" % (rid, q["ending"], got, charged))
             elif got not in ("refused", "free") or any(any(c) for c in charged):
                 problems.append("A4 %s: refused, platform %s, charged %s" % (rid, got, charged))

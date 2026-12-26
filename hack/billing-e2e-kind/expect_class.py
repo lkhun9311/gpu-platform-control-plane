@@ -49,8 +49,9 @@ def read_stream(text):
     content, usage, error, done, finish = 0, None, False, False, None
     for data in events(text):
         if data == "[DONE]":
+            # The stream is over for every client here, so a count after it was never part of the answer.
             done = True
-            continue
+            break
         try:
             obj = json.loads(data)
         except ValueError:

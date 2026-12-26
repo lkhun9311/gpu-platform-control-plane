@@ -40,6 +40,7 @@ class ExpectTest(unittest.TestCase):
         self.assertEqual(cls(cells.CHUNK + USAGE + DONE), "exact")
         self.assertEqual(cls(cells.CHUNK + USAGE), "unknown", "a count with no end after it may be a running one")
         self.assertEqual(cls(cells.CHUNK + DONE), "unknown")
+        self.assertEqual(cls(cells.CHUNK + DONE + USAGE), "unknown", "the count came after the end")
         self.assertEqual(cls(RUNNING + cells.CHUNK + DONE), "unknown", "content came after the last count")
         self.assertEqual(cls(cells.CHUNK + 'data: {"choices":[],"usage":{"prompt_tokens":3}}\n\n' + DONE), "unknown")
         self.assertEqual(cls(cells.CHUNK + 'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":true}}\n\n' + DONE), "unknown")
@@ -154,6 +155,17 @@ class CompareTest(unittest.TestCase):
 
     def test_an_exact_count_billed_wrong_disagrees(self):
         self.assertSays(cells.aborted(tokens=(30, 181)), "DISAGREES", "proven at 30/180")
+
+    def test_a_row_that_differs_from_its_right_line_disagrees(self):
+        c = cells.aborted()
+        c.ctl[0]["output_tokens"] = 181
+        self.assertSays(c, "DISAGREES", "platform exact at 30/181")
+        c = cells.aborted()
+        c.lines[0]["model"] = "another"
+        self.assertSays(c, "DISAGREES", "A2")
+        c = cells.errored()
+        c.ctl[0]["output_tokens"] = 7
+        self.assertSays(c, "DISAGREES", "A3")
 
     def test_an_exact_count_priced_wrong_disagrees(self):
         c = cells.aborted()

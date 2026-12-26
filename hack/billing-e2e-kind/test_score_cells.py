@@ -209,6 +209,8 @@ def mixed(final=False):
     c.served(0, 10, 20)
     c.served(1, 0, 0, done=False, outcome="cut_short", accuracy="estimated", cut="client_gone")
     c.served(2, 0, 0, outcome="refused", accuracy="unknown", body="", status=404)
+    # No price table lists the model a refused caller asked for.
+    c.ctl[2]["model"] = c.lines[2]["model"] = MODEL + "-not-served"
     c.fault = {"caught_at_first_launch": False, "cut_streams": 1, "finished_requests": 1, "refused_requests": 1,
                "streams_in_flight_at_fault": 1}
     if not final:
@@ -320,6 +322,17 @@ class ScoreCellsTest(unittest.TestCase):
         c.ctl[2]["outcome"] = c.lines[2]["outcome"] = "failed"
         self.assertVerdict(c, "FAIL", "refused and recorded failed")
 
+    def test_a_refusal_with_a_charge_and_no_price_fails(self):
+        for key, v in (("input_tokens", 1), ("output_usd", D("0.000001"))):
+            c = mixed()
+            c.lines[2][key] = v
+            self.assertVerdict(c, "FAIL", "a refused request billed")
+
+    def test_a_served_line_with_no_price_fails(self):
+        c = mixed()
+        c.ctl[0]["model"] = c.lines[0]["model"] = "unpriced"
+        self.assertVerdict(c, "FAIL", "no price for unpriced")
+
     def test_a_late_finished_request_billed_another_count_fails(self):
         c = mixed()
         c.ctl[0]["output_tokens"] = c.lines[0]["output_tokens"] = 21
@@ -347,7 +360,13 @@ class ScoreCellsTest(unittest.TestCase):
         silent, lacking = cut(), cut()
         silent.fault = {"streams_in_flight_at_fault": 1}
         lacking.drop = ["prices.json"]
-        for c, want in ((cut(), 0), (cut(final=True), 0), (silent, 3), (cut(done=True), 3), (lacking, 3)):
+        # A missed fault that also leaves the invoice in the wrong state scores FAIL, and the fault was missed all the same.
+        both = mixed(final=True)
+        both.fault["streams_in_flight_at_fault"] = 0
+        self.assertEqual(self.verdict(both)[0], "FAIL")
+        early = mixed(final=True)
+        early.fault["caught_at_first_launch"] = True
+        for c, want in ((cut(), 0), (cut(final=True), 0), (silent, 3), (cut(done=True), 3), (lacking, 3), (both, 3), (early, 3)):
             with tempfile.TemporaryDirectory() as root:
                 p = subprocess.run([sys.executable, score_cells.__file__, "--cell", c.save(root)], capture_output=True)
                 self.assertEqual(p.returncode, want, p.stdout + p.stderr)
