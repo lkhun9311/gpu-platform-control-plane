@@ -276,6 +276,9 @@ class Study:
         add(2, slow <= RUN_S and apart >= RUN_SHORTER_S, f"the first step came after at most {slow:.1f} s with reclaim, and the medians are {apart:.1f} s apart")
 
         def free(c):
+            # A device that was never given back is measured as never free, and is not a missing measurement.
+            if not c.reclaimed:
+                return float("inf")
             r = c.reclaim_latency()
             return r and r[1]
 

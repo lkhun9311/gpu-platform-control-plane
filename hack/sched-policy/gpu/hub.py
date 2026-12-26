@@ -34,6 +34,7 @@ class Hub:
     def __init__(self, data):
         self.data, self.lock = data, threading.Lock()
         self.jobs, self.going, self.cell = {}, set(), None
+        self.fake_slots = {}  # (node, slot) -> pod
         for d in ("events", "dcgm", "ckpt"):
             os.makedirs(os.path.join(data, d), exist_ok=True)
 
@@ -81,16 +82,20 @@ class Hub:
         with self.lock:
             live = sorted((s["pod"], s.get("node", "n")) for s in self.jobs.get(self.cell, {}).values()
                           if s.get("event") not in ("stopped", "done") and time.time() - s["heard"] < 3)
-        slots = {}
-        for pod, node in live:
-            slot = slots[node] = slots.get(node, -1) + 1
+            # A Pod keeps its device until it ends, as on a real node, whoever else on the node ends before it.
+            self.fake_slots = {k: p for k, p in self.fake_slots.items() if (p, k[0]) in live}
+            for pod, node in live:
+                if pod not in self.fake_slots.values():
+                    self.fake_slots[next((node, i) for i in range(len(live)) if (node, i) not in self.fake_slots)] = pod
+            slots = dict(self.fake_slots)
+        for (node, slot), pod in sorted(slots.items()):
             ns = "tenant-y" if pod.startswith("o") else "tenant-x"
             labels = (f'gpu="{slot}",UUID="GPU-FAKE-{node}-{slot}",pci_bus_id="00000000:00:1E.0",device="nvidia{slot}",modelName="FAKE",'
                       f'Hostname="{node}",container="train",namespace="{ns}",pod="{pod}"')
             out += [f"DCGM_FI_DEV_GPU_UTIL{{{labels}}} 90", f"DCGM_FI_DEV_FB_USED{{{labels}}} 1000"]
         # Devices nobody holds still report, as a real idle card does, or a freed one would look like a lost series.
         for node in {s.get("node", "n") for s in self.jobs.get(self.cell, {}).values()}:
-            for slot in range(slots.get(node, -1) + 1, int(os.environ.get("FAKE_CARDS", "1"))):
+            for slot in (i for i in range(int(os.environ.get("FAKE_CARDS", "1"))) if (node, i) not in slots):
                 labels = f'gpu="{slot}",UUID="GPU-FAKE-{node}-{slot}",pci_bus_id="00000000:00:1E.0",device="nvidia{slot}",modelName="FAKE",Hostname="{node}"'
                 out += [f"DCGM_FI_DEV_GPU_UTIL{{{labels}}} 0", f"DCGM_FI_DEV_FB_USED{{{labels}}} 0"]
         return "\n".join(out) + "\n"

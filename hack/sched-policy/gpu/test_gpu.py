@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -400,6 +401,18 @@ class Whole(Temp):
         self.assertIn("r2-any-off is missing", out)
         self.assertNotIn("prediction", out)
 
+    def test_a_reclaim_that_never_came_refutes_and_is_no_missing_measurement(self):
+        def kept(made, rep, name):
+            if (rep, name) == (1, "any-off"):
+                other = Made("never-off", rep)
+                made.watch, made.events, made.dcgm, made.held = other.watch, other.events, other.dcgm, other.held
+                made.head.update(request=other.request, request_done=other.request + 0.2)
+        code, out = self.study(change=kept)
+        self.assertEqual(code, 1, out)
+        for n in (1, 3, 4):
+            self.assertIn(f"prediction {n}: REFUTED", out)
+        self.assertNotIn("NOT MEASURED", out)
+
     def test_an_unread_use_is_not_a_refutation(self):
         def blind(made, rep, name):
             if name == "any-off" and rep == 1:
@@ -579,6 +592,20 @@ class Hub(Temp):
         got = usage.parse(self.ask("GET", "/fake/metrics")[0].decode())
         self.assertEqual({d["pod"] for d in got.values()}, {None})
         self.assertLess(abs(json.loads(self.ask("GET", "/clock")[0])["t"] - time.time()), 1)
+
+    def test_a_made_up_device_stays_with_its_pod_when_a_neighbour_ends(self):
+        os.environ["FAKE_CARDS"] = "2"
+        self.addCleanup(os.environ.pop, "FAKE_CARDS")
+        self.hub.cell = "c"
+        jobs = self.hub.jobs["c"] = {j: {"pod": j + "-x", "node": "n", "event": "step", "heard": time.time()} for j in ("b0", "b1")}
+        def device():
+            return re.search(r'UTIL{gpu="(\d)".*pod="b1-x"', self.hub.fake_metrics()).group(1)
+        before = device()
+        jobs["b0"]["event"] = "stopped"
+        self.assertEqual(device(), before)
+        jobs["o0"] = {"pod": "o0-x", "node": "n", "event": "step", "heard": time.time()}
+        self.assertEqual(device(), before)
+        self.assertEqual(self.hub.fake_metrics().count("pod="), 4)
 
 
 if __name__ == "__main__":
