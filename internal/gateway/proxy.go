@@ -36,6 +36,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 )
 
 // maxBodyBytes caps how much of a request body readRequestMeta will buffer.
@@ -765,6 +767,10 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		if errors.As(err, &ne) && ne.Timeout() {
 			code = http.StatusGatewayTimeout
 		}
+		tlsCode := enginetls.ErrorCode(err)
+		if gatewayCertificateFailed(tlsCode) {
+			code = http.StatusServiceUnavailable
+		}
 		onErr(code, err)
 		// The error goes to the LOG; the client gets a fixed sentence.
 		//
@@ -778,6 +784,10 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		// and the detail an operator needs is in the log beside the request id.
 		log.FromContext(r.Context()).Error(err, "upstream request failed",
 			"code", code, "backend", target.Host, "path", r.URL.Path)
+		if tlsCode != "" {
+			writeJSONErrorCode(w, code, tlsCode, publicUpstreamMessage(code))
+			return
+		}
 		writeJSONError(w, code, publicUpstreamMessage(code))
 	}
 

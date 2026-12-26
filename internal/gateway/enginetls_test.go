@@ -1,0 +1,206 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls/enginetlstest"
+)
+
+// The whole request path against the real proxy, over real handshakes.
+// A cluster's DNS is played by a table from Service names to listeners, for both of the gateway's transports.
+var _ = Describe("an engine behind mutual TLS", func() {
+	const body = `{"model":"` + testModel + `","messages":[{"role":"user","content":"hello"}],"max_tokens":3}`
+	var ca *enginetlstest.CA
+	var hosts map[string]string
+	BeforeEach(func() {
+		ca, hosts = enginetlstest.NewCA(GinkgoTB()), map[string]string{}
+	})
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, hosts[host])
+	}
+	host := func(name string) string { return name + "." + testTenantNS + ".svc" }
+	// proxied puts the real proxy, with a certificate for name, in front of engine.
+	proxied := func(leaf enginetlstest.Leaf, engine *fakeEngine) string {
+		GinkgoHelper()
+		l, err := enginetls.Open(ca.Dir(leaf))
+		Expect(err).NotTo(HaveOccurred())
+		p := enginetls.NewProxy(l, &url.URL{Scheme: "http", Host: engine.addr})
+		p.ErrorLog = log.New(GinkgoWriter, "", 0)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); _ = p.Serve(ctx, ln, time.Second) }()
+		DeferCleanup(func() { cancel(); <-done })
+		return ln.Addr().String()
+	}
+	deployment := func(name string, age time.Duration, transport string) *platformv1.InferenceDeployment {
+		d := newInfD(name, testTenantNS, testModel, 8080, time.Now().Add(-age))
+		d.Spec.EngineTransport = transport
+		return d
+	}
+	// gateway is a server whose cluster holds ds, with the client certificate in dir, or none for "".
+	gateway := func(dir string, ds ...client.Object) *Server {
+		GinkgoHelper()
+		s := newAdmissionServer("", tierStandard, AdmissionOff, nil)
+		s.Client = newRouterClient(append(ds,
+			&corev1.Secret{Name: testSecret, Namespace: testGatewayNS, Data: map[string][]byte{testKey: []byte(testTenant)}},
+			&platformv1.GPUQuotaPolicy{Name: "p", Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS,
+				RateLimit: &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 60000, Burst: 1000}}})...)
+		plain := newTransport(0)
+		plain.DialContext = dial
+		s.transportOnce.Do(func() { s.transport = plain })
+		if dir != "" {
+			l, err := enginetls.Open(dir)
+			Expect(err).NotTo(HaveOccurred())
+			s.UseEngineTLS(enginetls.NewTransport(l, plain))
+		}
+		return s
+	}
+	send := func(s *Server) (int, string) {
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(body))
+		return rr.Code, rr.Body.String()
+	}
+	codeOf := func(body string) string {
+		GinkgoHelper()
+		var e errorBody
+		Expect(json.Unmarshal([]byte(body), &e)).To(Succeed(), body)
+		return e.Error.Code
+	}
+
+	// Mutation that turns this red: build every backend's URL with http.
+	It("is served through its proxy, and a deployment without it in the clear as before", func() {
+		engine := startEngine("behind-the-proxy")
+		hosts[host("chat")] = proxied(enginetlstest.Engine("chat", testTenantNS), engine)
+		s := gateway(ca.Dir(enginetlstest.Gateway()), deployment("chat", 0, platformv1.EngineTransportMTLS))
+		code, got := send(s)
+		Expect(code).To(Equal(http.StatusOK), got)
+		Expect(got).To(Equal("behind-the-proxy"))
+		Expect(engine.hits()).To(HaveLen(1))
+		Expect(engine.hits()[0].auth).To(BeEmpty())
+
+		hosts[host("chat")] = engine.addr
+		code, got = send(gateway("", deployment("chat", 0, "")))
+		Expect(code).To(Equal(http.StatusOK), got)
+	})
+
+	// The status outlives the spec, because the engines that expect TLS outlive it as well.
+	// Mutations that turn this red: read the spec alone, or the status alone.
+	DescribeTable("is reached over TLS while either the spec or the status says so", func(spec, status, want string) {
+		d := deployment("chat", 0, spec)
+		d.Status.EngineTransport = status
+		s := gateway("", d)
+		refs, err := s.backendsFor(context.Background(), &platformv1.GPUQuotaPolicy{Spec: platformv1.GPUQuotaPolicySpec{TargetNamespace: testTenantNS}}, testModel)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(refs[0].URL.Scheme).To(Equal(want))
+	},
+		Entry("asked for and not in force yet", platformv1.EngineTransportMTLS, platformv1.EngineTransportHTTP, schemeTLS),
+		Entry("in force", platformv1.EngineTransportMTLS, platformv1.EngineTransportMTLS, schemeTLS),
+		Entry("turned off and still in force", platformv1.EngineTransportHTTP, platformv1.EngineTransportMTLS, schemeTLS),
+		Entry("off", platformv1.EngineTransportHTTP, platformv1.EngineTransportHTTP, schemePlain),
+		Entry("never named", "", "", schemePlain),
+	)
+
+	// Every engine here would answer a plain request, so a gateway that fell back to one would be seen.
+	// Mutations that turn this red: send an https request on the plain transport when there is no certificate, use an expired one, and leave the TLS code out of the answer.
+	DescribeTable("refuses by name and never in the clear", func(dir func() string, leaf enginetlstest.Leaf, behindTLS bool, status int, code string) {
+		engine := startEngine("engine")
+		hosts[host("chat")] = engine.addr
+		if behindTLS {
+			hosts[host("chat")] = proxied(leaf, engine)
+		}
+		got, answer := send(gateway(dir(), deployment("chat", 0, platformv1.EngineTransportMTLS)))
+		Expect(got).To(Equal(status), answer)
+		Expect(codeOf(answer)).To(Equal(code))
+		Expect(engine.hits()).To(BeEmpty())
+	},
+		Entry("a gateway without a certificate", func() string { return "" }, enginetlstest.Engine("chat", testTenantNS), true,
+			http.StatusServiceUnavailable, enginetls.CodeNotConfigured),
+		Entry("a gateway whose certificate has expired", func() string {
+			g := enginetlstest.Gateway()
+			g.Expired = true
+			return ca.Dir(g)
+		}, enginetlstest.Engine("chat", testTenantNS), true, http.StatusServiceUnavailable, enginetls.CodeCertificateExpired),
+		Entry("an engine still without TLS", func() string { return ca.Dir(enginetlstest.Gateway()) }, enginetlstest.Leaf{}, false,
+			http.StatusBadGateway, enginetls.CodeHandshakeFailed),
+		Entry("another tenant's engine", func() string { return ca.Dir(enginetlstest.Gateway()) }, enginetlstest.Engine("chat", "nlp"), true,
+			http.StatusBadGateway, enginetls.CodeHandshakeFailed),
+	)
+
+	// Whoever can make the first deployment unreachable could otherwise have the prompt sent in the clear to the second.
+	// Mutation that turns this red: let fallbackTransport enter a plain fallback behind an encrypted head.
+	It("falls back to another encrypted deployment and not to a plain one", func() {
+		gone, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		hosts[host("first")] = gone.Addr().String()
+		Expect(gone.Close()).To(Succeed())
+		spare := startEngine("spare")
+		hosts[host("second")] = spare.addr
+		dir := ca.Dir(enginetlstest.Gateway())
+		first := func() *platformv1.InferenceDeployment {
+			return deployment("first", time.Hour, platformv1.EngineTransportMTLS)
+		}
+
+		code, got := send(gateway(dir, first(), deployment("second", 0, "")))
+		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(spare.hits()).To(BeEmpty())
+
+		hosts[host("second")] = proxied(enginetlstest.Engine("second", testTenantNS), spare)
+		code, got = send(gateway(dir, first(), deployment("second", 0, platformv1.EngineTransportMTLS)))
+		Expect(code).To(Equal(http.StatusOK), got)
+		Expect(got).To(Equal("spare"))
+	})
+
+	// The CRD refuses the two together, and an object from before that rule must not have its prompt sent to an address in the clear.
+	// Mutation that turns this red: build a picked address's URL with http.
+	It("is not sent to a picked address in the clear", func() {
+		pl := placement{targets: []*BackendRef{{URL: &url.URL{Scheme: schemeTLS, Host: host("chat")}}}, pick: &pick{}}
+		Expect(pl.urls()[0].Scheme).To(Equal(schemeTLS))
+	})
+
+	// kv-aware admission reads an engine's metrics from its serving port.
+	// Mutation that turns this red: leave the scraper on its own plain client.
+	It("answers the gateway's metrics scrapes with the same certificate", func() {
+		engine := startEngine("engine")
+		engine.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc 0.5\n# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting 3\n")
+		}
+		hosts[host("chat")] = proxied(enginetlstest.Engine("chat", testTenantNS), engine)
+		ref := BackendRef{Namespace: testTenantNS, Name: "chat", URL: &url.URL{Scheme: schemeTLS, Host: host("chat") + ":8080"}}
+		cfg := KVAwareConfig{HTTPTimeout: 5 * time.Second}
+		_, err := newBackendScraper(ref, cfg.toScraperConfig()).scrape(context.Background())
+		Expect(enginetls.ErrorCode(err)).To(Equal(enginetls.CodeNotConfigured))
+		cfg.EngineTLS = gateway(ca.Dir(enginetlstest.Gateway())).engineTLS
+		sample, err := newBackendScraper(ref, cfg.toScraperConfig()).scrape(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sample.Waiting).To(BeEquivalentTo(3))
+	})
+
+	It("stops a gateway whose certificate directory is empty", func() {
+		_, err := OpenEngineTLS(GinkgoT().TempDir())
+		Expect(enginetls.ErrorCode(err)).To(Equal(enginetls.CodeCertificateMissing))
+		none, err := OpenEngineTLS("")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(none).To(BeNil())
+	})
+})

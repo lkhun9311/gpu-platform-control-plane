@@ -287,6 +287,18 @@ spec:
                 x-kubernetes-validations:
                 - message: spec.engine names exactly one of vllm and triton
                   rule: has(self.vllm) != has(self.triton)
+              engineTransport:
+                description: |-
+                  engineTransport is how the gateway reaches this deployment's engines: HTTP or MTLS.
+                  Absent is HTTP, which is unencrypted and proves nothing about the caller.
+                  MTLS puts the platform's proxy in front of each engine: it serves the engine's certificate and accepts only the gateway's, and the engine listens on the loopback address alone.
+                  The engine is started with --host=127.0.0.1, and one that listens on every address anyway does not start, because the proxy already holds the port.
+                  From the moment it is set the gateway sends this deployment nothing over plain HTTP, so requests are refused until an engine with the proxy is ready.
+                  It needs an operator started with --engine-mtls-issuer and --engine-proxy-image, and a gateway started with --engine-tls-dir.
+                enum:
+                - HTTP
+                - MTLS
+                type: string
               gpuClass:
                 description: |-
                   gpuClass is the illustrative GPU class (e.g. "l40s").
@@ -533,6 +545,24 @@ spec:
                 Triton''s vLLM backend exports neither'
               rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.endpointSelection)
                 || self.endpointSelection != ''Delegated'''
+            - message: 'engineTransport MTLS refuses backend KServe: KServe owns the
+                predictor''s Pod, and this controller cannot put the proxy that terminates
+                TLS into it'
+              rule: '!has(self.engineTransport) || self.engineTransport != ''MTLS''
+                || !has(self.backend) || self.backend != ''KServe'''
+            - message: 'engineTransport MTLS refuses endpointSelection Delegated:
+                the endpoint picker reads each engine''s metrics on the serving port,
+                and it has no client certificate'
+              rule: '!has(self.engineTransport) || self.engineTransport != ''MTLS''
+                || !has(self.endpointSelection) || self.endpointSelection != ''Delegated'''
+            - message: 'engineTransport MTLS refuses engine.triton: nobody has reviewed
+                the Triton flags that keep its server on the loopback address'
+              rule: '!has(self.engineTransport) || self.engineTransport != ''MTLS''
+                || !has(self.engine) || !has(self.engine.triton)'
+            - message: 'engineTransport MTLS refuses port 18081: the proxy beside
+                the engine answers probes and metrics there'
+              rule: '!has(self.engineTransport) || self.engineTransport != ''MTLS''
+                || !has(self.port) || self.port != 18081'
           status:
             description: status defines the observed state of InferenceDeployment
             properties:
@@ -679,6 +709,15 @@ spec:
                 description: |-
                   engineServiceUID is the UID of the serving Service this controller owns, recorded while endpointSelection is Delegated.
                   The gateway takes a picked address for an engine of this deployment only when it is behind that very Service.
+                type: string
+              engineTransport:
+                description: |-
+                  engineTransport is the transport the serving engines run with, which is not always the one asked for.
+                  It changes only once every engine has it, and the gateway uses TLS while either this or the spec says MTLS.
+                  Absent before the first rollout and on the KServe backend, where it is HTTP.
+                enum:
+                - HTTP
+                - MTLS
                 type: string
               lastTransitionTime:
                 description: lastTransitionTime is the time the phase last changed.

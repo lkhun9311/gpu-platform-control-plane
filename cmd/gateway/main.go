@@ -182,6 +182,8 @@ func main() {
 		shutdownLinger time.Duration
 		// endpointPickerCAFile is empty by default, because the pickers rendered today sign their own certificates.
 		endpointPickerCAFile string
+		// engineTLSDir is empty by default, and empty refuses every request to an engine that requires mutual TLS.
+		engineTLSDir string
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -334,6 +336,9 @@ func main() {
 	flag.StringVar(&endpointPickerCAFile, "endpoint-picker-ca-file", "",
 		"PEM file of the CA that signs the endpoint pickers' certificates, each for the name <picker>.<namespace>.svc. "+
 			"Empty accepts any certificate, which is all the pickers the operator renders today can offer: they sign their own.")
+	flag.StringVar(&engineTLSDir, "engine-tls-dir", "",
+		"directory with tls.crt, tls.key and ca.crt, the client certificate for engines whose InferenceDeployment sets engineTransport MTLS "+
+			"(config/gateway-engine-mtls mounts it). Read again as it is renewed. Empty answers requests to such engines 503 engine_tls_not_configured.")
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
@@ -372,6 +377,12 @@ func main() {
 	// Resolve the flag to an Admitter before touching the cache or apiserver, so a bad flag fails
 	// fast rather than after the gateway has already started reading Kubernetes.
 	admissionMode := gateway.AdmissionMode(admissionModeFlag)
+	// Before the admitter, whose scrapes reach the engines too.
+	engineTLS, err := gateway.OpenEngineTLS(engineTLSDir)
+	if err != nil {
+		log.Error(err, "engine certificates", "dir", engineTLSDir)
+		os.Exit(1)
+	}
 	admitter, stopAdmitter, err := newAdmitter(admissionMode, admitterFlags{
 		staticRate:         admissionStaticRate,
 		staticBurst:        admissionStaticBurst,
@@ -391,6 +402,7 @@ func main() {
 			IdleTimeout:    admissionKVIdleTimeout,
 			HTTPTimeout:    admissionKVScrapeTimeout,
 			LongThreshold:  admissionLongThreshold,
+			EngineTLS:      engineTLS,
 		},
 	})
 	if err != nil {
@@ -432,6 +444,7 @@ func main() {
 		APIKeySecret:            apiKeySecret,
 		TrustClientTraceContext: trustClientTraceContext,
 	}
+	s.UseEngineTLS(engineTLS)
 	if err := s.SetRoutingConfig(routing); err != nil {
 		log.Error(err, "configure routing")
 		os.Exit(1)

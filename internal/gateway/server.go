@@ -37,6 +37,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -178,6 +179,8 @@ type Server struct {
 	// Construction is deferred rather than done at assembly because responseHeaderTimeout is set on the struct after it is built (production leaves it zero, tests shorten it), and a Transport built too early would capture the wrong bound.
 	transport     http.RoundTripper
 	transportOnce sync.Once
+	// engineTLS reaches the engines that require mutual TLS; nil refuses every request to one.
+	engineTLS *enginetls.Transport
 	// routingConfig sizes the routing policies' state, and router is built from it on first use, so a gateway whose
 	// backends name no policy never builds one.
 	routingConfig RoutingConfig
@@ -218,7 +221,7 @@ func (s *Server) sharedTransport() http.RoundTripper {
 	s.transportOnce.Do(func() {
 		s.transport = newTransport(s.responseHeaderTimeout)
 	})
-	return s.transport
+	return engineRoundTripper{plain: s.transport, encrypted: s.engineTLS}
 }
 
 // markReady marks the gateway ready to serve.

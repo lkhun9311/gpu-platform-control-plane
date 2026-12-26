@@ -261,7 +261,8 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	for _, d := range sorted {
 		port := servingPort(d)
 		// The controller names the Service after the InferenceDeployment in the same namespace, so the in-cluster address is http://<name>.<namespace>.svc:<port>.
-		u, err := url.Parse(fmt.Sprintf("http://%s.%s.svc:%d", d.Name, d.Namespace, port))
+		// Under mutual TLS the same name is what the engine's certificate has to carry.
+		u, err := url.Parse(fmt.Sprintf("%s://%s.%s.svc:%d", engineScheme(d), d.Name, d.Namespace, port))
 		if err != nil {
 			return nil, fmt.Errorf("parse backend url: %w", err)
 		}

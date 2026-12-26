@@ -598,7 +598,8 @@ func (pl placement) abandon() {
 // urls are the addresses the attempt loop may dial: the picked Pod and nothing else, or each target's Service.
 func (pl placement) urls() []*url.URL {
 	if pl.pick != nil {
-		return []*url.URL{{Scheme: "http", Host: pl.pick.addr.String()}}
+		// The CRD refuses a picker beside mutual TLS; one admitted before that rule fails its handshake here, because no certificate names an address.
+		return []*url.URL{{Scheme: pl.targets[0].URL.Scheme, Host: pl.pick.addr.String()}}
 	}
 	out := make([]*url.URL, 0, len(pl.targets))
 	for _, t := range pl.targets {
@@ -613,7 +614,7 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 		if len(pl.targets) < 2 {
 			return s.sharedTransport()
 		}
-		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, enter: func(host string) bool {
+		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, encrypted: pl.targets[0].URL.Scheme == schemeTLS, enter: func(host string) bool {
 			for _, t := range pl.targets[1:] {
 				if t.URL.Host == host {
 					return s.delegationNow(ctx, t) != delegationInForce
@@ -642,10 +643,15 @@ type fallbackTransport struct {
 	base  http.RoundTripper
 	head  string
 	enter func(host string) bool
+	// encrypted says the head is reached over mutual TLS.
+	encrypted bool
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.encrypted && req.URL.Scheme != schemeTLS {
+		return nil, errFallbackPlain
+	}
 	if req.URL.Host != t.head && !t.enter(req.URL.Host) {
 		return nil, errFallbackDelegated
 	}
