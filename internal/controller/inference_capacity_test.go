@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -126,8 +125,12 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 	}
 	inTime, tooLong := engine(9*time.Minute, corev1.ConditionFalse), engine(deadline, corev1.ConditionFalse)
 	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-deadline))}
-	unplaced.UID = "unplaced"
-	bound := corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-time.Hour)), Spec: corev1.PodSpec{NodeName: "a"}}
+	refused := *unplaced.DeepCopy()
+	refused.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
+	let := *unplaced.DeepCopy()
+	let.UID = "let"
+	let.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonSchedulingGated}}
+	bound := corev1.Pod{UID: "bound", CreationTimestamp: metav1.NewTime(now.Add(-time.Hour)), Spec: corev1.PodSpec{NodeName: "a"}}
 	justMade := corev1.Pod{CreationTimestamp: metav1.NewTime(now)}
 	refusal := &capacityBlock{proven: true}
 	pods := func(p ...corev1.Pod) []corev1.Pod { return p }
@@ -136,9 +139,9 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 		block  *capacityBlock
 		create bool
 		target int32
-		// admitted is how long ago Kueue let the engine without a place through; zero when it never held it.
-		admitted time.Duration
-		failed   bool
+		// seen is how long ago an engine whose Pod has no time for it was first seen as it is; zero when this is the first look.
+		seen   time.Duration
+		failed bool
 	}{
 		// return false with no engine
 		"no engine and no refusal": {nil, nil, false, 1, 0, true},
@@ -157,27 +160,31 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 		// drop the createRefused case
 		"just Ready, another refused otherwise": {pods(engine(time.Minute, corev1.ConditionTrue)), nil, true, 2, 0, true},
 		// ask for the createRefused case after the block's
-		"one without room, another refused otherwise": {pods(unplaced), refusal, true, 2, 0, true},
+		"one without room, another refused otherwise": {pods(refused), refusal, true, 2, 0, true},
 		// call every engine that is not Ready overdue
 		"starting in time": {pods(inTime), nil, false, 1, 0, false},
 		// drop the overdue case
 		"starting too long": {pods(tooLong), nil, false, 1, 0, true},
 		// take the creation time where the condition has none yet
 		"on a node, the condition still to come": {pods(bound), nil, false, 1, 0, false},
-		// look at the engines without a place before the refusal
-		"refused": {pods(unplaced), refusal, false, 1, 0, false},
+		// call every overdue engine without a place a failure
+		"refused": {pods(refused), refusal, false, 1, 0, false},
 		// let an engine within its deadline excuse one without a place too long
 		"without a place too long, another in time": {pods(unplaced, inTime), nil, false, 2, 0, true},
-		// leave letThrough out
-		"let through by Kueue late": {pods(unplaced), nil, false, 1, time.Second, false},
-		// let an engine through without end
-		"let through by Kueue too long ago": {pods(unplaced), nil, false, 1, deadline, true},
+		// count a let-through engine from its creation
+		"let through, first look": {pods(let), nil, false, 1, 0, false},
+		// forget the first sight, and start again at each look
+		"let through too long ago": {pods(let), nil, false, 1, deadline, true},
+		// forget the first sight, and start again at each look
+		"on a node too long, the condition never came": {pods(bound), nil, false, 1, deadline, true},
+		// let one engine's refusal explain another
+		"refused, another without a place too long": {pods(refused, unplaced), refusal, false, 2, 0, true},
 		// judge an engine without a place whatever its age
 		"just made": {pods(justMade), nil, false, 1, 0, false},
 		// let a refusal excuse one that is overdue
-		"refused and starting too long": {pods(tooLong, unplaced), refusal, false, 2, 0, true},
+		"refused and starting too long": {pods(tooLong, refused), refusal, false, 2, 0, true},
 		// let a refusal condemn one that is in time
-		"refused and starting in time": {pods(inTime, unplaced), refusal, false, 2, 0, false},
+		"refused and starting in time": {pods(inTime, refused), refusal, false, 2, 0, false},
 		// let one in time excuse one that is overdue
 		"starting in time and too long": {pods(inTime, tooLong), nil, false, 2, 0, true},
 		// let a Ready engine excuse one that is overdue
@@ -186,8 +193,8 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 		"Ready and starting in time": {pods(inTime, ready), nil, false, 2, 0, false},
 	} {
 		ro := &engineRollout{at: now, fresh: c.fresh, block: c.block, createRefused: c.create}
-		if c.admitted > 0 {
-			ro.letThrough = map[types.UID]time.Time{unplaced.UID: now.Add(-c.admitted)}
+		if c.seen > 0 {
+			ro.seen = map[string]time.Time{"let/let-through": now.Add(-c.seen), "bound/placed": now.Add(-c.seen)}
 		}
 		if got := ro.candidateFailed(c.target, deadline); got != c.failed {
 			t.Errorf("%s: failed = %v, want %v", name, got, c.failed)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -74,8 +75,8 @@ type engineRollout struct {
 	block *capacityBlock
 	// createRefused is true while a new engine cannot be made for a reason that is not a quota, such as an admission webhook's.
 	createRefused bool
-	// letThrough is when the gate of an engine that has no place yet went, by the Pod's UID.
-	letThrough map[types.UID]time.Time
+	// seen is when each state unrecordedState names was first seen.
+	seen map[string]time.Time
 }
 
 // observeRollout reads the engines of infd's Deployment before it is synced, or returns nil when infd renders no engine.
@@ -147,7 +148,14 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	if ro.block != nil {
 		ro.block.message = clipMessage(ro.block.message)
 	}
-	return ro, r.readLetThrough(ctx, ro)
+	var states []string
+	for i := range ro.fresh {
+		if s := unrecordedState(&ro.fresh[i]); s != "" {
+			states = append(states, s)
+		}
+	}
+	ro.seen = r.clocks.keep(client.ObjectKeyFromObject(infd), states, ro.at)
+	return ro, nil
 }
 
 // createFailure is why the ReplicaSet cannot make an engine, or nil when it can.
@@ -183,30 +191,12 @@ func clipMessage(s string) string {
 func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) *capacityBlock {
 	var first *capacityBlock
 	add := func(b *capacityBlock) {
-		if first == nil || b.since.Before(first.since) {
+		if b != nil && (first == nil || b.since.Before(first.since)) {
 			first = b
 		}
 	}
 	for i := range fresh {
-		p := &fresh[i]
-		if p.Spec.NodeName != "" {
-			continue
-		}
-		if slices.ContainsFunc(p.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return strings.HasPrefix(g.Name, kueueGatePrefix) }) {
-			if since := p.CreationTimestamp.Time; now.Sub(since) >= quotaGateSettle {
-				add(&capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since, pod: p,
-					message: "Kueue has not admitted the new engine"})
-			}
-			continue
-		}
-		if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
-			reason := capacityReasonUnschedulable
-			if strings.Contains(c.Message, "Insufficient "+string(nvidiaGPUResource)) {
-				reason = capacityReasonNoSpareGPU
-			}
-			add(&capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time,
-				message: "the scheduler finds no place for the new engine: " + c.Message})
-		}
+		add(refusalOf(&fresh[i], now))
 	}
 	if c := createFailure(making); c != nil && isQuotaRefusal(c) {
 		add(&capacityBlock{reason: capacityReasonQuotaExceeded, proven: true, since: c.LastTransitionTime.Time,
@@ -215,52 +205,102 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 	return first
 }
 
-// addKueueWord adds what Kueue wrote on the held engine's Workload, so the condition carries Kueue's reason and not a guess at it.
-func (r *InferenceDeploymentReconciler) addKueueWord(ctx context.Context, block *capacityBlock) error {
-	c, err := r.kueueCondition(ctx, block.pod, kueuev1beta1.WorkloadQuotaReserved)
-	if err == nil && c != nil {
-		block.message += ": " + c.Message
+// refusalOf is who refused one engine a place, or nil.
+func refusalOf(p *corev1.Pod, now time.Time) *capacityBlock {
+	if p.Spec.NodeName != "" {
+		return nil
 	}
-	return err
+	if slices.ContainsFunc(p.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return strings.HasPrefix(g.Name, kueueGatePrefix) }) {
+		if since := p.CreationTimestamp.Time; now.Sub(since) >= quotaGateSettle {
+			return &capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since, pod: p,
+				message: "Kueue has not admitted the new engine"}
+		}
+		return nil
+	}
+	c := podCondition(p, corev1.PodScheduled)
+	if c == nil || c.Status != corev1.ConditionFalse || c.Reason != corev1.PodReasonUnschedulable {
+		return nil
+	}
+	reason := capacityReasonUnschedulable
+	if strings.Contains(c.Message, "Insufficient "+string(nvidiaGPUResource)) {
+		reason = capacityReasonNoSpareGPU
+	}
+	return &capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time,
+		message: "the scheduler finds no place for the new engine: " + c.Message}
 }
 
-// readLetThrough records when Kueue admitted each new engine that the scheduler has not looked at since.
-// Its wait for quota must not count against it, and nothing on the Pod says when the gate went.
-func (r *InferenceDeploymentReconciler) readLetThrough(ctx context.Context, ro *engineRollout) error {
-	for i := range ro.fresh {
-		p := &ro.fresh[i]
-		// The API server writes this reason on a gated Pod, and it stays until the scheduler writes its own.
-		if s := podCondition(p, corev1.PodScheduled); p.Spec.NodeName != "" || len(p.Spec.SchedulingGates) > 0 || s == nil || s.Reason != corev1.PodReasonSchedulingGated {
-			continue
-		}
-		c, err := r.kueueCondition(ctx, p, kueuev1beta1.WorkloadAdmitted)
-		if err != nil {
-			return err
-		}
-		if ro.letThrough == nil {
-			ro.letThrough = map[types.UID]time.Time{}
-		}
-		// Without Kueue's time the gate has only just gone, as far as anything here shows.
-		ro.letThrough[p.UID] = ro.at
-		if c != nil && c.Status == metav1.ConditionTrue {
-			ro.letThrough[p.UID] = c.LastTransitionTime.Time
+// addKueueWord adds what Kueue wrote on the held engine's Workload, so the condition carries Kueue's reason and not a guess at it.
+func (r *InferenceDeploymentReconciler) addKueueWord(ctx context.Context, block *capacityBlock) error {
+	var workloads kueuev1beta1.WorkloadList
+	if err := r.apiReader().List(ctx, &workloads, client.InNamespace(block.pod.Namespace)); err != nil {
+		return fmt.Errorf("list the workloads of %s: %w", block.pod.Namespace, err)
+	}
+	for i := range workloads.Items {
+		wl := &workloads.Items[i]
+		if c := meta.FindStatusCondition(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved); c != nil && metav1.IsControlledBy(wl, block.pod) {
+			block.message += ": " + c.Message
 		}
 	}
 	return nil
 }
 
-// kueueCondition is a condition of the Workload Kueue made for one Pod, or nil.
-func (r *InferenceDeploymentReconciler) kueueCondition(ctx context.Context, p *corev1.Pod, kind string) (*metav1.Condition, error) {
-	var workloads kueuev1beta1.WorkloadList
-	if err := r.apiReader().List(ctx, &workloads, client.InNamespace(p.Namespace)); err != nil {
-		return nil, fmt.Errorf("list the workloads of %s: %w", p.Namespace, err)
-	}
-	for i := range workloads.Items {
-		if wl := &workloads.Items[i]; metav1.IsControlledBy(wl, p) {
-			return meta.FindStatusCondition(wl.Status.Conditions, kind), nil
+// engineClocks remembers when an engine was first seen in a state whose beginning the Pod does not record.
+// The first sight is never earlier than the beginning, and it stays put, so the engine is judged in the end.
+// It is lost with the process, and then the deadline starts again, which is the late side.
+type engineClocks struct {
+	mu   sync.Mutex
+	seen map[types.NamespacedName]map[string]time.Time
+}
+
+// keep returns the first sight of each state, now for a new one, and forgets every other state of the deployment.
+func (c *engineClocks) keep(key types.NamespacedName, states []string, now time.Time) map[string]time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := make(map[string]time.Time, len(states))
+	for _, s := range states {
+		at, ok := c.seen[key][s]
+		if !ok {
+			at = now
 		}
+		next[s] = at
 	}
-	return nil, nil
+	if len(next) == 0 {
+		delete(c.seen, key)
+		return next
+	}
+	if c.seen == nil {
+		c.seen = map[types.NamespacedName]map[string]time.Time{}
+	}
+	c.seen[key] = next
+	return next
+}
+
+// unrecordedState names the state of an engine whose beginning the Pod does not record, or is empty.
+func unrecordedState(p *corev1.Pod) string {
+	c := podCondition(p, corev1.PodScheduled)
+	switch {
+	case p.Spec.NodeName != "" && (c == nil || c.Status != corev1.ConditionTrue):
+		// A Pod can carry its node before the condition that has the time.
+		return string(p.UID) + "/placed"
+	case p.Spec.NodeName == "" && len(p.Spec.SchedulingGates) == 0 && c != nil && c.Reason == corev1.PodReasonSchedulingGated:
+		// The API server writes this reason on a gated Pod, and it stays after the gate until the scheduler writes its own.
+		return string(p.UID) + "/let-through"
+	}
+	return ""
+}
+
+// since is when an engine's own deadline began: when it got its place, or without one when it was made or its gate went.
+func (ro *engineRollout) since(p *corev1.Pod) time.Time {
+	if state := unrecordedState(p); state != "" {
+		if at, ok := ro.seen[state]; ok {
+			return at
+		}
+		return ro.at
+	}
+	if p.Spec.NodeName != "" {
+		return podCondition(p, corev1.PodScheduled).LastTransitionTime.Time
+	}
+	return p.CreationTimestamp.Time
 }
 
 // starting reports whether a new engine has a place and is not Ready, and since when the longest-waiting one has had it.
@@ -272,7 +312,7 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 		if p.Spec.NodeName == "" || podReady(p) {
 			continue
 		}
-		if at := ro.placedAt(p); !found || at.Before(since) {
+		if at := ro.since(p); !found || at.Before(since) {
 			since, found = at, true
 		}
 	}
@@ -286,20 +326,15 @@ func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) b
 	ready, inTime, waitedOut := int32(0), false, false
 	for i := range ro.fresh {
 		p := &ro.fresh[i]
-		since := p.CreationTimestamp.Time
-		if p.Spec.NodeName != "" {
-			since = ro.placedAt(p)
-		} else if at, ok := ro.letThrough[p.UID]; ok {
-			since = at
-		}
-		overdue := ro.at.Sub(since) >= deadline
+		overdue := ro.at.Sub(ro.since(p)) >= deadline
 		switch {
 		case podReady(p):
 			ready++
 		case overdue && p.Spec.NodeName != "":
 			// It had its place for the whole deadline, so nothing the others do explains it.
 			return true
-		case overdue:
+		case overdue && refusalOf(p, ro.at) == nil:
+			// Another engine's refusal says nothing about this one.
 			waitedOut = true
 		}
 		// A Ready engine counts as well: the Deployment's verdict is older than it, and the next engine is made only after it.
@@ -308,21 +343,12 @@ func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) b
 	switch {
 	case ready >= target:
 		return false
-	case ro.createRefused:
+	case ro.createRefused || waitedOut:
 		return true
 	case ro.block != nil:
 		return false
 	}
-	return waitedOut || !inTime
-}
-
-// placedAt is when a placed engine got its place.
-// A Pod can carry its node before the condition that has the time, and then it has only just got it, so its deadline has not begun.
-func (ro *engineRollout) placedAt(p *corev1.Pod) time.Time {
-	if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue {
-		return c.LastTransitionTime.Time
-	}
-	return ro.at
+	return !inTime
 }
 
 // startOver drops what was read of the last rollout when dep now renders another template than before.

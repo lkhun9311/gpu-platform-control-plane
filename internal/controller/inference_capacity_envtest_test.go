@@ -38,6 +38,8 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		// ahead moves the reconciler's clock, because the API server stamps conditions with its own.
 		ahead time.Duration
 		pods  int
+		// r lives through one spec, because it remembers when it first saw an engine.
+		r *InferenceDeploymentReconciler
 	)
 
 	object := func(engine string, replicas int64, extra map[string]any) *unstructured.Unstructured {
@@ -61,7 +63,6 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 	}
 	look := func() reconcile.Result {
 		GinkgoHelper()
-		r := &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Now: func() time.Time { return time.Now().Add(ahead) }}
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		return res
@@ -200,6 +201,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 
 	BeforeEach(func() {
 		ahead = 0
+		r = &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Now: func() time.Time { return time.Now().Add(ahead) }}
 		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{Name: ns}))).To(Succeed())
 		node := &corev1.Node{Name: nodeName, Labels: map[string]string{
 			corev1.LabelInstanceTypeStable: "g5.xlarge", "platform.lkhun9311.github.io/gpu": "true"}}
@@ -338,30 +340,24 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"))
 	})
 
-	// Mutations that turn this red: drop readLetThrough, or leave out an engine whose Workload has no time.
-	It("does not count a wait for quota against an engine Kueue has just let through", func() {
+	// Mutations that turn this red: count the engine from its creation, or start its deadline again at each look.
+	It("starts the deadline of an engine at the first look after its gate went", func() {
 		setGPUs(2)
 		running(object("vllm", 1, nil), 1)
 		release("vllm")
 		look()
 		p := engine(replicaSet("new"), corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
-		wl := workload(p)
 		p.Spec.SchedulingGates = nil
 		Expect(k8sClient.Update(ctx, p)).To(Succeed())
 		observed(2, 1, 1, gaveUp)
-		ahead = 2 * time.Hour
-		look()
-		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"), "its deadline began before anything says the gate went")
-		// The Workload is admitted an hour after the Pod was made, which the clock and the stamp stand in for.
-		wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadAdmitted, Status: metav1.ConditionTrue, Reason: "Admitted",
-			LastTransitionTime: metav1.NewTime(time.Now().Add(time.Hour))}}
-		Expect(k8sClient.Status().Update(ctx, wl)).To(Succeed())
-		ahead = time.Hour + time.Second
-		look()
-		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
-		ahead = time.Hour + 601*time.Second
-		look()
-		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"), "nobody placed or refused it for a whole deadline")
+		for _, c := range []struct {
+			after time.Duration
+			phase string
+		}{{2 * time.Hour, "Progressing"}, {2*time.Hour + 590*time.Second, "Progressing"}, {2*time.Hour + 610*time.Second, "Degraded"}} {
+			ahead = c.after
+			look()
+			Expect(mustGet(ctx, key).Status.Phase).To(Equal(c.phase), "after %s", c.after)
+		}
 	})
 
 	// Mutations that turn this red: read every failure to create an engine as a lack of quota, or none of them.

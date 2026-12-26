@@ -100,6 +100,9 @@ type InferenceDeploymentReconciler struct {
 	// reads runs the engine readings off the reconcile workers; SetupWithManager creates it.
 	reads *engineReads
 
+	// clocks holds the deadlines of engines whose Pods do not say when they began.
+	clocks engineClocks
+
 	autoscaleMu sync.Mutex
 	// lastAutoscale is when each deployment's engines were last read, so a burst of reconciles reads them once.
 	lastAutoscale map[types.NamespacedName]time.Time
@@ -134,6 +137,7 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		if apierrors.IsNotFound(err) {
 			// A deleted deployment's last reading time would otherwise stay in memory for the life of the process.
 			r.forgetAutoscale(req.NamespacedName)
+			r.clocks.keep(req.NamespacedName, nil, time.Time{})
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -144,6 +148,7 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// Nothing else is owed to the object by then: this controller puts no finalizer on it, and its status is about to go with it.
 	if !infd.DeletionTimestamp.IsZero() {
 		r.forgetAutoscale(req.NamespacedName)
+		r.clocks.keep(req.NamespacedName, nil, time.Time{})
 		return ctrl.Result{}, nil
 	}
 
