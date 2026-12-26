@@ -123,6 +123,9 @@ class Registered(Case):
         got = [int(x) for x in self.lib("for t in $STUDY_TAGS; do measure_budget_s $t; done; fault_offset_s")]
         self.assertGreater(got[-1], max(got[:-1]))
 
+    def test_the_first_repetition_has_time_to_replace_the_engine_of_the_trial(self):
+        self.assertGreaterEqual(int(self.lib('setup_budget_s H1 ""')[0]), int(self.lib("echo $ROLL_WAIT_S")[0]))
+
     def test_the_readme_states_the_budget_the_code_computes(self):
         with open(os.path.join(HERE, "README.md")) as f:
             readme = f.read()
@@ -309,9 +312,10 @@ set_rollout Recreate 600 no""")
 engine_pod() {{ echo "eng u-old gpu-b"; }}
 engine_answers() {{ echo x >>"$OUT/n"; [[ "${{answers[$(($(wc -l <"$OUT/n") - 1))]}}" == y ]] && echo '{{"token": true}}' || echo '{{"token": false}}'; }}
 chg() {{ echo "$*" >>"$OUT/calls"; }}
-try_freeze""")
-            return r.returncode, self.calls()
-        self.assertEqual(trial("yny"), (0, ["freeze freeze failover eng failover-client stopper-1", "undo freeze"]))
+try_freeze
+echo "$FROZEN\"""")
+            return r.returncode, self.calls(), r.stdout.strip()
+        self.assertEqual(trial("yny"), (0, ["freeze freeze failover eng failover-client stopper-1", "undo freeze"], "eng u-old"))
         self.assertEqual([trial(a)[0] for a in ("nny", "yyy", "ynn")], [1, 1, 1])
 
     def test_the_pod_that_freezes_has_one_privilege(self):
@@ -562,9 +566,9 @@ end_rep""")
         self.assertIn("chg undo", self.trace())
 
     def test_a_repetition_that_does_not_fit_is_not_begun(self):
-        r = self.bash(self.STUBS + 'CAP=$(($(date +%s) + 700))\nARMS="H1 E1"\nrun_study')
+        r = self.bash(self.STUBS + 'CAP=$(($(date +%s) + 1300))\nARMS="H1 S1"\nrun_study')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual((os.listdir(os.path.join(self.out, "reps")), self.read("not-run.txt")[:3]), (["H1"], "E1 "))
+        self.assertEqual((os.listdir(os.path.join(self.out, "reps")), self.read("not-run.txt")[:3]), (["H1"], "S1 "))
 
     def test_the_engine_at_the_end_is_named_with_every_card_seen(self):
         body = SESSION + """TARGET=eks

@@ -74,7 +74,7 @@ session() {
   calls="$work/$name.calls"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=656 \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=665 \
     EXDIR="$work/$name" "$@" timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   local watchdog=""
@@ -98,7 +98,7 @@ session() {
 session "without the study's own confirmation" "it needs FAILOVER_STUDY_CONFIRM=yes" FAILOVER_STUDY_CONFIRM=
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "with another word for yes" "it needs FAILOVER_STUDY_CONFIRM=yes" FAILOVER_STUDY_CONFIRM=1
-session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 656" TTL_MINUTES=655
+session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 665" TTL_MINUTES=664
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes
 session "with TRAIN" "STUDY=failover refuses TRAIN=ddp" TRAIN=ddp
 session "with On-Demand" "STUDY=failover runs on Spot only" RELEASE_CAPACITY=ON_DEMAND
@@ -121,7 +121,7 @@ prebuild_case() {
   [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/$occupied"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 "${lab[@]}" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=656 EXDIR="$dir" \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=665 EXDIR="$dir" \
     timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
@@ -151,8 +151,8 @@ dir="$work/$name"
 mkdir -p "$dir"
 : >"$calls"
 out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" "${lab[@]}" \
-  STUB_CRED_LATER_SECONDS=$(((656 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
-  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=656 EXDIR="$dir" timeout 30 \
+  STUB_CRED_LATER_SECONDS=$(((665 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=665 EXDIR="$dir" timeout 30 \
   bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
 watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
 if [[ "$watchdog" =~ ^[0-9]+$ ]]; then

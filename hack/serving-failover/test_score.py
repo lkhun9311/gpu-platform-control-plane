@@ -200,6 +200,12 @@ class ScoreTest(unittest.TestCase):
             score.classes_of(recs)
             self.assertEqual([r["class"] for r in recs], ["duplicated", "duplicated", "complete"])
 
+    def test_a_request_without_a_whole_answer_is_lost_whatever_id_it_shares(self):
+        recs = [request(1, 0.0, False, rid="same"), request(2, 0.5, False, rid="same"), request(3, 1.0, ids=["a"], dones=0),
+                request(4, 1.5, ids=["a"], error="reset"), request(5, 2.0, ids=["a"]), request(6, 2.5, ids=["b", "c"], dones=0)]
+        score.classes_of(recs)
+        self.assertEqual([r["class"] for r in recs], ["failed", "failed", "truncated", "interrupted", "duplicated", "truncated"])
+
     # -- the endpoints --------------------------------------------------------------------------------------------
 
     def test_a_wrong_answer_is_not_lost_but_is_not_a_recovery_either(self):
@@ -259,6 +265,15 @@ class ScoreTest(unittest.TestCase):
         self.deviates("E1", lambda f: f.nodes.pop(), "the taint came within 10 s")
         self.deviates("E1", lambda f: f.nodes[2].update(t=T0 + 11), "the taint came within 10 s")
         self.deviates("K1", lambda f: f.pods.append(pod(T0 + 5, "u-old", "eng-old", FAULTED, False, "DELETED", True)), "did not move the engine")
+
+    def test_what_came_after_the_window_is_not_reported(self):
+        def late(f):
+            f.pods[-1]["t"], f.nodes[2]["t"] = T0 + 601, T0 + 602
+            f.fail(T0 + 0.9, T0 + 602)
+        r = self.valid("E1", late, held=False)
+        self.assertEqual([r["at_s"][k] for k in ("detection", "displacement", "model_load")], [None] * 3)
+        r = self.valid("S1", lambda f: f.pods[-1].update(t=T0 + 603), held=False)
+        self.assertIsNone(r["at_s"]["old_engine_deleted"])
 
     def test_where_the_engine_went_is_checked(self):
         self.deviates("E1", lambda f: f.pods.append(pod(T0 + 50, "u-s", "eng-s", FAULTED, False, "ADDED")), "put on the faulted node")

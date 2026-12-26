@@ -688,6 +688,8 @@ try_freeze() {
   local eng name uid node got
   eng=$(engine_pod) && read -r name uid node <<<"$eng" || stop "no single Ready engine"
   got=$(engine_answers "$name" 10 2>>"$LOG") && gave_token "$got" || stop "the engine did not answer a direct request: $got"
+  # Replaced before the first repetition, like any engine that was stopped.
+  FROZEN="$name $uid"
   chg freeze freeze "$NS" "$name" "$RUNNER_NS" "$(stopper_on "$node")" >"$OUT/freeze-trial.json" || stop "the engine could not be frozen"
   got=$(engine_answers "$name" 3 2>>"$LOG") && ! gave_token "$got" || stop "a frozen engine still answered: $got"
   chg undo freeze || stop "the engine could not be thawed"

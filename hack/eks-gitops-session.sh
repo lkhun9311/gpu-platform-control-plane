@@ -69,7 +69,7 @@
 #                     needs TTL_MINUTES of at least 252
 #                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
 #                     It runs the pinned serving failover study with the controller image built from HEAD.
-#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 656
+#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 665
 #                     and FAILOVER_STUDY_CONFIRM=yes (hack/serving-failover/README.md).
 #                     STUDY=sched buys two g4dn.xlarge on Spot in the `gpu` group and runs the GPU half of the scheduling policy
 #                     study; it needs SCHED_CONFIRM, and hack/lib/sched-session.sh documents its settings and its other shape.

@@ -2,7 +2,7 @@
 
 **Status: registered on 2026-12-26 as protocol 3, and not run under it yet.**
 Protocol 1 ran on EKS on 2026-12-13, and its result was `NOT PASS`.
-That run, its verdict and the scorer that gave it are in [runs/eks-session-20261213T065635Z](runs/eks-session-20261213T065635Z/README.md), and nothing here changes them.
+That run, its verdict and the scorer that gave it are in [runs/eks-session-20261213T066535Z](runs/eks-session-20261213T066535Z/README.md), and nothing here changes them.
 Protocol 2 was never run: its fault broke nothing, so it could not show whether recovery helps.
 
 ## What is asked
@@ -103,7 +103,7 @@ Two Spot g5.xlarge nodes of the `gpu` group, the same two by UID for the whole s
 One operator image and one vLLM image by digest, one model revision and one engine profile (`hack/eks-serve/release-study/releases-surge/v1.yaml`).
 The vLLM image is on both nodes before the first repetition.
 The model is not cached: a new Pod downloads the weights, in every arm.
-An engine that was frozen is replaced before the next repetition, so each one begins with an engine that was never stopped.
+An engine that was frozen, in a repetition or in the trial before the first, is replaced before the next one, so each one begins with an engine that was never stopped.
 
 **The traffic.**
 A client Pod sends one chat completion through the gateway every 0.5 s, on a fixed schedule, whatever happened to the earlier ones.
@@ -124,7 +124,7 @@ It holds the requests sent in it and those in flight when it began.
 | interrupted | HTTP 200, then an error event, a reset, or the 30 s limit | yes |
 | truncated | HTTP 200 and a stream that simply ended, without its finish reason, its usage or its `[DONE]` | yes |
 | wrong | HTTP 200 and a whole answer that is not the right one | no, counted beside it |
-| duplicated | more than one answer in one response, or one answer or request ID given to two requests | no, counted beside it |
+| duplicated | more than one whole answer in one response, or one whose answer or request ID another request also got | no, counted beside it |
 | complete | HTTP 200 and one whole, right answer | no |
 
 **Secondary: time to sustained recovery.**
@@ -203,21 +203,21 @@ A real fault on a card would then be seen by the clients and not by the operator
 ## Time and cost
 
 Every wait of the runner has a bound, and `lib.sh` adds them up.
-From the runner's start to the end of its cleanup the bounds are 33,530 s (9 h 19 min).
-With the node wait, the plugin wait, the margin, the steps before the cards and the scale-down, the session needs `TTL_MINUTES` of at least 656, which it computes from the same sum.
+From the runner's start to the end of its cleanup the bounds are 34,070 s (9 h 28 min).
+With the node wait, the plugin wait, the margin, the steps before the cards and the scale-down, the session needs `TTL_MINUTES` of at least 665, which it computes from the same sum.
 
 | | expected | worst case |
 |---|---|---|
-| runner | about 4 h | 9 h 19 min |
-| two g5.xlarge on Spot | 4.3 h at 0.63 USD each: 5.4 USD | 10.9 h at the ceiling of 0.68 USD each: 14.9 USD |
-| EKS control plane, 0.10 USD an hour | 4.9 h: 0.5 USD | 11.6 h: 1.2 USD |
-| two t3.large, 0.104 USD an hour each | 4.9 h: 1.0 USD | 11.6 h: 2.4 USD |
-| NAT gateway, 0.059 USD an hour | 4.9 h: 0.3 USD | 11.6 h: 0.7 USD |
-| **total** | **about 7.2 USD** | **about 19.2 USD** |
+| runner | about 4 h | 9 h 28 min |
+| two g5.xlarge on Spot | 4.3 h at 0.63 USD each: 5.4 USD | 11.1 h at the ceiling of 0.68 USD each: 15.1 USD |
+| EKS control plane, 0.10 USD an hour | 4.9 h: 0.5 USD | 11.8 h: 1.2 USD |
+| two t3.large, 0.104 USD an hour each | 4.9 h: 1.0 USD | 11.8 h: 2.5 USD |
+| NAT gateway, 0.059 USD an hour | 4.9 h: 0.3 USD | 11.8 h: 0.7 USD |
+| **total** | **about 7.2 USD** | **about 19.4 USD** |
 
-The expected time is an estimate from the run of 2026-12-13: about 12 minutes for each of the 15 repetitions with a fault, and 12 engine starts of about 3 minutes between them.
+The expected time is an estimate from the run of 2026-12-13: about 12 minutes for each of the 15 repetitions with a fault, and 13 engine starts of about 3 minutes between them.
 The worst case has the cards on for the whole TTL, and the rest for the TTL and the 40 minutes a destroy may take.
-The TTL and those 40 minutes make 11 h 36 min, so the session needs a credential fresh from a 12 hour login, and refuses a shorter one.
+The TTL and those 40 minutes make 11 h 45 min, so the session needs a credential fresh from a 12 hour login, and refuses a shorter one.
 Traffic, storage and taxes are not in it.
 Spot prices move; the session refuses to buy above 0.68 USD.
 
@@ -226,7 +226,7 @@ Spot prices move; the session refuses to buy above 0.68 USD.
 On EKS only through the session, which buys the cards, sets their deadline and takes them down:
 
 ```
-SESSION_CONFIRM=yes FAILOVER_STUDY_CONFIRM=yes STUDY=failover TTL_MINUTES=656 AWS_PROFILE=<profile> \
+SESSION_CONFIRM=yes FAILOVER_STUDY_CONFIRM=yes STUDY=failover TTL_MINUTES=665 AWS_PROFILE=<profile> \
   bash hack/eks-gitops-session.sh
 ```
 

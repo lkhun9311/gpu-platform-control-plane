@@ -75,30 +75,31 @@ def classify(r):
     """The one class of a request, from what its client saw.
 
     failed       no HTTP 200: refused, an error status, or nothing before the deadline
-    duplicated   the 200 carried more than one answer, or an answer another request also got (see classes_of)
     interrupted  the 200 began and then broke in a way the client was told of: an error event, a reset, the deadline
     truncated    the 200 ended like a finished one, without its finish reason, its usage or its end marker
+    duplicated   the 200 carried more than one whole answer, or one another request also got (see classes_of)
     wrong        a whole answer that is not the right one
     complete     a whole answer that is right
     """
     if r["status"] != 200:
         return "failed"
-    if r["dones"] > 1 or r["finishes"] > 1 or len(r["ids"]) > 1:
-        return "duplicated"
     if r["stream_error"] or r["error"]:
         return "interrupted"
-    if r["dones"] != 1 or r["finishes"] != 1 or r["tokens"] < 1:
+    if r["dones"] < 1 or r["finishes"] < 1 or r["tokens"] < 1:
         return "truncated"
+    # Asked last, because a client that got no whole answer has lost its request however often it was sent.
+    if r["dones"] > 1 or r["finishes"] > 1 or len(r["ids"]) > 1:
+        return "duplicated"
     return "complete" if r["text"].strip().rstrip(".") == r["expected"] else "wrong"
 
 
 def classes_of(recs):
-    """Writes each record's class, with an answer or a request ID two requests share counted as duplicated in both."""
+    """Writes each record's class, with a whole answer that shares its ID or its request's with another as duplicated."""
     seen = collections.Counter(i for r in recs for i in set(r["ids"]) | ({"rid:" + r["rid"]} if r["rid"] else set()))
     for r in recs:
         r["class"] = classify(r)
         if any(seen[i] > 1 for i in r["ids"]) or (r["rid"] and seen["rid:" + r["rid"]] > 1):
-            r["class"] = "duplicated"
+            r["class"] = r["class"] if r["class"] in LOST else "duplicated"
         r["ok"] = r["class"] == "complete"
 
 
@@ -395,6 +396,9 @@ class Rep:
         self.new = next((r for r in self.engine_rows() if r["t"] >= self.t0 and r["uid"] != old and r["node"] == m["other"]
                          and r["ready"] and not r["deleting"] and r["type"] != "DELETED"), None)
         self.taint = self.taint_after(m["faulted"], self.t0)
+        # What came after the window is no part of what this repetition reports.
+        self.new = self.new if self.new and self.new["t"] <= self.until else None
+        self.taint = self.taint if self.taint and self.taint <= self.until else None
         rows = [r for r in self.engine_rows() if self.new and r["uid"] == self.new["uid"]]
 
         def when(pred):
@@ -404,6 +408,7 @@ class Rep:
                  ("container_start", when(lambda r: r["started"])), ("model_load", self.new and self.new["t"])]
         client = [("first_correct_answer", first), ("sustained_recovery", start and start["end"])]
         self.gone = self.gone_at(old)
+        self.gone = self.gone if self.gone and self.gone <= self.until else None
         self.res["at_s"] = {k: None if t is None else round(t - self.t0, 3) for k, t in [*moved, *client, ("old_engine_deleted", self.gone)]}
         self.res["recovered_s"] = self.res["at_s"]["sustained_recovery"]
         if self.arm in ("E", "S"):
