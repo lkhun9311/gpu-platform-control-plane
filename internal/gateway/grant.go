@@ -42,6 +42,12 @@ type grantEndedError struct{ why error }
 func (e *grantEndedError) Error() string { return codeGrantEnded + ": " + e.why.Error() }
 func (e *grantEndedError) Unwrap() error { return e.why }
 
+// end records that the grant does not stand, and why.
+func (g *grant) end(why error) error {
+	g.ended.Store(true)
+	return &grantEndedError{why}
+}
+
 // giveBack returns what admission spent on the first deployment when the grant ended before anything was sent.
 // A reservation is not returned here: it goes back by itself however the request ends.
 func (g *grant) giveBack(admitter Admitter, meta RequestMeta, reason string, spentAt time.Time) {
@@ -85,8 +91,7 @@ func (s *Server) mayOpen(ctx context.Context, g *grant, to *BackendRef) (delegat
 	}
 	mode, err := s.unchanged(ctx, g.first)
 	if err != nil {
-		g.ended.Store(true)
-		return mode, &grantEndedError{err}
+		return mode, g.end(err)
 	}
 	if routeKey(to) == routeKey(g.first) {
 		return mode, nil
@@ -173,10 +178,14 @@ func (t *grantedTransport) ask(req *http.Request) error {
 		return errNotGranted
 	}
 	mode, err := t.s.mayOpen(req.Context(), t.pl.grant, t.pl.targets[i])
-	if err == nil && mode == delegationInForce {
-		err = errDelegatedNow
+	if err != nil || mode != delegationInForce {
+		return err
 	}
-	return err
+	// Admitted to be entered by its Service, which the first one no longer may be; a fallback is only one that cannot take over.
+	if routeKey(t.pl.targets[i]) == routeKey(t.pl.grant.first) {
+		return t.pl.grant.end(errDelegatedNow)
+	}
+	return errDelegatedNow
 }
 
 // askingBody asks once more when the first byte of the prompt is wanted, which is when the connection is there.
