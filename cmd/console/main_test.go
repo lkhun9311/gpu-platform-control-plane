@@ -1,0 +1,65 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestSetupNamesWhatIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("index.html", "page")
+	secret, empty := write("secret", "made-for-this-test\n"), write("empty", "\n")
+	page := "--files=" + dir
+	google := []string{
+		page, "--sign-in=google", "--public-url=https://console.example.com",
+		"--control-api-url=https://control-api.example.com",
+	}
+	withClient := append(slices.Clip(google), "--google-client-id=id")
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"disabled by default":      {[]string{page}, ""},
+		"google":                   {append(slices.Clip(withClient), "--google-client-secret-file="+secret), ""},
+		"no secret file":           {withClient, "--google-client-secret-file"},
+		"an empty secret file":     {append(slices.Clip(withClient), "--google-client-secret-file="+empty), "is empty"},
+		"no client ID":             {append(slices.Clip(google), "--google-client-secret-file="+secret), "client ID"},
+		"another word for sign-in": {[]string{page, "--sign-in=on"}, "google or disabled"},
+		"no built page":            {[]string{"--files=" + dir + "/none"}, "no built page"},
+		"a CA file without a CA":   {[]string{page, "--control-api-ca-file=" + empty}, "no certificate"},
+	} {
+		_, handler, err := setup(tc.args)
+		switch {
+		case tc.want == "" && (err != nil || handler == nil):
+			t.Errorf("%s: %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: got %v, want an error naming %q", name, err, tc.want)
+		}
+	}
+}
