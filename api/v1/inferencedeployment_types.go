@@ -219,8 +219,10 @@ const ReasonDelegatedRoutingConflict = "DelegatedRoutingConflict"
 // EndpointPickerSuffix names the endpoint picker's objects after the deployment, <name>-epp.
 const EndpointPickerSuffix = "-epp"
 
-// ReasonEngineNotRendered is the Available=False reason for a spec.engine the API accepts and this controller does not render yet, which today is engine.triton.
-const ReasonEngineNotRendered = "EngineNotRendered"
+// ConditionCapacityBlocked is True while an engine this controller renders cannot start because the cluster has no room for it.
+// It says nothing about the model or its settings: the engine has not run, so a release blocked this way is not a failed candidate.
+// It appears once an engine has been blocked, and turns False when nothing is blocked any more.
+const ConditionCapacityBlocked = "CapacityBlocked"
 
 // ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
@@ -379,13 +381,14 @@ const ConditionScalingActive = "ScalingActive"
 
 // InferenceEngine selects an engine the controller renders.
 // +kubebuilder:validation:XValidation:rule="has(self.vllm) != has(self.triton)",message="spec.engine names exactly one of vllm and triton"
+// +kubebuilder:validation:XValidation:rule="!has(self.capacityPolicy) || self.capacityPolicy != 'ReplaceOne' || (has(self.rollout) && self.rollout == 'Surge')",message="engine.capacityPolicy ReplaceOne requires engine.rollout Surge: Recreate already stops every old engine before a new one starts"
 type InferenceEngine struct {
 	// vllm renders the pinned vLLM profile.
 	// +optional
 	VLLM *VLLMEngine `json:"vllm,omitempty"`
 
 	// triton selects a pinned Triton Inference Server, serving the model through its OpenAI-compatible frontend.
-	// It is accepted and not yet rendered: the deployment reports Degraded with the reason EngineNotRendered, and an engine rendered for an earlier spec is left as it was.
+	// The frontend loads the tokenizer by repository name, because it has no revision flag, so modelRevision pins the weights and not the chat template.
 	// It refuses HoldCap, autoscaling, endpointSelection Delegated and backend KServe, each with the reason in its message.
 	// +optional
 	Triton *TritonEngine `json:"triton,omitempty"`
@@ -395,12 +398,28 @@ type InferenceEngine struct {
 	// Surge starts one new engine beside the old ones and stops an old engine only once a new one is Ready.
 	// An old engine Surge stops keeps serving for 30 s after it leaves the Service's endpoints, or for autoscaling.drainSeconds when autoscaling is set.
 	// So a new engine that never becomes Ready leaves the old engines in place, and the rollout does not finish.
-	// Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started and the old ones stay.
+	// Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started, capacityPolicy says what happens, and the CapacityBlocked condition says why.
 	// Surge refuses admission.mode HoldCap, whose cap holds only while one engine serves, and backend KServe, which owns its own rollout.
 	// +kubebuilder:validation:Enum=Recreate;Surge
 	// +optional
 	Rollout string `json:"rollout,omitempty"`
+
+	// capacityPolicy is what a Surge rollout does when there is no room for the extra engine: Wait or ReplaceOne.
+	// Wait, and an absent capacityPolicy, keeps every old engine and waits for room.
+	// ReplaceOne lets the rollout stop one old engine at a time so that its GPU goes to the new one, and so serves with one engine fewer until the new one is Ready.
+	// It acts only once the cluster has refused the new engine a place for 30 s, and only where every old engine's node could take the new one.
+	// It never stops an engine of a deployment with fewer than two replicas; rollout Recreate is how a spec accepts serving nothing during a rollout.
+	// Under either value the CapacityBlocked condition is True while a new engine has no room.
+	// +kubebuilder:validation:Enum=Wait;ReplaceOne
+	// +optional
+	CapacityPolicy string `json:"capacityPolicy,omitempty"`
 }
+
+// Values of spec.engine.capacityPolicy.
+const (
+	CapacityPolicyWait       = "Wait"
+	CapacityPolicyReplaceOne = "ReplaceOne"
+)
 
 // Values of spec.engine.rollout.
 const (

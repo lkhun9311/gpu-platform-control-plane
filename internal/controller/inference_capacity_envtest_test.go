@@ -1,0 +1,376 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+)
+
+// Envtest runs neither a Deployment controller nor a scheduler, so these specs write what the two would.
+// They name the new field and the new condition as strings, so the file compiles without the feature and fails there on an assertion.
+var _ = Describe("a rollout that needs a spare GPU", func() {
+	ctx := context.Background()
+	const (
+		ns       = "capacity-rollout"
+		nodeName = "capacity-a10g"
+		blocked  = "CapacityBlocked"
+		nextRev  = "bb8e72537993ba99e69dfaafa59ed015b17504d1"
+		noGPU    = "0/1 nodes are available: 1 Insufficient nvidia.com/gpu."
+	)
+	key := client.ObjectKey{Namespace: ns, Name: "chat"}
+	var (
+		// ahead moves the reconciler's clock, because the API server stamps conditions with its own.
+		ahead time.Duration
+		pods  int
+	)
+
+	object := func(engine string, replicas int64, extra map[string]any) *unstructured.Unstructured {
+		e := map[string]any{"rollout": "Surge"}
+		image := platformv1.VLLMV0271Image
+		if engine == "triton" {
+			image = platformv1.TritonV2610Image
+			e[engine] = map[string]any{"profile": platformv1.TritonProfile2610VLLMA10G, "modelRevision": measuredRevision, "defaultMaxTokens": int64(1024)}
+		} else {
+			e[engine] = map[string]any{"profile": platformv1.VLLMProfileV0271A10G, "modelRevision": measuredRevision}
+		}
+		for k, v := range extra {
+			e[k] = v
+		}
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": platformv1.GroupVersion.String(), "kind": "InferenceDeployment",
+			"metadata": map[string]any{"name": key.Name, "namespace": ns},
+			"spec": map[string]any{
+				"model": map[string]any{"name": "qwen", "storageUri": "hf://Qwen/Qwen2.5-3B-Instruct"},
+				"image": image, "gpuCount": int64(1), "replicas": replicas, "engine": e,
+			},
+		}}
+	}
+	look := func() reconcile.Result {
+		GinkgoHelper()
+		r := &InferenceDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Now: func() time.Time { return time.Now().Add(ahead) }}
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		return res
+	}
+	condition := func(kind string) metav1.Condition {
+		GinkgoHelper()
+		if c := meta.FindStatusCondition(mustGet(ctx, key).Status.Conditions, kind); c != nil {
+			return *c
+		}
+		return metav1.Condition{}
+	}
+	deployment := func() *appsv1.Deployment {
+		GinkgoHelper()
+		var dep appsv1.Deployment
+		Expect(k8sClient.Get(ctx, key, &dep)).To(Succeed())
+		return &dep
+	}
+	maxUnavailable := func() string {
+		GinkgoHelper()
+		s := deployment().Spec.Strategy
+		Expect(s.RollingUpdate).NotTo(BeNil())
+		Expect(s.RollingUpdate.MaxSurge.String()).To(Equal("1"))
+		return s.RollingUpdate.MaxUnavailable.String()
+	}
+	// replicaSet makes what the Deployment controller makes of the current template.
+	replicaSet := func(name string) *appsv1.ReplicaSet {
+		GinkgoHelper()
+		dep := deployment()
+		tmpl := dep.Spec.Template.DeepCopy()
+		tmpl.Labels[appsv1.DefaultDeploymentUniqueLabelKey] = name
+		rs := &appsv1.ReplicaSet{
+			Name: "chat-" + name, Namespace: ns, Labels: tmpl.Labels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(dep, appsv1.SchemeGroupVersion.WithKind("Deployment"))},
+			Spec: appsv1.ReplicaSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				instanceLabel: key.Name, appsv1.DefaultDeploymentUniqueLabelKey: name}}, Template: *tmpl},
+		}
+		Expect(k8sClient.Create(ctx, rs)).To(Succeed())
+		return rs
+	}
+	engine := func(rs *appsv1.ReplicaSet, gates ...corev1.PodSchedulingGate) *corev1.Pod {
+		GinkgoHelper()
+		pods++
+		p := &corev1.Pod{
+			Name: fmt.Sprintf("%s-%d", rs.Name, pods), Namespace: ns, Labels: rs.Spec.Template.Labels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(rs, appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))},
+			Spec:            *rs.Spec.Template.Spec.DeepCopy(),
+		}
+		p.Spec.SchedulingGates = gates
+		Expect(k8sClient.Create(ctx, p)).To(Succeed())
+		return p
+	}
+	// bind is the scheduler's own call, and the API server marks the Pod scheduled for it.
+	bind := func(p *corev1.Pod) {
+		GinkgoHelper()
+		Expect(k8sClient.SubResource("binding").Create(ctx, p, &corev1.Binding{Target: corev1.ObjectReference{Kind: "Node", Name: nodeName}})).To(Succeed())
+	}
+	mark := func(p *corev1.Pod, c corev1.PodCondition) {
+		GinkgoHelper()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		c.LastTransitionTime = metav1.Now()
+		p.Status.Conditions = append(p.Status.Conditions, c)
+		Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+	}
+	refused := func(p *corev1.Pod) {
+		mark(p, corev1.PodCondition{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: noGPU})
+	}
+	serving := func(p *corev1.Pod) {
+		bind(p)
+		mark(p, corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue})
+	}
+	observed := func(replicas, updated, ready int32, conditions ...appsv1.DeploymentCondition) {
+		GinkgoHelper()
+		dep := deployment()
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: replicas, UpdatedReplicas: updated,
+			ReadyReplicas: ready, AvailableReplicas: ready, Conditions: conditions}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+	}
+	gaveUp := appsv1.DeploymentCondition{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionFalse, Reason: "ProgressDeadlineExceeded"}
+	setGPUs := func(n int64) {
+		GinkgoHelper()
+		var node corev1.Node
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: nodeName}, &node)).To(Succeed())
+		gpus := corev1.ResourceList{nvidiaGPUResource: *resource.NewQuantity(n, resource.DecimalSI)}
+		node.Status.Capacity, node.Status.Allocatable = gpus, gpus
+		Expect(k8sClient.Status().Update(ctx, &node)).To(Succeed())
+	}
+	// running has every replica Ready on the node and the status settled.
+	running := func(o *unstructured.Unstructured, replicas int32) {
+		GinkgoHelper()
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+		look()
+		var dep appsv1.Deployment
+		Expect(client.IgnoreNotFound(k8sClient.Get(ctx, key, &dep))).To(Succeed())
+		Expect(dep.Name).To(Equal(key.Name), "the engine was not rendered: %s", condition("Available").Message)
+		rs := replicaSet("old")
+		for range replicas {
+			serving(engine(rs))
+		}
+		observed(replicas, replicas, replicas)
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
+	}
+	release := func(engineName string) {
+		GinkgoHelper()
+		var o unstructured.Unstructured
+		o.SetAPIVersion(platformv1.GroupVersion.String())
+		o.SetKind("InferenceDeployment")
+		Expect(k8sClient.Get(ctx, key, &o)).To(Succeed())
+		Expect(unstructured.SetNestedField(o.Object, nextRev, "spec", "engine", engineName, "modelRevision")).To(Succeed())
+		Expect(k8sClient.Update(ctx, &o)).To(Succeed())
+	}
+
+	BeforeEach(func() {
+		ahead = 0
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{Name: ns}))).To(Succeed())
+		node := &corev1.Node{Name: nodeName, Labels: map[string]string{
+			corev1.LabelInstanceTypeStable: "g5.xlarge", "platform.lkhun9311.github.io/gpu": "true"}}
+		Expect(k8sClient.Create(ctx, node)).To(Succeed())
+		// The API server taints a new node not-ready, and no node controller runs here to lift it.
+		node.Spec.Taints = []corev1.Taint{{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}}
+		Expect(k8sClient.Update(ctx, node)).To(Succeed())
+	})
+	AfterEach(func() {
+		for _, o := range []client.Object{&platformv1.InferenceDeployment{}, &appsv1.Deployment{}, &appsv1.ReplicaSet{}, &corev1.Service{}} {
+			Expect(k8sClient.DeleteAllOf(ctx, o, client.InNamespace(ns))).To(Succeed())
+		}
+		// No kubelet confirms a deletion here, so a bound Pod goes only without a grace period.
+		Expect(k8sClient.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace(ns), client.GracePeriodSeconds(0))).To(Succeed())
+		Expect(k8sClient.Delete(ctx, &corev1.Node{Name: nodeName})).To(Succeed())
+	})
+
+	for _, name := range []string{"vllm", "triton"} {
+		Context("on "+name, func() {
+			It("completes with a spare GPU and never reports a block", func() {
+				setGPUs(2)
+				running(object(name, 1, nil), 1)
+				release(name)
+				look()
+				Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
+				Expect(maxUnavailable()).To(Equal("0"))
+				serving(engine(replicaSet("new")))
+				observed(1, 1, 1)
+				look()
+				Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
+				Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
+			})
+
+			// Mutations that turn this red: leave the GPU out of the rendered engine's requests, drop the prediction, or
+			// let the deadline's Degraded stand while the scheduler refuses the engine.
+			It("reports a full node at once, and again on the scheduler's word, and is not a failed release", func() {
+				setGPUs(1)
+				running(object(name, 1, nil), 1)
+				release(name)
+				res := look()
+				// Nobody has made the new Pod yet, so this is the check before the rollout.
+				c := condition(blocked)
+				Expect(c.Status).To(Equal(metav1.ConditionTrue))
+				Expect(c.Reason).To(Equal("NoSpareGPU"))
+				Expect(c.Message).To(ContainSubstring("have 1 of 1 requested"))
+				Expect(c.ObservedGeneration).To(Equal(mustGet(ctx, key).Generation))
+				// The stated bound rests on this second look, because no watch reports a Pending Pod.
+				Expect(res.RequeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 10*time.Second)))
+
+				refused(engine(replicaSet("new")))
+				observed(2, 1, 1, gaveUp)
+				ahead = time.Hour
+				look()
+				Expect(condition(blocked).Message).To(ContainSubstring(noGPU))
+				Expect(condition("Available").Reason).To(Equal("CapacityBlocked"))
+				Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
+				Expect(maxUnavailable()).To(Equal("0"))
+			})
+		})
+	}
+
+	// Mutations that turn this red: drop the 30 s wait, never write maxUnavailable, or drop the starting check from whyKeepOldEngines.
+	It("replaces one engine at a time where the spec says so, only after the refusal has stood", func() {
+		setGPUs(2)
+		running(object("triton", 2, map[string]any{"capacityPolicy": "ReplaceOne"}), 2)
+		release("triton")
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
+		Expect(maxUnavailable()).To(Equal("0"), "a prediction gave up an engine")
+		fresh := engine(replicaSet("new"))
+		refused(fresh)
+		observed(3, 1, 2)
+		look()
+		Expect(maxUnavailable()).To(Equal("0"), "an engine was given up at the first refusal")
+		ahead = 31 * time.Second
+		look()
+		// Half of two rounds down to one engine, and half of one to none.
+		Expect(maxUnavailable()).To(Equal("50%"))
+		Expect(condition(blocked).Message).To(ContainSubstring("replacing one old engine at a time"))
+
+		bind(fresh)
+		observed(2, 1, 1)
+		look()
+		Expect(maxUnavailable()).To(Equal("0"), "a second engine could go before the first new one is Ready")
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionFalse))
+
+		// The next new engine finds no room either, and says so, while the first one is still starting.
+		refused(engine(&appsv1.ReplicaSet{Name: fresh.OwnerReferences[0].Name, UID: fresh.OwnerReferences[0].UID,
+			Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: fresh.Labels}, Spec: deployment().Spec.Template.Spec}}}))
+		observed(3, 2, 1)
+		ahead = 2 * time.Minute
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
+		Expect(maxUnavailable()).To(Equal("0"), "a second engine was given up while the first new one starts")
+		mark(fresh, corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue})
+		observed(3, 2, 2)
+		look()
+		Expect(maxUnavailable()).To(Equal("50%"))
+	})
+
+	// Mutation that turns the first entry red: drop the target check from applyCapacityPolicy; the second: the node check from whyKeepOldEngines.
+	DescribeTable("keeps the old engine under ReplaceOne", func(replicas int32, why string, before func()) {
+		setGPUs(int64(replicas))
+		running(object("triton", int64(replicas), map[string]any{"capacityPolicy": "ReplaceOne"}), replicas)
+		release("triton")
+		look()
+		refused(engine(replicaSet("new")))
+		observed(replicas+1, 1, replicas)
+		before()
+		ahead = time.Hour
+		look()
+		Expect(condition(blocked).Message).To(ContainSubstring(why))
+		Expect(maxUnavailable()).To(Equal("0"))
+	},
+		Entry("when it is the last one serving", int32(1), "it is the last one serving", func() {}),
+		Entry("when its node would not take the new one", int32(2), "its node does not take the new engine", func() {
+			var node corev1.Node
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: nodeName}, &node)).To(Succeed())
+			node.Spec.Unschedulable = true
+			Expect(k8sClient.Update(ctx, &node)).To(Succeed())
+		}),
+	)
+
+	// Mutation that turns this red: judge a late engine by the Deployment's deadline alone, or never end its extra time.
+	It("goes on once a GPU is freed, gives the late engine its own deadline, and then judges it", func() {
+		setGPUs(2)
+		other := &corev1.Pod{Name: "someone-else", Namespace: ns, Spec: corev1.PodSpec{NodeName: nodeName, Containers: []corev1.Container{{
+			Name: "c", Image: "example/c:1", Resources: corev1.ResourceRequirements{
+				Limits: corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1")}}}}}}
+		Expect(k8sClient.Create(ctx, other)).To(Succeed())
+		running(object("triton", 1, nil), 1)
+		release("triton")
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
+		Expect(k8sClient.Delete(ctx, other, client.GracePeriodSeconds(0))).To(Succeed())
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionFalse), "the freed GPU was not seen")
+
+		fresh := engine(replicaSet("new"))
+		bind(fresh)
+		observed(2, 1, 1, gaveUp)
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
+		ahead = 601 * time.Second
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"), "an engine that had its GPU for the whole deadline is a failed candidate")
+		ahead = 0
+		mark(fresh, corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue})
+		observed(1, 1, 1)
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	// Mutation that turns an entry red: drop its case from refusedPlace.
+	DescribeTable("tells a lack of quota from a lack of GPUs", func(reason string, block func(rs *appsv1.ReplicaSet)) {
+		setGPUs(2)
+		running(object("vllm", 1, nil), 1)
+		release("vllm")
+		look()
+		block(replicaSet("new"))
+		ahead = 11 * time.Second
+		look()
+		c := condition(blocked)
+		Expect(c.Status).To(Equal(metav1.ConditionTrue))
+		Expect(c.Reason).To(Equal(reason))
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
+	},
+		Entry("a ResourceQuota", "QuotaExceeded", func(*appsv1.ReplicaSet) {
+			observed(1, 0, 1, gaveUp, appsv1.DeploymentCondition{Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
+				Message:            `pods "chat-new-x" is forbidden: exceeded quota: gpu, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1`,
+				LastTransitionTime: metav1.Now()})
+		}),
+		Entry("Kueue", "AwaitingQuotaAdmission", func(rs *appsv1.ReplicaSet) {
+			engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
+			observed(2, 1, 1, gaveUp)
+		}),
+	)
+
+	// Mutation that turns this red: predict for Recreate while the old engine still holds its GPU.
+	It("waits for a Recreate rollout to free its own GPU before it calls the node full", func() {
+		setGPUs(1)
+		running(object("vllm", 1, map[string]any{"rollout": "Recreate"}), 1)
+		release("vllm")
+		look()
+		Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
+		Expect(k8sClient.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace(ns), client.GracePeriodSeconds(0))).To(Succeed())
+		refused(engine(replicaSet("new")))
+		observed(1, 1, 0, gaveUp)
+		look()
+		Expect(condition(blocked).Reason).To(Equal("NoSpareGPU"))
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Pending"))
+	})
+
+	It("refuses ReplaceOne without Surge", func() {
+		o := object("vllm", 2, map[string]any{"rollout": "Recreate", "capacityPolicy": "ReplaceOne"})
+		Expect(k8sClient.Create(ctx, o)).To(MatchError(ContainSubstring("engine.capacityPolicy ReplaceOne requires engine.rollout Surge")))
+	})
+})

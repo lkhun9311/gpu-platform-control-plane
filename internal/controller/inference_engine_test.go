@@ -218,7 +218,7 @@ func TestTheTritonImageIsTheOneTheSessionsRan(t *testing.T) {
 	}
 }
 
-// The renderer knows only vLLM, so a Triton spec that reached it must get no arguments rather than vLLM's.
+// The vLLM renderer must give a Triton spec no arguments rather than vLLM's.
 // Mutation that turns this red: drop the nil check from engineProfile.
 func TestATritonEngineHasNoVLLMRendering(t *testing.T) {
 	o := engineInfD("")

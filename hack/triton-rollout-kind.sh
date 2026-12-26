@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Checks the capacity-aware rollout of a rendered Triton engine on kind, with simulated GPUs and no cloud.
+#
+# The node is labelled as a g5.xlarge and given fake nvidia.com/gpu capacity, which each check sets anew.
+# A stub answers under the pinned Triton digest, so the operator's own rendering starts and becomes Ready.
+# The stub refuses to start unless model.json is where the rendering puts it, which envtest cannot show.
+# The operator runs under its own ClusterRole, so the check also shows that no right is missing.
+#
+# The run records each check in summary.json:
+#   spare     two GPUs: a surge rollout completes, and CapacityBlocked is never True
+#   blocked   one GPU, taken: CapacityBlocked is True within BOUND_S of the release, and the old engine keeps serving
+#   freed     a second GPU appears: the same rollout completes and the condition turns False
+#   last      ReplaceOne with one replica: the old engine is still the one serving after a minute, and the condition says why
+#   replace   ReplaceOne with two replicas on two GPUs: the rollout completes, and one engine or more is Ready in every sample
+#   quota     a ResourceQuota of one GPU beside two free ones: the reason is QuotaExceeded
+#   deadline  only with DEADLINE=1, eleven minutes: a blocked release is still not Degraded after the Deployment gave up
+#
+# What it does not show: anything about Triton, a model, a real device or how long a real engine takes.
+#
+#   OUT=dir        where logs and objects go
+#   KEEP=1         leaves the cluster up
+#   CLUSTER=name   the kind cluster to create; it must not exist yet, and only a cluster this run created is deleted
+#   KIND_CPUSET    CPUs to hold the kind node to
+#   MIN_AVAIL_GIB  refuses to start with less memory available (default 8)
+#
+# Exit 0 is every check passing, 1 a check that failed, 2 a setup failure.
+set -uo pipefail
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+cd "$(dirname "$0")/.." || exit 2
+
+CLUSTER=${CLUSTER:-triton-rollout-$(date -u +%H%M%S)-$$}
+KCTX=kind-$CLUSTER
+NODE=$CLUSTER-control-plane
+KIND_NODE_IMAGE=kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+STUB_BASE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
+SYS=gpu-platform-control-plane-system
+NS=serve
+TAG=triton-rollout
+BOUND_S=30
+WAIT_S=${WAIT_S:-240}
+OUT=${OUT:-${RUNNER_TEMP:-/tmp}/triton-rollout-kind-$(date -u +%Y%m%dT%H%M%SZ)}
+LOG=$OUT/log.txt
+mkdir -p "$OUT"
+KUBECONFIG=$OUT/kubeconfig
+export KUBECONFIG
+OWN_CLUSTER=0
+CHECKS=(spare blocked freed last replace quota)
+[ "${DEADLINE:-0}" = 1 ] && CHECKS+=(deadline)
+declare -A RESULT
+
+log() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$LOG"; }
+run() { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
+k() { kubectl --context "$KCTX" --request-timeout=30s "$@"; }
+# shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
+teardown() {
+  if [ "$OWN_CLUSTER" = 1 ] && [ "${KEEP:-0}" != 1 ]; then
+    ko_delete "$CLUSTER" "$KO_MARK" "$KUBECONFIG" >>"$LOG" 2>&1 || log "teardown: could not delete $CLUSTER"
+  fi
+}
+die() {
+  log "SETUP FAILED at: $*"
+  if [ "$OWN_CLUSTER" = 1 ]; then
+    { k get pods -A -o wide; k -n "$NS" get inferencedeployment,deploy -o yaml; k -n "$SYS" logs deploy/gpu-platform-control-plane-controller-manager --tail=80; } >"$OUT/failure.txt" 2>&1
+  fi
+  jq -n --arg step "$*" '{verdict: "setup-failed", step: $step}' >"$OUT/summary.json"
+  exit 2
+}
+trap teardown EXIT
+check() {
+  RESULT[$1]=$2
+  log "  $1 $2: $3"
+}
+
+export PATH="$PWD/bin:$PATH"
+for tool in docker kind kubectl jq go; do
+  command -v "$tool" >/dev/null || die "missing tool $tool"
+done
+avail_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+((avail_kib >= ${MIN_AVAIL_GIB:-8} * 1024 * 1024)) || die "MemAvailable is $((avail_kib / 1024)) MiB, under ${MIN_AVAIL_GIB:-8} GiB"
+git rev-parse HEAD >"$OUT/commit.txt"
+log "commit $(cat "$OUT/commit.txt"), dirty files: $(git status --porcelain | wc -l), cluster $CLUSTER"
+
+log "== build"
+run make docker-build IMG=controller:$TAG || die "operator image"
+mkdir -p "$OUT/stub"
+cat >"$OUT/stub/main.py" <<'PY'
+"""A stand-in for Triton's OpenAI-compatible frontend: it takes the rendered command line and serves readiness."""
+import argparse
+import http.server
+import json
+import pathlib
+
+p = argparse.ArgumentParser()
+p.add_argument("--model-repository", required=True)
+p.add_argument("--tokenizer", required=True)
+p.add_argument("--openai-port", type=int, required=True)
+p.add_argument("--default-max-tokens", type=int, required=True)
+a = p.parse_args()
+# Triton takes every directory of the repository for a model, so a stray one is an error here.
+models = sorted(d.name for d in pathlib.Path(a.model_repository).iterdir())
+assert models == ["qwen"], models
+model = json.loads((pathlib.Path(a.model_repository) / "qwen/1/model.json").read_text())
+assert 'backend: "vllm"' in (pathlib.Path(a.model_repository) / "qwen/config.pbtxt").read_text()
+print("serving", model["model"], model["revision"], flush=True)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/health/ready" else 404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("", a.openai_port), Handler).serve_forever()
+PY
+printf 'FROM %s\nCOPY main.py /opt/tritonserver/python/openai/openai_frontend/main.py\n' "$STUB_BASE" >"$OUT/stub/Dockerfile"
+run docker build -t "tritonstub:$TAG" "$OUT/stub" || die "stub image"
+
+log "== cluster"
+run ko_create "$CLUSTER" "$KO_MARK" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --wait 120s || die "kind create"
+OWN_CLUSTER=1
+# Other sessions share this machine, so the node is capped rather than left to grow.
+run docker update --memory 4g --memory-swap 4g "$NODE" || die "cap the node's memory"
+if [ -n "${KIND_CPUSET:-}" ]; then
+  run docker update --cpuset-cpus "$KIND_CPUSET" "$NODE" || die "pin the node to CPUs $KIND_CPUSET"
+fi
+for img in controller tritonstub; do
+  run kind load docker-image "$img:$TAG" --name "$CLUSTER" || die "load $img"
+done
+# The CRD pins the image by digest, so the stub answers under that name and nothing is pulled.
+run docker exec "$NODE" ctr -n k8s.io images tag --force "docker.io/library/tritonstub:$TAG" "$TRITON_IMAGE" || die "name the stub after the pinned image"
+
+log "== CRDs and operator"
+for d in crd operator; do kubectl kustomize "config/$d" >"$OUT/$d.yaml" || die "render $d"; done
+run k apply --server-side -f config/kueue-crds -f "$OUT/crd.yaml" || die "CRDs"
+run k wait --for=condition=Established crd --all --timeout=60s || die "CRDs Established"
+k create namespace "$SYS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1 || die "namespace $SYS"
+run k apply --server-side -f "$OUT/operator.yaml" || die "operator"
+OP=deploy/gpu-platform-control-plane-controller-manager
+run k -n "$SYS" set image "$OP" "*=controller:$TAG" || die "operator image set"
+run k -n "$SYS" rollout status "$OP" --timeout=180s || die "operator rollout"
+run k label node "$NODE" node.kubernetes.io/instance-type=g5.xlarge platform.lkhun9311.github.io/gpu=true --overwrite || die "label the node"
+run k create namespace "$NS" || die "namespace $NS"
+
+# gpus N sets the node's simulated GPUs; the kubelet copies capacity to allocatable at its next status update.
+gpus() {
+  run k patch node "$NODE" --subresource=status --type=json \
+    -p "[{\"op\":\"add\",\"path\":\"/status/capacity/nvidia.com~1gpu\",\"value\":\"$1\"},{\"op\":\"add\",\"path\":\"/status/allocatable/nvidia.com~1gpu\",\"value\":\"$1\"}]" || die "give the node $1 fake GPUs"
+  wait_for "$1 allocatable GPUs" allocatable "$1" || die "$1 allocatable GPUs"
+}
+allocatable() { [ "$(k get node "$NODE" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' 2>>"$LOG")" = "$1" ]; }
+wait_for() {
+  local what=$1 deadline=$((SECONDS + WAIT_S))
+  shift
+  while ((SECONDS < deadline)); do
+    "$@" && return 0
+    sleep 1
+  done
+  log "  timed out waiting for $what"
+  return 1
+}
+# engine NAME REPLICAS POLICY creates one Triton deployment that surges.
+engine() {
+  cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "create $1"
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: $1, namespace: $NS}
+spec:
+  model: {name: qwen, storageUri: "hf://Qwen/Qwen2.5-3B-Instruct"}
+  image: $TRITON_IMAGE
+  gpuCount: 1
+  replicas: $2
+  engine:
+    rollout: Surge
+    capacityPolicy: $3
+    triton: {profile: 26.10-vllm-a10g, modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1, defaultMaxTokens: 1024}
+EOF
+}
+# release NAME DIGIT changes the model revision, which is what a new model is to the rollout.
+release() {
+  run k -n "$NS" patch inferencedeployment "$1" --type=merge \
+    -p "{\"spec\":{\"engine\":{\"triton\":{\"modelRevision\":\"$(printf "$2%.0s" $(seq 40))\"}}}}" || die "release $1"
+}
+status() { k -n "$NS" get inferencedeployment "$1" -o json 2>>"$LOG"; }
+# ready NAME: the controller has seen the current generation and every replica runs it.
+ready() { [ "$(status "$1" | jq -r '.status.phase == "Ready" and .status.observedGeneration == .metadata.generation')" = true ]; }
+capacity() { status "$1" | jq -r '.status.conditions // [] | map(select(.type == "CapacityBlocked"))[0] | "\(.status // "absent") \(.reason // "") \(.message // "")"'; }
+is_blocked() { [[ "$(capacity "$1")" == "True "* ]]; }
+blocked_for() { [[ "$(capacity "$1")" == "True $2 "* ]]; }
+# serving_pods NAME prints the UIDs of the Ready Pods.
+serving_pods() {
+  k -n "$NS" get pods -l "app.kubernetes.io/instance=$1" -o json 2>>"$LOG" |
+    jq -r '.items[] | select(.metadata.deletionTimestamp == null) | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.uid' | sort
+}
+gone() { [ -z "$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$1" -o name 2>>"$LOG")" ]; }
+remove() {
+  { status "$1"; k -n "$NS" get deploy "$1" -o json; k -n "$NS" get pods -o wide; } >"$OUT/$1-objects.txt" 2>&1
+  run k -n "$NS" delete inferencedeployment "$1" --wait=true --timeout=120s || die "delete $1"
+  wait_for "$1's Pods to go" gone "$1" || die "$1's Pods to go"
+}
+
+log "== spare"
+gpus 2
+engine spare 1 Wait
+wait_for "spare to serve" ready spare || die "the first engine to serve"
+release spare 1
+seen=no
+end=$((SECONDS + WAIT_S))
+while ((SECONDS < end)) && ! ready spare; do
+  is_blocked spare && seen="$(capacity spare)"
+  sleep 1
+done
+if ready spare && [ "$seen" = no ]; then check spare pass "completed, never blocked"; else check spare fail "phase $(status spare | jq -r .status.phase), blocked: $seen"; fi
+
+log "== blocked"
+wait_for "the replaced engine to go" sh -c "[ \"\$(kubectl --context $KCTX -n $NS get pods -o name | wc -l)\" = 1 ]" || die "one engine left"
+gpus 1
+before=$(serving_pods spare)
+release spare 2
+t0=$SECONDS
+wait_for "the condition" is_blocked spare
+took=$((SECONDS - t0))
+# The scheduler's own words replace the prediction once the surge Pod exists.
+wait_for "the scheduler's word" sh -c "kubectl --context $KCTX -n $NS get inferencedeployment spare -o json | jq -e '.status.conditions[] | select(.type == \"CapacityBlocked\" and (.message | contains(\"the scheduler finds no place\")))' >/dev/null"
+word=$?
+if ((took <= BOUND_S)) && [ "$word" = 0 ] && blocked_for spare NoSpareGPU && [ -n "$before" ] && [ "$(serving_pods spare)" = "$before" ]; then
+  check blocked pass "after ${took}s: $(capacity spare)"
+else
+  check blocked fail "after ${took}s: $(capacity spare); serving '$before' then '$(serving_pods spare)'"
+fi
+
+if [ "${DEADLINE:-0}" = 1 ]; then
+  log "== deadline"
+  WAIT_S=720 wait_for "the Deployment to give up" sh -c "kubectl --context $KCTX -n $NS get deploy spare -o json | jq -e '.status.conditions[] | select(.reason == \"ProgressDeadlineExceeded\")' >/dev/null" || die "the Deployment to give up"
+  sleep 15
+  phase=$(status spare | jq -r .status.phase)
+  if [ "$phase" = Progressing ]; then check deadline pass "phase $phase"; else check deadline fail "phase $phase"; fi
+fi
+
+log "== freed"
+gpus 2
+if wait_for "the rollout to go on" ready spare && [[ "$(capacity spare)" == "False "* ]]; then
+  check freed pass "$(capacity spare)"
+else
+  check freed fail "phase $(status spare | jq -r .status.phase), $(capacity spare)"
+fi
+remove spare
+
+log "== last"
+gpus 1
+engine last 1 ReplaceOne
+wait_for "last to serve" ready last || die "the last engine to serve"
+before=$(serving_pods last)
+release last 1
+wait_for "last to be blocked" is_blocked last
+sleep 60
+if [[ "$(capacity last)" == "True "*"it is the last one serving"* ]] && [ -n "$before" ] && [ "$(serving_pods last)" = "$before" ]; then
+  check last pass "$(capacity last)"
+else
+  check last fail "$(capacity last); serving '$before' then '$(serving_pods last)'"
+fi
+remove last
+
+log "== replace"
+gpus 2
+engine replace 2 ReplaceOne
+wait_for "replace to serve" ready replace || die "two engines to serve"
+release replace 1
+least=2
+samples=0
+end=$((SECONDS + 2 * WAIT_S))
+while ((SECONDS < end)) && ! ready replace; do
+  # A failed read is not a sample; it would count as no engine at all.
+  n=$(k -n "$NS" get deploy replace -o json 2>>"$LOG" | jq -r '.status.readyReplicas // 0')
+  if [ -n "$n" ]; then
+    samples=$((samples + 1))
+    ((n < least)) && least=$n
+  fi
+  sleep 1
+done
+if ready replace && ((samples > 0)) && ((least == 1)); then
+  check replace pass "completed; at least $least Ready in $samples samples"
+else
+  check replace fail "phase $(status replace | jq -r .status.phase), least $least Ready in $samples samples, $(capacity replace)"
+fi
+remove replace
+
+log "== quota"
+run k -n "$NS" create quota gpu --hard=requests.nvidia.com/gpu=1 || die "quota"
+wait_for "the quota to be counted" sh -c "[ \"\$(kubectl --context $KCTX -n $NS get resourcequota gpu -o json | jq -r '.status.used[\"requests.nvidia.com/gpu\"]')\" = 0 ]" || die "the quota to be counted"
+engine quota 1 Wait
+wait_for "quota to serve" ready quota || die "the engine under quota to serve"
+release quota 1
+if wait_for "the quota's refusal" blocked_for quota QuotaExceeded; then check quota pass "$(capacity quota)"; else check quota fail "$(capacity quota)"; fi
+
+k -n "$NS" get events --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1
+k -n "$SYS" logs "$OP" >"$OUT/operator.log" 2>&1
+grep -c 'is forbidden: User' "$OUT/operator.log" >"$OUT/forbidden-count.txt"
+summary='{}'
+for c in "${CHECKS[@]}"; do
+  summary=$(jq --arg c "$c" --arg r "${RESULT[$c]:-missing}" '.[$c] = $r' <<<"$summary")
+done
+jq '. + {verdict: (if [.[]] | all(. == "pass") then "pass" else "fail" end)}' <<<"$summary" >"$OUT/summary.json"
+log "summary: $(jq -c . "$OUT/summary.json")"
+[ "$(jq -r .verdict "$OUT/summary.json")" = pass ] || exit 1

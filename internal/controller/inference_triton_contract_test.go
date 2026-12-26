@@ -8,8 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -59,7 +57,7 @@ var _ = Describe("InferenceDeployment Triton contract", func() {
 		}}
 	}
 
-	DescribeTable("accepts what the controller can honour once it renders Triton",
+	DescribeTable("accepts what the controller can honour",
 		func(edit func(spec map[string]any)) {
 			o := object("accepted", edit)
 			Expect(k8sClient.Create(ctx, o)).To(Succeed())
@@ -150,50 +148,49 @@ var _ = Describe("InferenceDeployment Triton contract", func() {
 		Expect(k8sClient.Get(ctx, key, &got)).To(Succeed())
 		return &got
 	}
-	expectNotRendered := func(got *platformv1.InferenceDeployment) {
+	deployment := func(name string) *appsv1.Deployment {
 		GinkgoHelper()
-		Expect(got.Status.Phase).To(Equal(infdPhaseDegraded))
-		Expect(got.Status.ObservedGeneration).To(Equal(got.Generation))
-		available := meta.FindStatusCondition(got.Status.Conditions, platformv1.ConditionAvailable)
-		Expect(available).NotTo(BeNil())
-		Expect(available.Status).To(Equal(metav1.ConditionFalse))
-		Expect(available.Reason).To(Equal("EngineNotRendered"))
-		Expect(available.Message).To(ContainSubstring("engine.triton is accepted and not yet rendered"))
-		inForce := meta.FindStatusCondition(got.Status.Conditions, platformv1.ConditionEngineInForce)
-		Expect(inForce).NotTo(BeNil())
-		Expect(inForce.Status).To(Equal(metav1.ConditionFalse))
+		var dep appsv1.Deployment
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &dep)).To(Succeed(), "no Deployment was rendered")
+		return &dep
 	}
 
-	// Nothing is rendered for Triton yet, so the object has to say so itself.
-	// Mutation that turns this red: skip the tritonRequested check in reconcileServing.
-	It("reports on status that a Triton engine is not yet rendered, and renders nothing", func() {
-		Expect(k8sClient.Create(ctx, object("unrendered", nil))).To(Succeed())
-		expectNotRendered(reconciled("unrendered"))
-		key := client.ObjectKey{Namespace: ns, Name: "unrendered"}
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.Deployment{}))).To(BeTrue())
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.Service{}))).To(BeTrue())
+	// Mutation that turns this red: leave out a default the API server writes into the Triton Pod, so that every look rewrites it.
+	It("renders the measured server and settles", func() {
+		Expect(k8sClient.Create(ctx, object("rendered", nil))).To(Succeed())
+		reconciled("rendered")
+		dep := deployment("rendered")
+		c := dep.Spec.Template.Spec.Containers[0]
+		Expect(c.Command).To(Equal([]string{"python3"}))
+		Expect(c.Args).To(Equal([]string{"/opt/tritonserver/python/openai/openai_frontend/main.py", "--model-repository", "/models",
+			"--tokenizer", "Qwen/Qwen2.5-3B-Instruct", "--openai-port", "8080", "--default-max-tokens", "1024"}))
+		Expect(c.Resources.Requests.Name("nvidia.com/gpu", "").Value()).To(Equal(int64(1)))
+		Expect(c.VolumeMounts[0].MountPath).To(Equal("/models/qwen/1/model.json"))
+		got := reconciled("rendered")
+		Expect(deployment("rendered").ResourceVersion).To(Equal(dep.ResourceVersion), "a second look wrote the Deployment again")
+		Expect(got.Status.Phase).NotTo(Equal(infdPhaseDegraded))
+		Expect(k8sClient.Delete(ctx, &corev1.Service{Name: "rendered", Namespace: ns})).To(Succeed())
 	})
 
-	// The vLLM engine stays up, and a scale-down is still applied, because it is the one change that gives a GPU back.
-	// Mutation that turns this red: return before shrinkRefused, or let the refused spec reach mutateDeployment.
-	It("leaves a running vLLM engine as it was when its spec turns to Triton, and still scales it down", func() {
-		o := object("switched", func(s map[string]any) {
-			s["replicas"] = int64(2)
+	// Mutation that turns this red: drop clearTritonResidue.
+	It("replaces a vLLM engine when its spec turns to Triton, and leaves no trace when it turns back", func() {
+		vllm := func(s map[string]any) {
 			s["image"] = platformv1.VLLMV0271Image
 			s["engine"] = map[string]any{"vllm": map[string]any{"profile": "v0.27.1-a10g", "modelRevision": measuredRevision}}
-		})
+		}
+		o := object("switched", vllm)
 		Expect(k8sClient.Create(ctx, o)).To(Succeed())
 		reconciled("switched")
-		key := client.ObjectKeyFromObject(o)
-		var before, after appsv1.Deployment
-		Expect(k8sClient.Get(ctx, key, &before)).To(Succeed())
-
-		Expect(k8sClient.Get(ctx, key, o)).To(Succeed())
-		o.Object["spec"] = object("switched", nil).Object["spec"]
-		Expect(k8sClient.Update(ctx, o)).To(Succeed())
-		expectNotRendered(reconciled("switched"))
-		Expect(k8sClient.Get(ctx, key, &after)).To(Succeed())
-		Expect(after.Spec.Template).To(Equal(before.Spec.Template))
-		Expect(*after.Spec.Replicas).To(Equal(int32(1)))
+		before := deployment("switched")
+		turn := func(edit func(map[string]any)) *appsv1.Deployment {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(o), o)).To(Succeed())
+			o.Object["spec"] = object("switched", edit).Object["spec"]
+			Expect(k8sClient.Update(ctx, o)).To(Succeed())
+			reconciled("switched")
+			return deployment("switched")
+		}
+		Expect(turn(nil).Spec.Template.Spec.Containers[0].Image).To(Equal(tritonImage))
+		Expect(turn(vllm).Spec.Template).To(Equal(before.Spec.Template))
 	})
 })

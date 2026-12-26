@@ -114,7 +114,7 @@ var experimentalReleases = engineargs.Releases()
 // The CRD refuses each such combination first; refusing here as well means a CRD that drifts from the table renders nothing rather than guessed flags.
 func engineProfile(infd *platformv1.InferenceDeployment) (vllmProfile, bool) {
 	v := infd.Spec.Engine.VLLM
-	// Triton has no rendering here, and reconcileServing refuses it before this is reached.
+	// Triton's rendering is mutateTritonDeployment's.
 	if v == nil {
 		return vllmProfile{}, false
 	}
@@ -200,10 +200,14 @@ func engineStrategy(infd *platformv1.InferenceDeployment) appsv1.DeploymentStrat
 // It returns false for a combination with no rendering, which the CRD's enums and CEL rules make unreachable and the parity tests keep so.
 // cache says where the engine keeps downloaded weights; its zero value is the per-Pod emptyDir.
 func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, cache engineCache) bool {
+	if tritonRequested(infd) {
+		return mutateTritonDeployment(infd, dep, cache)
+	}
 	p, ok := engineProfile(infd)
 	if !ok {
 		return false
 	}
+	clearTritonResidue(dep)
 	if dep.Annotations == nil {
 		dep.Annotations = map[string]string{}
 	}
@@ -245,6 +249,12 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 		{Name: "dshm", EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &shm}},
 		cache.volume(),
 	}
+	placeEngine(dep, p.instanceTypes)
+	return true
+}
+
+// placeEngine keeps an engine on whole cards of the instance types its profile was measured on.
+func placeEngine(dep *appsv1.Deployment, instanceTypes []string) {
 	// Matches the taint infra/aws/cluster/eks.tf puts on the GPU node groups.
 	dep.Spec.Template.Spec.Tolerations = []corev1.Toleration{{
 		Key: "nvidia.com/gpu", Operator: corev1.TolerationOpEqual, Value: "present", Effect: corev1.TaintEffectNoSchedule,
@@ -252,14 +262,13 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	dep.Spec.Template.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
 		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
 			MatchExpressions: []corev1.NodeSelectorRequirement{
-				{Key: corev1.LabelInstanceTypeStable, Operator: corev1.NodeSelectorOpIn, Values: p.instanceTypes},
+				{Key: corev1.LabelInstanceTypeStable, Operator: corev1.NodeSelectorOpIn, Values: instanceTypes},
 				// The sharing node group is the same A10G advertised as several nvidia.com/gpu, so one of them is not the whole card the profile's 0.90 memory share assumes.
 				// Only the exclusive GPU groups in infra/aws/cluster/eks.tf carry this label.
 				{Key: exclusiveGPULabel, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}},
 			},
 		}}},
 	}}
-	return true
 }
 
 // engineCache is where an engine keeps the weights it downloads.
@@ -352,6 +361,7 @@ func clearEngineResidue(dep *appsv1.Deployment) {
 	if _, rendered := dep.Spec.Template.Annotations[admissionAnnotation]; !rendered {
 		return
 	}
+	clearTritonResidue(dep)
 	delete(dep.Spec.Template.Annotations, admissionAnnotation)
 	delete(dep.Spec.Template.Annotations, renderedEngineAnnotation)
 	delete(dep.Annotations, renderedGenerationAnnotation)
