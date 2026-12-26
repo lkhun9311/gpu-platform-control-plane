@@ -298,7 +298,9 @@ def make_cell(d, c, kv, missed, start_s=125.0, removed_s=205, cut_at=None, trigg
                       "active": "SignalsRead"})
         names = list(pods) if c["arm"] == "fixed-2" else ["late-old"] + (["late-new"] if scaled and ready <= now < ORIGIN + gone else [])
         for i, n in enumerate(names):
-            seen.append({"t": now, "pod": n, "running": 5, "waiting": 0, "kv": 0.031, "served": round(100 * t * served[i])})
+            # An added engine counts from zero, and the client's question is the first request it counts.
+            count = round(100 * t * served[i]) if n != "late-new" else 1 + round(100 * (now - ready) * served[i])
+            seen.append({"t": now, "pod": n, "running": 5, "waiting": 0, "kv": 0.031, "served": count})
     if scaled:
         seen.append({"t": serving + 1, "pod": "late-new", "asked": serving + 0.9, "answer": "Paris", "right": True})
     jsonl(d, "watch.jsonl", watch + [{"t": ORIGIN + end + 9, "end": True}])
@@ -392,6 +394,9 @@ class Study(unittest.TestCase):
         self.assertEqual(judged(cut_after=[60.5]), [4])
         quick = [{**s, "phases": {**s["phases"], "image": [100, 150]}} if s["kind"] == "node" else s for s in starts_rows()]
         self.assertEqual(judged(starts=quick), [5])
+        # An image that was on the new node already takes nothing from the time its node took.
+        there = [{**s, "phases": {"trigger": [0, 8], "node": [8, 300]}} if s["kind"] == "node" else s for s in starts_rows()]
+        self.assertEqual(judged(starts=there), [])
         self.assertEqual(judged(starts=[{**s, "start_s": 100} if s["kind"] == "download" else s for s in starts_rows()]), [5])
 
     def test_a_stream_cut_before_the_engines_time_is_up_refutes_the_fourth(self):
@@ -457,6 +462,62 @@ class OneCell(unittest.TestCase):
         self.assertAlmostEqual(s["start"]["start_s"], 125, delta=1)
         self.assertEqual((s["removed_s"], s["removed_in_burst"], s["broken_after_removal"]), (205, False, 0))
         self.assertFalse(self.cell("r1-long-queue", removed_s=300)["ready_after_burst"])
+
+    def test_the_added_engines_share_counts_from_zero_and_without_the_clients_question(self):
+        def readings(*new):
+            """Only these readings of the added engine, as (seconds after the burst began, count)."""
+            def change(d):
+                self.rows(d, "client.jsonl", lambda r: None if r.get("pod") == "late-new" and "served" in r else r)
+                with open(os.path.join(d, "client.jsonl"), encoding="utf-8") as f:
+                    rows = [json.loads(x) for x in f]
+                jsonl(d, "client.jsonl", [{"t": ORIGIN + 30 + t, "pod": "late-new", "served": n} for t, n in new] + rows)
+            return change
+        # The burst is 125 s, in which the first engine finishes 6250.
+        n = "r{}-equal-queue"
+        # It was Ready 2 s before the end and read once, when it had finished 250 and the question.
+        self.assertEqual(self.cell(n.format(1), readings((124.5, 251)), start_s=123)["served_by_added"], round(250 / 6500, 3))
+        # Its only reading near the end came a moment after it.
+        self.assertEqual(self.cell(n.format(2), readings((126, 251)), start_s=123)["served_by_added"], round(250 / 6500, 3))
+        # Read and idle is a zero, and so is an engine that was not Ready before the burst was over.
+        self.assertEqual(self.cell(n.format(3), readings((124.5, 1)), start_s=123)["served_by_added"], 0)
+        self.assertEqual(self.cell("r1-short-queue", readings())["served_by_added"], 0)
+
+    def test_a_counter_nobody_read_is_no_result_and_not_a_zero(self):
+        def without(pod, a, b):
+            return lambda d: self.rows(d, "client.jsonl", lambda r: None if r.get("pod") == pod and "served" in r and a <= r["t"] - ORIGIN - 30 <= b else r)
+        self.refused("nobody read the counter of engine late-new", "r1-equal-queue", without("late-new", -99, 999), start_s=115)
+        # Its last reading before the hole would leave out what it served since.
+        self.refused("nobody read the counter of engine late-new", "r1-long-queue", without("late-new", 300, 999), removed_s=435)
+        self.refused("nobody read the counter of engine late-old", "r2-equal-queue", without("late-old", -99, 60), start_s=115)
+        self.refused("nobody read the counter of engine late-two", "r1-short-fixed-2", without("late-two", -99, 999), missed=0.0)
+        self.refused("no engine's counter grew", "r2-short-queue", lambda d: self.rows(d, "client.jsonl", lambda r: {**r, "served": 0} if "served" in r else r))
+        self.refused("fell from", "r3-short-queue", lambda d: self.rows(d, "client.jsonl", lambda r: {**r, "served": -r["served"]} if "served" in r else r))
+
+    def test_a_removal_or_a_state_nobody_saw_is_no_result(self):
+        def pods(f):
+            return lambda d: self.rows(d, "watch.jsonl", lambda r: (f(r), r)[1] if "pods" in r else r)
+        self.refused("being removed and gone", "r1-short-queue", lambda d: self.rows(d, "watch.jsonl", lambda r: None if "pods" in r and r["t"] >= ORIGIN + 335 else r),
+                     removed_s=310)
+        self.refused("being removed and gone", "r2-short-queue", lambda d: self.rows(d, "watch.jsonl", lambda r: None if "pods" in r and r["t"] >= ORIGIN + 350 else r),
+                     removed_s=310)
+        self.refused("nobody saw it being removed", "r3-short-queue", pods(lambda r: [p.update(deleted=None) for p in r["pods"].values()]))
+        self.refused("did not say whether it read the signals", "r1-equal-queue", pods(lambda r: r.update(active=None)))
+
+    def test_an_engine_that_left_in_the_burst_is_counted_until_it_left(self):
+        s = self.cell("r1-long-queue", removed_s=200)
+        # Ready at 125 s and gone at 262 s, at the first engine's pace, against 375 s of that one.
+        self.assertAlmostEqual(s["served_by_added"], 137 / (137 + 375), delta=0.005)
+
+        def silent(idle):
+            def f(r):
+                at = r["t"] - ORIGIN - 30
+                if r.get("pod") != "late-new" or "served" not in r or at < 240:
+                    return r
+                return {**r, "running": 0 if idle else 5} if at < 250 else None
+            return lambda d: self.rows(d, "client.jsonl", f)
+        # Its counter was not read for its last 12 s, which matters only when it still had something to finish.
+        self.assertGreater(self.cell("r2-long-queue", silent(True), removed_s=200)["served_by_added"], 0.2)
+        self.refused("nobody read the counter of engine late-new", "r3-long-queue", silent(False), removed_s=200)
 
     def test_a_wrong_answer_of_any_engine_is_no_result(self):
         def lie(pod):

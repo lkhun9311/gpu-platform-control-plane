@@ -117,7 +117,8 @@ Two defects were found while this was written, and both are fixed in the same ch
   The operator now gives 25 s to every vLLM engine that drains.
 - **The gateway went on sending to a removed engine.** A Service chooses an engine when a connection opens, and the gateway reused its connections.
   So an engine on its way out got requests until its last second, and an added one got few.
-  A backend with several engines now gets one connection for each request.
+  A backend with several engines now gets one connection for each request, from a transport that keeps none.
+  So the idle connections from the time it had one engine are not used either.
 
 A stream that outlasts both, 85 s after the removal, is still cut.
 The last cell counts them: twelve streams of three lengths run on two engines when one is removed.
@@ -138,6 +139,9 @@ The runner stops at the first of these and buys no further cell.
 - The two fixed engines did not each serve 35% to 65% of the burst.
 - The added engine of a cell did not start from the disk, or took less than 0.6 or more than 1.5 times `S`.
 - An engine restarted, answered wrongly, or a fixed arm's engines changed.
+- An engine that was Ready in the burst has no reading of its counter within 5 s of where one is needed, or no engine's counter grew.
+  Missing evidence is never a zero; only an engine that was not Ready before the burst ended served nothing without a reading.
+- Nobody saw the removed engine being removed and gone, or the controller did not say for over 5 s whether it read the signals.
 - Nobody read the cluster for over 5 s, a request was never sent, or over 1% were sent more than 100 ms late.
 - Spot takes a node back, or gives no new one.
 - The time runs out before the last cell.
@@ -152,6 +156,7 @@ Every larger scale-up is made of such starts, and two engines are enough for thi
 **"The new engine was ready after the burst."**
 For the short burst that is the prediction and not an accident.
 Each scaled cell prints whether its engine came during the burst or after it, and which share of the burst it served.
+The share comes from each engine's own counter: a new engine counts from zero, and the client's question to it is taken off.
 What the study adds is the price of that lateness, and that at three starts, when the engine does come in time, the first engine's queue goes on missing.
 
 **"The thresholds were chosen afterwards."**

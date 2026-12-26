@@ -6,6 +6,7 @@ Usage: score.py start DIR              one start cell, as a line of starts.jsonl
        score.py cell DIR PLAN          one cell of the plan
        score.py study RUN_DIR          every cell, every arm and one line per prediction
 
+What nobody recorded is no result and never a zero: a count, an end or a state is used only when something in the recording shows it.
 Exit 0 when a cell is a result or every prediction holds, 1 when a prediction does not hold, and 2 when something is no result.
 The registration is docs/superpowers/specs/2026-12-26-late-autoscaling-design.md, and the numbers below are its numbers.
 """
@@ -79,12 +80,15 @@ class Cell:
         if wrong:
             raise NoResult(f"{self.id}: engine {wrong[0][0]} answered {wrong[0][1]!r}, which is not the right answer")
 
-    def engines(self):
-        seen = [w for w in self.watch if "error" not in w and not w.get("end")]
-        at = [self.burst] + [w["t"] for w in seen if self.burst < w["t"] < self.end] + [self.end]
+    def covered(self, times, what):
+        at = [self.burst] + [t for t in times if self.burst < t < self.end] + [self.end]
         hole = max(b - a for a, b in zip(at, at[1:]))
         if hole > GAP_S:
-            raise NoResult(f"{self.id}: nobody read the cluster for {hole:.1f} s")
+            raise NoResult(f"{self.id}: {what} for {hole:.1f} s")
+
+    def engines(self):
+        seen = [w for w in self.watch if "error" not in w and not w.get("end")]
+        self.covered([w["t"] for w in seen], "nobody read the cluster")
         self.pods = {}
         for w in seen:
             for name, p in w["pods"].items():
@@ -102,6 +106,8 @@ class Cell:
         for name, q in self.pods.items():
             if q["restarts"]:
                 raise NoResult(f"{self.id}: engine {name} restarted")
+            if q["gone"] is not None and not q["deleted"]:
+                raise NoResult(f"{self.id}: engine {name} went away and nobody saw it being removed")
         self.first = [n for n, q in self.pods.items() if q["ready"] and phases.stamp(q["ready"]) <= self.burst]
         self.added = [n for n in self.pods if n not in self.first]
 
@@ -169,14 +175,44 @@ class Cell:
             total += max(0.0, stop - begin)
         return total
 
+    def counted(self, name, at, since=0.0):
+        """The reading of an engine's counter closest to a moment, as (time, count), of those taken since another."""
+        near = [(abs(c["t"] - at), c["t"], c["served"]) for c in self.client if c.get("pod") == name and "served" in c and c["t"] >= since]
+        if not near or min(near)[0] > GAP_S:
+            raise NoResult(f"{self.id}: nobody read the counter of engine {name} within {GAP_S} s of {at - self.burst:.1f} s after the burst began")
+        return min(near)[1:]
+
+    def served(self, name):
+        """How many requests of the load one engine finished in the burst."""
+        q = self.pods[name]
+        ready = phases.stamp(q["ready"]) if q["ready"] else None
+        # The Service sends nothing to an engine that is not Ready, so this zero is known and needs no counter.
+        if ready is None or ready > self.burst_end:
+            return 0
+        if name in self.first:
+            since, before = self.counted(name, self.burst)
+        else:
+            # A new engine counts from zero, and its first reading can already hold requests it served.
+            since, before = 0.0, 0
+        # One that left during the burst has no counter at the burst's end.
+        at = self.burst_end if q["gone"] is None else min(self.burst_end, q["gone"])
+        if q["deleted"]:
+            # Nothing new reaches a removed engine, so its count is final once it is idle, however long it then takes to go.
+            at = max((c["t"] for c in self.client if c.get("pod") == name and "served" in c and q["deleted"] <= c["t"] <= at
+                      and c.get("running") == 0 and c.get("waiting") == 0), default=at)
+        until, after = self.counted(name, at, max(since, ready))
+        if after < before:
+            raise NoResult(f"{self.id}: the counter of engine {name} fell from {before:g} to {after:g}")
+        # The client's own question is counted by the engine too, and it is not part of the load.
+        asked = sum(c.get("pod") == name and "answer" in c and since < c["t"] <= until for c in self.client)
+        return max(0, after - before - asked)
+
     def shares(self):
         """Each engine's share of the requests served in the burst, from its own counter."""
-        served = {}
-        for c in self.client:
-            if "served" in c and self.burst <= c["t"] <= self.burst_end:
-                served.setdefault(c["pod"], []).append(c["served"])
-        got = {p: v[-1] - v[0] for p, v in served.items()}
-        return {p: g / sum(got.values()) for p, g in got.items()} if sum(got.values()) else {}
+        got = {p: self.served(p) for p in self.pods}
+        if not sum(got.values()):
+            raise NoResult(f"{self.id}: no engine's counter grew in the burst, so there is nothing to share")
+        return {p: g / sum(got.values()) for p, g in got.items()}
 
 
 def score_cell(d, plan):
@@ -211,16 +247,21 @@ def score_cell(d, plan):
         if not START_LIKE[0] * plan["start_s"] <= s["start_s"] <= START_LIKE[1] * plan["start_s"]:
             raise NoResult(f"{c.id}: the engine took {s['start_s']:.0f} s and the bursts were sized for {plan['start_s']:.0f} s")
     removed = [q["deleted"] for q in c.pods.values() if q["deleted"]]
+    # Without them "no stream ended after the removal" and the GPU time would be about a scale-down nobody saw.
+    if not removed or any(q["deleted"] and q["gone"] is None for q in c.pods.values()):
+        raise NoResult(f"{c.id}: nobody saw an engine being removed and gone")
     out["forced"] = c.head.get("forced", False)
     out["ready_after_burst"] = c.burst + s["start_s"] > c.burst_end
-    out["removed_s"] = round(min(removed) - c.burst, 1) if removed else None
-    out["removed_in_burst"] = bool(removed) and min(removed) < c.burst_end
+    out["removed_s"] = round(min(removed) - c.burst, 1)
+    out["removed_in_burst"] = min(removed) < c.burst_end
     # One whose end nobody recorded is counted, since it cannot be shown to have come before.
-    after = [t for t in cut + refused if removed and (t is None or t >= min(removed) - phases.STAMP_S)]
+    after = [t for t in cut + refused if t is None or t >= min(removed) - phases.STAMP_S]
     out["broken_after_removal"] = len(after)
     out["served_by_added"] = round(sum(v for p, v in c.shares().items() if p in c.added), 3)
     # An engine under overload that does not answer the controller in time holds the replicas, which would be a cause of lateness of its own.
-    out["unread_share"] = round(statistics.mean(w.get("active") != "SignalsRead" for w in c.seen if c.burst <= w["t"] < c.end), 3)
+    said = [w for w in c.seen if w.get("active")]
+    c.covered([w["t"] for w in said], "the controller did not say whether it read the signals")
+    out["unread_share"] = round(statistics.mean(w["active"] != "SignalsRead" for w in said if c.burst <= w["t"] < c.end), 3)
     return out
 
 
@@ -303,8 +344,8 @@ def predictions(got, starts, plan, drained):
            f"scale-down ended {ended} streams of the {len(scaled)} scaled cells; of {drained['running']} long streams, {drained['on_removed']:.0f} on the removed engine, it cut {drained['cut']}, after {drained['cut_after_s']} s, "
            f"with a bound of {drained['bound_s']} s")
     kinds = {k: statistics.median(s["start_s"] for s in starts if s["kind"] == k) for k in cells.KINDS}
-    outside = statistics.median((s["phases"]["node"][1] - s["phases"]["node"][0]) + (s["phases"]["image"][1] - s["phases"]["image"][0])
-                                if "image" in s["phases"] else 0 for s in starts if s["kind"] == "node") / kinds["node"]
+    # Only an image that was there already has no phase, and the wait for the node counts all the same.
+    outside = statistics.median(sum(b - a for a, b in (s["phases"]["node"], s["phases"].get("image", (0, 0)))) for s in starts if s["kind"] == "node") / kinds["node"]
     yield (5, kinds["disk"] < kinds["download"] < kinds["node"] and outside >= 0.5,
            "starts: " + ", ".join(f"{k} {v:.0f} s" for k, v in kinds.items()) + f"; {100 * outside:.0f}% of a new node's is the node and the image")
 
