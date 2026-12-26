@@ -180,6 +180,20 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(got.Replicas[1].Artifact).To(Equal("stub://chat/r1"))
 	})
 
+	// A picked request goes where the cache allows, which can be behind the apiserver.
+	// Mutation: leave the cache out under a picker.
+	It("asks an engine only the cache still calls ready, because a picker can name it", func() {
+		infd.Spec.EndpointSelection, infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+		infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+		serving(b, testModel, "stub://chat/r1")
+		start(append(both(), pickerSlice("chat-epp-0", "127.0.0.1:9", pickerServiceUID))...)
+		s.LiveSlices = newRouterClient(engineSlice("chat-a", a.addr, true))
+		_, got := ask(testKey)
+		Expect(got.Uncovered).To(BeEmpty())
+		Expect(got.Replicas).To(HaveLen(2), "a Pod in both is asked once")
+		Expect(got.Replicas[1].Artifact).To(Equal("stub://chat/r1"))
+	})
+
 	// Mutation: fall back to the cache.
 	It("refuses to check without a reader that sees every slice", func() {
 		start(both()...)

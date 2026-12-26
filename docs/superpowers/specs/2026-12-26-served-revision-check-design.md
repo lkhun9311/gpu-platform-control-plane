@@ -55,6 +55,7 @@ The answer covers everything a request can reach, or `uncovered` says what it do
 | one in a slice of another Service | asked, and the two Services are named |
 | one in a slice without the operator's labels | asked: `kube-proxy` goes by the Service's name alone, and the gateway's cache leaves such a slice out, so the list comes from the apiserver |
 | one past the limit, new since the first look, or in a list the apiserver cut | named |
+| under an endpoint picker, a Pod only the gateway's cache still lists | asked, because `confirmPick` goes by the cache |
 | under an endpoint picker, all but a ready or draining Pod behind the recorded Service | left out, because `confirmPick` refuses it and no request goes through the Service |
 
 A Pod that is being deleted is asked too.
@@ -263,7 +264,7 @@ Seven of seven mutations were red: the reason left out of the gateway's answer, 
 readiness ignored, and the picker looked at before the engines answered; `refusal` ignored by the control API, put above a
 mismatch, and allowed to be missing.
 
-For what a request can reach and nobody asked, 14 of 14 mutations were red: each reason left out, each exception under a
+For what a request can reach and nobody asked, 15 of 15 mutations were red: each reason left out, the cache left out under a picker, each exception under a
 picker removed, the slices read from the cache, and `uncovered` ignored or read loosely by the control API.
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns

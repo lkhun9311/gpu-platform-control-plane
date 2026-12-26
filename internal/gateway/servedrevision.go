@@ -318,7 +318,12 @@ func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDe
 	picked := delegationOf(d) == delegationInForce
 	// Under a picker no request goes through the Service, and confirmPick refuses all but a ready Pod behind the recorded one.
 	if picked {
-		eps, unplaced = behind(eps, d.Status.EngineServiceUID), nil
+		// confirmPick goes by the cache, which can still call a Pod ready that the apiserver no longer does.
+		cached, err := s.endpointsOf(ctx, d.Namespace, d.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		eps, unplaced = behind(append(eps, cached...), d.Status.EngineServiceUID), nil
 	}
 	if n := len(unplaced); n > 0 {
 		uncovered = append(uncovered, fmt.Sprintf("%d endpoint(s) of its Service name no Pod that can be asked", n))
