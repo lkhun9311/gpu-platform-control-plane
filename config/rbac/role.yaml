@@ -8,20 +8,11 @@ rules:
   - ""
   resources:
   - namespaces
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - nodes
   verbs:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
   - ""
@@ -34,7 +25,6 @@ rules:
   resources:
   - pods
   verbs:
-  - get
   - list
   - patch
 - apiGroups:
@@ -53,7 +43,6 @@ rules:
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -93,7 +82,6 @@ rules:
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -122,7 +110,6 @@ rules:
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -139,8 +126,37 @@ rules:
   resources:
   - gpuquotapolicies
   - mltrainingjobs
-  - nodehealths
+  verbs:
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - platform.lkhun9311.github.io
+  resources:
+  - gpuquotapolicies/finalizers
+  - gpuquotapolicies/status
+  - inferencedeployments/finalizers
+  - inferencedeployments/status
+  - mltrainingjobs/finalizers
+  - mltrainingjobs/status
+  - nodehealths/status
+  - workloadruns/status
+  verbs:
+  - update
+- apiGroups:
+  - platform.lkhun9311.github.io
+  resources:
+  - inferencedeployments
   - workloadruns
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - platform.lkhun9311.github.io
+  resources:
+  - nodehealths
   verbs:
   - create
   - delete
@@ -148,35 +164,6 @@ rules:
   - list
   - patch
   - update
-  - watch
-- apiGroups:
-  - platform.lkhun9311.github.io
-  resources:
-  - gpuquotapolicies/finalizers
-  - inferencedeployments/finalizers
-  - mltrainingjobs/finalizers
-  - nodehealths/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - platform.lkhun9311.github.io
-  resources:
-  - gpuquotapolicies/status
-  - inferencedeployments/status
-  - mltrainingjobs/status
-  - nodehealths/status
-  - workloadruns/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - platform.lkhun9311.github.io
-  resources:
-  - inferencedeployments
-  verbs:
-  - get
-  - list
   - watch
 - apiGroups:
   - rbac.authorization.k8s.io

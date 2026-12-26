@@ -1555,6 +1555,23 @@ terraform -chdir="$CLUSTER_DIR" init -input=false -reconfigure \
   -backend-config="bucket=$STATE_BUCKET" -backend-config="kms_key_id=$STATE_KMS" \
   >>"$EXDIR/terraform.log" 2>&1 || die "cluster init"
 
+# tag_session_mounts: the project tag on the restart volume's interfaces, for the reaper and CI (tag_mount_interfaces).
+#
+# Not a bad(): that would count as a failed baseline and stop the session from buying what it was paid to measure.
+# The warning is repeated at the end, and the session's own teardown does not need the tag.
+MOUNT_TAG_WARNING=""
+tag_session_mounts() {
+  local fs why
+  [[ "$TF_TRAIN_VARS" == *"-var=efs_enabled=true"* ]] || return 0
+  fs="$(timeout -k 5 120 terraform -chdir="$CLUSTER_DIR" output -raw efs_file_system_id 2>>"$EXDIR/terraform.log")" || fs=""
+  if why="$(tag_mount_interfaces "$REGION" "$fs")"; then
+    log "the mount target's interface carries the project tag: $why"
+    return 0
+  fi
+  MOUNT_TAG_WARNING="WARNING: the EFS mount target's interface has no project tag ($why). If this session cannot tear itself down, the reaper may be refused and the file system then stays and bills: tag it by hand (aws ec2 create-tags --resources <eni> --tags Key=project,Value=gpu-platform-control-plane)"
+  log "$MOUNT_TAG_WARNING" >&2
+}
+
 started=$(date +%s)
 log "terraform apply (cluster) -- this is where the billing starts"
 # CLUSTER is passed to Terraform, not only to kubectl.
@@ -1565,7 +1582,12 @@ log "terraform apply (cluster) -- this is where the billing starts"
 # default rather than the one this session made.
 terraform -chdir="$CLUSTER_DIR" apply -auto-approve -input=false \
   -var="region=$REGION" -var="cluster_name=$CLUSTER" -var="api_public_access_cidrs=[\"$EGRESS_CIDR\"]" $TF_TRAIN_VARS \
-  >>"$EXDIR/terraform.log" 2>&1 || die "cluster apply failed; the kill switch still holds at PID $KILL_PID"
+  >>"$EXDIR/terraform.log" 2>&1 || {
+  # An apply that failed late can already have made the mount target.
+  tag_session_mounts
+  die "cluster apply failed; the kill switch still holds at PID $KILL_PID"
+}
+tag_session_mounts
 log "cluster up in $(( $(date +%s) - started ))s"
 
 endpoint="$(terraform -chdir="$CLUSTER_DIR" output -raw cluster_endpoint)"
@@ -3673,5 +3695,6 @@ else
   log "kill switch LEFT ARMED (pid $KILL_PID, fires at TTL): the teardown could not be verified"
 fi
 log "evidence in $EXDIR"
+[[ -z "$MOUNT_TAG_WARNING" ]] || log "$MOUNT_TAG_WARNING" >&2
 ((failures == 0)) || { log "$failures check(s) failed"; exit 1; }
 exit 0

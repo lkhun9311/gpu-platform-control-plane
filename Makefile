@@ -538,13 +538,15 @@ w2-control: ## Run the W2 TF-IDF control's tests in a throwaway environment buil
 	"$$d/bin/python" -m unittest experiments/mlops-w2/test_tfidf.py
 
 .PHONY: sweeper-tests
-sweeper-tests: ## Run the termination sweeper's tests, which pin what it terminates and that a refusal fails the invocation.
+sweeper-tests: terraform ## Run the termination sweeper's tests, which pin what it terminates and that a refusal fails the invocation.
 	@# The suite existed and nothing ran it, so its refusal test could not catch a sweeper that hid AccessDenied.
 	python3 -m unittest infra/aws/bootstrap/sweeper/test_sweeper.py
 	@# The session reaper deletes a cluster on a lease's word, so what it deletes and what it refuses are pinned the same way.
 	python3 -m unittest infra/aws/bootstrap/reaper/test_reaper.py
 	@# Both live in the bootstrap root, and a runbook destroyed that root at its end and again from its kill switch.
 	bash hack/test/check-bootstrap-is-kept.sh
+	@# The CI roles held account-wide managed policies, and nothing would have said if one came back.
+	TERRAFORM="$(TERRAFORM)" bash hack/test/check-ci-policies.sh
 
 .PHONY: workload-tests
 workload-tests: ## Run train.py's backend and device selection tests and experiment C's bench arithmetic, without torch or a GPU.

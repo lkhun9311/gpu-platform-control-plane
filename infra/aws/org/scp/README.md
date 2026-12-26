@@ -115,8 +115,8 @@ The order that must never happen: attach, then discover during a paid run.
 
 ## Not written yet, and why
 
-- **A permissions ceiling on the CI apply role.** It holds `PowerUserAccess` plus `IAMFullAccess`. An SCP
-  denying IAM writes would break it, so narrowing that role is an IAM problem first and an SCP problem after.
+- **A permissions ceiling on the CI apply role.** The role is narrowed in IAM, by the policies and the boundary in
+  `infra/aws/bootstrap/ci-policies/`. An SCP denying IAM writes would still break it, because it makes the cluster's roles.
 - **A deny on disabling GuardDuty/Config.** Neither is enabled; denying the disablement of something that
   does not exist is decoration.
 - **Anything about data exfiltration.** The account holds one Terraform state and no data. A `aws:PrincipalOrgID`

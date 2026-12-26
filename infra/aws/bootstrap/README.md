@@ -1,11 +1,11 @@
 # infra/aws/bootstrap
 
 Creates the Terraform state backend (S3, locking on a state-adjacent object), the GitHub OIDC provider,
-the CI IAM roles, and the ECR repository. This root is the chicken-and-egg base:
+the CI IAM roles, the KMS key of clusters made in CI, and the ECR repository. This root is the chicken-and-egg base:
 it begins on local state, then migrates into the bucket it just created.
 
 This root **is applied**, and is the one piece of AWS that stays applied between sessions: the state bucket,
-its KMS key, the GitHub OIDC provider, the three CI roles, the ECR repositories and the budget. Everything
+its KMS key, the CI clusters' KMS key, the GitHub OIDC provider, the three CI roles, the ECR repositories and the budget. Everything
 else in `infra/aws/` is built ephemeral and torn down. The procedure below is how it was created and how it
 would be recreated, not a description of something that has yet to happen.
 
@@ -64,6 +64,51 @@ In the repository settings, create an Environment named `infra-apply` with:
 Without this Environment protection, the sub condition alone does not prevent a
 workflow edited in a fork from assuming the apply role.
 
+## What the CI roles may do
+
+`ci-policies/` renders the policies of the plan and apply roles, each action beside the resource type that needs it.
+The plan role reads the cluster root's resource types, that root's state and its lock.
+The apply role adds the changes those types need, limited by region, by name and by the `project` tag.
+
+An IAM role made in CI must carry the `gpu-platform-ci-boundary` permissions boundary.
+Whatever is attached to such a role or written into it, the role acts in this region alone.
+It changes only what carries the project's tag, the cluster's name or a CSI driver's tag, and uses no KMS key but the cluster's.
+`infra.yml` and `destroy.yml` pass the boundary's name as `permissions_boundary_name`.
+A run from a laptop passes none, plans the roles it always did, and prints a warning that says so.
+
+The CI apply role makes no KMS key.
+A cluster made in CI encrypts its secrets with this root's `alias/gpu-platform-cluster` key, and a cluster made from a laptop still makes its own.
+EKS cannot change a cluster's key, so do not run a CI apply over a cluster a laptop made.
+Terraform would leave the cluster as it is and schedule its own key for deletion, which disables the key while the cluster still needs it.
+`hack/ci-check-rights.sh apply` stops when the running cluster's key is not `alias/gpu-platform-cluster`; destroy that cluster first.
+
+Tags are written on a resource while it is created, or on one that already carries the project tag.
+The group EKS makes for the cluster is the one other case, and it is held to the tag EKS puts on it.
+So a CI run leaves the VPC's default route table, network ACL and security group as AWS made them.
+
+These rights are wider than one resource, because the service gives nothing narrower to name:
+
+- the `Describe*`, `List*` and quota reads, which take no resource, are limited to the region;
+- the reads of a KMS key's metadata cover every key of the region, because KMS may apply a new key's tags to authorization minutes late and a refused read stops a teardown;
+- `eks:CreateCluster` and `elasticfilesystem:CreateFileSystem` name a resource that does not exist yet, so they are limited to the region and to requests that carry the project tag;
+- `ec2:RunInstances` is limited to launches from this project's launch templates, which is what EC2 checks when EKS makes a node group from one.
+
+A new resource type in the cluster root needs its actions added there, or the CI apply stops at it with `AccessDenied`.
+`bash hack/test/check-ci-policies.sh` checks the rendered documents without AWS.
+It compares them with the calls the AWS provider makes for each resource type of the cluster root and its modules, and it downloads those modules.
+
+### Order of a change to the CI rights
+
+Apply this root first, and merge the workflow or cluster change that needs it second.
+
+1. Apply the policies, the boundary and the key from the branch, adding them beside what the roles already hold.
+2. Merge the branch. `infra.yml` runs `hack/ci-check-rights.sh` before Terraform, so a plan or an apply stops, with nothing created, while the role lacks one of its policies or the boundary or the key does not exist.
+3. Take away what the roles no longer need, only when a plan has passed.
+
+In the other order the plan and apply jobs stay red until this root is applied.
+`destroy.yml` does not run the check, because stopping a teardown would keep the cluster billing.
+The check looks for the policies by name; a change inside one is not seen by it, so apply this root for that too before merging.
+
 ## Unattended teardown note
 
 `destroy.yml` runs on a nightly schedule but uses the `infra-apply` environment
@@ -94,3 +139,15 @@ The account is never taken from the assumed role, because that would make the ac
 Every job also fails without `TF_STATE_KMS_KEY`.
 The state bucket's policy in `s3.tf` denies any write that is not `aws:kms`, and Terraform's lock file is a write.
 Without the key the backend asks for AES256, so even the destroy could not take its lock.
+
+### When the destroy stops at a role that still has an instance profile
+
+EKS makes an instance profile for each node group and normally removes it with the group.
+The CI apply role may not empty such a profile, so if one is left the destroy stops at the node role.
+The cluster, the nodes and the NAT gateway are gone by then, and what remains costs nothing: the role, the private subnets and the VPC.
+The nightly destroy stays red until the profile is removed by hand:
+
+1. `aws iam list-instance-profiles-for-role --role-name ROLE` names the profile, with the role from the job's error.
+2. `aws iam remove-role-from-instance-profile --instance-profile-name PROFILE --role-name ROLE`
+3. `aws iam delete-instance-profile --instance-profile-name PROFILE`
+4. Run the destroy again.

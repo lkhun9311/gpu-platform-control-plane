@@ -28,6 +28,10 @@ permissions: {}
 env:
   AWS_REGION: ap-northeast-2
   TF_VERSION: 1.16.0
+  # The CI apply role may only make an IAM role that carries this boundary (infra/aws/bootstrap/ci-policies).
+  TF_VAR_permissions_boundary_name: gpu-platform-ci-boundary
+  # The apply role may not make a KMS key, so the cluster's secrets use bootstrap's.
+  TF_VAR_cluster_key_alias: alias/gpu-platform-cluster
 
 jobs:
   plan:
@@ -38,8 +42,8 @@ jobs:
     # `terraform plan` is not a read-only operation on untrusted input. It runs `terraform init`, which
     # downloads providers and modules named by the configuration in the pull request, and then executes them.
     # A pull request that adds a malicious provider source, or an external data source, or a provisioner, gets
-    # arbitrary code execution inside this job -- and this job holds an OIDC token for a role with account-wide
-    # ReadOnlyAccess and decrypt on the Terraform state key.
+    # arbitrary code execution inside this job -- and this job holds an OIDC token for a role that can read
+    # the cluster root's resource types and that root's state, and decrypt with the Terraform state key.
     #
     # For a `pull_request` event GitHub issues an OIDC token whose subject is the BASE repository's
     # `repo:<owner>/<name>:pull_request`, which is exactly what the plan role trusts. So the head-repository
@@ -84,6 +88,12 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_KMS_KEY: ${{ secrets.TF_STATE_KMS_KEY }}
         run: hack/ci-lab-env.sh
+
+      # Before Terraform starts, so a role that lacks a right is found while nothing exists that bills.
+      - name: Check that bootstrap's rights are applied
+        env:
+          LAB_ACCOUNT_ID: ${{ secrets.LAB_ACCOUNT_ID }}
+        run: hack/ci-check-rights.sh plan
 
       - name: Terraform plan
         working-directory: infra/aws/cluster
@@ -144,6 +154,12 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_KMS_KEY: ${{ secrets.TF_STATE_KMS_KEY }}
         run: hack/ci-lab-env.sh
+
+      # Before Terraform starts, so a role that lacks a right is found while nothing exists that bills.
+      - name: Check that bootstrap's rights are applied
+        env:
+          LAB_ACCOUNT_ID: ${{ secrets.LAB_ACCOUNT_ID }}
+        run: hack/ci-check-rights.sh apply
 
       - name: Terraform apply
         working-directory: infra/aws/cluster

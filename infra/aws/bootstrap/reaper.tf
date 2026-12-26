@@ -138,15 +138,38 @@ data "aws_iam_policy_document" "reaper" {
       values   = [local.reaper_project]
     }
   }
-  # DeleteMountTarget is documented as needing ec2:DeleteNetworkInterface on the mount target's interface, which carries
-  # no project tag, so it cannot be scoped by one. Deleting an interface that is attached fails, so what this can reach
-  # is an unattached interface in the Region (round 2 of the adversarial review; whether EFS's service-linked role makes
-  # it unnecessary is not established here, and the exercise in the design's apply steps is what shows it).
+  # An interface is deleted only when it carries the project tag, or when a service does it for this role.
+  # The reaper never calls DeleteNetworkInterface itself: EFS removes a mount target's interface.
+  # The session puts the project tag on that interface right after its apply (tag_mount_interfaces), so the first statement matches it.
+  # A session that could not tag it says so and goes on, and the second statement is what is left for it.
+  # AWS's service reference lists DeleteMountTarget as needing no EC2 action, and older EFS documentation says it needs this one,
+  # so the second statement keeps the call EFS might make with this role's rights; the exercise in the design's apply steps shows which.
+  # If EFS makes the call in a way neither statement matches, the mount target is refused and the file system stays: the code
+  # still deletes the cluster, the NAT gateway and the addresses, reports the run as failed and asks again on the next one.
   statement {
     effect    = "Allow"
     actions   = ["ec2:DeleteNetworkInterface"]
     resources = ["arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:network-interface/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/project"
+      values   = [local.reaper_project]
+    }
   }
+
+  statement {
+    effect    = "Allow"
+    actions   = ["ec2:DeleteNetworkInterface"]
+    resources = ["arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:network-interface/*"]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:ViaAWSService"
+      values   = ["true"]
+    }
+  }
+
   statement {
     effect    = "Allow"
     actions   = ["elasticfilesystem:DeleteMountTarget", "elasticfilesystem:DeleteFileSystem"]
@@ -170,13 +193,16 @@ data "aws_iam_policy_document" "reaper" {
       values   = [local.reaper_project]
     }
   }
-  # The state bucket's key carries the project tag too, and losing it loses every root's state; it is denied by ARN
-  # whatever the code asks for (the adversarial review of this design, round 2's question).
+  # This root's two keys carry the project tag too: losing one loses every root's state, and losing the other the secrets of a
+  # cluster made in CI.
+  # Both are denied by ARN whatever the code asks for (the adversarial review of this design, round 2's question).
   statement {
     effect    = "Deny"
     actions   = ["kms:ScheduleKeyDeletion", "kms:DisableKey"]
-    resources = [aws_kms_key.state.arn]
+    resources = [aws_kms_key.state.arn, aws_kms_key.cluster.arn]
   }
+  # KMS may apply a new key's tags to authorization minutes late.
+  # A refusal then fails this run's last step only, after everything billed by the hour, and the next run asks again.
   statement {
     effect    = "Allow"
     actions   = ["kms:ScheduleKeyDeletion"]

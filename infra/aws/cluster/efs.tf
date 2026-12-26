@@ -101,9 +101,10 @@ data "aws_iam_policy_document" "efs_csi_assume" {
 }
 
 resource "aws_iam_role" "efs_csi" {
-  count              = local.efs_count
-  name               = "${var.cluster_name}-efs-csi"
-  assume_role_policy = data.aws_iam_policy_document.efs_csi_assume[0].json
+  count                = local.efs_count
+  name                 = "${var.cluster_name}-efs-csi"
+  assume_role_policy   = data.aws_iam_policy_document.efs_csi_assume[0].json
+  permissions_boundary = local.permissions_boundary
 }
 
 resource "aws_iam_role_policy_attachment" "efs_csi" {
