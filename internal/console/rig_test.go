@@ -30,6 +30,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -61,9 +62,12 @@ type fakeIssuer struct {
 	alter     func(token string) string
 	challenge string
 	nonce     string
-	exchanges int
+	exchanges atomic.Int32
 	// elsewhere, when set, is where the token endpoint redirects to.
 	elsewhere string
+	// hold, when set, keeps every exchange open until it is closed, and arrived says that one is waiting.
+	hold    chan struct{}
+	arrived chan struct{}
 }
 
 func newFakeIssuer(t *testing.T) *fakeIssuer {
@@ -82,7 +86,11 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 		}}})
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
-		f.exchanges++
+		f.exchanges.Add(1)
+		if f.hold != nil {
+			f.arrived <- struct{}{}
+			<-f.hold
+		}
 		if f.elsewhere != "" {
 			http.Redirect(w, r, f.elsewhere, http.StatusTemporaryRedirect)
 			return
@@ -191,6 +199,7 @@ type rig struct {
 	clock  time.Duration
 	// page is the token the open page got with its session, which it sends with every read.
 	page    string
+	server  *Server
 	sourced int
 }
 
@@ -222,7 +231,7 @@ func newRig(t *testing.T, change func(*Config)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler = s.Handler()
+	handler, r.server = s.Handler(), s
 	r.url, r.client = front.URL, front.Client()
 	r.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	r.newBrowser()
@@ -285,6 +294,21 @@ func (r *rig) leave() string {
 		r.t.Fatalf("the sign-in request is %v", q)
 	}
 	return callbackPath + "?code=c1&state=" + url.QueryEscape(q.Get("state"))
+}
+
+// cookies are what the browser holds, for a test to carry to another one.
+func (r *rig) cookies() []*http.Cookie {
+	r.t.Helper()
+	return r.client.Jar.Cookies(r.origin())
+}
+
+func (r *rig) origin() *url.URL {
+	r.t.Helper()
+	at, err := url.Parse(r.url)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return at
 }
 
 func (r *rig) signIn(subject string) {

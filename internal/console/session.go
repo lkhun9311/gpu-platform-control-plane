@@ -33,6 +33,10 @@ const (
 
 	// attemptTTL is how long someone may take on the issuer's pages; a setting, not a measurement.
 	attemptTTL = 10 * time.Minute
+
+	// Both caps are settings, not measurements: a session is a token of a few KiB, and anyone with an account at the issuer can open one.
+	maxSessionsPerSubject = 5
+	maxSessions           = 10000
 )
 
 // attempt is one sign-in between leaving for the issuer and coming back.
@@ -44,6 +48,9 @@ type attempt struct {
 	Nonce    string
 	Verifier string
 	Expires  time.Time
+	// Replaces is the session the browser had when it left.
+	// It is noted then, because the browser holds the Strict cookie back when the issuer's site sends it to the callback.
+	Replaces string
 }
 
 // session is one signed-in browser.
@@ -51,6 +58,8 @@ type attempt struct {
 type session struct {
 	identity
 	csrf string
+	// order counts up, so the oldest session of an account is known however long its token lasts.
+	order uint64
 }
 
 // sessions holds what must stay on the server: the ID tokens, and which attempts were already used.
@@ -59,35 +68,62 @@ type sessions struct {
 	now  func() time.Time
 	byID map[string]session
 	used map[string]time.Time
+	max  int
+	last uint64
 }
 
 func newSessions(now func() time.Time) *sessions {
-	return &sessions{now: now, byID: map[string]session{}, used: map[string]time.Time{}}
+	return &sessions{now: now, byID: map[string]session{}, used: map[string]time.Time{}, max: maxSessions}
 }
 
-// open starts a session for a verified identity, once per attempt.
-// The attempt is spent here and not when the callback arrives, so only a verified sign-in takes memory.
-func (s *sessions) open(a attempt, who identity) (id string, ok bool) {
+// spend marks an attempt as used, and says whether it still was free.
+// It is called with an exchange's slot held, which bounds how fast this map can grow.
+func (s *sessions) spend(a attempt) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	// Swept here rather than by a timer, because only opening a session makes either map grow.
-	for k, v := range s.byID {
-		if !now.Before(v.expires) {
-			delete(s.byID, k)
-		}
-	}
 	for k, expires := range s.used {
 		if !now.Before(expires) {
 			delete(s.used, k)
 		}
 	}
 	if _, replayed := s.used[a.State]; replayed {
-		return "", false
+		return false
 	}
 	s.used[a.State] = a.Expires
+	return true
+}
+
+// open starts a session for a verified identity in place of the one its browser had.
+// An account over its cap loses its own oldest session.
+// Over the total the newcomer is turned away, because ending another's session would let strangers sign everyone out.
+func (s *sessions) open(who identity, replaces string) (id string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.byID, replaces)
+	now := s.now()
+	own, oldest := 0, ""
+	// Expired sessions are swept here rather than by a timer, because only opening one makes the map grow.
+	for k, v := range s.byID {
+		switch {
+		case !now.Before(v.expires):
+			delete(s.byID, k)
+		case v.subject == who.subject:
+			own++
+			if oldest == "" || v.order < s.byID[oldest].order {
+				oldest = k
+			}
+		}
+	}
+	if own >= maxSessionsPerSubject {
+		delete(s.byID, oldest)
+	}
+	if len(s.byID) >= s.max {
+		return "", false
+	}
+	s.last++
 	id = rand.Text()
-	s.byID[id] = session{identity: who, csrf: rand.Text()}
+	s.byID[id] = session{identity: who, csrf: rand.Text(), order: s.last}
 	return id, true
 }
 

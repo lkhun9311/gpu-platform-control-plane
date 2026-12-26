@@ -47,6 +47,10 @@ const (
 	// upstreamTimeout bounds each call this server makes; a setting, not a measurement.
 	upstreamTimeout = 15 * time.Second
 
+	// maxExchanges is how many codes may be at the issuer at once; a setting, not a measurement.
+	// Anyone can start a sign-in and come back with a made-up code, and each costs a call to the issuer.
+	maxExchanges = 8
+
 	inferenceDeploymentsPath = "/apis/platform.lkhun9311.github.io/v1/inferencedeployments"
 	prometheusQueryPath      = "/api/v1/query"
 )
@@ -114,8 +118,10 @@ type Server struct {
 	now      func() time.Time
 	sessions *sessions
 	attempts cipher.AEAD
-	issuer   *http.Client
-	api      *http.Client
+	// exchanges holds one entry per code that is at the issuer.
+	exchanges chan struct{}
+	issuer    *http.Client
+	api       *http.Client
 	// source reads Kubernetes and Prometheus and carries no credential of the person's.
 	source *http.Client
 }
@@ -142,7 +148,8 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		cfg: cfg, now: cfg.Now, sessions: newSessions(cfg.Now), attempts: aead,
-		issuer: credentialClient(cfg.IssuerClient), api: credentialClient(cfg.ControlAPIClient),
+		exchanges: make(chan struct{}, maxExchanges),
+		issuer:    credentialClient(cfg.IssuerClient), api: credentialClient(cfg.ControlAPIClient),
 		source: &http.Client{Timeout: upstreamTimeout},
 	}, nil
 }
@@ -304,6 +311,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: rand.Text() + rand.Text(), Expires: s.now().Add(attemptTTL)}
+	a.Replaces, _, _ = s.session(r)
 	sealed, err := seal(s.attempts, a)
 	if err != nil {
 		http.Error(w, "the sign-in could not be started", http.StatusInternalServerError)
@@ -335,21 +343,39 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		signInFailed(w, http.StatusBadRequest, "This answer belongs to another sign-in.")
 		return
 	}
+	if q.Get("code") != "" {
+		select {
+		case s.exchanges <- struct{}{}:
+			defer func() { <-s.exchanges }()
+		default:
+			// The attempt is neither spent nor forgotten, so reloading the page tries again.
+			w.Header().Set("Retry-After", "5")
+			signInFailed(w, http.StatusServiceUnavailable, "Too many people are signing in. Reload this page in a moment.")
+			return
+		}
+	}
 	// Only the sign-in the cookie is for ends it, so a tab left over from an earlier one does not end a newer one.
 	setCookie(w, attemptCookie, "", -1, http.SameSiteLaxMode)
 	if q.Get("code") == "" {
 		signInFailed(w, http.StatusBadRequest, "The sign-in was cancelled.")
 		return
 	}
-	who, err := s.redeem(r.Context(), q.Get("code"), a)
+	// Spent before the code is tried, so a refused sign-in cannot be tried again either.
+	if !s.sessions.spend(a) {
+		signInFailed(w, http.StatusBadRequest, "This sign-in was already used.")
+		return
+	}
+	// Not ended by a client that hangs up, because hanging up would otherwise free the slot for another call at once.
+	who, err := s.redeem(context.WithoutCancel(r.Context()), q.Get("code"), a)
 	if err != nil {
 		slog.Warn("a sign-in was refused", "error", err)
 		signInFailed(w, http.StatusBadGateway, "The sign-in could not be verified.")
 		return
 	}
-	id, ok := s.sessions.open(a, who)
+	id, ok := s.sessions.open(who, a.Replaces)
 	if !ok {
-		signInFailed(w, http.StatusBadRequest, "This sign-in was already used.")
+		slog.Error("a sign-in was turned away because the console holds as many sessions as it may")
+		signInFailed(w, http.StatusServiceUnavailable, "The console has no room for another session. Try again later.")
 		return
 	}
 	// Strict, because no other site has a reason to open the console as this person.

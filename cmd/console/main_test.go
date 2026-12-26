@@ -22,7 +22,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestAnIdleConnectionIsClosed(t *testing.T) {
+	// Without it Go falls back to ReadTimeout, which is not set either, and an idle client keeps its connection for ever.
+	if got := newServer("127.0.0.1:0", nil).IdleTimeout; got <= 0 || got > 5*time.Minute {
+		t.Errorf("an idle connection is kept for %s", got)
+	}
+}
 
 func TestSetupNamesWhatIsMissing(t *testing.T) {
 	dir := t.TempDir()
