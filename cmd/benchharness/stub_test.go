@@ -493,7 +493,9 @@ func TestTheStubServesVLLMNamedMetricsOnlyWhenAsked(t *testing.T) {
 	}
 	// The hold-cap product study's idle and preemption reads; an idle stub must report every one of them at zero.
 	// Mutation that turns this red: drop the line that prints them.
-	for _, s := range []string{"vllm:num_requests_running 0", "vllm:num_requests_waiting 0", "vllm:num_preemptions_total 0"} {
+	// The operator's autoscaler reads the queue only from a family that says it is a gauge, as vLLM's does.
+	for _, s := range []string{"vllm:num_requests_running 0", "vllm:num_requests_waiting 0", "vllm:num_preemptions_total 0",
+		"# TYPE vllm:num_requests_running gauge\n", "# TYPE vllm:num_requests_waiting gauge\n"} {
 		if !strings.Contains(after, s) {
 			t.Errorf("an idle stub's metrics lack %q:\n%s", s, after)
 		}

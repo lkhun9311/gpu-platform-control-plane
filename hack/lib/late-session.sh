@@ -20,7 +20,7 @@ LATE_CLUSTER_HOUR=0.367
 LATE_OBJECT_BOUND=300
 # What the runner needs from the commit: itself, the workload it shares with the observe study, and the source of its sender.
 # deploy_launch_gate holds the operator and the gateway to the same commit's source, so the two fixes the study rests on are in both.
-LATE_SOURCE=(hack/autoscale-late hack/serving-failover/argo-auto.sh experiments/a10g-capacity/kit experiments/gateway-sustained-capacity go.mod go.sum api cmd internal)
+LATE_SOURCE=(hack/autoscale-late hack/lib/argo-auto.sh experiments/a10g-capacity/kit experiments/gateway-sustained-capacity go.mod go.sum api cmd internal)
 
 # late_below VALUE CEILING: a plain positive number no greater than CEILING.
 late_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 > 0 && p + 0 <= c + 0) }'; }
@@ -80,7 +80,7 @@ late_gates() {
   [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=late with SERVE or TRAIN would buy GPUs twice under one deadline; run one"
   [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=late refuses KEEP_UP=yes: a cluster left up is one a later session would find"
   # Settings of the kind rehearsal replace the engine, shorten the study or skip its checks, and a paid run with one would be no result.
-  for v in LATE_REHEARSAL LATE_REHEARSAL_REPS LATE_ENGINE LATE_CLIENT_IMAGE LATE_ENGINE_WAIT_S LATE_OBJECT_WAIT_S LATE_NODES; do
+  for v in LATE_REHEARSAL LATE_REHEARSAL_REPS LATE_ENGINE LATE_CLIENT_IMAGE LATE_ENGINE_WAIT_S LATE_OBJECT_WAIT_S LATE_SIGNAL_WAIT_S LATE_NODES; do
     [[ -z "${!v:-}" ]] || die "STUDY=late refuses $v: it belongs to the kind rehearsal, not to a paid run"
   done
   # Read by other modes, so one set here would look obeyed and would not be.

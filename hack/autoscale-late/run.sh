@@ -26,6 +26,7 @@ CLIENT_IMAGE=${LATE_CLIENT_IMAGE:-docker.io/library/python:3.12-slim@sha256:5b5f
 ENGINE_WAIT_S=${LATE_ENGINE_WAIT_S:-1800}
 # Argo CD and the operator make what the study works on, in their own time.
 OBJECT_WAIT_S=${LATE_OBJECT_WAIT_S:-300}
+SIGNAL_WAIT_S=${LATE_SIGNAL_WAIT_S:-120}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 LOG=$OUT/run.log
@@ -168,7 +169,7 @@ prepare() {
     # Argo CD would put the operator's arguments back, so its automated sync is off from here; the cluster ends with the session.
     # The gateway's and the CRDs' too, because a promotion during the run would replace them in the middle of a cell.
     for app in "${SYNCED[@]}"; do
-      bash hack/serving-failover/argo-auto.sh save "$CONTEXT" "$app" "$OUT/argo-$app" >>"$LOG" 2>&1 || die "could not turn off $app's automated sync"
+      bash hack/lib/argo-auto.sh save "$CONTEXT" "$app" "$OUT/argo-$app" >>"$LOG" 2>&1 || die "could not turn off $app's automated sync"
     done
   fi
   kl -n "$NS" delete inferencedeployment --all --wait=true --timeout=300s >>"$LOG" 2>&1 || die "could not remove the engine that holds $NS's GPU"
@@ -298,6 +299,9 @@ json.dump({**json.loads(extra), "spec": json.loads(spec), "forced": forced == "1
 no_result() { die "$1; the study stops at the first no result, see $OUT"; }
 time_left() { (($(date +%s) + $1 < DEADLINE)); }
 
+scaling_said() { k -n "$NS" get inferencedeployment "$NAME" -o jsonpath="{.status.conditions[?(@.type==\"ScalingActive\")].$1}"; }
+signals_read() { [ "$(scaling_said reason)" = SignalsRead ]; }
+
 calibrate() {
   local d=$OUT/calibration id=calibration segs=base:2:30,burst:7:180,tail:2:20 answers a first=""
   # Both engines are started once first, so each node has the image and the weights, and both give the same first token.
@@ -310,6 +314,8 @@ calibrate() {
   # The right answer is known beforehand, or two engines that are wrong in the same way would agree.
   [ "$REHEARSAL" = 1 ] || [ "${ANSWER// /}" = Paris ] || no_result "the engines answer '$ANSWER' where 'Paris' is right"
   reach 1
+  # An operator that cannot read the engine never adds one, and every start and scaled cell would be bought to show that.
+  wait_until "$SIGNAL_WAIT_S" signals_read || no_result "the operator does not read the engine's signals: $(scaling_said message)"
   log "one engine at the rate it holds"
   start_watch "$d" "$id"
   load "$d" "$id" "$segs" 11249 || no_result "the calibration's load failed"

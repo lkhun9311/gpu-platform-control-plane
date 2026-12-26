@@ -983,7 +983,9 @@ func stubMetrics(profile stubProfile, stats *stubStats) http.HandlerFunc {
 		// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
 		// are zero by construction, which makes them a check of the reader, not of any engine.
 		running, waiting := profile.capacity.gauges(snap.InFlight)
-		_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
+		// Each names its type as vLLM's do, because the operator's autoscaler refuses a queue that does not say it is a gauge.
+		_, _ = fmt.Fprintf(w, "# TYPE vllm:num_requests_running gauge\nvllm:num_requests_running %d\n# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting %d\n"+
+			"# TYPE vllm:num_preemptions_total counter\nvllm:num_preemptions_total 0\n", running, waiting)
 		kvUsage := 0.0
 		if profile.capacity != nil && cap(profile.capacity.slots) > 0 {
 			kvUsage = float64(running) / float64(cap(profile.capacity.slots))

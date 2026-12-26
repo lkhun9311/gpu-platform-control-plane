@@ -40,9 +40,8 @@ ln -s "$(command -v go)" "$work/bin/go"
 
 cp hack/eks-gitops-session.sh "$work/repo/hack/"
 cp -R hack/lib "$work/repo/hack/"
-mkdir -p "$work/repo/hack/serving-failover" "$work/repo/experiments/a10g-capacity"
+mkdir -p "$work/repo/experiments/a10g-capacity"
 cp -R hack/autoscale-late "$work/repo/hack/"
-cp hack/serving-failover/argo-auto.sh "$work/repo/hack/serving-failover/"
 cp -R experiments/a10g-capacity/kit "$work/repo/experiments/a10g-capacity/"
 cp -R experiments/gateway-sustained-capacity "$work/repo/experiments/"
 cp -R go.mod go.sum api cmd internal "$work/repo/"
@@ -100,7 +99,7 @@ session "with a higher cost cap" "is not a lower one" LATE_COST_CAP=26
 session "with a cap the deadlines exceed" "above the cap of" LATE_COST_CAP=20
 session "with a TTL that costs more than the cap" "above the cap of" TTL_MINUTES=1100
 session "with another mode's price setting" "does not read MAX_SPOT_PRICE" MAX_SPOT_PRICE=0.4
-for v in LATE_REHEARSAL=1 LATE_REHEARSAL_REPS=1 LATE_ENGINE=x LATE_CLIENT_IMAGE=x LATE_ENGINE_WAIT_S=1 LATE_OBJECT_WAIT_S=1 LATE_NODES=x; do
+for v in LATE_REHEARSAL=1 LATE_REHEARSAL_REPS=1 LATE_ENGINE=x LATE_CLIENT_IMAGE=x LATE_ENGINE_WAIT_S=1 LATE_OBJECT_WAIT_S=1 LATE_SIGNAL_WAIT_S=1 LATE_NODES=x; do
   session "with the rehearsal's ${v%%=*}" "refuses ${v%%=*}: it belongs to the kind rehearsal" "$v"
 done
 session "with a Spot price above the ceiling in one zone" "over the ceiling" STUB_SPOT=0.69
@@ -123,7 +122,7 @@ else
 fi
 src="$work/ex/run/late-source"
 # The runner works from the pinned copy alone, so what it reads and builds must be in it.
-if (cd "$src" && [[ "$(python3 -B hack/autoscale-late/score.py start /nonexistent)" == "no result: "* ]] && [[ -f hack/serving-failover/argo-auto.sh ]] &&
+if (cd "$src" && [[ "$(python3 -B hack/autoscale-late/score.py start /nonexistent)" == "no result: "* ]] && [[ -f hack/lib/argo-auto.sh ]] &&
   [[ -f experiments/gateway-sustained-capacity/contract.json && -f hack/autoscale-late/eks-nodes.sh ]] && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$work/capacityrun" ./cmd/capacityrun) >"$work/pinned.log" 2>&1; then
   ok "the pinned source holds the runner, its scorer and the sender's source"
 else
@@ -277,7 +276,17 @@ case "$line" in
   *"exec -i client -- sh -c cat"*) sha256sum | sed 's/-$//' >"$KSUMS/$(basename "${@: -1}")" ;;
   *"get svc -l app.kubernetes.io/component=gateway"*) echo gateway ;;
   *"get nodes -l platform.lkhun9311.github.io/train=true"*) printf '%b' "${NODES-n1 1\nn2 1\n}" ;;
-  *"get pods -l app.kubernetes.io/instance=late -o json") printf '{"items":[]}\n' ;;
+  *" patch inferencedeployment late "*) [[ "$line" =~ minReplicas\"?:\ *([0-9]+) ]] && echo "${BASH_REMATCH[1]}" >"$KSUMS/engines" ;;
+  *"get pods -l app.kubernetes.io/instance=late -o json")
+    # With COME set the engines a patch asked for are there at once.
+    n=0
+    [ -z "${COME:-}" ] || n=$(cat "$KSUMS/engines" 2>/dev/null || echo 0)
+    items=$(for i in $(seq 1 "$n"); do printf '{"metadata":{"name":"e%s"},"spec":{"nodeName":"n%s"},"status":{"podIP":"10.0.0.%s","conditions":[{"type":"Ready","status":"True"}]}}\n' "$i" "$i" "$i"; done | paste -sd,)
+    printf '{"items":[%s]}\n' "$items" ;;
+  *"client.py answer "*) echo '" Paris"' ;;
+  *'"ScalingActive"'*.reason*) echo "${SIGNALS-SignalsRead}" ;;
+  *'"ScalingActive"'*.message*) echo "holding replicas: the queue is not a gauge" ;;
+  *"client -- sh -c exec /work/capacityrun"*) echo "a load was sent" >&2; exit 1 ;;
 esac
 EOF4
   chmod +x "$work/cluster/kubectl"
@@ -289,7 +298,7 @@ EOF4
   : >"$work/account"
   [[ -z "${PLANNED:-}" ]] || { mkdir -p "$work/study" && echo '{}' >"$work/study/plan.json"; }
   out="$(env "$@" PATH="$work/cluster:$PATH" KCALLS="$work/kcalls" KSUMS="$work/sums" ASKED="$work/asked" EARLY="$work/early" ACCOUNT="$work/account" \
-    OPERATOR_IMAGE="r/o@sha256:$(printf '%064d' 1)" GATEWAY_IMAGE="r/g@sha256:$(printf '%064d' 1)" CONTEXT=c OUT="$work/study" DEADLINE=$(($(date +%s) + 9999)) LATE_NODES="$work/nodes-ok" LATE_ENGINE_WAIT_S=0 LATE_OBJECT_WAIT_S="${OBJECT_WAIT:-20}" \
+    OPERATOR_IMAGE="r/o@sha256:$(printf '%064d' 1)" GATEWAY_IMAGE="r/g@sha256:$(printf '%064d' 1)" CONTEXT=c OUT="$work/study" DEADLINE=$(($(date +%s) + 9999)) LATE_NODES="$work/nodes-ok" LATE_ENGINE_WAIT_S=0 LATE_SIGNAL_WAIT_S=0 LATE_OBJECT_WAIT_S="${OBJECT_WAIT:-20}" \
     timeout 100 bash hack/autoscale-late/run.sh "$step" 2>&1)" || rc=$?
   if [[ "$rc" == "${want%% *}" && "$out" == *"${want#* }"* ]]; then ok "$name"; else bad "$name: want '$want', got $rc: $(tail -n 3 <<<"$out") $(tail -n 3 "$work/study/run.log")"; fi
 }
@@ -315,6 +324,9 @@ OBJECT_WAIT=0 runner "one GPU node is not enough" run "1 S0: want two nodes" NOD
 OBJECT_WAIT=0 runner "a node without its GPU is not enough" run "1 S0: want two nodes" NODES="n1 1\\nn2 \\n"
 PLANNED=1 runner "a plan from an earlier attempt is not used" run "1 already holds a plan"
 runner "engines that never come end the study" run "1 there were not 2 Ready engine(s)"
+runner "an operator that cannot read the engine ends the study" run "1 does not read the engine's signals: holding replicas: the queue is not a gauge" COME=1 SIGNALS=MetricsUnavailable
+grep -q capacityrun "$work/kcalls" && bad "and a load was sent before that" || ok "and no load was sent before that"
+runner "one that reads it goes on to the load" run "1 the calibration's load failed" COME=1
 
 ((fails == 0)) || { echo "$fails failed"; exit 1; }
 echo "every check passed"
