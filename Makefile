@@ -496,7 +496,8 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	cd hack/eks-serve/holdcap-study && python3 -m unittest test_score
 	cd hack/eks-serve/prefix-route-study && python3 -m unittest test_score
 	cd hack/sched-policy && python3 -m unittest test_score test_defect
-	cd hack/sched-policy/gpu && python3 -m unittest test_gpu test_drive
+	@# The trainer's tests need torch and are skipped without it; its file says how to run them in the training image.
+	cd hack/sched-policy/gpu && python3 -m unittest test_gpu test_drive test_train
 	python3 -m unittest experiments/distributed-partial-placement/test_analyze.py
 	python3 -m unittest experiments/multi-pod-ddp/test_analyze.py
 	python3 -m unittest experiments/multi-gpu-throughput/test_analyze.py
