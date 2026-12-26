@@ -41,6 +41,9 @@ var guards = []struct{ name, file, from, to string }{
 	{"fair sharing is judged above the nominal quota", "cluster.go", "c.FairSharing && !c.ownerIsEntitled()", "false && !c.ownerIsEntitled()"},
 	{"every waiting job must be inside its quota", "cluster.go", "c.FairSharing && !c.ownerIsEntitled()", "!c.ownerIsEntitled()"},
 	{"what runs in the queue is forgotten", "cluster.go", "need[r] > 0 && usage[q][r]+need[r] >", "need[r] > 0 && usage[q][r]*0+need[r] >"},
+	{"the own queue takes any policy", "cluster.go", "[]Policy{Never, LowerPriority, LowerOrNewerEq}", "[]Policy{Never, LowerPriority, LowerOrNewerEq, Any}"},
+	{"the cohort takes the own queue's policy", "cluster.go", "[]Policy{Never, LowerPriority, Any}", "[]Policy{Never, LowerPriority, Any, LowerOrNewerEq}"},
+	{"a borrower takes any policy", "cluster.go", "[]Policy{Never, LowerPriority}}", "[]Policy{Never, LowerPriority, Any}}"},
 	{"a reduced miss is not confirmed", "shrink.go", "sd, sj, err := Ask(&s, d)", "sd, err := d.Decide(&s)\n\t\t\tif err != nil {\n\t\t\t\treturn c, got, best, err\n\t\t\t}\n\t\t\tsj, err := s.Judge(sd)"},
 	{"no miss is confirmed", "compare.go", "err = confirm(c, j, d)", "err = nil"},
 }

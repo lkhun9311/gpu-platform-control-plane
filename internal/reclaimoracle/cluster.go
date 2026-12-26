@@ -186,6 +186,9 @@ func (c *Cluster) Validate() error {
 			}
 		}
 	}
+	if err := c.validatePolicies(); err != nil {
+		return err
+	}
 	if c.FairSharing && c.BorrowWithin != Never {
 		return errors.New("borrowWithinCohort is not allowed with fair sharing")
 	}
@@ -205,6 +208,25 @@ func (c *Cluster) Validate() error {
 	}
 	if c.FairSharing && !c.ownerIsEntitled() {
 		return errAboveNominal
+	}
+	return nil
+}
+
+// validatePolicies refuses a policy that Kueue's API does not take in that field.
+// The harness builds its objects without the API server, so nothing after this would refuse one.
+func (c *Cluster) validatePolicies() error {
+	for _, f := range []struct {
+		name  string
+		value Policy
+		taken []Policy
+	}{
+		{"withinClusterQueue", c.WithinQueue, []Policy{Never, LowerPriority, LowerOrNewerEq}},
+		{"reclaimWithinCohort", c.Reclaim, []Policy{Never, LowerPriority, Any}},
+		{"borrowWithinCohort", c.BorrowWithin, []Policy{Never, LowerPriority}},
+	} {
+		if !slices.Contains(f.taken, f.value) {
+			return fmt.Errorf("%s does not take %q", f.name, f.value)
+		}
 	}
 	return nil
 }

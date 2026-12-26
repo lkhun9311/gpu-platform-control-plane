@@ -172,6 +172,10 @@ func TestAnImpossibleClusterIsRefused(t *testing.T) {
 		"a pod without a node":     func(c *Cluster) { c.Running[0].Nodes = nil },
 		"fair sharing and borrow":  func(c *Cluster) { c.FairSharing, c.BorrowWithin = true, LowerPriority },
 		"more jobs than it tries":  func(c *Cluster) { c.Running = slices.Repeat(c.Running, 2) },
+		"any of the own queue":     func(c *Cluster) { c.WithinQueue = Any },
+		"newer of another queue":   func(c *Cluster) { c.Reclaim = LowerOrNewerEq },
+		"any for a borrower":       func(c *Cluster) { c.BorrowWithin = Any },
+		"a policy left out":        func(c *Cluster) { c.WithinQueue = "" },
 		"the owner runs somewhere": func(c *Cluster) { c.Owner.Nodes = []int{0} },
 	} {
 		c := study(true, false)
