@@ -12,6 +12,23 @@ export const ALLOWED_READS: RegExp[] = [
 
 const PREFIXES = ["/k8s", "/prom", "/gateway"];
 
+const LOOPBACK = ["localhost", "127.0.0.1", "::1"];
+
+// loopbackOnly stops the dev server when --host would open it to the network.
+// Its proxy adds the shared usage token and the operator's kubeconfig to whatever asks, so whoever reaches it reads as the operator.
+function loopbackOnly(): Plugin {
+  return {
+    name: "console-loopback-only",
+    apply: "serve",
+    configResolved(config) {
+      const { host } = config.server;
+      // An absent host is Vite's own default, which is localhost.
+      if (host !== undefined && !LOOPBACK.includes(String(host)))
+        throw new Error("the console's dev server serves the loopback host only, because it holds the operator's credentials");
+    },
+  };
+}
+
 // localSession tells the page that this dev server signs nobody in, which only cmd/console does.
 // The built page has no such mode of its own: it draws what its server says, so it cannot be talked into local mode by a URL.
 function localSession(): Plugin {
@@ -52,10 +69,11 @@ export default defineConfig(({ mode }) => {
   const target = (name: string, fallback: string) => env[name] ?? fallback;
   const strip = (prefix: string) => (p: string) => p.slice(prefix.length);
   return {
-    plugins: [readOnlyGuard(), localSession(), react()],
+    plugins: [loopbackOnly(), readOnlyGuard(), localSession(), react()],
     // vite preview would inherit the proxy below without the guard above.
     preview: { proxy: {} },
     server: {
+      host: "127.0.0.1",
       proxy: {
         // `kubectl proxy --port 8001` gives a read path to the apiserver with the operator's own kubeconfig.
         // changeOrigin sets Host to the target, because kubectl proxy refuses hosts outside its --accept-hosts list.
