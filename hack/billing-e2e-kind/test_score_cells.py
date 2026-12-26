@@ -162,23 +162,15 @@ def replaced(final=False, lost=True, gap=True):
 
 
 def killed():
+    """gw-killed as a killed gateway leaves it: no stream has a count and one has no row."""
     c = Cell("gw-killed", 2)
-    c.served(0, 10, 20, line=False)
-    c.served(1, 10, 20)
+    for i in range(2):
+        c.served(i, 0, 0, done=False, outcome="cut_short", accuracy="estimated", cut="upstream_aborted")
+    del c.ctl[0], c.lines[0]
     c.fault = {"streams_in_flight_at_fault": 2, "streams_growing_at_fault": 2, "streams_with_content_at_fault": 2, "restarts_before": 0, "restarts_after": 1, "ledger_before": "L",
                "ledger_after": "L"}
     c.gaps = [dict(GAP, gap_key="L:1")]
     c.inv, c.job, c.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
-    return c
-
-
-def killed_open():
-    """gw-killed as a killed gateway leaves it: no stream has a count and one has no row."""
-    c = killed()
-    c.attempts, c.ctl, c.lines = [], [], []
-    for i in range(2):
-        c.served(i, 0, 0, done=False, outcome="cut_short", accuracy="estimated", cut="upstream_aborted")
-    del c.ctl[0], c.lines[0]
     return c
 
 
@@ -676,6 +668,14 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_a_killed_gateway_with_its_loss_row_and_an_open_invoice_passes(self):
         self.assertVerdict(killed(), "PASS")
+
+    def test_a_stream_that_finished_before_the_gateway_was_killed_is_no_result(self):
+        c = killed()
+        c.attempts, c.ctl, c.lines = [], [], []
+        c.served(0, 0, 0, done=False, line=False)
+        # Counted in flight and billed at the client's own count, so without this check only the lost one would be judged.
+        c.served(1, 10, 20)
+        self.assertVerdict(c, "HARNESS_ERROR")
 
     def test_a_killed_gateway_with_no_invoice_fails(self):
         c = killed()

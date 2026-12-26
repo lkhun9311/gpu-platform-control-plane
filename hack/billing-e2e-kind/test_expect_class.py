@@ -222,11 +222,11 @@ class CompareTest(unittest.TestCase):
         self.assertSays(c, "DISAGREES", "A7 line orphan: no row")
         self.assertSays(extra(cells.errored()), "DISAGREES", "of not-sent, which the client did not send")
         # The harness's own question to the restarted gateway, once and at its row's price.
-        self.assertSays(extra(cells.killed_open()), "AGREES")
-        c = extra(cells.killed_open())
+        self.assertSays(extra(cells.killed()), "AGREES")
+        c = extra(cells.killed())
         c.lines[-1]["output_usd"] = cells.D(1)
         self.assertSays(c, "DISAGREES", "A7")
-        c = extra(cells.killed_open())
+        c = extra(cells.killed())
         c.lines.append(dict(c.lines[-1]))
         self.assertSays(c, "DISAGREES", "A7")
 

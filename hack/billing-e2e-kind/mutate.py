@@ -32,6 +32,7 @@ MUTANTS = [
     (SCORE, PY, "silent streams accepted", 'if isinstance(grew, int) and grew < settings["n"]:', "if False:"),
     (SCORE, PY, "silent streams accepted at the gateway's kill", 'if isinstance(fault.get(key), int) and fault[key] < settings["n"]:', "if False:"),
     (SCORE, PY, "streams that ran to their end accepted", 'if whole and isinstance(live, int) and live == settings["n"]:', "if False:"),
+    (SCORE, PY, "streams that outran the gateway's kill accepted", '        outran(at, fault.get("streams_in_flight_at_fault"), settings, harness)\n', ""),
     (SCORE, PY, "a second delivery not required", "delivered_twice(d, settings, at, fault) and again >= end", "True"),
     (SCORE, PY, "a rewind inside the cell's records", "back < min(seqs) and ", ""),
     (SCORE, PY, "records the cursor had not passed before the rewind", "max(seqs) <= min(had, again)", "max(seqs) <= again"),

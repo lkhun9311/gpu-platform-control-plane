@@ -307,6 +307,13 @@ def kept_streams(at, live, harness):
         harness.append("%d streams were in flight at the fault, and only %d kept bodies hold content" % (live, served))
 
 
+def outran(at, live, settings, harness):
+    """A stream counted in flight that still reached its own end was not cut, whatever else the fault cut."""
+    whole = [a for a in at if a["served"] and a["ended"]]
+    if whole and isinstance(live, int) and live == settings["n"]:
+        harness.append("%d stream(s) ran to their own end after the fault, so it did not cut them" % len(whole))
+
+
 def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised, checks):
     """engine-cut and client-cancel: every stream the fault cut, its row, its line and the invoice's state."""
     # The facts are read only when present, so a run from before the harness recorded them scores as it did.
@@ -323,9 +330,7 @@ def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised
     if isinstance(late, int) and late > marked:
         harness.append("%d stream(s) reached [DONE] after the fault by the harness's count, and the kept bodies hold %d"
                        % (late, marked))
-    whole = [a for a in at if a["served"] and a["ended"]]
-    if whole and isinstance(live, int) and live == settings["n"]:
-        harness.append("%d stream(s) ran to their own end after the fault, so it did not cut them" % len(whole))
+    outran(at, live, settings, harness)
     targets = [a for a in at if a["served"] and not a["ended"]]
     if not targets:
         unexercised.append("no stream had content and was then cut")
@@ -578,6 +583,7 @@ def score_cell(d, paid=False):
             if isinstance(fault.get(key), int) and fault[key] < settings["n"]:
                 harness.append("%d of %d streams %s" % (fault[key], settings["n"], what))
         kept_streams(at, fault.get("streams_in_flight_at_fault"), harness)
+        outran(at, fault.get("streams_in_flight_at_fault"), settings, harness)
         if fault.get("harness_error"):
             harness.append(str(fault["harness_error"]))
         ra, rb = fault.get("restarts_after"), fault.get("restarts_before")
