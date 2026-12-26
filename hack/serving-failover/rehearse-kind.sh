@@ -7,6 +7,9 @@
 # nvidia.com/gpu from gpu-simulator, whose fake DCGM answers injection and readback over HTTP in place of dcgmi.
 # The engine is the benchharness stub behind the real gateway and the real operator, so what this exercises is the
 # control logic (detect, taint, evict or surge, reschedule, clear, return), the runner and the scorer.
+# It runs the study twice: once stopped by a signal while a fault is on, and once whole.
+# After each it compares the cluster with a snapshot taken before, so a change the runner did not put back fails it.
+# The cluster starts as the EKS one does: a GitOps engine on one card, a quota of one GPU, and a node with no NodeHealth.
 # It measures no GPU, no vLLM cold start and no DCGM: the scorer labels it REHEARSAL from the recorded mode, and no
 # number from it is a result.
 # It deletes the cluster at the end (KEEP=1 keeps it), and refuses to start when a cluster named failover exists.
@@ -98,7 +101,7 @@ GW=$(k -n "$SYS" get deploy -l app.kubernetes.io/component=gateway -o jsonpath='
 kubectl --context "$CONTEXT" -n "$SYS" rollout status "deploy/$GW" --timeout=240s >>"$LOG" 2>&1 || die "gateway rollout"
 k create namespace failover >>"$LOG" 2>&1 || die "namespace failover"
 # The gateway answers a tenant only through its policy, so the rehearsal's tenant needs one.
-# No training quota, so the serving Pods carry no Kueue queue and the surge's second Pod is limited only by gpuCount 2.
+# No training quota, so the serving Pods carry no Kueue queue and gpuCount alone limits them; the runner raises it to 2.
 k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy for failover"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
@@ -107,18 +110,38 @@ spec:
   tenant: failover
   targetNamespace: failover
   gpuClass: a10g
-  limits: {gpuCount: 2}
+  limits: {gpuCount: 1}
   trainingQuota: false
   rateLimit: {requestsPerMinute: 600000, burst: 10000}
 EOF
-for n in $(kind get nodes --name "$CLUSTER"); do
-  k apply -f - >>"$LOG" 2>&1 <<EOF || die "NodeHealth for $n"
+# One node only: the runner makes the other's, and must remove that one and leave this one.
+n=$CLUSTER-control-plane
+k apply -f - >>"$LOG" 2>&1 <<EOF || die "NodeHealth for $n"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: NodeHealth
 metadata: {name: nh-$n}
 spec: {nodeName: $n}
 EOF
-done
+# The engine a GitOps sync would have left on one of the cards.
+k apply -f - >>"$LOG" 2>&1 <<EOF || die "the GitOps engine"
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: gitops-engine, namespace: failover, labels: {argocd.argoproj.io/instance: gpu-platform-serving}}
+spec:
+  model: {name: gitops, storageUri: "stub://gitops"}
+  image: benchharness:$TAG
+  gpuCount: 1
+  replicas: 1
+  port: 8090
+EOF
+gitops_ready() {
+  for _ in $(seq 60); do
+    [[ "$(k -n failover get deploy gitops-engine -o jsonpath='{.status.readyReplicas}' 2>>"$LOG")" == 1 ]] && return 0
+    sleep 3
+  done
+  return 1
+}
+gitops_ready || die "the GitOps engine is not Ready"
 
 log "CPU preflight"
 # The session runs the same checks before it buys a card, so the rehearsal runs them first, against the image it loaded.
@@ -131,8 +154,56 @@ log "runner"
   echo "dirty_files=$(git status --porcelain -- cmd internal api hack/serving-failover | wc -l)"
   echo "kind=$(kind version)"
 } >"$OUT/provenance.txt"
-TARGET=kind CONTEXT=$CONTEXT DEADLINE=$(($(date +%s) + 4 * 3600)) STUB_IMAGE=benchharness:$TAG CLIENT_IMAGE=failover-client:$TAG CTRL_WINDOW=${CTRL_WINDOW:-120} \
-  bash hack/serving-failover/run.sh "$OUT/run"
+# snapshot FILE: everything the runner may change, by identity and content; a Secret's keys are hashed.
+snapshot() {
+  k get nodes,namespaces,nodehealths,gpuquotapolicies,clusterroles,clusterrolebindings,inferencedeployments,deployments,services,configmaps,secrets -A -o json 2>>"$LOG" |
+    python3 -I -c '
+import hashlib, json, sys
+rows = []
+for i in json.load(sys.stdin)["items"]:
+    m, spec = i["metadata"], i.get("spec") or {}
+    if i["kind"] == "Node":
+        spec = {"taints": spec.get("taints")}
+    data = hashlib.sha256(json.dumps(i.get("data"), sort_keys=True).encode()).hexdigest()[:12]
+    rows.append(json.dumps([i["kind"], m.get("namespace"), m["name"], m["uid"], spec, data], sort_keys=True))
+print("\n".join(sorted(rows)))' >"$1" && [[ -s "$1" ]]
+}
+# restored NAME: the cluster is as it was before the first run, and no object carries a run's label.
+restored() {
+  kubectl --context "$CONTEXT" wait --for=delete namespace/failover-client --timeout=180s >>"$LOG" 2>&1 || die "$1: the client's namespace is still there"
+  gitops_ready || die "$1: the GitOps engine did not come back"
+  kubectl --context "$CONTEXT" -n "$SYS" rollout status "$OP" --timeout=240s >>"$LOG" 2>&1 || die "$1: the operator did not come back"
+  snapshot "$OUT/after-$1.txt" || die "$1: snapshot"
+  diff "$OUT/before.txt" "$OUT/after-$1.txt" >"$OUT/diff-$1.txt" || die "$1: the cluster is not as it was; see diff-$1.txt"
+  [[ ! -e "$OUT/$1/CLEANUP-INCOMPLETE" ]] || die "$1: $(cat "$OUT/$1/CLEANUP-INCOMPLETE")"
+  [[ -z "$(find "$OUT/$1/saved" -name 'change-*')" ]] || die "$1: the journal still holds changes"
+  log "$1: the cluster is as it was before the run"
+}
+runner() {
+  env TARGET=kind CONTEXT="$CONTEXT" DEADLINE=$(($(date +%s) + 8 * 3600)) STUB_IMAGE=benchharness:$TAG CLIENT_IMAGE=failover-client:$TAG \
+    CTRL_WINDOW="${CTRL_WINDOW:-120}" "$@"
+}
+snapshot "$OUT/before.txt" || die "snapshot"
+
+log "a run stopped by a signal while its fault is on"
+runner ARMS=E1 bash hack/serving-failover/run.sh "$OUT/interrupted" >>"$LOG" 2>&1 &
+RUNNER=$!
+for _ in $(seq 400); do
+  grep -qs $'\t230\t79$' "$OUT/interrupted/saved/injections.tsv" && break
+  kill -0 "$RUNNER" 2>/dev/null || break
+  sleep 3
+done
+grep -qs $'\t230\t79$' "$OUT/interrupted/saved/injections.tsv" || die "the interrupted run never injected its fault"
+sleep 5
+kill -TERM "$RUNNER"
+wait "$RUNNER"
 rc=$?
+[[ "$rc" == 143 ]] || die "the interrupted run exited $rc, not 143"
+restored interrupted
+
+log "the whole study"
+runner bash hack/serving-failover/run.sh "$OUT/run"
+rc=$?
+restored run
 log "runner exit $rc; verdict: $(head -1 "$OUT/run/verdict.txt" 2>/dev/null || echo none)"
 exit "$rc"
