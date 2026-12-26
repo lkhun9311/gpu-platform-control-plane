@@ -123,8 +123,9 @@ def free_after(series, pod, at):
                 before = t
             elif t > at and before is not None and (r["pod"] or (r["mib"] is not None and r["mib"] < FREE_MIB)):
                 break
-            elif before is not None and t > at:
+            elif before is not None and t > at and r["mib"] is not None:
                 # Unnamed but not empty: the Pod is gone from the kubelet's list and its memory is not.
+                # A reading without its memory says neither, so it leaves a gap that the check below counts.
                 before = t
         else:
             return None

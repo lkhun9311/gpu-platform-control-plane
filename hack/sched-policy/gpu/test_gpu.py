@@ -92,7 +92,7 @@ class Made:
         e = copy.deepcopy(WORKLOAD)
         types = {"Admitted": admitted, "Preempted": preempted, "Finished": finished}
         e.update(t=at, name="job-" + job, job=job, namespace="tenant-y" if job[0] == "o" else "tenant-x")
-        e["conditions"] = [{"type": k, "status": str(v), "reason": "", "message": "", "lastTransitionTime": None} for k, v in types.items()]
+        e["conditions"] = [{"type": k, "status": str(v), "reason": "InCohortReclamation" if k == "Preempted" else "", "message": "", "lastTransitionTime": None} for k, v in types.items()]
         self.watch.append(e)
 
     def pod(self, name, job, at, change, state, cards):
@@ -229,6 +229,8 @@ class Usage(unittest.TestCase):
         rows = [(t, self.POD, 90, 900) for t in range(5)]
         self.assertIsNone(usage.free_after(self.series(rows), self.POD, 2))
         self.assertIsNone(usage.free_after(self.series(rows + [(5, None, 0, None)]), self.POD, 2))
+        # A reading that does not say whether the memory is empty is no sign that the Pod was still there.
+        self.assertIsNone(usage.free_after(self.series(rows + [(30, None, 0, None), (31, None, 0, 3)]), self.POD, 2))
         self.assertIsNone(usage.free_after(self.series(rows + [(30, None, 0, 3)]), self.POD, 2))
         self.assertIsNone(usage.free_after({}, self.POD, 2))
 
@@ -328,6 +330,19 @@ class Scoring(Temp):
             e["t"] -= 100
         made.head.update(request=made.request - 100, request_done=made.request - 99.8, clock=[{"offset": 100.0, "rtt": 0.02}] * 2)
         self.assertAlmostEqual(self.cell(made).admission_waits()["o0"], 0.2, places=3)
+
+    def test_a_preemption_that_is_no_reclaim_by_the_owner_is_no_result(self):
+        def preempted(made):
+            return [(e, c) for e in made.watch if e["job"] == "b1" for c in e.get("conditions", []) if c["type"] == "Preempted" and c["status"] == "True"]
+        self.assertEqual(self.cell(Made("any-interval")).reclaimed, ["b1"])
+        made = Made("any-off")
+        preempted(made)[0][1]["reason"] = "InClusterQueue"
+        with self.assertRaisesRegex(score_gpu.NoResult, "InClusterQueue"):
+            self.cell(made)
+        made = Made("any-term")
+        preempted(made)[0][0]["t"] = made.request - 5
+        with self.assertRaisesRegex(score_gpu.NoResult, "-5.0 s from the owner's request"):
+            self.cell(made)
 
     def test_readings_that_stop_leave_the_use_and_the_latency_unmeasured(self):
         made = Made("any-interval")

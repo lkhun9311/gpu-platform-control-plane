@@ -84,7 +84,7 @@ class Cluster:
     def condition(self, name, **kw):
         kept = {c["type"]: c for c in self.loads[name]["status"]["conditions"]}
         for t, v in kw.items():
-            kept[t] = {"type": t, "status": str(v), "reason": "", "message": "", "lastTransitionTime": stamp()}
+            kept[t] = {"type": t, "status": str(v), "reason": "InCohortReclamation" if t == "Preempted" else "", "message": "", "lastTransitionTime": stamp()}
         self.loads[name]["status"]["conditions"] = list(kept.values())
         self.tell("Workload", self.loads[name])
 

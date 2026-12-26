@@ -80,6 +80,7 @@ class Cell:
 
     def workload(self, j, e):
         c = {x["type"]: x["status"] for x in e["conditions"]}
+        why = next((x["reason"] for x in e["conditions"] if x["type"] == "Preempted"), None)
         on, was_on = c.get("Admitted") == "True", bool(j["admitted"]) and j["admitted"][-1][1] is None
         if on and not was_on and c.get("Finished") != "True":
             j["admitted"].append([e["t"], None])
@@ -88,6 +89,9 @@ class Cell:
         # The condition stays up over several events, and each time it rises is one reclaim.
         if c.get("Preempted") == "True" and not j["going"]:
             j["evicted"] += 1
+            # A preemption for anyone but the owner would charge its lost steps to the policy.
+            if why != "InCohortReclamation" or e["t"] < self.request - CLOCK_S:
+                raise NoResult(f"{self.name}: {e['job']} was preempted for {why} {e['t'] - self.request:+.1f} s from the owner's request, which is no reclaim by the owner")
         j["going"] = c.get("Preempted") == "True"
 
     def pod(self, e):
