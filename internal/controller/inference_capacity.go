@@ -145,7 +145,7 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 		return ro, nil
 	}
 	var err error
-	ro.keep, err = r.whyKeepOldEngines(ctx, &dep.Spec.Template, ro)
+	ro.keep, err = r.whyKeepOldEngines(ctx, infd.Namespace, &dep.Spec.Template, ro)
 	ro.replaceable = err == nil && ro.keep == ""
 	return ro, err
 }
@@ -197,14 +197,14 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 
 // whyKeepOldEngines says why no old engine may be given up now, or returns "" when any one of them may.
 // Every old engine has to pass, because the Deployment controller chooses which one goes.
-func (r *InferenceDeploymentReconciler) whyKeepOldEngines(ctx context.Context, tmpl *corev1.PodTemplateSpec, ro *engineRollout) (string, error) {
+func (r *InferenceDeploymentReconciler) whyKeepOldEngines(ctx context.Context, ns string, tmpl *corev1.PodTemplateSpec, ro *engineRollout) (string, error) {
 	if ro.at.Sub(ro.block.since) < replaceOneAfter {
 		return fmt.Sprintf("an old engine is given up only after %s without room", replaceOneAfter), nil
 	}
 	if _, starting := ro.starting(); starting {
 		return "a new engine is still starting", nil
 	}
-	want := &corev1.Pod{Spec: tmpl.Spec}
+	want := &corev1.Pod{Labels: tmpl.Labels, Spec: tmpl.Spec}
 	need := gpumeter.EffectiveGPURequest(want, nvidiaGPUResource)
 	placed := 0
 	for i := range ro.old {
@@ -223,7 +223,7 @@ func (r *InferenceDeploymentReconciler) whyKeepOldEngines(ctx context.Context, t
 	if placed == 0 {
 		return "no old engine holds a GPU", nil
 	}
-	return "", nil
+	return r.quotaStaysFull(ctx, ns, ro.block.reason, want, ro.old)
 }
 
 // starting reports whether a new engine has a place and is not Ready, and since when the longest-waiting one has had it.
@@ -271,7 +271,8 @@ func (ro *engineRollout) applyCapacityPolicy(infd *platformv1.InferenceDeploymen
 }
 
 // oneUnavailableOf is a maxUnavailable that is one engine at target replicas and none at a single replica.
-// The Deployment controller rounds a percentage down, so an autoscaler that scales to one between two reconciles cannot make the rollout stop the last engine.
+// The Deployment controller rounds a percentage down, so a hand that scales the Deployment to one between two reconciles cannot make the rollout stop the last engine.
+// A scale-up in between would raise it above one, which is why the CRD refuses ReplaceOne where an outside autoscaler owns the count.
 // Above 100 replicas no whole percentage is exactly one, and one drop from there to a single replica is not a case worth two engines at a time.
 func oneUnavailableOf(target int32) intstr.IntOrString {
 	if target > 100 {

@@ -63,6 +63,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="engine.triton refuses admission.mode HoldCap: HoldCap sends every request an engine priority, and Triton's frontend refuses a request field it does not know"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.autoscaling)",message="engine.triton refuses autoscaling: the autoscaler reads vllm:num_requests_waiting and vllm:kv_cache_usage_perc, and Triton's vLLM backend exports neither"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.triton) || !has(self.endpointSelection) || self.endpointSelection != 'Delegated'",message="engine.triton refuses endpointSelection Delegated: the endpoint picker scores engines by their waiting queue and KV-cache use, and Triton's vLLM backend exports neither"
+// +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne'",message="replicasOwner External refuses engine.capacityPolicy ReplaceOne: an autoscaler that changes the count between two reconciles could make the rollout stop more than one engine"
 type InferenceDeploymentSpec struct {
 	// backend selects what renders the serving engine: Native or KServe.
 	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
@@ -407,7 +408,8 @@ type InferenceEngine struct {
 	// capacityPolicy is what a Surge rollout does when there is no room for the extra engine: Wait or ReplaceOne.
 	// Wait, and an absent capacityPolicy, keeps every old engine and waits for room.
 	// ReplaceOne lets the rollout stop one old engine at a time so that its GPU goes to the new one, and so serves with one engine fewer until the new one is Ready.
-	// It acts only once the cluster has refused the new engine a place for 30 s, and only where every old engine's node could take the new one.
+	// It acts only once the cluster has refused the new engine a place for 30 s, and only where every old engine's node, and the quota that refused it, could then take the new one.
+	// It refuses replicasOwner External, whose autoscaler could change the count while an engine is being given up.
 	// It never stops an engine of a deployment with fewer than two replicas; rollout Recreate is how a spec accepts serving nothing during a rollout.
 	// Under either value the CapacityBlocked condition is True while a new engine has no room.
 	// +kubebuilder:validation:Enum=Wait;ReplaceOne

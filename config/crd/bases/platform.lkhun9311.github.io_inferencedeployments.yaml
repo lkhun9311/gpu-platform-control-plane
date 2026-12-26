@@ -191,7 +191,8 @@ spec:
                       capacityPolicy is what a Surge rollout does when there is no room for the extra engine: Wait or ReplaceOne.
                       Wait, and an absent capacityPolicy, keeps every old engine and waits for room.
                       ReplaceOne lets the rollout stop one old engine at a time so that its GPU goes to the new one, and so serves with one engine fewer until the new one is Ready.
-                      It acts only once the cluster has refused the new engine a place for 30 s, and only where every old engine's node could take the new one.
+                      It acts only once the cluster has refused the new engine a place for 30 s, and only where every old engine's node, and the quota that refused it, could then take the new one.
+                      It refuses replicasOwner External, whose autoscaler could change the count while an engine is being given up.
                       It never stops an engine of a deployment with fewer than two replicas; rollout Recreate is how a spec accepts serving nothing during a rollout.
                       Under either value the CapacityBlocked condition is True while a new engine has no room.
                     enum:
@@ -552,6 +553,12 @@ spec:
                 Triton''s vLLM backend exports neither'
               rule: '!has(self.engine) || !has(self.engine.triton) || !has(self.endpointSelection)
                 || self.endpointSelection != ''Delegated'''
+            - message: 'replicasOwner External refuses engine.capacityPolicy ReplaceOne:
+                an autoscaler that changes the count between two reconciles could
+                make the rollout stop more than one engine'
+              rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
+                || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy
+                != ''ReplaceOne'''
           status:
             description: status defines the observed state of InferenceDeployment
             properties:

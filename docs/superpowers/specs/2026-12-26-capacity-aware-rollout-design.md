@@ -59,9 +59,11 @@ A new engine that has a GPU and fails still ends in `Degraded`, also while anoth
 `ReplaceOne` keeps the surge and only raises `maxUnavailable`, so the engine already waiting takes the freed GPU.
 
 - With fewer than two replicas nothing is stopped, and the condition says so. `rollout: Recreate` is how a spec accepts serving nothing.
-- `maxUnavailable` is a percentage that is one engine at the current count and none at one replica. An outside autoscaler that scales to one between two reconciles therefore cannot expose the last engine.
+- `maxUnavailable` is a percentage that is one engine at the current count and none at one replica. A hand that scales the Deployment to one between two reconciles therefore cannot expose the last engine.
+- `replicasOwner: External` is refused with `ReplaceOne`. An autoscaler that raises the count between two reconciles would turn the same percentage into two engines, and a plain 1 would expose the last one.
 - It goes back to 0 once a new engine has its GPU, and is raised again only after that engine is Ready and the next one is refused.
 - Every old engine's node must take the new engine, because the Deployment controller chooses which old one goes. On a cordoned node the freed GPU would be lost to both.
+- The quota that refused the new engine must have room for it with one old engine gone. A quota lowered below what runs would otherwise take an engine and still refuse the new one.
 
 ## What it reads, and the cost
 
@@ -82,14 +84,14 @@ It may not watch Pods, and this change does not ask for that, because a Pod info
 
 - **Hold the new template back until a GPU is free.** A Pending Pod is what makes a node autoscaler add a node, so the rollout could wait for good. The race would remain.
 - **Act on the prediction.** See the decision.
-- **Set `maxSurge` to 0 for one-at-a-time.** The API server's rounding turns 0 and a percentage that rounds to 0 into one unavailable engine, which exposes the last one.
+- **Set `maxSurge` to 0 for one-at-a-time.** The Deployment controller's rounding turns 0 and a percentage that rounds to 0 into one unavailable engine, which exposes the last one.
 - **Report `Degraded` with another reason.** The release API reads the phase, so a full cluster would end a good release.
-- **Refuse `ReplaceOne` with one replica at admission.** The count may be an autoscaler's, and the condition already says why nothing is stopped.
+- **Refuse `ReplaceOne` with one replica at admission.** The count may be `spec.autoscaling`'s, and the condition already says why nothing is stopped.
 - **A ConfigMap for Triton's model settings.** It needs a new right and can change under a running rollout. The file is a Pod template annotation that the downward API mounts.
 
 ## Limits
 
-- Another Pod can take the GPU an old engine freed. The deployment then serves with one engine fewer until there is room, and no second engine is stopped.
+- Another Pod can take the GPU or the quota an old engine freed. The deployment then serves with one engine fewer until there is room, and no second engine is stopped.
 - `ReplaceOne` does not wait for a node autoscaler. Where one adds nodes, `Wait` is the right value.
 - A candidate that fails after it took an old engine's GPU leaves one engine fewer until the spec is changed.
 - After a ResourceQuota refusal the ReplicaSet controller retries with a growing delay, so the rollout can go on later than the quota was freed.
