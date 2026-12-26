@@ -52,10 +52,12 @@ The server uses the standard library only, so this adds no dependency.
 | Guard | Where |
 |---|---|
 | `state`: random per sign-in, sealed with AES-GCM in a cookie of the browser that started it, valid for 10 minutes | `callback` |
-| A state is used once, even by someone who copied the link and the cookie | `sessions.open` |
+| A state is used once, whether the sign-in succeeds or not, even by someone who copied the link and the cookie | `sessions.spend` |
+| At most 8 codes are at Google at once, and one more is a 503 that can be reloaded; hanging up frees no place | `callback` |
 | PKCE with `S256`, although the client has a secret, so a leaked code is useless | `signInURL`, `redeem` |
 | ID token: RS256 only, Google's key, exact issuer, the client ID as the only audience, expiry, `nonce`, a subject | `verify` |
 | The control API verifies signature, issuer, audience and times again on every request | `TokenCallers` |
+| The control API takes a person's token only when `azp` is the client ID, or absent with a single audience | `TokenCallers.madeFor` |
 | Session cookie: 130 random bits, `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` | `setCookie` |
 | Every method but GET and HEAD needs the session's CSRF token in `X-CSRF-Token` | `requireCSRF` wraps every route |
 | A read needs the same token, so a page left open after another tab changed accounts gets a 401 and not the other account's data | `signedIn` |
@@ -70,6 +72,9 @@ The CSRF check wraps the whole server so that a later write, such as issuing a k
 A session ends with its ID token, about an hour after signing in, and a new sign-in is one click while Google's own session lasts.
 No refresh token is asked for, because it would be a long-lived credential in this server's memory for the gain of that click.
 Signing out deletes the session on the server, so a copied cookie stops working; it does not sign the person out of Google.
+Signing in as someone else ends the session this browser had, once the new one is open.
+An account holds five sessions and loses its oldest to a sixth.
+The server holds 10000, and above that it turns the newcomer away, because ending another's session would let strangers sign everyone out.
 Sessions are in memory: a restart signs everyone out, and the server runs as one replica.
 
 **An account with no mapping** gets a page that says so and shows the account's own `sub`, and no data.
@@ -86,7 +91,7 @@ The control API reads the gateway with that token as before, from its own file.
 
 | How the console runs | What it does |
 |---|---|
-| `npm run dev` | as before, for one operator on their own machine with their own kubeconfig; the dev server adds `CONSOLE_USAGE_TOKEN` to gateway reads itself |
+| `npm run dev` | as before, for one operator on their own machine with their own kubeconfig; the dev server adds `CONSOLE_USAGE_TOKEN` to gateway reads itself, and refuses to start on any host but the loopback one |
 | `cmd/console`, default (`--sign-in=disabled`) | serves the page, which says that sign-in is not configured; every data route is a 503 |
 | `cmd/console --sign-in=google` | sign-in as above; a missing setting stops the start with its name |
 
@@ -156,6 +161,8 @@ Its REST port serves TLS with Spring Boot's own `server.ssl` settings, and `--co
 | Wrong audience, issuer or nonce, expired, altered or missing signature, another algorithm | `TestASpoiledTokenSignsNobodyIn`; each first requires the unspoiled sign-in to work |
 | Another state, another browser, too late | `TestACallbackIsRefusedUnlessThisBrowserStartedIt` |
 | A replayed state, with an issuer that lets the code be used twice | `TestAStateIsUsedOnce` |
+| Too many sign-ins or sessions, and a change of accounts | `TestExchangesAreBoundedAndAHangUpFreesNone`, `TestSessionsAreCapped`, `TestSwitchingAccountsEndsTheEarlierSession` |
+| A failure of the control API is a 500 to a signed-in person and not a 401, which would end the session | `PersonErrorDispatchTest` |
 | An unmapped subject | `TestAnUnmappedAccountGetsARefusalItsSubjectAndNoData`, `PersonSignInTest` |
 | A tenant user who asks for another tenant | `TestATenantUserReadsItsTenantAndNoOther`, `PersonSignInTest` |
 | A write without, or with another session's, CSRF token | `TestAWriteNeedsItsSessionsCSRFToken` |
@@ -179,4 +186,5 @@ A second one, with a stand-in for the control API too, changed accounts in one t
 - Usage signed in shows no token coverage and no count of unpriced requests, because the control API's totals do not carry them; the screen says so instead of showing zero.
 - An administrator's usage report makes one request per tenant.
 - The audit screen still shows labelled sample rows: the control API lists its log from the oldest entry, and the screen wants the newest.
+- A sign-in started from a link on another site does not know the session its browser had, so that one lives until its token expires.
 - With an External client anyone with a Google account can hold a session without data, so keep the console off the public internet or in front of a rate limit.
