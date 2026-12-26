@@ -635,8 +635,8 @@ var _ = Describe("the served revision of a deployment", func() {
 	})
 
 	// Pods past the first servedParallel wait for one that has answered, which is after the change.
-	// Mutations: look at the transport once for the check, and leave the change out of the answer.
-	DescribeTable("asks nobody in the clear once TLS was asked for while the check ran", func(change func(), uncovered, refusal string) {
+	// Mutations: look at the deployment once for the check, look at its transport alone, and leave the change out of the answer.
+	DescribeTable("asks nobody in the clear once TLS was asked for while the check ran", func(change func(), refusal string) {
 		objs := []client.Object{policyFor(testTenant, testTenantNS, 600, 10)}
 		for i := range servedParallel + 1 {
 			objs = append(objs, engineSlice("chat-"+strconv.Itoa(i), a.addr, true))
@@ -650,11 +650,7 @@ var _ = Describe("the served revision of a deployment", func() {
 		}
 		_, got := ask(testKey)
 		Expect(len(a.hits())).To(BeNumerically("<=", servedParallel))
-		if uncovered == "" {
-			Expect(got.Uncovered).To(BeEmpty())
-		} else {
-			Expect(got.Uncovered).To(ConsistOf(ContainSubstring(uncovered)))
-		}
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring("changed while the engines were asked")))
 		if refusal == "" {
 			Expect(got.Refusal).To(BeEmpty())
 		} else {
@@ -663,12 +659,41 @@ var _ = Describe("the served revision of a deployment", func() {
 	},
 		Entry("of the deployment itself", func() {
 			edit(s, name, func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS })
-		}, "the transport of its engines changed", ""),
+		}, ""),
 		Entry("of another one of its model", func() {
 			o := newInfD("other", testTenantNS, testModel, 8090, time.Now())
 			o.Spec.EngineTransport = platformv1.EngineTransportMTLS
 			Expect(s.Client.Create(context.Background(), o)).To(Succeed())
-		}, "", enginetls.CodeRequired+": "),
+		}, enginetls.CodeRequired+": "),
+		Entry("of the model it is renamed to", func() {
+			o := newInfD("other", testTenantNS, "renamed", 8090, time.Now())
+			o.Spec.EngineTransport = platformv1.EngineTransportMTLS
+			Expect(s.Client.Create(context.Background(), o)).To(Succeed())
+			edit(s, name, func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "renamed" })
+		}, enginetls.CodeRequired+": "),
+	)
+
+	// A pick is confirmed by the Service recorded now, and its picker by the state it has now.
+	// Mutations: leave the change out of the answer, and judge the picker by the look the check began with.
+	DescribeTable("does not vouch for a delegated deployment that changed while its engines answered", func(refusal string, change func(*platformv1.InferenceDeployment)) {
+		infd.Spec.EndpointSelection, infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+		infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+		start(append(both(), pickerSlice("chat-epp-0", "127.0.0.1:9", pickerServiceUID))...)
+		plain := b.answer
+		b.answer = func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			edit(s, name, change)
+			plain(w, r)
+		}
+		_, got := ask(testKey)
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring("changed while the engines were asked")))
+		Expect(got.Refusal).To(ContainSubstring(refusal))
+	},
+		Entry("its engines are behind another Service", "", func(d *platformv1.InferenceDeployment) { d.Status.EngineServiceUID = "uid-of-the-replacement" }),
+		Entry("its picker's name went to somebody else", "is held by something else", func(d *platformv1.InferenceDeployment) {
+			d.Status.Conditions = append(d.Status.Conditions, metav1.Condition{Type: platformv1.ConditionDelegatedRoutingReady,
+				Status: metav1.ConditionFalse, Reason: platformv1.ReasonDelegatedRoutingConflict, LastTransitionTime: metav1.Now()})
+		}),
 	)
 
 	// Mutation: answer 502, as for a lookup that failed.

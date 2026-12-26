@@ -79,13 +79,15 @@ A deployment with `engineTransport: MTLS` is asked over mutual TLS with the gate
 The engine's certificate names the Service and no address, so the check dials the Pod and expects the Service's name.
 The rule for a request holds here as well: nothing goes out in the clear while the spec or the status says MTLS, or while
 another deployment of the model does.
-The transport is looked at again before each engine is asked, because an engine can wait seconds for its turn.
+The deployment is looked at again before each engine is asked, because an engine can wait seconds for its turn.
+It is held to the first look as a whole, as a request is held to its grant, so a new model name, Service, picker or
+transport ends the asking.
 
 | What happened | What the answer says |
 |---|---|
 | the engine speaks no TLS, or its certificate is not this deployment's | the replica's `reason` is `engine_tls_handshake_failed` |
 | the gateway has no certificate, or an expired one | `engine_tls_not_configured`, `engine_tls_certificate_missing` or `engine_tls_certificate_expired` |
-| the transport changed while the engines were asked | named in `uncovered`, because the answers came another way than a request goes now |
+| the deployment changed while the engines were asked | named in `uncovered`, because a request can go another way now than the answers came |
 | another deployment of the model asked for TLS and this one is plain | `refusal` is `engine_tls_required`, as a chat request is answered |
 
 The check asks no grant, because a grant is what admission gave a request and the check is none.

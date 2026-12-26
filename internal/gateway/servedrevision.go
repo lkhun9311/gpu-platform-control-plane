@@ -278,9 +278,10 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	if err != nil {
 		return nil, ErrNoRoute
 	}
-	if last.URL.Scheme != b.URL.Scheme {
-		// The engines a request reaches now are asked another way, and none of the answers came by it.
-		answer.Uncovered = append(answer.Uncovered, "the transport of its engines changed while they were asked")
+	// Held to the rule a grant is held to, because what changed can send a request where nobody was asked: another Service, picker, model or transport.
+	if err := s.unchanged(ctx, b); err != nil {
+		log.FromContext(ctx).Info("the deployment changed during a served revision check", "deployment", b.Name, "error", err.Error())
+		answer.Uncovered = append(answer.Uncovered, "what its requests are sent by changed while the engines were asked")
 	}
 	if last.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, last) {
 		answer.Refusal = enginetls.CodeRequired + ": " + tlsRequiredMessage
@@ -394,9 +395,6 @@ type servedModel struct {
 	ID, Root, Revision, Parent string
 }
 
-// errTransportChanged is an engine that is by now reached another way than the check began with.
-var errTransportChanged = errors.New("the transport of the engines changed while they were asked")
-
 // probe asks the engine at one address for its model list, and answers only what came from that address.
 //
 // It is the one way to an engine that asks no grant, because a grant is what admission gave a request and a probe is none.
@@ -404,14 +402,9 @@ var errTransportChanged = errors.New("the transport of the engines changed while
 // The rule on the clear holds for it all the same, since an answer that came without TLS could be anybody's.
 func (s *Server) probe(ctx context.Context, b *BackendRef, at netip.AddrPort) (*http.Response, error) {
 	// Looked at here and not once for the check, because a replica can wait seconds for its turn.
-	now, err := s.backendNow(ctx, b)
-	switch {
-	case err != nil:
+	// The whole deployment and not its transport alone: under a new model name, another deployment decides whether the clear is allowed.
+	if err := s.unchanged(ctx, b); err != nil {
 		return nil, err
-	case now.URL.Scheme != b.URL.Scheme:
-		return nil, errTransportChanged
-	case b.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, b):
-		return nil, errTLSRequired
 	}
 	host, base := at.String(), s.engineTransport()
 	if b.URL.Scheme == schemeTLS {
