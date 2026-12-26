@@ -16,7 +16,10 @@
 LATE_NAT_GB=98
 # The control plane, two t3.large and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
 LATE_CLUSTER_HOUR=0.367
+# The runner's own bound on the objects it works on, OBJECT_WAIT_S in run.sh.
+LATE_OBJECT_BOUND=300
 # What the runner needs from the commit: itself, the workload it shares with the observe study, and the source of its sender.
+# deploy_launch_gate holds the operator and the gateway to the same commit's source, so the two fixes the study rests on are in both.
 LATE_SOURCE=(hack/autoscale-late hack/serving-failover/argo-auto.sh experiments/a10g-capacity/kit experiments/gateway-sustained-capacity go.mod go.sum api cmd internal)
 
 # late_below VALUE CEILING: a plain positive number no greater than CEILING.
@@ -37,8 +40,11 @@ late_settings() {
   LATE_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + LATE_RUN_BUDGET + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))
   # Five minutes more for the calls between the bounded phases.
   LATE_GPU_MIN=$(((LATE_GPU_BUDGET + 59) / 60 + 5))
+  # What Argo CD and the operator may still owe after the baseline, each with its own bound and before a GPU is bought:
+  # the pinned build, serve-sync, serve-rehearse and its request, then in prepare the objects, the client Pod and the gateway's route.
+  LATE_WAIT_BUDGET=$((DEPLOY_SYNC_WAIT + 2 * ${WAIT_SERVE_SYNC:-300} + 120 + LATE_OBJECT_BOUND + 60 + 120))
   # An hour for the build, the baseline and the destroy, as the other studies allow, and ten minutes between the two clocks.
-  LATE_MIN_TTL=$((LATE_GPU_MIN + 70))
+  LATE_MIN_TTL=$((LATE_GPU_MIN + 70 + (LATE_WAIT_BUDGET + 59) / 60))
 }
 
 # late_cost NODE_PRICE GPU_MINUTES CLUSTER_MINUTES: the session's dollars.
@@ -74,7 +80,7 @@ late_gates() {
   [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=late with SERVE or TRAIN would buy GPUs twice under one deadline; run one"
   [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=late refuses KEEP_UP=yes: a cluster left up is one a later session would find"
   # Settings of the kind rehearsal replace the engine, shorten the study or skip its checks, and a paid run with one would be no result.
-  for v in LATE_REHEARSAL LATE_REHEARSAL_REPS LATE_ENGINE LATE_CLIENT_IMAGE LATE_ENGINE_WAIT_S LATE_NODES; do
+  for v in LATE_REHEARSAL LATE_REHEARSAL_REPS LATE_ENGINE LATE_CLIENT_IMAGE LATE_ENGINE_WAIT_S LATE_OBJECT_WAIT_S LATE_NODES; do
     [[ -z "${!v:-}" ]] || die "STUDY=late refuses $v: it belongs to the kind rehearsal, not to a paid run"
   done
   # Read by other modes, so one set here would look obeyed and would not be.
@@ -99,6 +105,17 @@ late_gates() {
   done
   why="$(git status --porcelain -- . 2>&1)" || die "STUDY=late could not read the tree: ${why:0:200}"
   [[ -z "$why" ]] || die "STUDY=late: the working tree has uncommitted changes, and the study runs only a commit"
+  # Argo CD runs the operator, the gateway and the CRDs from origin's deploy branch, not from this checkout.
+  # An operator or a gateway without this commit's fixes would cut streams and feed one engine, and the study would measure that.
+  # shellcheck source=hack/lib/deploy-pin.sh
+  . hack/lib/deploy-pin.sh || die "could not source hack/lib/deploy-pin.sh"
+  why="$(deploy_launch_gate HEAD)" || die "STUDY=late: $why; nothing is bought"
+  log "STUDY=late: $why"
+  # Kept, so that the session waits for the cluster to run this commit and prepare refuses any other image.
+  DEPLOY_GATED_SHA="$(sed -nE 's/^the deploy branch at ([0-9a-f]{40}) deploys .*/\1/p' <<<"$why")"
+  [[ -n "$DEPLOY_GATED_SHA" ]] || die "STUDY=late: the launch gate passed but named no deploy commit: $why"
+  LATE_OPERATOR_IMAGE="$(git show "$DEPLOY_GATED_SHA:$DEPLOY_PIN_OPERATOR_FILE" | deploy_pin_read)" || die "STUDY=late could not read the operator's image at $DEPLOY_GATED_SHA"
+  LATE_GATEWAY_IMAGE="$(git show "$DEPLOY_GATED_SHA:$DEPLOY_PIN_GATEWAY_FILE" | deploy_pin_read)" || die "STUDY=late could not read the gateway's image at $DEPLOY_GATED_SHA"
   # shellcheck source=hack/lib/train-session.sh
   . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
   # shellcheck source=hack/lib/restart-session.sh
@@ -125,7 +142,7 @@ late_gates() {
 # late_runner STEP DEADLINE SECONDS: the pinned runner's step, ended after SECONDS.
 late_runner() {
   timeout -k 10 "$3" env CONTEXT="$CLUSTER" OUT="$EXDIR/late" LATE_COMMIT="$LATE_COMMIT" DEADLINE="$2" REGION="$REGION" NODE_GROUP="$TRAIN_GROUP" \
-    GPU_INSTANCES_FILE="$GPU_INSTANCES_FILE" LATE_NODES="$EXDIR/late-source/hack/autoscale-late/eks-nodes.sh" bash "$EXDIR/late-source/hack/autoscale-late/run.sh" "$1"
+    OPERATOR_IMAGE="$LATE_OPERATOR_IMAGE" GATEWAY_IMAGE="$LATE_GATEWAY_IMAGE" GPU_INSTANCES_FILE="$GPU_INSTANCES_FILE" LATE_NODES="$EXDIR/late-source/hack/autoscale-late/eks-nodes.sh" bash "$EXDIR/late-source/hack/autoscale-late/run.sh" "$1"
 }
 
 # late_run: buys the two nodes and runs the study on them; the caller releases them through train_down whatever this returns.
@@ -134,12 +151,13 @@ late_run() {
   local why ids left_min run_dl
   [[ "${SESSION_CONFIRM:-}" == "yes" ]] || { bad "late: SESSION_CONFIRM=yes is required; nothing is bought"; return 1; }
   # What needs no GPU is shown first, because each of these found after the purchase would be paid for.
-  # Its waits are the engine's removal, the operator, the quota and the client, 300 s each, and the build of the sender.
-  late_runner prepare 0 1500 >>"$EXDIR/session.log" 2>&1 || {
+  # Its waits are the objects, the engine's removal, the operator, the quota and the client, 300 s each, the rendered engine and the client Pod, 60 s each,
+  # the gateway's route, 120 s, and five minutes for the build of the sender and the single calls.
+  late_runner prepare 0 2040 >>"$EXDIR/session.log" 2>&1 || {
     bad "late: the cluster could not be prepared, so no GPU is bought: $(cat "$EXDIR/late/STOPPED" 2>/dev/null || echo 'no reason recorded')"
     return 1
   }
-  ok "late: the operator renders the engine the study needs, and the server took every arm, without a GPU"
+  ok "late: the cluster holds what the study works on, the operator renders the engine the study needs, and the server took every arm, without a GPU"
   why="$(late_money purchase)" || { bad "late: $why; nothing is bought"; return 1; }
   ok "late: $why"
   why="$(phase_supervisor_ready)" || { bad "K1: $why; no node is bought without it"; return 1; }

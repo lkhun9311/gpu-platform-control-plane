@@ -3,6 +3,7 @@
 
 Usage: client.py watch ENGINES_FILE OUT STOP_FILE MODEL ANSWER   until STOP_FILE exists
        client.py answer ADDRESS MODEL                            one engine's answer to the probe, alone
+       client.py route URL MODEL KEY_FILE ENGINE_MAY_ANSWER      whether the gateway finds the model and lacks only an engine
        client.py long URL MODEL KEY_FILE OUT TOKENS...           one long stream for each number, all at once
 
 ENGINES_FILE is appended to from outside, one "POD ADDRESS" a line, as Pods get their addresses.
@@ -20,6 +21,8 @@ import urllib.request
 QUESTION = "What is the capital of France? Answer with one word."
 WANTED = {"vllm:num_requests_running": "running", "vllm:num_requests_waiting": "waiting", "vllm:kv_cache_usage_perc": "kv"}
 PROBE_EVERY_S = 0.5
+# What internal/gateway/proxy.go answers when the model was found and its engine was not.
+UNREACHED = "the model backend could not be reached"
 
 
 def post(url, body, headers=(), timeout=5):
@@ -100,6 +103,23 @@ def watch(engines_file, out, stop, model, want):
         say(t=time.time(), end=True)
 
 
+def route(url, model, key_file, engine_may_answer):
+    """Why the gateway did not try this model's backend, or None."""
+    with open(key_file, encoding="utf-8") as f:
+        key = f.read().strip()
+    try:
+        with post(f"{url}/v1/chat/completions", {"model": model, "messages": [{"role": "user", "content": "x"}], "max_tokens": 1},
+                  {"Authorization": f"Bearer {key}"}, timeout=30) as r:
+            # The rehearsal has its nodes from the start, so its stand-in may be Ready by now; before a purchase nothing can be.
+            return None if engine_may_answer == "1" else f"{r.status}: an engine answered before there was one"
+    except urllib.error.HTTPError as e:
+        text = e.read().decode("utf-8", "replace")[:300]
+        # A lookup of the policy or of the model that failed is a 502 too, and only this sentence is about the engine.
+        return None if e.code == 502 and UNREACHED in text else f"{e.code}: {text}"
+    except OSError as e:
+        return f"{type(e).__name__}: {e}"
+
+
 def long(url, model, key_file, out, tokens):
     with open(key_file, encoding="utf-8") as f:
         key = f.read().strip()
@@ -139,6 +159,10 @@ if __name__ == "__main__":
         watch(*a[1:])
     elif len(a) == 3 and a[0] == "answer":
         print(json.dumps(answer(a[1], a[2], timeout=30)))
+    elif len(a) == 5 and a[0] == "route":
+        why = route(*a[1:])
+        print(why or "routed")
+        sys.exit(why is not None)
     elif len(a) >= 6 and a[0] == "long":
         long(*a[1:5], [int(x) for x in a[5:]])
     else:

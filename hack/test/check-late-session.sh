@@ -49,9 +49,18 @@ cp -R go.mod go.sum api cmd internal "$work/repo/"
 find "$work/repo" -name __pycache__ -prune -exec rm -rf {} +
 # Only the cgroup entry is replaced, because no case here is allowed to reach a paid phase.
 printf '\nphase_supervisor_enter() { return 0; }\n' >>"$work/repo/hack/lib/phase-supervisor.sh"
-git -C "$work/repo" init -q
-git -C "$work/repo" add -A
-git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
+# The gates read origin's deploy branch, so the copy has an origin whose deploy branch holds one recorded build of it.
+mkdir -p "$work/repo/config/crd/bases"
+cp config/crd/bases/platform.lkhun9311.github.io_inferencedeployments.yaml "$work/repo/config/crd/bases/"
+gt() { git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main "$@"; }
+gt -C "$work/repo" init -q && gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm init &&
+  gt clone -q --bare "$work/repo" "$work/origin.git" && gt -C "$work/repo" remote add origin "$work/origin.git" &&
+  gt -C "$work/repo" checkout -q -b deploy && mkdir -p "$work/repo/config/manager" "$work/repo/config/gateway" &&
+  for c in manager:operator gateway:gateway; do
+    printf 'images:\n- digest: sha256:%064d\n  name: x\n  newName: registry.example/gpu-platform-%s\n' 1 "${c#*:}" >"$work/repo/config/${c%%:*}/kustomization.yaml"
+  done &&
+  gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm "chore: pin operator and gateway images built from $(git -C "$work/repo" rev-parse main)" &&
+  gt -C "$work/repo" push -q origin deploy && gt -C "$work/repo" checkout -q main || { echo "FAIL: could not make the session's repository"; exit 1; }
 
 # session NAME WANT [VAR=VALUE...]: the session refuses with WANT, creates nothing and arms nothing.
 session() {
@@ -61,7 +70,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=late LATE_CONFIRM=2xg5.xlarge TTL_MINUTES=625 EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=late LATE_CONFIRM=2xg5.xlarge TTL_MINUTES=655 EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -82,7 +91,7 @@ session() {
 session "without the session's confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "without the study's confirmation" "STUDY=late needs LATE_CONFIRM=2xg5.xlarge" LATE_CONFIRM=
 session "with a yes that names no purchase" "STUDY=late needs LATE_CONFIRM=2xg5.xlarge" LATE_CONFIRM=yes
-session "with a short TTL" "needs TTL_MINUTES of at least 625" TTL_MINUTES=624
+session "with a short TTL" "needs TTL_MINUTES of at least 655" TTL_MINUTES=654
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
 session "with a higher price ceiling" "is not a lower price" LATE_MAX_PRICE=0.69
@@ -91,12 +100,15 @@ session "with a higher cost cap" "is not a lower one" LATE_COST_CAP=26
 session "with a cap the deadlines exceed" "above the cap of" LATE_COST_CAP=20
 session "with a TTL that costs more than the cap" "above the cap of" TTL_MINUTES=1100
 session "with another mode's price setting" "does not read MAX_SPOT_PRICE" MAX_SPOT_PRICE=0.4
-for v in LATE_REHEARSAL=1 LATE_REHEARSAL_REPS=1 LATE_ENGINE=x LATE_CLIENT_IMAGE=x LATE_ENGINE_WAIT_S=1 LATE_NODES=x; do
+for v in LATE_REHEARSAL=1 LATE_REHEARSAL_REPS=1 LATE_ENGINE=x LATE_CLIENT_IMAGE=x LATE_ENGINE_WAIT_S=1 LATE_OBJECT_WAIT_S=1 LATE_NODES=x; do
   session "with the rehearsal's ${v%%=*}" "refuses ${v%%=*}: it belongs to the kind rehearsal" "$v"
 done
 session "with a Spot price above the ceiling in one zone" "over the ceiling" STUB_SPOT=0.69
 session "with a Spot quota that does not hold two nodes" "more are needed" STUB_QUOTA=7.0
-session "with a credential that ends first" "the credential expires in" STUB_CRED_MINUTES=660
+session "with a credential that ends first" "the credential expires in" STUB_CRED_MINUTES=690
+gt -C "$work/origin.git" update-ref -d refs/heads/deploy
+session "with no deploy branch for Argo CD to run" "origin has no deploy branch"
+gt -C "$work/repo" push -q origin deploy
 echo x >"$work/repo/dirty"
 session "with uncommitted changes" "the working tree has uncommitted changes"
 rm "$work/repo/dirty"
@@ -176,6 +188,12 @@ grep -q '^bad late stopped' "$work/p/said" && ok "a study that stopped is report
 # Whatever late_run returns, the nodes are released: train_down follows it and is the exit trap before it.
 block=$(awk '/^# --- STUDY=late: when a second engine comes too late/ { on=1 } on { print } on && /^fi$/ { exit }' hack/eks-gitops-session.sh)
 if [[ "$block" == *"trap 'train_down' EXIT"*"late_run || true"*$'\n  train_down\nfi' ]]; then ok "the nodes are released on every path"; else bad "the session's block does not release the nodes on every path"; fi
+# The baseline does not sync serve-a, so the study is reached only through the pinned build and the serving bundle, in that order.
+if [[ "$block" == *'! deploy_cluster_wait "$DEPLOY_SYNC_WAIT"'*'! serve_step serve-sync || ! serve_step serve-rehearse'*'late_run || true'* ]]; then
+  ok "the pinned build runs and serve-a is synced before the study starts"
+else
+  bad "the session reaches the study without the pinned build or without serve-a's objects"
+fi
 
 # nodes NAME WANT ARGS [VAR=VALUE...]: eks-nodes.sh against a group that holds $GROUP, its writes in $work/writes and its record in $work/seen.
 nodes() {
@@ -185,7 +203,9 @@ nodes() {
   cat >"$work/nodes/aws" <<'EOF3'
 #!/usr/bin/env bash
 case "$*" in
+  "eks describe-nodegroup"*nodegroup.labels*) echo "${LABEL-true}" ;;
   "eks describe-nodegroup"*) echo "${GROUPS_NAMED-eks-gpu-1}" ;;
+  "autoscaling describe-auto-scaling-groups"*MaxSize*) echo 2 ;;
   "autoscaling describe-auto-scaling-groups"*) tr ' ' '\t' <"$STATE" ;;
   "autoscaling terminate-instance-in-auto-scaling-group"*) echo "end $4" >>"$WRITES" ;;
   "autoscaling set-desired-capacity"*) echo "want $6" >>"$WRITES"; [ -n "${NO_SPOT:-}" ] || echo "$(cat "$STATE") i-0c" >"$STATE" ;;
@@ -210,7 +230,12 @@ GROUP="i-0a i-0b" nodes "a third node is never asked for" "1||" up
 GROUP="i-0a" nodes "a node that Spot does not give is a failure" "1|want 2|" up NO_SPOT=1
 GROUP="i-0a i-0b" nodes "a node group with two scaling groups is refused" "1||" "down n2" GROUPS_NAMED="g1 g2"
 
+GROUP="" nodes "the check before the purchase changes nothing" "0||" check
+GROUP="" nodes "a group whose nodes the study would not find is refused before the purchase" "1||" check LABEL=None
+
 # runner NAME STEP WANT [VAR=VALUE...]: run.sh against a cluster made up of canned answers; it ends with WANT, and what it stopped on is its own word.
+# The cluster is one where things appear in time: what $LATE names is not there until it was asked for $AFTER times.
+# A command that uses it before then fails, as on a real cluster, and is written to $EARLY.
 runner() {
   local name=$1 step=$2 want=$3 out rc=0
   shift 3
@@ -218,7 +243,30 @@ runner() {
   cat >"$work/cluster/kubectl" <<'EOF4'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$KCALLS"
-case "$*" in
+ref=sha256:$(printf '%064d' 1)
+available='"status":{"conditions":[{"type":"Available","status":"True"},{"type":"Established","status":"True"}]}'
+line="$*"
+if [ -n "${LATE:-}" ] && [ "$(wc -l <"$ASKED")" -lt "${AFTER:-0}" ]; then
+  case "$line" in
+    *" get "*"$LATE"*"-o json") echo x >>"$ASKED"; echo "NotFound: $LATE" >&2; exit 1 ;;
+    *" $LATE"* | *" ${LATE/\// }"*) echo "$line" >>"$EARLY"; echo "NotFound: $LATE" >&2; exit 1 ;;
+  esac
+fi
+case "$line" in
+  *" get pods -l control-plane=controller-manager -o json") printf '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"manager","imageID":"r/o@%s"}]}}]}\n' "${RUNS:-$ref}" ;;
+  *" get pods -l app.kubernetes.io/component=gateway -o json") printf '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"gateway","imageID":"r/g@%s"}]}}]}\n' "$ref" ;;
+  *" get deploy -l "*"-o json" | *" get svc -l "*"-o json") printf '{"items":[{%s}]}\n' "$available" ;;
+  *" get crd/"*"-o json" | *" get deploy/kueue"*"-o json" | *" get namespace/"*"-o json" | *" get gpuquotapolicy/"*"-o json" | *" get resourcequota/"*"-o json" | *" get secret/"*"-o json" | *" get application/"*"-o json")
+    printf '{%s}\n' "$available" ;;
+  *" -n late-client apply -f -" | *" apply -f -")
+    text=$(cat)
+    # A new namespace has no ServiceAccount at first, and the server refuses a Pod until it has one.
+    if [[ "$text" == *"name: client,"* && "$(wc -l <"$ACCOUNT")" -lt "${NO_ACCOUNT:-0}" ]]; then
+      echo x >>"$ACCOUNT"
+      echo 'pods "client" is forbidden: serviceaccount "default" not found' >&2
+      exit 1
+    fi ;;
+  *"client.py route "*) printf '%s\n' "${ROUTE:-routed}"; [ -z "${ROUTE:-}" ] ;;
   *"get deploy -l control-plane=controller-manager -o name") echo deployment.apps/op ;;
   *"get deployment.apps/op -o jsonpath={.spec.template.spec.containers[0].args}") echo '["--leader-elect"]' ;;
   *"get resourcequota"*) echo '{"requests.nvidia.com/gpu": "2"}' ;;
@@ -236,17 +284,35 @@ EOF4
   rm -rf "$work/study" "$work/sums"
   mkdir -p "$work/sums"
   : >"$work/kcalls"
+  : >"$work/asked"
+  : >"$work/early"
+  : >"$work/account"
   [[ -z "${PLANNED:-}" ]] || { mkdir -p "$work/study" && echo '{}' >"$work/study/plan.json"; }
-  out="$(env "$@" PATH="$work/cluster:$PATH" KCALLS="$work/kcalls" KSUMS="$work/sums" CONTEXT=c OUT="$work/study" DEADLINE=$(($(date +%s) + 9999)) LATE_NODES=/bin/false LATE_ENGINE_WAIT_S=0 \
+  out="$(env "$@" PATH="$work/cluster:$PATH" KCALLS="$work/kcalls" KSUMS="$work/sums" ASKED="$work/asked" EARLY="$work/early" ACCOUNT="$work/account" \
+    OPERATOR_IMAGE="r/o@sha256:$(printf '%064d' 1)" GATEWAY_IMAGE="r/g@sha256:$(printf '%064d' 1)" CONTEXT=c OUT="$work/study" DEADLINE=$(($(date +%s) + 9999)) LATE_NODES="$work/nodes-ok" LATE_ENGINE_WAIT_S=0 LATE_OBJECT_WAIT_S="${OBJECT_WAIT:-20}" \
     timeout 100 bash hack/autoscale-late/run.sh "$step" 2>&1)" || rc=$?
   if [[ "$rc" == "${want%% *}" && "$out" == *"${want#* }"* ]]; then ok "$name"; else bad "$name: want '$want', got $rc: $(tail -n 3 <<<"$out") $(tail -n 3 "$work/study/run.log")"; fi
 }
+echo 'exit 0' >"$work/nodes-ok"
 runner "a cluster in order is prepared without a GPU" prepare "0 prepared without a GPU"
 grep -q -- '--engine-weight-cache-dir=/var/lib/gpuaas/hf-cache' "$work/kcalls" && ok "and the operator keeps the weights on the node" || bad "the operator was not told to keep the weights"
 [[ -z "$(find "$work/study" -name '*.secret')" ]] && ! grep -rqE 'late-[0-9a-f]{24}' "$work/study" && ok "and the gateway key stays out of the evidence" || bad "the evidence holds the gateway key"
 runner "an operator that lets engines abort their streams buys nothing" prepare "1 older than this study" ENGINE_ARG=
-runner "one GPU node is not enough" run "1 S0: want two nodes" NODES="n1 1\\n"
-runner "a node without its GPU is not enough" run "1 S0: want two nodes" NODES="n1 1\\nn2 \\n"
+# Each object the runner does not make itself comes late once, and nothing may use it before it was seen.
+# The names are written here and not read from the runner, or one it forgot would be forgotten here too.
+for object in crd/inferencedeployments.platform.lkhun9311.github.io crd/gpuquotapolicies.platform.lkhun9311.github.io namespace/serve-a gpuquotapolicy/serve-a-quota \
+  resourcequota/gpuquota-serve-a-quota secret/gateway-api-keys "deploy -l control-plane=controller-manager" "deploy -l app.kubernetes.io/component=gateway" \
+  "svc -l app.kubernetes.io/component=gateway" deploy/kueue-controller-manager application/gpu-platform-root application/gpu-platform-operator \
+  application/gpu-platform-gateway application/gpu-platform-crds; do
+  runner "$object that comes late is waited for" prepare "0 prepared without a GPU" LATE="$object" AFTER=1
+  [[ -s "$work/asked" && ! -s "$work/early" ]] || bad "$object was used before it was there: $(head -n 1 "$work/early")"
+done
+OBJECT_WAIT=1 runner "an object that never comes is named" prepare "1 the cluster lacks what this study works on: namespace/serve-a: not there" LATE=namespace/serve-a AFTER=999
+grep -qE ' (label|patch|apply|delete) ' "$work/kcalls" && bad "and the cluster was changed before that" || ok "and nothing in the cluster was changed before that"
+OBJECT_WAIT=1 runner "an operator of another build is refused by its digest" prepare "1 the manager runs" RUNS=sha256:older
+runner "a client Pod refused while its namespace has no ServiceAccount is asked for again" prepare "0 prepared without a GPU" NO_ACCOUNT=1
+OBJECT_WAIT=0 runner "one GPU node is not enough" run "1 S0: want two nodes" NODES="n1 1\\n"
+OBJECT_WAIT=0 runner "a node without its GPU is not enough" run "1 S0: want two nodes" NODES="n1 1\\nn2 \\n"
 PLANNED=1 runner "a plan from an earlier attempt is not used" run "1 already holds a plan"
 runner "engines that never come end the study" run "1 there were not 2 Ready engine(s)"
 

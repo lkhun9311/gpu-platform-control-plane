@@ -612,6 +612,39 @@ class Watching(unittest.TestCase):
         self.assertFalse([r for r in rows if r.get("pod") == "half"])
         self.assertTrue(rows[-1]["end"])
 
+    def test_only_a_missing_engine_counts_as_routed(self):
+        said = []
+
+        class Gateway(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                code, text = said[-1]
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(text.encode())
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        with tempfile.TemporaryDirectory() as d:
+            put(d, "key", "k")
+
+            def routed(code, text, rehearsal="0"):
+                said.append((code, text))
+                return client.route(f"http://127.0.0.1:{srv.server_port}", "m", os.path.join(d, "key"), rehearsal) is None
+
+            self.assertTrue(routed(502, client.UNREACHED))
+            self.assertFalse(routed(502, "the policy could not be read"))
+            self.assertFalse(routed(401, "unknown key"))
+            self.assertFalse(routed(200, "{}"))
+            self.assertTrue(routed(200, "{}", "1"))
+        with open(os.path.join(HERE, "..", "..", "internal", "gateway", "proxy.go"), encoding="utf-8") as f:
+            self.assertIn(f'"{client.UNREACHED}"', f.read())
+
 
 if __name__ == "__main__":
     unittest.main()

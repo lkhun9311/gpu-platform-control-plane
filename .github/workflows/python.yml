@@ -38,6 +38,7 @@ on:
       - hack/ray-elastic/**
       - hack/serving-failover/**
       - hack/autoscale-late/**
+      - internal/gateway/proxy.go
       - experiments/gateway-sustained-capacity/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
@@ -81,6 +82,7 @@ on:
       - hack/ray-elastic/**
       - hack/serving-failover/**
       - hack/autoscale-late/**
+      - internal/gateway/proxy.go
       - experiments/gateway-sustained-capacity/**
       - config/model-release/**
       - hack/eks-gitops-session.sh

@@ -188,14 +188,16 @@ From `cells.py time` and `hack/lib/late-session.sh`, with $0.6211 an hour for a 
 | Ceiling of a node's hour, above which nothing is bought | $0.68 |
 | GPU minutes expected | 456 |
 | GPU minutes at every bound | 555 |
-| Smallest `TTL_MINUTES` | 625 |
+| Smallest `TTL_MINUTES` | 655 |
 | NAT traffic of the repeated cold starts | 98 GB, $5.78 |
-| Cost expected | $18.32 |
-| Cost with every bound reached at the ceiling | $22.43 |
+| Cost expected | $18.34 |
+| Cost with every bound reached at the ceiling | $22.61 |
 | Cap | $25 |
 
 The traffic is five pulls of the 9.11 GB image, eight downloads of 6.17 GB of weights, and 3 GB of small images.
-The credential must outlive the TTL by 40 minutes, so it has to be a fresh one of 12 hours.
+Thirty of the 655 minutes are waits for what Argo CD and the operator still owe after the baseline: the pinned build, the serving bundle and the objects the study works on.
+They are bounded, end with the name of what is missing, and lie before the purchase, so they cost cluster time only; about four minutes of them are expected.
+The credential must outlive the TTL by 40 minutes, so it has to be a fresh one of 12 hours, started at most 25 minutes earlier.
 
 ## How to run it
 
@@ -214,9 +216,9 @@ It has to show, before a GPU is bought:
 
 Its times, its exit status and its predictions say nothing.
 
-The operator and the gateway must carry the two fixes, so this change is promoted and deployed first; `run.sh prepare` refuses an older operator before anything is bought.
+The operator and the gateway must carry the two fixes, so this change is promoted and deployed first; the session refuses a deploy branch built from other source, waits until the cluster runs that build, and `run.sh prepare` refuses any other image before anything is bought.
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=late LATE_CONFIRM=2xg5.xlarge TTL_MINUTES=625 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=late LATE_CONFIRM=2xg5.xlarge TTL_MINUTES=655 hack/eks-gitops-session.sh
 ```

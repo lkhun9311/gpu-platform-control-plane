@@ -2742,6 +2742,12 @@ if [[ "$STUDY" == late ]]; then
   trap 'exit 129' HUP
   if ((failures > 0)); then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
+  elif ! deploy_cluster_wait "$DEPLOY_SYNC_WAIT"; then
+    # It says itself what the cluster runs, which must be the build with the study's two fixes.
+    :
+  elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
+    # The baseline never syncs gpu-platform-serving, whose namespace and quota this study works on.
+    bad "the serving bundle failed what this cluster can show without a GPU, so no GPU is bought"
   else
     late_run || true
   fi

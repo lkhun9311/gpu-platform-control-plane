@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Takes a GPU node of the rehearsal's own kind cluster away and brings it back, where eks-nodes.sh ends and launches an instance.
 #
-# Usage: CONTEXT=... KIND_MARK=... NODE_STATE=... kind-nodes.sh down NODE | up
+# Usage: CONTEXT=... KIND_MARK=... NODE_STATE=... kind-nodes.sh check | down NODE | up
 # KIND_MARK is the marker kind-owned wrote for the cluster, and a container it does not name is never touched.
 set -euo pipefail
 : "${CONTEXT:?}" "${KIND_MARK:?}" "${NODE_STATE:?}"
 die() { echo "kind-nodes.sh: $*" >&2; exit 1; }
 case ${1:-} in
+check) [ -s "$KIND_MARK" ] || die "$KIND_MARK records no cluster" ;;
 down)
   id=$(docker inspect -f '{{.Id}}' "${2:?a node}") || die "there is no container $2"
   grep -qx "node=$id" "$KIND_MARK" || die "$2 is not a node this rehearsal created"
@@ -20,5 +21,5 @@ up)
   docker start "$(cat "$NODE_STATE")" >/dev/null
   rm -f "$NODE_STATE"
   ;;
-*) die "usage: kind-nodes.sh down NODE | up" ;;
+*) die "usage: kind-nodes.sh check | down NODE | up" ;;
 esac

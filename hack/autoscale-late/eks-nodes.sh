@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Takes the second GPU node away and brings one back on EKS, for the starts that need a new node (issue 1125).
 #
-# Usage: CONTEXT=... REGION=... NODE_GROUP=... GPU_INSTANCES_FILE=... eks-nodes.sh down NODE | up
+# Usage: CONTEXT=... REGION=... NODE_GROUP=... GPU_INSTANCES_FILE=... eks-nodes.sh check | down NODE | up
+# check changes nothing and runs before the purchase: the group is one Auto Scaling group, can be read, and labels its nodes as the study looks for them.
 # It moves the Auto Scaling group's own capacity between one and two, as a cluster autoscaler does, and never above two.
 # Every instance it sees is written to GPU_INSTANCES_FILE before anything else, because the session releases what that file names.
 set -euo pipefail
@@ -13,6 +14,12 @@ group=$(a eks describe-nodegroup --cluster-name "$CONTEXT" --nodegroup-name "$NO
 [[ "$group" =~ ^[^[:space:]]+$ && "$group" != None ]] || die "$NODE_GROUP is not one Auto Scaling group: $group"
 members() { a autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$group" --query 'AutoScalingGroups[].Instances[?LifecycleState==`InService`||LifecycleState==`Pending`||LifecycleState==`Pending:Wait`].InstanceId' | tr '\t' '\n' | grep -E '^i-[0-9a-f]+$' || true; }
 case ${1:-} in
+check)
+  label=$(a eks describe-nodegroup --cluster-name "$CONTEXT" --nodegroup-name "$NODE_GROUP" --query 'nodegroup.labels."platform.lkhun9311.github.io/train"') || die "could not read the node group's labels"
+  [[ "$label" == true ]] || die "$NODE_GROUP does not label its nodes platform.lkhun9311.github.io/train=true, and the study would find none: $label"
+  size=$(a autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$group" --query 'AutoScalingGroups[].MaxSize') || die "could not read $group"
+  [[ "$size" =~ ^[0-9]+$ ]] || die "$group is not one Auto Scaling group: $size"
+  ;;
 down)
   id=$(kubectl --context "$CONTEXT" --request-timeout=30s get node "${2:?a node}" -o jsonpath='{.spec.providerID}') || die "could not read $2"
   id=${id##*/}
@@ -38,5 +45,5 @@ up)
   done
   die "no second instance was launched within $((60 * POLL)) s, so there may be no Spot capacity"
   ;;
-*) die "usage: eks-nodes.sh down NODE | up" ;;
+*) die "usage: eks-nodes.sh check | down NODE | up" ;;
 esac
