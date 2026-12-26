@@ -1,0 +1,84 @@
+2026-12-26T03:03:54.636Z  prepare on gpu-platform; tooling at 8b3a513d65b49d540cc0d3904ed37ce1c7f117f7, 0 of its files modified
+2026-12-26T03:04:01.269Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+inferencedeployment.platform.lkhun9311.github.io "qwen25-3b-holdcap" deleted from serve-a namespace
+2026-12-26T03:04:01.892Z  this study's engine, Pending until the card joins
+inferencedeployment.platform.lkhun9311.github.io/observe created
+2026-12-26T03:04:02.640Z  the GPU exporter, with power and memory beside utilisation
+configmap/dcgm-exporter-metrics created
+service/dcgm-exporter created
+daemonset.apps/dcgm-exporter created
+2026-12-26T03:04:03.819Z  tenant key
+secret/gateway-api-keys patched
+2026-12-26T03:04:04.362Z  client Pod
+namespace/observe-client created
+pod/client created
+pod/client condition met
+2026-12-26T03:04:35.675Z  prepared: gateway=http://gateway.gpu-platform-control-plane-system.svc:8080 direct=http://observe.serve-a.svc:8000 dcgm=http://dcgm-exporter.gpu-platform-control-plane-system.svc:9400/metrics 
+2026-12-26T03:05:53.492Z  run on gpu-platform until 09:08:46Z less 600s
+pod/observe-796cc85c48-4jqhv condition met
+2026-12-26T03:13:18.186Z  timeline: warm-up, then two orders of idle, steady and burst
+stage tl-warmup: 119 rows over 1 segment(s) to /work/stages/tl-warmup
+stage tl-1-steady: 888 rows over 1 segment(s) to /work/stages/tl-1-steady
+stage tl-1-burst: 2472 rows over 1 segment(s) to /work/stages/tl-1-burst
+stage tl-2-burst: 2443 rows over 1 segment(s) to /work/stages/tl-2-burst
+stage tl-2-steady: 877 rows over 1 segment(s) to /work/stages/tl-2-steady
+2026-12-26T03:45:21.462Z  timeline: VALID
+2026-12-26T03:45:21.529Z  ladder: {"kind": "hold", "rep": 1, "path": "direct", "rate_rps": 6, "seed": 6860, "segments": "hold:6:900", "dir": "holds/r1-direct-6", "request_id_prefix": "r1-direct-6"}
+stage r1-direct-6: 5439 rows over 1 segment(s) to /work/stages/r1-direct-6
+r1-direct-6: held at 6 req/s, goodput 1.0000
+2026-12-26T04:00:26.787Z  ladder: r1-direct-6: held at 6 req/s, goodput 1.0000
+2026-12-26T04:00:56.928Z  ladder: {"kind": "hold", "rep": 1, "path": "gateway", "rate_rps": 6, "seed": 6860, "segments": "hold:6:900", "dir": "holds/r1-gateway-6", "request_id_prefix": "r1-gateway-6"}
+stage r1-gateway-6: 5439 rows over 1 segment(s) to /work/stages/r1-gateway-6
+r1-gateway-6: held at 6 req/s, goodput 1.0000
+2026-12-26T04:16:01.374Z  ladder: r1-gateway-6: held at 6 req/s, goodput 1.0000
+2026-12-26T04:16:32.750Z  ladder: {"kind": "hold", "rep": 1, "path": "direct", "rate_rps": 7, "seed": 6870, "segments": "hold:7:900", "dir": "holds/r1-direct-7", "request_id_prefix": "r1-direct-7"}
+stage r1-direct-7: 6375 rows over 1 segment(s) to /work/stages/r1-direct-7
+r1-direct-7: held at 7 req/s, goodput 1.0000
+2026-12-26T04:31:36.748Z  ladder: r1-direct-7: held at 7 req/s, goodput 1.0000
+2026-12-26T04:32:07.445Z  ladder: {"kind": "hold", "rep": 1, "path": "gateway", "rate_rps": 7, "seed": 6870, "segments": "hold:7:900", "dir": "holds/r1-gateway-7", "request_id_prefix": "r1-gateway-7"}
+stage r1-gateway-7: 6375 rows over 1 segment(s) to /work/stages/r1-gateway-7
+r1-gateway-7: held at 7 req/s, goodput 1.0000
+2026-12-26T04:47:12.303Z  ladder: r1-gateway-7: held at 7 req/s, goodput 1.0000
+2026-12-26T04:47:42.993Z  ladder: {"kind": "hold", "rep": 1, "path": "direct", "rate_rps": 8, "seed": 6880, "segments": "hold:8:900", "dir": "holds/r1-direct-8", "request_id_prefix": "r1-direct-8"}
+stage r1-direct-8: 7383 rows over 1 segment(s) to /work/stages/r1-direct-8
+r1-direct-8: did not hold at 8 req/s, goodput 0.7270; goodput 0.2333 in sub-window 1 of 3; p99 TTFT 7905.512399 ms in sub-window 1 of 3 (n=2336); goodput 0.9729 in sub-window 2 of 3; p99 TTFT 2185.880923 ms in sub-window 2 of 3 (n=2291)
+2026-12-26T05:02:47.896Z  ladder: r1-direct-8: did not hold at 8 req/s, goodput 0.7270; goodput 0.2333 in sub-window 1 of 3; p99 TTFT 7905.512399 ms in sub-window 1 of 3 (n=2336); goodput 0.9729 in sub-window 2 of 3; p99 TTFT 2185.880923 ms in sub-window 2 of 3 (n=2291)
+2026-12-26T05:03:18.590Z  ladder: {"kind": "hold", "rep": 1, "path": "gateway", "rate_rps": 8, "seed": 6880, "segments": "hold:8:900", "dir": "holds/r1-gateway-8", "request_id_prefix": "r1-gateway-8"}
+stage r1-gateway-8: 7383 rows over 1 segment(s) to /work/stages/r1-gateway-8
+r1-gateway-8: did not hold at 8 req/s, goodput 0.7239; goodput 0.2243 in sub-window 1 of 3; p99 TTFT 7974.282591 ms in sub-window 1 of 3 (n=2336); goodput 0.9729 in sub-window 2 of 3; p99 TTFT 2201.790383 ms in sub-window 2 of 3 (n=2291)
+2026-12-26T05:18:23.650Z  ladder: r1-gateway-8: did not hold at 8 req/s, goodput 0.7239; goodput 0.2243 in sub-window 1 of 3; p99 TTFT 7974.282591 ms in sub-window 1 of 3 (n=2336); goodput 0.9729 in sub-window 2 of 3; p99 TTFT 2201.790383 ms in sub-window 2 of 3 (n=2291)
+2026-12-26T05:18:54.303Z  ladder: {"kind": "cycle", "rep": 1, "path": "direct", "sat_rps": 7, "seed": 6851, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r1-direct", "request_id_prefix": "r1-direct"}
+stage r1-direct: 1579 rows over 3 segment(s) to /work/stages/r1-direct
+r1-direct: overload established; recovery 40
+2026-12-26T05:26:59.933Z  ladder: r1-direct: overload established; recovery 40
+2026-12-26T05:27:30.642Z  ladder: {"kind": "cycle", "rep": 1, "path": "gateway", "sat_rps": 7, "seed": 6851, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r1-gateway", "request_id_prefix": "r1-gateway"}
+stage r1-gateway: 1579 rows over 3 segment(s) to /work/stages/r1-gateway
+r1-gateway: overload established; recovery 40
+2026-12-26T05:35:36.298Z  ladder: r1-gateway: overload established; recovery 40
+2026-12-26T05:36:06.996Z  ladder: {"kind": "hold", "rep": 2, "path": "gateway", "rate_rps": 7, "seed": 6970, "segments": "hold:7:900", "dir": "holds/r2-gateway-7", "request_id_prefix": "r2-gateway-7"}
+stage r2-gateway-7: 6263 rows over 1 segment(s) to /work/stages/r2-gateway-7
+r2-gateway-7: held at 7 req/s, goodput 1.0000
+2026-12-26T05:51:11.800Z  ladder: r2-gateway-7: held at 7 req/s, goodput 1.0000
+2026-12-26T05:51:42.502Z  ladder: {"kind": "hold", "rep": 2, "path": "direct", "rate_rps": 7, "seed": 6970, "segments": "hold:7:900", "dir": "holds/r2-direct-7", "request_id_prefix": "r2-direct-7"}
+stage r2-direct-7: 6263 rows over 1 segment(s) to /work/stages/r2-direct-7
+r2-direct-7: held at 7 req/s, goodput 1.0000
+2026-12-26T06:06:47.633Z  ladder: r2-direct-7: held at 7 req/s, goodput 1.0000
+2026-12-26T06:07:18.387Z  ladder: {"kind": "hold", "rep": 2, "path": "gateway", "rate_rps": 8, "seed": 6980, "segments": "hold:8:900", "dir": "holds/r2-gateway-8", "request_id_prefix": "r2-gateway-8"}
+stage r2-gateway-8: 7144 rows over 1 segment(s) to /work/stages/r2-gateway-8
+r2-gateway-8: did not hold at 8 req/s, goodput 0.9913; goodput 0.9851 in sub-window 1 of 3; p99 TTFT 2087.638854 ms in sub-window 1 of 3 (n=2219)
+2026-12-26T06:22:24.685Z  ladder: r2-gateway-8: did not hold at 8 req/s, goodput 0.9913; goodput 0.9851 in sub-window 1 of 3; p99 TTFT 2087.638854 ms in sub-window 1 of 3 (n=2219)
+2026-12-26T06:22:55.941Z  ladder: {"kind": "hold", "rep": 2, "path": "direct", "rate_rps": 8, "seed": 6980, "segments": "hold:8:900", "dir": "holds/r2-direct-8", "request_id_prefix": "r2-direct-8"}
+stage r2-direct-8: 7144 rows over 1 segment(s) to /work/stages/r2-direct-8
+r2-direct-8: did not hold at 8 req/s, goodput 0.9913; goodput 0.9847 in sub-window 1 of 3; p99 TTFT 2107.419538 ms in sub-window 1 of 3 (n=2219)
+2026-12-26T06:38:01.859Z  ladder: r2-direct-8: did not hold at 8 req/s, goodput 0.9913; goodput 0.9847 in sub-window 1 of 3; p99 TTFT 2107.419538 ms in sub-window 1 of 3 (n=2219)
+2026-12-26T06:38:31.756Z  ladder: {"kind": "cycle", "rep": 2, "path": "gateway", "sat_rps": 7, "seed": 6852, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r2-gateway", "request_id_prefix": "r2-gateway"}
+stage r2-gateway: 1680 rows over 3 segment(s) to /work/stages/r2-gateway
+r2-gateway: overload established; recovery 40
+2026-12-26T06:46:38.562Z  ladder: r2-gateway: overload established; recovery 40
+2026-12-26T06:47:09.222Z  ladder: {"kind": "cycle", "rep": 2, "path": "direct", "sat_rps": 7, "seed": 6852, "segments": "baseline:1.75:150,overload:10.5:90,recovery:1.75:240", "dir": "cycles/r2-direct", "request_id_prefix": "r2-direct"}
+stage r2-direct: 1680 rows over 3 segment(s) to /work/stages/r2-direct
+r2-direct: overload established; recovery 40
+2026-12-26T06:55:15.828Z  ladder: r2-direct: overload established; recovery 40
+2026-12-26T06:55:46.577Z  ladder: every search closed and every cycle with a holding rate ran
+2026-12-26T06:55:46.600Z  ladder: r1-direct: 7 req/s held, 8 did not;r1-gateway: 7 req/s held, 8 did not;r2-direct: 7 req/s held, 8 did not;r2-gateway: 7 req/s held, 8 did not;complete;
+2026-12-26T06:55:46.605Z  scores: timeline exit 0, ladder report exit 0

@@ -1,0 +1,3 @@
+gateway=http://gateway.gpu-platform-control-plane-system.svc:8080
+direct=http://observe.serve-a.svc:8000
+dcgm=http://dcgm-exporter.gpu-platform-control-plane-system.svc:9400/metrics

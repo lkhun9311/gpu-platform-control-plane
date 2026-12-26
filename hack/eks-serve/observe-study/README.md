@@ -3,8 +3,8 @@
 Registered before any run.
 The session is `STUDY=observe hack/eks-gitops-session.sh`, unattended, on one g5.xlarge Spot card in the `gpu_single`
 group.
-Nothing here has run on EKS yet; the kind rehearsal (`rehearse-kind.sh`) is the only run so far, and it is a rehearsal
-of the mechanics, not evidence.
+It ran on EKS on 2026-12-26: cells B and C have a result and cell A did not start ([results](../../../results/2026-12-26-observe-eks/README.md)).
+Everything below except this status and the device plugin's namespace in step 3 is as registered before that run.
 
 ## What runs, in order
 

@@ -1,0 +1,22 @@
+{
+  "contract": "gateway-sustained-capacity-v1",
+  "seed": 6870,
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "outputTokens": 128,
+  "timeoutS": 60,
+  "poolSize": 426,
+  "segments": [
+    {
+      "name": "hold",
+      "rateRps": 7,
+      "durationS": 900,
+      "startMs": 0,
+      "endMs": 900000,
+      "planned": 6375
+    }
+  ],
+  "startedUtc": "2026-12-26T04:32:08.37175468Z",
+  "endedUtc": "2026-12-26T04:47:10.712189346Z",
+  "rows": 6375,
+  "reconciled": true
+}

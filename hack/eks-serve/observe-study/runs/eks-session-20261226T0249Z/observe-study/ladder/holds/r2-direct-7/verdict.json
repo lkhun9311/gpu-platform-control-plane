@@ -1,0 +1,76 @@
+{
+ "completed_rps": 6.9714285714285715,
+ "dir": "r2-direct-7",
+ "e2e": {
+  "n": 5856,
+  "p50": 4482.081931,
+  "p90": 5613.468246,
+  "p99": 6866.30583
+ },
+ "first_third_median_ms": 156.474933,
+ "goodput": 1.0,
+ "held": true,
+ "invalid_reasons": [],
+ "lagged": 0,
+ "last_third_median_ms": 163.613419,
+ "ledger": {
+  "completed": 5856,
+  "cross": {
+   "200/done": 5856
+  },
+  "failed": 0,
+  "planned": 5856,
+  "rejected": 0,
+  "sent": 5856,
+  "unsent": 0,
+  "usage_unknown": 0
+ },
+ "offered_rps": 6.9714285714285715,
+ "output_tokens_per_s": 892.3428571428572,
+ "rate_rps": 7,
+ "reasons": [],
+ "seed": 6970,
+ "subwindows": [
+  {
+   "goodput": 1.0,
+   "k": 0,
+   "planned": 1918,
+   "ttft": {
+    "n": 1918,
+    "p50": 156.474933,
+    "p90": 264.273438,
+    "p99": 591.87629
+   }
+  },
+  {
+   "goodput": 1.0,
+   "k": 1,
+   "planned": 1975,
+   "ttft": {
+    "n": 1975,
+    "p50": 161.840224,
+    "p90": 263.998787,
+    "p99": 397.370018
+   }
+  },
+  {
+   "goodput": 1.0,
+   "k": 2,
+   "planned": 1963,
+   "ttft": {
+    "n": 1963,
+    "p50": 163.613419,
+    "p90": 272.347759,
+    "p99": 411.04647
+   }
+  }
+ ],
+ "target": "http://observe.serve-a.svc:8000",
+ "ttft": {
+  "n": 5856,
+  "p50": 160.917152,
+  "p90": 266.897477,
+  "p99": 423.000735
+ },
+ "valid": true
+}
