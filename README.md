@@ -4,7 +4,7 @@
 
 [![Platform overview: the AWS account, the EKS namespaces, the managed services and the cost guards](docs/architecture/A-clean.png)](docs/architecture/README.md)
 
-Five architecture drawings, each path badged with where it has run: [docs/architecture/](docs/architecture/README.md).
+Ten architecture drawings and a short walkthrough video, with where each path has run: [docs/architecture/](docs/architecture/README.md).
 
 | Key result | Where it ran | Details |
 |---|---|---|

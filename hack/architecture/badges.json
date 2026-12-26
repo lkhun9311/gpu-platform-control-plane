@@ -1,0 +1,22 @@
+{
+  "holdcap-path": {"state": "EKS·GPU", "path": "client Pod, API key, tenant policy, HoldCap, one shared vLLM engine, SSE back", "evidence": ["results/2026-12-09-holdcap-eks-repeat/README.md", "results/2026-10-21-holdcap-eks/README.md"]},
+  "routing-path": {"state": "EKS·GPU", "path": "a routing policy choosing among several vLLM engines, one engine per A10G", "evidence": ["results/2026-12-09-routing-2x2/README.md", "results/2026-12-08-prefix-routing-gpu/README.md"]},
+  "ha-path": {"state": "LOCAL", "path": "three gateway replicas sharing tenant buckets and in-flight leases in one Redis", "evidence": ["results/2026-12-12-gateway-ha-kind/README.md"]},
+  "tenant-contract": {"state": "EKS·GPU", "path": "tenant boundary probes with a vLLM engine on an A10G", "evidence": ["hack/tenant-boundary/2026-12-12-contract/runs/20261213T035439Z"]},
+  "release-gitops": {"state": "LOCAL", "path": "release commit, Argo CD sync, SLO gate, promote by commit or reject by git revert", "evidence": ["results/2026-12-12-argo-revert-drill-085249Z"]},
+  "release-api": {"state": "LOCAL", "path": "a release over gRPC with TLS and a signed token, its audit entry, and the operator's rollout", "evidence": ["hack/model-release/grpc-runs/20261223081608-3132-tenant/result.json"]},
+  "model-store": {"state": "LOCAL", "path": "a tenant's model fetched by an init container with a credential the engine never holds", "evidence": ["hack/tenant-artifact/2026-12-25-kind"]},
+  "endpoint-picker": {"state": "DESIGN", "path": "a picker the operator manages names the engine Pod of each request", "evidence": ["docs/superpowers/specs/2026-12-22-delegated-traffic-design.md"]},
+  "stream-budget": {"state": "DESIGN", "path": "lost and late streams counted against a monthly budget, with burn-rate alerts", "evidence": ["docs/superpowers/specs/2026-12-25-streaming-objectives-design.md"]},
+  "gpu-fault-detect": {"state": "EKS·GPU", "path": "a DCGM fault value read by NodeHealth and the node tainted", "evidence": ["results/2026-11-04-distributed-restart-eks/README.md", "results/2026-11-01-gpu-fault-reaction/README.md"]},
+  "serving-failover": {"state": "EKS·GPU", "path": "the engine of a faulted card moved to a healthy one; the session's verdict is NOT PASS because the Recreate arm failed", "evidence": ["hack/serving-failover/runs/eks-session-20261213T065635Z/README.md"]},
+  "training-restart": {"state": "EKS·GPU", "path": "rank fault, stop barrier, fencing, re-admission by Kueue, resume from the checkpoint on EFS", "evidence": ["results/2026-11-04-distributed-restart-eks/README.md"]},
+  "usage-ledger": {"state": "EKS·GPU", "path": "usage record per request, gateway SQLite ledger, Control API pull into PostgreSQL", "evidence": ["hack/billing-e2e-kind/runs/eks-20261213t093242z-c606ac/README.md"]},
+  "invoice-gate": {"state": "EKS·GPU", "path": "rating over gRPC and the gate before an invoice is final", "evidence": ["hack/billing-e2e-kind/runs/eks-20261213t093242z-c606ac/README.md"]},
+  "lost-record": {"state": "DESIGN", "path": "records the gateway counts as lost open an ingest gap and hold the invoice open", "evidence": ["services/control-api/src/main/resources/db/migration/V5__ingest_gaps.sql"]},
+  "ingest-gap": {"state": "EKS·GPU", "path": "a replaced gateway ledger opens an ingest gap", "evidence": ["hack/billing-e2e-kind/runs/eks-20261213t093242z-c606ac/README.md"]},
+  "cut-short": {"state": "LOCAL", "path": "a response its engine ends early keeps its outcome and is rated on the engine's count; on EKS the arm did not pass", "evidence": ["hack/billing-e2e-kind/runs/kind-20261213t073007z-de8bf0/README.md"]},
+  "billing-trace": {"state": "DESIGN", "path": "an invoice line back to its request trace", "evidence": ["docs/superpowers/specs/2026-12-12-billing-service-design.md"]},
+  "gitops-deploy": {"state": "EKS·GPU", "path": "Argo CD syncs the session cluster from Git", "evidence": ["results/2026-12-09-routing-2x2/README.md"]},
+  "session-guards": {"state": "EKS·GPU", "path": "lease, kill switch and GPU deadline armed before the GPU, then destroy and residue census", "evidence": ["hack/distributed-restart-eks/2026-11-04-full/session/session.log"]}
+}

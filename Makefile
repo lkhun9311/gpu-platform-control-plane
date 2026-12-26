@@ -740,7 +740,19 @@ docs-check: ## Check that every name the published docs put in backticks exists 
 	@# nobody has shown can fail is the thing this whole check exists to stop other documents doing.
 	./hack/check-doc-symbols.sh --self-test
 	./hack/check-doc-symbols.sh
+	@# The architecture drawings name a source for every box and line, and the check reads each one.
+	@# Its tests change the repository in memory once per rule, so a rule that stopped failing is seen here first.
+	python3 -B -m unittest hack/architecture/test_architecture.py
+	python3 -B hack/architecture/drawings.py check
 	@# The repository is public, and on 2026-12-17 the lab account was found in 475 tracked files.
 	@# The scan reads every tracked file against hack/lab-identifiers.allow, and its self-test runs first for the reason above.
 	bash hack/test/check-lab-identifiers.sh
 	python3 hack/check-lab-identifiers.py
+
+.PHONY: architecture
+architecture: ## Write the SVGs of docs/architecture from hack/architecture/layouts.
+	python3 -B hack/architecture/drawings.py write
+
+.PHONY: architecture-render
+architecture-render: ## Also make the PNGs and the walkthrough video whose SVG changed (needs Chrome and ffmpeg).
+	python3 -B hack/architecture/drawings.py render
