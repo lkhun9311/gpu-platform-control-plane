@@ -88,12 +88,30 @@ An engine's certificate fails the second check, so one engine cannot open anothe
 ### The CA's reach
 
 One ClusterIssuer signs for every tenant, so whoever may create a Certificate or a CertificateRequest can obtain the gateway's name.
-The tenant role grants nothing in `cert-manager.io`.
-cert-manager's chart adds its kinds to the built-in roles `admin` and `edit`, so a tenant given `edit` later would get that right.
-The admission policy `tenant-certificates` refuses it to every identity with a `tenant:` group.
+So asking this issuer is a right of its own, and the right to write Certificates is not enough.
+The admission policy `engine-ca-writers` judges every Certificate and CertificateRequest that names the issuer, in every namespace.
+
+| Who | May write | By |
+|---|---|---|
+| the operator | Certificates | the verb `issue` on the ClusterIssuer |
+| cert-manager | CertificateRequests | the verb `request` on it |
+| a platform administrator, a GitOps controller | both | a role with every verb |
+| everyone else | neither | |
+
+cert-manager's chart adds its kinds to the built-in roles `admin` and `edit`, and those roles hold neither verb.
+cert-manager itself may not write a Certificate for this issuer.
+It writes one for an annotated Ingress or Gateway, on behalf of whoever wrote that.
 The CA's key stays in cert-manager's namespace.
-The operator now may write Certificates in every namespace, so a compromised operator can obtain the gateway's name.
-It could already replace any engine.
+
+The operator may write Certificates in every namespace.
+It keeps that right for now, because it renders engines in every namespace it finds an InferenceDeployment in, and its other write rights have the same reach.
+A compromised operator could therefore obtain the gateway's name.
+The narrower setup has two parts:
+
+- A Role in each tenant's namespace gives the operator the write verbs on Certificates there, from the tenant bundle, and its ClusterRole keeps `get`, `list` and `watch`.
+- The gateway's certificate comes from a client CA of its own, through a namespaced Issuer beside the gateway.
+  The engines' proxies then trust that CA for clients and the present one for nothing.
+  An operator that can write only in tenants' namespaces cannot reach that Issuer.
 
 ### The other readers
 
@@ -107,7 +125,10 @@ It could already replace any engine.
 | llm-d's endpoint picker | none. It reads metrics on the serving port and has no client certificate, so the CRD refuses `Delegated` with `MTLS` |
 | an external autoscaler, such as KEDA over Prometheus | whatever Prometheus read |
 
-Port 18081 is plain HTTP and passes `/health` and `/metrics` only.
+Port 18081 is plain HTTP and answers `GET` and `HEAD` on exact paths.
+For `/health` and `/metrics` the proxy asks the engine with a request of its own, without a body, and passes back the status, the content headers and the body.
+It takes no other protocol from the engine.
+It holds at most 64 connections, with short timeouts and 8 KiB of headers.
 Metrics name the model and its load, and hold no prompt.
 
 ### Renewal
@@ -138,13 +159,19 @@ Nothing falls back to plain HTTP.
 | the engine's certificate is not the right one, or it speaks no TLS | 502 `engine_tls_handshake_failed` |
 | the engine refuses the gateway's certificate | 502 `engine_tls_peer_refused` |
 | the gateway's certificate expired on a connection still in use | 401 `engine_tls_client_certificate_expired` |
+| only plain deployments are left for a model that is on MTLS | 503 `engine_tls_required` |
 | the operator runs without its two flags | the deployment is Degraded with `EngineTLSUnavailable`, and nothing is rendered |
 | cert-manager has not issued the certificate | the Pod waits for its Secret, and `EngineTransportInForce` is False with `EngineCertificateNotReady` and cert-manager's own words |
 
 A renewed file that cannot be read or does not match its key leaves the last good certificate in use until that expires.
 
-A fallback to a second deployment stays possible, except from one with MTLS to one without it.
-Otherwise whoever can make the first one unreachable could have the prompt sent in the clear.
+### One rule for a model
+
+When any deployment that serves a model for a tenant is on MTLS, no request for that model goes to a plain one.
+It does not matter which deployment is older, or whether the one on MTLS can serve just now.
+If only plain ones are left, the answer is 503 `engine_tls_required`.
+The rule is applied to the whole set of deployments, when a request is routed, after it has waited in admission and before it enters a fallback.
+A fallback to another deployment on MTLS stays possible.
 
 ### Turning it on and off
 
@@ -157,9 +184,11 @@ Otherwise whoever can make the first one unreachable could have the prompt sent 
 `status.engineTransport` is `MTLS` while any engine may expect TLS.
 The operator writes it before it renders the first one, and takes it back when none serves any more.
 The condition `EngineTransportInForce` is True when every engine has it.
-The gateway uses TLS while the spec or the status says `MTLS`, and looks again after a request has waited in admission and before it enters a fallback.
+The gateway uses TLS while the spec or the status says `MTLS`, and looks again after a request has waited in admission.
 So a change in either direction refuses requests while engines of the other kind still serve, and never sends a prompt in the clear to an engine that expects TLS.
-To avoid the gap, serve the model from a second deployment with `MTLS` and delete the first.
+
+A second deployment of the same model does not avoid that gap, because the rule above withholds the plain one as soon as the second asks for `MTLS`.
+To move without a gap, serve the model under a second name from a deployment on `MTLS`, move the callers to that name when it is Ready, and delete the first.
 
 ## Limits
 
@@ -167,8 +196,6 @@ To avoid the gap, serve the model from a second deployment with `MTLS` and delet
 - `Delegated`, KServe and `engine.triton` are refused with `MTLS`.
   Triton needs a review of the flags that hold its server on the loopback address, and its rendering has to pass through `setEngineTLS`.
 - Between the proxy and the engine the traffic is plain HTTP inside the Pod's network namespace.
-- If the proxy's container crashes, an engine image that keeps retrying to listen on every address could take the port before the proxy is back.
-  The gateway would then refuse it, and other callers would be held off by the network policies alone.
 - The engine answers behind a proxy that accepts connections, so an engine that has just died gives 502 and not a refused connection.
   The gateway falls back to a second deployment only for the latter, so requests fail until the readiness probe takes the Pod out.
 - The CA certificate lasts ten years and keeps its key when it is renewed.
