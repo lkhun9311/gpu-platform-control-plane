@@ -29,8 +29,8 @@ finish() {
   exit "$rc"
 }
 docker image inspect "$TRAIN_CPU_IMAGE" >>"$LOG" 2>&1 || die "there is no local image $TRAIN_CPU_IMAGE"
-# Loaded under a tag, because kind cannot load an image by its digest.
-docker tag "$(docker image inspect -f '{{.Id}}' python:3.12-slim)" "$HUB" >>"$LOG" 2>&1 || die "there is no local python:3.12-slim"
+# Given a label and with it a manifest of its own, because kind cannot load an official image that brings its attestation along.
+printf 'FROM python:3.12-slim\nLABEL purpose=sched-hub-rehearsal\n' | docker build -q --provenance=false -t "$HUB" - >>"$LOG" 2>&1 || die "the hub's image"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=$SIM >>"$LOG" 2>&1 || die "simulator image"
 trap finish EXIT
 ko_create "$CLUSTER" "$MARK" --image "$NODE_IMAGE" --config hack/sched-policy/gpu/kind.yaml --wait 120s >>"$LOG" 2>&1 || die "kind create"

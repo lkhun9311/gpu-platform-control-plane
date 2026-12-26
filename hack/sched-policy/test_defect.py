@@ -38,6 +38,12 @@ class Defect(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("release 1: the owner ran after 67.", out)
 
+    def test_the_bounds_are_met_by_the_measured_wait_and_not_by_a_rounded_one(self):
+        for wait, evicted, want in ((8.04, 4, "neither"), (8.0, 4, "served"), (30.04, 0, "defect"), (30.0, 0, "neither")):
+            fake = mock.Mock(jobs={i: {"evicted": 1.0 if i < evicted else None} for i in range(8)}, pods={}, runs_after=lambda job, w=wait: w)
+            with mock.patch.object(defect.score, "Segment", return_value=fake):
+                self.assertEqual(defect.judge(*defect.read("x")[:2]), want, wait)
+
     def test_ending_jobs_without_serving_the_owner_is_no_fix(self):
         # This is what `quota` did on the release: jobs were ended and the cards lay on both nodes.
         code, out = self.judge("quota")

@@ -91,6 +91,7 @@ The policies alternate, and the second repetition runs the first one backwards.
 - **Checkpoint overhead**: the seconds of each save and restore, and the borrowers' steps a second with checkpoints against without, both in the baseline.
 - **Useful share**: useful seconds over allocated seconds. The rest is steps done again, saving, restoring, starting and stopping.
 
+The request is the moment before the create call, so each wait includes that call.
 Every time is on one clock, that of the store.
 The other clocks' distances from it are measured with their uncertainty.
 
@@ -118,7 +119,7 @@ For 2 x 4 the same seven hold with four reclaimed jobs a cell, and:
 
 - A prediction holds only when it holds with the numbers above, in all three repetitions where it says "every", and by the median of three where it says so. `hack/sched-policy/gpu/score_gpu.py` is the rule.
 - A refuted prediction is published as refuted.
-- A missing repetition, a gap that leaves a figure unmeasured, or a job that ran twice for a cause other than reclaim is no result, and it is not a smaller study.
+- A missing repetition, a gap that leaves the use of any cell unmeasured, or a job that ran twice for a cause other than reclaim is no result, and it is not a smaller study.
 - A cell is **disturbed** when a clock is known to worse than 0.5 s, the owner's create took over 5 s, a container's end was heard more than 3 s late, or a borrower was outside 3.25 to 3.75 intervals at the request. It is kept, named and repeated, at most twice in a session.
 - The session stops at the first cell that is no result for another cause.
 

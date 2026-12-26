@@ -114,7 +114,7 @@ print(" ".join(p["metadata"]["namespace"] + "/" + p["metadata"]["name"] for p in
   python3 -B "$HERE/score_gpu.py" "$OUT" >"$OUT/verdict.txt" 2>&1 || rc=$?
   cat "$OUT/verdict.txt"
   # A refuted prediction is a result; only 2 says that there is none.
-  [ "$rc" -le 1 ] || die "the scorer found no result: $(grep -m1 'no result\|NOT MEASURED' "$OUT/verdict.txt" || echo "exit $rc")"
+  [ "$rc" -le 1 ] || die "the scorer found no result: $(grep -im1 'no result\|not measured:' "$OUT/verdict.txt" || echo "exit $rc")"
 }
 
 case ${1:-} in prepare) prepare ;; run) run ;; *) echo "usage: run.sh prepare|run" >&2; exit 2 ;; esac

@@ -339,7 +339,7 @@ class Whole(Temp):
     def test_the_shape_with_four_gpus_adds_the_owner_of_a_whole_node(self):
         code, out = self.study("2x4")
         self.assertEqual((code, out.count(": holds:")), (0, 8), out)
-        self.assertIn("(4, ", out)
+        self.assertIn("repeated [[78, 78, 78, 78]", out)
 
     def test_each_prediction_can_be_refuted(self):
         def of(names, **kw):
@@ -391,6 +391,32 @@ class Whole(Temp):
         self.assertIn("prediction 7: NOT MEASURED", out)
         self.assertIn("prediction 3: NOT MEASURED", out)
         self.assertIn("prediction 6: holds", out)
+
+    def test_a_cell_of_any_arm_whose_use_was_not_read_leaves_the_study_unmeasured(self):
+        for shape, arm in (("2x1", "never-off"), ("2x1", "any-term"), ("2x4", cells.WHOLE)):
+            def blind(made, rep, name):
+                if name == arm and rep == 1:
+                    # A fifth of the readings is lost after the devices were seen free, so only the use is in doubt.
+                    late = made.dcgm[-len(made.dcgm) // 5:]
+                    made.dcgm = [r for r in made.dcgm if r not in late]
+            with self.subTest(arm=arm), tempfile.TemporaryDirectory() as self.run_dir:
+                code, out = self.study(shape, blind)
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"not measured: the GPU use of r1-{arm}", out)
+
+    def test_the_owner_of_a_whole_node_needs_every_reclaimed_job_to_have_lost_steps(self):
+        def lucky(made, rep, name):
+            if name == cells.WHOLE and rep == 2:
+                # One of the four saved at its last step, so it repeats nothing.
+                first = [e for e in made.events if e["pod"] == "b5-1" and e["event"] == "step"][-1]["step"]
+                again = [e for e in made.events if e["pod"] == "b5-2"]
+                kept = [e for e in again if e["event"] != "step" or e["step"] > first]
+                for i, e in enumerate(kept):
+                    e["seq"] = i
+                made.events = [e for e in made.events if e["pod"] != "b5-2"] + kept
+        code, out = self.study("2x4", lucky)
+        self.assertEqual(code, 1, out)
+        self.assertIn("prediction 8: REFUTED", out)
 
     def test_a_disturbed_cell_is_replaced_by_its_repeat(self):
         bad = Made("any-off", 1)

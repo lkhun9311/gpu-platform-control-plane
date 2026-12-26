@@ -140,7 +140,7 @@ paid_phase() { echo "phase $1" >>"$ORDER"; shift 2; "$@"; }
 with_kubectl_by() { shift; "$@"; }
 lease_set_gpu() { echo lease >>"$ORDER"; [[ -z "${NO_LEASE:-}" ]]; }
 train_qualify_nodes() { echo "qualify $3 nodes of $5" >>"$ORDER"; [[ -z "${NO_GPUS:-}" ]] || { echo "allocatable nvidia.com/gpu None"; return 1; }; echo "n1 i-1"; echo "n2 i-2"; }
-aws() { [[ "$1 $2" != "eks update-nodegroup-config" ]] || echo buy >>"$ORDER"; }
+aws() { case "$1 $2" in "eks update-nodegroup-config") echo buy >>"$ORDER" ;; "ec2 describe-instances") echo spot >>"$ORDER" ;; esac; }
 sched_run
 echo "returned $? scaled=$SCALED_UP armed=$GPU_ARMED" >>"$ORDER"'
 }
@@ -150,7 +150,7 @@ expect() {
 }
 before="runner prepare money rebalance-off arm 371 lease phase scale-up buy phase s0 qualify 2 nodes of 1"
 purchase
-expect "the purchase comes after the preparation, the price, the deadline and the lease" "$before phase sched runner run returned 0 scaled=1 armed=1"
+expect "the purchase comes after the preparation, the price, the deadline and the lease, and every later call is bounded" "$before phase sched runner run phase spot-check spot returned 0 scaled=1 armed=1"
 purchase NO_GPUS=1
 expect "nodes that do not report their GPUs end the run before anything is measured" "$before returned 1 scaled=1 armed=1"
 grep -q '^bad S0: .*released now' "$work/p/said" && ok "and the session says that it releases them" || bad "S0 did not say that the nodes are released"

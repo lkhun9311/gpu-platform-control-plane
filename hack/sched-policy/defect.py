@@ -13,7 +13,7 @@ import score
 def read(run):
     """(seconds until the owner ran, jobs ended early, card-seconds lost)."""
     s = score.Segment(run, "topology", "give-back-singles")
-    return round(s.runs_after("owner"), 1), sum(j["evicted"] is not None for j in s.jobs.values()), round(sum(
+    return s.runs_after("owner"), sum(j["evicted"] is not None for j in s.jobs.values()), round(sum(
         p["cards"] * (p["end"] - p["run"]) for p in s.pods.values() if p["run"] is not None and not p["ok"]))
 
 
@@ -38,7 +38,7 @@ def main(top):
                 return 2
             verdict = judge(owner, evicted)
             right = right and verdict == ("defect" if build == "release" else "served")
-            print(f"{build} {rep}: the owner ran after {owner} s, {evicted} jobs were ended, {lost} card-seconds were lost: {verdict}")
+            print(f"{build} {rep}: the owner ran after {owner:.1f} s, {evicted} jobs were ended, {lost} card-seconds were lost: {verdict}")
     print("the build decides it" if right else "the build does not decide it")
     return 0 if right else 1
 

@@ -202,8 +202,9 @@ sched_run() {
     bad "sched stopped: $(cat "$EXDIR/sched/STOPPED" 2>/dev/null || echo 'at its deadline'); the cells written are kept"
   fi
   # A reclaimed Spot node is named as such whatever the study said, and is never replaced On-Demand.
+  # Bounded like every call while the nodes bill, because a CLI that hangs here would hold them until their deadline.
   # shellcheck disable=SC2046 # one argument per instance ID
-  why="$(aws ec2 describe-instances --region "$REGION" --instance-ids $(sort -u "$GPU_INSTANCES_FILE") \
+  why="$(paid_phase spot-check $(($(phase_mono) + SESSION_CALL)) aws ec2 describe-instances --region "$REGION" --instance-ids $(sort -u "$GPU_INSTANCES_FILE") \
     --query 'Reservations[].Instances[?StateReason.Code==`Server.SpotInstanceTermination`].InstanceId' --output text 2>&1)"
   [[ -z "${why//[[:space:]]/}" || "$why" == None ]] || bad "sched: a Spot node was taken back during the run, or could not be asked about: ${why:0:200}"
 }

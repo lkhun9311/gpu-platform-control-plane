@@ -294,9 +294,10 @@ class Study:
             "used share of the time that was read: " + ", ".join(f"{n} {'not measured' if v is None else f'{v:.3f}'}" for n, v in used.items()))
         if cells.WHOLE in a:
             begun = [begin(c) for c in a[cells.WHOLE]]
-            taken = [(len(c.reclaimed), sum(c.again.values())) for c in a[cells.WHOLE]]
-            add(8, min(begun) >= RUN_S and all(n == c.per_node and s > 0 for (n, s), c in zip(taken, a[cells.WHOLE])),
-                f"an owner of a whole node began after {[round(b, 1) for b in begun]} s although (jobs, steps repeated) were {taken}")
+            taken = [[c.again[j] for j in c.reclaimed] for c in a[cells.WHOLE]]
+            # Each of them, since one job that lost much would hide three that lost nothing.
+            add(8, min(begun) > RUN_S and all(len(t) == c.per_node and min(t) > 0 for t, c in zip(taken, a[cells.WHOLE])),
+                f"an owner of a whole node began after {[round(b, 1) for b in begun]} s although its reclaimed jobs repeated {taken} steps")
         return out
 
 
@@ -313,6 +314,11 @@ def main(run):
         print("no result: there is no cell")
         return 2
     code = 0
+    for (rep, arm), c in sorted(s.cells.items()):
+        # Asked of every cell, because no prediction reads the use of every arm and a hole in one is still a hole in the study.
+        if c.gpu_time()["used_share"] is None:
+            print(f"not measured: the GPU use of r{rep}-{arm}")
+            code = 2
     for n, holds, text in s.predictions():
         print(f"prediction {n}: {'NOT MEASURED' if holds is None else 'holds' if holds else 'REFUTED'}: {text}")
         code = max(code, 2 if holds is None else 0 if holds else 1)
