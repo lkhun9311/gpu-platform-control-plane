@@ -1,0 +1,20 @@
+{"job": "b0", "pod": "b0-first", "event": "start", "t": 1798244896.9361832, "seq": 0, "node": "n60c5590f", "ckpt": "interval", "every": 100, "steps": 400, "offset": 3.528594970703125e-05, "rtt": 0.00019097328186035156}
+{"job": "b0", "pod": "b0-first", "event": "ready", "t": 1798244898.0450969, "seq": 1, "step": 0, "device": "cpu", "cards": 1, "torch": "2.5.1+cpu"}
+{"job": "b0", "pod": "b0-first", "event": "step", "t": 1798244898.0488274, "seq": 2, "step": 1, "dur": 0.0037064552307128906, "saved": 0, "loss": 5.8825}
+{"job": "b0", "pod": "b0-first", "event": "step", "t": 1798244898.1975725, "seq": 101, "step": 100, "dur": 0.0013980865478515625, "saved": 0, "loss": 4.2809}
+{"job": "b0", "pod": "b0-first", "event": "save", "t": 1798244898.2066724, "seq": 102, "step": 100, "seconds": 0.00907444953918457, "bytes": 387923, "why": "interval"}
+{"job": "b0", "pod": "b0-first", "event": "step", "t": 1798244898.20912, "seq": 103, "step": 101, "dur": 0.002438068389892578, "saved": 100, "loss": 4.202}
+{"job": "b0", "pod": "b0-first", "event": "step", "t": 1798244898.344537, "seq": 202, "step": 200, "dur": 0.0011043548583984375, "saved": 100, "loss": 3.6593}
+{"job": "b0", "pod": "b0-first", "event": "save", "t": 1798244898.3518121, "seq": 203, "step": 200, "seconds": 0.007257938385009766, "bytes": 387923, "why": "interval"}
+{"job": "b0", "pod": "b0-first", "event": "step", "t": 1798244898.3536959, "seq": 204, "step": 201, "dur": 0.0018749237060546875, "saved": 200, "loss": 3.7853}
+{"job": "b0", "pod": "b0-first", "event": "sigterm", "t": 1798244898.4570887, "seq": 285, "step": 281}
+{"job": "b0", "pod": "b0-first", "event": "stopped", "t": 1798244898.457492, "seq": 286, "step": 281, "saved": 200}
+{"job": "b0", "pod": "b0-second", "event": "start", "t": 1798244898.7106464, "seq": 0, "node": "n60c5590f", "ckpt": "interval", "every": 100, "steps": 400, "offset": 4.792213439941406e-05, "rtt": 0.00024962425231933594}
+{"job": "b0", "pod": "b0-second", "event": "restore", "t": 1798244899.8813355, "seq": 1, "step": 200, "seconds": 0.0048105716705322266, "bytes": 387923}
+{"job": "b0", "pod": "b0-second", "event": "ready", "t": 1798244899.8813536, "seq": 2, "step": 200, "device": "cpu", "cards": 1, "torch": "2.5.1+cpu"}
+{"job": "b0", "pod": "b0-second", "event": "step", "t": 1798244899.8847852, "seq": 3, "step": 201, "dur": 0.0034224987030029297, "saved": 200, "loss": 3.7853}
+{"job": "b0", "pod": "b0-second", "event": "step", "t": 1798244900.0438733, "seq": 102, "step": 300, "dur": 0.0019316673278808594, "saved": 200, "loss": 3.2731}
+{"job": "b0", "pod": "b0-second", "event": "save", "t": 1798244900.0517254, "seq": 103, "step": 300, "seconds": 0.00782632827758789, "bytes": 387923, "why": "interval"}
+{"job": "b0", "pod": "b0-second", "event": "step", "t": 1798244900.0529902, "seq": 104, "step": 301, "dur": 0.0012583732604980469, "saved": 300, "loss": 3.1303}
+{"job": "b0", "pod": "b0-second", "event": "step", "t": 1798244900.1973975, "seq": 203, "step": 400, "dur": 0.0009245872497558594, "saved": 300, "loss": 3.1583}
+{"job": "b0", "pod": "b0-second", "event": "done", "t": 1798244900.197584, "seq": 204, "step": 400, "digest": "740df23c25bdf3e5477892b935dccae67666b87d2c40a5e6f7e3a0bfe5cd21dd"}

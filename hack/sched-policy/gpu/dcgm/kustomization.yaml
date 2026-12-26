@@ -1,0 +1,15 @@
+# The repository's GPU exporter with one more series, the memory in use, which is what shows that a device was really given back.
+namespace: gpu-platform-control-plane-system
+resources:
+  - ../../../../config/dcgm-exporter
+patches:
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: dcgm-exporter-metrics
+        namespace: gpu-platform-control-plane-system
+      data:
+        queuelab-metrics.csv: |
+          DCGM_FI_DEV_GPU_UTIL, gauge, GPU utilization (in %).
+          DCGM_FI_DEV_FB_USED, gauge, Framebuffer memory used (in MiB).
