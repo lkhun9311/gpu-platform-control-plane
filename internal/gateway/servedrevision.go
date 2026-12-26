@@ -192,7 +192,7 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		return nil, err
 	}
 	answer := &ServedRevision{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), Generation: d.Generation,
-		Model: d.Spec.Model.Name, Complete: oneService && len(engines) <= servedReplicaLimit}
+		Model: d.Spec.Model.Name, Complete: oneService}
 	engines = engines[:min(len(engines), servedReplicaLimit)]
 	answer.Replicas = make([]ServedReplica, len(engines))
 	slots := make(chan struct{}, servedParallel)
@@ -215,7 +215,8 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 			answer.Replicas[i] = ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedPodLeft}
 		}
 	}
-	// A replica that became ready meanwhile was not asked, so the list no longer covers every replica that serves.
+	// A replica past the limit, or one that became ready meanwhile, was not asked, so the list does not cover every
+	// replica that serves.
 	for _, e := range now {
 		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid }) {
 			answer.Complete = false

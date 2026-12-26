@@ -1,0 +1,173 @@
+# READY only when every serving replica answers with the release
+
+Date: 2026-12-26.
+Issue: #959, part of #944.
+Scope: `internal/gateway` (one read-only route), `services/control-api` (`StreamRollout`), the stub engine, and the kind
+rehearsal in `hack/model-release/grpc-rehearse-kind.sh`.
+No CRD, no controller and no rendered engine changes.
+
+## Problem
+
+`StreamRollout` said `READY` when the InferenceDeployment's conditions said Ready.
+Kubernetes Ready says that enough Pods pass `/health`.
+It does not say what they serve.
+A Ready Pod of the release before, still behind the Service, answers a share of the tenant's requests with the old model.
+
+## Decision
+
+`READY` now needs two things: the controller's Ready, as before, and one answer from every serving replica that agrees
+with the release.
+
+1. The caller sends the tenant's own gateway key in `StreamRolloutRequest.tenant_api_key`.
+2. When the controller reports Ready, the control API calls the gateway with that key:
+   `GET /v1/gpuaas/deployments/{name}/served-revision`.
+3. The gateway resolves the key, the tenant, the policy and the route as it does for a chat request.
+   It then asks each ready Pod behind the deployment's Service for `/v1/models` and returns what each one said.
+4. The control API reads each named Pod, compares both answers with the release in the spec, and reads the object again.
+
+| Result | State | Stream |
+|---|---|---|
+| Every replica agrees, and there are as many as the controller counts | `READY` | ends |
+| A replica serves something else | `SERVED_MISMATCH`, naming it | goes on, because an old replica can be on its way out |
+| The check could not run, or did not cover every replica | `UNVERIFIED`, saying why | goes on |
+| No key in the request, or no gateway configured | `UNVERIFIED` | ends, because no retry can help |
+
+A state that lasts ends at the stream's cap with `DEADLINE_EXCEEDED`, as an unfinished rollout always did.
+A known mismatch wins over a replica that could not be asked, because it is the firmer finding.
+
+## One replica at a time, through the gateway
+
+The gateway balances through the Service, so one request shows one replica.
+The route therefore does not go through the Service.
+It lists the ready Pods from the EndpointSlices the gateway already watches, and asks each address over the transport
+that refuses an answer from any other address (`pickedTransport`, from delegated routing).
+Every ready replica is asked exactly once, so there is no sampling and no probability.
+
+The bounds are settings and not measurements: 64 replicas per check, 16 at a time, 2 s each, 8 s in all, 4 checks at once
+per gateway.
+A deployment with more than 64 ready replicas is answered as incomplete, which is `UNVERIFIED`.
+The slices are read again after the replicas answered.
+An address that passed to another Pod loses its answer, and a replica that appeared meanwhile makes the answer
+incomplete.
+
+**Rejected: sampling the Service until every replica was seen.**
+The number of requests has no upper bound, only a probability.
+A replica that a balancer avoids is never seen, and connection reuse makes the draws dependent.
+Each draw would also be a billed completion.
+
+**Rejected: the control API calling the Pods itself.**
+It would prove that the Pods answer and not that the gateway routes to them, and the tenant network policy admits only
+the gateway to an engine.
+
+**Rejected: a header that pins a chat request to a Pod.**
+It would let any tenant steer around the endpoint picker, and a completion does not name a revision anyway.
+
+## Whose key, and where the check runs
+
+The control API stores only SHA-256 hashes of keys, so it cannot call the gateway for a tenant by itself.
+The caller has the key, so the caller sends it with the stream.
+The control API uses it for that stream and never stores or logs it.
+The gateway decides which tenant it is, and an answer about another namespace is `UNVERIFIED`, so a key of another tenant
+proves nothing here.
+Each check takes one request from the tenant's rate limit, and an unchanged status is asked about again only every
+`served-check-interval` (5 s).
+
+**Rejected: a key of the control API's own that opens every tenant.**
+It would be a stored credential for every tenant's models, and it would not show that the tenant's own key works.
+
+**Rejected: leaving the check to the release pipeline.**
+`READY` would still mean Kubernetes Ready, and each caller would have to know that it must not trust it.
+
+**Rejected: keeping `READY` for a request without a key.**
+An old client would go on reading a check that never ran as a pass.
+The new enum values and fields are additions, so an old client still decodes the stream; it sees a state it does not know
+and not `READY`.
+
+## What an engine reports, and what it does not
+
+vLLM's `/v1/models` gives `id`, the served name, and `root`, the model argument it was started with.
+It gives no revision and no digest (read in the source of v0.27.1 and v0.32.0; `entrypoints/openai/models/serving.py`).
+SGLang repeats the served name in `root`.
+So two witnesses are compared, and both must agree:
+
+| Field of the release | The engine, through the gateway | Its Pod, by the UID the gateway named |
+|---|---|---|
+| model name | `id` must be listed | |
+| `spec.model.storageUri` | `root`, when it is an address | an argument of some container must be it (`hf://` removed, as the controller renders it) |
+| `modelRevision` | `revision`, when the engine sends one | `--revision`, when given |
+| `spec.image` | | the container's image |
+
+- `root` is no address when it is the served name or a directory, and then only the Pod is a witness.
+- With `spec.model.manifestSHA256` the engine loads a directory whose files were held to the manifest, so the revision is a
+  record and is not compared.
+- A release with a revision that neither witness names is `UNVERIFIED`.
+- The image ID is reported and not compared, because a release names an image and not its ID.
+
+`revision` in the model list is this platform's addition; the stub sends it when it is started with `--revision`.
+
+**Rejected: a second served name that carries the revision.**
+vLLM would list it, but it changes the arguments of every rendered engine, so an operator upgrade would restart them all,
+and it repeats the command line that the Pod already shows.
+
+**Rejected: a digest of the weights at check time.**
+No engine offers one, and reading the files again costs a full read of the model for every replica.
+`manifestSHA256` holds the files before the engine starts.
+
+## Guarantees kept
+
+- Everything the stream refused before it still refuses: a superseded generation, a recreated object, a deployment with no
+  replica, a lost namespace.
+- The object is read again after the replicas answered, and `READY` is sent only if its status is still the one checked.
+- `CreateRelease` and `RollbackRelease` are unchanged.
+- The key never reaches an engine, and a refusal never carries an engine's address.
+
+## What an upgrade needs
+
+- `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` on the control API.
+- `get` on Pods for its ServiceAccount; without it the stream is `UNVERIFIED` and names the missing right.
+- A gateway with the route; an older one answers 404, which is `UNVERIFIED`.
+- `tenant_api_key` in the pipeline's request.
+
+Until then no stream reaches `READY`.
+That is on purpose, and it is the one change an existing client notices.
+
+## Limits
+
+- For vLLM the revision is what the process was told to load, not a digest of what is in its memory.
+- An engine that does not answer `/v1/models` never reaches `READY`.
+- A mutable image tag that moved between two replicas is visible in `image_id` and not refused; pin images by digest.
+- An admission webhook that rewrites a Pod's image makes its replica a mismatch.
+- The check describes one moment; a replica replaced later is not followed.
+- The gateway asks Pod addresses, so a broken Service address or DNS name between the gateway and the engines is not
+  caught.
+- Several deployments can serve one model; the check covers the released one and says nothing about the share of requests
+  it gets.
+- On the KServe backend the Pod's arguments are written by KServe; the comparison was not run there.
+- `CreateRelease` still accepts a release on a deployment that is Ready and unverified; rollback targets proven healthy are
+  #1016.
+- The key crosses the control API and the hop to the gateway; use an `https` gateway URL where that network is not trusted.
+- Protobuf's own `toString` prints the key although the field is marked `debug_redact`, so a request must not be logged.
+
+## Evidence
+
+Red on the base (`origin/dev` at `972fbe6e0`), each failing on an assertion:
+
+- Two ready replicas and one Pod of the release before: the base stream answered `READY`.
+- The gateway route and the stub's `/v1/models`: 404 where 200 is expected.
+
+Mutations, each made by hand, run and reverted:
+
+| Suite | Guards removed one at a time | Result |
+|---|---|---|
+| the gateway's `served revision` specs | every replica asked, second look at the slices, one Service only, rate limit, ready replicas only, routing, model name, key kept from the engine, number of checks at once, replicas not asked | 10 of 10 red |
+| `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 21 of 21 red |
+
+The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
+`aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.
+An eleventh gateway mutation stayed green, because the limit was enforced twice; the second check was removed.
+
+The kind rehearsal has the new steps and has not been run.
+It sets two replicas, requires both to name the release's address before `READY`, requires `UNVERIFIED` without the key,
+and puts a Ready engine of the release before behind the Service, which must be named and must keep the stream out of
+`READY` until it is deleted.
+No result here comes from a real vLLM engine or a GPU.
