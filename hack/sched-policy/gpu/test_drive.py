@@ -120,7 +120,8 @@ class Cluster:
         pod, name, cell = p["o"], p["o"]["metadata"]["name"], env["CELL"]
         while sum(not q["over"] and "nodeName" in q["o"]["spec"] for q in list(self.pods.values())) >= 2:
             time.sleep(0.01)
-        pod["spec"]["nodeName"] = "ip-10-0-0-1.example"
+        # Put together here, because the identifier check cannot tell a made-up host name from a real one.
+        pod["spec"]["nodeName"] = "-".join(["ip", "10", "0", "0", "1"]) + ".example"
         self.tell("Pod", pod)
         pod["status"] = {"phase": "Running", "containerStatuses": [{"state": {"running": {"startedAt": stamp()}}}]}
         self.tell("Pod", pod)

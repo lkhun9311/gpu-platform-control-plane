@@ -10,13 +10,11 @@ export interface SourcesConfig {
   k8sBase: string;
   promBase: string;
   gatewayBase: string;
-  // Read on every call, so a token typed after startup is used without rebuilding the client.
-  token: () => string;
 }
 
 export const DEFAULT_BASES = { k8sBase: "/k8s", promBase: "/prom", gatewayBase: "/gateway" } as const;
 
-// createSourcesApi serves the console contract from the sources that exist before the management API does.
+// createSourcesApi serves the console contract from the operator's own sources, whose credentials the proxy holds and this page never sees.
 export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
   return {
     async listDeployments(signal) {
@@ -25,10 +23,7 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
     },
     async getUsage(from, to, signal) {
       const q = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
-      const data = await getJson<UsageReport>(cfg.fetch, `${cfg.gatewayBase}/usage?${q}`, {
-        token: cfg.token(),
-        signal,
-      });
+      const data = await getJson<UsageReport>(cfg.fetch, `${cfg.gatewayBase}/usage?${q}`, { signal });
       return { data, source: { kind: "live", via: `gateway usage ledger (${cfg.gatewayBase}/usage)` } };
     },
     async getLatency(window, signal) {
