@@ -307,6 +307,20 @@ class ServedRevisionTest : PostgresTest() {
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "is not one whose command line this service reads")
     }
 
+    /** Only a rendered engine is handed the address without its scheme, so from any other that is another address. */
+    @Test
+    fun theGenericEngineIsHeldToTheAddressAsTheReleaseGivesIt() {
+        val uri = "hf://org/model"
+        cluster.editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = uri }
+        ready(2)
+        val args = listOf("--model", "chat", "--model-path", uri)
+        replica("chat-a", artifact = uri, args = args)
+        replica("chat-b", artifact = "org/model", args = args)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves org/model, not $uri")
+        replica("chat-b", artifact = uri, args = args)
+        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+    }
+
     /** SGLang repeats the served name, and vLLM names a repository there that can be the one before, spelled the same. */
     @Test
     fun aServedNameInPlaceOfTheAddressProvesNothing() {

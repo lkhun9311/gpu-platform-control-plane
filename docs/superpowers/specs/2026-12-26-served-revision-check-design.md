@@ -105,7 +105,7 @@ So two witnesses are compared, and both must agree:
 | Field of the release | The engine, through the gateway | Its Pod, by the UID the gateway named |
 |---|---|---|
 | model name | `id` must be listed | the served name on the engine's command line |
-| `spec.model.storageUri` | `root`, when it is an address | the model on the engine's command line, without `hf://` for a rendered engine; the fetcher's `--uri`, when the platform downloads the model |
+| `spec.model.storageUri` | `root`, when it is an address, spelled as the controller hands it to that engine | the model on the engine's command line, without `hf://` for a rendered engine; the fetcher's `--uri`, when the platform downloads the model |
 | `spec.model.manifestSHA256` | `root` must be the directory the fetcher wrote | the fetcher's `--manifest-sha256`, and its `--dir` as the engine's model |
 | `modelRevision` | `revision`, when the engine sends one | `--revision` |
 | `spec.image` | | the image of the serving container, found by its name |
@@ -205,7 +205,7 @@ Mutations, each made by hand, run and reverted:
 | the same specs, after the security review | one check per tenant, the bound on all tenants, the turn given back, draining Pods asked, draining told, long address, long revision | 7 of 7 red |
 | `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler, served name in place of an address, the engine's directory in its answer and on its command line | 14 of 14 red |
 | `EngineCommandLineTest` and `ServedRevisionTest`, after the push review | model, revision and served name each not compared; model, served name and repeated flag misread; unknown flag, own command, environment (twice) and late bare word accepted; unread line accepted; engine without a grammar; downloader's address and unread line | 14 of 14 red |
-| both suites, on answers read whole | first entry only, adapter, repeated key (twice), one address per Pod, two Pods at one address, draining told by one slice or one answer, trailing value, unknown and missing gateway field, two models, first serving container, entries read into a struct | 14 of 14 red |
+| both suites, on answers read whole | first entry only, adapter, repeated key (twice), one address per Pod, two Pods at one address, draining told by one slice or one answer, trailing value, unknown and missing gateway field, two models, first serving container, entries read into a struct, address without its scheme taken from any engine | 15 of 15 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.

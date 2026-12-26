@@ -146,12 +146,13 @@ public class ServedRevisionService implements ServedRevisionUseCase {
 
     private Finding finding(DeploymentState state, ServedModels.Replica r, EnginePod pod, Started started) {
         ModelRelease want = state.spec();
-        // The controller hands a vLLM engine the repository of an hf:// address without the scheme.
-        List<String> addresses = List.of(want.storageUri(), withoutHubScheme(want.storageUri()));
+        // The one address the controller hands the engine: it takes the scheme of an hf:// address off for a rendered engine
+        // and for no other.
+        String wantAddress = state.hasEngine() ? withoutHubScheme(want.storageUri()) : want.storageUri();
         // A model the platform downloads is held to its manifest and loaded from a directory, which has no revision.
         String wantRevision = state.digestPinned() ? "" : want.modelRevision();
-        if (r.answered() && !state.digestPinned() && namesAnAddress(r, state.modelName()) && !addresses.contains(r.artifact())) {
-            return Finding.mismatch("the engine serves " + r.artifact() + ", not " + want.storageUri());
+        if (r.answered() && !state.digestPinned() && namesAnAddress(r, state.modelName()) && !r.artifact().equals(wantAddress)) {
+            return Finding.mismatch("the engine serves " + r.artifact() + ", not " + wantAddress);
         }
         if (r.answered() && !wantRevision.isEmpty() && !r.revision().isEmpty() && !r.revision().equals(wantRevision)) {
             return Finding.mismatch("the engine serves revision " + r.revision() + ", not " + wantRevision);
@@ -165,7 +166,6 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         if (!pod.serving().image().equals(want.image())) {
             return Finding.mismatch("its Pod runs image " + pod.serving().image() + ", not " + want.image());
         }
-        String wantAddress = state.hasEngine() ? withoutHubScheme(want.storageUri()) : want.storageUri();
         if (state.digestPinned()) {
             // The manifest says what was downloaded, and the directory in both command lines ties that to the engine.
             Fetched fetched = EngineCommandLine.fetched(pod.fetcher().command(), pod.fetcher().arguments());
@@ -201,10 +201,10 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         if (!wantRevision.isEmpty() && started.revision().isEmpty()) {
             return Finding.unproven("its command line names no revision");
         }
-        if (!state.digestPinned() && r.artifact().startsWith("/") && !addresses.contains(r.artifact())) {
+        if (!state.digestPinned() && r.artifact().startsWith("/") && !r.artifact().equals(wantAddress)) {
             return Finding.unproven("the engine loaded the directory " + r.artifact() + ", and no manifest says what is in it");
         }
-        if (r.artifact().equals(state.modelName()) && !addresses.contains(r.artifact())) {
+        if (r.artifact().equals(state.modelName()) && !r.artifact().equals(wantAddress)) {
             return Finding.unproven("the engine gives its served name where the address it loaded belongs");
         }
         // A pinned download records the revision its files were copied from, so naming that one contradicts nothing.
