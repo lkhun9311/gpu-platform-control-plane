@@ -197,7 +197,8 @@ class Drive(unittest.TestCase):
     def test_what_the_driver_writes_is_what_the_scorer_reads(self):
         self.cluster()
         said = io.StringIO()
-        with redirect_stdout(said):
+        # Longer than the other tests' cells, because one reading a second leaves too much of a 4 s cell unread.
+        with redirect_stdout(said), mock.patch.dict(os.environ, {"SCHED_WORK_S": "20"}):
             drive.calibrate("ctx", self.out)
             drive.run("ctx", self.out)
         c = score_gpu.Cell(os.path.join(self.out, "cells", "r1-any-interval"))
