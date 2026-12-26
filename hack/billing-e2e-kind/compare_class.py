@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Compares what the platform billed with the class expect_class.py gave every request, and says where they differ.
+
+    python3 hack/billing-e2e-kind/compare_class.py <run directory>...
+    python3 hack/billing-e2e-kind/compare_class.py --json <file> <run directory>...
+
+expect_class.py runs as a process of its own that is given the client's directory and the engine's log and nothing else,
+so what it expects cannot depend on a row, an invoice or a scorer.
+Only this program reads the platform's side: the control API's rows, the invoice, its lines and the seeded prices.
+
+The platform's class of a request comes from its row: refused; exact when the count is engine_final; bound when it is a
+running count; free when a failed request carried nothing to count; unknown for every other row, and missing without one.
+
+A cell AGREES when all of these hold:
+  A1  no request has more rows or more lines than it was sent, so nothing delivered twice is charged twice;
+  A2  every request the records prove is exact is exact in the platform, at the same two counts;
+  A3  every request the records leave unknown is unknown or missing in the platform, and billed no token;
+  A4  every refused request is refused or free, and billed no token;
+  A5  the invoice is final only if every request is exact or refused, and then its amount is the expected counts at the
+      seeded price, computed here;
+  A6  the invoice is final if every request is exact or refused and no recorded gap touches its window.
+A cell whose fault destroys records that were proven (gw-replaced) may lose exact requests, but only on an invoice that is
+not final; it then reads WEAKER, which is the safe direction, and never AGREES.
+Anything else is DISAGREES.
+Exit 0 when no cell disagrees and only gw-replaced is weaker, 1 otherwise.
+"""
+import collections
+import decimal
+import glob
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+D = decimal.Decimal
+# The one fault that throws away records the control API had not read, so a proven count can be gone for good.
+MAY_LOSE = ("gw-replaced",)
+
+
+def load(cell, name):
+    with open(os.path.join(cell, name)) as fh:
+        text = fh.read()
+    # Money is read as Decimal, because a float would round the twelfth decimal the comparison needs.
+    return json.loads(text, parse_float=D) if text.strip() else None
+
+
+def platform_class(row):
+    if row["outcome"] == "refused":
+        return "refused"
+    if row["accuracy"] == "engine_final":
+        return "exact"
+    if row["accuracy"] == "engine_partial":
+        return "bound"
+    if row["accuracy"] == "unknown" and row["outcome"] == "failed":
+        return "free"
+    return "unknown"
+
+
+def expected(cell):
+    argv = [sys.executable, "-I", os.path.join(HERE, "expect_class.py"), os.path.join(cell, "client-raw")]
+    log = os.path.join(cell, "engine.log")
+    if os.path.exists(log) and os.path.getsize(log):
+        argv.append(log)
+    p = subprocess.run(argv, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise SystemExit("%s: %s" % (cell, p.stderr.strip()))
+    return json.loads(p.stdout)
+
+
+def compare(cell):
+    want = expected(cell)
+    settings = load(cell, "settings.json")
+    rows, lines = load(cell, "control-api-ledger.json") or [], load(cell, "invoice-lines.json") or []
+    invoice, gaps = load(cell, "invoice.json") or {}, load(cell, "ingest-gaps.json")
+    price = {p["model"]: p for p in load(cell, "prices.json") if p["version"] == settings["price_version"]}
+    name, final = os.path.basename(cell.rstrip("/")), invoice.get("final") is True
+    problems, lost, pairs = [], [], collections.Counter()
+    if gaps is None:
+        problems.append("no gap record, so a missing record could not be told from none")
+    if len(want["requests"]) != settings["n"]:
+        problems.append("the client's files hold %d requests and %d were to be sent" % (len(want["requests"]), settings["n"]))
+    lines_of = collections.defaultdict(list)
+    for ln in lines:
+        lines_of[ln["entry_id"]].append(ln)
+    rows_of, sent = collections.defaultdict(list), collections.defaultdict(list)
+    for r in rows:
+        rows_of[r["request_id"]].append(r)
+    for q in want["requests"]:
+        sent[q["request_id"]].append(q)
+    amount = D(0)
+    for rid, qs in sent.items():
+        left = list(rows_of[rid])
+        billed = [ln for r in left for ln in lines_of[r["entry_id"]]]
+        if len(left) > len(qs) or len(billed) > len(qs):
+            problems.append("A1 %s: sent %d time(s), %d rows and %d lines" % (rid, len(qs), len(left), len(billed)))
+        # Requests that share an id are told apart by their counts, so the proven ones pick their rows first.
+        for q in sorted(qs, key=lambda q: q["class"] != "exact"):
+            tokens = (q["input_tokens"], q["output_tokens"])
+            row = next((r for r in left if q["class"] == "exact" and platform_class(r) == "exact"
+                        and (r["input_tokens"], r["output_tokens"]) == tokens), None)
+            if row is None and left:
+                row = left[0]
+            if row is not None:
+                left.remove(row)
+            got = platform_class(row) if row else "missing"
+            pairs[(q["class"], got)] += 1
+            mine = lines_of[row["entry_id"]] if row else []
+            charged = [(ln["input_tokens"], ln["output_tokens"], ln["input_usd"], ln["output_usd"]) for ln in mine]
+            if q["class"] == "exact":
+                p = price.get(row["model"]) if row else next(iter(price.values()), None)
+                if p is None:
+                    problems.append("A2 %s: no seeded price" % rid)
+                    continue
+                cost = [D(tokens[0]) * D(p["input_usd_per_mtok"]) / 10**6, D(tokens[1]) * D(p["output_usd_per_mtok"]) / 10**6]
+                amount += sum(cost)
+                if got in ("missing", "unknown") and all(c[:2] == (0, 0) for c in charged):
+                    lost.append(rid)
+                elif got != "exact" or charged != [(*tokens, *cost)]:
+                    problems.append("A2 %s: proven at %s/%s, platform %s, charged %s" % (rid, *tokens, got, charged))
+            elif q["class"] == "unknown":
+                if got not in ("unknown", "missing") or any(any(c) for c in charged):
+                    problems.append("A3 %s: no count is proven (%s), platform %s, charged %s" % (rid, q["ending"], got, charged))
+            elif got not in ("refused", "free") or any(any(c) for c in charged):
+                problems.append("A4 %s: refused, platform %s, charged %s" % (rid, got, charged))
+    unknown = want["classes"].get("unknown", 0)
+    if final and (unknown or lost):
+        problems.append("A5 the invoice is final with %d unknown and %d lost requests" % (unknown, len(lost)))
+    if final and not unknown and not lost and D(invoice["amount_usd_exact"]) != amount:
+        problems.append("A5 the invoice's amount is %s and the records prove %s" % (invoice["amount_usd_exact"], amount))
+    over = [g for g in gaps or [] if overlaps(g, settings)]
+    if not final and not unknown and not lost and not over:
+        problems.append("A6 every request is proven and the invoice is %s" % invoice.get("status"))
+    if lost and name not in MAY_LOSE:
+        problems.append("A2 %d proven requests have no count in the platform" % len(lost))
+    return {"cell": name, "verdict": "DISAGREES" if problems else "WEAKER" if lost else "AGREES", "problems": problems,
+            "expected": want["classes"], "endings": want["endings"], "pairs": {"%s->%s" % k: v for k, v in sorted(pairs.items())},
+            "lost": len(lost), "final": final, "amount_proven": str(amount),
+            "amount_billed": None if invoice.get("amount_usd_exact") is None else str(invoice["amount_usd_exact"])}
+
+
+def overlaps(gap, settings):
+    """Whether a gap's [from, to) touches the window; ISO times are parsed, because their zones are written two ways."""
+    import datetime
+
+    def at(s):
+        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return at(gap["from_at"]) < at(settings["window_to"]) and (
+        not gap.get("to_at") or at(gap["to_at"]) > at(settings["window_from"]))
+
+
+def main(argv):
+    out = None
+    if argv[:1] == ["--json"]:
+        out, argv = argv[1], argv[2:]
+    if not argv:
+        sys.exit("usage: compare_class.py [--json FILE] <run directory>...")
+    docs, bad = [], 0
+    for run in argv:
+        cells = sorted(glob.glob(os.path.join(run, "cells", "*", "")))
+        if not cells:
+            print("%s holds no cell" % run)
+            bad += 1
+        for cell in cells:
+            doc = dict(compare(cell), run=os.path.basename(run.rstrip("/")))
+            docs.append(doc)
+            bad += doc["verdict"] == "DISAGREES"
+            print("%-10s %-14s %-9s final=%-5s %s" % (doc["run"], doc["cell"], doc["verdict"], doc["final"],
+                                                     ", ".join("%s %d" % kv for kv in doc["pairs"].items())))
+            for p in doc["problems"][:5]:
+                print("    - " + p)
+    total = collections.Counter()
+    for doc in docs:
+        total.update(doc["pairs"])
+    print("cells: %s" % ", ".join("%s %d" % kv for kv in sorted(collections.Counter(d["verdict"] for d in docs).items())))
+    print("requests, expected->platform: %s" % ", ".join("%s %d" % kv for kv in sorted(total.items())))
+    if out:
+        with open(out, "w") as fh:
+            json.dump({"cells": docs, "requests": dict(total)}, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
