@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
+import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException
 import io.github.lkhun9311.gpuaas.controlapi.grpc.CALLER
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.DrainsOnStop
@@ -27,6 +28,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseResult
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutState
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.release.ServedCheck
+import io.github.lkhun9311.gpuaas.controlapi.release.TenantApiKey
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedRevisionUseCase
@@ -152,7 +154,13 @@ class ModelReleaseGrpcService(
     override fun streamRollout(request: StreamRolloutRequest): Flow<WireStatus> {
         // Read while the call's context is current; the flow body runs later, inside the server's collector.
         val caller = caller()
-        return rollout(caller, request)
+        // The generated message prints its fields, so the key leaves it here and nothing below holds a request with one.
+        val key = try {
+            TenantApiKey.of(request.tenantApiKey)
+        } catch (e: InvalidRequestException) {
+            throw StatusException(Status.INVALID_ARGUMENT.withDescription(e.message))
+        }
+        return rollout(caller, request.toBuilder().clearTenantApiKey().build(), key)
     }
 
     /**
@@ -166,7 +174,7 @@ class ModelReleaseGrpcService(
      * An unchanged status is asked about again only after [servedInterval], and polled in between as before, so a newer
      * generation still ends the stream at once.
      */
-    private fun rollout(caller: Caller?, request: StreamRolloutRequest): Flow<WireStatus> = flow {
+    private fun rollout(caller: Caller?, request: StreamRolloutRequest, key: TenantApiKey): Flow<WireStatus> = flow {
         val started = System.nanoTime()
         val ref = request.deployment
         if (request.generation < 0) {
@@ -229,7 +237,7 @@ class ModelReleaseGrpcService(
                     if (state == RolloutState.READY) {
                         val due = System.nanoTime() - checkedAt >= servedInterval.toNanos()
                         if (check == null || s != checked || due) {
-                            check = servedCheck(caller, ref, s, request.tenantApiKey, left())
+                            check = servedCheck(caller, ref, s, key, left())
                             checked = s
                             checkedAt = System.nanoTime()
                         }
@@ -261,7 +269,7 @@ class ModelReleaseGrpcService(
         caller: Caller?,
         ref: DeploymentRef,
         at: RolloutStatus,
-        tenantApiKey: String,
+        tenantApiKey: TenantApiKey,
         leftMillis: Long,
     ): ServedCheck {
         val started = System.nanoTime()

@@ -578,7 +578,8 @@ kind: Namespace
 metadata: {name: $CNS, labels: {$RUN_LABEL: "$RUN"}}
 ---
 # What the release RPCs need and nothing more: read and write InferenceDeployments, list the policies that say which
-# namespace a tenant is routed to, read the namespace's tenant label that says who owns it, and read a Pod the gateway named.
+# namespace a tenant is routed to, and read the namespace's tenant label that says who owns it.
+# The right to read a Pod is not here: it is granted in the tenant's namespace alone, as config/tenant/bundle.yaml.tmpl does.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: $ROLE, labels: {$RUN_LABEL: "$RUN"}}
@@ -591,9 +592,6 @@ rules:
     verbs: [list]
   - apiGroups: [""]
     resources: [namespaces]
-    verbs: [get]
-  - apiGroups: [""]
-    resources: [pods]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -618,6 +616,17 @@ k -n "$CNS" create secret generic control-api-config --from-file=application.yam
 { grpc_tls_ca "$WORK" && grpc_tls_cert "$WORK" "$SERVER_NAME"; } >>"$LOG" 2>&1 || die "gRPC certificate"
 k -n "$CNS" create secret tls control-api-grpc-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" >>"$LOG" 2>&1 \
   || die "gRPC TLS secret"
+# The bundle's own Role, and its binding for the ServiceAccount of this run.
+"$PWD/hack/tenant/render.sh" relrh "$RNS" --stdout > "$WORK/bundle.yaml" || die "render the tenant bundle"
+awk 'BEGIN{RS="---\n"; ORS="---\n"} /name: control-api-served-revision/' "$WORK/bundle.yaml" \
+  | sed "s/^    namespace: control-api\$/    namespace: $CNS/" > "$WORK/pod-reader.yaml"
+[ "$(grep -c '^kind: Role' "$WORK/pod-reader.yaml")" = 2 ] && grep -q "namespace: $CNS" "$WORK/pod-reader.yaml" \
+  || die "the tenant bundle no longer holds the control API's right to read Pods"
+k apply -f "$WORK/pod-reader.yaml" >>"$LOG" 2>&1 || die "the control API's right to read Pods in $RNS"
+API_SA=system:serviceaccount:$CNS:control-api
+[ "$(k auth can-i get pods --as="$API_SA" -n "$RNS" 2>>"$LOG")" = yes ] || die "the control API may not read Pods in $RNS"
+[ "$(k auth can-i get pods --as="$API_SA" -n other-serving 2>>"$LOG")" = no ] || die "the control API may read Pods in a namespace that did not grant it"
+record pods_readable_in_the_tenants_namespace_only true
 cat > "$WORK/control-api.yaml" <<EOF
 apiVersion: apps/v1
 kind: Deployment

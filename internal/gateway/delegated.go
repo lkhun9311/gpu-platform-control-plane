@@ -161,6 +161,8 @@ type endpoint struct {
 	pod   string
 	uid   types.UID
 	ready bool
+	// terminating is a Pod being deleted, which can still answer until its engine exits.
+	terminating bool
 	// service is the UID of the Service whose slice this is, or empty for a slice no Service controls.
 	service types.UID
 }
@@ -191,7 +193,8 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 					if p.Port != nil {
 						// A nil Ready means ready, as the API defines it.
 						out = append(out, endpoint{addr: netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)), //nolint:gosec // the API bounds a port to 65535
-							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready, service: service})
+							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready,
+							terminating: e.Conditions.Terminating != nil && *e.Conditions.Terminating, service: service})
 					}
 				}
 			}

@@ -32,12 +32,15 @@ const (
 	servedReplicaLimit = 64
 	// servedParallel is how many replicas one check asks at once.
 	servedParallel = 16
-	// servedChecks is how many checks run at once, because one small request here becomes one to every replica.
-	servedChecks = 4
+	// servedChecks is how many checks run at once over all tenants, each of which may have one.
+	// One small request here becomes one to every replica, so the gateway bounds the sum as well.
+	servedChecks = 16
 	// servedReplicaTimeout bounds one replica, so an engine that hangs does not take the others' time.
 	servedReplicaTimeout = 2 * time.Second
 	// servedBudget bounds the whole check below the control API's own 10 s call limit.
 	servedBudget = 8 * time.Second
+	// servedFieldLimit is how long an address or a revision may be, because each is passed on for every replica.
+	servedFieldLimit = 512
 	// servedBodyLimit is far above a model list and far below what an engine could use to fill the gateway's memory.
 	servedBodyLimit = 64 << 10
 )
@@ -56,6 +59,8 @@ const (
 type ServedReplica struct {
 	Pod    string `json:"pod"`
 	PodUID string `json:"podUID"`
+	// Draining is true for a Pod being deleted, which still answers and is not one the deployment counts on.
+	Draining bool `json:"draining"`
 	// Answered is true when the engine listed the deployment's model name.
 	Answered bool `json:"answered"`
 	// Reason says why Answered is false.
@@ -67,19 +72,19 @@ type ServedReplica struct {
 	Revision string `json:"revision,omitempty"`
 }
 
-// ServedRevision is the gateway's answer: the deployment as its cache holds it, and every ready replica it routes to.
+// ServedRevision is the gateway's answer: the deployment as its cache holds it, and every replica that can still answer.
 type ServedRevision struct {
 	Namespace  string `json:"namespace"`
 	Name       string `json:"name"`
 	UID        string `json:"uid"`
 	Generation int64  `json:"generation"`
 	Model      string `json:"model"`
-	// Complete is false when some ready replica was not asked, or when the slices belong to more than one Service.
+	// Complete is false when some replica was not asked, or when the slices belong to more than one Service.
 	Complete bool            `json:"complete"`
 	Replicas []ServedReplica `json:"replicas"`
 }
 
-// servedRevisionHandler asks every ready replica of a deployment what it serves.
+// servedRevisionHandler asks every replica of a deployment that can answer what it serves.
 //
 // It walks the steps a chat request walks up to the choice of an engine: key, tenant, policy, rate limit, routing.
 // A deployment the tenant's requests cannot reach is therefore not found here either.
@@ -110,14 +115,13 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.servedCheckAllowed(ctx, w, tenant, policy) {
 		return
 	}
-	select {
-	case s.servedSlots() <- struct{}{}:
-		defer func() { <-s.servedSlots() }()
-	default:
+	done, busy := s.served.begin(tenant)
+	if busy != 0 {
 		w.Header().Set("Retry-After", "1")
-		writeJSONErrorCode(w, http.StatusServiceUnavailable, "served_revision_busy", "too many served revision checks are running")
+		writeJSONErrorCode(w, busy, "served_revision_busy", "another served revision check is running")
 		return
 	}
+	defer done()
 	answer, err := s.servedRevisionOf(ctx, policy, r.PathValue("name"))
 	if errors.Is(err, ErrNoRoute) {
 		writeJSONErrorCode(w, http.StatusNotFound, "not_found", "no deployment of that name serves this tenant")
@@ -133,10 +137,33 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(answer)
 }
 
-// servedSlots holds one entry for each check that is running.
-func (s *Server) servedSlots() chan struct{} {
-	s.servedOnce.Do(func() { s.served = make(chan struct{}, servedChecks) })
-	return s.served
+// servedRuns holds the tenants whose check is running.
+type servedRuns struct {
+	mu      sync.Mutex
+	tenants map[string]struct{}
+}
+
+// begin takes the tenant's one check, or returns the status to refuse with.
+// A tenant's own engines decide how long its check lasts, so without a limit of its own it could hold every other
+// tenant's checks up.
+func (r *servedRuns) begin(tenant string) (done func(), refused int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, running := r.tenants[tenant]; running {
+		return nil, http.StatusTooManyRequests
+	}
+	if len(r.tenants) >= servedChecks {
+		return nil, http.StatusServiceUnavailable
+	}
+	if r.tenants == nil {
+		r.tenants = map[string]struct{}{}
+	}
+	r.tenants[tenant] = struct{}{}
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.tenants, tenant)
+	}, 0
 }
 
 // servedCheckAllowed takes one request from the tenant's rate limit, or answers the refusal and returns false.
@@ -165,7 +192,7 @@ func (s *Server) servedCheckAllowed(ctx context.Context, w http.ResponseWriter, 
 	return true
 }
 
-// servedRevisionOf asks the ready replicas of the named deployment, or returns ErrNoRoute when the tenant is not routed to it.
+// servedRevisionOf asks the replicas of the named deployment, or returns ErrNoRoute when the tenant is not routed to it.
 func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuotaPolicy, name string) (*ServedRevision, error) {
 	// An empty namespace would name an object in no namespace, as backendsFor explains.
 	if policy.Spec.TargetNamespace == "" {
@@ -214,9 +241,12 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	for i, e := range engines {
 		if still, ok := endpointAt(now, e.addr); !ok || still.uid != e.uid {
 			answer.Replicas[i] = ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedPodLeft}
+		} else {
+			// A Pod deleted while it was asked no longer counts as one of the deployment's own.
+			answer.Replicas[i].Draining = still.terminating
 		}
 	}
-	// A replica past the limit, or one that became ready meanwhile, was not asked, so the list does not cover every
+	// A replica past the limit, or one that appeared meanwhile, was not asked, so the list does not cover every
 	// replica that serves.
 	for _, e := range now {
 		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid }) {
@@ -239,7 +269,9 @@ func (s *Server) requestsReach(refs []*BackendRef, name string) bool {
 	return slices.ContainsFunc(refs, func(b *BackendRef) bool { return b.Name == name })
 }
 
-// servingEndpoints lists the ready engines a request to d can reach, one per Pod, in a stable order.
+// servingEndpoints lists the engines of d that can answer a request, one per Pod, in a stable order.
+// A Pod being deleted is one of them although it is not ready: it drains the requests it has, a pooled connection still
+// reaches it, and the Service sends to it when nothing else is ready.
 // It returns false when their slices belong to more than one Service, because then nobody can say which the name reaches.
 func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDeployment) ([]endpoint, bool, error) {
 	eps, err := s.endpointsOf(ctx, d.Namespace, d.Name)
@@ -250,7 +282,7 @@ func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDe
 	if delegationOf(d) == delegationInForce {
 		eps = behind(eps, d.Status.EngineServiceUID)
 	}
-	eps = slices.DeleteFunc(eps, func(e endpoint) bool { return !e.ready })
+	eps = slices.DeleteFunc(eps, func(e endpoint) bool { return !e.ready && !e.terminating })
 	oneService := !slices.ContainsFunc(eps, func(e endpoint) bool { return e.service != eps[0].service })
 	slices.SortFunc(eps, func(a, b endpoint) int {
 		return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.uid, b.uid), a.addr.Compare(b.addr))
@@ -297,6 +329,10 @@ func (s *Server) askServed(ctx context.Context, e endpoint, model string) Served
 	}
 	for _, m := range list.Data {
 		if m.ID == model {
+			if len(m.Root) > servedFieldLimit || len(m.Revision) > servedFieldLimit {
+				out.Reason = servedUnreadable
+				return out
+			}
 			out.Answered, out.Model, out.Artifact, out.Revision = true, m.ID, m.Root, m.Revision
 			return out
 		}

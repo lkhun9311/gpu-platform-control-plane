@@ -1,6 +1,5 @@
 package io.github.lkhun9311.gpuaas.controlapi.release;
 
-import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.release.ServedCheck.Verdict;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.EnginePod;
@@ -12,7 +11,7 @@ import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
 /**
@@ -27,9 +26,6 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class ServedRevisionService implements ServedRevisionUseCase {
-
-    /** Printable ASCII without spaces, so a key can be sent as a header and an error about it never quotes it. */
-    private static final Pattern KEY = Pattern.compile("[\\x21-\\x7e]{1,512}");
 
     private static final String REVISION_FLAG = "--revision";
 
@@ -50,15 +46,12 @@ public class ServedRevisionService implements ServedRevisionUseCase {
     }
 
     @Override
-    public ServedCheck check(Caller caller, String namespace, String name, RolloutStatus at, String tenantApiKey) {
+    public ServedCheck check(Caller caller, String namespace, String name, RolloutStatus at, TenantApiKey tenantApiKey) {
         if (!served.configured()) {
             return ServedCheck.impossible("no gateway is configured (control-api.grpc.release-gateway-url), so what is served was not checked");
         }
-        if (tenantApiKey.isEmpty()) {
+        if (tenantApiKey.absent()) {
             return ServedCheck.impossible("the request carries no tenant_api_key, so what is served was not checked");
-        }
-        if (!KEY.matcher(tenantApiKey).matches()) {
-            throw new InvalidRequestException("tenant_api_key is not a gateway API key");
         }
         Optional<DeploymentState> found = deployments.find(namespace, name);
         if (found.isEmpty() || !found.get().status().equals(at)) {
@@ -96,14 +89,15 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             Judged j = judge(state, r);
             replicas.add(j.replica());
             if (j.verdict() != Verdict.MATCHES) {
-                reasons.add(r.pod() + ": " + j.replica().reason());
+                reasons.add(r.pod() + (r.draining() ? " (being deleted): " : ": ") + j.replica().reason());
             }
             // A replica known to serve something else is a firmer finding than one nobody could ask.
             if (j.verdict() == Verdict.MISMATCH || worst == Verdict.MATCHES) {
                 worst = j.verdict();
             }
         }
-        long distinct = answer.replicas().stream().map(ServedModels.Replica::podUid).distinct().count();
+        // A Pod being deleted must agree as well, because it still answers, and it stands in for no replica that is missing.
+        long distinct = answer.replicas().stream().filter(r -> !r.draining()).map(ServedModels.Replica::podUid).distinct().count();
         if (worst != Verdict.MISMATCH && (!answer.complete() || distinct == 0 || distinct < at.readyReplicas())) {
             worst = Verdict.UNVERIFIED;
             reasons.add("the gateway reached " + distinct + " replica(s) and cannot show that they are all; the controller counts "
@@ -121,8 +115,8 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         List<String> arguments = pod == null ? List.of() : pod.arguments();
         List<String> pinned = values(arguments, REVISION_FLAG);
         String revision = !r.revision().isEmpty() ? r.revision() : String.join(",", pinned.stream().distinct().toList());
-        EnginePods.Image image = pod == null ? new EnginePods.Image("", "") : imageOf(pod, want.image());
-        Finding f = finding(state, r, pod, arguments, pinned, image);
+        EnginePods.Image image = pod == null ? new EnginePods.Image("", "") : pod.serving();
+        Finding f = finding(state, r, pod, pinned, image);
         return new Judged(f.verdict(), new ServedReplica(r.pod(), r.podUid(), f.verdict() == Verdict.MATCHES, f.reason(),
                 r.artifact(), revision, image.name(), image.id()));
     }
@@ -137,8 +131,8 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         }
     }
 
-    private Finding finding(DeploymentState state, ServedModels.Replica r, EnginePod pod, List<String> arguments,
-            List<String> pinned, EnginePods.Image image) {
+    private Finding finding(DeploymentState state, ServedModels.Replica r, EnginePod pod, List<String> pinned,
+            EnginePods.Image image) {
         ModelRelease want = state.spec();
         // The controller hands an engine the repository of an hf:// address without the scheme.
         List<String> addresses = List.of(want.storageUri(), withoutHubScheme(want.storageUri()));
@@ -154,11 +148,13 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             if (!image.name().equals(want.image())) {
                 return Finding.mismatch("its Pod runs image " + image.name() + ", not " + want.image());
             }
-            if (arguments.stream().noneMatch(a -> addresses.contains(a) || addresses.contains(afterEquals(a)))) {
+            // Where the platform downloads the model, its downloader is the one container given the address.
+            List<String> given = state.digestPinned() ? pod.initArguments() : pod.arguments();
+            if (given.stream().noneMatch(a -> addresses.contains(a) || addresses.contains(afterEquals(a)))) {
                 return Finding.mismatch("its Pod was not started with " + want.storageUri());
             }
             // The files at one address can change with only the digest saying so, and the engine names just the directory.
-            if (state.digestPinned() && !values(arguments, MANIFEST_FLAG).equals(List.of(state.manifestSha256()))) {
+            if (state.digestPinned() && !values(given, MANIFEST_FLAG).equals(List.of(state.manifestSha256()))) {
                 return Finding.mismatch("its Pod was not started with manifest " + state.manifestSha256());
             }
             if (!wantRevision.isEmpty() && pinned.stream().anyMatch(v -> !v.equals(wantRevision))) {
@@ -174,22 +170,25 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         if (!wantRevision.isEmpty() && r.revision().isEmpty() && pinned.isEmpty()) {
             return Finding.unproven("neither the engine nor its command line names a revision");
         }
+        if (!state.digestPinned() && r.artifact().startsWith("/") && !addresses.contains(r.artifact())) {
+            return Finding.unproven("the engine loaded the directory " + r.artifact() + ", and no manifest says what is in it");
+        }
+        // A pinned download records the revision its files were copied from, so naming that one contradicts nothing.
+        Optional<String> unasked = Stream.concat(Stream.of(r.revision()), pinned.stream())
+                .filter(v -> wantRevision.isEmpty() && !v.isEmpty() && !v.equals(want.modelRevision())).findFirst();
+        if (unasked.isPresent()) {
+            return Finding.unproven("it names revision " + unasked.get() + ", which the release does not");
+        }
         return new Finding(Verdict.MATCHES, "");
     }
 
     /**
      * Whether the engine's artifact is an address to compare.
-     * SGLang repeats the served name there, and an engine that loads a directory names the directory, so for those the
-     * Pod's command line is the only witness of the address.
+     * SGLang repeats the served name there, so the Pod's command line is then the only witness of the address.
+     * A directory is judged on its own, because it is evidence only where a manifest holds its files.
      */
     private static boolean saysWhatItLoaded(ServedModels.Replica r, String modelName) {
         return !r.artifact().isEmpty() && !r.artifact().equals(modelName) && !r.artifact().startsWith("/");
-    }
-
-    /** The container that runs the release's image, else the first one, which then shows what runs instead. */
-    private static EnginePods.Image imageOf(EnginePod pod, String wanted) {
-        return pod.images().stream().filter(i -> i.name().equals(wanted)).findFirst()
-                .orElseGet(() -> pod.images().stream().findFirst().orElse(new EnginePods.Image("", "")));
     }
 
     private static String withoutHubScheme(String uri) {

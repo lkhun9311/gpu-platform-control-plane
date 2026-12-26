@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.gateway
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.github.lkhun9311.gpuaas.controlapi.release.TenantApiKey
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels.Answer
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels.NotAnsweredException
@@ -31,15 +32,15 @@ class GatewayServedModels(private val url: String) : ServedModels {
 
     override fun configured(): Boolean = url.isNotBlank()
 
-    override fun ask(tenantApiKey: String, deployment: String): Answer {
+    override fun ask(tenantApiKey: TenantApiKey, deployment: String): Answer {
         // The name has passed the CRD's own rule by now, so it needs no escaping.
         val request = HttpRequest.newBuilder(URI.create("${url.trimEnd('/')}/v1/gpuaas/deployments/$deployment/served-revision"))
             .timeout(TIMEOUT)
-            .header("Authorization", "Bearer $tenantApiKey")
+            .header("Authorization", "Bearer ${tenantApiKey.reveal()}")
             .GET()
             .build()
         val response = try {
-            http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            http.send(request, HttpResponse.BodyHandlers.ofInputStream())
         } catch (e: IOException) {
             // The cause can name an address, so it goes to the log and not to the caller.
             log.warn("the gateway did not answer a served revision check: {}", e.toString())
@@ -48,12 +49,23 @@ class GatewayServedModels(private val url: String) : ServedModels {
             Thread.currentThread().interrupt()
             throw IllegalStateException("interrupted while the gateway was asked", e)
         }
-        if (response.statusCode() != 200) {
-            throw NotAnsweredException(refusal(response.statusCode()))
-        }
         return try {
-            read(json.readTree(response.body()))
+            // Closing the body unread drops the connection, so a refusal is not read at all.
+            response.body().use { body ->
+                if (response.statusCode() != 200) {
+                    throw NotAnsweredException(refusal(response.statusCode()))
+                }
+                val bytes = body.readNBytes(MAX_ANSWER_BYTES + 1)
+                if (bytes.size > MAX_ANSWER_BYTES) {
+                    throw NotAnsweredException("the gateway's answer is too long to be one")
+                }
+                read(json.readTree(bytes))
+            }
         } catch (e: IOException) {
+            // The call's deadline interrupts this thread, and ClusterCalls has to see that and not a broken answer.
+            if (e.cause is InterruptedException) {
+                throw IllegalStateException("interrupted while the gateway answered", e)
+            }
             log.warn("the gateway's served revision answer could not be read: {}", e.toString())
             throw NotAnsweredException("the gateway's answer could not be read")
         }
@@ -63,7 +75,7 @@ class GatewayServedModels(private val url: String) : ServedModels {
         401 -> "it does not know the tenant_api_key"
         403 -> "the key's tenant has no policy"
         404 -> "it routes the key's tenant to no deployment of this name, or is older than this check"
-        429 -> "the tenant is over its rate limit"
+        429 -> "the tenant is over its rate limit, or has another check running"
         else -> "it could not check what is served"
     }
 
@@ -79,6 +91,7 @@ class GatewayServedModels(private val url: String) : ServedModels {
             Replica(
                 it.path("pod").asText(),
                 it.path("podUID").asText(),
+                it.path("draining").asBoolean(),
                 it.path("answered").asBoolean(),
                 it.path("reason").asText(),
                 it.path("artifact").asText(),
@@ -90,5 +103,8 @@ class GatewayServedModels(private val url: String) : ServedModels {
     private companion object {
         /** Past the gateway's own 8 s budget and below the 10 s a call here may take by default. */
         val TIMEOUT: Duration = Duration.ofSeconds(9)
+
+        /** Above what 64 replicas can fill with fields of 512 bytes, every one of them escaped. */
+        const val MAX_ANSWER_BYTES = 1 shl 20
     }
 }

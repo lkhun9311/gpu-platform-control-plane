@@ -110,9 +110,8 @@ type Server struct {
 	pickerLook pickerLooks
 	picked     http.RoundTripper
 	pickedOnce sync.Once
-	// served bounds how many served revision checks run at once, and servedOnce builds it on first use.
-	served     chan struct{}
-	servedOnce sync.Once
+	// served bounds how many served revision checks run at once.
+	served servedRuns
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.

@@ -98,6 +98,26 @@ class KubernetesAdaptersTest {
         }
     }
 
+    /** The name comes from another service's answer and goes into a request path, so one that is no Pod name is not sent. */
+    @Test
+    fun aPodNameThatIsNoneReachesNoApiserver() {
+        val counting = KubernetesMockServer(false)
+        counting.init()
+        try {
+            val config = ConfigBuilder().withMasterUrl(counting.url("/")).withRequestRetryBackoffLimit(0).build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                for (bad in listOf("", "../secrets/x", "a/b", "a?b", "A", "-a", "a..b", "a".repeat(254))) {
+                    assertThat(KubernetesEnginePods(c).find("serving-a", bad)).describedAs(bad).isEmpty()
+                }
+                assertThat(counting.requestCount).isZero()
+                KubernetesEnginePods(c).find("serving-a", "chat-7d9f.a")
+                assertThat(counting.requestCount).isEqualTo(1)
+            }
+        } finally {
+            counting.destroy()
+        }
+    }
+
     /** Without the right to read Pods nothing can be verified, and the operator is told which right is missing. */
     @Test
     fun aPodThisApiMayNotReadIsNotReadableAndNotAbsent() {

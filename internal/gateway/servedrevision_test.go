@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -244,29 +246,77 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(a.hits()).To(HaveLen(1))
 	})
 
-	It("refuses a check over the number it runs at once", func() {
+	// Mutation: let a tenant have as many checks as the gateway runs.
+	It("does not let one tenant's hanging engine hold up another tenant's check", func() {
 		var entered atomic.Int32
-		release := make(chan struct{})
+		hanging := make(chan struct{})
+		// Registered after the engine, so a failed expectation lets it go before its server waits for it.
+		release := sync.OnceFunc(func() { close(hanging) })
+		DeferCleanup(release)
 		a.answer = func(w http.ResponseWriter, _ *http.Request) {
 			entered.Add(1)
-			<-release
+			<-hanging
 			_, _ = io.WriteString(w, `{"data":[]}`)
 		}
-		start(policyFor(testTenant, testTenantNS, 600, 100), engineSlice("chat-a", a.addr, true))
-		done := make(chan int, servedChecks)
+		others := newInfD(name, "other-ns", testModel, 8090, time.Now())
+		start(policyFor(testTenant, testTenantNS, 600, 100), engineSlice("chat-a", a.addr, true),
+			others, sliceFor("other-ns", name, "chat-o", b.addr, true))
+		done := make(chan int, 1)
+		go func() {
+			defer GinkgoRecover()
+			rr, _ := ask(testKey)
+			done <- rr.Code
+		}()
+		Eventually(entered.Load).Should(BeEquivalentTo(1))
 		for range servedChecks {
-			go func() {
-				defer GinkgoRecover()
-				rr, _ := ask(testKey)
-				done <- rr.Code
-			}()
+			rr, _ := ask(testKey)
+			Expect(rr.Code).To(Equal(http.StatusTooManyRequests))
 		}
-		Eventually(entered.Load).Should(BeEquivalentTo(servedChecks))
-		rr, _ := ask(testKey)
-		close(release)
-		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable))
-		for range servedChecks {
-			Expect(<-done).To(Equal(http.StatusOK))
+		rr, got := ask("other-key")
+		release()
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		Expect(got.Replicas).To(HaveLen(1))
+		Expect(<-done).To(Equal(http.StatusOK))
+		rr, _ = ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusOK), "a finished check gives the tenant its turn back")
+	})
+
+	It("bounds the checks of all tenants together", func() {
+		var runs servedRuns
+		for i := range servedChecks {
+			_, refused := runs.begin(strconv.Itoa(i))
+			Expect(refused).To(BeZero())
+		}
+		_, refused := runs.begin("one more")
+		Expect(refused).To(Equal(http.StatusServiceUnavailable))
+	})
+
+	// A surge rollout deletes the old Pod and lets it drain, and no Deployment count includes it by then.
+	// Mutation: ask only the ready ones.
+	It("asks an engine that is being deleted and still answers", func() {
+		serving(b, testModel, "stub://chat/r1")
+		old := engineSlice("chat-b", b.addr, false)
+		old.Endpoints[0].Conditions.Serving, old.Endpoints[0].Conditions.Terminating = new(true), new(true)
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), old)
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(2))
+		Expect(got.Replicas[0].Draining).To(BeFalse())
+		Expect(got.Replicas[1]).To(Equal(ServedReplica{Pod: "chat-b", PodUID: "uid-chat-b", Draining: true, Answered: true,
+			Model: testModel, Artifact: "stub://chat/r1"}))
+	})
+
+	// Mutation: pass the fields on whatever their length.
+	It("does not pass on an address or a revision that is far too long", func() {
+		long := strings.Repeat("x", servedFieldLimit+1)
+		serving(a, testModel, long)
+		b.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+testModel+`","root":"org/m","revision":"`+long+`"}]}`)
+		}
+		start(both()...)
+		_, got := ask(testKey)
+		for _, r := range got.Replicas {
+			Expect(r.Reason).To(Equal("model_list_unreadable"))
+			Expect(r.Artifact + r.Revision).To(BeEmpty())
 		}
 	})
 })

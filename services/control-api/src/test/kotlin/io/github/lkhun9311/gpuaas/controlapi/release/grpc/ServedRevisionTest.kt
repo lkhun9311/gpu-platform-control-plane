@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.sun.net.httpserver.HttpServer
+import io.fabric8.kubernetes.api.model.ContainerBuilder
 import io.fabric8.kubernetes.api.model.PodBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
@@ -9,6 +10,7 @@ import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerConfig
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
@@ -18,12 +20,16 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus as Domain
 import io.github.lkhun9311.gpuaas.controlapi.release.ServedRevisionService
+import io.github.lkhun9311.gpuaas.controlapi.release.TenantApiKey
 import io.github.lkhun9311.gpuaas.controlapi.release.gateway.GatewayServedModels
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesEnginePods
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedRevisionUseCase
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.security.TestAccess
 import io.grpc.Status
 import io.grpc.StatusException
@@ -138,11 +144,18 @@ class ServedRevisionTest : PostgresTest() {
         args: List<String> = listOf("--model", "chat", "--model-path", R1),
         image: String = "engine:v1",
         revision: String = "",
+        init: List<String> = emptyList(),
+        sidecar: String? = null,
     ) {
         client.pods().inNamespace("serving-a").withName(pod).delete()
+        val containers = listOfNotNull(
+            sidecar?.let { ContainerBuilder().withName("sidecar").withImage(it).build() },
+            ContainerBuilder().withName("server").withImage(image).withArgs(args).build(),
+        )
         val created = client.pods().inNamespace("serving-a").resource(
             PodBuilder().withNewMetadata().withName(pod).endMetadata()
-                .withNewSpec().addNewContainer().withName("server").withImage(image).withArgs(args).endContainer().endSpec()
+                .withNewSpec().withContainers(containers)
+                .addNewInitContainer().withName("model-fetch").withArgs(init).endInitContainer().endSpec()
                 .withNewStatus().addNewContainerStatus().withName("server").withImageID("sha256:of-$pod").endContainerStatus().endStatus()
                 .build(),
         ).create()
@@ -249,10 +262,9 @@ class ServedRevisionTest : PostgresTest() {
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves revision $old")
     }
 
-    /** An engine that loads a directory, or SGLang that repeats the served name, does not say which address it came from. */
+    /** SGLang repeats the served name where vLLM names what it loaded. */
     @Test
     fun anEngineThatNamesNoAddressIsHeldToItsPodsCommandLine() {
-        replica("chat-a", artifact = "/models/chat", args = listOf("--uri=$R1", "/models/chat"))
         replica("chat-b", artifact = "chat", args = listOf("--uri=$OLD"))
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with $R1")
 
@@ -268,13 +280,60 @@ class ServedRevisionTest : PostgresTest() {
         cluster.editSpec { (it["model"] as MutableMap<String, Any?>)["manifestSHA256"] = want }
         ready(2)
         fun fetched(pod: String, digest: String) =
-            replica(pod, artifact = "/models/chat", args = listOf("--uri=$R1", "--manifest-sha256=$digest", "/models/chat"))
+            replica(pod, artifact = "/model", args = listOf("/model"), init = listOf("--uri=$R1", "--manifest-sha256=$digest", "--dir=/model"))
         fetched("chat-a", want)
         fetched("chat-b", old)
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with manifest $want")
 
         fetched("chat-b", want)
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+        assertThat(follow().last.served.getReplicas(0).storageUri).isEqualTo("/model")
+    }
+
+    /** Without a manifest nobody held the directory's files to anything, so its name is no evidence of the release. */
+    @Test
+    fun aDirectoryWithNoManifestProvesNothing() {
+        replica("chat-b", artifact = "/model")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: the engine loaded the directory /model")
+    }
+
+    /** The release says nothing about a revision, so one that is named is neither confirmed nor refuted by it. */
+    @Test
+    fun aRevisionTheReleaseDoesNotNameIsUnverified() {
+        replica("chat-b", revision = "abc")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: it names revision abc")
+        replica("chat-b", args = listOf("--model-path", R1, "--revision=def"))
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: it names revision def")
+    }
+
+    /** The old Pod of a surge rollout still answers while it drains, and no Deployment count includes it. */
+    @Test
+    fun anOldReplicaThatIsStillDrainingKeepsTheReleaseOutOfReady() {
+        replica("chat-old", artifact = OLD, args = listOf("--model-path", OLD))
+        replicas["chat-old"]!!["draining"] = true
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-old (being deleted): the engine serves $OLD")
+
+        onAsk = { replicas.remove("chat-old") }
+        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+    }
+
+    @Test
+    fun aDrainingReplicaStandsInForNoneThatIsMissing() {
+        replicas["chat-b"]!!["draining"] = true
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "reached 1 replica(s)")
+    }
+
+    /** A sidecar on the release's image serves nobody, so it must not vouch for the container that does. */
+    @Test
+    fun theServingContainersImageIsComparedAndNoOther() {
+        replica("chat-b", image = "engine:v0", sidecar = "engine:v1")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod runs image engine:v0")
+    }
+
+    @Test
+    fun anAnswerTooLongToBeTheGatewaysIsNotRead() {
+        answer = { it["padding"] = "x".repeat(1 shl 20) }
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "too long")
     }
 
     @Test
@@ -394,6 +453,36 @@ class ServedRevisionTest : PostgresTest() {
         for (e in ends) {
             assertThat(e.messages.toString() + e.status).doesNotContain(key)
         }
+    }
+
+    /** The one object that carries the key prints none, so an exception or a log line that names it shows none either. */
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun anExceptionThatNamesTheKeyDoesNotShowIt(output: CapturedOutput) {
+        val broken = object : ServedRevisionUseCase {
+            override fun check(caller: Caller?, namespace: String, name: String, at: Domain, tenantApiKey: TenantApiKey) =
+                throw IllegalStateException("could not check with $tenantApiKey")
+        }
+        server.close()
+        val releases = ModelReleaseService(
+            KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole(),
+        )
+        val service = ModelReleaseGrpcService(
+            releases, broken, journal, ClusterCalls(Duration.ofSeconds(1)), Duration.ofSeconds(1), Duration.ofMillis(20), Duration.ofMillis(20),
+        )
+        server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
+        stub = ModelReleaseServiceCoroutineStub(server.channel)
+        assertThat(follow().status.code).isEqualTo(Status.Code.INTERNAL)
+        assertThat(output.all).contains("could not check with a tenant key").doesNotContain(key)
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun aPlaintextGatewayUrlIsWarnedAboutAtStart(output: CapturedOutput) {
+        GrpcServerConfig().servedModels(GrpcProperties(releaseGatewayUrl = "https://gateway"))
+        assertThat(output.all).doesNotContain("in plaintext")
+        GrpcServerConfig().servedModels(GrpcProperties(releaseGatewayUrl = "http://gateway"))
+        assertThat(output.all).contains("tenant keys go to the gateway in plaintext")
     }
 
     @Test

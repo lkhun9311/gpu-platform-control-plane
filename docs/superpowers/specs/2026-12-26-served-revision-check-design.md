@@ -22,7 +22,7 @@ with the release.
 2. When the controller reports Ready, the control API calls the gateway with that key:
    `GET /v1/gpuaas/deployments/{name}/served-revision`.
 3. The gateway resolves the key, the tenant, the policy and the route as it does for a chat request.
-   It then asks each ready Pod behind the deployment's Service for `/v1/models` and returns what each one said.
+   It then asks each Pod behind the deployment's Service that can still answer for `/v1/models` and returns what each one said.
 4. The control API reads each named Pod, compares both answers with the release in the spec, and reads the object again.
 
 | Result | State | Stream |
@@ -39,16 +39,25 @@ A known mismatch wins over a replica that could not be asked, because it is the 
 
 The gateway balances through the Service, so one request shows one replica.
 The route therefore does not go through the Service.
-It lists the ready Pods from the EndpointSlices the gateway already watches, and asks each address over the transport
+It lists the Pods that can answer from the EndpointSlices the gateway already watches, and asks each address over the transport
 that refuses an answer from any other address (`pickedTransport`, from delegated routing).
-Every ready replica is asked exactly once, so there is no sampling and no probability.
+Every one is asked exactly once, so there is no sampling and no probability.
+
+A Pod that is being deleted is asked too.
+A surge rollout deletes the old Pod and lets it drain, no Deployment count includes it by then, and a pooled connection
+still reaches it.
+It must agree with the release like any other replica, and it stands in for none that is missing, so an old engine keeps
+the release out of `READY` until it is gone.
 
 A deployment that no request can reach is not found, by the rules a chat request follows: the attempt cap, HoldCap, the
 endpoint picker, the routing policy and the shared-store refusal.
 
-The bounds are settings and not measurements: 64 replicas per check, 16 at a time, 2 s each, 8 s in all, 4 checks at once
-per gateway.
-A deployment with more than 64 ready replicas is answered as incomplete, which is `UNVERIFIED`.
+The bounds are settings and not measurements: 64 replicas per check, 16 at a time, 2 s each, 8 s in all, 16 checks at once
+per gateway and one per tenant.
+A tenant's own engines decide how long its check lasts, so the limit per tenant is what keeps one tenant from holding up
+the others.
+An address or a revision over 512 bytes is unreadable, and the control API reads at most 1 MiB of an answer.
+A deployment with more than 64 replicas is answered as incomplete, which is `UNVERIFIED`.
 The slices are read again after the replicas answered.
 An address that passed to another Pod loses its answer, and a replica that appeared meanwhile makes the answer
 incomplete.
@@ -96,12 +105,14 @@ So two witnesses are compared, and both must agree:
 | Field of the release | The engine, through the gateway | Its Pod, by the UID the gateway named |
 |---|---|---|
 | model name | `id` must be listed | |
-| `spec.model.storageUri` | `root`, when it is an address | an argument of some container must be it (`hf://` removed, as the controller renders it) |
+| `spec.model.storageUri` | `root`, when it is an address | an argument of the serving container must be it (`hf://` removed, as the controller renders it); of the fetcher, when the platform downloads the model |
 | `spec.model.manifestSHA256` | | the fetcher's `--manifest-sha256` |
 | `modelRevision` | `revision`, when the engine sends one | `--revision`, when given |
-| `spec.image` | | the container's image |
+| `spec.image` | | the image of the serving container, found by its name |
 
-- `root` is no address when it is the served name or a directory, and then only the Pod is a witness.
+- `root` is no address when it is the served name, and then only the Pod is a witness.
+- A directory in `root` is evidence only with a manifest, which held its files; without one the replica is `UNVERIFIED`.
+- A revision that the engine or its Pod names and the release does not is `UNVERIFIED`.
 - With `spec.model.manifestSHA256` the engine loads a directory whose files were held to the manifest, so the revision is a
   record and is not compared.
 - A release with a revision that neither witness names is `UNVERIFIED`.
@@ -128,7 +139,10 @@ No engine offers one, and reading the files again costs a full read of the model
 ## What an upgrade needs
 
 - `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` on the control API.
-- `get` on Pods for its ServiceAccount; without it the stream is `UNVERIFIED` and names the missing right.
+- `get` on Pods in each tenant's namespace, which the tenant bundle now grants; without it the stream is `UNVERIFIED` and
+  names the missing right.
+  A cluster-wide grant was rejected, because a Pod's spec can hold values its namespace's owner never agreed to show, and
+  the gateway gets no right to read Pods at all.
 - A gateway with the route; an older one answers 404, which is `UNVERIFIED`.
 - `tenant_api_key` in the pipeline's request.
 
@@ -150,8 +164,13 @@ That is on purpose, and it is the one change an existing client notices.
 - On the KServe backend the Pod's arguments are written by KServe; the comparison was not run there.
 - `CreateRelease` still accepts a release on a deployment that is Ready and unverified; rollback targets proven healthy are
   #1016.
-- The key crosses the control API and the hop to the gateway; use an `https` gateway URL where that network is not trusted.
-- Protobuf's own `toString` prints the key although the field is marked `debug_redact`, so a request must not be logged.
+- The key crosses the control API and the hop to the gateway; the server warns at start about an `http` gateway URL.
+- Protobuf's own `toString` prints the key although the field is marked `debug_redact`.
+  The handler takes the key out of the message first, into a type that prints none, so only the handler's first lines hold
+  a message that could show it.
+- 16 tenants with hanging engines can still take every slot of one gateway for up to 8 s.
+- An address over 512 bytes never reaches `READY`.
+- A Pod that is neither ready nor being deleted is not asked.
 
 ## Evidence
 
@@ -166,6 +185,8 @@ Mutations, each made by hand, run and reverted:
 |---|---|---|
 | the gateway's `served revision` specs | every replica asked, second look at the slices, one Service only, rate limit, ready replicas only, routing, model name, key kept from the engine, number of checks at once, replicas not asked, attempt cap, routing policy, shared-store refusal | 13 of 13 red |
 | `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, manifest digest, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 22 of 22 red |
+| the same specs, after the security review | one check per tenant, the bound on all tenants, the turn given back, draining Pods asked, draining told, long address, long revision | 7 of 7 red |
+| `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler | 11 of 11 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.

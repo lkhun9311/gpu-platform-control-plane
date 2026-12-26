@@ -14,9 +14,11 @@ public interface EnginePods {
     /**
      * The parts of a Pod that cannot change while its containers live, apart from the image, whose change restarts them.
      *
-     * @param arguments every command word and argument of every container, init containers included
+     * @param serving the serving container, found by its name; no name and no ID when the Pod has none
+     * @param arguments every command word and argument of the serving container
+     * @param initArguments the same of the init containers, which is where a model's downloader runs
      */
-    record EnginePod(String uid, List<Image> images, List<String> arguments) {
+    record EnginePod(String uid, Image serving, List<String> arguments, List<String> initArguments) {
     }
 
     /** @param id what the kubelet reports it started, or empty before it has */

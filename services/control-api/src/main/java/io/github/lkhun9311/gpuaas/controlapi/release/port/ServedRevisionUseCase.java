@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.port;
 
 import io.github.lkhun9311.gpuaas.controlapi.release.RolloutStatus;
 import io.github.lkhun9311.gpuaas.controlapi.release.ServedCheck;
+import io.github.lkhun9311.gpuaas.controlapi.release.TenantApiKey;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 
 /** Decides whether what answers a tenant's requests is the release its deployment names. */
@@ -14,5 +15,5 @@ public interface ServedRevisionUseCase {
      * @param at the Ready status the caller was just shown, from {@link ModelReleaseUseCase#status}
      * @param tenantApiKey the tenant's gateway key; it is used for this call and kept nowhere
      */
-    ServedCheck check(Caller caller, String namespace, String name, RolloutStatus at, String tenantApiKey);
+    ServedCheck check(Caller caller, String namespace, String name, RolloutStatus at, TenantApiKey tenantApiKey);
 }

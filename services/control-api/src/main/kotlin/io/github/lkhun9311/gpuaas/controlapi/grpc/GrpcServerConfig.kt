@@ -85,7 +85,15 @@ class GrpcServerConfig {
         DomainCalls(TransactionTemplate(tx).apply { isReadOnly = true }, jdbc, props.maxCallDuration)
 
     @Bean
-    fun servedModels(props: GrpcProperties): ServedModels = GatewayServedModels(props.releaseGatewayUrl)
+    fun servedModels(props: GrpcProperties): ServedModels {
+        if (props.releaseGatewayUrl.startsWith("http://")) {
+            LoggerFactory.getLogger(GatewayServedModels::class.java).warn(
+                "tenant keys go to the gateway in plaintext (control-api.grpc.release-gateway-url is http://); " +
+                    "use https:// where others can read that network",
+            )
+        }
+        return GatewayServedModels(props.releaseGatewayUrl)
+    }
 
     @Bean
     fun grpcServices(
