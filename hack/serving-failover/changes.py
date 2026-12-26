@@ -9,7 +9,8 @@ create  Creates the objects on stdin, each labelled failover-run=<run>.
         Undo deletes an object only while it carries this run's label, by a delete that names its UID, so an object
         someone else made under the same name, before or after, is left alone.
 set     Sets one JSON pointer of an object that is already there, and keeps the value it found.
-        The patch tests the object's UID and the value it replaces, so a change made in between is refused.
+        The patch tests the object's UID and the value it replaces, or the object's version where there is no value to test,
+        so a change made in between is refused.
         Undo puts the found value back only while the field still holds a value this run wrote.
 
   changes.py --context C --dir D --run ID create TAG            < manifests
@@ -170,23 +171,46 @@ class Changes:
         if want not in rec["ours"]:
             rec["ours"].append(want)
         self.write(tag, rec)
-        self.patch(tag, rec, found, want)
+        self.patch(tag, rec, live, want)
 
-    def patch(self, tag, rec, found, want):
+    def patch(self, tag, rec, live, want):
+        """Changes the field from what live holds to want, and never from anything else."""
+        found = lookup(live, rec["pointer"])
+        for _ in range(5):
+            why = self.patch_once(rec, live, found, want)
+            if why is None:
+                return
+            live = self.get(rec["kind"], rec["ns"], rec["name"])
+            if live is None or live["metadata"]["uid"] != rec["uid"]:
+                break
+            now = lookup(live, rec["pointer"])
+            if now == want:
+                return
+            # Something else of the object moved on, as its status does all the time; the field itself is as it was.
+            if now != found or found != ABSENT:
+                break
+        raise Refused(f"{tag}: {rec['kind']} {rec['name']} was not patched: {why}")
+
+    def patch_once(self, rec, live, found, want):
         ops = [{"op": "test", "path": "/metadata/uid", "value": rec["uid"]}]
         if found != ABSENT:
             ops.append({"op": "test", "path": rec["pointer"], "value": found["value"]})
-        ops.append({"op": "remove", "path": rec["pointer"]} if want == ABSENT
-                   else {"op": "add", "path": rec["pointer"], "value": want["value"]})
+        else:
+            # JSON Patch cannot test that a field is absent, and add would replace one that has just appeared.
+            ops.append({"op": "test", "path": "/metadata/resourceVersion", "value": live["metadata"]["resourceVersion"]})
+        if want == ABSENT:
+            ops.append({"op": "remove", "path": rec["pointer"]})
+        else:
+            path, value = rec["pointer"], want["value"]
+            # The API server drops a map its last key left, so a parent that is gone is added with the value in it.
+            while (up := path.rsplit("/", 1))[0] and lookup(live, up[0]) == ABSENT:
+                path, value = up[0], {up[1].replace("~1", "/").replace("~0", "~"): value}
+            ops.append({"op": "add", "path": path, "value": value})
         where = [] if rec["ns"] == "-" else ["-n", rec["ns"]]
         # On stdin, because a value can be a gateway key and arguments are readable by every process on this host.
         r = self.kubectl(*where, "patch", rec["kind"], rec["name"], "--type", "json", "--patch-file", "/dev/stdin",
                          stdin=json.dumps(ops))
-        if r.returncode == 0:
-            return
-        live = self.get(rec["kind"], rec["ns"], rec["name"])
-        if live is None or live["metadata"]["uid"] != rec["uid"] or lookup(live, rec["pointer"]) != want:
-            raise Refused(f"{tag}: {rec['kind']} {rec['name']} was not patched: {r.stderr.strip()[:300]}")
+        return None if r.returncode == 0 else r.stderr.strip()[:300]
 
     # -- undoing them -----------------------------------------------------------------------------------------------
 
@@ -213,7 +237,7 @@ class Changes:
                 if now != rec["found"]:
                     if now not in rec["ours"]:
                         raise Refused(f"{tag}: {rec['kind']} {rec['name']} was changed by someone else since; left as it is")
-                    self.patch(tag, rec, now, rec["found"])
+                    self.patch(tag, rec, live, rec["found"])
         # Gone once undone: what is left in the directory is what is left in the cluster, and a key does not stay on disk.
         os.remove(self.path(tag))
 

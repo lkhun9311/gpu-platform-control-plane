@@ -21,6 +21,7 @@ ns = "-"
 if args[0] == "-n":
     ns = args[1]; del args[:2]
 verb = args[0]
+def version(o): o["metadata"]["resourceVersion"] = str(int(o["metadata"].get("resourceVersion", 0)) + 1)
 if verb == fault.split("+")[0] and fault.endswith("+refuse"):
     sys.exit("Error from server: " + verb)
 def key(o): return "/".join([o["kind"], o["metadata"].get("namespace") or "-", o["metadata"]["name"]])
@@ -39,6 +40,8 @@ elif verb == "get":
 elif verb == "patch":
     o = store["/".join([args[1], ns, args[2]])]
     if fault == "patch+swap": o["metadata"]["uid"] = "u-swapped"
+    if fault == "patch+theirs" and "n" not in o.get("spec", {}): o["spec"]["n"] = "theirs"; version(o); save()
+    if fault == "patch+status" and not o.get("moved"): o["moved"] = True; version(o); save()
     for op in json.load(sys.stdin):
         *up, last = op["path"].split("/")[1:]
         at = o
@@ -47,7 +50,7 @@ elif verb == "patch":
             if at.get(last) != op["value"]: sys.exit("the server rejected our request: test failed")
         elif op["op"] == "remove": del at[last]
         else: at[last] = op["value"]
-    save()
+    version(o); save()
     if fault == "patch+lost": sys.exit("Unable to connect to the server: timeout")
 elif verb == "delete":
     kinds = {"namespaces": "Namespace", "configmaps": "ConfigMap"}
@@ -104,7 +107,7 @@ class Changes(unittest.TestCase):
 
     def dep(self, n=1, uid="u-dep"):
         d = json.loads(json.dumps(self.DEP))
-        d["Deployment/s/op"]["metadata"]["uid"] = uid
+        d["Deployment/s/op"]["metadata"].update(uid=uid, resourceVersion="1")
         d["Deployment/s/op"]["spec"] = {} if n is None else {"n": n}
         return d
 
@@ -208,6 +211,26 @@ class Changes(unittest.TestCase):
         self.put(self.dep(1))
         self.refused("was not patched", *self.SET, "2", fault="patch+swap")
         self.assertEqual(self.n(), 1)
+
+    def test_a_value_that_appears_while_an_absent_one_is_being_set_is_kept(self):
+        self.put(self.dep(1))
+        self.ok(*self.SET, "absent")
+        self.refused("was not patched", "undo", "op", fault="patch+theirs")
+        self.assertEqual((self.n(), self.ok("tags").stdout.split()), ("theirs", ["op"]))
+
+    def test_a_value_whose_parent_went_with_it_comes_back(self):
+        self.put(self.dep(1))
+        self.ok(*self.SET, "absent")
+        s = self.store()
+        del s["Deployment/s/op"]["spec"]
+        self.put(s)
+        self.ok("undo", "op")
+        self.assertEqual(self.n(), 1)
+
+    def test_an_object_whose_status_moved_on_is_read_again(self):
+        self.put(self.dep(None))
+        self.ok(*self.SET, "2", fault="patch+status")
+        self.assertEqual(self.n(), 2)
 
     def test_a_journal_that_cannot_be_written_changes_nothing(self):
         self.put(self.dep(1))

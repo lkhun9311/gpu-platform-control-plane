@@ -229,7 +229,8 @@ It then changes the cluster only through `changes.py`, which writes each change 
 - What it changes, it changes one field at a time, and puts back only while the field still holds the run's own value.
   The GitOps engine is scaled to 0 and back, and is not deleted.
 - On a signal, a stop or the end, the same cleanup runs.
-  It writes zero to every card it injected, reads it back and waits for the taint to go before it takes the fault path away.
+  It writes zero over each value the run left, reads it back and waits for the taint to go before it takes the fault path away.
+  A reading the run did not write is reported and never overwritten.
 - What could not be undone is named in `CLEANUP-INCOMPLETE`, and the run then exits 1 even with a passing score.
 
 A repetition that would not fit before the deadline is not begun and is listed in `not-run.txt`.

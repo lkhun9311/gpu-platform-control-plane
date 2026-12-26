@@ -179,14 +179,13 @@ restored() {
   [[ -z "$(find "$OUT/$1/saved" -name 'change-*')" ]] || die "$1: the journal still holds changes"
   log "$1: the cluster is as it was before the run"
 }
-runner() {
-  env TARGET=kind CONTEXT="$CONTEXT" DEADLINE=$(($(date +%s) + 8 * 3600)) STUB_IMAGE=benchharness:$TAG CLIENT_IMAGE=failover-client:$TAG \
-    CTRL_WINDOW="${CTRL_WINDOW:-120}" "$@"
-}
+# An array and not a function, so the runner started in the background is the very process the signal is sent to.
+RUN=(env TARGET=kind CONTEXT="$CONTEXT" DEADLINE=$(($(date +%s) + 8 * 3600)) STUB_IMAGE="benchharness:$TAG" CLIENT_IMAGE="failover-client:$TAG"
+  CTRL_WINDOW="${CTRL_WINDOW:-120}")
 snapshot "$OUT/before.txt" || die "snapshot"
 
 log "a run stopped by a signal while its fault is on"
-runner ARMS=E1 bash hack/serving-failover/run.sh "$OUT/interrupted" >>"$LOG" 2>&1 &
+"${RUN[@]}" ARMS=E1 bash hack/serving-failover/run.sh "$OUT/interrupted" >>"$LOG" 2>&1 &
 RUNNER=$!
 for _ in $(seq 400); do
   grep -qs $'\t230\t79$' "$OUT/interrupted/saved/injections.tsv" && break
@@ -202,7 +201,7 @@ rc=$?
 restored interrupted
 
 log "the whole study"
-runner bash hack/serving-failover/run.sh "$OUT/run"
+"${RUN[@]}" bash hack/serving-failover/run.sh "$OUT/run"
 rc=$?
 restored run
 log "runner exit $rc; verdict: $(head -1 "$OUT/run/verdict.txt" 2>/dev/null || echo none)"

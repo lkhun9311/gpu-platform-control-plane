@@ -12,6 +12,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import load  # noqa: E402
 import score  # noqa: E402
 
 
@@ -95,6 +96,17 @@ class Load(unittest.TestCase):
 
     def test_calibration_keeps_what_the_engine_answers_right(self):
         self.assertEqual(self.load([["good", "4"], ["wrong", "4"], ["refuse", "4"], ["good", "9"]], "--calibrate"), [[["good", "4"]]])
+
+
+class Deadline(unittest.TestCase):
+    def test_an_answer_that_ended_past_the_deadline_is_late_though_the_timer_was_later(self):
+        for took, error in ((0.5, None), (1.5, "took 1.500 s, more than 1 s")):
+            got = []
+            out = load.Outcome(0, 0.0, 1, ["q", "4"], sink=got.append)
+            out.rec.update(sent=100.0, status=200, dones=1, finishes=1, tokens=1, text="4")
+            out.done_at = 100.0 + took
+            out.finish()
+            self.assertEqual((got[0]["error"], score.classify(got[0])), (error, "interrupted" if error else "complete"))
 
 
 class Watch(unittest.TestCase):

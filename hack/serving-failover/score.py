@@ -445,6 +445,8 @@ class Rep:
             self.load_covers(limit + SUSTAIN_S)
             raise Fail(f"P4 no {SUSTAIN_S:.0f} s without a failed request began within {RECOVER_BOUND_S:.0f} s")
         if start["sent"] > limit:
+            # A missing record may be a failure that is not known, so only a whole load says when the run began.
+            self.load_covers(start["sent"] + SUSTAIN_S)
             raise Fail(f"P4 sustained recovery began {start['sent'] - self.t0:.0f} s after the injection, more than {RECOVER_BOUND_S:.0f} s")
         self.returned()
         self.load_covers(self.end)

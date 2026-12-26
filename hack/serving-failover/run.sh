@@ -142,23 +142,25 @@ provenance_revision() {
 # Undoing what this run changed.
 
 # still_faulted: every card this run wrote a value into, unless zero was written back, read back, and its node reads clear.
+# It writes only over what this run left; a value that came later is reported and kept.
 # It goes by the nodes that were injected and not by the ones listed now, so a node that lost its label is not forgotten.
 # A node whose UID is gone took its host engine's memory, and the value in it, along.
 still_faulted() {
-  local node uid field value live end left="" ok
-  [[ -s "$SAVED/injections.tsv" ]] || return 0
+  local node uid field last live end left="" ok got
   end=$(($(date +%s) + 180))
-  while IFS=$'\t' read -r node uid field value; do
+  while IFS=$'\t' read -r node uid field last; do
     live=$(k get node "$node" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG") || { left+="$node (not read) "; continue; }
     [[ "$live" == "$uid" ]] || continue
     ok=""
     while :; do
-      if inject "$node" "$field" 0 >>"$LOG" 2>&1 && readback_is "$node" "$field" 0 && untainted "$node" 2>>"$LOG"; then ok=1; break; fi
+      [[ "$last" == 0 ]] || { inject "$node" "$field" 0 >>"$LOG" 2>&1 && last=0; }
+      got=$(readback "$node" "$field" 2>>"$LOG") || got=""
+      if [[ "$last" == 0 && "$got" == 0 ]] && untainted "$node" 2>>"$LOG"; then ok=1; break; fi
       (($(date +%s) < end)) || break
       sleep 3
     done
     [[ -n "$ok" ]] || left+="$node (field $field) "
-  done < <(cut -f1-3 "$SAVED/injections.tsv" | sort -u)
+  done < <(injected)
   echo "${left% }"
 }
 
@@ -267,12 +269,20 @@ inject() {
   local node=$1 field=$2 value=$3 pod uid
   pod=$(exporter_pod "$node") || return 1
   uid=$(node_uid "$node") || return 1
-  # Written first, so a run that dies in the call still has the card to clear.
-  printf '%s\t%s\t%s\t%s\n' "$node" "$uid" "$field" "$value" >>"$SAVED/injections.tsv" || return 1
+  # A value is written down before it is injected and a zero after, so a run that dies in either call has the card to clear.
+  [[ "$value" == 0 ]] || printf '%s\t%s\t%s\t%s\n' "$node" "$uid" "$field" "$value" >>"$SAVED/injections.tsv" || return 1
   case "$MODE" in
     fake) echo '{}' | k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$FAULT_OFFSET_S" -f - ;;
     dcgm) k -n "$SYS" exec "$pod" -c hostengine -- dcgmi test --inject --gpuid 0 -f "$field" -v "$value" --offset "$FAULT_OFFSET_S" ;;
-  esac
+  esac || return 1
+  [[ "$value" != 0 ]] || printf '%s\t%s\t%s\t0\n' "$node" "$uid" "$field" >>"$SAVED/injections.tsv"
+}
+# injected [pending]: "node uid field last" of every card and field this run wrote to; with pending, those whose last value
+# was not zero, which are the only ones the run may clear: any other reading on a card is not this run's.
+injected() {
+  [[ -s "$SAVED/injections.tsv" ]] || return 0
+  awk -F'\t' -v want="${1:-}" '{last[$1 "\t" $2 "\t" $3] = $4}
+    END {for (k in last) if (want == "" || last[k] != 0) print k "\t" last[k]}' "$SAVED/injections.tsv" | sort
 }
 readback() {
   local node=$1 field=$2 pod out
@@ -508,6 +518,8 @@ prepare() {
   set_rollout Recreate "$ENGINE_START_WAIT_S" || stop "$WHY"
   # Either node can receive a fault, so a benign round trip on both proves the injection works before a repetition needs it.
   for n in "${NODES[@]}"; do
+    # Asked again, because the engine took minutes to start and a real reading may have come since.
+    never_faulted "$n" || stop "$WHY"
     inject "$n" "$FIELD_SBE" 1 >>"$LOG" 2>&1 || stop "the benign preflight injection failed on $n"
     wait_until "$CLEAR_WAIT_S" readback_is "$n" "$FIELD_SBE" 1 || stop "the benign preflight value was not read back on $n"
     for key in "$FIELD_SBE" "$FIELD_XID"; do inject "$n" "$key" 0 >>"$LOG" 2>&1 || stop "write zero to field $key of $n"; done
@@ -870,12 +882,12 @@ print(json.dumps({"ok": phase == "Succeeded" and want in open(log).read(), "phas
 
 # end_rep: a repetition that stopped early leaves its watches, its load and possibly its fault, which the next would inherit.
 end_rep() {
-  local n field
+  local node uid field
   stop_watches
   [[ -z "$LOAD_PID" ]] || { kill_load; kill "$LOAD_PID" 2>/dev/null; LOAD_PID=""; }
-  for n in "${NODES[@]}"; do
-    for field in "$FIELD_XID" "$FIELD_SBE"; do readback_is "$n" "$field" 0 2>>"$LOG" || inject "$n" "$field" 0 >>"$LOG" 2>&1; done
-  done
+  while IFS=$'\t' read -r node uid field _; do
+    [[ "$(k get node "$node" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>>"$LOG")" != "$uid" ]] || inject "$node" "$field" 0 >>"$LOG" 2>&1
+  done < <(injected pending)
 }
 
 run_study() {

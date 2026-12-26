@@ -224,6 +224,12 @@ echo checked
         self.assertEqual(self.bash(body + 'rm -r "$SAVED"\ninject gpu-a 230 79').returncode, 1)
         self.assertEqual(self.calls(), [])
 
+    def test_a_card_is_the_runs_to_clear_until_a_zero_was_accepted(self):
+        body = SESSION + "exporter_pod() { echo pod; }\nk() { [[ -z \"$FAIL\" ]]; }\n"
+        r = self.bash(body + "FAIL=\ninject gpu-a 230 79; inject gpu-b 310 0; FAIL=1; inject gpu-a 230 0; injected pending; "
+                      "FAIL=; inject gpu-a 230 0; echo -; injected pending; echo -; injected")
+        self.assertEqual(r.stdout, "gpu-a\tn-a\t230\t79\n-\n-\ngpu-a\tn-a\t230\t0\ngpu-b\tn-b\t310\t0\n", r.stderr)
+
     def test_the_operator_keeps_its_own_flags_and_one_recovery_switch(self):
         for want in ("yes", "no"):
             self.out = os.path.join(self.tmp, want)
@@ -304,24 +310,29 @@ exit {rc}""")
         # The operator keeps the rights it needs for as long as it runs with the fault path on.
         self.assertIn("rbac", self.read("CLEANUP-INCOMPLETE"))
 
-    def faulted(self, body):
-        r = self.bash(SESSION + """printf 'gpu-a\\tn-a\\t230\\t79\\ngpu-a\\tn-a\\t230\\t0\\n' >"$SAVED/injections.tsv"
+    def faulted(self, body, last=79):
+        r = self.bash(SESSION + f"""printf 'gpu-a\\tn-a\\t230\\t{last}\\n' >"$SAVED/injections.tsv"
+""" + """
 date() { if [[ "$*" == +%s ]]; then echo $((SECONDS * 100)); else command date "$@"; fi; }
 sleep() { command sleep 1; }
 k() { echo n-a; }
-inject() { return 0; }
-readback_is() { return 0; }
+inject() { echo "$*" >>"$OUT/wrote"; }
+readback() { echo 0; }
 untainted() { return 0; }
 """ + body + "\nstill_faulted")
         return r.stdout.strip()
 
     def test_a_card_counts_as_cleared_only_when_zero_was_accepted_read_and_its_node_is_clear(self):
-        for i, (body, want) in enumerate((("", ""), ("inject() { return 1; }", "gpu-a (field 230)"), ("readback_is() { return 1; }", "gpu-a (field 230)"),
+        for i, (body, want) in enumerate((("", ""), ("inject() { return 1; }", "gpu-a (field 230)"), ("readback() { return 1; }", "gpu-a (field 230)"),
                                           ("untainted() { return 1; }", "gpu-a (field 230)"), ("k() { return 1; }", "gpu-a (not read)"),
                                           # The node that held the value is gone, and the value was in its memory.
                                           ("k() { echo n-new; }\ninject() { return 1; }", ""))):
             self.out = os.path.join(self.tmp, f"f{i}")
             self.assertEqual(self.faulted(body), want, body)
+
+    def test_a_reading_that_came_after_the_run_cleared_its_own_is_reported_and_kept(self):
+        self.assertEqual(self.faulted("readback() { echo 48; }", last=0), "gpu-a (field 230)")
+        self.assertEqual(self.read("wrote"), "")
 
     def test_a_node_that_could_not_be_read_is_not_clear(self):
         taint = "platform.lkhun9311.github.io/gpu-fault"
@@ -422,8 +433,11 @@ echo '[]' >"$OUT/questions.json"
             self.assertEqual((m["complete"], m["stopped"]), (False, "the client's clock could not be read"))
         self.assertEqual(len(self.read("rep-stops.txt").splitlines()), 2)
 
-    def test_end_rep_clears_what_a_stopped_repetition_left(self):
-        self.bash(self.STUBS + 'echo 79 >"$OUT/gpu-a.230"\nend_rep')
+    def test_end_rep_clears_what_a_stopped_repetition_left_and_nothing_else(self):
+        self.bash(self.STUBS + """k() { [[ "$*" == *gpu-a* ]] && echo n-a || echo n-new; }
+printf '%s\\tn-%s\\t%s\\t%s\\n' gpu-a a 230 79 gpu-a a 310 1 gpu-a a 310 0 gpu-b b 230 79 >"$SAVED/injections.tsv"
+echo 79 >"$OUT/gpu-a.230"; echo 48 >"$OUT/gpu-b.230"; echo 5 >"$OUT/gpu-a.310"
+end_rep""")
         self.assertEqual([x for x in self.trace() if x.startswith("inject")], ["inject gpu-a 230 0"])
 
     def test_a_repetition_that_does_not_fit_is_not_begun(self):

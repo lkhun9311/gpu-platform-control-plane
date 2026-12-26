@@ -240,6 +240,14 @@ class ScoreTest(unittest.TestCase):
             f.load = load_rows(T0 - 40, T0 + 1080, lambda t: t > T0 + 1.9)
         self.rule("E1", b, "FAIL", "P4")
 
+    def test_p4_a_missing_record_is_not_a_late_recovery(self):
+        def b(f):
+            f.end = f.meta["t_window_end"] = T0 + 1050
+            f.meta["t_clear0"] = f.end + 1
+            f.load = load_rows(T0 - 40, T0 + 1100, lambda t: T0 + 1.9 < t < T0 + 910)
+        self.rule("E1", b, "FAIL", "P4")
+        self.rule("E1", lambda f: (b(f), f.load.pop(1000)), "INVALID", "V3")
+
     def test_p4_a_load_that_stopped_before_the_handoff_shows_nothing(self):
         self.rule("E1", lambda f: f.stop_load(T0 + 2), "INVALID", "V3")
         self.rule("S1", lambda f: f.stop_load(T0 + 60), "INVALID", "V3")

@@ -74,9 +74,12 @@ class Outcome:
             if self.done.is_set():
                 return
             rec = dict(self.rec, ids=list(self.rec["ids"]))
-            # What happens to the connection after the answer's own end marker does not take the answer back.
+            # What happens to the connection after the answer's own end marker does not take the answer back, but an
+            # answer that ended past the deadline is late even when the timer that should have said so was later still.
             if self.done_at is None:
                 rec["error"] = error
+            elif self.done_at - rec["sent"] > self.timeout_s:
+                rec["error"] = f"took {self.done_at - rec['sent']:.3f} s, more than {self.timeout_s} s"
             rec["end"] = self.done_at or time.time()
             self.sink(rec)
             self.done.set()
