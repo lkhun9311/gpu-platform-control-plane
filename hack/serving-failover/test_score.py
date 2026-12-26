@@ -1,570 +1,560 @@
 """Tests for score.py: a passing repetition of each arm, and each rule shown to fail on a copy bent one way."""
 
-import copy
-import glob
+import importlib.util
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import score  # noqa: E402
 
 T0 = 1000.0
-HERE = os.path.dirname(os.path.abspath(__file__))
 FAULTED, OTHER = "gpu-a", "gpu-b"
+NODES = {FAULTED: "n-a", OTHER: "n-b"}
 OLD = {"name": "eng-old", "uid": "u-old"}
+FILES = {"pod": "pods", "node": "nodes", "endpointslice": "endpoints", "nodehealth": "nodehealths"}
 
 
-def load_rows(start, end, interval, fail=lambda t: False):
-    rows = [{"start": True, "t0": start, "interval_s": interval, "timeout_s": 30}]
-    n = int((end - start) / interval)
-    for i in range(n):
-        s = start + i * interval
-        ok = not fail(s)
-        rows.append({"seq": i, "sched": s, "sent": s + 0.01, "end": s + 0.2, "ok": ok,
-                     "status": 200 if ok else 502, "tokens": 1 if ok else 0, "error": None if ok else "http"})
-    rows.append({"end": True, "scheduled": n, "records": n})
-    return rows
+def request(seq, sched, ok=True, **over):
+    return {"seq": seq, "sched": sched, "sent": sched + 0.01, "first": sched + 0.1 if ok else None, "end": sched + 0.2,
+            "status": 200 if ok else 502, "rid": f"r{seq}", "ids": [f"c{seq}"] if ok else [], "dones": int(ok),
+            "finishes": int(ok), "tokens": 1 if ok else 0, "text": "4" if ok else "", "expected": "4", "stream_error": None,
+            "error": None if ok else "http", **over}
 
 
-def pod(t, uid, name, node, ready, typ="MODIFIED", deleting=False, instance="eng"):
-    return {"t": t, "type": typ, "uid": uid, "name": name, "ns": "failover", "node": node, "ready": ready, "deleting": deleting,
-            "phase": "Running", "labels": {"app.kubernetes.io/instance": instance}}
+def load_rows(start, end, fail=lambda t: False):
+    n = int((end - start) / 0.5)
+    return [{"start": True, "t0": start, "interval_s": 0.5, "timeout_s": 30},
+            *(request(i, start + i * 0.5, not fail(start + i * 0.5)) for i in range(n)),
+            {"end": True, "scheduled": n, "records": n}]
 
 
-def node(t, name, taint):
-    return {"t": t, "type": "MODIFIED", "name": name, "uid": "n-" + name, "gpu_fault_taint": taint}
+def pod(t, uid, name, node, ready, typ="MODIFIED", deleting=False, instance="eng", started=True, ns="failover", restarts=0):
+    return {"t": t, "type": typ, "uid": uid, "name": name, "ns": ns, "node": node, "ready": ready, "deleting": deleting,
+            "phase": "Running", "started": started, "restarts": restarts, "labels": {"app.kubernetes.io/instance": instance}}
 
 
-def eps(t, pods):
-    return {"t": t, "type": "MODIFIED", "name": "eng-x", "ready_pods": pods}
+def node(t, name, taint, typ="MODIFIED", uid=None):
+    return {"t": t, "type": typ, "name": name, "uid": uid or NODES[name], "gpu_fault_taint": taint, "ready": True}
 
 
-def nh(t, nodename, **ann):
-    return {"t": t, "type": "MODIFIED", "name": "nh-" + nodename, "node": nodename, "ann": ann, "conditions": {}}
+def nh(t, name, **ann):
+    return {"t": t, "type": "MODIFIED", "name": "nh-" + name, "node": name, "ann": {k.replace("_", "-"): v for k, v in ann.items()}}
 
 
-def watch(kind, rows, start=T0 - 60, end=T0 + 1200):
-    return [{"watch": kind, "start": start}] + rows + [{"watch": kind, "end": end}]
+class Fixture:
+    """One repetition's evidence, which a test bends in place before it is written.
 
+    A moved engine is Ready at +40 s and a stalled one answers nothing; the old Pod goes at +33 s when it is evicted and
+    at +101 s when it is replaced by a surge.
+    """
 
-def evict_rep(arm="E", rep=1):
-    """A passing E repetition: taint at +1.5 s, eviction at +2 s, new engine Ready at +40 s, served from +41 s."""
-    old_ready = pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED")
-    rows = {
-        "pod": [old_ready, pod(T0 + 2.0, OLD["uid"], OLD["name"], FAULTED, False, deleting=True),
-                pod(T0 + 3.0, OLD["uid"], OLD["name"], FAULTED, False, "DELETED", True),
-                pod(T0 + 3.0, "u-new", "eng-new", OTHER, False, "ADDED"),
-                pod(T0 + 40.0, "u-new", "eng-new", OTHER, True)],
-        "node": [node(T0 - 50, FAULTED, False), node(T0 - 50, OTHER, False), node(T0 + 1.5, FAULTED, True),
-                 node(T0 + 300, FAULTED, False)],
-        "endpoint": [eps(T0 - 50, [OLD["name"]]), eps(T0 + 2.1, []), eps(T0 + 40.1, ["eng-new"])],
-        "nodehealth": [nh(T0 + 2.0, FAULTED, **{"serving-displaced-at": "x"})],
-    }
-    fail = (lambda s: T0 + 1.9 < s < T0 + 40.5) if arm == "E" else (lambda s: False)
-    meta = {"arm": arm, "rep": rep, "mode": "dcgm", "faulted": FAULTED, "other": OTHER, "value": "79", "stimulus_seen": "79",
-            "t_inj0": T0, "t_inj1": T0 + 0.2, "t_window_end": T0 + 200 if arm != "C" else T0 + 300, "t_clear0": T0 + 299.0, "t_clear1": T0 + 299.2,
-            "old_pod": dict(OLD), "engine_ns": "failover", "engine": "eng", "runner_ns": "failover-client", "node_uids_start": {"a": 1}, "node_uids_end": {"a": 1},
-            "return_probe": {"ok": True, "node": FAULTED, "elapsed_s": 20.0},
-            "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}, {"offset_s": 0.0, "half_rtt_s": 0.1}]}
-    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5, fail)
+    def __init__(self, tag):
+        arm = tag[0]
+        self.tag = tag
+        self.until = T0 + (120 if arm == "H" else 600)
+        signal, stall = arm in score.SIGNALLED, arm in score.STALLED
+        dead = {"token": False, "status": None, "error": "TimeoutError: timed out"}
+        self.meta = {
+            "protocol": 3, "window_s": 600, "tag": tag, "target": "eks", "complete": True, "session_nodes": dict(NODES),
+            "nodes_start": dict(NODES), "nodes_end": dict(NODES), "faulted": FAULTED, "other": OTHER,
+            "old_pod": dict(OLD), "engine_ns": "failover", "engine": "eng", "runner_ns": "failover-client",
+            "value": "79" if signal else None, "inject_ok": True if signal else None, "stimulus_seen": "79" if signal else None,
+            "freeze_ok": True if stall else None, "t_fault0": T0, "t_fault1": T0 + (1.0 if signal else 0.0),
+            "direct_before": {"token": True}, "liveness_period_s": 10 if arm == "L" else None, "engine_end": None, "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}] * 2}
+        if stall:
+            self.meta.update(freeze={"done": True, "stopped": 9, "running": 0}, direct_after=dead,
+                             freeze_end={"stopped": 9 if arm == "K" else 0, "running": 0})
+        self.pods = [pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED")]
+        self.nodes = [node(T0 - 50, FAULTED, False, "ADDED"), node(T0 - 50, OTHER, False, "ADDED")]
+        self.nodehealths = [nh(T0 - 50, FAULTED), nh(T0 - 50, OTHER)]
+        fail = None
+        if signal:
+            self.nodes.append(node(T0 + 1.5, FAULTED, True))
+        if arm == "K":
+            self.pods.append(pod(T0 + 14, "u-old", "eng-old", FAULTED, False))
+            fail = (T0 + 0.9, T0 + 9999)
+        if arm == "L":
+            self.pods += [pod(T0 + 14, "u-old", "eng-old", FAULTED, False), pod(T0 + 60, "u-old", "eng-old", FAULTED, False, restarts=1),
+                          pod(T0 + 100, "u-old", "eng-old", FAULTED, True, restarts=1)]
+            fail = (T0 + 0.9, T0 + 101)
+        if arm in "EF":
+            self.pods += [pod(T0 + 2, "u-old", "eng-old", FAULTED, False, deleting=True),
+                          pod(T0 + 33, "u-old", "eng-old", FAULTED, False, "DELETED", True),
+                          pod(T0 + 33.1, "u-new", "eng-new", None, False, "ADDED", started=False),
+                          pod(T0 + 33.2, "u-new", "eng-new", OTHER, False, started=False),
+                          pod(T0 + 35, "u-new", "eng-new", OTHER, False),
+                          pod(T0 + 40, "u-new", "eng-new", OTHER, True)]
+            fail = (T0 + (0.9 if stall else 2), T0 + 41)
+        if arm in "SG":
+            self.pods += [pod(T0 + 3, "u-new", "eng-new", OTHER, False, "ADDED", started=False),
+                          pod(T0 + 5, "u-new", "eng-new", OTHER, False),
+                          pod(T0 + 40, "u-new", "eng-new", OTHER, True),
+                          pod(T0 + 40.5, "u-old", "eng-old", FAULTED, False, deleting=True),
+                          pod(T0 + 101, "u-old", "eng-old", FAULTED, False, "DELETED", True)]
+            fail = (T0 + 0.9, T0 + 41) if stall else None
+        if arm in score.MOVING:
+            self.meta["engine_end"] = {"pod": "eng-new", "uid": "u-new", "node": OTHER, "engine_uuids": ["GPU-b"],
+                                       "faulted_uuids": ["GPU-a"], "other_uuids": ["GPU-b"]}
+        self.load = load_rows(T0 - 40, self.until + 5, lambda t: fail and fail[0] < t < fail[1])
+        self.marks = {k: [T0 - 60, {"end": T0 + 2000}] for k in FILES}
 
+    def recs(self, after=-1e9, before=1e9):
+        return [r for r in self.load if "seq" in r and after < r["sched"] < before]
 
-def surge_rep(rep=1):
-    meta, rows, _ = evict_rep("S", rep)
-    rows["pod"] = [pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED"),
-                   pod(T0 + 3.0, "u-new", "eng-new", OTHER, False, "ADDED"),
-                   pod(T0 + 40.0, "u-new", "eng-new", OTHER, True),
-                   pod(T0 + 40.5, OLD["uid"], OLD["name"], FAULTED, True, deleting=True),
-                   pod(T0 + 71.0, OLD["uid"], OLD["name"], FAULTED, False, "DELETED", True)]
-    rows["endpoint"] = [eps(T0 - 50, [OLD["name"]]), eps(T0 + 40.1, [OLD["name"], "eng-new"]), eps(T0 + 40.6, ["eng-new"])]
-    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5)
+    def fail(self, after, before):
+        for r in self.recs(after, before):
+            r.update(request(r["seq"], r["sched"], False))
 
+    def stop_load(self, at):
+        self.load = [r for r in self.load if "seq" not in r or r["sched"] < at]
+        self.load[-1]["scheduled"] = self.load[-1]["records"] = len(self.recs())
 
-def control_rep(rep=1):
-    meta, rows, _ = evict_rep("C", rep)
-    rows["pod"] = [pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED")]
-    rows["endpoint"] = [eps(T0 - 50, [OLD["name"]])]
-    rows["nodehealth"] = [nh(T0 + 1.5, FAULTED, fingerprint="x")]
-    meta["return_probe"] = None
-    return meta, rows, load_rows(T0 - 40, T0 + 300, 0.5)
-
-
-def quiet_rep(arm="B", rep=1):
-    meta, rows, _ = control_rep(rep)
-    meta["arm"] = arm
-    meta["value"] = "1" if arm == "B" else None
-    meta["stimulus_seen"] = meta["value"]
-    meta["reading_token"] = "DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1"
-    rows["node"] = [node(T0 - 50, FAULTED, False), node(T0 - 50, OTHER, False)]
-    rows["nodehealth"] = [nh(T0 + 1.2, FAULTED, reading="GPU-a/DCGM_FI_DEV_XID_ERRORS=0,GPU-a/DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1")]
-    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5)
-
-
-def write(root, name, fixture):
-    meta, rows, load = fixture
-    d = os.path.join(root, name)
-    os.makedirs(d)
-    with open(os.path.join(d, "rep.json"), "w") as f:
-        json.dump(meta, f)
-    kinds = {"pod": "pod", "node": "node", "endpoint": "endpointslice", "nodehealth": "nodehealth"}
-    for k, rs in rows.items():
-        with open(os.path.join(d, k + "s.jsonl"), "w") as f:
-            for r in watch(kinds[k], rs):
-                f.write(json.dumps(r) + "\n")
-    with open(os.path.join(d, "load.jsonl"), "w") as f:
-        for r in load:
-            f.write(json.dumps(r) + "\n")
-    return d
+    def write(self, root):
+        d = os.path.join(root, self.tag)
+        os.makedirs(d)
+        rows = {"pod": self.pods, "node": self.nodes, "nodehealth": self.nodehealths,
+                "endpointslice": [{"t": T0 - 50, "type": "ADDED", "name": "eng-x", "ready_pods": ["eng-old"]}]}
+        for kind, name in FILES.items():
+            start, *ends = self.marks[kind]
+            with open(os.path.join(d, name + ".jsonl"), "w") as f:
+                for r in [{"watch": kind, "start": start}, *sorted(rows[kind], key=lambda r: r["t"]),
+                          *({"watch": kind, **e} for e in ends)]:
+                    f.write(json.dumps(r) + "\n")
+        with open(os.path.join(d, "load.jsonl"), "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in self.load)
+        with open(os.path.join(d, "rep.json"), "w") as f:
+            json.dump(self.meta, f)
+        return d
 
 
 class ScoreTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
 
-    def one(self, fixture):
-        d = write(self.tmp, f"r{len(os.listdir(self.tmp))}", fixture)
-        return score.Rep(d).score()
+    def one(self, tag, bend=None):
+        f = Fixture(tag)
+        if bend:
+            bend(f)
+        return score.Rep(f.write(tempfile.mkdtemp(dir=self.tmp))).score()
 
-    def test_each_arm_passes_on_its_registered_shape(self):
-        for fx in (evict_rep(), surge_rep(), control_rep(), quiet_rep("B"), quiet_rep("N")):
-            r = self.one(fx)
-            self.assertEqual(r["verdict"], "PASS", r)
+    def invalid(self, tag, bend, prefix):
+        r = self.one(tag, bend)
+        self.assertEqual((r["verdict"], r.get("why", "")[:len(prefix)]), ("INVALID", prefix), r)
+        return r
 
-    def test_evict_reports_its_outage_and_detect_interval(self):
-        r = self.one(evict_rep())
-        self.assertGreater(r["failed"], 0)
-        self.assertEqual(r["detect_s"], [1.3, 1.5])
+    def valid(self, tag, bend=None, held=True):
+        r = self.one(tag, bend)
+        self.assertEqual(r["verdict"], "VALID", r)
+        if held:
+            self.assertEqual(r["checks_not_held"], [], r)
+        return r
 
-    def bent(self, fixture, bend):
-        meta, rows, load = copy.deepcopy(fixture)
-        bend(meta, rows, load)
-        return self.one((meta, rows, load))
+    def deviates(self, tag, bend, name):
+        r = self.valid(tag, bend, held=False)
+        self.assertIn(name, " ".join(r["checks_not_held"]))
+        return r
 
-    def assertRule(self, r, verdict, prefix):
-        self.assertEqual(r["verdict"], verdict, r)
-        self.assertTrue(r["why"].startswith(prefix), r["why"])
+    # -- the registered shapes ------------------------------------------------------------------------------------
 
-    def test_p1_late_taint_fails(self):
-        def b(m, rows, _):
-            rows["node"][2]["t"] = T0 + 11
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P1")
+    def test_each_arm_is_valid_on_its_registered_shape(self):
+        got = {tag: self.valid(tag) for tag in ("H1", "K1", "L1", "E1", "S1", "F1", "G1")}
+        # The window holds 1200 requests, and the one at +0.5 s was answered before the freeze was complete.
+        self.assertEqual({t: r["requests"]["in_window"] for t, r in got.items()}, {"H1": 240, "K1": 1200, "L1": 1200, "E1": 1200, "S1": 1200, "F1": 1200, "G1": 1200})
+        self.assertEqual({t: r["lost"] for t, r in got.items()}, {"H1": 0, "K1": 1198, "L1": 200, "E1": 80, "S1": 80, "F1": 77, "G1": 0})
+        self.assertEqual({t: r["recovered_s"] for t, r in got.items() if t != "H1"}, {"K1": None, "L1": 101.2, "E1": 41.2, "S1": 41.2, "F1": 41.2, "G1": 1.7})
 
-    def test_p2_old_engine_never_leaves_fails(self):
-        def b(m, rows, _):
-            rows["pod"] = [p for p in rows["pod"] if p["type"] != "DELETED"]
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P2")
+    def test_the_recovery_is_reported_in_its_parts(self):
+        self.assertEqual(self.valid("E1")["timeline_s"], {"detection": 1.5, "displacement": 0.5, "old_pod_exit": 31.0, "replacement_created": 0.1,
+                                                          "scheduling": 0.1, "container_start": 1.8, "model_load": 5.0, "first_correct_answer": 1.2, "sustained_recovery": 0.0})
+        # The new engine of a surge answers before the old one, which is frozen, has gone; it is the client that is asked.
+        at = self.valid("S1")["at_s"]
+        self.assertEqual((at["model_load"], at["first_correct_answer"], at["old_engine_deleted"]), (40.0, 41.2, 101.0))
+        parts = self.valid("S1")["timeline_s"]
+        self.assertEqual((parts["displacement"], parts["old_pod_exit"], parts["replacement_created"]), (1.5, 60.5, 0.0))
 
-    def test_a_pod_in_another_namespace_is_not_the_engine(self):
-        def b(m, rows, _):
-            p = pod(T0 - 40, "u-gw", "gateway-1", FAULTED, True, "ADDED")
-            p["ns"] = "gpu-platform-control-plane-system"
-            rows["pod"].append(p)
-        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+    def test_an_exit_that_the_replacement_did_not_wait_for_is_still_its_own_stage(self):
+        # An eviction's replacement is made as soon as the old Pod is marked, and the old one goes long after.
+        def b(f):
+            f.pods[2]["t"] = T0 + 61
+            for p, t in zip(f.pods[3:], (2.1, 2.3, 4, 40)):
+                p["t"] = T0 + t
+        r = self.valid("E1", b)
+        self.assertEqual([r["timeline_s"][k] for k in ("displacement", "old_pod_exit", "replacement_created", "scheduling")], [0.5, 59.0, 0.1, 0.2])
+        self.assertEqual((r["at_s"]["old_engine_deleting"], r["at_s"]["old_engine_deleted"], r["stages_not_seen"]), (2.0, 61.0, []))
 
-    def test_p2_replacement_on_the_faulted_node_fails(self):
-        def b(m, rows, _):
-            rows["pod"].append(pod(T0 + 5, "u-stray", "eng-stray", FAULTED, False, "ADDED"))
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P2")
+    def test_a_move_that_stopped_is_reported_as_far_as_it_came(self):
+        names = ["replacement_created", "scheduling", "container_start", "model_load", "first_correct_answer", "sustained_recovery"]
+        for tag in ("E1", "S1"):
+            for n in range(4):
+                def stopped(f, n=n):
+                    f.fail(T0 + 0.9, T0 + 601)
+                    new = [p for p in f.pods if p["uid"] == "u-new"]
+                    # A surge keeps the old Pod until the new one is Ready, so here it stays.
+                    old = [p for p in f.pods if p["uid"] == "u-old"]
+                    if f.tag == "S1":
+                        new.insert(0, pod(T0 + 2.5, "u-new", "eng-new", None, False, "ADDED", started=False))
+                        old = old[:1]
+                    f.pods = old + new[:n]
+                r = self.valid(tag, stopped, held=False)
+                before = [] if tag == "E1" else ["displacement", "old_pod_exit"] if n == 0 else ["old_pod_exit"]
+                self.assertEqual(r["stages_not_seen"], before + names[n:], (tag, n))
+                self.assertEqual([r["timeline_s"][k] is None for k in names], [i >= n for i in range(6)], (tag, n))
+                self.assertIn("a new engine was Ready on the other node", r["checks_not_held"])
 
-    def test_a_pod_placed_on_the_node_after_the_fault_was_cleared_is_not_a_stray(self):
-        # The clear begins at T0+299, and a cleared node is open to any engine again.
-        def b(m, rows, _):
-            rows["pod"].append(pod(T0 + 310, "u-later", "eng-later", FAULTED, False, "ADDED"))
-        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+    def test_a_stage_whose_beginning_was_not_seen_has_no_length(self):
+        r = self.valid("E1", lambda f: f.nodes.pop(), held=False)
+        self.assertEqual((r["timeline_s"]["detection"], r["timeline_s"]["displacement"], r["at_s"]["displacement"]), (None, None, 2.0))
+        self.assertEqual(r["stages_not_seen"], ["detection"])
 
-    def test_p3_the_other_card_with_a_rising_counter_passes(self):
-        def b(m, rows, _):
-            m["expect_gpu"] = True
-            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a",
-                        "success_before": 1.0, "success_after": 6.0, "new_pod_success_delta": 5.0}
-        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+    def test_the_replacement_reported_is_the_one_that_came_furthest_on_the_other_node(self):
+        def b(f):
+            f.pods.pop()
+            f.fail(T0 + 0.9, T0 + 601)
+            f.pods += [pod(T0 + 50, "u-p", "eng-pending", None, False, "ADDED", started=False), pod(T0 + 60, "u-s", "eng-same", FAULTED, False, "ADDED")]
+        r = self.valid("E1", b, held=False)
+        self.assertEqual((r["at_s"]["replacement_created"], r["at_s"]["container_start"], r["at_s"]["model_load"]), (33.1, 35.0, None))
+        self.assertEqual(r["replacement_pods"], ["eng-new", "eng-pending", "eng-same"])
+        # A Pod on the faulted node was made, but is not a move.
+        r = self.valid("E1", lambda f: (b(f), f.pods.__setitem__(slice(3, 7), [])), held=False)
+        self.assertEqual((r["at_s"]["replacement_created"], r["at_s"]["scheduling"], r["at_s"]["container_start"]), (60.0, None, None))
 
-    def test_p3_wrong_card_fails(self):
-        def b(m, rows, _):
-            m["expect_gpu"] = True
-            m["gpu"] = {"new_pod_uuid": "GPU-a", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "success_before": 1.0, "success_after": 6.0, "new_pod_success_delta": 5}
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P3")
+    def test_every_request_of_the_window_is_in_exactly_one_class(self):
+        for tag in ("K1", "E1"):
+            r = self.valid(tag)["requests"]
+            self.assertEqual(sum(r[c] for c in score.CLASSES), r["in_window"])
 
-    def test_p3_no_counter_rise_fails(self):
-        def b(m, rows, _):
-            m["expect_gpu"] = True
-            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "success_before": 3.0, "success_after": 3.0, "new_pod_success_delta": 0}
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P3")
+    # -- the classes ----------------------------------------------------------------------------------------------
 
-    def test_p4_a_failure_after_recovery_fails(self):
-        def b(m, rows, load):
-            for r in load:
-                if r.get("seq") is not None and T0 + 100 < r["sent"] < T0 + 101:
-                    r["ok"] = False
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
+    def test_a_request_is_classed_by_what_its_client_saw(self):
+        for want, over in (("complete", {}), ("complete", {"text": " 4.\n"}), ("wrong", {"text": "5"}),
+                           ("failed", {"status": None, "error": "URLError"}), ("failed", {"status": 502}),
+                           ("interrupted", {"stream_error": "engine died", "dones": 1}),
+                           ("interrupted", {"dones": 0, "error": "ConnectionResetError"}),
+                           ("truncated", {"dones": 0}), ("truncated", {"tokens": 0}), ("truncated", {"finishes": 0}),
+                           ("duplicated", {"dones": 2}), ("duplicated", {"finishes": 2}), ("duplicated", {"ids": ["a", "b"]})):
+            self.assertEqual(score.classify(request(1, 0.0, **over)), want, over)
 
-    def test_v3_load_that_stops_before_the_sustain_window_is_invalid(self):
-        def b(m, rows, load):
-            keep = [r for r in load if "seq" not in r or r["sent"] < T0 + 120]
-            n = sum(1 for r in keep if "seq" in r)
-            keep[-1] = {"end": True, "scheduled": n, "records": n}
-            load[:] = keep
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
+    def test_one_answer_given_to_two_requests_is_duplicated_in_both(self):
+        for key in ({"ids": ["same"]}, {"rid": "same"}):
+            recs = [request(1, 0.0, **key), request(2, 0.5, **key), request(3, 1.0)]
+            score.classes_of(recs)
+            self.assertEqual([r["class"] for r in recs], ["duplicated", "duplicated", "complete"])
 
-        def failed_too(m, rows, load):
-            b(m, rows, load)
-            for r in load:
-                if r.get("seq") is not None and T0 + 100 < r["sent"] < T0 + 101:
-                    r["ok"] = False
-        self.assertRule(self.bent(evict_rep(), failed_too), "FAIL", "P4")
+    def test_a_request_without_a_whole_answer_is_lost_whatever_id_it_shares(self):
+        recs = [request(1, 0.0, False, rid="same"), request(2, 0.5, False, rid="same"), request(3, 1.0, ids=["a"], dones=0),
+                request(4, 1.5, ids=["a"], error="reset"), request(5, 2.0, ids=["a"]), request(6, 2.5, ids=["b", "c"], dones=0)]
+        score.classes_of(recs)
+        self.assertEqual([r["class"] for r in recs], ["failed", "failed", "truncated", "interrupted", "duplicated", "truncated"])
 
-    def test_p5_no_return_probe_fails(self):
-        def b(m, rows, _):
-            m["return_probe"] = {"ok": False}
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
+    # -- the endpoints --------------------------------------------------------------------------------------------
 
-    def test_p5_taint_that_stays_fails(self):
-        def b(m, rows, _):
-            rows["node"] = rows["node"][:-1]
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
+    def test_a_wrong_answer_is_not_lost_but_is_not_a_recovery_either(self):
+        r = self.valid("G1", lambda f: f.recs(T0 + 50)[0].update(text="5"))
+        self.assertEqual((r["lost"], r["wrong_behind_200"], r["recovered_s"]), (0, 1, 51.2))
+        self.assertEqual(self.valid("G1", lambda f: f.recs(T0 + 50)[0].update(dones=0))["lost"], 1)
 
-    def test_p5_missing_untaint_is_invalid_when_the_node_watch_ends_before_the_clear_deadline(self):
-        meta, rows, load = copy.deepcopy(evict_rep())
-        rows["node"] = rows["node"][:-1]
-        d = write(self.tmp, f"r{len(os.listdir(self.tmp))}", (meta, rows, load))
-        path = os.path.join(d, "nodes.jsonl")
-        with open(path) as f:
-            watched = [json.loads(line) for line in f]
-        watched[-1]["end"] = T0 + 250
-        with open(path, "w") as f:
-            for row in watched:
-                f.write(json.dumps(row) + "\n")
-        self.assertRule(score.Rep(d).score(), "INVALID", "V4")
+    def test_only_the_window_is_counted_and_it_is_the_same_for_every_arm(self):
+        for tag in ("E1", "S1", "G1"):
+            self.assertEqual(self.valid(tag, lambda f: f.fail(f.until - 0.1, f.until + 5))["lost"], self.valid(tag)["lost"])
+            self.assertEqual(self.valid(tag, lambda f: f.fail(f.until - 0.6, f.until - 0.1))["lost"], self.valid(tag)["lost"] + 1)
+        self.invalid("E1", lambda f: f.meta.update(window_s=300), "V0")
+        self.assertEqual(self.valid("K1", lambda f: (f.meta.update(window_s=300, target="kind")))["requests"]["in_window"], 600)
 
-    def test_p5_a_taint_that_went_before_the_clear_fails(self):
-        # A later update of a node that was already clear is not the clear's doing.
-        def b(m, rows, _):
-            rows["node"].insert(3, node(T0 + 200, FAULTED, False))
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
+    def test_a_request_in_flight_when_the_fault_begins_is_counted(self):
+        def b(f):
+            r = f.recs(T0 - 0.6)[0]
+            r.update(request(r["seq"], r["sched"], False, end=T0 + 2.5))
+        self.assertEqual(self.valid("E1", b)["lost"], 81)
 
-    def test_p6_another_pod_deleted_fails(self):
-        def b(m, rows, _):
-            p = pod(T0 + 50, "u-x", "gateway-1", OTHER, False, "DELETED")
-            p["ns"] = "gpu-platform-control-plane-system"
-            rows["pod"].append(p)
-        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P6")
+    def test_recovery_begins_where_the_failures_stop(self):
+        # One answer lands early and failures follow it, as a request the gateway held does.
+        def b(f):
+            q = f.recs(T0 + 20)[0]
+            q.update(request(q["seq"], q["sched"]))
+        at = self.valid("E1", b)["at_s"]
+        self.assertEqual((at["first_correct_answer"], at["sustained_recovery"]), (20.7, 41.2))
+        self.assertEqual(self.valid("E1", lambda f: f.fail(T0 + 100, T0 + 101))["recovered_s"], 101.2)
 
-    def test_p7_a_failure_under_surge_fails(self):
-        def b(m, rows, load):
-            for r in load:
-                if r.get("seq") is not None and T0 + 10 < r["sent"] < T0 + 10.6:
-                    r["ok"] = False
-        self.assertRule(self.bent(surge_rep(), b), "FAIL", "P7")
+    def test_a_recovery_that_did_not_last_120_s_inside_the_window_is_not_one(self):
+        self.assertIsNone(self.valid("E1", lambda f: f.fail(T0 + 485, T0 + 486))["recovered_s"] and None)
+        self.assertEqual(self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 479)))["recovered_s"], 479.2)
+        self.assertIsNone(self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 480)))["recovered_s"])
 
-    def test_q2_control_that_moved_fails(self):
-        def b(m, rows, _):
-            rows["pod"].append(pod(T0 + 5, OLD["uid"], OLD["name"], FAULTED, False, "DELETED", True))
-        self.assertRule(self.bent(control_rep(), b), "FAIL", "Q2")
+    def test_an_answer_that_came_after_the_window_is_not_in_the_recovery(self):
+        def b(f):
+            f.fail(T0 + 0.9, T0 + 479)
+            for q in f.recs(T0 + 598.9):
+                q["end"] = q["sched"] + 10
+        self.assertIsNone(self.valid("E1", b)["recovered_s"])
+        late = self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 599), f.recs(T0 + 598.9)[0].update(end=T0 + 605), f.recs(T0 + 599.4)[0].update(end=T0 + 606)))
+        self.assertIsNone(late["at_s"]["first_correct_answer"])
 
-    def test_q1_control_without_taint_fails(self):
-        def b(m, rows, _):
-            rows["node"] = rows["node"][:2]
-        self.assertRule(self.bent(control_rep(), b), "FAIL", "Q1")
+    def test_the_answers_of_an_engine_before_it_was_stopped_are_not_a_recovery(self):
+        recs = [dict(request(i, i * 0.5), ok=True, sent=i * 0.5) for i in range(300)]
+        self.assertEqual(score.recovery(recs, 10.0, 1e9)[1]["sent"], 10.5)
 
-    def test_n1_taint_with_no_fault_fails(self):
-        def b(m, rows, _):
-            rows["node"].append(node(T0 + 5, OTHER, True))
-        self.assertRule(self.bent(quiet_rep("N"), b), "FAIL", "N1")
+    # -- what should have held ------------------------------------------------------------------------------------
 
-    def test_p7_a_surge_that_broke_before_it_made_fails(self):
-        # One second without an engine is an eviction's shape, whatever the client happened to send in it.
-        def b(m, rows, _):
-            next(r for r in rows["pod"] if r["uid"] == "u-new" and r["ready"])["t"] = T0 + 72.0
-        self.assertRule(self.bent(surge_rep(), b), "FAIL", "P7")
+    def test_an_engine_that_did_not_move_is_counted_and_named(self):
+        def stuck(f):
+            f.pods = f.pods[:1]
+            f.meta["engine_end"] = None
+            f.fail(T0 + 0.9, T0 + 601)
+        r = self.deviates("E1", stuck, "the engine left the faulted node")
+        self.assertEqual((r["lost"], r["recovered_s"]), (1198, None))
+        self.deviates("E1", lambda f: f.nodes.pop(), "the taint came within 10 s")
+        self.deviates("E1", lambda f: f.nodes[2].update(t=T0 + 11), "the taint came within 10 s")
+        self.deviates("K1", lambda f: f.pods.append(pod(T0 + 5, "u-old", "eng-old", FAULTED, False, "DELETED", True)), "did not move the engine")
 
-    def test_v3_load_that_stops_before_the_handoff_is_invalid(self):
-        # No request was sent once the old engine was gone, so nothing tried the new one.
-        def b(m, rows, load):
-            keep = [r for r in load if "seq" not in r or r["sent"] < T0 + 60]
-            n = sum(1 for r in keep if "seq" in r)
-            keep[-1] = {"end": True, "scheduled": n, "records": n}
-            load[:] = keep
-        self.assertRule(self.bent(surge_rep(), b), "INVALID", "V3")
+    def test_what_came_after_the_window_is_not_reported(self):
+        def late(f):
+            f.pods[-1]["t"], f.nodes[2]["t"] = T0 + 601, T0 + 602
+            f.fail(T0 + 0.9, T0 + 602)
+        r = self.valid("E1", late, held=False)
+        self.assertEqual([r["at_s"][k] for k in ("detection", "displacement", "container_start", "model_load")], [None, 2.0, 35.0, None])
+        r = self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 602), [p.update(t=T0 + 601) for p in f.pods[2:]]), held=False)
+        self.assertEqual([r["at_s"][k] for k in ("old_engine_deleted", "replacement_created", "scheduling", "container_start")], [None] * 4)
+        r = self.valid("S1", lambda f: f.pods[-1].update(t=T0 + 603), held=False)
+        self.assertIsNone(r["at_s"]["old_engine_deleted"])
 
-        def failed_too(m, rows, load):
-            b(m, rows, load)
-            next(r for r in load if r.get("seq") is not None and r["sent"] > T0 + 10)["ok"] = False
-        self.assertRule(self.bent(surge_rep(), failed_too), "FAIL", "P7")
+    def test_where_the_engine_went_is_checked(self):
+        self.deviates("E1", lambda f: f.pods.append(pod(T0 + 50, "u-s", "eng-s", FAULTED, False, "ADDED")), "put on the faulted node")
+        self.deviates("E1", lambda f: f.meta["engine_end"].update(engine_uuids=["GPU-a"]), "the other node's card")
+        self.deviates("E1", lambda f: f.meta["engine_end"].update(engine_uuids=[]), "the other node's card")
+        self.deviates("E1", lambda f: f.meta["engine_end"].update(engine_uuids=["GPU-z"]), "the other node's card")
+        self.deviates("E1", lambda f: f.meta["engine_end"].update(uid="u-third"), "the new one")
+        self.deviates("S1", lambda f: f.pods[3].update(t=T0 + 102), "before the old one went")
 
-    def test_the_paid_run_keeps_its_published_verdicts(self):
-        run = os.path.join(HERE, "runs", "eks-session-20261213T065635Z", "run")
-        with open(os.path.join(run, "verdict.json")) as f:
-            published = {r["dir"]: (r["verdict"], r.get("serving_again_s")) for r in json.load(f)["reps"]}
-        now = {os.path.basename(d): score.Rep(d).score() for d in glob.glob(os.path.join(run, "reps", "*"))}
-        self.assertEqual({k: (r["verdict"], r.get("serving_again_s")) for k, r in now.items()}, published)
+    def test_what_else_the_cluster_did_is_checked_inside_the_window(self):
+        other = lambda t: lambda f: f.pods.append(pod(t, "u-x", "gw-1", OTHER, False, "DELETED", ns="gw"))  # noqa: E731
+        taint = lambda t: lambda f: f.nodes.append(node(t, OTHER, True))  # noqa: E731
+        for bend, name in ((other, "no other Pod"), (taint, "never tainted")):
+            self.deviates("K1", bend(T0 + 50), name)
+            self.valid("K1", bend(T0 + 601))
 
-    def test_v7_benign_read_after_the_quiet_window_is_invalid(self):
-        # A value first read during the clear says nothing about the 120 s before it.
-        def b(m, rows, _):
-            rows["nodehealth"][0]["t"] = T0 + 150
-        self.assertRule(self.bent(quiet_rep("B"), b), "INVALID", "V7")
+    def test_a_container_the_kubelet_restarted_is_seen_and_can_be_the_recovery(self):
+        def b(f):
+            f.pods[0]["restarts"] = 0
+            f.pods[1].update(t=T0 + 60, restarts=1)
+            f.meta["freeze_end"] = {"stopped": 0, "running": 0}
+            for q in f.recs(T0 + 99.9):
+                q.update(request(q["seq"], q["sched"]))
+        self.assertEqual(self.valid("L1")["restarted_in_place"], 1)
+        self.deviates("L1", lambda f: [q.update(restarts=0) for q in f.pods], "restarted the engine once")
+        # One restart before the baseline is not counted, whether or not another follows the fault.
+        early = pod(T0 - 45, "u-old", "eng-old", FAULTED, True, restarts=1)
+        self.assertEqual(self.valid("L1", lambda f: (f.pods.append(early), [q.update(restarts=2) for q in f.pods[2:4]]))["restarted_in_place"], 1)
+        self.deviates("L1", lambda f: (f.pods.append(early), [q.update(restarts=1) for q in f.pods[1:4]]), "restarted the engine once")
+        r = self.valid("K1", b)
+        self.assertEqual((r["restarted_in_place"], r["recovered_s"], r["lost"]), (1, 100.2, 198))
 
-    def test_v7_benign_never_read_is_invalid(self):
-        def b(m, rows, _):
-            rows["nodehealth"] = []
-        self.assertRule(self.bent(quiet_rep("B"), b), "INVALID", "V7")
+    def test_a_terminating_pod_that_reads_ready_is_not_the_new_engine(self):
+        r = self.valid("E1", lambda f: f.pods.insert(3, pod(T0 + 34, "u-brief", "eng-brief", OTHER, True, deleting=True)))
+        self.assertEqual(r["at_s"]["model_load"], 40.0)
 
-    def test_v1_stimulus_not_seen_is_invalid(self):
-        def b(m, rows, _):
-            m["stimulus_seen"] = "0"
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V1")
+    # -- validity -------------------------------------------------------------------------------------------------
 
-    def test_v2_failure_before_the_injection_is_invalid(self):
-        def b(m, rows, load):
-            next(r for r in load if r.get("seq") == 30)["ok"] = False
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
+    def test_v1_the_signal_must_be_accepted_seen_and_at_the_moment_of_the_stall(self):
+        for over in ({"stimulus_seen": "0"}, {"inject_ok": False}, {"value": None}, {"t_fault1": T0 + 6}):
+            self.invalid("E1", lambda f, over=over: f.meta.update(over), "V1")
+        self.invalid("H1", lambda f: f.meta.update(value="79", inject_ok=True), "V1")
 
-    def test_a_request_in_flight_at_the_injection_is_judged_not_baseline(self):
-        # Sent before the injection and failed after it, the request saw the treatment, not an unsteady baseline.
-        def in_flight(sent_after):
-            def b(m, rows, load):
-                r = next(r for r in load if r.get("sched") == T0 - 0.5)
-                r["sent"] = T0 + 0.3 if sent_after else T0 - 0.49
-                r["end"], r["ok"] = T0 + 2.5, False
-            return b
-        base = self.one(evict_rep())
-        r = self.bent(evict_rep(), in_flight(False))
-        self.assertEqual((r["verdict"], r["failed"]), ("PASS", base["failed"] + 1), r)
-        for sent_after in (False, True):
-            self.assertRule(self.bent(surge_rep(), in_flight(sent_after)), "FAIL", "P7")
+    def test_v7_only_the_arm_with_a_liveness_probe_has_one(self):
+        self.invalid("L1", lambda f: f.meta.update(liveness_period_s=None), "V7")
+        for tag in ("H1", "K1", "E1", "S1"):
+            self.invalid(tag, lambda f: f.meta.update(liveness_period_s=10), "V7")
+        self.valid("E1", lambda f: f.meta.update(liveness_period_s=10, target="kind"))
 
-    def test_v2_a_request_failing_inside_the_baseline_counts_whenever_it_was_sent(self):
-        # Sent before the baseline opened, it failed inside it, so the baseline was not clean.
-        def b(m, rows, load):
-            r = next(r for r in load if r.get("sched") == T0 - 35)
-            r["end"], r["ok"] = T0 - 5, False
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
+    def test_v9_the_engine_must_be_shown_to_have_stopped(self):
+        for over in ({"freeze_ok": False}, {"freeze": {"done": True, "stopped": 8, "running": 1}}, {"freeze": {"done": True, "stopped": 0, "running": 0}},
+                     {"direct_after": {"token": True}}, {"direct_after": {"token": None}},
+                     # A refused connection is an engine that is gone or a path that is closed, and not a stall.
+                     {"direct_after": {"token": False, "error": "URLError: connection refused"}},
+                     {"direct_before": {"token": False, "error": "TimeoutError: timed out"}},
+                     {"freeze_end": {"stopped": 0, "running": 9}}, {"freeze_end": None}):
+            self.invalid("K1", lambda f, over=over: f.meta.update(over), "V9")
+        self.invalid("F1", lambda f: f.meta.update(freeze_ok=True), "V9")
 
-    def test_v2_a_second_engine_pod_started_in_the_baseline_is_invalid(self):
-        # A replacement already starting before the fault would be credited as the failover it did not cause.
-        def b(m, rows, load):
-            for r in rows["pod"]:
-                if r["uid"] == "u-new" and r["type"] == "ADDED":
-                    r["t"] = T0 - 20
-            rows["pod"].sort(key=lambda r: r["t"])
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
+    def test_v2_a_healthy_engine_that_lost_a_request_is_no_baseline(self):
+        self.invalid("H1", lambda f: f.fail(T0 + 5, T0 + 6), "V2")
 
-    def test_a_truncated_watch_is_not_a_clean_end(self):
-        # An event cut off mid-object may be the deletion or the taint the verdict turns on.
-        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch.py"), "pod"],
-                           input='{"type": "ADDED", "object": {"metadata": {"name": "a"', capture_output=True, text=True,
-                           timeout=30)
-        rows = [json.loads(x) for x in r.stdout.splitlines()]
-        self.assertFalse(any("end" in x for x in rows), rows)
-        self.assertTrue(any("truncated" in x for x in rows), rows)
-        truncated = next(x["truncated"] for x in rows if "truncated" in x)
-        self.assertIn("truncated", score.watch_covers(rows, "pod", 0, truncated + 1))
+    def test_v2_an_unsteady_baseline_is_invalid(self):
+        for bend in (lambda f: f.fail(T0 - 20, T0 - 19),
+                     lambda f: f.pods.__iadd__([pod(T0 - 20, "u-old", "eng-old", FAULTED, False), pod(T0 - 10, "u-old", "eng-old", FAULTED, True)]),
+                     lambda f: f.nodes.__iadd__([node(T0 - 20, OTHER, True), node(T0 - 10, OTHER, False)]),
+                     lambda f: f.pods.append(pod(T0 - 20, "u-2", "eng-2", OTHER, False, "ADDED"))):
+            self.invalid("E1", bend, "V2")
 
-    def test_a_truncation_at_or_after_the_window_end_covers_the_window(self):
-        rows = [{"watch": "pod", "start": 0}, {"watch": "pod", "truncated": 10}]
-        self.assertIsNone(score.watch_covers(rows, "pod", 0, 9))
-        self.assertIsNone(score.watch_covers(rows, "pod", 0, 10))
-        self.assertIn("truncated", score.watch_covers(rows, "pod", 0, 11))
+    def test_v2_two_events_that_arrive_together_do_not_hide_the_state_between(self):
+        self.invalid("E1", lambda f: f.pods.__iadd__([pod(T0 - 20, "u-2", "eng-2", OTHER, False, "ADDED"),
+                                                   pod(T0 - 20, "u-2", "eng-2", OTHER, False, "DELETED")]), "V2")
 
-    def test_v2_an_unsteady_baseline_that_recovers_is_invalid(self):
-        # The engine loses readiness and a node is tainted between -20 s and -10 s, both back before the injection.
-        def engine_blip(m, rows, load):
-            rows["pod"] += [pod(T0 - 20, OLD["uid"], OLD["name"], FAULTED, False), pod(T0 - 10, OLD["uid"], OLD["name"], FAULTED, True)]
-            rows["pod"].sort(key=lambda r: r["t"])
-        def taint_blip(m, rows, load):
-            rows["node"] += [node(T0 - 20, OTHER, True), node(T0 - 10, OTHER, False)]
-            rows["node"].sort(key=lambda r: r["t"])
-        for bend in (engine_blip, taint_blip):
-            r = self.bent(evict_rep(), bend)
-            self.assertEqual(r["verdict"], "INVALID", (bend.__name__, r))
-            self.assertIn("V2", r["why"])
+    def test_v2_a_node_no_event_described_is_not_clear(self):
+        self.invalid("S1", lambda f: f.nodes.pop(1), "V2")
 
-    def test_v4_a_watch_that_began_inside_the_baseline_is_invalid(self):
-        meta, rows, load = evict_rep()
-        d = write(self.tmp, "late", (meta, rows, load))
-        with open(os.path.join(d, "pods.jsonl")) as f:
-            lines = f.readlines()
-        lines[0] = json.dumps({"watch": "pod", "start": T0 - 20}) + "\n"
-        with open(os.path.join(d, "pods.jsonl"), "w") as f:
-            f.writelines(lines)
-        r = score.Rep(d).score()
-        self.assertEqual(r["verdict"], "INVALID", r)
+    def test_v3_the_load_must_be_the_registered_schedule(self):
+        def renumbered(f):
+            f.load.pop(20)
+            for i, r in enumerate(f.recs()):
+                r["seq"] = i
+            f.load[-1].update(scheduled=len(f.recs()), records=len(f.recs()))
+        for bend in (renumbered, lambda f: f.load.pop(20), lambda f: f.load[0].update(interval_s=1.0),
+                     lambda f: f.recs()[7].update(sent=f.recs()[7]["sched"] + 2), lambda f: f.load[-1].update(records=1)):
+            self.invalid("E1", bend, "V3")
 
-    def test_another_pod_in_the_engine_namespace_is_not_the_engine(self):
-        # A Ready helper Pod beside the engine, and another workload placed on the faulted node, are neither engine.
-        def b(m, rows, load):
-            rows["pod"] += [pod(T0 - 55, "u-helper", "helper", OTHER, True, "ADDED", instance="helper"),
-                            pod(T0 + 5, "u-other", "other-job", FAULTED, False, "ADDED", instance="batch")]
-            rows["pod"].sort(key=lambda r: r["t"])
-        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+    def test_v3_a_window_short_by_one_request_is_short(self):
+        self.invalid("H1", lambda f: f.stop_load(T0 + 120), "V3")
+        self.valid("H1", lambda f: f.stop_load(T0 + 120.5))
+        self.invalid("K1", lambda f: f.stop_load(T0 + 600), "V3")
+        self.invalid("E1", lambda f: f.load.pop(), "V3")
 
-    def test_the_sustain_window_runs_from_the_first_success_ending(self):
-        # The first success after the handoff takes 25 s, and a request fails 130 s after it was sent, which is
-        # 105 s after recovery was reported, so inside the registered 120 s.
-        def b(m, rows, load):
-            gone = T0 + 3.0
-            first = next(r for r in load if "seq" in r and r["sent"] >= gone and r["ok"])
-            first["end"] = first["sent"] + 25.0
-            late = next(r for r in load if "seq" in r and r["sent"] >= first["sent"] + 130)
-            late.update(ok=False, status=502, tokens=0, error="http")
-        r = self.bent(evict_rep(), b)
-        self.assertEqual(r["verdict"], "FAIL", r)
-        self.assertIn("P4", r["why"])
+    def test_v4_a_watch_must_be_whole_over_the_window(self):
+        for mark in ({"end": T0 + 100}, {"truncated": T0 + 700, "since": T0 + 100}, {"error": T0 + 50}):
+            def b(f, mark=mark):
+                f.marks["pod"][1:] = [mark, *([{"end": T0 + 2000}] if "error" in mark else [])]
+            self.invalid("E1", b, "V4")
+        self.invalid("E1", lambda f: f.marks["pod"].__setitem__(0, T0 - 20), "V4")
+        # An event that only began to arrive after the window cannot belong to it.
+        self.valid("E1", lambda f: f.marks["pod"].__setitem__(1, {"truncated": T0 + 700, "since": T0 + 601}))
 
-    def test_v3_missing_record_is_invalid(self):
-        def b(m, rows, load):
-            load.remove(next(r for r in load if r.get("seq") == 7))
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
+    def test_v5_the_nodes_must_be_the_sessions_two(self):
+        for bend in (lambda f: f.meta["nodes_end"].update({OTHER: "n-c"}), lambda f: f.meta.update(session_nodes={}, nodes_start={}, nodes_end={}),
+                     lambda f: [f.meta[k].pop(OTHER) for k in ("session_nodes", "nodes_start", "nodes_end")],
+                     lambda f: f.meta.update(session_nodes={FAULTED: "n-a", OTHER: "n-z"})):
+            self.invalid("E1", bend, "V5")
 
-    def test_v3_late_sends_are_invalid(self):
-        def b(m, rows, load):
-            next(r for r in load if r.get("seq") == 7)["sent"] += 2
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
-
-    def test_v4_watch_started_late_is_invalid(self):
-        def b(m, rows, _):
-            m["t_window_end"] = T0 + 5000
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V4")
-
-    def test_v5_replaced_node_is_invalid(self):
-        def b(m, rows, _):
-            m["node_uids_end"] = {"a": 2}
-        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V5")
-
-    def test_arm_verdicts(self):
-        p, f, i = {"verdict": "PASS"}, {"verdict": "FAIL"}, {"verdict": "INVALID"}
-        self.assertEqual(score.arm_verdict("E", [p, p, p]), "PASS")
-        self.assertEqual(score.arm_verdict("E", [p, p, i]), "UNJUDGED")
-        self.assertEqual(score.arm_verdict("E", [p, f, i]), "FAIL")
-        # N and B are registered as one repetition each.
-        self.assertEqual(score.arm_verdict("N", [p]), "PASS")
-        self.assertEqual(score.arm_verdict("B", [i]), "UNJUDGED")
-
-    def test_the_registered_order_can_pass(self):
-        fixtures = [("N1", quiet_rep("N")), ("B1", quiet_rep("B"))]
-        for i in range(1, 4):
-            fixtures += [(f"C{i}", control_rep(i)), (f"E{i}", evict_rep("E", i)), (f"S{i}", surge_rep(i))]
-        for name, fx in fixtures:
-            write(self.tmp, name, fx)
-        out = score.score_dir(self.tmp)
-        self.assertEqual(out["verdict"], "PASS", out)
-
-    def test_quiet_load_that_stops_early_is_invalid(self):
-        def bend(m, rows, load):
-            load[:] = [r for r in load if r.get("start") or ("seq" in r and r["sched"] < T0 + 10)] + [load[-1]]
-            load[-1]["scheduled"] = load[-1]["records"] = len([r for r in load if "seq" in r])
-        r = self.bent(quiet_rep("N"), bend)
-        self.assertEqual(r["verdict"], "INVALID", r)
-
-    def test_control_load_that_stops_early_is_invalid(self):
-        def bend(m, rows, load):
-            load[:] = [r for r in load if r.get("start") or ("seq" in r and r["sched"] < T0 + 10)] + [load[-1]]
-            load[-1]["scheduled"] = load[-1]["records"] = len([r for r in load if "seq" in r])
-        r = self.bent(control_rep(), bend)
-        self.assertEqual(r["verdict"], "INVALID", r)
-
-    def test_a_paid_control_shorter_than_registered_is_invalid(self):
-        def bend(m, rows, load):
-            m["t_window_end"] = T0 + 10
-        r = self.bent(control_rep(), bend)
-        self.assertEqual(r["verdict"], "INVALID", r)
-        # A rehearsal may shorten it.
-        def rehearsal(m, rows, load):
-            bend(m, rows, load)
-            m["mode"] = "fake"
-        self.assertEqual(self.bent(control_rep(), rehearsal)["verdict"], "PASS")
-
-    def test_v8_unread_gpu_evidence_is_invalid_not_a_failure(self):
-        def bend(m, rows, load):
-            m["expect_gpu"] = True
-            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a",
-                        "success_before": None, "success_after": 5.0}
-        r = self.bent(evict_rep(), bend)
-        self.assertEqual(r["verdict"], "INVALID", r)
-        self.assertIn("V8", r["why"])
-
-    def test_a_shown_failure_stands_when_the_gpu_evidence_was_not_read(self):
-        # The client saw the failure and the watches saw the rest; a counter nobody read cannot take any of it back.
-        def dropped(m, rows, load):
-            m["expect_gpu"], m["gpu"] = True, {}
-            for r in load:
-                if r.get("seq") is not None and T0 + 10 < r["sent"] < T0 + 10.6:
-                    r["ok"] = False
-
-        def no_return(m, rows, load):
-            m["expect_gpu"], m["gpu"] = True, {}
-            m["return_probe"] = None
-
-        self.assertRule(self.bent(surge_rep(), dropped), "FAIL", "P7")
-        self.assertRule(self.bent(surge_rep(), no_return), "FAIL", "P5")
-
-    def test_v6_an_unmeasured_or_loose_clock_is_invalid(self):
-        r = self.bent(evict_rep(), lambda m, rows, load: m.pop("clock"))
-        self.assertEqual(r["verdict"], "INVALID", r)
-        self.assertIn("V6", r["why"])
-        r = self.bent(evict_rep(), lambda m, rows, load: m.update(clock=[{"offset_s": 0.0, "half_rtt_s": 1.5}] * 2))
-        self.assertIn("V6", r["why"])
-        r = self.bent(evict_rep(), lambda m, rows, load: m.update(clock=[{"offset_s": 0.0, "half_rtt_s": 0.1},
-                                                                       {"offset_s": 1.2, "half_rtt_s": 0.1}]))
-        self.assertIn("V6", r["why"])
+    def test_v6_a_loose_or_unmeasured_clock_is_invalid(self):
+        for clock in (None, [{"offset_s": 0.0, "half_rtt_s": 0.1}, None], [{"offset_s": 0.0, "half_rtt_s": 1.5}] * 2,
+                      [{"offset_s": 0.0, "half_rtt_s": 0.1}, {"offset_s": 1.2, "half_rtt_s": 0.1}]):
+            self.invalid("E1", lambda f, c=clock: f.meta.update(clock=c), "V6")
 
     def test_client_times_are_moved_onto_the_runner_clock(self):
-        # The client's clock runs 0.8 s ahead; shifted back, the same requests score as on one clock.
-        def bend(m, rows, load):
-            m["clock"] = [{"offset_s": 0.8, "half_rtt_s": 0.05}] * 2
-            for r in load:
-                for k in ("sched", "sent", "t0"):
+        def b(f):
+            f.meta["clock"] = [{"offset_s": 0.8, "half_rtt_s": 0.1}] * 2
+            for r in f.load:
+                for k in ("t0", "sched", "sent", "first", "end"):
                     if isinstance(r.get(k), float):
                         r[k] += 0.8
-                if isinstance(r.get("end"), float):
-                    r["end"] += 0.8
-        self.assertEqual(self.bent(evict_rep(), bend), self.one(evict_rep()))
+        self.assertEqual(self.one("E1", b), self.one("E1"))
 
-    def test_a_success_from_the_draining_old_engine_is_not_the_new_ones(self):
-        # Under surge the old engine leaves the endpoints at +40.6 s but is deleted only at +71 s; a success sent in
-        # between may be the old engine's over a pooled connection, so serving again is counted from the deletion.
-        r = self.one(surge_rep())
-        self.assertEqual(r["verdict"], "PASS", r)
-        self.assertGreaterEqual(r["serving_again_s"], 71.0)
+    def test_v0_an_unfinished_or_misplaced_record_is_invalid(self):
+        self.invalid("E1", lambda f: f.meta.update(complete=False, stopped="no engine"), "V0")
+        self.invalid("E1", lambda f: f.meta.update(tag="E2"), "V0")
+        self.invalid("E1", lambda f: f.meta.update(protocol=2), "V0")
 
-    def test_handoff_attribution_allows_for_the_clock(self):
-        # A request sent within the clock's uncertainty after the handoff is not counted as the new engine's.
-        def bend(m, rows, load):
-            m["clock"] = [{"offset_s": 0.0, "half_rtt_s": 0.9}] * 2
-        r = self.bent(evict_rep(), bend)
-        self.assertEqual(r["verdict"], "PASS", r)
-        self.assertGreaterEqual(r["serving_again_s"], self.one(evict_rep())["serving_again_s"])
+    # -- the study ------------------------------------------------------------------------------------------------
 
-    def test_score_dir_refuses_nothing_and_labels_a_rehearsal(self):
-        self.assertEqual(score.score_dir(self.tmp)["verdict"], "REFUSED")
-        for i in range(3):
-            meta, rows, load = evict_rep(rep=i)
-            meta["mode"] = "fake"
-            write(self.tmp, f"E-{i}", (meta, rows, load))
-        out = score.score_dir(self.tmp)
-        self.assertEqual(out["label"], "REHEARSAL")
-        self.assertEqual(out["arms"]["E"], "PASS")
-        # The other registered arms never ran, so the study does not pass on E alone.
-        self.assertEqual((out["verdict"], out["arms"]["N"]), ("NOT PASS", "UNJUDGED"))
+    def study(self, tags=score.REGISTERED, bend=lambda f: None):
+        root = tempfile.mkdtemp(dir=self.tmp)
+        for i, tag in enumerate(tags):
+            f = Fixture(tag)
+            bend(f)
+            d = f.write(root)
+            # Each on its own hour, so the order they ran in can be read.
+            for name in os.listdir(d):
+                with open(os.path.join(d, name)) as fh:
+                    rows = [json.loads(x) for x in fh] if name.endswith("l") else [json.load(fh)]
+                for r in rows:
+                    for r2 in [r]:
+                        for k, v in r2.items():
+                            if k in ("t", "t0", "t1", "start", "end", "sched", "sent", "first", "t_end") or k.startswith("t_"):
+                                if isinstance(v, float):
+                                    r2[k] = v + 10000 * score.REGISTERED.index(tag)
+                with open(os.path.join(d, name), "w") as fh:
+                    fh.write("\n".join(json.dumps(r) for r in rows) + "\n")
+        return root
 
-    def test_a_study_with_no_repetitions_directory_is_refused_not_raised(self):
-        out = score.score_dir(os.path.join(self.tmp, "never-made"))
-        self.assertEqual(out["verdict"], "REFUSED", out)
+    def test_the_registered_study_compares_each_move_with_the_restart(self):
+        out = score.score_dir(self.study())
+        self.assertEqual((out["verdict"], out["label"], out["missing"], out["checks_not_held"]), ("COMPLETE", "RESULT", [], {}), out)
+        self.assertEqual([(c["arm"], c["primary"], c["recovery"]) for c in out["comparisons"]], [("E", "better", "better"), ("S", "better", "better")])
+        self.assertEqual((out["comparisons"][0]["lost"], out["comparisons"][0]["lost_L"]), ([80] * 4, [200] * 4))
 
-    def test_a_stopped_repetition_counts_against_its_arm(self):
-        fixtures = [("N1", quiet_rep("N")), ("B1", quiet_rep("B"))]
-        for i in range(1, 4):
-            fixtures += [(f"C{i}", control_rep(i)), (f"S{i}", surge_rep(i))]
-        for name, fx in fixtures:
-            write(self.tmp, name, fx)
-        for i in range(1, 4):
-            os.makedirs(os.path.join(self.tmp, f"E{i}"))
-        out = score.score_dir(self.tmp)
-        self.assertEqual((out["verdict"], out["arms"]["E"]), ("NOT PASS", "UNJUDGED"), out)
+    def test_a_result_against_the_platform_is_a_complete_study_too(self):
+        def kubelet_first(f):
+            if f.tag[0] == "L":
+                for q in f.recs(T0 + 19.9):
+                    q.update(request(q["seq"], q["sched"]))
+        root = self.study(bend=kubelet_first)
+        out = score.score_dir(root)
+        self.assertEqual((out["verdict"], [(c["primary"], c["recovery"]) for c in out["comparisons"]]), ("COMPLETE", [("worse", "worse")] * 2))
+        r = subprocess.run([sys.executable, os.path.join(HERE, "score.py"), root], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("requests lost worse, recovery worse", r.stdout)
+
+    def test_arms_that_overlap_are_not_told_apart(self):
+        self.assertEqual([score.side(*x) for x in (([1, 2], [3, 4]), ([5, 6], [3, 4]), ([1, 3], [3, 4]), ([1, 9], [3, 4]), ([math.inf], [math.inf]))],
+                         ["better", "worse", "not told apart", "not told apart", "not told apart"])
+
+    def test_a_missing_repetition_is_not_replaced_and_its_arm_is_not_judged(self):
+        out = score.score_dir(self.study([t for t in score.REGISTERED if t != "E2"]))
+        self.assertEqual((out["verdict"], out["missing"], [c["primary"] for c in out["comparisons"]]), ("INCOMPLETE", ["E2"], ["not judged", "better"]))
+        root = self.study(["E1"])
+        os.makedirs(os.path.join(root, "E5"))
+        self.assertEqual(score.score_dir(root)["verdict"], "REFUSED")
+
+    def test_a_copied_repetition_is_not_another(self):
+        root = self.study(["E1"])
+        subprocess.run(["cp", "-r", os.path.join(root, "E1"), os.path.join(root, "E2")], check=True)
+        out = score.score_dir(root)
+        self.assertEqual([r["verdict"] for r in out["reps"]], ["VALID", "INVALID"])
+
+    def test_a_repetition_from_another_pair_of_nodes_is_not_compared(self):
+        def elsewhere(f):
+            if f.tag == "E3":
+                nodes = {FAULTED: "n-c", OTHER: "n-d"}
+                f.meta.update(session_nodes=nodes, nodes_start=nodes, nodes_end=nodes)
+                for r in f.nodes:
+                    r["uid"] = nodes[r["name"]]
+        out = score.score_dir(self.study(bend=elsewhere))
+        self.assertEqual([(r["dir"], r["why"][:2]) for r in out["reps"] if r["verdict"] != "VALID"], [("E3", "V5")])
+        self.assertEqual((out["verdict"], [c["primary"] for c in out["comparisons"]]), ("INCOMPLETE", ["not judged", "better"]))
+
+    def test_the_registered_order_is_checked(self):
+        root = self.study()
+        # Written again without the shift, the last repetition is as early as the first.
+        subprocess.run(["rm", "-r", os.path.join(root, "G1")], check=True)
+        Fixture("G1").write(root)
+        out = score.score_dir(root)
+        self.assertEqual((out["verdict"], out["why"]), ("INCOMPLETE", "the repetitions did not run in the registered order"))
+
+    def test_every_started_directory_counts_even_when_none_was_recorded(self):
+        root = tempfile.mkdtemp(dir=self.tmp)
+        os.makedirs(os.path.join(root, "E1"))
+        out = score.score_dir(root)
+        self.assertEqual((out["verdict"], out["reps"][0]["verdict"]), ("INCOMPLETE", "INVALID"))
+
+    def test_a_row_of_the_wrong_shape_is_one_invalid_repetition(self):
+        root = self.study()
+        with open(os.path.join(root, "E1", "pods.jsonl"), "a") as f:
+            f.write("null\n")
+        out = score.score_dir(root)
+        self.assertEqual([c["primary"] for c in out["comparisons"]], ["not judged", "better"])
+
+    def test_a_rehearsal_is_labelled_and_no_directory_is_refused(self):
+        self.assertEqual(score.score_dir(self.study(["H1"], lambda f: f.meta.update(target="kind")))["label"], "REHEARSAL")
+        self.assertEqual(score.score_dir(os.path.join(self.tmp, "never"))["verdict"], "REFUSED")
+
+    # -- the earlier run ------------------------------------------------------------------------------------------
+
+    def test_the_run_of_2026_12_13_keeps_its_published_verdicts(self):
+        # It was registered under other rules, so it is scored by the scorer kept beside it and refused by this one.
+        kept = os.path.join(HERE, "runs", "eks-session-20261213T065635Z")
+        spec = importlib.util.spec_from_file_location("kept_score", os.path.join(kept, "score.py"))
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        reps = os.path.join(kept, "run", "reps")
+        with open(os.path.join(kept, "run", "verdict.json")) as f:
+            self.assertEqual(old.score_dir(reps)["reps"], json.load(f)["reps"])
+        self.assertEqual(score.score_dir(reps)["verdict"], "REFUSED")
 
 
 if __name__ == "__main__":

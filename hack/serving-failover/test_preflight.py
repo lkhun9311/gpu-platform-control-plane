@@ -47,13 +47,43 @@ namespace = ""
 if args[:1] == ["-n"]:
     _, namespace, *args = args
 
-if args[:2] == ["create", "namespace"]:
+# The namespace is the one object this fake keeps, so its label and its UID decide what the cleanup may delete.
+ns_file = os.environ["FAKE_LOG"] + ".ns"
+stored = json.load(open(ns_file)) if os.path.exists(ns_file) else None
+if args[:2] == ["create", "--dry-run=client"]:
+    print(manifest)
+elif args == ["create", "-f", "-"] and not namespace and '"kind": "Namespace"' in manifest:
+    made = json.loads(manifest)
+    if bad == "namespace":
+        made["metadata"].update(labels={"failover-run": "someone-else"}, uid="u-theirs")
+    else:
+        made["metadata"]["uid"] = "u-ours"
+    json.dump(made, open(ns_file, "w"))
     if bad == "namespace":
         sys.exit("Error from server (AlreadyExists): namespaces \"failover-preflight\" already exists")
-elif args[:2] == ["delete", "namespace"]:
-    assert args[2:] == ["failover-preflight", "--wait=true", "--timeout=120s"]
+    if bad == "lost-answer":
+        sys.exit("Unable to connect to the server: net/http: timeout awaiting response headers")
+elif args[:3] == ["get", "Namespace", "failover-preflight"]:
+    if stored:
+        if bad == "replaced":
+            stored["metadata"].update(labels={}, uid="u-later")
+        print(json.dumps(stored))
+elif args[:3] == ["delete", "--raw", "/api/v1/namespaces/failover-preflight"]:
+    assert json.loads(manifest)["preconditions"] == {"uid": "u-ours"}
     if bad == "cleanup":
-        sys.exit("namespace deletion timed out")
+        sys.exit("namespace deletion refused")
+    os.remove(ns_file)
+elif args[:1] == ["get"] and args[-2:] == ["-f", "-"]:
+    if bad == "unclaimed":
+        print("daemonset.apps/dcgm-exporter")
+elif args[:2] == ["get", "namespace/failover-client"]:
+    if bad == "leftover-grant":
+        print("clusterrole.rbac.authorization.k8s.io/failover-serving-eviction")
+elif args[:2] == ["get", "inferencedeployments"]:
+    items = [{"metadata": {"name": "qwen25-3b-holdcap", "labels": {"argocd.argoproj.io/instance": "gpu-platform-serving"}}}]
+    if bad == "second-engine":
+        items.append({"metadata": {"name": "theirs"}})
+    print(json.dumps({"items": items}))
 elif args[:2] == ["get", "applications"] and namespace == "argocd":
     if bad == "deadline":
         time.sleep(30)
@@ -133,20 +163,22 @@ elif args == ["logs", "controller"] and namespace == "failover-preflight":
     if bad == "controller":
         print("flag provided but not defined: -gpu-fault-evict-serving")
     else:
-        print("Usage of /manager:\n  -gpu-fault-evict-serving")
+        print("Usage of /manager:\n  -gpu-fault-evict-serving" + ("" if bad == "old-image" else "\n  -engine-liveness-probe"))
 else:
     sys.exit("unexpected kubectl call: " + " ".join(args))
 """
 
 
 class Preflight(unittest.TestCase):
+    deletes = "delete --raw /api/v1/namespaces/failover-preflight"
     checks = {
         "argo": "get applications",
+        "unclaimed": "get namespace/failover-client",
         "rbac": "get deploy -l control-plane=controller-manager",
         "exec-proxy": "name: probe",
         "dry-run": "get nodes",
         "controller": "name: controller",
-        "prepull": "kustomize config/dcgm-exporter-fault",
+        "prepull": "name: prepull-0",
     }
 
     def setUp(self):
@@ -160,6 +192,7 @@ class Preflight(unittest.TestCase):
 
     def run_preflight(self, bad="", out="out", **overrides):
         self.log.unlink(missing_ok=True)
+        Path(str(self.log) + ".ns").unlink(missing_ok=True)
         self.out = self.tmp / out
         env = {**os.environ, "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}",
                "TARGET": "eks", "CONTEXT": "cpu-eks", "CONFIRM_CONTEXT": "cpu-eks",
@@ -180,7 +213,7 @@ class Preflight(unittest.TestCase):
         self.assertEqual(result.returncode, 0, (result.stderr, self.calls()))
         self.assertTrue((self.out / "PASSED").is_file())
         self.assertFalse((self.out / "FAILED").exists())
-        self.assertIn("delete namespace failover-preflight --wait=true --timeout=120s", self.calls())
+        self.assertIn(self.deletes, self.calls())
 
     def assert_failed(self, result, check, reason):
         self.assertEqual(result.returncode, 1, (result.stderr, self.calls()))
@@ -190,9 +223,9 @@ class Preflight(unittest.TestCase):
         self.assertIn(reason, failure)
         self.assertEqual(self.rows()[-1][:2], [check, "FAIL"])
         if check == "namespace":
-            self.assertNotIn("delete namespace", self.calls())
+            self.assertNotIn("delete ", self.calls())
         else:
-            self.assertIn("delete namespace failover-preflight --wait=true --timeout=120s", self.calls())
+            self.assertIn(self.deletes, self.calls())
         markers = list(self.checks.values())
         if check in self.checks:
             markers = markers[list(self.checks).index(check) + 1:]
@@ -210,22 +243,22 @@ class Preflight(unittest.TestCase):
         calls = self.calls()
         self.assertEqual(calls.count("get applications"), 1)
         self.assertEqual(calls.count("auth can-i"), 4)
-        self.assertEqual(calls.count("create --dry-run=server"), 3)
+        self.assertEqual(calls.count("create --dry-run=server"), 4)
+        self.assertIn("hostPID: true", calls)
         self.assertEqual(calls.count("namespace: serve-a"), 2)
         self.assertIn("rollout: Recreate", calls)
         self.assertIn("rollout: Surge", calls)
         self.assertIn("nodeName: cpu-node", calls)
         self.assertIn("--gpu-fault-evict-serving", calls)
         self.assertIn("--help", calls)
-        self.assertNotIn("tolerations:", calls)
+        self.assertNotIn("\n  tolerations:", calls.replace("  tolerations: [{operator: Exists}]", ""))
         # The API server reaches a node's Pods only on the ports the EKS node security group opens, 9400 among them.
         self.assertIn('- "http.server"\n        - "9400"', calls)
         self.assertEqual(calls.count('image: "exporter-one:tag"'), 1)
-        self.assertIn("vectoradd-cuda12.5.0", rows[-1][3])
         self.assertIn("sha256:controller", rows[-2][3])
 
     def test_first_failure_stops_the_checks_and_cleans_up(self):
-        for check, reason in (("argo", "gpu-platform-operator"), ("rbac", "RBAC"),
+        for check, reason in (("argo", "gpu-platform-operator"), ("unclaimed", "dcgm-exporter"), ("rbac", "RBAC"),
                               ("exec-proxy", "proxy"), ("dry-run", "NodeHealth"),
                               ("controller", "Failed"), ("prepull", "ImagePullBackOff")):
             with self.subTest(check=check):
@@ -239,6 +272,18 @@ class Preflight(unittest.TestCase):
                 if check == "controller":
                     self.assertIn("flag provided but not defined", log)
 
+    def test_what_the_runner_would_refuse_is_refused_before_a_card_is_bought(self):
+        self.assert_failed(self.run_preflight("leftover-grant", out="a"), "unclaimed", "failover-serving-eviction")
+        self.assert_failed(self.run_preflight("second-engine", out="b"), "unclaimed", "theirs")
+
+    def test_a_namespace_whose_create_lost_its_answer_is_still_removed(self):
+        self.assert_passed(self.run_preflight("lost-answer"))
+        self.assertFalse(Path(str(self.log) + ".ns").exists())
+
+    def test_a_namespace_that_replaced_this_runs_is_left_alone(self):
+        self.assertEqual(self.run_preflight("replaced").returncode, 0)
+        self.assertNotIn("delete ", self.calls())
+
     def test_argo_requires_a_sync_revision(self):
         self.assert_failed(self.run_preflight("empty-revision"), "argo", "revision")
 
@@ -248,6 +293,9 @@ class Preflight(unittest.TestCase):
         self.assertIn("namespace: gpu-platform-control-plane-system", self.calls())
         self.assertEqual(self.calls().count("auth can-i"), 4)
         self.assertIn("create pods --subresource=eviction: no", (self.out / "preflight.log").read_text())
+
+    def test_an_image_without_the_liveness_flag_is_refused(self):
+        self.assert_failed(self.run_preflight("old-image"), "controller", "engine-liveness-probe")
 
     def test_controller_image_pull_fails_fast(self):
         start = time.monotonic()
@@ -280,24 +328,24 @@ class Preflight(unittest.TestCase):
     def test_existing_namespace_is_left_alone(self):
         self.assert_failed(self.run_preflight("namespace"), "namespace", "already exists")
 
-    def test_kind_skips_argo_and_the_vectoradd_image(self):
+    def test_kind_skips_argo(self):
         self.assert_passed(self.run_preflight(TARGET="kind", CONTEXT="kind-cpu", CONFIRM_CONTEXT="",
                                              OPERATOR_IMAGE="controller:local"))
         self.assertEqual(self.rows()[0][1:], ["SKIP", "0", "kind has no Argo CD"])
         self.assertNotIn("get applications", self.calls())
-        self.assertNotIn("vectoradd", self.calls())
-        self.assertEqual(self.calls().count("namespace: failover"), 2)
+        self.assertEqual(self.calls().count("namespace: failover\n"), 2)
 
     def test_explicit_engine_namespace_and_client_image_are_used(self):
         self.assert_passed(self.run_preflight(ENGINE_NS="custom-engine", CLIENT_IMAGE="custom-client:tag"))
         self.assertEqual(self.calls().count("namespace: custom-engine"), 2)
         self.assertIn('image: "custom-client:tag"', self.calls())
 
-    def test_cleanup_failure_is_logged_without_changing_the_result(self):
-        self.assert_passed(self.run_preflight("cleanup"))
-        log = (self.out / "preflight.log").read_text()
-        self.assertIn("namespace deletion timed out", log)
-        self.assertIn("could not delete namespace failover-preflight", log)
+    def test_a_namespace_left_behind_is_not_a_pass(self):
+        result = self.run_preflight("cleanup")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse((self.out / "PASSED").exists())
+        self.assertIn("could not delete namespace", (self.out / "FAILED").read_text())
+        self.assertIn("namespace deletion refused", (self.out / "preflight.log").read_text())
 
     def test_refusals_do_not_touch_the_cluster(self):
         used = self.tmp / "used"

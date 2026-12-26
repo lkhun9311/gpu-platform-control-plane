@@ -81,6 +81,10 @@ type InferenceDeploymentReconciler struct {
 	// Even when set, a namespace gets the directory only as engineCacheFor allows.
 	EngineWeightCacheDir string
 
+	// EngineLivenessProbe adds a liveness probe to every rendered engine; --engine-liveness-probe sets it.
+	// Off by default until hack/serving-failover has measured it: a restart in place costs every request the engine holds.
+	EngineLivenessProbe bool
+
 	// ModelFetchImage is the platform's model downloader; empty refuses every deployment that asks for a download.
 	ModelFetchImage string
 
@@ -599,6 +603,10 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 			// A struct of strings and numbers cannot fail to marshal, so the error carries nothing.
 			engine, _ := json.Marshal(infd.Spec.Engine)
 			panic(fmt.Sprintf("engine %s reached the renderer and has no rendering", engine))
+		}
+		if r.EngineLivenessProbe {
+			c := &dep.Spec.Template.Spec.Containers[0]
+			c.LivenessProbe = engineLiveness(c.StartupProbe, c.ReadinessProbe)
 		}
 		r.setModelFetch(infd, dep)
 		applyDrain(infd, dep)

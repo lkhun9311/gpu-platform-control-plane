@@ -44,6 +44,7 @@ PREFLIGHT_GRACE_S=${PREFLIGHT_GRACE_S:-120}
 mkdir -p -- "$OUT" || exit 2
 
 NS=failover-preflight
+RUN_ID=preflight-$(date +%s)-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 # The probe listens on 9400 because the EKS node security group admits the API server's Pod proxy only on the ports
 # infra/aws/cluster/eks.tf lists, and 9400 is the one the runner's exporter reads go through.
 PROBE_PORT=9400
@@ -55,15 +56,31 @@ STEP=$OUT/.step
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 step() { printf '%s\n' "$*" >"$STEP"; }
 
+# chg: the runner's own way of making an object and undoing exactly it, so this namespace is labelled with this run,
+# written down before it is made, and deleted only by its UID.
+chg() { python3 -I "$HERE/changes.py" --context "$CONTEXT" --dir "$OUT" --run "$RUN_ID" "$@"; }
+
 check_namespace() {
   local result
-  # An atomic create keeps cleanup from claiming a namespace created by another run.
-  if ! result=$(k create namespace "$NS" 2>&1); then
-    printf '%s\n' "$result" >&2
-    printf 'create namespace %s: %s\n' "$NS" "$result"
-    return 1
-  fi
-  printf '%s\n' "$result" >&2
+  result=$(chg create ns 2>&1 <<<"{\"apiVersion\":\"v1\",\"kind\":\"Namespace\",\"metadata\":{\"name\":\"$NS\"}}") ||
+    { printf 'create namespace %s: %s\n' "$NS" "$result"; return 1; }
+}
+
+# check_unclaimed: nothing the runner creates is there already, and the tenant runs no engine but the GitOps one.
+# The runner refuses both, and by then two cards would be billing.
+check_unclaimed() {
+  local got
+  step "read the names the runner will create"
+  got=$(kubectl kustomize config/dcgm-exporter-fault | k get --ignore-not-found -o name -f -) || { echo "read the exporter's names"; return 1; }
+  [[ -z "$got" ]] || { echo "already in the cluster: ${got//$'\n'/ }"; return 1; }
+  got=$(k get namespace/failover-client clusterrole/failover-serving-eviction clusterrolebinding/failover-serving-eviction --ignore-not-found -o name) ||
+    { echo "read the runner's names"; return 1; }
+  [[ -z "$got" ]] || { echo "already in the cluster: ${got//$'\n'/ }"; return 1; }
+  step "list the engines in $ENGINE_NS"
+  got=$(k -n "$ENGINE_NS" get inferencedeployments -o json) || { echo "list the engines in $ENGINE_NS"; return 1; }
+  got=$(jq -r '.items[] | .metadata.name + " " + (.metadata.labels["argocd.argoproj.io/instance"] // "-")' <<<"$got") || { echo "parse the engines"; return 1; }
+  [[ -z "$got" || "$got" == "qwen25-3b-holdcap gpu-platform-serving" ]] || { echo "engines that are not the GitOps one: ${got//$'\n'/ }"; return 1; }
+  echo "no name is taken"
 }
 
 check_argo() {
@@ -97,7 +114,7 @@ check_rbac() {
     return 0
   fi
   # A server dry run exposes escalation denials without changing the live grant, and create refuses a leftover the run would refuse too.
-  eviction_rbac_manifest "$sa" "$SYS" preflight | k create --dry-run=server -f - >&2 ||
+  eviction_rbac_manifest "$sa" "$SYS" | k create --dry-run=server -f - >&2 ||
     { echo "server dry-run refused eviction RBAC"; return 1; }
   echo "server dry-run accepted eviction RBAC"
 }
@@ -158,6 +175,8 @@ kind: NodeHealth
 metadata: {name: failover-preflight-dryrun}
 spec: {nodeName: $node}
 EOF
+  step "dry-run the Pod that freezes an engine"
+  stopper_manifest stopper "$NS" "$node" 0 | k create --dry-run=server -f - >&2 || { echo "server refused the hostPID Pod"; return 1; }
   for rollout in Recreate Surge; do
     step "dry-run InferenceDeployment $rollout"
     eks_engine_spec failover qwen25-failover "$rollout" "$ENGINE_NS" | k create --dry-run=server -f - >&2 ||
@@ -227,9 +246,10 @@ check_controller() {
   help=$(k -n "$NS" logs controller) || { echo "read controller logs"; return 1; }
   printf '%s\n' "$help" >&2
   [[ "$help" == *gpu-fault-evict-serving* ]] || { echo "controller help omitted gpu-fault-evict-serving"; return 1; }
+  [[ "$help" == *engine-liveness-probe* ]] || { echo "controller help omitted engine-liveness-probe"; return 1; }
   image_id=$(jq -er '.status.containerStatuses[0].imageID | select(. != null and . != "")' <<<"$result") ||
     { echo "controller Pod has no imageID"; return 1; }
-  echo "gpu-fault-evict-serving present, imageID=$image_id"
+  echo "both flags present, imageID=$image_id"
 }
 
 check_prepull() {
@@ -240,10 +260,6 @@ check_prepull() {
   exporters=$(awk '$1 == "image:" {gsub(/["\047]/, "", $2); print $2}' <<<"$rendered" | sort -u) ||
     { echo "collect fault exporter images"; return 1; }
   [[ -n "$exporters" ]] || { echo "the fault exporter overlay rendered no images"; return 1; }
-  if [[ "$TARGET" == eks ]]; then
-    exporters=$(printf '%s\n' "$exporters" "$EKS_PROBE_IMAGE" | sort -u) ||
-      { echo "collect prepull images"; return 1; }
-  fi
   mapfile -t images <<<"$exporters"
   for i in "${!images[@]}"; do
     pods+=("prepull-$i")
@@ -307,26 +323,37 @@ run_check() {
 }
 
 cleanup() {
-  timeout --signal=KILL 120 bash -uo pipefail -c 'k --request-timeout=120s delete namespace "$NS" --wait=true --timeout=120s' >>"$LOG" 2>&1 ||
+  local rc=$?
+  trap '' TERM INT
+  # Whether this run made the namespace is the journal's to say: a create whose answer was lost is in it, and a
+  # namespace another run made since is not this run's label.
+  if ! timeout --signal=KILL 150 python3 -I "$HERE/changes.py" --context "$CONTEXT" --dir "$OUT" --run "$RUN_ID" undo ns --wait 120 >>"$LOG" 2>&1; then
     printf 'could not delete namespace %s\n' "$NS" | tee -a "$LOG" >&2
+    [[ -e "$OUT/FAILED" ]] || printf 'cleanup: could not delete namespace %s\n' "$NS" >"$OUT/FAILED"
+    exit 1
+  fi
+  # Said only now, because a check that leaves something behind has not passed.
+  ((rc != 0)) || touch "$OUT/PASSED" || exit 1
 }
 
 # Exporting the check functions lets timeout supervise each worker and its kubectl children.
-export CONTEXT TARGET OUT STEP NS PROBE_PORT PREFLIGHT_GRACE_S SYS REPO ENGINE_NS CLIENT_IMAGE EKS_PROBE_IMAGE OPERATOR_IMAGE
-export -f k step now_ms pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
-export -f check_namespace check_argo check_rbac check_exec_proxy check_dry_run check_controller check_prepull
+export HERE RUN_ID CONTEXT TARGET OUT STEP NS PROBE_PORT PREFLIGHT_GRACE_S SYS REPO ENGINE_NS CLIENT_IMAGE OPERATOR_IMAGE
+export -f k chg stopper_manifest step now_ms pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
+export -f check_namespace check_unclaimed check_argo check_rbac check_exec_proxy check_dry_run check_controller check_prepull
 
-run_check namespace 30 || exit 1
 trap cleanup EXIT
 trap 'exit 143' TERM
+trap 'exit 130' INT
+run_check namespace 60 || exit 1
 if [[ "$TARGET" == eks ]]; then
   run_check argo 30 || exit 1
+  run_check unclaimed 60 || exit 1
 else
   record argo SKIP 0 "kind has no Argo CD" || exit 1
+  record unclaimed SKIP 0 "the rehearsal builds its own cluster" || exit 1
 fi
 run_check rbac 60 || exit 1
 run_check exec-proxy 300 || exit 1
 run_check dry-run 60 || exit 1
 run_check controller 300 || exit 1
 run_check prepull 600 || exit 1
-touch "$OUT/PASSED"

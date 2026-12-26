@@ -124,6 +124,11 @@ func main() {
 			"or privileged; every other namespace keeps a per-Pod emptyDir, and the Deployment's engine-weight-cache annotation says why. "+
 			"Nothing bounds or removes the directories, and turning the flag on or off restarts every engine in an opted-in namespace. "+
 			"Empty keeps the emptyDir everywhere.")
+	var engineLivenessProbe bool
+	flag.BoolVar(&engineLivenessProbe, "engine-liveness-probe", false,
+		"Render a liveness probe for every engine an InferenceDeployment names in spec.engine, so the kubelet restarts one that stopped answering. "+
+			"It gives up after three unanswered /health calls of 5 s each, 10 s apart, which is 25 to 35 s after an engine froze. "+
+			"Off, a frozen engine leaves its Service and is never restarted. Turning the flag on or off restarts every such engine.")
 	var gpuMeterLedgerPath, gpuMeterResource string
 	var gpuMeterInterval time.Duration
 	flag.StringVar(&gpuMeterLedgerPath, "gpu-meter-ledger-path", "",
@@ -318,6 +323,7 @@ func main() {
 
 		ModelFetchImage:      modelFetchImage,
 		EngineWeightCacheDir: engineWeightCacheDir,
+		EngineLivenessProbe:  engineLivenessProbe,
 		EndpointPickerImage:  endpointPickerImage,
 
 		EndpointPickerVerbosity: endpointPickerVerbosity,

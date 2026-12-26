@@ -26,6 +26,9 @@ Arm S moved the engine to the other card in 184.3 to 195.1 s with no failed requ
 - The scorer is `hack/serving-failover/score.py` at that commit, and the arms are registered in `hack/serving-failover/README.md` there.
   That commit is not on `dev` when this archive is added; GitHub serves it by SHA.
 
+- `score.py` beside this file is that scorer with the comments and the rules it had on `dev` on 2026-12-26.
+  The study was registered again after this run, so `hack/serving-failover/score.py` refuses these repetitions, and `test_score.py` checks that the kept scorer still gives the published verdicts.
+
 ## What was changed after the run
 
 - `run/saved/key`, an API key the runner saved for the session's cluster, was removed.
