@@ -183,12 +183,14 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 
 // rig is the console with a fake issuer, a fake control API and a source that would answer anyone.
 type rig struct {
-	t       *testing.T
-	issuer  *fakeIssuer
-	api     *fakeControlAPI
-	url     string
-	client  *http.Client
-	clock   time.Duration
+	t      *testing.T
+	issuer *fakeIssuer
+	api    *fakeControlAPI
+	url    string
+	client *http.Client
+	clock  time.Duration
+	// page is the token the open page got with its session, which it sends with every read.
+	page    string
 	sourced int
 }
 
@@ -242,6 +244,9 @@ func (r *rig) do(method, path string, header map[string]string) (*http.Response,
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	if r.page != "" {
+		req.Header.Set(csrfHeader, r.page)
+	}
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -288,6 +293,7 @@ func (r *rig) signIn(subject string) {
 	if got := r.status(r.leave()); got != http.StatusSeeOther {
 		r.t.Fatalf("the callback answered %d, want a redirect to the page", got)
 	}
+	r.page = r.session().CSRFToken
 }
 
 func (r *rig) session() sessionAnswer {

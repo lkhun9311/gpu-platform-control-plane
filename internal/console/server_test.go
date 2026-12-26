@@ -204,6 +204,33 @@ func TestAStateIsUsedOnce(t *testing.T) {
 	}
 }
 
+func TestAPageReadsOnlyAsTheSessionItLoaded(t *testing.T) {
+	r := newRig(t, nil)
+	r.signIn(tenantUser)
+	old := r.page
+	// Another tab signs in as someone else, and the browser's one cookie changes under the open page.
+	r.signIn(adminUser)
+	r.page = old
+	for _, path := range append([]string{ownUsage, otherUsage, "/api/v1/tenants"}, adminOnly...) {
+		if res, body := r.do(http.MethodGet, path, nil); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s answered %d %s to the page of the earlier session", path, res.StatusCode, body)
+		}
+	}
+	if got := r.session(); !got.Admin {
+		t.Errorf("the page cannot learn of the new session: %+v", got)
+	}
+}
+
+func TestAStaleTabDoesNotEndTheSignInOfANewerOne(t *testing.T) {
+	r := newRig(t, nil)
+	stale := r.leave()
+	back := r.leave()
+	r.expectRefusedSignIn(stale)
+	if got := r.status(back); got != http.StatusSeeOther {
+		t.Errorf("the newer sign-in answered %d after a stale tab came back", got)
+	}
+}
+
 func TestAWriteNeedsItsSessionsCSRFToken(t *testing.T) {
 	r := newRig(t, nil)
 	r.signIn(tenantUser)
@@ -212,7 +239,7 @@ func TestAWriteNeedsItsSessionsCSRFToken(t *testing.T) {
 	r.newBrowser()
 	r.signIn(tenantUser)
 	others := r.session().CSRFToken
-	r.client.Jar = first
+	r.client.Jar, r.page = first, ""
 	for name, header := range map[string]map[string]string{
 		"none": nil, "wrong": {csrfHeader: "wrong"}, "empty": {csrfHeader: ""}, "another session's": {csrfHeader: others},
 	} {

@@ -4,7 +4,7 @@ import { App } from "./App";
 import type { Fetch } from "./api/client";
 import { createControlApi } from "./api/controlApi";
 import { createSampleApi } from "./api/sample";
-import { loadSession, signOut } from "./api/session";
+import { loadSession, sessionFetch, signOut } from "./api/session";
 import { DEFAULT_BASES, createSourcesApi } from "./api/sources";
 import "./styles.css";
 
@@ -18,11 +18,7 @@ const live: ComponentProps<typeof App> = {
     if (session.state !== "signedIn") return createSourcesApi({ ...DEFAULT_BASES, fetch: browserFetch });
     return createControlApi({
       ...DEFAULT_BASES,
-      fetch: async (...args) => {
-        const res = await fetch(...args);
-        if (res.status === 401) onSessionEnded();
-        return res;
-      },
+      fetch: sessionFetch(browserFetch, session.csrfToken, onSessionEnded),
     });
   },
 };

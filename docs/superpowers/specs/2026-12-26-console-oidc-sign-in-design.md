@@ -58,6 +58,7 @@ The server uses the standard library only, so this adds no dependency.
 | The control API verifies signature, issuer, audience and times again on every request | `TokenCallers` |
 | Session cookie: 130 random bits, `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` | `setCookie` |
 | Every method but GET and HEAD needs the session's CSRF token in `X-CSRF-Token` | `requireCSRF` wraps every route |
+| A read needs the same token, so a page left open after another tab changed accounts gets a 401 and not the other account's data | `signedIn` |
 | Only the paths the page reads exist, each written out; the browser's headers are not forwarded | `Handler`, `controlAPIRequest` |
 | Kubernetes and Prometheus reads need `admin` from `/api/v1/me`, asked for each request | `readAsAdmin` |
 | REST accepts tokens of a `PERSON` issuer only, so a release pipeline cannot issue API keys | `PersonTokenFilter` |
@@ -158,12 +159,14 @@ Its REST port serves TLS with Spring Boot's own `server.ssl` settings, and `--co
 | An unmapped subject | `TestAnUnmappedAccountGetsARefusalItsSubjectAndNoData`, `PersonSignInTest` |
 | A tenant user who asks for another tenant | `TestATenantUserReadsItsTenantAndNoOther`, `PersonSignInTest` |
 | A write without, or with another session's, CSRF token | `TestAWriteNeedsItsSessionsCSRFToken` |
+| A page of an earlier session after the cookie changed | `TestAPageReadsOnlyAsTheSessionItLoaded` |
 | No token in the page, the cookie or the session answer | `TestTheTokenNeverReachesTheBrowser` |
 | The screens | `web/console/src/App.test.tsx` |
 
 One rehearsal ran by hand on one machine with a real Chromium, a stand-in issuer on another site, the built page, `internal/console` and the real control API over Postgres.
 A tenant user, an administrator and an unmapped account got the states above.
 It is not a script in this repository, and Google itself was not called.
+A second one, with a stand-in for the control API too, changed accounts in one tab and watched the other: its next read was a 401, and it then drew the new account.
 
 ## Limits
 

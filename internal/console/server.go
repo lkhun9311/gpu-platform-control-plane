@@ -210,14 +210,18 @@ func headers(next http.Handler) http.Handler {
 func (s *Server) requireCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			_, sess, ok := s.session(r)
-			if !ok || subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(sess.csrf)) != 1 {
+			if _, sess, ok := s.session(r); !ok || !fromItsPage(r, sess) {
 				http.Error(w, "the request does not carry its session's CSRF token", http.StatusForbidden)
 				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// fromItsPage reports whether the request carries the token its page got with this session.
+func fromItsPage(r *http.Request, sess session) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(sess.csrf)) == 1
 }
 
 func (s *Server) session(r *http.Request) (string, session, bool) {
@@ -321,7 +325,6 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(attemptCookie); err == nil {
 		a, started = unseal(s.attempts, c.Value)
 	}
-	setCookie(w, attemptCookie, "", -1, http.SameSiteLaxMode)
 	q := r.URL.Query()
 	switch {
 	case !started || !s.now().Before(a.Expires):
@@ -331,7 +334,10 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(a.State)) != 1:
 		signInFailed(w, http.StatusBadRequest, "This answer belongs to another sign-in.")
 		return
-	case q.Get("code") == "":
+	}
+	// Only the sign-in the cookie is for ends it, so a tab left over from an earlier one does not end a newer one.
+	setCookie(w, attemptCookie, "", -1, http.SameSiteLaxMode)
+	if q.Get("code") == "" {
 		signInFailed(w, http.StatusBadRequest, "The sign-in was cancelled.")
 		return
 	}
@@ -378,16 +384,20 @@ func (s *Server) controlAPIRequest(ctx context.Context, sess session, path strin
 }
 
 // signedIn answers the request itself and returns false when nobody is signed in.
+//
+// A read carries its page's token as a write does.
+// The cookie is shared by every tab, so after another tab signed in as someone else an open page would otherwise show that account's data under the earlier one's name.
 func (s *Server) signedIn(w http.ResponseWriter, r *http.Request) (session, bool) {
 	if !s.cfg.SignIn {
 		http.Error(w, "sign-in is not configured, so the console serves no data", http.StatusServiceUnavailable)
 		return session{}, false
 	}
 	_, sess, ok := s.session(r)
-	if !ok {
+	if !ok || !fromItsPage(r, sess) {
 		http.Error(w, "sign in to read this", http.StatusUnauthorized)
+		return session{}, false
 	}
-	return sess, ok
+	return sess, true
 }
 
 // readControlAPI asks the control API as the signed-in person and passes on what it answers, refusals included.

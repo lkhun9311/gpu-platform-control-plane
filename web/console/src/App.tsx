@@ -120,7 +120,8 @@ export function App({
     return () => ctrl.abort();
   }, [loadSession, tick]);
 
-  // Another tab may have signed out or signed in as someone else, and this page would go on under the old name.
+  // Another tab may have signed out or signed in as someone else.
+  // The server refuses this page's reads from then on; asking here only takes the old account's figures away sooner.
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") setTick((t) => t + 1);

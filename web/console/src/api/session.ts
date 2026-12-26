@@ -24,6 +24,18 @@ export async function loadSession(fetchFn: Fetch, signal?: AbortSignal): Promise
   return s;
 }
 
+// sessionFetch binds every read to the session this page loaded.
+// The server refuses the token of another session with a 401, which is what a page gets after another tab signed in as someone else.
+export function sessionFetch(fetchFn: Fetch, csrfToken: string, onSessionEnded: () => void): Fetch {
+  return async (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("X-CSRF-Token", csrfToken);
+    const res = await fetchFn(input, { ...init, headers });
+    if (res.status === 401) onSessionEnded();
+    return res;
+  };
+}
+
 export async function signOut(fetchFn: Fetch, csrfToken: string): Promise<void> {
   const res = await fetchFn("/auth/logout", { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
   if (!res.ok) throw new ApiError(res.status, `/auth/logout answered ${res.status}`);

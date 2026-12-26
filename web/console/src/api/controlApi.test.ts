@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Fetch } from "./client";
 import { createControlApi } from "./controlApi";
-import { loadSession, signOut } from "./session";
+import { loadSession, sessionFetch, signOut } from "./session";
 import { DEFAULT_BASES } from "./sources";
 
 function json(body: unknown, status = 200): Response {
@@ -50,6 +50,20 @@ describe("session", () => {
   it("refuses a state no server may claim", async () => {
     await expect(loadSession(async () => json({ state: "sample" }))).rejects.toBeInstanceOf(ApiError);
     await expect(loadSession(async () => json({}))).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("sends its session's token with every read and reports a 401 as the session's end", async () => {
+    let status = 200;
+    const fetchFn = vi.fn<Fetch>(async () => json([], status));
+    const ended = vi.fn();
+    const read = sessionFetch(fetchFn, "csrf-1", ended);
+    await read("/api/v1/tenants", { headers: { Accept: "application/json" } });
+    const sent = new Headers(fetchFn.mock.calls[0]?.[1]?.headers);
+    expect([sent.get("X-CSRF-Token"), sent.get("Accept")]).toEqual(["csrf-1", "application/json"]);
+    expect(ended).not.toHaveBeenCalled();
+    status = 401;
+    await read("/api/v1/tenants");
+    expect(ended).toHaveBeenCalledOnce();
   });
 
   it("signs out by a POST that carries the CSRF token, and says when it was refused", async () => {
