@@ -138,7 +138,9 @@ class Cell:
                 continue
             if stream == "timeout":
                 if http == "200" and first is not None:
-                    given_up.append((r["replayOriginUnixNanos"] + first) / 1e9)
+                    # The client's timeout runs from the send, and a first token can come at any time in it.
+                    sent = analysis.nanos(r, "sendNanos")
+                    given_up.append(tuple((r["replayOriginUnixNanos"] + t) / 1e9 for t in (first, sent + self.contract["workload"]["request_timeout_s"] * 10**9)))
                 continue
             # A request that was refused or lost its connection has no end of a stream, and the sender then writes only when it returned.
             at = r.get("endUnixNanos") or r.get("returnedUnixNanos")
@@ -266,8 +268,7 @@ def score_cell(d, plan):
     # One whose end nobody recorded is counted, since it cannot be shown to have come before.
     after = [t for t in cut + refused if t is None or t >= min(removed) - phases.STAMP_S]
     out["broken_after_removal"] = len(after)
-    # The client gives up one timeout after it sent, and a stream older than that at the removal had ended before it.
-    out["undecided_after_removal"] = sum(first <= min(removed) <= first + c.contract["workload"]["request_timeout_s"] for first in given_up)
+    out["undecided_after_removal"] = sum(first <= min(removed) <= until for first, until in given_up)
     out["served_by_added"] = round(sum(v for p, v in c.shares().items() if p in c.added), 3)
     # An engine under overload that does not answer the controller in time holds the replicas, which would be a cause of lateness of its own.
     said = [w for w in c.seen if w.get("active")]

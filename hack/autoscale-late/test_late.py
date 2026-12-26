@@ -618,6 +618,13 @@ class OneCell(unittest.TestCase):
             s = self.cell(name, self.end(30 + at, **gave_up))
             self.assertEqual((s["broken_after_removal"], s["undecided_after_removal"]), (0, want), name)
 
+    def test_a_client_gives_up_a_timeout_after_its_send_and_not_after_its_first_token(self):
+        # Sent 65 s before the removal with its first token 50 s later, so its 60 s were over before the removal.
+        sent = 30 + 140
+        clock = {"intendedNanos": sent * 10**9, "sendNanos": sent * 10**9, "firstContentNanos": (sent + 50) * 10**9}
+        s = self.cell("r1-short-queue", self.end(sent, disposition="unterminated", streamTerminated=False, errorKind="timeout", clock=clock))
+        self.assertEqual(s["undecided_after_removal"], 0)
+
     def test_the_wait_counts_from_when_a_request_was_due(self):
         def slip(d):
             def f(r):

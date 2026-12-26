@@ -8,8 +8,9 @@
 #
 # What runs as on EKS: the operator's autoscaler and drain, the gateway, Kueue with the repository's configuration, the taints, the client,
 # the starts, the plan made from them, the order of the cells, the watchers and the scorer.
-# What is replaced: the engine, by a stub that is Ready 35 s after its start and serves about 8 requests a second; the GPUs; and the node group,
+# What is replaced: the engine, by a stub that is Ready 15 s after its start and serves about 8 requests a second; the GPUs; and the node group,
 # by a node that is stopped and started again.
+# The stub is Ready before three liveness probes can fail, because the platform gives an engine that is not vLLM no startup probe.
 # The stub's log has no engine phases and its image is on every node, so those parts of a start are tested only against real logs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -74,7 +75,7 @@ python3 - $TAG >"$OUT/engine.yaml" <<'PY' || die "the stand-in engine"
 import sys, yaml
 d = yaml.safe_load(open("hack/autoscale-late/engine.yaml"))
 s = d["spec"]
-s["model"]["storageUri"] = "stub://profile?tokens=128&length=request&ttft-ms=20&itl-ms=30&max-running=32&ready-after-ms=35000&finish-reasons=on&metrics=on&usage=request"
+s["model"]["storageUri"] = "stub://profile?tokens=128&length=request&ttft-ms=20&itl-ms=30&max-running=32&ready-after-ms=15000&finish-reasons=on&metrics=on&usage=request"
 s["image"] = f"benchharness:{sys.argv[1]}"
 # The operator passes a generic server no port flag, and the stub listens on its own default.
 s["port"] = 8090
