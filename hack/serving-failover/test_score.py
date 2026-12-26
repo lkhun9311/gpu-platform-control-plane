@@ -172,11 +172,59 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual({t: r["recovered_s"] for t, r in got.items() if t != "H1"}, {"K1": None, "L1": 101.2, "E1": 41.2, "S1": 41.2, "F1": 41.2, "G1": 1.7})
 
     def test_the_recovery_is_reported_in_its_parts(self):
-        self.assertEqual(self.valid("E1")["timeline_s"], {"detection": 1.5, "displacement": 31.6, "scheduling": 0.1, "container_start": 1.8,
-                                                          "model_load": 5.0, "first_correct_answer": 1.2, "sustained_recovery": 0.0})
+        self.assertEqual(self.valid("E1")["timeline_s"], {"detection": 1.5, "displacement": 0.5, "old_pod_exit": 31.0, "replacement_created": 0.1,
+                                                          "scheduling": 0.1, "container_start": 1.8, "model_load": 5.0, "first_correct_answer": 1.2, "sustained_recovery": 0.0})
         # The new engine of a surge answers before the old one, which is frozen, has gone; it is the client that is asked.
         at = self.valid("S1")["at_s"]
         self.assertEqual((at["model_load"], at["first_correct_answer"], at["old_engine_deleted"]), (40.0, 41.2, 101.0))
+        parts = self.valid("S1")["timeline_s"]
+        self.assertEqual((parts["displacement"], parts["old_pod_exit"], parts["replacement_created"]), (1.5, 60.5, 0.0))
+
+    def test_an_exit_that_the_replacement_did_not_wait_for_is_still_its_own_stage(self):
+        # An eviction's replacement is made as soon as the old Pod is marked, and the old one goes long after.
+        def b(f):
+            f.pods[2]["t"] = T0 + 61
+            for p, t in zip(f.pods[3:], (2.1, 2.3, 4, 40)):
+                p["t"] = T0 + t
+        r = self.valid("E1", b)
+        self.assertEqual([r["timeline_s"][k] for k in ("displacement", "old_pod_exit", "replacement_created", "scheduling")], [0.5, 59.0, 0.1, 0.2])
+        self.assertEqual((r["at_s"]["old_engine_deleting"], r["at_s"]["old_engine_deleted"], r["stages_not_seen"]), (2.0, 61.0, []))
+
+    def test_a_move_that_stopped_is_reported_as_far_as_it_came(self):
+        names = ["replacement_created", "scheduling", "container_start", "model_load", "first_correct_answer", "sustained_recovery"]
+        for tag in ("E1", "S1"):
+            for n in range(4):
+                def stopped(f, n=n):
+                    f.fail(T0 + 0.9, T0 + 601)
+                    new = [p for p in f.pods if p["uid"] == "u-new"]
+                    # A surge keeps the old Pod until the new one is Ready, so here it stays.
+                    old = [p for p in f.pods if p["uid"] == "u-old"]
+                    if f.tag == "S1":
+                        new.insert(0, pod(T0 + 2.5, "u-new", "eng-new", None, False, "ADDED", started=False))
+                        old = old[:1]
+                    f.pods = old + new[:n]
+                r = self.valid(tag, stopped, held=False)
+                before = [] if tag == "E1" else ["displacement", "old_pod_exit"] if n == 0 else ["old_pod_exit"]
+                self.assertEqual(r["stages_not_seen"], before + names[n:], (tag, n))
+                self.assertEqual([r["timeline_s"][k] is None for k in names], [i >= n for i in range(6)], (tag, n))
+                self.assertIn("a new engine was Ready on the other node", r["checks_not_held"])
+
+    def test_a_stage_whose_beginning_was_not_seen_has_no_length(self):
+        r = self.valid("E1", lambda f: f.nodes.pop(), held=False)
+        self.assertEqual((r["timeline_s"]["detection"], r["timeline_s"]["displacement"], r["at_s"]["displacement"]), (None, None, 2.0))
+        self.assertEqual(r["stages_not_seen"], ["detection"])
+
+    def test_the_replacement_reported_is_the_one_that_came_furthest_on_the_other_node(self):
+        def b(f):
+            f.pods.pop()
+            f.fail(T0 + 0.9, T0 + 601)
+            f.pods += [pod(T0 + 50, "u-p", "eng-pending", None, False, "ADDED", started=False), pod(T0 + 60, "u-s", "eng-same", FAULTED, False, "ADDED")]
+        r = self.valid("E1", b, held=False)
+        self.assertEqual((r["at_s"]["replacement_created"], r["at_s"]["container_start"], r["at_s"]["model_load"]), (33.1, 35.0, None))
+        self.assertEqual(r["replacement_pods"], ["eng-new", "eng-pending", "eng-same"])
+        # A Pod on the faulted node was made, but is not a move.
+        r = self.valid("E1", lambda f: (b(f), f.pods.__setitem__(slice(3, 7), [])), held=False)
+        self.assertEqual((r["at_s"]["replacement_created"], r["at_s"]["scheduling"], r["at_s"]["container_start"]), (60.0, None, None))
 
     def test_every_request_of_the_window_is_in_exactly_one_class(self):
         for tag in ("K1", "E1"):
@@ -271,7 +319,9 @@ class ScoreTest(unittest.TestCase):
             f.pods[-1]["t"], f.nodes[2]["t"] = T0 + 601, T0 + 602
             f.fail(T0 + 0.9, T0 + 602)
         r = self.valid("E1", late, held=False)
-        self.assertEqual([r["at_s"][k] for k in ("detection", "displacement", "model_load")], [None] * 3)
+        self.assertEqual([r["at_s"][k] for k in ("detection", "displacement", "container_start", "model_load")], [None, 2.0, 35.0, None])
+        r = self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 602), [p.update(t=T0 + 601) for p in f.pods[2:]]), held=False)
+        self.assertEqual([r["at_s"][k] for k in ("old_engine_deleted", "replacement_created", "scheduling", "container_start")], [None] * 4)
         r = self.valid("S1", lambda f: f.pods[-1].update(t=T0 + 603), held=False)
         self.assertIsNone(r["at_s"]["old_engine_deleted"])
 

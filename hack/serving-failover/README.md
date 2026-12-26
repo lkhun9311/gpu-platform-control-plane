@@ -136,7 +136,20 @@ Kubernetes Ready is never the end of a recovery.
 
 **Secondary: wrong answers behind an HTTP 200.**
 
-For E and S the time is also cut into detection, displacement, scheduling, container start, model load, first correct answer and sustained recovery, each from the end of the one before.
+For E and S the time is also cut into stages.
+
+| stage | from | to |
+|---|---|---|
+| detection | the start of the fault | the taint |
+| displacement | the taint | the old Pod is marked for deletion (E), or the first new Pod is made (S) |
+| old Pod's exit | it is marked for deletion | it is gone |
+| replacement created | the displacement, or the old Pod's end when the new Pod came only after it | the new Pod is made |
+| scheduling, container start, model load, first correct answer, sustained recovery | the end of the one before | its own event |
+
+The old Pod's exit can run beside the other stages, so the stages need not add up to the recovery time.
+A replacement that never became Ready is reported as far as it came, and with several the one that came furthest on the other node.
+A stage that was not reached is named in `stages_not_seen`, and one whose beginning or end was not seen has no length.
+No comparison and no check reads the stages.
 These are times at which the event reached the runner's host, so they are upper bounds.
 
 ## How the arms are compared, registered before any run

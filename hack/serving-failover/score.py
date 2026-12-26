@@ -399,24 +399,65 @@ class Rep:
         # What came after the window is no part of what this repetition reports.
         self.new = self.new if self.new and self.new["t"] <= self.until else None
         self.taint = self.taint if self.taint and self.taint <= self.until else None
-        rows = [r for r in self.engine_rows() if self.new and r["uid"] == self.new["uid"]]
-
-        def when(pred):
-            return next((r["t"] for r in rows if pred(r)), None)
-
-        moved = [("detection", self.taint), ("displacement", when(lambda r: True)), ("scheduling", when(lambda r: r["node"])),
-                 ("container_start", when(lambda r: r["started"])), ("model_load", self.new and self.new["t"])]
-        client = [("first_correct_answer", first), ("sustained_recovery", start and start["end"])]
         self.gone = self.gone_at(old)
         self.gone = self.gone if self.gone and self.gone <= self.until else None
-        self.res["at_s"] = {k: None if t is None else round(t - self.t0, 3) for k, t in [*moved, *client, ("old_engine_deleted", self.gone)]}
+        at = {**self.move_events(), "first_correct_answer": first, "sustained_recovery": start and start["end"]}
+        self.res["at_s"] = {k: None if t is None else round(t - self.t0, 3) for k, t in at.items()}
         self.res["recovered_s"] = self.res["at_s"]["sustained_recovery"]
         if self.arm in ("E", "S"):
-            parts, last = {}, self.t0
-            for name, t in moved + client:
-                parts[name] = None if t is None else round(t - last, 3)
-                last = last if t is None else t
-            self.res["timeline_s"] = parts
+            self.stages(at)
+
+    def move_events(self):
+        """When each event of the move reached this host inside the window, or None for one that did not.
+
+        A replacement that never became Ready still shows how far it came, so it is read whether or not there is a Ready one.
+        Its place and its start count only on the other node: a Pod put back on the faulted one is no step of the move.
+        """
+        seen = [r for r in self.engine_rows() if self.t0 <= r["t"] <= self.until]
+        old, other = self.m["old_pod"]["uid"], self.m["other"]
+        pods = {}
+        for r in seen:
+            if r["uid"] != old:
+                pods.setdefault(r["uid"], []).append(r)
+
+        def when(rows, pred):
+            return next((r["t"] for r in rows if pred(r)), None)
+
+        def placed(r):
+            return r["node"] == other
+
+        def running(r):
+            return placed(r) and r["started"]
+
+        def reach(rows):
+            # The one that came furthest, then one that is still there, then the latest.
+            return when(rows, placed) is not None, when(rows, running) is not None, rows[-1]["type"] != "DELETED", rows[0]["t"]
+
+        rows = pods[self.new["uid"]] if self.new else max(pods.values(), key=reach, default=[])
+        self.res["replacement_pods"] = [p[0]["name"] for p in pods.values()]
+        leaving = when(seen, lambda r: r["uid"] == old and r["deleting"])
+        # A surge begins with the new Pod and Recreate with the end of the old one.
+        begun = min((p[0]["t"] for p in pods.values()), default=None) if self.arm in SURGE else leaving
+        return {"detection": self.taint, "displacement": begun, "old_engine_deleting": leaving, "old_engine_deleted": self.gone,
+                "replacement_created": rows[0]["t"] if rows else None, "scheduling": when(rows, placed),
+                "container_start": when(rows, running), "model_load": self.new and self.new["t"]}
+
+    def stages(self, at):
+        """How long each stage took, with None for one whose beginning or end was not seen.
+
+        A stage is never measured from an earlier one in place of a missing beginning: that would give it another's time.
+        old_pod_exit runs beside the others when the replacement did not wait for it, so the stages need not add up.
+        """
+        created, gone = at["replacement_created"], at["old_engine_deleted"]
+        # A replacement that came only after the old Pod had gone waited for it, and that wait is old_pod_exit's.
+        waited = created is not None and gone is not None and gone <= created
+        spans = {"detection": (self.t0, at["detection"]), "displacement": (at["detection"], at["displacement"]),
+                 "old_pod_exit": (at["old_engine_deleting"], gone),
+                 "replacement_created": (gone if waited else at["displacement"], created)}
+        chain = ("replacement_created", "scheduling", "container_start", "model_load", "first_correct_answer", "sustained_recovery")
+        spans.update({b: (at[a], at[b]) for a, b in zip(chain, chain[1:])})
+        self.res["timeline_s"] = {k: None if None in span else round(span[1] - span[0], 3) for k, span in spans.items()}
+        self.res["stages_not_seen"] = [k for k, span in spans.items() if span[1] is None]
 
     def check(self):
         """What should have happened besides, named where it did not; a deviation is reported and never drops a repetition."""
