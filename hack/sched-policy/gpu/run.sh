@@ -33,11 +33,13 @@ die() {
 }
 
 prepare() {
-  local kueue want
+  local kueue want digest
   # The policies' behaviour is that of one Kueue release, so another one in the cluster is another study.
   want=$(sed -n 's/^version=//p' config/kueue-controller/RELEASE)
   kueue=$(k -n kueue-system get deploy kueue-controller-manager -o jsonpath='{.spec.template.spec.containers[*].image}') || die "could not read the cluster's Kueue"
-  [[ "$kueue" == *":$want"* ]] || die "the cluster runs Kueue '$kueue' and the study is registered on $want"
+  # The cluster names the release by the digest its kustomization pins, so the tag is not in the image.
+  digest=$(sed -n '\#name: registry.k8s.io/kueue/kueue$#{n;s/^ *digest: //p}' config/kueue-controller/kustomization.yaml)
+  [[ -n "$digest" && "$kueue" == *"/kueue/kueue@$digest" ]] || die "the cluster runs Kueue '$kueue' and the study is registered on $want, $digest"
   rollout -n kueue-system deploy/kueue-controller-manager 300s || die "Kueue is not ready"
   local ns source fake=""
   for ns in sched-study tenant-x tenant-y; do

@@ -82,10 +82,7 @@ def queues(policy, per_node):
     api = "kueue.x-k8s.io/v1beta2"
 
     def group(n):
-        # Kueue refuses a job that asks for a resource its queue does not list, and these jobs ask for CPU and memory too.
-        # Their quotas are far above what all jobs ask for together, so only the cards are ever short, lent or reclaimed.
-        quota = {GPU: str(n), "cpu": "1k", "memory": "4Ti"}
-        return [{"coveredResources": list(quota), "flavors": [{"name": "sched-gpu", "resources": [{"name": r, "nominalQuota": q} for r, q in quota.items()]}]}]
+        return [{"coveredResources": [GPU], "flavors": [{"name": "sched-gpu", "resources": [{"name": GPU, "nominalQuota": str(n)}]}]}]
 
     out = [{"apiVersion": api, "kind": "ResourceFlavor", "metadata": {"name": "sched-gpu"}, "spec": {"nodeLabels": {"platform.lkhun9311.github.io/train": "true"}}}]
     for t in "xy":

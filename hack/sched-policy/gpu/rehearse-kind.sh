@@ -38,7 +38,8 @@ kind load docker-image "$SIM" "$HUB" "$TRAIN_CPU_IMAGE" --name "$CLUSTER" >>"$LO
 k create namespace gpu-sim >>"$LOG" 2>&1
 sed -e 's/namespace: system/namespace: gpu-sim/' -e "s#image: gpu-simulator:latest#image: $SIM\n        imagePullPolicy: Never#" \
   -e "s/value: \"1\"/value: \"${SCHED_SHAPE#*x}\"/" config/device-plugin/daemonset.yaml | k apply -f - >>"$LOG" 2>&1 || die "device plugin"
-k apply --server-side -f config/kueue-controller/manifests.yaml >>"$LOG" 2>&1 || die "kueue"
+# With the configuration the EKS cluster gets and not the release's own, which counts CPU and memory against a queue and admits none of these jobs.
+kustomize build config/kueue-controller 2>>"$LOG" | k apply --server-side -f - >>"$LOG" 2>&1 || die "kueue"
 k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=300s >>"$LOG" 2>&1 || die "kueue rollout"
 k -n gpu-sim rollout status ds/gpu-simulator --timeout=120s >>"$LOG" 2>&1 || die "device plugin rollout"
 # The webhook answers a little after the rollout does.
