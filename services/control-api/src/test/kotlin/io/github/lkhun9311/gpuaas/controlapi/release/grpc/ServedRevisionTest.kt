@@ -468,6 +468,39 @@ class ServedRevisionTest : PostgresTest() {
         unverified("names two models")
     }
 
+    /** A value of another type is no answer, and must not read as an engine that said nothing. */
+    @Test
+    fun aValueOfTheWrongTypeIsUnverified() {
+        val wrong = listOf(null, 1, true, "x", listOf("x"), mapOf("a" to "b"))
+        fun refused(field: String, body: MutableMap<String, Any?>, right: (Any?) -> Boolean) {
+            for (v in wrong.filterNot(right)) {
+                val text = ObjectMapper().writeValueAsString(body + (field to v))
+                raw = { text }
+                assertThatThrownBy { GatewayServedModels("http://127.0.0.1:${gateway.address.port}").ask(TenantApiKey.of(key), "chat") }
+                    .describedAs("$field = $v").hasMessageContaining("wrong type")
+            }
+        }
+        val replica = replicas["chat-a"]!!
+        val body = mutableMapOf<String, Any?>(
+            "namespace" to "serving-a", "name" to "chat", "uid" to "u", "generation" to 1, "model" to "chat", "complete" to true,
+            "replicas" to listOf(replica),
+        )
+        for (f in listOf("namespace", "name", "uid", "model")) refused(f, body) { it is String }
+        refused("generation", body) { it is Int }
+        refused("complete", body) { it is Boolean }
+        refused("replicas", body) { it is List<*> }
+        for (f in listOf("pod", "podUID", "reason", "model", "artifact", "revision", "draining", "answered")) {
+            for (v in wrong.filterNot { if (f == "draining" || f == "answered") it is Boolean else it is String }) {
+                val text = ObjectMapper().writeValueAsString(body + ("replicas" to listOf(replica + (f to v))))
+                raw = { text }
+                assertThatThrownBy { GatewayServedModels("http://127.0.0.1:${gateway.address.port}").ask(TenantApiKey.of(key), "chat") }
+                    .describedAs("replica $f = $v").hasMessageContaining("wrong type")
+            }
+        }
+        raw = { it.replace("\"revision\":\"\"", "\"revision\":{\"is\":\"old\"}") }
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "wrong type")
+    }
+
     /** One Pod answers at two addresses, and both are held to the release and count as one replica. */
     @Test
     fun aPodAskedTwiceIsOneReplicaAndBothAnswersCount() {

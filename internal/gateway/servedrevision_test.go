@@ -241,6 +241,24 @@ var _ = Describe("the served revision of a deployment", func() {
 		}
 	})
 
+	// Mutation: look at the address's holders only after the replicas answered.
+	It("does not say whose answer it is when one of two Pods at an address left meanwhile", func() {
+		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), engineSlice("chat-b", a.addr, true))
+		plain, once := a.answer, sync.Once{}
+		a.answer = func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			once.Do(func() {
+				Expect(s.Client.Delete(context.Background(), engineSlice("chat-b", a.addr, true))).To(Succeed())
+			})
+			plain(w, r)
+		}
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(2))
+		for _, r := range got.Replicas {
+			Expect(r.Reason).To(Equal("left_while_asked"))
+		}
+	})
+
 	// Mutation: keep the first slice's word on whether a Pod drains.
 	It("calls a Pod draining when one of its two slices does", func() {
 		old := engineSlice("chat-a", a.addr, false)

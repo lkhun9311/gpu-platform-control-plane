@@ -151,7 +151,8 @@ Whatever equals a directory, a bucket or a branch can hold another model tomorro
   A test reads the controller's own goldens and flags, so a flag added there and not here fails.
 - The whole answer is read.
   Every entry of the served name in the model list must agree, a Pod is asked at each of its addresses, and a repeated
-  key, a second value, an adapter, two serving containers, or a gateway field the control API does not know or misses is
+  key, a second value, an adapter, two serving containers, an address that two Pods
+  had before or after it was asked, or a gateway field that the control API does not know, misses or finds of another type is
   `UNVERIFIED`; so gateway and control API are upgraded together.
   A field of the engine's list counts only under its exact name, because Go's decoder would fold a look-alike into it.
   Only a field of the engine's own list that this does not know is passed over, because vLLM's versions differ there.
@@ -231,7 +232,7 @@ Mutations, each made by hand, run and reverted:
 | the same specs, after the security review | one check per tenant, the bound on all tenants, the turn given back, draining Pods asked, draining told, long address, long revision | 7 of 7 red |
 | `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler, served name in place of an address, the engine's directory in its answer and on its command line | 14 of 14 red |
 | `EngineCommandLineTest` and `ServedRevisionTest`, after the push review | model, revision and served name each not compared; model, served name and repeated flag misread; unknown flag, own command, environment (twice) and late bare word accepted; unread line accepted; engine without a grammar; downloader's address and unread line | 14 of 14 red |
-| both suites, on answers read whole | first entry only, adapter, repeated key (twice), one address per Pod, two Pods at one address, draining told by one slice or one answer, trailing value, unknown and missing gateway field, two models, first serving container, entries read into a struct, address without its scheme taken from any engine | 15 of 15 red |
+| both suites, on answers read whole | first entry only, adapter, repeated key (twice), one address per Pod, two Pods at one address, draining told by one slice or one answer, trailing value, unknown and missing gateway field, two models, first serving container, entries read into a struct, address without its scheme taken from any engine, two Pods at one address before it was asked, value of another type | 17 of 17 red |
 | `ServedEvidenceTest` | one for each row of the table of evidence, which has to turn that row's own case red | 31 of 31 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns

@@ -222,6 +222,7 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	}
 	answer := &ServedRevision{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), Generation: d.Generation,
 		Model: d.Spec.Model.Name}
+	before := engines
 	engines = engines[:min(len(engines), servedReplicaLimit)]
 	answer.Replicas = make([]ServedReplica, len(engines))
 	slots := make(chan struct{}, servedParallel)
@@ -242,13 +243,14 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	// Whose slices they are is judged on this look, because every answer kept below is held to it as well.
 	answer.Complete = oneService
 	for i, e := range engines {
-		// Two slices can give one address to two Pods for a moment, and then the answer is nobody's.
-		holders := slices.DeleteFunc(slices.Clone(now), func(o endpoint) bool { return o.addr != e.addr })
-		if len(holders) != 1 || holders[0].uid != e.uid {
+		// Held to both looks, because an address that two Pods had when it was asked may have one of them left by now.
+		_, was := soleHolder(before, e)
+		still, is := soleHolder(now, e)
+		if !was || !is {
 			answer.Replicas[i] = ServedReplica{Pod: e.pod, PodUID: string(e.uid), Reason: servedPodLeft}
 		} else {
 			// A Pod deleted while it was asked no longer counts as one of the deployment's own.
-			answer.Replicas[i].Draining = holders[0].terminating
+			answer.Replicas[i].Draining = still.terminating
 		}
 	}
 	// A replica past the limit, or one that appeared meanwhile, was not asked, so the list does not cover every
@@ -259,6 +261,16 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		}
 	}
 	return answer, nil
+}
+
+// soleHolder is e as eps has it, when no other Pod has its address there.
+// Two slices can give one address to two Pods for a moment, and then an answer from it is nobody's.
+func soleHolder(eps []endpoint, e endpoint) (endpoint, bool) {
+	at := slices.DeleteFunc(slices.Clone(eps), func(o endpoint) bool { return o.addr != e.addr })
+	if len(at) != 1 || at[0].uid != e.uid {
+		return endpoint{}, false
+	}
+	return at[0], true
 }
 
 // requestsReach reports whether a chat request for these candidates can be sent to the named one.

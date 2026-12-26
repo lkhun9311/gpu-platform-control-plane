@@ -88,28 +88,28 @@ class GatewayServedModels(private val url: String) : ServedModels {
      */
     private fun read(n: JsonNode): Answer {
         fields(n, setOf("namespace", "name", "uid", "generation", "model", "complete", "replicas"), emptySet())
-        val model = n["model"].asText()
+        val model = n.text("model")
         return Answer(
-            n["namespace"].asText(),
-            n["name"].asText(),
-            n["uid"].asText(),
-            n["generation"].asLong(),
+            n.text("namespace"),
+            n.text("name"),
+            n.text("uid"),
+            n.typed("generation") { it.isIntegralNumber && it.canConvertToLong() }.longValue(),
             model,
-            n["complete"].asBoolean(),
-            n["replicas"].map {
+            n.flag("complete"),
+            n.typed("replicas", JsonNode::isArray).map {
                 fields(it, setOf("pod", "podUID", "draining", "answered"), setOf("reason", "model", "artifact", "revision"))
-                val answered = it["answered"].asBoolean()
-                if (answered && it.path("model").asText() != model) {
+                val answered = it.flag("answered")
+                if (answered && it.text("model") != model) {
                     throw NotAnsweredException("the gateway's answer names two models")
                 }
                 Replica(
-                    it["pod"].asText(),
-                    it["podUID"].asText(),
-                    it["draining"].asBoolean(),
+                    it.text("pod"),
+                    it.text("podUID"),
+                    it.flag("draining"),
                     answered,
-                    it.path("reason").asText(),
-                    it.path("artifact").asText(),
-                    it.path("revision").asText(),
+                    it.text("reason"),
+                    it.text("artifact"),
+                    it.text("revision"),
                 )
             },
         )
@@ -117,10 +117,24 @@ class GatewayServedModels(private val url: String) : ServedModels {
 
     private fun fields(n: JsonNode, always: Set<String>, sometimes: Set<String>) {
         val names = n.fieldNames().asSequence().toSet()
-        if (!names.containsAll(always) || !(always + sometimes).containsAll(names)) {
+        if (!n.isObject || !names.containsAll(always) || !(always + sometimes).containsAll(names)) {
             throw NotAnsweredException("the gateway is of another version than this check")
         }
     }
+
+    // Jackson turns a value of another type into an empty one, which would read as an engine that said nothing.
+    private fun typed(asExpected: Boolean) {
+        if (!asExpected) {
+            throw NotAnsweredException("the gateway's answer has a value of the wrong type")
+        }
+    }
+
+    private fun JsonNode.typed(name: String, expected: (JsonNode) -> Boolean): JsonNode = this[name].also { typed(expected(it)) }
+
+    private fun JsonNode.flag(name: String): Boolean = typed(name, JsonNode::isBoolean).booleanValue()
+
+    /** Empty when the field is absent, which the gateway leaves out only when it is empty. */
+    private fun JsonNode.text(name: String): String = if (has(name)) typed(name, JsonNode::isTextual).textValue() else ""
 
     private companion object {
         /** Past the gateway's own 8 s budget and below the 10 s a call here may take by default. */
