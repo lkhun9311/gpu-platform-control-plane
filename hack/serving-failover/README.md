@@ -8,7 +8,8 @@ Protocol 2 was never run: its fault broke nothing, so it could not show whether 
 ## What is asked
 
 A vLLM engine stops answering, and at the same moment a health signal says its card is faulty.
-How many requests do clients lose when Kubernetes handles that alone, and how many when the platform's serving recovery does?
+The engine can be restarted where it is, by a liveness probe, or moved to another card, by the platform's serving recovery.
+Which of the two loses fewer requests?
 
 ## The fault
 
@@ -51,33 +52,47 @@ The operator renders these probes for a vLLM engine (`internal/controller/infere
 
 So Kubernetes takes the engine out of the Service after 11 to 16 s, and then does nothing more.
 Nothing restarts the container, and the Deployment does not replace a Pod that is only not Ready.
-**With these probes the expected result of the baseline is no recovery at all**, and nearly every request of the window lost.
+**So what the platform renders today does not recover from a stall at all**, and that is known from the table before any run.
+Arm K shows it once, and nothing is claimed from beating it.
 
-This limits what a good result means, and it is said before the run.
-A win over this baseline is a win over an engine that has no liveness probe.
-It is not a win over the cheapest alternative, which is to add one.
-With the Kubernetes defaults (every 10 s, 1 s, 3 failures) a kill would begin 21 to 31 s after the freeze.
-A stopped process does not act on SIGTERM, so the container would end 30 s later and restart in the same Pod, 51 to 61 s after the freeze.
-Its weights are still in the Pod's volume, so it would load without a download, while a moved engine downloads them.
-Such a restart could well lose fewer requests than either of the platform's ways.
-This study does not measure it.
+**The fair opponent is a liveness probe.**
+`--engine-liveness-probe` makes the operator render one; it is off by default, and arm L turns it on.
+
+| probe | setting | with every process stopped |
+|---|---|---|
+| liveness, `GET /health` | every 10 s, 5 s timeout, 3 failures | the third failure is 25 to 35 s after the freeze, and the kubelet then ends the container |
+
+The values come from the two probes above: the startup probe's period, and the readiness probe's period as the time one answer may take.
+A late engine is therefore out of the Service well before it is restarted, and a loading one is not probed.
+A stopped process does not act on SIGTERM, so the container ends after its 30 s of grace and starts again in the same Pod, 55 to 65 s after the freeze.
+Its weights are still in the Pod's volume, so it loads without a download, while a moved engine has to download them.
+
+**What is known about a busy engine.**
+A probe that kills an engine for being slow would be worse than none.
+The evidence that this one does not is indirect.
+In the 48 archived hold-cap replays (183,877 requests, up to 64 streams at once and 9.9 requests a second, prompts up to 7,695 tokens) no client waited longer than 0.55 s between two chunks, and the same process answers `/health`.
+Nobody timed `/health` itself.
+A longer queue, longer prompts, another model, a node short of CPU and this probe under any of them were not measured, and this study's 2 requests a second say nothing about them.
 
 ## The arms
 
 | arm | fault | recovery | rollout | repetitions |
 |---|---|---|---|---|
 | H | none | on | Recreate | 1 |
-| K | stall and signal | **off** | Recreate | 4 |
+| K | stall and signal | **off**, as rendered today | Recreate | 1 |
+| L | stall and signal | **off**, liveness probe on | Recreate | 4 |
 | E | stall and signal | on | Recreate | 4 |
 | S | stall and signal | on | Surge | 4 |
 | F | signal alone, engine healthy | on | Recreate | 1 |
 | G | signal alone, engine healthy | on | Surge | 1 |
 
-Order, registered: `H1 K1 E1 S1 E2 K2 S2 K3 S3 E3 S4 K4 E4 F1 G1`.
-K, E and S come in four blocks of three, each block in another order, and no arm comes twice in a row.
+Order, registered: `H1 K1 L1 E1 S1 E2 L2 S2 L3 S3 E3 S4 L4 E4 F1 G1`.
+L, E and S come in four blocks of three, each block in another order, and no arm comes twice in a row.
+K has one repetition because its outcome follows from the probes, and four of them would not fit in the 12 hours a credential lasts.
 
 Recovery off is the same operator image with `--gpu-fault-evict-serving` left out and every other flag the same.
-The operator still reads the signal and taints the node in K; NoSchedule does not touch a Pod that already runs.
+The liveness probe is on in L alone, so E and S are the platform's recovery as it is today, and the two together are not measured.
+The operator still reads the signal and taints the node in K and L; NoSchedule does not touch a Pod that already runs.
 
 F and G are the price of a false alarm: what moving an engine that was fine costs its clients.
 They are one repetition each and are reported, not judged.
@@ -126,21 +141,28 @@ These are times at which the event reached the runner's host, so they are upper 
 
 ## How the arms are compared, registered before any run
 
-E is compared with K, and S with K, on the primary endpoint and on the time to sustained recovery.
+The comparisons that decide the claim are E with L, and S with L, on the primary endpoint and on the time to sustained recovery.
 
-- **better**: the largest of the arm's four values is below the smallest of K's four.
-- **worse**: the smallest of the arm's four values is above the largest of K's four.
+- **better**: the largest of the arm's four values is below the smallest of L's four.
+- **worse**: the smallest of the arm's four values is above the largest of L's four.
 - **not told apart**: anything else.
 
 If the arms did not differ, one comparison would come out "better" by chance once in 70, and one of the two arms at most twice in 70.
 No repetition is dropped for how it came out: one in which the platform did not move the engine counts with everything it lost.
 
-**The result that would speak against the platform.**
-Kubernetes alone loses fewer requests than E or S, or recovers sooner.
-Either is "worse" above, and it is a complete study with exit 0.
-**The result is published either way**, with every repetition.
+**What will be said.**
 
-What should have held besides is checked and named, and never changes a comparison: the taint within 10 s, the engine on the other node and on its card by UUID, no engine Pod placed on the faulted node, the new engine Ready before the old one goes (S and G), no other Pod deleted, the other node never tainted, and in K the engine left where it was.
+- E or S is better than L on requests lost: "for a stalled engine whose card is also reported faulty, moving it lost fewer requests than restarting it in place."
+- **L wins**, which is "worse" above for E or S on requests lost: "restarting the engine in place lost fewer requests than moving it.
+  The platform's serving recovery is not the answer to a stall, the engine should have the liveness probe, and moving it is for a card that must not be used, not for getting clients served sooner."
+  The number of requests is given with it.
+- The two endpoints disagree: both are given, and the claim follows the requests lost.
+- Not told apart: "this study could not tell them apart", and no advantage is claimed for the platform.
+
+L leaves the engine on the card the signal calls faulty, and that is said beside its result, but it takes nothing away from it.
+A result against the platform is a complete study with exit 0, and **every result is published**, with every repetition.
+
+What should have held besides is checked and named, and never changes a comparison: the taint within 10 s, the engine on the other node and on its card by UUID, no engine Pod placed on the faulted node, the new engine Ready before the old one goes (S and G), no other Pod deleted, the other node never tainted, in K and L the engine left where it was, and in L restarted once.
 
 ## When a repetition has no value
 
@@ -153,11 +175,12 @@ A repetition is INVALID when its evidence cannot be trusted, whatever it shows:
 - **V4** a watch does not cover the window;
 - **V5** the two GPU nodes are not, by UID, the two the session began with;
 - **V6** the client's clock is known to worse than 1 s;
+- **V7** (EKS) the engine about to be stopped had a liveness probe in another arm than L, or none in L;
 - **V9** the stall was not proven, as above.
 
-A comparison needs all four repetitions of both arms, and otherwise says "not judged".
+A comparison needs all four repetitions of both its arms, and otherwise says "not judged".
 A repetition cannot be replaced by another.
-The study is COMPLETE when all 15 are valid and ran in the registered order.
+The study is COMPLETE when all 16 are valid and ran in the registered order.
 
 ## What the study may claim, and what it may not
 
@@ -166,7 +189,8 @@ It may claim, for this engine on two A10Gs on EKS under this load and this fault
 It may not claim:
 
 - a recovery from a GPU failure, or how a card with a real Xid 79 behaves;
-- that the platform beats Kubernetes where the engine has a liveness probe;
+- that a liveness probe is safe for a busy engine, or that these are its best values;
+- anything from K about how good the platform's recovery is;
 - that detecting the stall is the platform's doing: it acts on the health signal, and a stall without the signal gets nothing from it;
 - a reaction of the NVIDIA device plugin or the kubelet to the signal, which they do not see;
 - more than one replica, more than two nodes, a Spot reclaim, or a warm model cache;
@@ -179,20 +203,21 @@ A real fault on a card would then be seen by the clients and not by the operator
 ## Time and cost
 
 Every wait of the runner has a bound, and `lib.sh` adds them up.
-From the runner's start to the end of its cleanup the bounds are 32,430 s (9 h 1 min).
-With the node wait, the plugin wait, the margin, the steps before the cards and the scale-down, the session needs `TTL_MINUTES` of at least 637, which it computes from the same sum.
+From the runner's start to the end of its cleanup the bounds are 33,530 s (9 h 19 min).
+With the node wait, the plugin wait, the margin, the steps before the cards and the scale-down, the session needs `TTL_MINUTES` of at least 656, which it computes from the same sum.
 
 | | expected | worst case |
 |---|---|---|
-| runner | about 3 h 45 min | 9 h 1 min |
-| two g5.xlarge on Spot | 4.0 h at 0.63 USD each: 5.0 USD | 10.6 h at the ceiling of 0.68 USD each: 14.4 USD |
-| EKS control plane, 0.10 USD an hour | 4.6 h: 0.5 USD | 11.3 h: 1.1 USD |
-| two t3.large, 0.104 USD an hour each | 4.6 h: 1.0 USD | 11.3 h: 2.4 USD |
-| NAT gateway, 0.059 USD an hour | 4.6 h: 0.3 USD | 11.3 h: 0.7 USD |
-| **total** | **about 6.7 USD** | **about 18.6 USD** |
+| runner | about 4 h | 9 h 19 min |
+| two g5.xlarge on Spot | 4.3 h at 0.63 USD each: 5.4 USD | 10.9 h at the ceiling of 0.68 USD each: 14.9 USD |
+| EKS control plane, 0.10 USD an hour | 4.9 h: 0.5 USD | 11.6 h: 1.2 USD |
+| two t3.large, 0.104 USD an hour each | 4.9 h: 1.0 USD | 11.6 h: 2.4 USD |
+| NAT gateway, 0.059 USD an hour | 4.9 h: 0.3 USD | 11.6 h: 0.7 USD |
+| **total** | **about 7.2 USD** | **about 19.2 USD** |
 
-The expected time is an estimate from the run of 2026-12-13: about 12 minutes for each of the 14 repetitions with a fault, and 11 engine starts of about 3 minutes between them.
+The expected time is an estimate from the run of 2026-12-13: about 12 minutes for each of the 15 repetitions with a fault, and 12 engine starts of about 3 minutes between them.
 The worst case has the cards on for the whole TTL, and the rest for the TTL and the 40 minutes a destroy may take.
+The TTL and those 40 minutes make 11 h 36 min, so the session needs a credential fresh from a 12 hour login, and refuses a shorter one.
 Traffic, storage and taxes are not in it.
 Spot prices move; the session refuses to buy above 0.68 USD.
 
@@ -201,7 +226,7 @@ Spot prices move; the session refuses to buy above 0.68 USD.
 On EKS only through the session, which buys the cards, sets their deadline and takes them down:
 
 ```
-SESSION_CONFIRM=yes FAILOVER_STUDY_CONFIRM=yes STUDY=failover TTL_MINUTES=637 AWS_PROFILE=<profile> \
+SESSION_CONFIRM=yes FAILOVER_STUDY_CONFIRM=yes STUDY=failover TTL_MINUTES=656 AWS_PROFILE=<profile> \
   bash hack/eks-gitops-session.sh
 ```
 
@@ -233,15 +258,15 @@ Two nodes with one simulated GPU each, a stub engine, a simulated DCGM and a win
 Its scores are labelled `REHEARSAL` and no number from it is a result.
 Before a card is bought it has to show, at the commit that will run:
 
-1. exit 0, with `SERVING FAILOVER: COMPLETE (REHEARSAL)`, all 15 repetitions VALID and `checks: all held`;
+1. exit 0, with `SERVING FAILOVER: COMPLETE (REHEARSAL)`, all 16 repetitions VALID and `checks: all held`;
 2. `interrupted: the cluster is as it was before the run`, after a run stopped by SIGTERM while its engine was frozen;
 3. `run: the cluster is as it was before the run`, after the whole study;
-4. in each K, E and S, a `freeze.json` with `"running": 0`;
-5. in each K, `restarted_in_place` of 1 and a recovery time;
+4. in each K, L, E and S, a `freeze.json` with `"running": 0`;
+5. in K and each L, `restarted_in_place` of 1 and a recovery time;
 6. `dirty_files=0` in `provenance.txt`.
 
 Point 5 is where kind differs from EKS.
 The stub is rendered with a liveness probe, so on kind the kubelet does restart it, and K recovers.
-That rehearses the scorer on a baseline that recovers, and not what the vLLM engine will do.
+So K and L are the same thing there: L is rehearsed, and the operator's flag is turned on and off, but the vLLM engine's own probe and K's silence are not.
 
 It cannot show what only EKS has: the real exporter and `dcgmi`, Argo CD's sync being turned off and on, the engine's card, a frozen process tree that holds a GPU, the image pull, the weights' download, and whether the model answers the sums.

@@ -9,8 +9,8 @@ CLIENT_IMAGE=${CLIENT_IMAGE:-python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2
 # ---------------------------------------------------------------------------------------------------------------------
 # The registered repetitions and timings; score.py holds the same numbers as its rules, and test_run.py compares them.
 
-# Four blocks of K, E and S, each in another order and no arm twice in a row; H opens the session and F and G close it.
-STUDY_TAGS="H1 K1 E1 S1 E2 K2 S2 K3 S3 E3 S4 K4 E4 F1 G1"
+# Four blocks of L, E and S, each in another order and no arm twice in a row; H and K open the session and F and G close it.
+STUDY_TAGS="H1 K1 L1 E1 S1 E2 L2 S2 L3 S3 E3 S4 L4 E4 F1 G1"
 STEADY_S=35
 # The window every arm is counted over, from the fault on; one number, so no arm is counted longer than another.
 WINDOW_S=600
@@ -18,11 +18,17 @@ QUIET_S=120
 LOAD_INTERVAL_S=0.5
 LOAD_TIMEOUT_S=30
 
-# K leaves the engine to Kubernetes; every other arm runs with the platform's serving recovery on.
-arm_recovers() { [[ "$1" != K* ]]; }
+# K and L leave the engine to Kubernetes, L with a liveness probe on it; every other arm runs with the serving recovery on.
+arm_recovers() { [[ "$1" != [KL]* ]]; }
+arm_liveness() { [[ "$1" == L* ]]; }
+# arm_flags: the operator's own flags that make the arm, beside the ones every arm has.
+arm_flags() {
+  if arm_recovers "$1"; then echo --gpu-fault-evict-serving; fi
+  if arm_liveness "$1"; then echo --engine-liveness-probe; fi
+}
 arm_rollout() { if [[ "$1" == [SG]* ]]; then echo Surge; else echo Recreate; fi; }
 arm_signals() { [[ "$1" != H* ]]; }
-arm_stalls() { [[ "$1" == [KES]* ]]; }
+arm_stalls() { [[ "$1" == [KLES]* ]]; }
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The bounds of the waits run.sh makes, each named where it is used there.
@@ -36,9 +42,11 @@ IDLE_WAIT_S=300
 QUOTA_WAIT_S=300
 PREPULL_WAIT_S=1200
 CLIENT_WAIT_S=300
-OPERATOR_WAIT_S=420
+# A rollout and the lease's handover, which took under a minute together on 2026-12-13.
+OPERATOR_WAIT_S=300
 ENGINE_CREATE_WAIT_S=60
-ENGINE_START_WAIT_S=1500
+# The engine's startup probe gives up after 900 s, and its image is on both nodes by then.
+ENGINE_START_WAIT_S=1200
 CALIBRATE_WAIT_S=300
 CLEAR_WAIT_S=60
 ROLL_WAIT_S=600
@@ -64,11 +72,10 @@ prepare_budget_s() {
 # The engine a repetition leaves behind is settled by then, or it failed; one that failed is given up to ROLL_WAIT_S from
 # the end of the session, and a later repetition that no longer fits is then not run.
 setup_budget_s() {
-  local s=0 before=yes now=yes
-  [[ -z "$2" ]] || arm_recovers "$2" || before=no
-  arm_recovers "$1" || now=no
+  local s=0 before now
+  before=$(arm_flags "${2:-H}") now=$(arm_flags "$1")
   if [[ "$before" == "$now" ]]; then s=$SETTLED_WAIT_S; else s=$OPERATOR_WAIT_S; fi
-  if [[ "$(arm_rollout "$1")" == "$(arm_rollout "${2:-H}")" && "$2" != K* ]]; then echo $((s + SETTLED_WAIT_S)); else echo $((s + ROLL_WAIT_S)); fi
+  if [[ "$(arm_rollout "$1")" == "$(arm_rollout "${2:-H}")" && "$2" != K* && "$1$2" != *L* ]]; then echo $((s + SETTLED_WAIT_S)); else echo $((s + ROLL_WAIT_S)); fi
 }
 
 # measure_budget_s TAG [WINDOW]: one repetition once its setup is done.
@@ -166,7 +173,7 @@ EOF
 
 operator_flag_probe_args() {
   # Help exits during flag parsing so the probe can verify the flag without starting the manager.
-  printf '%s\n' /manager --gpu-fault-evict-serving --help
+  printf '%s\n' /manager --gpu-fault-evict-serving --engine-liveness-probe --help
 }
 
 # eks_questions: prompts with one right answer each; run.sh keeps those the healthy engine answers right three times.

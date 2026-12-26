@@ -78,7 +78,7 @@ class Refusals(Case):
             self.refused("ARMS must be registered", ARMS=arms)
 
     def test_a_deadline_without_room_for_preparation_and_cleanup_is_refused(self):
-        for left in (-10, 600, 5880 + 900 - 60):
+        for left in (-10, 600, 5460 + 900 - 60):
             self.refused("DEADLINE leaves no room", DEADLINE=str(int(time.time()) + left))
         self.refused("epoch seconds", DEADLINE="a[$(touch x)]")
 
@@ -100,13 +100,14 @@ class Registered(Case):
 
     def test_the_arms_come_in_blocks_and_never_twice_in_a_row(self):
         tags = self.lib("echo $STUDY_TAGS")
-        middle = [t[0] for t in tags if t[0] in "KES"]
-        self.assertEqual([sorted(middle[i:i + 3]) for i in range(0, 12, 3)], [["E", "K", "S"]] * 4)
+        middle = [t[0] for t in tags if t[0] in "LES"]
+        self.assertEqual([sorted(middle[i:i + 3]) for i in range(0, 12, 3)], [["E", "L", "S"]] * 4)
         self.assertFalse([a for a, b in zip(middle, middle[1:]) if a == b])
-        got = self.lib('for a in H K E S F G; do echo "$a:$(arm_recovers $a && echo on):$(arm_rollout $a):$(arm_signals $a && echo signal):$(arm_stalls $a && echo stall)"; done')
-        self.assertEqual(got, ["H:on:Recreate::", "K::Recreate:signal:stall", "E:on:Recreate:signal:stall", "S:on:Surge:signal:stall",
-                               "F:on:Recreate:signal:", "G:on:Surge:signal:"])
-        self.assertEqual((score.STALLED, score.SURGE), (("K", "E", "S"), ("S", "G")))
+        got = self.lib('for a in H K L E S F G; do echo "$a:$(arm_flags $a):$(arm_rollout $a):$(arm_signals $a && echo signal):$(arm_stalls $a && echo stall)"; done')
+        on = "--gpu-fault-evict-serving"
+        self.assertEqual(got, [f"H:{on}:Recreate::", "K::Recreate:signal:stall", "L:--engine-liveness-probe:Recreate:signal:stall", f"E:{on}:Recreate:signal:stall",
+                               f"S:{on}:Surge:signal:stall", f"F:{on}:Recreate:signal:", f"G:{on}:Surge:signal:"])
+        self.assertEqual((score.STALLED, score.SURGE), (("K", "L", "E", "S"), ("S", "G")))
 
     def test_every_wait_of_the_runner_is_in_the_budget(self):
         with open(os.path.join(HERE, "lib.sh")) as f:
@@ -231,17 +232,17 @@ echo checked
                       "FAIL=; inject gpu-a 230 0; echo -; injected pending; echo -; injected")
         self.assertEqual(r.stdout, "gpu-a\tn-a\t230\t79\n-\n-\ngpu-a\tn-a\t230\t0\ngpu-b\tn-b\t310\t0\n", r.stderr)
 
-    def test_the_operator_keeps_its_own_flags_and_one_recovery_switch(self):
-        for want in ("yes", "no"):
-            self.out = os.path.join(self.tmp, want)
+    def test_the_operator_keeps_its_own_flags_and_gets_only_the_arms(self):
+        for want in ("--gpu-fault-evict-serving", "--engine-liveness-probe", ""):
+            self.out = tempfile.mkdtemp(dir=self.tmp)
             r = self.bash("""OPERATOR=op
-k() { echo '["--leader-elect", "--gpu-fault-source=old"]'; }
+k() { echo '["--leader-elect", "--gpu-fault-source=old", "--gpu-fault-evict-serving", "--engine-liveness-probe"]'; }
 chg() { printf '%s\\n' "${@: -1}"; }
-operator_runs() { [[ "$1" == """ + want + """ ]]; }
-set_operator """ + want)
+operator_runs() { [[ "$1" == \"""" + want + """\" ]]; }
+set_operator \"""" + want + '"')
             args = json.loads(r.stdout)
             self.assertEqual(args[:2], ["--leader-elect", "--gpu-fault-source=dcgm"])
-            self.assertEqual("--gpu-fault-evict-serving" in args, want == "yes")
+            self.assertEqual([a for a in args if "evict" in a or "liveness" in a], want.split())
 
     def test_the_operator_has_settled_only_when_a_current_pod_holds_the_lease(self):
         flags = ["--gpu-fault-source=dcgm", "--gpu-fault-evict-serving"]
@@ -249,14 +250,15 @@ set_operator """ + want)
         dep = {"metadata": {"generation": 3}, "spec": {"replicas": 1, "template": {"spec": c}},
                "status": {"observedGeneration": 3, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1}}
         pod = {"metadata": {"name": "op-2"}, "spec": c}
+        on = "--gpu-fault-evict-serving"
         old = {"metadata": {"name": "op-1"}, "spec": {"containers": [{"args": flags, "image": "old"}]}}
-        for ask, pods, holder, gen, rc in (("yes", [pod], "op-2_x", 3, 0), ("no", [pod], "op-2_x", 3, 1), ("yes", [pod], "op-1_x", 3, 1),
-                                           ("yes", [pod, old], "op-2_x", 3, 1), ("yes", [old], "op-1_x", 3, 1), ("yes", [pod], "op-2_x", 4, 1)):
+        for ask, pods, holder, gen, rc in ((on, [pod], "op-2_x", 3, 0), ("", [pod], "op-2_x", 3, 1), (on + " --engine-liveness-probe", [pod], "op-2_x", 3, 1), (on, [pod], "op-1_x", 3, 1),
+                                           ("yes", [pod, old], "op-2_x", 3, 1), (on, [old], "op-1_x", 3, 1), (on, [pod], "op-2_x", 4, 1)):
             self.out = tempfile.mkdtemp(dir=self.tmp)
             dep["metadata"]["generation"] = gen
             r = self.bash(f"""OPERATOR=op
 k() {{ case "$*" in *lease*) echo {holder} ;; *pods*) echo '{json.dumps({"items": pods})}' ;; *) echo '{json.dumps(dep)}' ;; esac; }}
-operator_runs {ask}""")
+operator_runs "{ask}\"""")
             self.assertEqual(r.returncode, rc, (ask, holder, gen, r.stderr))
 
     def test_every_uuid_the_exporter_gives_is_read(self):
@@ -287,7 +289,7 @@ k() { case "$*" in *delete*) cat >"$OUT/body"; echo "$*" >"$OUT/path"; [[ -z "$G
 k() {{ :; }}
 replace_frozen() {{ echo replace >>"$OUT/calls"; }}
 wait_until() {{ echo wait >>"$OUT/calls"; }}
-set_rollout Recreate 600""")
+set_rollout Recreate 600 no""")
             self.assertEqual(self.calls(), want)
 
     def test_the_engine_is_asked_where_nothing_but_the_engine_can_be_silent(self):
@@ -319,6 +321,14 @@ try_freeze""")
             self.assertIn(line, got)
         for word in ("hostPath", "hostNetwork", "add:"):
             self.assertNotIn(word, got)
+
+    def test_an_engine_has_settled_only_with_the_probe_its_arm_asks_for(self):
+        for probe, ask, env, rc in ((True, "yes", EKS, 0), (True, "no", EKS, 1), (False, "yes", EKS, 1), (False, "no", EKS, 0), (True, "no", {}, 0)):
+            self.out = tempfile.mkdtemp(dir=self.tmp)
+            dep = {"metadata": {"generation": 1}, "status": {k: 1 for k in ("observedGeneration", "replicas", "updatedReplicas", "readyReplicas", "availableReplicas")},
+                   "spec": {"strategy": {"type": "Recreate"}, "template": {"spec": {"containers": [{"livenessProbe": {}} if probe else {}]}}}}
+            r = self.bash(f"k() {{ echo '{json.dumps(dep)}'; }}\nengine_pod() {{ :; }}\nconverged Recreate {ask}", **env)
+            self.assertEqual(r.returncode, rc, (probe, ask, r.stderr))
 
     def test_each_node_has_one_card_and_real_ones_differ(self):
         for i, (env, a, b, rc) in enumerate((({}, "x", "x", 0), (EKS, "x", "y", 0), (EKS, "x", "x", 1), (EKS, "x\\nz", "y", 1), (EKS, "x", "", 1))):
@@ -442,9 +452,10 @@ class Repetition(Case):
     STUBS = SESSION + """
 trace() { echo "$*" >>"$OUT/trace"; }
 set_operator() { trace "operator $1"; }
-set_rollout() { trace "rollout $1"; }
+set_rollout() { trace "rollout $1 $3"; }
 nodes_json() { echo "$SESSION_NODES"; }
 engine_pod() { echo "eng u-old gpu-a"; }
+k() { [[ "$*" != *livenessProbe* ]] || echo "${LIVE:-}"; }
 readback() { cat "$OUT/$1.$2" 2>/dev/null || echo 0; }
 inject() { trace "inject $*"; echo "$3" >"$OUT/$1.$2"; }
 untainted() { return 0; }
@@ -472,7 +483,7 @@ echo '[]' >"$OUT/questions.json"
         t = self.trace()
         # The signal and the freeze are started side by side, so either can be first.
         self.assertEqual(sorted(t[7:9]), ["chg freeze", "inject gpu-a 230 79"])
-        self.assertEqual(t[:7] + t[9:], ["operator no", "rollout Recreate", "ask eng", "watches", "clock", "load", "nap 35",
+        self.assertEqual(t[:7] + t[9:], ["operator ", "rollout Recreate no", "ask eng", "watches", "clock", "load", "nap 35",
                                          "ask eng", "nap window", "end", "state stopper-0", "load end", "clock", "watches end", "chg undo", "inject gpu-a 230 0"])
         m = json.loads(self.read("reps/K1/rep.json"))
         self.assertEqual([m[k] for k in ("complete", "protocol", "value", "stimulus_seen", "inject_ok", "freeze_ok", "window_s")],
@@ -481,9 +492,10 @@ echo '[]' >"$OUT/questions.json"
         self.assertLessEqual({"session_nodes", "nodes_start", "nodes_end", "t_fault0", "t_fault1", "t_window_end", "engine_end", "old_pod", "clock"}, set(m))
 
     def test_the_arms_differ_as_registered(self):
-        for tag, first, stall, inject in (("K1", ["operator no", "rollout Recreate"], True, True), ("E1", ["operator yes", "rollout Recreate"], True, True),
-                                          ("S1", ["operator yes", "rollout Surge"], True, True), ("F1", ["operator yes", "rollout Recreate"], False, True),
-                                          ("G1", ["operator yes", "rollout Surge"], False, True), ("H1", ["operator yes", "rollout Recreate"], False, False)):
+        on = "--gpu-fault-evict-serving"
+        for tag, first, stall, inject in (("L1", ["operator --engine-liveness-probe", "rollout Recreate yes"], True, True), ("K1", ["operator ", "rollout Recreate no"], True, True), ("E1", ["operator " + on, "rollout Recreate no"], True, True),
+                                          ("S1", ["operator " + on, "rollout Surge no"], True, True), ("F1", ["operator " + on, "rollout Recreate no"], False, True),
+                                          ("G1", ["operator " + on, "rollout Surge no"], False, True), ("H1", ["operator " + on, "rollout Recreate no"], False, False)):
             self.out = os.path.join(self.tmp, tag)
             r = self.bash(self.STUBS + f'run_rep {tag}; echo "$FROZEN"')
             self.assertEqual(self.trace()[:2], first)
@@ -491,6 +503,12 @@ echo '[]' >"$OUT/questions.json"
             self.assertEqual(r.stdout.strip(), "eng u-old" if stall else "")
             m = json.loads(self.read(f"reps/{tag}/rep.json"))
             self.assertEqual((m["freeze_ok"], m["inject_ok"]), (True if stall else None, True if inject else None))
+
+    def test_the_probe_is_recorded_from_the_pod_itself(self):
+        for live, want in (("10", 10), ("", None)):
+            self.out = os.path.join(self.tmp, "p" + live)
+            self.bash(self.STUBS + "run_rep L1", LIVE=live)
+            self.assertEqual(json.loads(self.read("reps/L1/rep.json")).get("liveness_period_s", "absent"), want)
 
     def test_every_arm_waits_to_the_same_moment_after_the_fault(self):
         for tag, want in (("K1", 602), ("G1", 602), ("H1", 122)):

@@ -246,9 +246,10 @@ check_controller() {
   help=$(k -n "$NS" logs controller) || { echo "read controller logs"; return 1; }
   printf '%s\n' "$help" >&2
   [[ "$help" == *gpu-fault-evict-serving* ]] || { echo "controller help omitted gpu-fault-evict-serving"; return 1; }
+  [[ "$help" == *engine-liveness-probe* ]] || { echo "controller help omitted engine-liveness-probe"; return 1; }
   image_id=$(jq -er '.status.containerStatuses[0].imageID | select(. != null and . != "")' <<<"$result") ||
     { echo "controller Pod has no imageID"; return 1; }
-  echo "gpu-fault-evict-serving present, imageID=$image_id"
+  echo "both flags present, imageID=$image_id"
 }
 
 check_prepull() {

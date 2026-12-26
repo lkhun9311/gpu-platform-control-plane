@@ -66,7 +66,7 @@ class Fixture:
             "old_pod": dict(OLD), "engine_ns": "failover", "engine": "eng", "runner_ns": "failover-client",
             "value": "79" if signal else None, "inject_ok": True if signal else None, "stimulus_seen": "79" if signal else None,
             "freeze_ok": True if stall else None, "t_fault0": T0, "t_fault1": T0 + (1.0 if signal else 0.0),
-            "direct_before": {"token": True}, "engine_end": None, "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}] * 2}
+            "direct_before": {"token": True}, "liveness_period_s": 10 if arm == "L" else None, "engine_end": None, "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}] * 2}
         if stall:
             self.meta.update(freeze={"done": True, "stopped": 9, "running": 0}, direct_after=dead,
                              freeze_end={"stopped": 9 if arm == "K" else 0, "running": 0})
@@ -79,6 +79,10 @@ class Fixture:
         if arm == "K":
             self.pods.append(pod(T0 + 14, "u-old", "eng-old", FAULTED, False))
             fail = (T0 + 0.9, T0 + 9999)
+        if arm == "L":
+            self.pods += [pod(T0 + 14, "u-old", "eng-old", FAULTED, False), pod(T0 + 60, "u-old", "eng-old", FAULTED, False, restarts=1),
+                          pod(T0 + 100, "u-old", "eng-old", FAULTED, True, restarts=1)]
+            fail = (T0 + 0.9, T0 + 101)
         if arm in "EF":
             self.pods += [pod(T0 + 2, "u-old", "eng-old", FAULTED, False, deleting=True),
                           pod(T0 + 33, "u-old", "eng-old", FAULTED, False, "DELETED", True),
@@ -161,11 +165,11 @@ class ScoreTest(unittest.TestCase):
     # -- the registered shapes ------------------------------------------------------------------------------------
 
     def test_each_arm_is_valid_on_its_registered_shape(self):
-        got = {tag: self.valid(tag) for tag in ("H1", "K1", "E1", "S1", "F1", "G1")}
+        got = {tag: self.valid(tag) for tag in ("H1", "K1", "L1", "E1", "S1", "F1", "G1")}
         # The window holds 1200 requests, and the one at +0.5 s was answered before the freeze was complete.
-        self.assertEqual({t: r["requests"]["in_window"] for t, r in got.items()}, {"H1": 240, "K1": 1200, "E1": 1200, "S1": 1200, "F1": 1200, "G1": 1200})
-        self.assertEqual({t: r["lost"] for t, r in got.items()}, {"H1": 0, "K1": 1198, "E1": 80, "S1": 80, "F1": 77, "G1": 0})
-        self.assertEqual({t: r["recovered_s"] for t, r in got.items() if t != "H1"}, {"K1": None, "E1": 41.2, "S1": 41.2, "F1": 41.2, "G1": 1.7})
+        self.assertEqual({t: r["requests"]["in_window"] for t, r in got.items()}, {"H1": 240, "K1": 1200, "L1": 1200, "E1": 1200, "S1": 1200, "F1": 1200, "G1": 1200})
+        self.assertEqual({t: r["lost"] for t, r in got.items()}, {"H1": 0, "K1": 1198, "L1": 200, "E1": 80, "S1": 80, "F1": 77, "G1": 0})
+        self.assertEqual({t: r["recovered_s"] for t, r in got.items() if t != "H1"}, {"K1": None, "L1": 101.2, "E1": 41.2, "S1": 41.2, "F1": 41.2, "G1": 1.7})
 
     def test_the_recovery_is_reported_in_its_parts(self):
         self.assertEqual(self.valid("E1")["timeline_s"], {"detection": 1.5, "displacement": 31.6, "scheduling": 0.1, "container_start": 1.8,
@@ -278,6 +282,8 @@ class ScoreTest(unittest.TestCase):
             f.meta["freeze_end"] = {"stopped": 0, "running": 0}
             for q in f.recs(T0 + 99.9):
                 q.update(request(q["seq"], q["sched"]))
+        self.assertEqual(self.valid("L1")["restarted_in_place"], 1)
+        self.deviates("L1", lambda f: [q.update(restarts=0) for q in f.pods], "restarted the engine once")
         r = self.valid("K1", b)
         self.assertEqual((r["restarted_in_place"], r["recovered_s"], r["lost"]), (1, 100.2, 198))
 
@@ -291,6 +297,12 @@ class ScoreTest(unittest.TestCase):
         for over in ({"stimulus_seen": "0"}, {"inject_ok": False}, {"value": None}, {"t_fault1": T0 + 6}):
             self.invalid("E1", lambda f, over=over: f.meta.update(over), "V1")
         self.invalid("H1", lambda f: f.meta.update(value="79", inject_ok=True), "V1")
+
+    def test_v7_only_the_arm_with_a_liveness_probe_has_one(self):
+        self.invalid("L1", lambda f: f.meta.update(liveness_period_s=None), "V7")
+        for tag in ("H1", "K1", "E1", "S1"):
+            self.invalid(tag, lambda f: f.meta.update(liveness_period_s=10), "V7")
+        self.valid("E1", lambda f: f.meta.update(liveness_period_s=10, target="kind"))
 
     def test_v9_the_engine_must_be_shown_to_have_stopped(self):
         for over in ({"freeze_ok": False}, {"freeze": {"done": True, "stopped": 8, "running": 1}}, {"freeze": {"done": True, "stopped": 0, "running": 0}},
@@ -391,15 +403,15 @@ class ScoreTest(unittest.TestCase):
                     fh.write("\n".join(json.dumps(r) for r in rows) + "\n")
         return root
 
-    def test_the_registered_study_says_what_each_arm_did_against_kubernetes(self):
+    def test_the_registered_study_compares_each_move_with_the_restart(self):
         out = score.score_dir(self.study())
         self.assertEqual((out["verdict"], out["label"], out["missing"], out["checks_not_held"]), ("COMPLETE", "RESULT", [], {}), out)
         self.assertEqual([(c["arm"], c["primary"], c["recovery"]) for c in out["comparisons"]], [("E", "better", "better"), ("S", "better", "better")])
-        self.assertEqual((out["comparisons"][0]["lost"], out["comparisons"][0]["lost_K"]), ([80] * 4, [1198] * 4))
+        self.assertEqual((out["comparisons"][0]["lost"], out["comparisons"][0]["lost_L"]), ([80] * 4, [200] * 4))
 
     def test_a_result_against_the_platform_is_a_complete_study_too(self):
         def kubelet_first(f):
-            if f.tag[0] == "K":
+            if f.tag[0] == "L":
                 for q in f.recs(T0 + 19.9):
                     q.update(request(q["seq"], q["sched"]))
         root = self.study(bend=kubelet_first)

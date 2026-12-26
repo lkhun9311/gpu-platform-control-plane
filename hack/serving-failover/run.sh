@@ -12,7 +12,8 @@
 # It then makes these changes, each through changes.py, which writes it down first and undoes exactly it at the end:
 #   - a namespace of its own for the client, and a gateway key of its own;
 #   - on EKS, automated sync off on gpu-platform-root and gpu-platform-operator, which would undo the next change;
-#   - the operator's image and its fault path flags, with --gpu-fault-evict-serving in every arm but K;
+#   - the operator's image and its fault path flags, with --gpu-fault-evict-serving
+#     in every arm but K and L, and --engine-liveness-probe in L alone;
 #   - on EKS, config/dcgm-exporter-fault, the exporter with its own host engine so dcgmi can inject into its cache;
 #   - a NodeHealth for each GPU node that has none, and the eviction verbs when the operator's role lacks them;
 #   - the GitOps engine's replicas to 0, so its card is free, and the tenant's GPU quota to 2 for the surge.
@@ -256,18 +257,20 @@ print(p["metadata"]["name"], p["metadata"]["uid"], p["spec"]["nodeName"])'
 }
 no_pods_of() { local got; got=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$1" -o name) && [[ -z "$got" ]]; }
 
-# converged STRATEGY: the engine Deployment carries STRATEGY, has finished the rollout that put it there, and runs one
+# converged STRATEGY yes|no: the engine Deployment carries STRATEGY and a liveness probe or none, has finished the rollout that put it there, and runs one
 # Ready Pod and nothing else.
-# The strategy is part of the test because the operator renders an InferenceDeployment change a moment later, so the
+# Both are part of the test because the operator renders a change of either a moment later, so the
 # Deployment of the previous arm would otherwise read as converged.
 converged() {
   k -n "$NS" get deploy "$ENGINE" -o json | python3 -I -c '
 import json, sys
 d = json.load(sys.stdin); s = d.get("status", {})
-ok = (d["spec"].get("strategy", {}).get("type") == sys.argv[1]
+live = "livenessProbe" in d["spec"]["template"]["spec"]["containers"][0]
+# The stub of the rehearsal is always rendered with a probe.
+ok = (d["spec"].get("strategy", {}).get("type") == sys.argv[1] and (sys.argv[3] != "eks" or live == (sys.argv[2] == "yes"))
       and s.get("observedGeneration", 0) >= d["metadata"]["generation"] and s.get("replicas") == 1
       and s.get("updatedReplicas") == 1 and s.get("readyReplicas") == 1 and s.get("availableReplicas") == 1)
-sys.exit(0 if ok else 1)' "$1" && engine_pod >/dev/null
+sys.exit(0 if ok else 1)' "$1" "$2" "$TARGET" && engine_pod >/dev/null
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -374,7 +377,7 @@ operator_dep() {
   [[ -n "$dep" && "$dep" != *" "* ]] || { echo "not exactly one operator Deployment: $dep" >&2; return 1; }
   echo "$dep"
 }
-# operator_runs yes|no: every operator Pod runs the current template, with serving recovery on or off as asked, and one of
+# operator_runs "FLAGS": every operator Pod runs the current template, with exactly these of the arms' flags, and one of
 # them holds the lease.
 # A new Pod acts only once it holds the lease, which the old one does not release on exit, so a repetition that started
 # before the handover would time the lease's expiry as detection.
@@ -384,7 +387,7 @@ operator_runs() {
     holder=$(k -n "$SYS" get lease 4b07920a.lkhun9311.github.io -o jsonpath='{.spec.holderIdentity}') || return 1
   python3 -I - "$1" "$holder" 3<<<"$dep" 4<<<"$pods" <<'PY'
 import json, os, sys
-want, holder = sys.argv[1] == "yes", sys.argv[2].split("_")[0]
+want, holder = set(sys.argv[1].split()), sys.argv[2].split("_")[0]
 d, pods = json.load(os.fdopen(3)), json.load(os.fdopen(4))["items"]
 s, n = d["status"], d["spec"].get("replicas", 1)
 c = d["spec"]["template"]["spec"]["containers"][0]
@@ -393,24 +396,24 @@ same = all(p["spec"]["containers"][0]["args"] == c["args"] and p["spec"]["contai
 flags = c["args"]
 sys.exit(not (s.get("observedGeneration", 0) >= d["metadata"]["generation"]
               and s.get("updatedReplicas") == s.get("availableReplicas") == s.get("replicas") == n == len(pods) == len(live)
-              and same and "--gpu-fault-source=dcgm" in flags and ("--gpu-fault-evict-serving" in flags) == want
+              and same and "--gpu-fault-source=dcgm" in flags and {f for f in flags if f.startswith(("--gpu-fault-evict", "--engine-liveness"))} == want
               and holder in [p["metadata"]["name"] for p in live]))
 PY
 }
-# set_operator yes|no: the same operator with its serving recovery on or off; detection and the taint stay on in both.
+# set_operator "FLAGS": the same operator with these of the arms' flags; detection and the taint stay on in all.
 set_operator() {
   local args
   args=$(k -n "$SYS" get deploy "$OPERATOR" -o jsonpath='{.spec.template.spec.containers[0].args}') || { WHY="read the operator's flags"; return 1; }
   args=$(python3 -I -c 'import json, sys
-keep = [a for a in json.loads(sys.argv[1] or "[]") if not a.startswith("--gpu-fault-")]
+keep = [a for a in json.loads(sys.argv[1] or "[]") if not a.startswith(("--gpu-fault-", "--engine-liveness-probe"))]
 print(json.dumps(keep + ["--gpu-fault-source=dcgm", "--gpu-fault-exporter-selector=" + sys.argv[3]]
-                 + (["--gpu-fault-evict-serving"] if sys.argv[2] == "yes" else [])))' "$args" "$1" "$EXPORTER_SELECTOR") || return 1
+                 + sys.argv[2].split()))' "$args" "$1" "$EXPORTER_SELECTOR") || return 1
   chg set operator-args Deployment "$SYS" "$OPERATOR" /spec/template/spec/containers/0/args "$args" || { WHY="set the operator's flags"; return 1; }
-  wait_until "$OPERATOR_WAIT_S" operator_runs "$1" || { WHY="the operator did not settle with serving recovery $1 in $OPERATOR_WAIT_S s"; return 1; }
+  wait_until "$OPERATOR_WAIT_S" operator_runs "$1" || { WHY="the operator did not settle with the flags \"$1\" in $OPERATOR_WAIT_S s"; return 1; }
 }
 
 set_rollout() {
-  local want=$1 wait_s=$2 strategy=Recreate
+  local want=$1 wait_s=$2 live=$3 strategy=Recreate
   [[ "$want" != Surge ]] || strategy=RollingUpdate
   case "$TARGET" in
     eks) k -n "$NS" patch inferencedeployment "$ENGINE" --type merge -p "{\"spec\":{\"engine\":{\"rollout\":\"$want\"}}}" ;;
@@ -424,7 +427,7 @@ set_rollout() {
   esac >>"$LOG" 2>&1 || { WHY="set the engine's rollout to $want"; return 1; }
   # An engine that was frozen is replaced, so every repetition begins with one that has started and never been stopped.
   [[ -z "$FROZEN" ]] || replace_frozen || { WHY="replace the engine that was frozen"; return 1; }
-  wait_until "$wait_s" converged "$strategy" || { WHY="the engine did not settle within $wait_s s on $want"; return 1; }
+  wait_until "$wait_s" converged "$strategy" "$live" || { WHY="the engine did not settle within $wait_s s on $want with liveness probe $live"; return 1; }
 }
 
 # replace_frozen: deletes the engine Pod named in FROZEN, "name uid", by that UID; one that has gone already is fine.
@@ -565,10 +568,10 @@ prepare() {
   if [[ -n "$OPERATOR_IMAGE" ]]; then
     chg set operator-image Deployment "$SYS" "$OPERATOR" /spec/template/spec/containers/0/image "\"$OPERATOR_IMAGE\"" || stop "set the operator image"
   fi
-  set_operator yes || stop "operator: $WHY"
+  set_operator "$(arm_flags H)" || stop "operator: $WHY"
   engine_spec | chg create engine || stop "create the engine"
   wait_until "$ENGINE_CREATE_WAIT_S" k -n "$NS" get deploy "$ENGINE" || stop "the operator rendered no Deployment for the engine"
-  set_rollout Recreate "$ENGINE_START_WAIT_S" || stop "$WHY"
+  set_rollout Recreate "$ENGINE_START_WAIT_S" no || stop "$WHY"
   # Either node can receive a fault, so a benign round trip on both proves the injection works before a repetition needs it.
   for n in "${NODES[@]}"; do
     # Asked again, because the engine took minutes to start and a real reading may have come since.
@@ -731,9 +734,9 @@ run_rep() {
   local tag=$1 dir=$OUT/reps/$1 name uid faulted other n eng nodes field value=null seen="" t0 left inject_pid="" freeze_pid="" inject_ok=null freeze_ok=null
   mkdir "$dir" && meta "$dir" protocol 3 window_s "$WINDOW" tag "\"$tag\"" target "\"$TARGET\"" complete false session_nodes "$SESSION_NODES" cards "$CARDS" \
     engine_ns "\"$NS\"" engine "\"$ENGINE\"" runner_ns "\"$RUNNER_NS\"" || { WHY="its directory could not be written"; return 1; }
-  if arm_recovers "$tag"; then n=yes; else n=no; fi
-  set_operator "$n" || return 1
-  set_rollout "$(arm_rollout "$tag")" "$ROLL_WAIT_S" || return 1
+  set_operator "$(arm_flags "$tag" | paste -sd' ')" || return 1
+  if arm_liveness "$tag"; then n=yes; else n=no; fi
+  set_rollout "$(arm_rollout "$tag")" "$ROLL_WAIT_S" "$n" || return 1
   # The setup can take a cold start, so the measurement's own budget is checked again once it is done.
   if (($(date +%s) + $(measure_budget_s "$tag" "$WINDOW") > CAP)); then
     WHY="after its setup, its measurement would pass the deadline"
@@ -757,6 +760,9 @@ run_rep() {
   fi
   log "$tag: engine $name on $faulted, other $other"
   meta "$dir" nodes_start "$nodes" faulted "\"$faulted\"" other "\"$other\"" old_pod "{\"name\": \"$name\", \"uid\": \"$uid\"}" || return 1
+  # Read off the Pod that is about to be stopped, and not taken from the flag.
+  n=$(k -n "$NS" get pod "$name" -o jsonpath='{.spec.containers[0].livenessProbe.periodSeconds}') || { WHY="the engine's probes could not be read"; return 1; }
+  meta "$dir" liveness_period_s "${n:-null}" || return 1
   # The same question the frozen engine is asked later, so that its silence then is not a blocked path.
   n=$(engine_answers "$name" 10 2>>"$LOG") && gave_token "$n" || { WHY="the engine did not answer a direct request: $n"; return 1; }
   meta "$dir" direct_before "$n" || return 1

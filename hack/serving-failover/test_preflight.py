@@ -163,7 +163,7 @@ elif args == ["logs", "controller"] and namespace == "failover-preflight":
     if bad == "controller":
         print("flag provided but not defined: -gpu-fault-evict-serving")
     else:
-        print("Usage of /manager:\n  -gpu-fault-evict-serving")
+        print("Usage of /manager:\n  -gpu-fault-evict-serving" + ("" if bad == "old-image" else "\n  -engine-liveness-probe"))
 else:
     sys.exit("unexpected kubectl call: " + " ".join(args))
 """
@@ -293,6 +293,9 @@ class Preflight(unittest.TestCase):
         self.assertIn("namespace: gpu-platform-control-plane-system", self.calls())
         self.assertEqual(self.calls().count("auth can-i"), 4)
         self.assertIn("create pods --subresource=eviction: no", (self.out / "preflight.log").read_text())
+
+    def test_an_image_without_the_liveness_flag_is_refused(self):
+        self.assert_failed(self.run_preflight("old-image"), "controller", "engine-liveness-probe")
 
     def test_controller_image_pull_fails_fast(self):
         start = time.monotonic()

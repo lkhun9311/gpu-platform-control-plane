@@ -10,7 +10,7 @@ measured before and after the load (rep.json "clock"), and that offset's uncerta
 A repetition is VALID or INVALID (with the rule).
 Validity is about the evidence and never about the outcome: a valid repetition in which the platform did badly is counted
 like any other, with what did not hold named in its "checks".
-Each treatment arm is then compared with the arm Kubernetes had to itself, on the requests lost in one fixed window and on
+Each way of moving the engine is then compared with restarting it in place by a liveness probe, on the requests lost in one fixed window and on
 the time to sustained recovery.
 "better" and "worse" are said only when every repetition of one arm is on one side of every repetition of the other.
 
@@ -25,11 +25,12 @@ import os
 import sys
 
 PROTOCOL = 3
-REGISTERED = ("H1", "K1", "E1", "S1", "E2", "K2", "S2", "K3", "S3", "E3", "S4", "K4", "E4", "F1", "G1")
-ARMS = {"H": "healthy, no fault", "K": "stall and signal, recovery off", "E": "stall and signal, recovery on, Recreate",
+REGISTERED = ("H1", "K1", "L1", "E1", "S1", "E2", "L2", "S2", "L3", "S3", "E3", "S4", "L4", "E4", "F1", "G1")
+ARMS = {"H": "healthy, no fault", "K": "stall and signal, recovery off, as rendered today",
+        "L": "stall and signal, recovery off, liveness probe on", "E": "stall and signal, recovery on, Recreate",
         "S": "stall and signal, recovery on, Surge", "F": "signal alone, recovery on, Recreate",
         "G": "signal alone, recovery on, Surge"}
-STALLED, SIGNALLED, MOVING, SURGE = ("K", "E", "S"), ("K", "E", "S", "F", "G"), ("E", "S", "F", "G"), ("S", "G")
+STALLED, SIGNALLED, MOVING, SURGE = ("K", "L", "E", "S"), ("K", "L", "E", "S", "F", "G"), ("E", "S", "F", "G"), ("S", "G")
 SIGNAL = "79"
 CLASSES = ("complete", "wrong", "interrupted", "failed", "truncated", "duplicated")
 # The primary endpoint: a client that asked in the window and has no whole answer.
@@ -310,6 +311,9 @@ class Rep:
             raise Invalid(f"V1 the health signal was not what {self.arm} registers (value {m.get('value')}, accepted {m.get('inject_ok')})")
         if signal and m.get("stimulus_seen") != SIGNAL:
             raise Invalid(f"V1 the injected value was never read back (saw {m.get('stimulus_seen')})")
+        # On kind the stub always has the probe, so only the engine of a paid run can be held to it.
+        if self.paid and (m.get("liveness_period_s") is not None) != (self.arm == "L"):
+            raise Invalid(f"V7 the engine's liveness probe was not what {self.arm} registers (period {m.get('liveness_period_s')})")
         if (signal or stall) and not 0 <= self.t1 - self.t0 <= TOGETHER_S:
             raise Invalid(f"V1 the signal and the stall took {self.t1 - self.t0:.1f} s, more than {TOGETHER_S:.0f} s, to be one event")
         if m.get("freeze_ok") is not (True if stall else None):
@@ -433,9 +437,11 @@ class Rep:
             got["the platform did not move the engine"] = not gone
         if self.arm in SURGE:
             got["the new engine was Ready before the old one went"] = self.new is not None and (self.gone is None or self.new["t"] <= self.gone)
-        if self.arm == "K":
+        if self.arm in ("K", "L"):
             rows = [r["restarts"] for r in self.engine_rows() if r["uid"] == old and r["t"] <= until]
             self.res["restarted_in_place"] = rows[-1] - rows[0]
+            if self.arm == "L":
+                got["the kubelet restarted the engine once"] = self.res["restarted_in_place"] == 1
         self.res["checks_not_held"] = [k for k, v in got.items() if not v]
 
     def tainted_by(self, node, until):
@@ -454,17 +460,17 @@ def side(on, off):
 
 
 def compare(rows, arm):
-    """One treatment arm against K, on the primary endpoint and on the time to sustained recovery."""
-    on, off = ([r for r in rows.values() if r.get("arm") == a and r["verdict"] == "VALID"] for a in (arm, "K"))
-    want = sum(t[0] == "K" for t in REGISTERED)
-    out = {"arm": arm, "against": "K", "lost": sorted(r["lost"] for r in on), "lost_K": sorted(r["lost"] for r in off),
-           "recovered_s": [r["recovered_s"] for r in on], "recovered_s_K": [r["recovered_s"] for r in off],
-           "wrong_behind_200": sum(r["wrong_behind_200"] for r in on), "wrong_behind_200_K": sum(r["wrong_behind_200"] for r in off)}
+    """One way of moving the engine against L, the restart in place, on the primary endpoint and on the time to sustained recovery."""
+    on, off = ([r for r in rows.values() if r.get("arm") == a and r["verdict"] == "VALID"] for a in (arm, "L"))
+    want = sum(t[0] == "L" for t in REGISTERED)
+    out = {"arm": arm, "against": "L", "lost": sorted(r["lost"] for r in on), "lost_L": sorted(r["lost"] for r in off),
+           "recovered_s": [r["recovered_s"] for r in on], "recovered_s_L": [r["recovered_s"] for r in off],
+           "wrong_behind_200": sum(r["wrong_behind_200"] for r in on), "wrong_behind_200_L": sum(r["wrong_behind_200"] for r in off)}
     if len(on) != want or len(off) != want:
         return {**out, "primary": "not judged", "recovery": "not judged"}
     # No sustained recovery inside the window is later than any that was.
     times = [[math.inf if r["recovered_s"] is None else r["recovered_s"] for r in rs] for rs in (on, off)]
-    return {**out, "primary": side(out["lost"], out["lost_K"]), "recovery": side(*times)}
+    return {**out, "primary": side(out["lost"], out["lost_L"]), "recovery": side(*times)}
 
 
 def score_dir(root):
@@ -507,7 +513,7 @@ def main():
     out = score_dir(a.dir)
     print(f"SERVING FAILOVER: {out['verdict']} ({out.get('label', '-')})" + (f" -- {out['why']}" if "why" in out else ""))
     for c in out.get("comparisons", []):
-        print(f"  {ARMS[c['arm']]}, against {ARMS['K']}: requests lost {c['primary']}, recovery {c['recovery']}")
+        print(f"  {ARMS[c['arm']]}, against {ARMS['L']}: requests lost {c['primary']}, recovery {c['recovery']}")
         print("    " + json.dumps(c, sort_keys=True))
     if "checks_not_held" in out:
         print("  checks: " + (json.dumps(out["checks_not_held"], sort_keys=True) if out["checks_not_held"] else "all held"))
