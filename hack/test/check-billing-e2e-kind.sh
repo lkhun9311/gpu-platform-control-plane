@@ -60,7 +60,7 @@ mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/
 cp "$REPO/hack/billing-e2e-kind.sh" "$R/hack/"
 cp "$REPO/hack/lib/kind-owned.sh" "$REPO/hack/lib/grpc-tls.sh" "$REPO/hack/lib/kube-token-issuer.sh" "$R/hack/lib/"
 cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" "$REPO/hack/billing-e2e-kind/load.sh" \
-  "$REPO/hack/billing-e2e-kind/streams-in-flight.sh" "$R/hack/billing-e2e-kind/"
+  "$REPO"/hack/billing-e2e-kind/{streams-in-flight,streams-growing,kill-process}.sh "$R/hack/billing-e2e-kind/"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
 cp "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 chmod +x "$R"/services/*/gradlew
@@ -110,14 +110,15 @@ refused n-zero "N must be" N=0 MIN_AVAIL_GIB=0
 refused c-zero "C must be" C=0 MIN_AVAIL_GIB=0
 refused c-over-n "C must be" N=2 C=3 MIN_AVAIL_GIB=0
 refused mem-word "MIN_AVAIL_GIB must be" MIN_AVAIL_GIB=8G
+refused stop-word "STOP_ON_NO_RESULT must be" STOP_ON_NO_RESULT=yes MIN_AVAIL_GIB=0
 refused wait-word "CAUGHT_UP_WAIT must be" CAUGHT_UP_WAIT=2m MIN_AVAIL_GIB=0
 refused low-memory "MemAvailable is" MIN_AVAIL_GIB=100000000
 refused list-fails "could not list the kind clusters" FAIL_LIST=1 MIN_AVAIL_GIB=0
 refused name-taken "a kind cluster named billing-e2e already exists" LISTED="platform billing-e2e" MIN_AVAIL_GIB=0
 refused other-cluster "other kind clusters exist" LISTED=platform MIN_AVAIL_GIB=0
-# The two scripts the client Pod runs are read before anything is built, so a run without them stops at once and not
+# The scripts the run's Pods run are read before anything is built, so a run without them stops at once and not
 # after its cluster and images exist.
-for f in load.sh streams-in-flight.sh; do
+for f in load.sh streams-in-flight.sh streams-growing.sh kill-process.sh; do
   mv "$R/hack/billing-e2e-kind/$f" "$TMP/$f.saved"
   refused "no-$f" "cannot read hack/billing-e2e-kind/$f" MIN_AVAIL_GIB=0
   mv "$TMP/$f.saved" "$R/hack/billing-e2e-kind/$f"

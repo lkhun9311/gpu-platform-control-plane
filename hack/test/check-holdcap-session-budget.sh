@@ -326,6 +326,19 @@ if [[ -n "$integration_only_ttl" ]]; then
     bad "INTEGRATION_ONLY accepted its TTL minimum plus 31 minutes: $(grep -m1 FATAL <<<"$out")"
   fi
 fi
+# The billing session on a real engine registered its own numbers, and a change to a wait would move the TTL it was priced for.
+# docs/superpowers/specs/2026-12-26-billing-real-engine-registration.md
+billing_env='INTEGRATION=yes INTEGRATION_ONLY=yes INTEGRATION_BUDGET=9900 INTEGRATION_AFTER=true INTEGRATION_AFTER_BUDGET=7200'
+for want in 304:refused 305:accepted; do
+  out="$(INTEGRATION_PHASES=trace-bill EXTRA_ENV="$billing_env" session "${want%%:*}" $capacity)"
+  got=refused
+  passed "$out" && got=accepted
+  if [[ "$got" == "${want#*:}" ]]; then
+    ok "the billing session's budgets are $got at TTL_MINUTES=${want%%:*}"
+  else
+    bad "the billing session's budgets are $got at TTL_MINUTES=${want%%:*}: $(grep -m1 FATAL <<<"$out")"
+  fi
+done
 # Skipping the cells must shrink the card's time, so the same integration after the study asks for more minutes.
 out="$(EXTRA_ENV="${integration_only_env/INTEGRATION_ONLY=yes/INTEGRATION_ONLY=no}" session 1 $capacity)"
 with_cells_ttl="$(sed -n 's/.*needs TTL_MINUTES of at least \([0-9][0-9]*\).*/\1/p' <<<"$out" | sed -n '1p')"
