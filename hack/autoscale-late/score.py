@@ -118,9 +118,13 @@ class Cell:
             raise NoResult(f"{self.id}: {len(self.rows) - len(sent)} requests were never sent and {late} were sent late, so the load was not the one asked for")
 
     def requests(self):
-        """The requests from the start of the burst on: how many, how many missed the objective, and how the streams that broke did."""
+        """The requests from the start of the burst on: how many, how many missed the objective, and how the streams that broke did.
+
+        A stream that reached its end with the wrong tokens is a miss and no break, since nothing cut it.
+        One the client gave up on while tokens were coming says when, and not who ended it, so it is kept apart.
+        """
         n = missed = 0
-        cut, refused = [], []
+        cut, refused, given_up = [], [], []
         for r in self.rows:
             at = self.origin + r["scheduledOffsetMs"] / 1e3
             if at < self.burst:
@@ -130,13 +134,17 @@ class Cell:
             first = analysis.nanos(r, "firstContentNanos")
             # From the moment the request was due and not from its send, so a sender that fell behind cannot hide a wait.
             missed += how != "completed" or first is None or (first - analysis.nanos(r, "intendedNanos")) / 1e6 > OBJECTIVE_MS
-            if how == "completed" or stream == "timeout":
+            if how == "completed" or stream == "contract":
+                continue
+            if stream == "timeout":
+                if http == "200" and first is not None:
+                    given_up.append((r["replayOriginUnixNanos"] + first) / 1e9)
                 continue
             # A request that was refused or lost its connection has no end of a stream, and the sender then writes only when it returned.
             at = r.get("endUnixNanos") or r.get("returnedUnixNanos")
             ended = at / 1e9 if at else None
             (cut if http == "200" else refused).append(ended)
-        return n, missed, cut, refused
+        return n, missed, cut, refused, given_up
 
     def added_start(self):
         """The one engine that was added, and its start in phases."""
@@ -223,7 +231,7 @@ def score_cell(d, plan):
         raise NoResult(f"{c.id}: the cell is not the one in the plan")
     if c.head["spec"] != cells.spec(want["arm"], plan["kv_target"]):
         raise NoResult(f"{c.id}: its scaling block is not the plan's")
-    n, missed, cut, refused = c.requests()
+    n, missed, cut, refused, given_up = c.requests()
     out = {"id": c.id, "rep": want["rep"], "length": want["length"], "arm": want["arm"], "burst_s": want["burst_s"], "requests": n, "missed": missed,
            "missed_share": missed / n, "gpu_s": round(c.gpu_seconds(), 1), "cut": len(cut), "refused": len(refused), "rehearsal": c.head["rehearsal"]}
     lo = 2 if want["arm"] == "fixed-2" else 1
@@ -258,6 +266,8 @@ def score_cell(d, plan):
     # One whose end nobody recorded is counted, since it cannot be shown to have come before.
     after = [t for t in cut + refused if t is None or t >= min(removed) - phases.STAMP_S]
     out["broken_after_removal"] = len(after)
+    # The client gives up one timeout after it sent, and a stream older than that at the removal had ended before it.
+    out["undecided_after_removal"] = sum(first <= min(removed) <= first + c.contract["workload"]["request_timeout_s"] for first in given_up)
     out["served_by_added"] = round(sum(v for p, v in c.shares().items() if p in c.added), 3)
     # An engine under overload that does not answer the controller in time holds the replicas, which would be a cause of lateness of its own.
     said = [w for w in c.seen if w.get("active")]
@@ -276,7 +286,7 @@ def score_start(d):
 
 def score_calibration(d):
     c = Cell(d)
-    n, missed, cut, refused = c.requests()
+    n, missed, cut, refused, _ = c.requests()
     if len(c.first) != 1 or c.added:
         raise NoResult(f"calibration: {len(c.first)} and {len(c.added)} engines, and it is about one")
     kv = [x["kv"] for x in c.client if "kv" in x and c.burst <= x["t"] < c.burst_end]
@@ -341,8 +351,10 @@ def predictions(got, starts, plan, drained):
     ended = sum(c["broken_after_removal"] for c in scaled)
     early = [s for s in drained["cut_after_s"] if s < drained["bound_s"] - 2]
     # A stream that outlasts the drain and the engine's own shutdown is cut, and the page says so instead of promising otherwise.
-    yield (4, ended == 0 and not early,
-           f"scale-down ended {ended} streams of the {len(scaled)} scaled cells; of {drained['running']} long streams, {drained['on_removed']:.0f} on the removed engine, it cut {drained['cut']}, after {drained['cut_after_s']} s, "
+    # Nothing says whether the scale-down ended a stream its client gave up on, so with one of those "none" is not known.
+    undecided = sum(c["undecided_after_removal"] for c in scaled)
+    yield (4, False if ended or early else None if undecided else True,
+           f"scale-down ended {ended} streams of the {len(scaled)} scaled cells and {undecided} were given up on with tokens coming; of {drained['running']} long streams, {drained['on_removed']:.0f} on the removed engine, it cut {drained['cut']}, after {drained['cut_after_s']} s, "
            f"with a bound of {drained['bound_s']} s")
     kinds = {k: statistics.median(s["start_s"] for s in starts if s["kind"] == k) for k in cells.KINDS}
     # Only an image that was there already has no phase, and the wait for the node counts all the same.
@@ -388,8 +400,9 @@ def study(run):
     rehearsal = any(c["rehearsal"] for c in got)
     code = 0
     for n, holds, text in predictions(got, starts, plan, drain(os.path.join(run, "drain"))):
-        print(f"prediction {n}: {'holds' if holds else 'REFUTED'}: {text}")
-        code = code if holds else 1
+        print(f"prediction {n}: {'no result' if holds is None else 'holds' if holds else 'REFUTED'}: {text}")
+        # A refutation stands whatever else is not known, and "holds" needs every prediction decided.
+        code = 1 if holds is False else code or (2 if holds is None else 0)
     if rehearsal:
         print("REHEARSAL: none of this is a result")
     # A crash exits with 1 as a refutation does, so the runner looks for this line before it believes a 1.

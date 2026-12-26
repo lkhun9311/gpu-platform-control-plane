@@ -367,18 +367,35 @@ class Study(unittest.TestCase):
         self.assertIn("prediction 4: REFUTED: scale-down ended 1 streams", out)
         self.assertEqual(out.count("REFUTED"), 1, out)
 
+    def test_a_prediction_nobody_can_decide_ends_the_study_with_2(self):
+        run = self.make()
+        raw = os.path.join(run, "cells", "r2-long-queue", "load", "raw.jsonl")
+        with open(raw, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f]
+        with open(os.path.join(run, "cells", "r2-long-queue", "watch.jsonl"), encoding="utf-8") as f:
+            seen = [json.loads(x) for x in f]
+        removed = min(w["t"] - ORIGIN for w in seen if any(p["deleted"] for p in w.get("pods", {}).values()))
+        r = next(r for r in rows if r["scheduledOffsetMs"] >= 1e3 * (removed - 20))
+        r.update(disposition="unterminated", streamTerminated=False, errorKind="timeout")
+        os.remove(raw)
+        jsonl(os.path.dirname(raw), "raw.jsonl", rows)
+        code, out = self.study(run)
+        self.assertEqual(code, 2, out)
+        self.assertIn("prediction 4: no result: scale-down ended 0 streams", out)
+        self.assertIn("scored to the end", out)
+
     def test_each_part_of_each_prediction_can_be_refuted_alone(self):
         plan = cells.make_plan({"kv_usage": [0.031]}, starts_rows())
         drained = {"running": 9, "on_removed": 6, "cut": 1, "cut_after_s": [85.2], "bound_s": 85}
 
-        def judged(change=lambda c: None, starts=None, cut_after=(85.2,)):
+        def judged(change=lambda c: None, starts=None, cut_after=(85.2,), as_=False):
             got = []
             for c in plan["cells"]:
                 r = {"rep": c["rep"], "length": c["length"], "arm": c["arm"], "missed_share": MISSED[c["length"]][c["arm"]], "broken_after_removal": 0,
-                     "gpu_s": {"fixed-1": 300, "fixed-2": 600}.get(c["arm"], 560), "start": {"phases": {"trigger": [0, 8]}}}
+                     "undecided_after_removal": 0, "gpu_s": {"fixed-1": 300, "fixed-2": 600}.get(c["arm"], 560), "start": {"phases": {"trigger": [0, 8]}}}
                 change(r)
                 got.append(r)
-            return [n for n, holds, _ in score.predictions(got, starts or starts_rows(), plan, {**drained, "cut_after_s": list(cut_after)}) if not holds]
+            return [n for n, holds, _ in score.predictions(got, starts or starts_rows(), plan, {**drained, "cut_after_s": list(cut_after)}) if holds is as_]
 
         def when(length, arm, **values):
             return lambda r: r.update(values) if (r["length"], r["arm"]) == (length, arm) else None
@@ -392,6 +409,9 @@ class Study(unittest.TestCase):
         self.assertEqual(judged(when("short", "queue-kv", start={"phases": {"trigger": [0, 19]}})), [3])
         self.assertEqual(judged(when("long", "queue-kv", broken_after_removal=1)), [4])
         self.assertEqual(judged(cut_after=[60.5]), [4])
+        # One nobody can place leaves "none" unknown and refutes nothing, and it hides no stream that was cut.
+        self.assertEqual((judged(when("long", "queue-kv", undecided_after_removal=1)), judged(when("long", "queue-kv", undecided_after_removal=1), as_=None)), ([], [4]))
+        self.assertEqual(judged(when("long", "queue-kv", undecided_after_removal=1, broken_after_removal=1)), [4])
         quick = [{**s, "phases": {**s["phases"], "image": [100, 150]}} if s["kind"] == "node" else s for s in starts_rows()]
         self.assertEqual(judged(starts=quick), [5])
         # An image that was on the new node already takes nothing from the time its node took.
@@ -573,6 +593,30 @@ class OneCell(unittest.TestCase):
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 1))
         s = self.cell("r2-short-queue", cut_at=30 + 100)
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 0))
+
+    def end(self, at, **row):
+        """The first stream due from a moment on ends as row says."""
+        def change(d):
+            left = [1]
+
+            def f(r):
+                if left and r["scheduledOffsetMs"] >= 1e3 * at:
+                    left.clear()
+                    r.update(row)
+                return r
+            self.rows(d, os.path.join("load", "raw.jsonl"), f)
+        return change
+
+    def test_a_whole_stream_with_the_wrong_tokens_is_a_miss_and_no_break(self):
+        clean = self.cell("r1-short-queue", missed=0.0)
+        s = self.cell("r2-short-queue", self.end(30 + 210, engineOutputTokens=127), missed=0.0)
+        self.assertEqual((s["cut"], s["broken_after_removal"], s["missed"]), (0, 0, clean["missed"] + 1))
+
+    def test_a_stream_its_client_gave_up_on_is_undecided_only_if_it_ran_at_the_removal(self):
+        gave_up = {"disposition": "unterminated", "streamTerminated": False, "errorKind": "timeout"}
+        for name, at, want in (("r1-short-queue", 200, 1), ("r2-short-queue", 100, 0), ("r3-short-queue", 210, 0)):
+            s = self.cell(name, self.end(30 + at, **gave_up))
+            self.assertEqual((s["broken_after_removal"], s["undecided_after_removal"]), (0, want), name)
 
     def test_the_wait_counts_from_when_a_request_was_due(self):
         def slip(d):

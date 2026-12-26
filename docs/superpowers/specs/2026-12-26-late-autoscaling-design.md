@@ -122,6 +122,8 @@ Two defects were found while this was written, and both are fixed in the same ch
 
 A stream that outlasts both, 85 s after the removal, is still cut.
 The last cell counts them: twelve streams of three lengths run on two engines when one is removed.
+A stream that reached its end with the wrong tokens is a miss and not a stream the scale-down ended.
+A stream its client gave up on, with tokens coming at the removal, does not say who ended it, so prediction 4 then has no result unless another stream was cut.
 
 ## Repetitions
 
