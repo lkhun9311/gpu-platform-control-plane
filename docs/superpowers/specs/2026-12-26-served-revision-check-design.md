@@ -106,11 +106,13 @@ So two witnesses are compared, and both must agree:
 |---|---|---|
 | model name | `id` must be listed | |
 | `spec.model.storageUri` | `root`, when it is an address | an argument of the serving container must be it (`hf://` removed, as the controller renders it); of the fetcher, when the platform downloads the model |
-| `spec.model.manifestSHA256` | | the fetcher's `--manifest-sha256` |
+| `spec.model.manifestSHA256` | `root` must be the directory the fetcher wrote | the fetcher's `--manifest-sha256`, and its `--dir` among the engine's arguments |
 | `modelRevision` | `revision`, when the engine sends one | `--revision`, when given |
 | `spec.image` | | the image of the serving container, found by its name |
 
-- `root` is no address when it is the served name, and then only the Pod is a witness.
+- A `root` that is only the served name is `UNVERIFIED`: SGLang always gives that, and a served name can also be the
+  repository of the release before.
+  An engine that gives no `root` is held to its Pod's command line.
 - A directory in `root` is evidence only with a manifest, which held its files; without one the replica is `UNVERIFIED`.
 - A revision that the engine or its Pod names and the release does not is `UNVERIFIED`.
 - With `spec.model.manifestSHA256` the engine loads a directory whose files were held to the manifest, so the revision is a
@@ -152,7 +154,7 @@ That is on purpose, and it is the one change an existing client notices.
 ## Limits
 
 - For vLLM the revision is what the process was told to load, not a digest of what is in its memory.
-- An engine that does not answer `/v1/models` never reaches `READY`.
+- An engine that does not answer `/v1/models`, or answers it as SGLang does, never reaches `READY`.
 - A mutable image tag that moved between two replicas is visible in `image_id` and not refused; pin images by digest.
 - An admission webhook that rewrites a Pod's image makes its replica a mismatch.
 - The check describes one moment; a replica replaced later is not followed.
@@ -186,7 +188,7 @@ Mutations, each made by hand, run and reverted:
 | the gateway's `served revision` specs | every replica asked, second look at the slices, one Service only, rate limit, ready replicas only, routing, model name, key kept from the engine, number of checks at once, replicas not asked, attempt cap, routing policy, shared-store refusal | 13 of 13 red |
 | `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, manifest digest, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 22 of 22 red |
 | the same specs, after the security review | one check per tenant, the bound on all tenants, the turn given back, draining Pods asked, draining told, long address, long revision | 7 of 7 red |
-| `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler | 11 of 11 red |
+| `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler, served name in place of an address, the engine's directory in its answer and on its command line | 14 of 14 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.

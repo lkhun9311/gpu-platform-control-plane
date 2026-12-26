@@ -262,14 +262,21 @@ class ServedRevisionTest : PostgresTest() {
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves revision $old")
     }
 
-    /** SGLang repeats the served name where vLLM names what it loaded. */
+    /** Triton's frontend and others name nothing there, and the command line the Pod was started with is the evidence. */
     @Test
     fun anEngineThatNamesNoAddressIsHeldToItsPodsCommandLine() {
-        replica("chat-b", artifact = "chat", args = listOf("--uri=$OLD"))
+        replica("chat-b", artifact = "", args = listOf("--uri=$OLD"))
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its Pod was not started with $R1")
 
-        replica("chat-b", artifact = "chat", args = listOf("--uri=$R1"))
+        replica("chat-b", artifact = "", args = listOf("--uri=$R1"))
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+    }
+
+    /** SGLang repeats the served name, and vLLM names a repository there that can be the one before, spelled the same. */
+    @Test
+    fun aServedNameInPlaceOfTheAddressProvesNothing() {
+        replica("chat-b", artifact = "chat")
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "chat-b: the engine gives its served name")
     }
 
     /** Files re-uploaded under one address differ only in their digest, and the engine names just the directory. */
@@ -288,6 +295,12 @@ class ServedRevisionTest : PostgresTest() {
         fetched("chat-b", want)
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
         assertThat(follow().last.served.getReplicas(0).storageUri).isEqualTo("/model")
+
+        val init = listOf("--uri=$R1", "--manifest-sha256=$want", "--dir=/model")
+        replica("chat-b", artifact = "/old-model", args = listOf("/model"), init = init)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves /old-model")
+        replica("chat-b", artifact = "", args = listOf("/old-model"), init = init)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: its engine was not started with the directory")
     }
 
     /** Without a manifest nobody held the directory's files to anything, so its name is no evidence of the release. */

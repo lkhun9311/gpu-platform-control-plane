@@ -32,6 +32,9 @@ public class ServedRevisionService implements ServedRevisionUseCase {
     /** The controller's model fetcher takes it (internal/controller/inference_modelfetch.go). */
     private static final String MANIFEST_FLAG = "--manifest-sha256";
 
+    /** Where the fetcher writes the model, which is what the engine then has to load. */
+    private static final String DIRECTORY_FLAG = "--dir";
+
     private final ModelReleaseUseCase releases;
     private final InferenceDeployments deployments;
     private final ServedModels served;
@@ -138,7 +141,7 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         List<String> addresses = List.of(want.storageUri(), withoutHubScheme(want.storageUri()));
         // A model the platform downloads is held to its manifest and loaded from a directory, which has no revision.
         String wantRevision = state.digestPinned() ? "" : want.modelRevision();
-        if (r.answered() && saysWhatItLoaded(r, state.modelName()) && !addresses.contains(r.artifact())) {
+        if (r.answered() && !state.digestPinned() && namesAnAddress(r, state.modelName()) && !addresses.contains(r.artifact())) {
             return Finding.mismatch("the engine serves " + r.artifact() + ", not " + want.storageUri());
         }
         if (r.answered() && !wantRevision.isEmpty() && !r.revision().isEmpty() && !r.revision().equals(wantRevision)) {
@@ -157,6 +160,15 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             if (state.digestPinned() && !values(given, MANIFEST_FLAG).equals(List.of(state.manifestSha256()))) {
                 return Finding.mismatch("its Pod was not started with manifest " + state.manifestSha256());
             }
+            // The manifest says what was downloaded, and only the engine's own directory says that this is what it loaded.
+            List<String> fetched = values(given, DIRECTORY_FLAG);
+            if (state.digestPinned() && (fetched.isEmpty() || !pod.arguments().containsAll(fetched))) {
+                return Finding.mismatch("its engine was not started with the directory the model was downloaded to");
+            }
+            if (r.answered() && state.digestPinned() && !r.artifact().isEmpty() && !r.artifact().equals(state.modelName())
+                    && !fetched.contains(r.artifact())) {
+                return Finding.mismatch("the engine serves " + r.artifact() + ", not the downloaded " + String.join(",", fetched));
+            }
             if (!wantRevision.isEmpty() && pinned.stream().anyMatch(v -> !v.equals(wantRevision))) {
                 return Finding.mismatch("its Pod was started with revision " + String.join(",", pinned) + ", not " + wantRevision);
             }
@@ -173,6 +185,9 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         if (!state.digestPinned() && r.artifact().startsWith("/") && !addresses.contains(r.artifact())) {
             return Finding.unproven("the engine loaded the directory " + r.artifact() + ", and no manifest says what is in it");
         }
+        if (r.artifact().equals(state.modelName()) && !addresses.contains(r.artifact())) {
+            return Finding.unproven("the engine gives its served name where the address it loaded belongs");
+        }
         // A pinned download records the revision its files were copied from, so naming that one contradicts nothing.
         Optional<String> unasked = Stream.concat(Stream.of(r.revision()), pinned.stream())
                 .filter(v -> wantRevision.isEmpty() && !v.isEmpty() && !v.equals(want.modelRevision())).findFirst();
@@ -183,11 +198,12 @@ public class ServedRevisionService implements ServedRevisionUseCase {
     }
 
     /**
-     * Whether the engine's artifact is an address to compare.
-     * SGLang repeats the served name there, so the Pod's command line is then the only witness of the address.
+     * Whether the engine's artifact is an address that can refute the release's.
+     * SGLang repeats the served name there, and a served name can also be the repository of the release before, so that
+     * case is left open instead of being read either way.
      * A directory is judged on its own, because it is evidence only where a manifest holds its files.
      */
-    private static boolean saysWhatItLoaded(ServedModels.Replica r, String modelName) {
+    private static boolean namesAnAddress(ServedModels.Replica r, String modelName) {
         return !r.artifact().isEmpty() && !r.artifact().equals(modelName) && !r.artifact().startsWith("/");
     }
 
