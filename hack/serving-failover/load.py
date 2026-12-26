@@ -108,7 +108,7 @@ def read_answer(out, resp):
             text = (c.get("delta") or {}).get("content") or ""
             if text and rec["first"] is None:
                 rec["first"] = time.time()
-            rec["text"] = (rec["text"] + text)[:80]
+            rec["text"] += text
             if c.get("finish_reason"):
                 rec["finishes"] += 1
         usage = ev.get("usage") or {}

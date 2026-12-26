@@ -230,6 +230,15 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 479)))["recovered_s"], 479.2)
         self.assertIsNone(self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 480)))["recovered_s"])
 
+    def test_an_answer_that_came_after_the_window_is_not_in_the_recovery(self):
+        def b(f):
+            f.fail(T0 + 0.9, T0 + 479)
+            for q in f.recs(T0 + 598.9):
+                q["end"] = q["sched"] + 10
+        self.assertIsNone(self.valid("E1", b)["recovered_s"])
+        late = self.valid("E1", lambda f: (f.fail(T0 + 0.9, T0 + 599), f.recs(T0 + 598.9)[0].update(end=T0 + 605), f.recs(T0 + 599.4)[0].update(end=T0 + 606)))
+        self.assertIsNone(late["at_s"]["first_correct_answer"])
+
     def test_the_answers_of_an_engine_before_it_was_stopped_are_not_a_recovery(self):
         recs = [dict(request(i, i * 0.5), ok=True, sent=i * 0.5) for i in range(300)]
         self.assertEqual(score.recovery(recs, 10.0, 1e9)[1]["sent"], 10.5)

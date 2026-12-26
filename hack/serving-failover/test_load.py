@@ -43,7 +43,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Request-Id", rid)
         self.end_headers()
         self.wfile.write({
-            "good": answer(rid=rid) + DONE, "wrong": answer("5", rid) + DONE, "cut": answer(rid=rid),
+            "good": answer(rid=rid) + DONE, "wrong": answer("5", rid) + DONE, "long": answer("4" + " " * 100 + "5", rid) + DONE, "cut": answer(rid=rid),
             "twice": answer(rid=rid) + DONE + answer(rid=rid) + DONE,
             "event": answer(rid=rid) + chunk(error={"message": "engine died"}) + DONE,
             "bad": "data: {not json\n\n", "stall": chunk(id=rid, choices=[{"delta": {"content": "4"}}]),
@@ -76,7 +76,7 @@ class Load(unittest.TestCase):
         return [json.loads(x) for x in r.stdout.splitlines()]
 
     def test_every_way_a_request_ends_leaves_one_record_of_its_class(self):
-        want = {"good": "complete", "wrong": "wrong", "refuse": "failed", "cut": "truncated", "twice": "duplicated",
+        want = {"good": "complete", "wrong": "wrong", "long": "wrong", "refuse": "failed", "cut": "truncated", "twice": "duplicated",
                 "event": "interrupted", "bad": "interrupted", "stall": "interrupted", "done-then-stall": "complete"}
         rows = self.load([[k, "4"] for k in want], "--interval-s", "0.05", "--duration-s", str(0.05 * len(want) - 0.02))
         recs = [r for r in rows if "seq" in r]

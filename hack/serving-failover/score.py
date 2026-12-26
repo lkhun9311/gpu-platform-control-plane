@@ -104,15 +104,16 @@ def classes_of(recs):
 def recovery(recs, after, until):
     """(first, start) among the requests sent after `after` and before `until`.
 
+    An answer that ended after `until` was not there by then, so it is no part of either.
     first is when the first right answer ended, whatever failed beside it.
     start is the request from which on every request succeeded for SUSTAIN_S more seconds, all of them inside the window;
     None when there was no such run, which says "not by the end of the window" and not "never".
     """
     later = sorted((r for r in recs if after < r["sent"] < until), key=lambda r: r["sent"])
-    first = min((r["end"] for r in later if r["ok"]), default=None)
+    first = min((r["end"] for r in later if r["ok"] and r["end"] <= until), default=None)
     start = None
     for r in later:
-        if not r["ok"]:
+        if not r["ok"] or r["end"] > until:
             start = None
         elif start is None:
             start = r

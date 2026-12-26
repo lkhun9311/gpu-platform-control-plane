@@ -190,6 +190,12 @@ cleanup() {
       kept+="$tag "
       continue
     fi
+    # The namespace holds the Pod that thaws, so it stays for as long as something is frozen.
+    # Asked once more, because the engine has been deleted since, and a container that ended needs no thaw.
+    if [[ "$tag" == runner-ns && -e "$SAVED/change-freeze.json" ]] && ! chg undo freeze; then
+      log "cleanup: $RUNNER_NS is kept, because the frozen engine still needs its stopper Pod"
+      continue
+    fi
     case "$tag" in engine) wait_s=240 ;; runner-ns) wait_s=120 ;; *) wait_s=15 ;; esac
     chg undo "$tag" --wait "$wait_s" || log "cleanup: $tag was not undone; $SAVED/change-$tag.json holds it"
   done < <(chg tags)
@@ -567,9 +573,10 @@ prepare() {
   for n in "${NODES[@]}"; do
     # Asked again, because the engine took minutes to start and a real reading may have come since.
     never_faulted "$n" || stop "$WHY"
+    inject "$n" "$FIELD_XID" 0 >>"$LOG" 2>&1 || stop "write zero to field $FIELD_XID of $n"
     inject "$n" "$FIELD_SBE" 1 >>"$LOG" 2>&1 || stop "the benign preflight injection failed on $n"
     wait_until "$CLEAR_WAIT_S" readback_is "$n" "$FIELD_SBE" 1 || stop "the benign preflight value was not read back on $n"
-    for key in "$FIELD_SBE" "$FIELD_XID"; do inject "$n" "$key" 0 >>"$LOG" 2>&1 || stop "write zero to field $key of $n"; done
+    clear_own "$n" "$FIELD_SBE" 1 >>"$LOG" 2>&1 || stop "write zero to field $FIELD_SBE of $n"
     wait_until "$CLEAR_WAIT_S" readback_is "$n" "$FIELD_SBE" 0 || stop "zero was not read back on $n"
   done
   for n in "${NODES[@]}"; do wait_until "$CLEAR_WAIT_S" untainted "$n" || stop "$n did not read clear"; done

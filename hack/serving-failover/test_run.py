@@ -212,6 +212,9 @@ echo checked
         self.assertEqual(self.bash("readback() { return 1; }\nnever_faulted gpu-a").returncode, 1)
         prepare = SRC[SRC.index("\nprepare() {"):SRC.index("\nquota_is_two() {")]
         self.assertLess(prepare.index("never_faulted"), prepare.index("inject "))
+        # The zero that hides a real Xid is written in the same breath as the look for one, and never after a wait.
+        self.assertRegex(prepare, r'never_faulted "\$n" \|\| stop "\$WHY"\n    inject "\$n" "\$FIELD_XID" 0 ')
+        self.assertEqual(prepare.count('"$FIELD_XID" 0'), 1)
 
     def test_an_injection_is_written_down_first_or_not_made(self):
         body = SESSION + CALLS + "exporter_pod() { echo pod; }\n"
@@ -353,6 +356,22 @@ exit {rc}""")
             r, undone = self.clean(stuck=stuck)
             self.assertEqual((r.returncode, len(undone)), (1, 13), stuck)
             self.assertIn(f"not undone: {stuck}", self.read("CLEANUP-INCOMPLETE"))
+
+    def test_what_thaws_stays_for_as_long_as_something_is_frozen(self):
+        for fails, code, kept in ((1, 0, False), (9, 1, True)):
+            self.out = os.path.join(self.tmp, f"z{fails}")
+            r = self.bash(f"""printf 'freeze\\nengine\\nrunner-ns\\n' >"$OUT/journal"; : >"$SAVED/change-freeze.json"
+chg() {{
+  case "$1" in
+    tags) cat "$OUT/journal" ;;
+    undo) echo "$2" >>"$OUT/undone"
+      [[ "$2" != freeze || $(grep -c freeze "$OUT/undone") -gt {fails} ]] && sed -i "/^$2$/d" "$OUT/journal" ;;
+  esac
+}}
+trap cleanup EXIT
+exit 0""")
+            self.assertEqual((r.returncode, "runner-ns" in self.read("journal")), (code, kept), r.stderr)
+            self.assertEqual("runner-ns" in self.read("undone"), not kept)
 
     def test_the_fault_path_stays_whole_while_a_card_is_still_faulted(self):
         r, undone = self.clean(faulted="gpu-a (field 230)")
