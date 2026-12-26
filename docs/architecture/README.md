@@ -20,6 +20,12 @@ HoldCap and the Redis HA profile are alternative gateway profiles with separate 
 
 ### A. Platform overview
 
+[![Platform overview without steps and badges](A-clean.png)](A-clean.svg)
+
+`A-clean` shows the components and their lines only.
+It is a composite of separately tested paths and no single run covered the whole picture.
+The same layout with numbered steps and the badge of each path follows.
+
 [![Platform overview](A-platform-overview.png)](A-platform-overview.svg)
 
 The AWS account and region, the VPC with its private and public subnets, the EKS namespaces, the managed services and the cost guards, with numbered request, usage, training and delivery steps.
