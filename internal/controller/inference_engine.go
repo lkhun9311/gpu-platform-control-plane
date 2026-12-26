@@ -185,6 +185,7 @@ func admissionLabel(infd *platformv1.InferenceDeployment) string {
 // engineStrategy is the Deployment strategy for spec.engine.rollout.
 // Recreate is the default, so a capped and an uncapped engine never serve behind the Service at the same time.
 // Surge adds one engine before it removes one and never goes below the replicas asked for, so an engine that is never Ready replaces nothing.
+// With capacityPolicy ReplaceOne it removes one engine before it adds one, so an engine that is never Ready leaves one fewer.
 // HoldCap and KServe render Recreate whatever rollout says.
 // The CRD refuses Surge with either, and an object admitted before those rules must not lose the cap's one-engine guarantee or hand KServe a strategy nobody reviewed.
 func engineStrategy(infd *platformv1.InferenceDeployment) appsv1.DeploymentStrategy {
@@ -192,6 +193,11 @@ func engineStrategy(infd *platformv1.InferenceDeployment) appsv1.DeploymentStrat
 		return appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	}
 	surge, unavailable := intstr.FromInt32(1), intstr.FromInt32(0)
+	// The owner's choice, made in advance: the Deployment controller then stops one engine before it starts the next, whether or not there is room.
+	// The CRD refuses it with one replica, where the one stopped would be the only one serving.
+	if infd.Spec.Engine.CapacityPolicy == platformv1.CapacityPolicyReplaceOne {
+		surge, unavailable = unavailable, surge
+	}
 	return appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType,
 		RollingUpdate: &appsv1.RollingUpdateDeployment{MaxSurge: &surge, MaxUnavailable: &unavailable}}
 }

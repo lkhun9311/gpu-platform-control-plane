@@ -14,17 +14,17 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
 	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpumeter"
 )
 
-// docs/superpowers/specs/2026-12-26-capacity-aware-rollout-design.md says why the prediction only reports and why only a refusal by the cluster removes an engine.
+// docs/superpowers/specs/2026-12-26-capacity-aware-rollout-design.md says why this only reports, and leaves every decision to stop an engine to the spec and the Deployment controller.
 
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 
@@ -49,37 +49,29 @@ const (
 	// Kueue gates every Pod it manages, so a younger one is usually only on its way through.
 	quotaGateSettle = 10 * time.Second
 
-	// replaceOneAfter is how long the cluster must have refused a place before an old engine is given up for it.
-	replaceOneAfter = 30 * time.Second
-
 	kueueGatePrefix = "kueue.x-k8s.io/"
 )
 
 // capacityBlock is why a new engine has no room.
 type capacityBlock struct {
 	reason, message string
-	// proven is true when the scheduler, Kueue or a quota refused the engine, and false for the controller's own prediction.
+	// proven is true when the scheduler, Kueue or a quota refused the engine, and false for the controller's own count.
 	proven bool
-	// since is when the refusal began; zero for a prediction.
+	// since is when the refusal began; zero for a count.
 	since time.Time
-	// pod is the engine that was refused; nil when a quota kept it from being created, and for a prediction.
+	// pod is the engine Kueue holds at its gate, whose Workload has Kueue's own word on it; nil for any other refusal.
 	pod *corev1.Pod
 }
 
 // engineRollout is what the cluster shows of one Deployment's engines at one moment.
 type engineRollout struct {
 	at time.Time
-	// fresh are the engines of the current template and old those of earlier ones; a terminating Pod is in neither.
-	fresh, old []corev1.Pod
+	// fresh are the engines of the current template, without a terminating one.
+	fresh []corev1.Pod
 	// holding is true while an engine of an earlier template exists at all, terminating ones included.
 	holding bool
-	// block is a refusal by the cluster, never a prediction.
+	// block is a refusal by the cluster, never a count.
 	block *capacityBlock
-	// replaceable is true when giving up any one old engine would make room, and keep says why not.
-	replaceable bool
-	keep        string
-	// replacing records that applyCapacityPolicy let the rollout stop an old engine.
-	replacing bool
 }
 
 // observeRollout reads the engines of infd's Deployment before it is synced, or returns nil when infd renders no engine.
@@ -135,21 +127,17 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 		case !ours:
 		case !isFresh:
 			ro.holding = true
-			if p.DeletionTimestamp == nil {
-				ro.old = append(ro.old, p)
-			}
 		case p.DeletionTimestamp == nil:
 			ro.fresh = append(ro.fresh, p)
 		}
 	}
 	ro.block = refusedPlace(making, ro.fresh, ro.at)
-	if ro.block == nil || infd.Spec.Engine.CapacityPolicy != platformv1.CapacityPolicyReplaceOne {
-		return ro, nil
+	if ro.block != nil && ro.block.reason == capacityReasonAwaitingQuota {
+		if err := r.addKueueWord(ctx, ro.block); err != nil {
+			return nil, err
+		}
 	}
-	var err error
-	ro.keep, err = r.whyKeepOldEngines(ctx, infd.Namespace, &dep.Spec.Template, ro)
-	ro.replaceable = err == nil && ro.keep == ""
-	return ro, err
+	return ro, nil
 }
 
 // refusedPlace reads from the new engines, or from their ReplicaSet when one could not be made, who refused them a place.
@@ -170,7 +158,7 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 		if slices.ContainsFunc(p.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return strings.HasPrefix(g.Name, kueueGatePrefix) }) {
 			if since := p.CreationTimestamp.Time; now.Sub(since) >= quotaGateSettle {
 				add(&capacityBlock{reason: capacityReasonAwaitingQuota, proven: true, since: since, pod: p,
-					message: "Kueue has not admitted the new engine to the namespace's queue"})
+					message: "Kueue has not admitted the new engine"})
 			}
 			continue
 		}
@@ -179,7 +167,7 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 			if strings.Contains(c.Message, "Insufficient "+string(nvidiaGPUResource)) {
 				reason = capacityReasonNoSpareGPU
 			}
-			add(&capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time, pod: p,
+			add(&capacityBlock{reason: reason, proven: true, since: c.LastTransitionTime.Time,
 				message: "the scheduler finds no place for the new engine: " + c.Message})
 		}
 	}
@@ -197,15 +185,19 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 	return first
 }
 
-// whyKeepOldEngines says why no old engine may be given up now, or returns "" when any one of them may.
-func (r *InferenceDeploymentReconciler) whyKeepOldEngines(ctx context.Context, ns string, tmpl *corev1.PodTemplateSpec, ro *engineRollout) (string, error) {
-	if ro.at.Sub(ro.block.since) < replaceOneAfter {
-		return fmt.Sprintf("an old engine is given up only after %s without room", replaceOneAfter), nil
+// addKueueWord adds what Kueue wrote on the held engine's Workload, so the condition carries Kueue's reason and not a guess at it.
+func (r *InferenceDeploymentReconciler) addKueueWord(ctx context.Context, block *capacityBlock) error {
+	var workloads kueuev1beta1.WorkloadList
+	if err := r.apiReader().List(ctx, &workloads, client.InNamespace(block.pod.Namespace)); err != nil {
+		return fmt.Errorf("list the workloads of %s: %w", block.pod.Namespace, err)
 	}
-	if _, starting := ro.starting(); starting {
-		return "a new engine is still starting", nil
+	for i := range workloads.Items {
+		wl := &workloads.Items[i]
+		if c := meta.FindStatusCondition(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved); c != nil && metav1.IsControlledBy(wl, block.pod) {
+			block.message += ": " + c.Message
+		}
 	}
-	return r.whyNoRoomWithoutOne(ctx, ns, ro.block, tmpl, ro.old)
+	return nil
 }
 
 // starting reports whether a new engine has a place and is not Ready, and since when the longest-waiting one has had it.
@@ -228,39 +220,13 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 	return since, found
 }
 
-// applyCapacityPolicy lets the rollout stop one old engine when the spec allows it and the cluster has refused the new one a place.
-// before is the template as it was read; a rollout of another template starts from its own evidence.
-// The surge stays, so the engine already waiting is the one that takes the freed GPU.
-func (ro *engineRollout) applyCapacityPolicy(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, before *corev1.PodTemplateSpec) {
-	if ro == nil {
+// startOver drops what was read of the last rollout when dep now renders another template than before.
+func (ro *engineRollout) startOver(dep *appsv1.Deployment, before *corev1.PodTemplateSpec) {
+	if ro == nil || equality.Semantic.DeepEqual(*before, dep.Spec.Template) {
 		return
 	}
-	if !equality.Semantic.DeepEqual(*before, dep.Spec.Template) {
-		ro.holding = ro.holding || len(ro.fresh) > 0
-		ro.fresh, ro.old, ro.block, ro.replaceable, ro.keep = nil, nil, nil, false, ""
-		return
-	}
-	if !ro.replaceable || dep.Spec.Strategy.RollingUpdate == nil {
-		return
-	}
-	target := replicaTarget(infd, dep)
-	if target < 2 {
-		ro.keep = "it is the last one serving, and only rollout Recreate accepts serving nothing"
-		return
-	}
-	dep.Spec.Strategy.RollingUpdate.MaxUnavailable = new(oneUnavailableOf(target))
-	ro.replacing = true
-}
-
-// oneUnavailableOf is a maxUnavailable that is one engine at target replicas and none at a single replica.
-// The Deployment controller rounds a percentage down, so a hand that scales the Deployment to one between two reconciles cannot make the rollout stop the last engine.
-// A scale-up in between would raise it above one, which is why the CRD refuses ReplaceOne where an outside autoscaler owns the count.
-// Above 100 replicas no whole percentage is exactly one, and one drop from there to a single replica is not a case worth two engines at a time.
-func oneUnavailableOf(target int32) intstr.IntOrString {
-	if target > 100 {
-		return intstr.FromInt32(1)
-	}
-	return intstr.FromString(fmt.Sprintf("%d%%", (100+target-1)/target))
+	ro.holding = ro.holding || len(ro.fresh) > 0
+	ro.fresh, ro.block = nil, nil
 }
 
 // reportCapacity says whether a new engine lacks room, and keeps a lack of room from reading as a failed candidate.
@@ -282,19 +248,10 @@ func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd
 	block := ro.block
 	if block == nil && ro.undecided(dep) {
 		var err error
-		if block, err = r.predictBlock(ctx, &dep.Spec.Template); err != nil {
+		if block, err = r.countSpareGPU(ctx, &dep.Spec.Template); err != nil {
 			return nil, phase, cond, requeue, err
 		}
 	}
-	if block != nil && infd.Spec.Engine.CapacityPolicy == platformv1.CapacityPolicyReplaceOne {
-		switch {
-		case ro.replacing:
-			block.message += "; replacing one old engine at a time"
-		case ro.keep != "":
-			block.message += "; no old engine is stopped for it: " + ro.keep
-		}
-	}
-
 	waiting := infdPhaseProgressing
 	if dep.Status.ReadyReplicas == 0 {
 		waiting = infdPhasePending
@@ -317,17 +274,18 @@ func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd
 
 // undecided reports whether a new engine is expected that nobody has yet given or refused a place.
 func (ro *engineRollout) undecided(dep *appsv1.Deployment) bool {
-	// Recreate frees the old engines' GPUs before it makes a new engine, so until they are gone a full node says nothing.
-	if dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType && ro.holding {
+	// Without a surge an old engine's GPU is freed for the new one, so while one is there a full node says nothing.
+	surges := dep.Spec.Strategy.RollingUpdate != nil && dep.Spec.Strategy.RollingUpdate.MaxSurge.IntValue() > 0
+	if !surges && ro.holding {
 		return false
 	}
 	return len(ro.fresh) == 0 || slices.ContainsFunc(ro.fresh, func(p corev1.Pod) bool { return p.Spec.NodeName == "" })
 }
 
-// predictBlock looks for a node that takes the template's Pod and has the GPUs it asks for, and returns nil when there is one.
-// It is a prediction: another Pod may take the GPU first, and a preemption or a new node may make room it cannot see.
+// countSpareGPU looks for a node that takes the template's Pod and has the GPUs it asks for, and returns nil when there is one.
+// It is a count and decides nothing: another Pod may take the GPU first, and a preemption or a new node may make room it cannot see.
 // The nodes come from the cache and the Pods from the API server, one list per GPU node until a spare is found.
-func (r *InferenceDeploymentReconciler) predictBlock(ctx context.Context, tmpl *corev1.PodTemplateSpec) (*capacityBlock, error) {
+func (r *InferenceDeploymentReconciler) countSpareGPU(ctx context.Context, tmpl *corev1.PodTemplateSpec) (*capacityBlock, error) {
 	want := &corev1.Pod{Spec: tmpl.Spec}
 	need := gpumeter.EffectiveGPURequest(want, nvidiaGPUResource)
 	if need == 0 {
@@ -361,10 +319,10 @@ func (r *InferenceDeploymentReconciler) predictBlock(ctx context.Context, tmpl *
 	}
 	if admitting == 0 {
 		return &capacityBlock{reason: capacityReasonNoSpareGPU,
-			message: "no spare GPU is expected for the new engine: no GPU node takes it, by its labels, taints or cordon"}, nil
+			message: "the new engine may not fit: no node with a GPU takes it, by its labels, taints or cordon"}, nil
 	}
 	return &capacityBlock{reason: capacityReasonNoSpareGPU, message: fmt.Sprintf(
-		"no spare GPU is expected for the new engine: it needs %d on one node, and the %d GPU node(s) that take it have %d of %d requested",
+		"the new engine may not fit: it needs %d on one node, and the %d GPU node(s) that take it have %d of %d requested",
 		need, admitting, held, total)}, nil
 }
 

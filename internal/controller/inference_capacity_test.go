@@ -12,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -25,23 +24,6 @@ func tritonInfD() *platformv1.InferenceDeployment {
 	o.Spec.Engine = &platformv1.InferenceEngine{Triton: &platformv1.TritonEngine{
 		Profile: platformv1.TritonProfile2610VLLMA10G, ModelRevision: measuredRevision, DefaultMaxTokens: 1024}}
 	return o
-}
-
-// The value is written once and the replica count may move before the next look, so it is resolved the way the Deployment controller does.
-// Mutation that turns this red: return the integer 1 for every count.
-func TestOneUnavailableIsOneEngineAndNeverTheLast(t *testing.T) {
-	for n := int32(2); n <= 300; n++ {
-		v := oneUnavailableOf(n)
-		if got, err := intstr.GetScaledValueFromIntOrPercent(&v, int(n), false); err != nil || got != 1 {
-			t.Errorf("%s of %d replicas is %d engines (%v), want 1", v.String(), n, got, err)
-		}
-		if n > 100 {
-			continue
-		}
-		if got, err := intstr.GetScaledValueFromIntOrPercent(&v, 1, false); err != nil || got != 0 {
-			t.Errorf("%s, written for %d replicas, lets the last engine go (%d, %v)", v.String(), n, got, err)
-		}
-	}
 }
 
 // The model settings are the sessions' own, read from the script that ran them.
@@ -120,7 +102,7 @@ func TestASpareGPUIsOnOneNodeThatTakesTheEngine(t *testing.T) {
 		r := &InferenceDeploymentReconciler{Client: cl}
 		r.mutateDeployment(tritonInfD(), dep, "", engineCache{})
 		dep.Spec.Template.Spec.Containers[0].Resources.Requests[nvidiaGPUResource] = *resource.NewQuantity(c.need, resource.DecimalSI)
-		b, err := r.predictBlock(t.Context(), &dep.Spec.Template)
+		b, err := r.countSpareGPU(t.Context(), &dep.Spec.Template)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -163,18 +164,14 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		look()
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
 	}
-	releaseAs := func(engineName, revision string) {
+	release := func(engineName string) {
 		GinkgoHelper()
 		var o unstructured.Unstructured
 		o.SetAPIVersion(platformv1.GroupVersion.String())
 		o.SetKind("InferenceDeployment")
 		Expect(k8sClient.Get(ctx, key, &o)).To(Succeed())
-		Expect(unstructured.SetNestedField(o.Object, revision, "spec", "engine", engineName, "modelRevision")).To(Succeed())
+		Expect(unstructured.SetNestedField(o.Object, nextRev, "spec", "engine", engineName, "modelRevision")).To(Succeed())
 		Expect(k8sClient.Update(ctx, &o)).To(Succeed())
-	}
-	release := func(engineName string) {
-		GinkgoHelper()
-		releaseAs(engineName, nextRev)
 	}
 	overQuota := func(rs *appsv1.ReplicaSet) {
 		GinkgoHelper()
@@ -182,17 +179,6 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 			Message:            `pods "chat-x" is forbidden: exceeded quota: gpu, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1`,
 			LastTransitionTime: metav1.Now()}}
 		Expect(k8sClient.Status().Update(ctx, rs)).To(Succeed())
-	}
-
-	// quota writes the status too, because no quota controller runs here; it is made after the Pods it would have refused.
-	quota := func(limit string) {
-		GinkgoHelper()
-		q := &corev1.ResourceQuota{Name: "gpu", Namespace: ns}
-		Expect(k8sClient.Create(ctx, q)).To(Succeed())
-		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, q)).To(Succeed()) })
-		q.Status.Hard = corev1.ResourceList{"requests.nvidia.com/gpu": resource.MustParse(limit), "services": resource.MustParse("0")}
-		q.Status.Used = corev1.ResourceList{"requests.nvidia.com/gpu": resource.MustParse("2"), "services": resource.MustParse("1")}
-		Expect(k8sClient.Status().Update(ctx, q)).To(Succeed())
 	}
 
 	BeforeEach(func() {
@@ -230,7 +216,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 				Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
 			})
 
-			// Mutations that turn this red: leave the GPU out of the rendered engine's requests, drop the prediction, or
+			// Mutations that turn this red: leave the GPU out of the rendered engine's requests, drop the count, or
 			// let the deadline's Degraded stand while the scheduler refuses the engine.
 			It("reports a full node at once, and again on the scheduler's word, and is not a failed release", func() {
 				setGPUs(1)
@@ -241,7 +227,7 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 				c := condition(blocked)
 				Expect(c.Status).To(Equal(metav1.ConditionTrue))
 				Expect(c.Reason).To(Equal("NoSpareGPU"))
-				Expect(c.Message).To(ContainSubstring("have 1 of 1 requested"))
+				Expect(c.Message).To(And(ContainSubstring("may not fit"), ContainSubstring("have 1 of 1 requested")))
 				Expect(c.ObservedGeneration).To(Equal(mustGet(ctx, key).Generation))
 				// The stated bound rests on this second look, because no watch reports a Pending Pod.
 				Expect(res.RequeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 10*time.Second)))
@@ -258,53 +244,32 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		})
 	}
 
-	// Mutations that turn this red: drop the 30 s wait, never write maxUnavailable, or drop the starting check from whyKeepOldEngines.
-	It("replaces one engine at a time where the spec says so, only after the refusal has stood", func() {
+	// The strategy is the owner's choice, so it is there before anything is refused and a refusal does not move it.
+	// Mutations that turn this red: leave ReplaceOne out of engineStrategy, or count while the old engines hold their GPUs.
+	It("replaces one engine at a time under ReplaceOne, whatever room there is, and says when the new one has none", func() {
 		setGPUs(2)
 		running(object("triton", 2, map[string]any{"capacityPolicy": "ReplaceOne"}), 2)
+		oneAtATime := func() {
+			GinkgoHelper()
+			s := deployment().Spec.Strategy
+			Expect(s.Type).To(Equal(appsv1.RollingUpdateDeploymentStrategyType))
+			Expect(s.RollingUpdate.MaxSurge.String()).To(Equal("0"))
+			Expect(s.RollingUpdate.MaxUnavailable.String()).To(Equal("1"))
+			// An engine that is stopped first has streams to finish as one that is stopped last.
+			Expect(deployment().Spec.Template.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds).To(Equal(int64(surgeDrainSeconds)))
+		}
+		oneAtATime()
 		release("triton")
 		look()
-		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
-		Expect(maxUnavailable()).To(Equal("0"), "a prediction gave up an engine")
-		fresh := engine(replicaSet("new"))
-		refused(fresh)
-		observed(3, 1, 2)
+		oneAtATime()
+		Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue), "a node its own engines fill was called full")
+		refused(engine(replicaSet("new")))
+		observed(2, 1, 1, gaveUp)
+		ahead = time.Hour
 		look()
-		Expect(maxUnavailable()).To(Equal("0"), "an engine was given up at the first refusal")
-		ahead = 31 * time.Second
-		look()
-		// Half of two rounds down to one engine, and half of one to none.
-		Expect(maxUnavailable()).To(Equal("50%"))
-		Expect(condition(blocked).Message).To(ContainSubstring("replacing one old engine at a time"))
-
-		// The Deployment controller stops one old engine, and the scheduler gives its GPU to the new one.
-		var engines corev1.PodList
-		Expect(k8sClient.List(ctx, &engines, client.InNamespace(ns), client.MatchingLabels{appsv1.DefaultDeploymentUniqueLabelKey: "old"})).To(Succeed())
-		Expect(engines.Items).To(HaveLen(2))
-		Expect(k8sClient.Delete(ctx, &engines.Items[0], client.GracePeriodSeconds(0))).To(Succeed())
-		bind(fresh)
-		observed(2, 1, 1)
-		look()
-		Expect(maxUnavailable()).To(Equal("0"), "a second engine could go before the first new one is Ready")
-		Expect(condition(blocked).Status).To(Equal(metav1.ConditionFalse))
-
-		// The next new engine finds no room either, and says so, while the first one is still starting.
-		refused(engine(&appsv1.ReplicaSet{Name: fresh.OwnerReferences[0].Name, UID: fresh.OwnerReferences[0].UID,
-			Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: fresh.Labels}, Spec: deployment().Spec.Template.Spec}}}))
-		observed(3, 2, 1)
-		ahead = 2 * time.Minute
-		look()
-		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
-		Expect(maxUnavailable()).To(Equal("0"), "a second engine was given up while the first new one starts")
-		mark(fresh, corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue})
-		observed(3, 2, 2)
-		look()
-		Expect(maxUnavailable()).To(Equal("50%"))
-
-		// Another release has been refused nothing yet, so it starts without giving up an engine.
-		releaseAs("triton", "cc8e72537993ba99e69dfaafa59ed015b17504d1")
-		look()
-		Expect(maxUnavailable()).To(Equal("0"), "the last release's refusal was taken for the new one's")
+		oneAtATime()
+		Expect(condition(blocked).Message).To(ContainSubstring(noGPU))
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
 	})
 
 	// Mutation that turns this red: keep the condition in markDegraded.
@@ -339,29 +304,6 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
 	})
 
-	// Mutation that turns the first entry red: drop the target check from applyCapacityPolicy; the second: the nodeAdmits check from nodeShort.
-	DescribeTable("keeps the old engine under ReplaceOne", func(replicas int32, why string, before func()) {
-		setGPUs(int64(replicas))
-		running(object("triton", int64(replicas), map[string]any{"capacityPolicy": "ReplaceOne"}), replicas)
-		release("triton")
-		look()
-		refused(engine(replicaSet("new")))
-		observed(replicas+1, 1, replicas)
-		before()
-		ahead = time.Hour
-		look()
-		Expect(condition(blocked).Message).To(ContainSubstring(why))
-		Expect(maxUnavailable()).To(Equal("0"))
-	},
-		Entry("when it is the last one serving", int32(1), "it is the last one serving", func() {}),
-		Entry("when its node would not take the new one", int32(2), "its node does not take the new engine", func() {
-			var node corev1.Node
-			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: nodeName}, &node)).To(Succeed())
-			node.Spec.Unschedulable = true
-			Expect(k8sClient.Update(ctx, &node)).To(Succeed())
-		}),
-	)
-
 	// Mutation that turns this red: judge a late engine by the Deployment's deadline alone, or never end its extra time.
 	It("goes on once a GPU is freed, gives the late engine its own deadline, and then judges it", func() {
 		setGPUs(2)
@@ -393,8 +335,8 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(condition(blocked).Status).To(Equal(metav1.ConditionFalse))
 	})
 
-	// Mutation that turns an entry red: drop its case from refusedPlace.
-	DescribeTable("tells a lack of quota from a lack of GPUs", func(reason string, block func(rs *appsv1.ReplicaSet)) {
+	// Mutation that turns an entry red: drop its case from refusedPlace, or addKueueWord for the second.
+	DescribeTable("tells a lack of quota from a lack of GPUs", func(reason, words string, block func(rs *appsv1.ReplicaSet)) {
 		setGPUs(2)
 		running(object("vllm", 1, nil), 1)
 		release("vllm")
@@ -405,19 +347,29 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		c := condition(blocked)
 		Expect(c.Status).To(Equal(metav1.ConditionTrue))
 		Expect(c.Reason).To(Equal(reason))
+		Expect(c.Message).To(ContainSubstring(words))
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"))
 	},
-		Entry("a ResourceQuota", "QuotaExceeded", func(rs *appsv1.ReplicaSet) {
+		Entry("a ResourceQuota", "QuotaExceeded", "exceeded quota: gpu", func(rs *appsv1.ReplicaSet) {
 			overQuota(rs)
 			observed(1, 0, 1, gaveUp)
 		}),
-		Entry("Kueue", "AwaitingQuotaAdmission", func(rs *appsv1.ReplicaSet) {
-			engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
+		Entry("Kueue", "AwaitingQuotaAdmission", "1 more needed", func(rs *appsv1.ReplicaSet) {
+			p := engine(rs, corev1.PodSchedulingGate{Name: "kueue.x-k8s.io/admission"})
+			wl := &kueuev1beta1.Workload{Name: "pod-" + p.Name, Namespace: ns,
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(p, corev1.SchemeGroupVersion.WithKind("Pod"))},
+				Spec: kueuev1beta1.WorkloadSpec{PodSets: []kueuev1beta1.PodSet{{Name: "main", Count: 1, Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "c", Image: "example/c:1"}}}}}}}}
+			Expect(k8sClient.Create(ctx, wl)).To(Succeed())
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, wl)).To(Succeed()) })
+			wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending", LastTransitionTime: metav1.Now(),
+				Message: "couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor gpu, 1 more needed"}}
+			Expect(k8sClient.Status().Update(ctx, wl)).To(Succeed())
 			observed(2, 1, 1, gaveUp)
 		}),
 	)
 
-	// Mutation that turns this red: predict for Recreate while the old engine still holds its GPU.
+	// Mutation that turns this red: count for Recreate while the old engine still holds its GPU.
 	It("waits for a Recreate rollout to free its own GPU before it calls the node full", func() {
 		setGPUs(1)
 		running(object("vllm", 1, map[string]any{"rollout": "Recreate"}), 1)
@@ -432,44 +384,32 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Pending"))
 	})
 
-	// The table in inference_capacity_room_test.go has every resource; these run the same rule against a real API server.
-	// Mutation that turns the entries expecting 0 red: return "" from whyNoRoomWithoutOne at once.
-	DescribeTable("gives up an engine only where that is shown to make room", func(want, why string, refuse func(rs *appsv1.ReplicaSet)) {
-		setGPUs(2)
-		running(object("triton", 2, map[string]any{"capacityPolicy": "ReplaceOne"}), 2)
-		release("triton")
-		look()
-		refuse(replicaSet("new"))
-		observed(3, 1, 2)
-		ahead = time.Minute
-		look()
-		Expect(condition(blocked).Message).To(ContainSubstring(why))
-		Expect(maxUnavailable()).To(Equal(want))
+	// Mutation that turns an entry red: delete its rule's marker in api/v1 and regenerate the CRD.
+	DescribeTable("refuses ReplaceOne where it could stop the only engine serving", func(message string, replicas int64, edit func(spec map[string]any)) {
+		o := object("vllm", replicas, map[string]any{"capacityPolicy": "ReplaceOne"})
+		edit(o.Object["spec"].(map[string]any))
+		err := k8sClient.Create(ctx, o)
+		if message == "" {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring(message)))
 	},
-		Entry("a node with the memory for it", "50%", "replacing one old engine at a time", func(rs *appsv1.ReplicaSet) { refused(engine(rs)) }),
-		Entry("a node without the memory for it", "0", "an old engine's node would still be short of memory", func(rs *appsv1.ReplicaSet) {
-			rs.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory] = resource.MustParse("60Gi")
-			rs.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory] = resource.MustParse("60Gi")
-			refused(engine(rs))
+		Entry("not with two replicas", "", int64(2), func(map[string]any) {}),
+		// Scaling to zero is asked for in so many words, and there is no engine to replace.
+		Entry("not with none", "", int64(0), func(map[string]any) {}),
+		Entry("not with an autoscaler that keeps two", "", int64(1), func(s map[string]any) {
+			s["autoscaling"] = map[string]any{"minReplicas": int64(2), "maxReplicas": int64(3)}
 		}),
-		Entry("a ResourceQuota that fits what runs", "50%", "replacing one old engine at a time", func(rs *appsv1.ReplicaSet) {
-			quota("2")
-			overQuota(rs)
+		Entry("one replica", "use capacityPolicy Wait to keep it, or rollout Recreate", int64(1), func(map[string]any) {}),
+		Entry("an autoscaler that may leave one", "autoscaling.minReplicas of two or more", int64(2), func(s map[string]any) {
+			s["autoscaling"] = map[string]any{"maxReplicas": int64(3)}
 		}),
-		Entry("a ResourceQuota lowered below it", "0", "ResourceQuota gpu would still be short of requests.nvidia.com/gpu", func(rs *appsv1.ReplicaSet) {
-			quota("1")
-			overQuota(rs)
+		Entry("an outside autoscaler", "replicasOwner External refuses engine.capacityPolicy ReplaceOne", int64(2), func(s map[string]any) {
+			s["replicasOwner"] = "External"
+		}),
+		Entry("a Recreate rollout", "engine.capacityPolicy ReplaceOne requires engine.rollout Surge", int64(2), func(s map[string]any) {
+			s["engine"].(map[string]any)["rollout"] = "Recreate"
 		}),
 	)
-
-	It("refuses ReplaceOne where an outside autoscaler owns the count", func() {
-		o := object("vllm", 2, map[string]any{"capacityPolicy": "ReplaceOne"})
-		Expect(unstructured.SetNestedField(o.Object, "External", "spec", "replicasOwner")).To(Succeed())
-		Expect(k8sClient.Create(ctx, o)).To(MatchError(ContainSubstring("replicasOwner External refuses engine.capacityPolicy ReplaceOne")))
-	})
-
-	It("refuses ReplaceOne without Surge", func() {
-		o := object("vllm", 2, map[string]any{"rollout": "Recreate", "capacityPolicy": "ReplaceOne"})
-		Expect(k8sClient.Create(ctx, o)).To(MatchError(ContainSubstring("engine.capacityPolicy ReplaceOne requires engine.rollout Surge")))
-	})
 })

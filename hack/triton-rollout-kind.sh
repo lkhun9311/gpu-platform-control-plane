@@ -10,8 +10,8 @@
 #   spare     two GPUs: a surge rollout completes, and CapacityBlocked is never True
 #   blocked   one GPU, taken: CapacityBlocked is True within BOUND_S of the release, and the old engine keeps serving
 #   freed     a second GPU appears: the same rollout completes and the condition turns False
-#   last      ReplaceOne with one replica: the old engine is still the one serving after a minute, and the condition says why
-#   replace   ReplaceOne with two replicas on two GPUs: the rollout completes, and one engine or more is Ready in every sample
+#   last      ReplaceOne with one replica: the API server refuses it and names the alternatives
+#   replace   ReplaceOne with two replicas on two GPUs: no third engine is made, one or more is Ready in every sample, and the rollout completes
 #   quota     a ResourceQuota of one GPU beside two free ones: the reason is QuotaExceeded
 #   deadline  only with DEADLINE=1, eleven minutes: a blocked release is still not Degraded after the Deployment gave up
 #
@@ -163,9 +163,9 @@ wait_for() {
   log "  timed out waiting for $what"
   return 1
 }
-# engine NAME REPLICAS POLICY creates one Triton deployment that surges.
-engine() {
-  cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "create $1"
+# spec NAME REPLICAS POLICY prints one Triton deployment that surges, and engine creates it.
+spec() {
+  cat <<EOF
 apiVersion: platform.lkhun9311.github.io/v1
 kind: InferenceDeployment
 metadata: {name: $1, namespace: $NS}
@@ -180,6 +180,7 @@ spec:
     triton: {profile: 26.10-vllm-a10g, modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1, defaultMaxTokens: 1024}
 EOF
 }
+engine() { spec "$@" | k apply -f - >>"$LOG" 2>&1 || die "create $1"; }
 # release NAME DIGIT changes the model revision, which is what a new model is to the rollout.
 release() {
   run k -n "$NS" patch inferencedeployment "$1" --type=merge \
@@ -224,7 +225,7 @@ release spare 2
 t0=$SECONDS
 wait_for "the condition" is_blocked spare
 took=$((SECONDS - t0))
-# The scheduler's own words replace the prediction once the surge Pod exists.
+# The scheduler's own words replace the count once the surge Pod exists.
 wait_for "the scheduler's word" sh -c "kubectl --context $KCTX -n $NS get inferencedeployment spare -o json | jq -e '.status.conditions[] | select(.type == \"CapacityBlocked\" and (.message | contains(\"the scheduler finds no place\")))' >/dev/null"
 word=$?
 if ((took <= BOUND_S)) && [ "$word" = 0 ] && blocked_for spare NoSpareGPU && [ -n "$before" ] && [ "$(serving_pods spare)" = "$before" ]; then
@@ -251,19 +252,13 @@ fi
 remove spare
 
 log "== last"
-gpus 1
-engine last 1 ReplaceOne
-wait_for "last to serve" ready last || die "the last engine to serve"
-before=$(serving_pods last)
-release last 1
-wait_for "last to be blocked" is_blocked last
-sleep 60
-if [[ "$(capacity last)" == "True "*"it is the last one serving"* ]] && [ -n "$before" ] && [ "$(serving_pods last)" = "$before" ]; then
-  check last pass "$(capacity last)"
+if refusal=$(spec last 1 ReplaceOne | k apply -f - 2>&1); then
+  check last fail "one replica was accepted: $refusal"
+elif [[ "$refusal" == *"ReplaceOne requires two or more replicas"*"rollout Recreate"* ]]; then
+  check last pass "refused: $refusal"
 else
-  check last fail "$(capacity last); serving '$before' then '$(serving_pods last)'"
+  check last fail "refused for another reason: $refusal"
 fi
-remove last
 
 log "== replace"
 gpus 2
@@ -271,21 +266,23 @@ engine replace 2 ReplaceOne
 wait_for "replace to serve" ready replace || die "two engines to serve"
 release replace 1
 least=2
+most=0
 samples=0
 end=$((SECONDS + 2 * WAIT_S))
 while ((SECONDS < end)) && ! ready replace; do
   # A failed read is not a sample; it would count as no engine at all.
-  n=$(k -n "$NS" get deploy replace -o json 2>>"$LOG" | jq -r '.status.readyReplicas // 0')
+  read -r n all <<<"$(k -n "$NS" get deploy replace -o json 2>>"$LOG" | jq -r '"\(.status.readyReplicas // 0) \(.status.replicas // 0)"')"
   if [ -n "$n" ]; then
     samples=$((samples + 1))
     ((n < least)) && least=$n
+    ((all > most)) && most=$all
   fi
   sleep 1
 done
-if ready replace && ((samples > 0)) && ((least == 1)); then
-  check replace pass "completed; at least $least Ready in $samples samples"
+if ready replace && ((samples > 0)) && ((least == 1)) && ((most == 2)); then
+  check replace pass "completed; at least $least Ready and at most $most engines in $samples samples"
 else
-  check replace fail "phase $(status replace | jq -r .status.phase), least $least Ready in $samples samples, $(capacity replace)"
+  check replace fail "phase $(status replace | jq -r .status.phase), least $least Ready and most $most engines in $samples samples, $(capacity replace)"
 fi
 remove replace
 

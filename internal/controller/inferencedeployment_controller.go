@@ -274,8 +274,8 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
-			// Last, because it reads the template and the replica count the lines above decide.
-			rollout.applyCapacityPolicy(infd, d, before)
+			// Last, because the lines above decide the template.
+			rollout.startOver(d, before)
 		})
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync deployment %s/%s: %w", infd.Namespace, infd.Name, err)
