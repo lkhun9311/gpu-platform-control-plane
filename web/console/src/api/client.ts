@@ -22,17 +22,15 @@ export class ApiError extends Error {
 export type Fetch = typeof fetch;
 
 // getJson turns every non-2xx answer into an ApiError that keeps the status.
-// Screens tell a refused token (401) apart from an unreachable source, and a bare thrown Error would erase that.
+// The page tells an ended session (401) apart from an unreachable source, and a bare thrown Error would erase that.
 export async function getJson<T>(
   fetchFn: Fetch,
   url: string,
-  init: { token?: string; signal?: AbortSignal } = {},
+  init: { signal?: AbortSignal } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (init.token) headers.Authorization = `Bearer ${init.token}`;
   let res: Response;
   try {
-    res = await fetchFn(url, { headers, signal: init.signal });
+    res = await fetchFn(url, { headers: { Accept: "application/json" }, signal: init.signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new ApiError(0, `could not reach ${url}: ${String(err)}`);
