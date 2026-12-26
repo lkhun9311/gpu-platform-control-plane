@@ -125,11 +125,42 @@ func (c *Cluster) brokenRule(victims Set) string {
 		return RuleBorrow
 	}
 	for i := range c.Running {
-		if victims.Has(i) && c.serves(victims&^(1<<i), borrows) {
+		rest := victims &^ (1 << i)
+		if victims.Has(i) && c.serves(rest, borrows || c.mayBorrow(rest)) {
 			return RuleMinimal
 		}
 	}
 	return ""
+}
+
+// mayBorrow says whether the documentation lets the waiting job borrow when exactly these jobs are ended.
+// The whole set may leave the job inside its quota while a smaller one serves it by borrowing, and then a victim could have stayed.
+func (c *Cluster) mayBorrow(victims Set) bool {
+	for i, j := range c.Running {
+		if victims.Has(i) && j.Queue != c.Owner.Queue && !c.borrowAllows(j) {
+			return false
+		}
+	}
+	return !c.searchesInsideQuotaFirst()
+}
+
+// searchesInsideQuotaFirst says whether the documented search starts without borrowing.
+// It does when borrowWithinCohort is off, another queue has a candidate and the waiting job's queue is below its nominal quota.
+// A set found there is minimized without borrowing too, so a smaller set that borrows makes it costlier and breaks no rule.
+// Being below nominal in one requested resource is enough here, because the documentation does not say in which.
+func (c *Cluster) searchesInsideQuotaFirst() bool {
+	if c.BorrowWithin == LowerPriority {
+		return false
+	}
+	usage, _ := c.used(0)
+	need, q := c.requested(), c.Owner.Queue
+	below := false
+	for r := range need {
+		below = below || need[r] && usage[q][r] < c.Queues[q].Nominal[r]
+	}
+	return below && slices.ContainsFunc(c.Running, func(j Job) bool {
+		return j.Queue != q && c.policyAllows(j) && c.overNominal(usage, j, need)
+	})
 }
 
 // cheaper says whether a ends no more jobs, no more of any resource and no higher priority than b, and less of one.

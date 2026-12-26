@@ -285,6 +285,69 @@ func fixtures() []fixture {
 			},
 		},
 		{
+			name: "one more than a borrower needs",
+			why:  "a may end lower priorities while it borrows, so b2 alone makes room for the owner above a's quota and a1 could have stayed",
+			cluster: with(func(c *Cluster) {
+				c.Nodes, c.Queues = []Vec{{4, 0}}, []Queue{queue("a", 2, 0), queue("b", 2, 0)}
+				c.Running = []Job{one("a1", 0, 0, 1, 0, 0, 1), one("b1", 1, 0, 1, 0, 0, 2), one("b2", 1, 0, 2, 0, 0, 3)}
+				c.Owner = waiting(1, 2, 0, 5)
+				c.WithinQueue, c.BorrowWithin = LowerPriority, LowerPriority
+			}),
+			least: []string{"b2", "a1 b1"},
+			verdicts: []verdict{
+				{"Preempt", "a1 b2", BrokenRule, RuleMinimal},
+				{"Preempt", "b2", Agree, ""},
+			},
+		},
+		{
+			name: "a borrower that may not end an equal",
+			why:  "b1 alone makes room above a's quota, but its priority is not lower, so a1 has to leave as well and the owner stays inside",
+			cluster: with(func(c *Cluster) {
+				c.Nodes, c.Queues = []Vec{{3, 0}}, []Queue{queue("a", 2, 0), queue("b", 1, 0)}
+				c.Running = []Job{one("a1", 0, 0, 1, 0, 0, 1), one("b1", 1, 1, 2, 0, 0, 2)}
+				c.Owner = waiting(1, 2, 0, 5)
+				c.WithinQueue, c.BorrowWithin = LowerPriority, LowerPriority
+			}),
+			least:    []string{"a1 b1"},
+			verdicts: []verdict{{"Preempt", "a1 b1", Agree, ""}},
+		},
+		{
+			name: "one more than a borrower needs, of its own queue alone",
+			why:  "no other queue is above its quota, so the search may borrow, and either job of a makes room",
+			cluster: with(func(c *Cluster) {
+				c.Nodes, c.Queues = []Vec{{5, 0}}, []Queue{queue("a", 3, 0), queue("b", 1, 0), queue("c", 1, 0)}
+				c.Running = []Job{one("a1", 0, 0, 1, 0, 0, 1), one("a2", 0, 0, 1, 0, 0, 2), one("b1", 1, 0, 1, 0, 0, 3)}
+				c.Owner = waiting(1, 3, 0, 5)
+				c.WithinQueue = LowerPriority
+			}),
+			least:    []string{"a1", "a2"},
+			verdicts: []verdict{{"Preempt", "a1 a2", BrokenRule, RuleMinimal}},
+		},
+		{
+			name: "the search that may not borrow comes first",
+			why:  "b is above its quota and a below, so the documentation searches without borrowing first, where a1 and a2 are both needed; one of them is a cheaper answer and no broken rule",
+			cluster: with(func(c *Cluster) {
+				c.Nodes, c.Queues = []Vec{{6, 0}}, []Queue{queue("a", 3, 0), queue("b", 1, 0), queue("c", 2, 0)}
+				c.Running = []Job{one("a1", 0, 0, 1, 0, 0, 1), one("a2", 0, 0, 1, 0, 0, 2), one("b1", 1, 0, 2, 0, 0, 3)}
+				c.Owner = waiting(1, 3, 0, 5)
+				c.WithinQueue = LowerPriority
+			}),
+			least:    []string{"a1", "a2"},
+			verdicts: []verdict{{"Preempt", "a1 a2", Costlier, ""}},
+		},
+		{
+			name: "a full queue has no search without borrowing",
+			why:  "b is above its quota, but a uses all of its own, so the documentation searches a's jobs alone and lets the owner borrow, where one of them is enough",
+			cluster: with(func(c *Cluster) {
+				c.Nodes, c.Queues = []Vec{{5, 0}}, []Queue{queue("a", 2, 0), queue("b", 1, 0), queue("c", 2, 0)}
+				c.Running = []Job{one("a1", 0, 0, 1, 0, 0, 1), one("a2", 0, 0, 1, 0, 0, 2), one("b1", 1, 0, 2, 0, 0, 3)}
+				c.Owner = waiting(1, 2, 0, 5)
+				c.WithinQueue = LowerPriority
+			}),
+			least:    []string{"a1", "a2"},
+			verdicts: []verdict{{"Preempt", "a1 a2", BrokenRule, RuleMinimal}},
+		},
+		{
 			name: "a larger job of the same priority",
 			why:  "either job frees the card, and b2 loses twice as many",
 			cluster: with(func(c *Cluster) {

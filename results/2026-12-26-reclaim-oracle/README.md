@@ -88,6 +88,10 @@ File and line are of Kueue at `48134195f`; `preemption` is `site/content/en/docs
 
 - The oracle reads V3 in the wide sense when it accuses Kueue: any resource both jobs require will do.
 It reads V3 in the narrow sense when it claims a miss: the resource must also be short.
+- It reads S2 with the order of the documented search (preemption 103-123).
+Where that search may borrow, a smaller set that serves the job by borrowing breaks S2.
+Where it starts without borrowing, such a set only makes the answer costlier.
+The judge first counted every such set as costlier; the correction of 2026-12-27 left all nine runs as they were.
 - After each miss Kueue is asked again without the jobs the oracle names, and has to find that the waiting job fits; it did every time.
 The reducer asks the same about every smaller cluster on its way.
 - A set is cheaper if it ends no more jobs, GPUs or CPUs and no higher priority, and less of one of them.
