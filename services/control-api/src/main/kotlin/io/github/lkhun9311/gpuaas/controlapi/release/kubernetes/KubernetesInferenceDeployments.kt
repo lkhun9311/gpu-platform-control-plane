@@ -347,7 +347,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             decode(annotations[RELEASE_ANNOTATION]),
             previous,
             engine != null,
-            !((spec["model"] as? Map<*, *>)?.get("manifestSHA256") as? String).isNullOrEmpty(),
+            ((spec["model"] as? Map<*, *>)?.get("manifestSHA256") as? String).orEmpty(),
             argoMarker(o),
             o.metadata.labels?.get(ModelReleaseService.OWNER_LABEL),
             fixedZero(spec),
@@ -789,7 +789,7 @@ private class Policies(private val policies: List<GenericKubernetesResource>) : 
  * An interrupt at the call's deadline also arrives as code -1; ClusterCalls recognises it by its cause first.
  * A 429 that outlasted the client's own retries is throttling, which a caller should back off from and retry as well.
  */
-private fun <T> kube(block: () -> T): T = try {
+internal fun <T> kube(block: () -> T): T = try {
     block()
 } catch (e: KubernetesClientException) {
     if (e.code <= 0 || e.code == 429 || e.code >= 500) {

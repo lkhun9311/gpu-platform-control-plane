@@ -110,6 +110,11 @@ type Server struct {
 	pickerLook pickerLooks
 	picked     http.RoundTripper
 	pickedOnce sync.Once
+	// LiveSlices reads EndpointSlices from the apiserver and not from the cache, for the served revision check alone.
+	// Without it that check is refused, because the cache leaves out the slices the operator's labels are not on.
+	LiveSlices client.Reader
+	// served bounds how many served revision checks run at once.
+	served servedRuns
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
@@ -868,7 +873,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer routed.done()
 	// HoldCap backends are taken out of the tail before the cap, so the attempts the cap allows go to backends a fallback may enter.
 	// Capping first would spend the second attempt on a HoldCap backend that is then dropped, and a plain backend after it would never be tried.
-	targets = capBackendAttempts(delegatedTargets(holdCapTargets(targets)))
+	targets = reachableTargets(targets)
 	routingAttributes(st.span, targets)
 	st.end()
 
@@ -1150,6 +1155,13 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 	return ordered, dec
 }
 
+// reachableTargets is the candidates a request may be sent to, given the order routing left them in.
+// HoldCap is applied before the attempt cap, so no attempt is spent on a backend that is then dropped.
+// The served revision check uses it too, so it never vouches for a deployment no request can reach.
+func reachableTargets(targets []*BackendRef) []*BackendRef {
+	return capBackendAttempts(delegatedTargets(holdCapTargets(targets)))
+}
+
 // publishedCode is the status a finished proxy attempt should be counted under.
 //
 // answered is the recorder's latch: true once a backend wrote a status line or a byte of body. code is
@@ -1240,6 +1252,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
+	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
 }

@@ -143,6 +143,19 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, whose
   `platform.lkhun9311.github.io/tenant` label names the same tenant, and may write only where no other tenant's policy
   targets it.
+  The stream reports `READY` only after every serving replica, asked through the gateway with the tenant's own key,
+  answered with the release; a replica that serves something else keeps it at `SERVED_MISMATCH` and is named, and a
+  check that could not run is `UNVERIFIED`.
+  It is `UNVERIFIED` as well, with the gateway's reason, while the gateway refuses the deployment's requests because its
+  endpoint picker has no ready Pod or is held by something else, although every replica serves the release.
+  So it is while the Service can send a request to an endpoint nobody could ask, such as one that names no Pod.
+  Gateway and control API are upgraded together, because the answer between them is read whole.
+  The check needs `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` (the gateway's tenant-facing URL) on the server and `tenant_api_key` in
+  the request, and without either the stream ends `UNVERIFIED`; set both before upgrading a pipeline that waits for
+  `READY`.
+  Use an `https` URL where others can read the network to the gateway, because the key crosses it; the server warns at
+  start about an `http` one.
+  `docs/superpowers/specs/2026-12-26-served-revision-check-design.md` has what is compared and its limits.
   Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
   and the API never does; label the objects the API already releases before upgrading to this version, because an
   unlabelled one is refused, its rollback included.
@@ -159,6 +172,9 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
   `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  It also needs `get` on Pods in each tenant's namespace, for the served revision.
+  The tenant bundle (`config/tenant/bundle.yaml.tmpl`) grants that to `control-api/control-api`, namespace by namespace, so
+  re-apply the bundles before upgrading; in a namespace without it a rollout stays `UNVERIFIED`.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
   `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
@@ -303,7 +319,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-354 tests: `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+464 tests: `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
@@ -314,8 +330,11 @@ CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
-`KubernetesAdaptersTest` (8, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
-the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
+`EngineCommandLineTest` (36, which model, revision and served name a container was started with, and the lines nobody can
+read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (32, a
+rollout that is `READY` only once every replica serves the release),
+`KubernetesAdaptersTest` (10, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
+the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (9, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 

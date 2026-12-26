@@ -75,6 +75,34 @@ subjects:
     kind: Group
     name: tenant:__TENANT__
 ---
+# The control API compares what a serving Pod was started with before it calls a release READY (docs/superpowers/specs/2026-12-26-served-revision-check-design.md).
+# It is granted here and not cluster-wide, because a Pod's spec can hold what no other namespace's owner agreed to show.
+# get and not list: the gateway names each Pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-api-served-revision
+  namespace: "__NAMESPACE__"
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-api-served-revision
+  namespace: "__NAMESPACE__"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-api-served-revision
+subjects:
+  # The identity services/control-api/deploy/ runs under, as in config/policy/release-owned-fields.yaml.
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
 # Every exception below is to this.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

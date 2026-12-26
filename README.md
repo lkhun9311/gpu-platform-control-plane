@@ -36,6 +36,7 @@ The fuller record, including negative results and corrections, is [docs/19_PROJE
   When several `InferenceDeployment`s serve one model, `spec.routing.policy` spreads its requests by `RoundRobin`, `LeastQueue`, `PrefixAffinity` or `PendingPrefill`; it does not apply alongside HoldCap.
   `spec.backend` selects the native engine or KServe.
   `spec.endpointSelection: Delegated` has the operator render a Gateway API `InferencePool` and an llm-d endpoint picker for the deployment; the gateway then sends each request to the Pod that picker names, and refuses it when the picker gives no usable answer.
+  While the picker has no ready Pod or its name is held by something else, a release of that deployment is not reported `READY`.
 - **Usage and billing.** The gateway records a usage row per request it resolved to a tenant, in a SQLite ledger behind a disk spool, and exports it at `/usage/records` behind a bearer token; it also exports spans and usage counters over OTLP.
   The [Control API](services/control-api/README.md) (Java, Spring Boot) issues and revokes keys, pulls the ledger by cursor into PostgreSQL, and serves usage totals with an `ingested_through` time over gRPC.
   The [billing service](services/billing/README.md) (Kotlin, Spring Batch) rates a closed window against a versioned price table, leaves the invoice open while the Control API's ledger is behind the window's end, fails the run on a mismatch between billed and metered usage, and finalizes in USD, with KRW shown, only on an exchange rate within its age limit.

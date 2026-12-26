@@ -40,6 +40,7 @@ rules:
 # A RoleBinding in each tenant's namespace would need an informer started and stopped per tenant, and one missing binding would keep the whole cache from syncing.
 # What it exposes to a compromised gateway is the Pod addresses, Pod names and node names behind every Service; no Secret, no Pod spec, and nothing it can change.
 # The gateway itself caches only the slices of Services the operator renders (NewCache in server.go).
+# The served revision check lists one Service's slices past the cache, so a slice without the operator's labels is seen too.
 - apiGroups:
   - discovery.k8s.io
   resources:
