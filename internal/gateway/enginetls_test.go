@@ -36,6 +36,22 @@ func edit(s *Server, name string, change func(*platformv1.InferenceDeployment)) 
 	Expect(s.Client.Update(context.Background(), &d)).To(Succeed())
 }
 
+// behindEngineTLS puts the real proxy, with the certificate in dir, in front of engine and returns its address.
+func behindEngineTLS(dir string, engine *fakeEngine) string {
+	GinkgoHelper()
+	l, err := enginetls.Open(dir)
+	Expect(err).NotTo(HaveOccurred())
+	p := enginetls.NewProxy(l, &url.URL{Scheme: "http", Host: engine.addr})
+	p.ErrorLog = log.New(GinkgoWriter, "", 0)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	Expect(err).NotTo(HaveOccurred())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = p.Serve(ctx, ln, time.Second) }()
+	DeferCleanup(func() { cancel(); <-done })
+	return ln.Addr().String()
+}
+
 // thenStatic and thenSerial are the real admitters, with something happening once a request has been charged.
 type thenStatic struct {
 	*staticCapAdmitter
@@ -74,20 +90,9 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		return (&net.Dialer{}).DialContext(ctx, network, hosts[host])
 	}
 	host := func(name string) string { return name + "." + testTenantNS + ".svc" }
-	// proxied puts the real proxy, with a certificate for name, in front of engine.
 	proxied := func(leaf enginetlstest.Leaf, engine *fakeEngine) string {
 		GinkgoHelper()
-		l, err := enginetls.Open(ca.Dir(leaf))
-		Expect(err).NotTo(HaveOccurred())
-		p := enginetls.NewProxy(l, &url.URL{Scheme: "http", Host: engine.addr})
-		p.ErrorLog = log.New(GinkgoWriter, "", 0)
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		Expect(err).NotTo(HaveOccurred())
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		go func() { defer close(done); _ = p.Serve(ctx, ln, time.Second) }()
-		DeferCleanup(func() { cancel(); <-done })
-		return ln.Addr().String()
+		return behindEngineTLS(ca.Dir(leaf), engine)
 	}
 	deployment := func(name string, age time.Duration, transport string) *platformv1.InferenceDeployment {
 		d := newInfD(name, testTenantNS, testModel, 8080, time.Now().Add(-age))

@@ -73,6 +73,26 @@ The route asks `pickerFor`, the function the chat path asks before each question
 `refusal`.
 What each replica said stays in the answer, and only the deployment's verdict changes.
 
+### Engines behind mutual TLS
+
+A deployment with `engineTransport: MTLS` is asked over mutual TLS with the gateway's own certificate, at each Pod's address.
+The engine's certificate names the Service and no address, so the check dials the Pod and expects the Service's name.
+The rule for a request holds here as well: nothing goes out in the clear while the spec or the status says MTLS, or while
+another deployment of the model does.
+The transport is looked at again before each engine is asked, because an engine can wait seconds for its turn.
+
+| What happened | What the answer says |
+|---|---|
+| the engine speaks no TLS, or its certificate is not this deployment's | the replica's `reason` is `engine_tls_handshake_failed` |
+| the gateway has no certificate, or an expired one | `engine_tls_not_configured`, `engine_tls_certificate_missing` or `engine_tls_certificate_expired` |
+| the transport changed while the engines were asked | named in `uncovered`, because the answers came another way than a request goes now |
+| another deployment of the model asked for TLS and this one is plain | `refusal` is `engine_tls_required`, as a chat request is answered |
+
+The check asks no grant, because a grant is what admission gave a request and the check is none.
+Its one way to an engine, `probe`, takes nothing from its caller but the deployment and the address, so no prompt and no
+key can go out by it.
+The control API reads `--host`, which the controller adds to the command line of an engine behind the proxy.
+
 The bounds are settings and not measurements: 64 replicas per check, 16 at a time, 2 s each, 8 s in all, 16 checks at once
 per gateway and one per tenant.
 A tenant's own engines decide how long its check lasts, so the limit per tenant is what keeps one tenant from holding up

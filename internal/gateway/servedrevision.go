@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 )
 
 // What each engine behind a deployment says it serves, asked for with the tenant's own key.
@@ -135,6 +137,11 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusNotFound, "not_found", "no deployment of that name serves this tenant")
 		return
 	}
+	if errors.Is(err, errTLSRequired) {
+		// What a chat request for the model is answered, because no replica may be asked in the clear either.
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, enginetls.CodeRequired, tlsRequiredMessage)
+		return
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "served revision lookup failed", "tenant", tenant)
 		writeJSONError(w, http.StatusBadGateway, http.StatusText(http.StatusBadGateway))
@@ -213,20 +220,21 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		}
 		return nil, err
 	}
+	b := backendRefOf(&d)
 	// The same routing a request for this model gets decides whether the deployment is reached at all.
-	refs, err := s.backendsFor(ctx, policy, d.Spec.Model.Name)
+	refs, err := s.backendsFor(ctx, policy, b.Model)
 	if err != nil {
 		return nil, err
 	}
-	if !s.requestsReach(refs, d.Name) {
+	if !s.requestsReach(refs, b.Name) {
 		return nil, ErrNoRoute
 	}
-	before, _, err := s.servingEndpoints(ctx, &d)
+	before, _, err := s.servingEndpoints(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	answer := &ServedRevision{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), Generation: d.Generation,
-		Model: d.Spec.Model.Name}
+	answer := &ServedRevision{Namespace: b.Namespace, Name: b.Name, UID: string(b.UID), Generation: d.Generation,
+		Model: b.Model}
 	engines := before[:min(len(before), servedReplicaLimit)]
 	answer.Replicas = make([]ServedReplica, len(engines))
 	slots := make(chan struct{}, servedParallel)
@@ -235,12 +243,12 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			answer.Replicas[i] = s.askServed(ctx, e, d.Spec.Model.Name)
+			answer.Replicas[i] = s.askServed(ctx, b, e)
 		})
 	}
 	wg.Wait()
 	// An address can pass to another Pod while it is asked, and the answer would then be filed under the wrong replica.
-	now, uncovered, err := s.servingEndpoints(ctx, &d)
+	now, uncovered, err := s.servingEndpoints(ctx, b)
 	if err != nil {
 		return nil, err
 	}
@@ -263,13 +271,22 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	}
 	// Engines that answer here serve nobody while a request is refused before it reaches one.
 	// Asked last, so a picker lost while the engines answered counts.
-	last, err := s.backendNow(ctx, &BackendRef{Namespace: d.Namespace, Name: d.Name})
-	if err != nil {
+	last, err := s.backendNow(ctx, b)
+	if client.IgnoreNotFound(err) != nil {
 		return nil, err
 	}
-	if _, refused := s.pickerFor(ctx, last, nil); refused != nil {
+	if err != nil {
+		return nil, ErrNoRoute
+	}
+	if last.URL.Scheme != b.URL.Scheme {
+		// The engines a request reaches now are asked another way, and none of the answers came by it.
+		answer.Uncovered = append(answer.Uncovered, "the transport of its engines changed while they were asked")
+	}
+	if last.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, last) {
+		answer.Refusal = enginetls.CodeRequired + ": " + tlsRequiredMessage
+	} else if _, refused := s.pickerFor(ctx, last, nil); refused != nil {
 		// Without the cause, which is for the log and can name an address.
-		log.FromContext(ctx).Info("the deployment's picker refuses requests", "deployment", d.Name, "error", refused.Error())
+		log.FromContext(ctx).Info("the deployment's picker refuses requests", "deployment", b.Name, "error", refused.Error())
 		answer.Refusal = refused.code + ": " + refused.msg
 	}
 	return answer, nil
@@ -298,36 +315,36 @@ func (s *Server) requestsReach(refs []*BackendRef, name string) bool {
 	return slices.ContainsFunc(refs, func(b *BackendRef) bool { return b.Name == name })
 }
 
-// servingEndpoints lists the engines of d that can answer a request, each address of each Pod once, in a stable order.
+// servingEndpoints lists the engines of b that can answer a request, each address of each Pod once, in a stable order.
 // A Pod with two addresses is asked at both, because either can be what a request reaches.
 // A Pod being deleted is one of them although it is not ready: it drains the requests it has, a pooled connection still
 // reaches it, and the Service sends to it when nothing else is ready.
 //
 // uncovered says, for each way a request can go to something that is not in the list, what that is.
 // Every endpoint is thus asked, named there, or one that no request goes to.
-func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDeployment) (engines []endpoint, uncovered []string, err error) {
+func (s *Server) servingEndpoints(ctx context.Context, b *BackendRef) (engines []endpoint, uncovered []string, err error) {
 	if s.LiveSlices == nil {
 		return nil, nil, errors.New("no reader of the apiserver's own EndpointSlices is configured")
 	}
 	// The label is all kube-proxy goes by, so a slice that somebody else wrote carries requests as well.
 	// The cache holds the slices with the operator's labels only, and would leave that one out without a word.
 	var list discoveryv1.EndpointSliceList
-	if err := s.LiveSlices.List(ctx, &list, client.InNamespace(d.Namespace), client.MatchingLabels{discoveryv1.LabelServiceName: d.Name}); err != nil {
-		return nil, nil, fmt.Errorf("list the endpointslices of %s/%s: %w", d.Namespace, d.Name, err)
+	if err := s.LiveSlices.List(ctx, &list, client.InNamespace(b.Namespace), client.MatchingLabels{discoveryv1.LabelServiceName: b.Name}); err != nil {
+		return nil, nil, fmt.Errorf("list the endpointslices of %s/%s: %w", b.Namespace, b.Name, err)
 	}
 	if list.Continue != "" {
 		uncovered = append(uncovered, "the list of its endpoints is not whole")
 	}
 	eps, unplaced := endpointsIn(list.Items)
-	picked := delegationOf(d) == delegationInForce
+	picked := b.Delegation == delegationInForce
 	// Under a picker no request goes through the Service, and confirmPick refuses all but a ready Pod behind the recorded one.
 	if picked {
 		// confirmPick goes by the cache, which can still call a Pod ready that the apiserver no longer does.
-		cached, err := s.endpointsOf(ctx, d.Namespace, d.Name)
+		cached, err := s.endpointsOf(ctx, b.Namespace, b.Name)
 		if err != nil {
 			return nil, nil, err
 		}
-		eps, unplaced = behind(append(eps, cached...), d.Status.EngineServiceUID), nil
+		eps, unplaced = behind(append(eps, cached...), b.EngineService), nil
 	}
 	if n := len(unplaced); n > 0 {
 		uncovered = append(uncovered, fmt.Sprintf("%d endpoint(s) of its Service name no Pod that can be asked", n))
@@ -377,21 +394,55 @@ type servedModel struct {
 	ID, Root, Revision, Parent string
 }
 
-// askServed asks one replica for its model list, over the transport that refuses an answer from any other address.
-func (s *Server) askServed(ctx context.Context, e endpoint, model string) ServedReplica {
+// errTransportChanged is an engine that is by now reached another way than the check began with.
+var errTransportChanged = errors.New("the transport of the engines changed while they were asked")
+
+// probe asks the engine at one address for its model list, and answers only what came from that address.
+//
+// It is the one way to an engine that asks no grant, because a grant is what admission gave a request and a probe is none.
+// So it takes no request from its caller and has no body: nothing a client sent, neither prompt nor key, can go out by it.
+// The rule on the clear holds for it all the same, since an answer that came without TLS could be anybody's.
+func (s *Server) probe(ctx context.Context, b *BackendRef, at netip.AddrPort) (*http.Response, error) {
+	// Looked at here and not once for the check, because a replica can wait seconds for its turn.
+	now, err := s.backendNow(ctx, b)
+	switch {
+	case err != nil:
+		return nil, err
+	case now.URL.Scheme != b.URL.Scheme:
+		return nil, errTransportChanged
+	case b.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, b):
+		return nil, errTLSRequired
+	}
+	host, base := at.String(), s.engineTransport()
+	if b.URL.Scheme == schemeTLS {
+		if s.engineTLS == nil {
+			return nil, enginetls.NotConfigured()
+		}
+		base = s.engineTLS.PinnedTo(at)
+		// The name a request expects of the engine, whose certificate names the Service and no address.
+		// A picked request is sent to the address itself and fails its handshake there, so its probe has to fail as well.
+		if b.Delegation != delegationInForce {
+			host = b.URL.Host
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.URL.Scheme+"://"+host+"/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	return pickedTransport{base: base, want: at, onServed: func() {}}.RoundTrip(req)
+}
+
+// askServed asks one replica of b what it serves.
+func (s *Server) askServed(ctx context.Context, b *BackendRef, e endpoint) ServedReplica {
+	model := b.Model
 	out := ServedReplica{Pod: e.pod, PodUID: string(e.uid)}
 	ctx, cancel := context.WithTimeout(ctx, servedReplicaTimeout)
 	defer cancel()
-	// The tenant's key is not on this request, because an engine must never see it.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+e.addr.String()+"/v1/models", nil)
-	if err != nil {
-		out.Reason = servedNoAnswer
-		return out
-	}
-	resp, err := pickedTransport{base: s.engineTransport(), want: e.addr, onServed: func() {}}.RoundTrip(req)
+	resp, err := s.probe(ctx, b, e.addr)
 	if err != nil {
 		log.FromContext(ctx).Info("a replica gave no model list", "pod", e.pod, "error", err.Error())
-		out.Reason = servedNoAnswer
+		// The code a chat request is refused with, which is a fixed word as well, or no answer at all.
+		out.Reason = cmp.Or(enginetls.ErrorCode(err), servedNoAnswer)
 		return out
 	}
 	defer func() { _ = resp.Body.Close() }()

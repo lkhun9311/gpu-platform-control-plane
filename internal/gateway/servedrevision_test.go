@@ -22,6 +22,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls/enginetlstest"
 )
 
 // What a release waits for: what each engine the gateway routes to says it serves, asked for with the tenant's own key.
@@ -549,6 +551,135 @@ var _ = Describe("the served revision of a deployment", func() {
 		}
 		_, got := ask(testKey)
 		Expect(got.Refusal).To(ContainSubstring("has no ready Pod"))
+	})
+
+	// The real proxy and real handshakes, at the Pods' addresses, with the certificate that names the Service only.
+	Describe("behind mutual TLS", func() {
+		var ca *enginetlstest.CA
+		BeforeEach(func() {
+			ca = enginetlstest.NewCA(GinkgoTB())
+			infd.Spec.EngineTransport, infd.Status.EngineTransport = platformv1.EngineTransportMTLS, platformv1.EngineTransportMTLS
+		})
+		withCertificate := func(leaf enginetlstest.Leaf) {
+			GinkgoHelper()
+			t, err := OpenEngineTLS(ca.Dir(leaf))
+			Expect(err).NotTo(HaveOccurred())
+			s.UseEngineTLS(t)
+		}
+		proxied := func(e *fakeEngine, leaf enginetlstest.Leaf) string { return behindEngineTLS(ca.Dir(leaf), e) }
+		right := enginetlstest.Engine(name, testTenantNS)
+
+		// Mutations: ask over the plain transport, expect the address as the engine's name, and dial the name instead of the Pod.
+		DescribeTable("asks each engine with the gateway's certificate", func(second string) {
+			serving(b, testModel, second)
+			start(policyFor(testTenant, testTenantNS, 600, 10),
+				engineSlice("chat-a", proxied(a, right), true), engineSlice("chat-b", proxied(b, right), true))
+			withCertificate(enginetlstest.Gateway())
+			_, got := ask(testKey)
+			Expect(got.Uncovered).To(BeEmpty())
+			Expect(got.Refusal).To(BeEmpty())
+			Expect(got.Replicas).To(Equal([]ServedReplica{
+				{Pod: "chat-a", PodUID: "uid-chat-a", Answered: true, Model: testModel, Artifact: "stub://chat/r2"},
+				{Pod: "chat-b", PodUID: "uid-chat-b", Answered: true, Model: testModel, Artifact: second},
+			}))
+			Expect(a.hits()).To(HaveLen(1))
+			Expect(a.hits()[0].auth).To(BeEmpty(), "the tenant's key reached an engine")
+			Expect(b.hits()).To(HaveLen(1))
+		},
+			Entry("one that agrees", "stub://chat/r2"),
+			Entry("one that disagrees", "stub://chat/r1"),
+		)
+
+		// Each engine would answer a plain request at its own address, so a check that fell back to one would be seen.
+		// Mutations: fall back to the plain transport on any TLS failure, or without a certificate, and leave the code out of the reason.
+		DescribeTable("says why an engine gave no answer, and never asks in the clear", func(want string, gateway *enginetlstest.Leaf, at func() string) {
+			start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", at(), true))
+			if gateway != nil {
+				withCertificate(*gateway)
+			}
+			_, got := ask(testKey)
+			Expect(got.Replicas).To(Equal([]ServedReplica{{Pod: "chat-a", PodUID: "uid-chat-a", Reason: want}}))
+			Expect(a.hits()).To(BeEmpty())
+		},
+			Entry("an engine that has no TLS", enginetls.CodeHandshakeFailed, new(enginetlstest.Gateway()), func() string { return a.addr }),
+			Entry("another tenant's engine", enginetls.CodeHandshakeFailed, new(enginetlstest.Gateway()),
+				func() string { return proxied(a, enginetlstest.Engine(name, "nlp")) }),
+			Entry("a gateway without a certificate", enginetls.CodeNotConfigured, nil, func() string { return a.addr }),
+			Entry("a gateway whose certificate has expired", enginetls.CodeCertificateExpired,
+				&enginetlstest.Leaf{URI: enginetls.GatewayURI, Usage: enginetlstest.Gateway().Usage, Expired: true}, func() string { return proxied(a, right) }),
+			Entry("a gateway the engine does not know", enginetls.CodePeerRefused,
+				&enginetlstest.Leaf{URI: "spiffe://gpuaas/other", Usage: enginetlstest.Gateway().Usage}, func() string { return proxied(a, right) }),
+		)
+
+		// The status keeps TLS on until no engine expects it, and a request goes by it as well.
+		// Mutation: read the spec alone.
+		It("asks over TLS while only the status still says so", func() {
+			infd.Spec.EngineTransport = platformv1.EngineTransportHTTP
+			start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", proxied(a, right), true))
+			withCertificate(enginetlstest.Gateway())
+			_, got := ask(testKey)
+			Expect(got.Replicas[0].Answered).To(BeTrue(), got.Replicas[0].Reason)
+		})
+
+		// A picked request goes to the address itself, which no certificate names, so an engine that answered here would serve nobody.
+		// Mutation: expect the Service's name under a picker as well.
+		It("does not vouch for an engine that a picked request cannot verify", func() {
+			infd.Spec.EndpointSelection, infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+			infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+			start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", proxied(a, right), true),
+				pickerSlice("chat-epp-0", "127.0.0.1:9", pickerServiceUID))
+			withCertificate(enginetlstest.Gateway())
+			_, got := ask(testKey)
+			Expect(got.Replicas[0].Reason).To(Equal(enginetls.CodeHandshakeFailed))
+		})
+	})
+
+	// Pods past the first servedParallel wait for one that has answered, which is after the change.
+	// Mutations: look at the transport once for the check, and leave the change out of the answer.
+	DescribeTable("asks nobody in the clear once TLS was asked for while the check ran", func(change func(), uncovered, refusal string) {
+		objs := []client.Object{policyFor(testTenant, testTenantNS, 600, 10)}
+		for i := range servedParallel + 1 {
+			objs = append(objs, engineSlice("chat-"+strconv.Itoa(i), a.addr, true))
+		}
+		start(objs...)
+		plain, once := a.answer, sync.Once{}
+		a.answer = func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			once.Do(change)
+			plain(w, r)
+		}
+		_, got := ask(testKey)
+		Expect(len(a.hits())).To(BeNumerically("<=", servedParallel))
+		if uncovered == "" {
+			Expect(got.Uncovered).To(BeEmpty())
+		} else {
+			Expect(got.Uncovered).To(ConsistOf(ContainSubstring(uncovered)))
+		}
+		if refusal == "" {
+			Expect(got.Refusal).To(BeEmpty())
+		} else {
+			Expect(got.Refusal).To(HavePrefix(refusal))
+		}
+	},
+		Entry("of the deployment itself", func() {
+			edit(s, name, func(d *platformv1.InferenceDeployment) { d.Spec.EngineTransport = platformv1.EngineTransportMTLS })
+		}, "the transport of its engines changed", ""),
+		Entry("of another one of its model", func() {
+			o := newInfD("other", testTenantNS, testModel, 8090, time.Now())
+			o.Spec.EngineTransport = platformv1.EngineTransportMTLS
+			Expect(s.Client.Create(context.Background(), o)).To(Succeed())
+		}, "", enginetls.CodeRequired+": "),
+	)
+
+	// Mutation: answer 502, as for a lookup that failed.
+	It("refuses as a chat request is refused when only plain deployments are left for a model that asks for TLS", func() {
+		tls := withAvailable(newInfD("tls", testTenantNS, testModel, 8090, time.Now()), metav1.ConditionFalse, wireServiceConflict)
+		tls.Spec.EngineTransport = platformv1.EngineTransportMTLS
+		start(append(both(), tls)...)
+		rr, _ := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(rr.Body.String()).To(ContainSubstring(enginetls.CodeRequired))
+		Expect(a.hits()).To(BeEmpty())
 	})
 
 	// Mutation: pass the fields on whatever their length.

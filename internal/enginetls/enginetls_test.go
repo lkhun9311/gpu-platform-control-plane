@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -199,6 +201,38 @@ func TestTheGatewaySendsNothingToAnEngineItCannotVerify(t *testing.T) {
 			t.Fatalf("got %v, want %s", err, enginetls.CodePeerRefused)
 		}
 	})
+}
+
+// Two replicas carry one certificate, so only the address tells them apart.
+// Mutations that turn this red: dial the host, keep the connection, or check the address instead of the host.
+func TestAPinnedTransportAsksTheOneReplicaByTheServicesName(t *testing.T) {
+	ca := enginetlstest.NewCA(t)
+	nowhere := http.DefaultTransport.(*http.Transport).Clone()
+	tr := enginetls.NewTransport(open(t, ca.Dir(enginetlstest.Gateway())), nowhere)
+	for _, name := range []string{"a", "b"} {
+		addr, _ := startProxy(t, ca.Dir(enginetlstest.Engine("chat", "serve-a")), text(name))
+		pinned := &http.Client{Transport: tr.PinnedTo(netip.MustParseAddrPort(addr))}
+		for range 2 {
+			reused := false
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused = i.Reused }})
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, chatURL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := pinned.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if string(got) != name || reused {
+				t.Errorf("replica %s: got %q, on a kept connection %t", name, got, reused)
+			}
+		}
+		if _, _, err := get(t, pinned, "https://other.serve-a.svc:8080"); enginetls.ErrorCode(err) != enginetls.CodeHandshakeFailed {
+			t.Errorf("the replica passes for another deployment: %v", err)
+		}
+	}
 }
 
 // A renewal on both sides while a response is streaming: the stream ends whole, and a request sent meanwhile uses the new certificates.
