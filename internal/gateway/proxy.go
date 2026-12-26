@@ -768,7 +768,7 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 			code = http.StatusGatewayTimeout
 		}
 		tlsCode := enginetls.ErrorCode(err)
-		if gatewayCertificateFailed(tlsCode) {
+		if refusedByGateway(tlsCode) {
 			code = http.StatusServiceUnavailable
 		}
 		onErr(code, err)

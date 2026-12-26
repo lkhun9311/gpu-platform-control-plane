@@ -138,6 +138,7 @@ type InferenceDeploymentSpec struct {
 	// MTLS puts the platform's proxy in front of each engine: it serves the engine's certificate and accepts only the gateway's, and the engine listens on the loopback address alone.
 	// The engine is started with --host=127.0.0.1, and one that listens on every address anyway does not start, because the proxy already holds the port.
 	// From the moment it is set the gateway sends this deployment nothing over plain HTTP, so requests are refused until an engine with the proxy is ready.
+	// The same holds for every other deployment of this model in the namespace: while one is on MTLS, the plain ones get no request for the model.
 	// It needs an operator started with --engine-mtls-issuer and --engine-proxy-image, and a gateway started with --engine-tls-dir.
 	// +kubebuilder:validation:Enum=HTTP;MTLS
 	// +optional

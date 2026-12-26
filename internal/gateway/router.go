@@ -236,13 +236,21 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	//
 	// A routing policy that every candidate names reorders this list per request (routing.go); without one this
 	// order is the routing.
+	encrypted, withheld := wantsTLS(list.Items), false
 	sorted := make([]*platformv1.InferenceDeployment, 0, len(list.Items))
 	for i := range list.Items {
 		// The same-name Service of a ServiceConflict deployment is not the platform's, so no request may reach it, as head or as fallback.
 		if serviceConflicted(&list.Items[i]) {
 			continue
 		}
+		if encrypted && engineScheme(&list.Items[i]) != schemeTLS {
+			withheld = true
+			continue
+		}
 		sorted = append(sorted, &list.Items[i])
+	}
+	if len(sorted) == 0 && withheld {
+		return nil, errTLSRequired
 	}
 	if len(sorted) == 0 {
 		return nil, ErrNoRoute

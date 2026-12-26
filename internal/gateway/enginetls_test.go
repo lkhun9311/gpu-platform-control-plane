@@ -16,6 +16,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -150,7 +152,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 	)
 
 	// Whoever can make the first deployment unreachable could otherwise have the prompt sent in the clear to the second.
-	// Mutation that turns this red: let fallbackTransport enter a plain fallback behind an encrypted head.
+	// Mutation that turns this red: keep the plain ones among the candidates of a model that asks for TLS.
 	It("falls back to another encrypted deployment and not to a plain one", func() {
 		gone, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
@@ -203,8 +205,64 @@ var _ = Describe("an engine behind mutual TLS", func() {
 			return dial(ctx, network, addr)
 		}
 		code, got = send(s)
-		Expect(code).To(Equal(http.StatusBadGateway), got)
+		Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+		Expect(codeOf(got)).To(Equal(enginetls.CodeRequired))
 		Expect(spare.hits()).To(BeEmpty())
+	})
+
+	// Every plain deployment here would answer, and the one that asks for TLS cannot be a candidate or does not come first.
+	// Mutations that turn this red: judge the candidates that are left, judge the head alone, and look only when the request is routed.
+	DescribeTable("answers for the whole model once one deployment of it asks for TLS", func(change func(tls, plain *platformv1.InferenceDeployment)) {
+		plain := startEngine("plain")
+		hosts[host("plain")] = plain.addr
+		a, b := deployment("tls", time.Hour, platformv1.EngineTransportMTLS), deployment("plain", 0, "")
+		change(a, b)
+		refused := func(s *Server) {
+			GinkgoHelper()
+			code, got := send(s)
+			Expect(code).To(Equal(http.StatusServiceUnavailable), got)
+			Expect(codeOf(got)).To(Equal(enginetls.CodeRequired))
+			Expect(plain.hits()).To(BeEmpty())
+		}
+		routed := gateway(ca.Dir(enginetlstest.Gateway()), a, b)
+		refused(routed)
+		// Already here, so such a request takes no turn in admission.
+		_, err := routed.backendsFor(context.Background(), &platformv1.GPUQuotaPolicy{Spec: platformv1.GPUQuotaPolicySpec{TargetNamespace: testTenantNS}}, testModel)
+		Expect(err).To(MatchError(errTLSRequired))
+
+		// The same, when the one that asks appears while the request waits.
+		a.ResourceVersion, b.ResourceVersion = "", ""
+		s := gateway(ca.Dir(enginetlstest.Gateway()), b.DeepCopy())
+		s.SetAdmitter(AdmissionSerialPrefill, admitAfter(func() {
+			Expect(s.Client.Create(context.Background(), a.DeepCopy())).To(Succeed())
+		}))
+		refused(s)
+
+		// Another tenant's or another model's says nothing about this one.
+		other := deployment("other", time.Hour, platformv1.EngineTransportMTLS)
+		other.Spec.Model.Name = "another"
+		foreign := deployment("tls", time.Hour, platformv1.EngineTransportMTLS)
+		foreign.Namespace = "nlp"
+		code, got := send(gateway("", other, foreign, b.DeepCopy()))
+		Expect(code).To(Equal(http.StatusOK), got)
+	},
+		Entry("its Service was replaced", func(tls, _ *platformv1.InferenceDeployment) {
+			meta.SetStatusCondition(&tls.Status.Conditions, metav1.Condition{Type: platformv1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: platformv1.ReasonServiceConflict})
+		}),
+		Entry("its Service was replaced, and only the status still says TLS", func(tls, _ *platformv1.InferenceDeployment) {
+			tls.Spec.EngineTransport, tls.Status.EngineTransport = platformv1.EngineTransportHTTP, platformv1.EngineTransportMTLS
+			meta.SetStatusCondition(&tls.Status.Conditions, metav1.Condition{Type: platformv1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: platformv1.ReasonServiceConflict})
+		}),
+	)
+
+	// Mutation that turns this red: judge the head alone.
+	It("sends nothing to an older plain deployment either", func() {
+		plain, encrypted := startEngine("plain"), startEngine("encrypted")
+		hosts[host("plain")], hosts[host("tls")] = plain.addr, proxied(enginetlstest.Engine("tls", testTenantNS), encrypted)
+		code, got := send(gateway(ca.Dir(enginetlstest.Gateway()), deployment("plain", time.Hour, ""), deployment("tls", 0, platformv1.EngineTransportMTLS)))
+		Expect(code).To(Equal(http.StatusOK), got)
+		Expect(got).To(Equal("encrypted"))
+		Expect(plain.hits()).To(BeEmpty())
 	})
 
 	// The CRD refuses the two together, and an object from before that rule must not have its prompt sent to an address in the clear.

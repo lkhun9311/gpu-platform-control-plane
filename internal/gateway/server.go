@@ -835,6 +835,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusNotFound)
 		return
 	}
+	if errors.Is(err, errTLSRequired) {
+		log.FromContext(ctx).Error(err, "only plain deployments are left for a model that asks for mutual TLS; refusing", "tenant", tenant, "model", meta.Model, "request_id", rid)
+		requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, enginetls.CodeRequired, tlsRequiredMessage)
+		return
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "backend lookup failed", "tenant", tenant, "model", meta.Model, "request_id", rid)
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusBadGateway)

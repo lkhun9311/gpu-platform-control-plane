@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 )
 
@@ -142,7 +143,7 @@ func (s *Server) refreshDelegation(ctx context.Context, targets []*BackendRef) [
 		fresh.Delegation, fresh.URL = s.targetNow(ctx, t)
 		out = append(out, &fresh)
 	}
-	return delegatedTargets(out)
+	return delegatedTargets(s.encryptedTargets(ctx, out))
 }
 
 // targetNow is one candidate's mode and address as the cache has them at this moment.
@@ -491,7 +492,10 @@ func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, 
 		pe = &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the request ended before an engine was chosen"}
 	}
 	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "tenant", tenant, "model", model, "request_id", rid, "code", pe.code)
-	endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()
+	// No picker had a part in this one.
+	if pe.code != enginetls.CodeRequired {
+		endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()
+	}
 	requests.WithLabelValues(tenant, model, strconv.Itoa(pe.status)).Inc()
 	if pe.status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "1")
@@ -509,7 +513,11 @@ type placement struct {
 
 // place decides who chooses the engine of an admitted request, and has the picker choose when it is the picker.
 func (s *Server) place(ctx context.Context, r *http.Request, targets []*BackendRef) (placement, error) {
+	admitted := targets
 	targets = s.refreshDelegation(ctx, targets)
+	if len(targets) == 0 && len(admitted) > 0 && s.wantsTLSNow(ctx, admitted[0]) {
+		return placement{}, &pickError{status: http.StatusServiceUnavailable, code: enginetls.CodeRequired, msg: tlsRequiredMessage}
+	}
 	if len(targets) == 0 {
 		return placement{}, unavailable("of this model's deployments", "took over while the request waited", nil)
 	}
@@ -616,17 +624,16 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 		if len(pl.targets) < 2 {
 			return s.sharedTransport()
 		}
-		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, encrypted: pl.targets[0].URL.Scheme == schemeTLS, enter: func(to *url.URL) error {
+		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, enter: func(to *url.URL) error {
 			for _, t := range pl.targets[1:] {
 				if t.URL.Host != to.Host {
 					continue
 				}
-				mode, now := s.targetNow(ctx, t)
-				switch {
-				case mode == delegationInForce:
+				if mode, _ := s.targetNow(ctx, t); mode == delegationInForce {
 					return errFallbackDelegated
-				case now.Scheme != to.Scheme:
-					return errFallbackMoved
+				}
+				if to.Scheme != schemeTLS && s.wantsTLSNow(ctx, t) {
+					return errTLSRequired
 				}
 			}
 			return nil
@@ -652,15 +659,10 @@ type fallbackTransport struct {
 	base  http.RoundTripper
 	head  string
 	enter func(to *url.URL) error
-	// encrypted says the head is reached over mutual TLS.
-	encrypted bool
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.encrypted && req.URL.Scheme != schemeTLS {
-		return nil, errFallbackPlain
-	}
 	if req.URL.Host != t.head {
 		if err := t.enter(req.URL); err != nil {
 			return nil, err
