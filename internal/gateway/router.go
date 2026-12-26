@@ -41,6 +41,10 @@ var ErrNoRoute = errors.New("no inferencedeployment for model")
 
 // BackendRef identifies the resolved serving backend, not just its URL.
 //
+// It is also everything the gateway reads from an InferenceDeployment for a request, taken in one look by backendRefOf.
+// A grant holds it as the snapshot its request was admitted on, and compares the whole of it with a fresh one, so a field added here is covered there.
+// TestADeploymentIsReadOnlyIntoTheSnapshot refuses a read that goes around it.
+//
 // A later scraper task needs the namespace, name, and port to build the backend's metrics URL and manage its telemetry lifecycle, which a bare *url.URL cannot provide.
 type BackendRef struct {
 	// Namespace and Name locate the InferenceDeployment, and its same-named Service, that serves the request.
@@ -72,14 +76,61 @@ type BackendRef struct {
 	// Routing is the routing policy the InferenceDeployment's spec names, empty when it names none.
 	// It is read from the spec because the gateway alone applies it: nothing is rendered or rolled out for it.
 	Routing string
-	// Delegation says whether the deployment's endpoint picker chooses the engine, and is read again just before the request is sent.
-	Delegation delegation
+	// ServiceConflicted is serviceConflicted, which is false for every backend a request is routed to and may become true afterwards.
+	ServiceConflicted bool
+	enginePicking
 	// Engines is how many engines may answer behind this backend's Service: the larger of the replicas asked for and
 	// the replicas reported ready, so a scale-down still counts the engines that have not gone yet.
 	// It is at least 2 when an autoscaler owns the replicas, because then neither number bounds the engines serving.
 	// A guard that reads one engine's state through the Service reads whichever engine answered, not the one the
 	// request will reach, once this exceeds 1.
 	Engines int32
+}
+
+// enginePicking is who chooses the engine Pod of a deployment, and among which Pods.
+// It is the one part of a BackendRef that is settled when the request is placed and not when it is admitted (Server.settle), because no account in admission depends on it.
+type enginePicking struct {
+	// Delegation says whether the deployment's endpoint picker chooses.
+	Delegation delegation
+	// PickerConflicted is pickerConflicted, and like the UIDs below it is empty while the picker is not in force.
+	PickerConflicted bool
+	// PickerService and EngineService are the UIDs of the two Services the operator recorded as its own, whose Pods alone are asked and served by.
+	PickerService, EngineService types.UID
+}
+
+// backendRefOf is everything the gateway goes by when it admits, routes and sends a request to d.
+func backendRefOf(d *platformv1.InferenceDeployment) *BackendRef {
+	port := servingPort(d)
+	mode, maxHold := backendAdmission(d)
+	return &BackendRef{
+		Namespace: d.Namespace, Name: d.Name, UID: d.UID, Port: port, Model: d.Spec.Model.Name,
+		// The controller names the Service after the InferenceDeployment in the same namespace, so the in-cluster address is http://<name>.<namespace>.svc:<port>.
+		// Under mutual TLS the same name is what the engine's certificate has to carry.
+		URL:       &url.URL{Scheme: engineScheme(d), Host: fmt.Sprintf("%s.%s.svc:%d", d.Name, d.Namespace, port)},
+		Admission: mode, MaxHold: maxHold,
+		PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d),
+		Routing: specRouting(d), Engines: servingEngines(d), ServiceConflicted: serviceConflicted(d),
+		enginePicking: pickingOf(d),
+	}
+}
+
+// pickingOf reads what a delegated request goes by only while the picker is in force.
+// Until then the operator is still filling it in, and no request sent by the Service may be refused for that.
+func pickingOf(d *platformv1.InferenceDeployment) enginePicking {
+	if mode := delegationOf(d); mode != delegationInForce {
+		return enginePicking{Delegation: mode}
+	}
+	return enginePicking{Delegation: delegationInForce, PickerConflicted: pickerConflicted(d),
+		PickerService: d.Status.EndpointPickerServiceUID, EngineService: d.Status.EngineServiceUID}
+}
+
+// backendNow is what a BackendRef's deployment is by now, or an error when it is gone.
+func (s *Server) backendNow(ctx context.Context, b *BackendRef) (*BackendRef, error) {
+	var d platformv1.InferenceDeployment
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &d); err != nil {
+		return nil, err
+	}
+	return backendRefOf(&d), nil
 }
 
 // servingEngines is how many engines may be serving d right now.
@@ -270,17 +321,7 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	})
 	refs := make([]*BackendRef, 0, len(sorted))
 	for _, d := range sorted {
-		port := servingPort(d)
-		// The controller names the Service after the InferenceDeployment in the same namespace, so the in-cluster address is http://<name>.<namespace>.svc:<port>.
-		// Under mutual TLS the same name is what the engine's certificate has to carry.
-		u, err := url.Parse(fmt.Sprintf("%s://%s.%s.svc:%d", engineScheme(d), d.Name, d.Namespace, port))
-		if err != nil {
-			return nil, fmt.Errorf("parse backend url: %w", err)
-		}
-		mode, maxHold := backendAdmission(d)
-		refs = append(refs, &BackendRef{Namespace: d.Namespace, Name: d.Name, UID: d.UID, Port: port, URL: u, Model: model, Admission: mode, MaxHold: maxHold,
-			PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d), Routing: specRouting(d),
-			Delegation: delegationOf(d), Engines: servingEngines(d)})
+		refs = append(refs, backendRefOf(d))
 	}
 	return refs, nil
 }

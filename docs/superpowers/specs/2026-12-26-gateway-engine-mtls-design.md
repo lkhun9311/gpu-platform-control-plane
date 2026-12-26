@@ -180,11 +180,12 @@ A request goes only where its admission was granted.
 Admission charges the first deployment: a bucket, a turn or a reservation of that one.
 Whatever sends the request, or the prompt in it, asks one function first: the first attempt, a fallback, a replay on a new connection and the question to an endpoint picker.
 It is asked before a connection is looked for and again before the prompt is written.
-If the first deployment is gone or was made again under its name, may no longer get the request, serves another model, or its engines are reached in another way than before, the grant has ended and no other takes its place.
+The grant keeps everything the gateway read from the first deployment, and if a fresh look gives anything else, or the deployment is gone or may no longer get the request, the grant has ended and no other takes its place.
+Who chooses the engine Pod is the one part taken anew while the request is being placed, because the charge does not depend on it.
+The whole is compared, so a change that would have been harmless, such as another number of replicas, also ends the requests that wait at that moment.
 The charge and the slot go back, and the answer is 503 `admitted_backend_changed` with `Retry-After`.
 The gateway does not admit the request a second time, because the second wait could end in the same way.
 A retry by the client is admitted from the start.
-The same holds for a deployment that came under HoldCap after the request was admitted without a turn there.
 
 ### Turning it on and off
 

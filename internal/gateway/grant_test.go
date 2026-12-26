@@ -9,21 +9,29 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	gotypes "go/types"
 	"io"
 	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
+	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	. "github.com/onsi/gomega"
 )
 
 // Every way a request can leave for an engine or its picker, and the one function each may be used in.
@@ -109,6 +117,187 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 		slices.Sort(users)
 		if !slices.Equal(have, users) {
 			t.Errorf("%s is used in %v, want %v: whatever sends a request asks mayOpen first", name, have, users)
+		}
+	}
+}
+
+// Every read of an InferenceDeployment in this package, by the function it is in.
+//
+// A function backendRefOf reaches puts what it reads into the snapshot a grant is compared by, so a change of it after admission ends the grant.
+// Any other function reads around the snapshot, and has to be named here with what it reads and why that is no request's business.
+// Mutations that turn this red: read any field of the deployment in askPicker, in mayOpen or in a new helper of either, and drop a reader from backendRefOf.
+func TestADeploymentIsReadOnlyIntoTheSnapshot(t *testing.T) {
+	around := map[string][]string{
+		// The order of the candidates, by two properties an object keeps for as long as it keeps its UID, which the snapshot has.
+		"olderInfD": {"CreationTimestamp", "Name"},
+		// The cache's index of the model's name, which the snapshot has as Model.
+		"NewCache": {"Spec.Model.Name"},
+		// The metric of the mode in force, which serves no request.
+		"Collect": {"Name", "Namespace"},
+	}
+	reads, calls := deploymentReads(t)
+	if len(reads["backendAdmission"]) == 0 {
+		t.Fatal("found no read where there is one, so this test would pass on anything")
+	}
+	inSnapshot := map[string]bool{}
+	var reach func(string)
+	reach = func(fn string) {
+		if !inSnapshot[fn] {
+			inSnapshot[fn] = true
+			for callee := range calls[fn] {
+				reach(callee)
+			}
+		}
+	}
+	reach("backendRefOf")
+	for fn, fields := range reads {
+		if have := slices.Sorted(maps.Keys(fields)); !inSnapshot[fn] && !slices.Equal(have, around[fn]) {
+			t.Errorf("%s reads %v of an InferenceDeployment outside the snapshot, want %v: read it in backendRefOf and take it from the BackendRef", fn, have, around[fn])
+		}
+	}
+	for fn := range around {
+		if len(reads[fn]) == 0 {
+			t.Errorf("%s reads nothing any more, and is still allowed to", fn)
+		}
+	}
+}
+
+// deploymentReads type-checks the package and returns the fields each function reads from an InferenceDeployment, and the package's functions each one uses.
+// Types and not names decide, so a deployment is known however it is reached.
+func deploymentReads(t *testing.T) (reads, calls map[string]map[string]bool) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-export", "-deps", "-json=ImportPath,Export,GoFiles", ".").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type listed struct {
+		ImportPath, Export string
+		GoFiles            []string
+	}
+	exports := map[string]string{}
+	// The package asked for comes last, after everything it needs.
+	var self listed
+	for dec := json.NewDecoder(bytes.NewReader(out)); dec.More(); {
+		self = listed{}
+		if err := dec.Decode(&self); err != nil {
+			t.Fatal(err)
+		}
+		exports[self.ImportPath] = self.Export
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, name := range self.GoFiles {
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	info := &gotypes.Info{Selections: map[*ast.SelectorExpr]*gotypes.Selection{}, Uses: map[*ast.Ident]gotypes.Object{}}
+	conf := gotypes.Config{Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) { return os.Open(exports[path]) })}
+	pkg, err := conf.Check(self.ImportPath, fset, files, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, calls = map[string]map[string]bool{}, map[string]map[string]bool{}
+	note := func(in map[string]map[string]bool, fn, what string) {
+		if in[fn] == nil {
+			in[fn] = map[string]bool{}
+		}
+		in[fn][what] = true
+	}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			in := "a declaration of " + fset.Position(d.Pos()).Filename
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				in = fn.Name.Name
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.Ident:
+					if fn, ok := info.Uses[n].(*gotypes.Func); ok && fn.Pkg() == pkg {
+						note(calls, in, fn.Name())
+					}
+				case *ast.SelectorExpr:
+					// The outermost selection is met first and names the whole path; the ones inside it are not looked at again.
+					if path, ok := deploymentPath(info, n); ok {
+						note(reads, in, path)
+						return false
+					}
+				}
+				return true
+			})
+		}
+	}
+	return reads, calls
+}
+
+// deploymentPath is the path a selection takes from an InferenceDeployment, such as Spec.Model.Name.
+func deploymentPath(info *gotypes.Info, sel *ast.SelectorExpr) (string, bool) {
+	s := info.Selections[sel]
+	if s == nil {
+		return "", false
+	}
+	recv := s.Recv()
+	if p, ok := recv.Underlying().(*gotypes.Pointer); ok {
+		recv = p.Elem()
+	}
+	if n, ok := gotypes.Unalias(recv).(*gotypes.Named); ok && n.Obj().Name() == "InferenceDeployment" {
+		return sel.Sel.Name, true
+	}
+	if x, ok := ast.Unparen(sel.X).(*ast.SelectorExpr); ok {
+		if path, ok := deploymentPath(info, x); ok {
+			if s.Kind() != gotypes.FieldVal {
+				return path, true
+			}
+			return path + "." + sel.Sel.Name, true
+		}
+	}
+	return "", false
+}
+
+// The fields are taken from the type, so one added to BackendRef is asked about here without being written down.
+// Mutation that turns this red: compare the snapshots field by field and leave one out.
+func TestAnyDifferenceFromTheSnapshotEndsTheGrant(t *testing.T) {
+	RegisterTestingT(t)
+	s := &Server{Client: newRouterClient(newInfD("first", testTenantNS, testModel, 8080, time.Now()), newInfD("second", testTenantNS, testModel, 8080, time.Now()))}
+	admitted := func() *grant {
+		var refs []*BackendRef
+		for _, name := range []string{"first", "second"} {
+			ref, err := s.backendNow(t.Context(), &BackendRef{Namespace: testTenantNS, Name: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			refs = append(refs, ref)
+		}
+		return newGrant(refs, false)
+	}
+	g := admitted()
+	for _, to := range g.may {
+		if err := s.mayOpen(t.Context(), g, to); err != nil {
+			t.Fatalf("nothing changed, and %s is refused: %v", to.Name, err)
+		}
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[BackendRef]()) {
+		if f.Anonymous || f.Name == "Name" || f.Name == "Namespace" {
+			// The two that say which deployment is looked at.
+			continue
+		}
+		g := admitted()
+		v := reflect.ValueOf(g.first).Elem().FieldByIndex(f.Index)
+		switch v.Kind() {
+		case reflect.String:
+			v.SetString("another")
+		case reflect.Bool:
+			v.SetBool(!v.Bool())
+		case reflect.Pointer:
+			v.Set(reflect.ValueOf(&url.URL{Scheme: schemePlain, Host: "another"}))
+		default:
+			v.SetInt(v.Int() + 1)
+		}
+		// Asked for the fallback, whose own snapshot is as it was.
+		if err := s.mayOpen(t.Context(), g, g.may[1]); !grantEnded(err) || !g.ended.Load() {
+			t.Errorf("%s of the first deployment differs, and the fallback is opened: %v", f.Name, err)
 		}
 	}
 }

@@ -386,7 +386,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 	})
 
 	// Reaching a deployment takes time, whether it ends in a connection or not, and the one that was charged can change in it.
-	// Mutations that turn this red: look at the fallback alone, and ask only before the connection is looked for.
+	// Mutations that turn this red: look at the fallback alone, name the compared properties and leave one out, and ask only before the connection is looked for.
 	DescribeTable("sends nothing once the first deployment changed while it was dialled", func(change func(*platformv1.InferenceDeployment), reached bool) {
 		first, second := startEngine("first"), startEngine("second")
 		hosts[host("first")], hosts[host("second")] = first.addr, second.addr
@@ -432,6 +432,17 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		Entry("its endpoint selection, and the dial succeeded", func(d *platformv1.InferenceDeployment) {
 			d.Spec.EndpointSelection, d.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
 		}, true),
+		Entry("its endpoint selection, and the dial failed", func(d *platformv1.InferenceDeployment) {
+			d.Spec.EndpointSelection, d.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+		}, false),
+		// Admission and the priority went by these, and none of them had a comparison of its own.
+		Entry("how many engines it has, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.Replicas = 3 }, false),
+		Entry("its routing policy, and the dial succeeded", func(d *platformv1.InferenceDeployment) {
+			d.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyLeastQueue}
+		}, true),
+		Entry("whether its engine takes a priority, and the dial failed", func(d *platformv1.InferenceDeployment) {
+			meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionTrue, Reason: "x"})
+		}, false),
 		Entry("its port, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.Port = 9999 }, false),
 		Entry("its Service, and the dial succeeded", func(d *platformv1.InferenceDeployment) {
 			meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: platformv1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: platformv1.ReasonServiceConflict})

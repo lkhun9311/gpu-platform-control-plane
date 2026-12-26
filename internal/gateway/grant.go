@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
-
-	"k8s.io/apimachinery/pkg/types"
-
-	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
 // grant is what admission gave a request: to be served by the first deployment, which was charged for it, and by any other only where admission allows a fallback.
+//
+// Its BackendRefs are snapshots: the request goes to a deployment only while a fresh look gives the same one again.
 type grant struct {
 	first *BackendRef
 	// may is the first and the fallbacks, in order.
@@ -66,71 +66,82 @@ var (
 	errNotGranted = errors.New("the request was not admitted to this backend")
 	// errGoneSince is a deployment that was deleted.
 	errGoneSince = errors.New("the deployment is gone since the request was admitted")
-	// errReplacedSince is a deployment that was deleted and made again under its name.
-	errReplacedSince = errors.New("the deployment was replaced by another of its name since the request was admitted")
-	// errServiceSince is a deployment whose Service is somebody else's by now.
-	errServiceSince = errors.New("the deployment's Service was taken over after the request was admitted")
-	// errModelChanged is a deployment that no longer serves the model the request asks for.
-	errModelChanged = errors.New("the deployment serves another model since the request was admitted")
-	// errTransportChanged is a deployment whose engines are not reached the way they were.
-	errTransportChanged = errors.New("the deployment changed how its engines are reached after the request was admitted")
-	// errHoldCapSince is a deployment that holds requests now, and this one was admitted without a turn there.
-	errHoldCapSince = errors.New("the deployment came under HoldCap after the request was admitted")
-	// errDelegatedNow is a deployment entered by its Service whose endpoint picker chooses the engine by now.
-	errDelegatedNow = errors.New("the deployment is delegated to its endpoint picker now")
+	// errChangedSince is a deployment of which anything a request is admitted, routed or sent by is different.
+	errChangedSince = errors.New("the deployment changed since the request was admitted")
 )
 
-// mayOpen decides whether a request may be opened to one backend under its grant, and returns who chooses that backend's engine now.
+// settle looks again at who chooses each candidate's engine, puts that into the grant, and returns the candidates a request may still be sent to.
+//
+// The mode can change while a request waits in admission or for a slot, and the request then follows it, because what it was charged for is the same either way.
+// Nothing else is taken over from the fresh look: a deployment that changed in any other way is for mayOpen to refuse.
+func (s *Server) settle(ctx context.Context, g *grant) []*BackendRef {
+	may := make([]*BackendRef, 0, len(g.may))
+	for _, t := range g.may {
+		held := *t
+		// A candidate that is gone keeps what it had, and is refused when it is opened.
+		if t.Name != "" {
+			if now, err := s.backendNow(ctx, t); err == nil {
+				held.enginePicking = now.enginePicking
+			}
+		}
+		may = append(may, &held)
+	}
+	g.first, g.may = may[0], may
+	return delegatedTargets(may)
+}
+
+// mayOpen decides whether a request may be opened to one backend under its grant.
 //
 // Whatever sends a request, or the prompt in it, asks here before it connects and again right before it sends: the first attempt, a fallback, a replay on a new connection and the question to an endpoint picker.
 // The grant is looked at each time and not only the backend, because it ends for a fallback too once the deployment that was charged has changed.
 // TestEveryWayToAnEngineAsksTheGrant keeps this the only door.
-func (s *Server) mayOpen(ctx context.Context, g *grant, to *BackendRef) (delegation, error) {
-	if !slices.ContainsFunc(g.may, func(t *BackendRef) bool { return routeKey(t) == routeKey(to) }) {
-		return to.Delegation, errNotGranted
+func (s *Server) mayOpen(ctx context.Context, g *grant, to *BackendRef) error {
+	i := slices.IndexFunc(g.may, func(t *BackendRef) bool { return routeKey(t) == routeKey(to) })
+	if i < 0 {
+		return errNotGranted
 	}
-	mode, err := s.unchanged(ctx, g.first)
-	if err != nil {
-		return mode, g.end(err)
+	if err := s.unchanged(ctx, g.first); err != nil {
+		return g.end(err)
 	}
-	if routeKey(to) == routeKey(g.first) {
-		return mode, nil
+	if i == 0 {
+		return nil
 	}
-	return s.unchanged(ctx, to)
+	return s.unchanged(ctx, g.may[i])
 }
 
-// unchanged reports why a deployment is not what admission saw, and who chooses its engine now.
-// It looks at everything the routing of a new request would, so no request is sent where one arriving now would not be routed.
-func (s *Server) unchanged(ctx context.Context, t *BackendRef) (delegation, error) {
-	if t.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, t) {
-		return t.Delegation, errTLSRequired
+// unchanged reports whether a deployment is not what the snapshot of it says.
+//
+// The whole value is compared and no property is named, because each one that was named left the next to be found.
+// So a change that would have done this request no harm ends it as well, and its client is told to send it again.
+func (s *Server) unchanged(ctx context.Context, held *BackendRef) error {
+	// About the model's other deployments, so no snapshot of this one can say it.
+	if held.URL.Scheme != schemeTLS && s.wantsTLSNow(ctx, held) {
+		return errTLSRequired
 	}
-	var d platformv1.InferenceDeployment
 	// Only a test fabricates a backend, by an address without a name or through refsOverride, and nothing in the cluster describes it.
-	if t.Name == "" || s.refsOverride != nil {
-		return t.Delegation, nil
+	if held.Name == "" || s.refsOverride != nil {
+		return nil
 	}
 	// The cache answers this read and has no transient failures, so an error means that the deployment is gone.
-	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d); err != nil {
-		return t.Delegation, fmt.Errorf("%w: %w", errGoneSince, err)
+	now, err := s.backendNow(ctx, held)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errGoneSince, err)
 	}
-	if d.UID != t.UID {
-		return t.Delegation, errReplacedSince
+	if !reflect.DeepEqual(held, now) {
+		return fmt.Errorf("%w: %s", errChangedSince, strings.Join(changedFields(held, now), ", "))
 	}
-	if serviceConflicted(&d) {
-		return t.Delegation, errServiceSince
+	return nil
+}
+
+// changedFields names what differs, for the log alone.
+func changedFields(a, b *BackendRef) (names []string) {
+	va, vb := reflect.ValueOf(*a), reflect.ValueOf(*b)
+	for _, f := range reflect.VisibleFields(va.Type()) {
+		if f.IsExported() && !reflect.DeepEqual(va.FieldByIndex(f.Index).Interface(), vb.FieldByIndex(f.Index).Interface()) {
+			names = append(names, f.Name)
+		}
 	}
-	// Routed by the model it served then; what it serves now, and whether that may go out in the clear, was never asked.
-	if d.Spec.Model.Name != t.Model {
-		return t.Delegation, errModelChanged
-	}
-	if engineScheme(&d) != t.URL.Scheme || servingPort(&d) != t.Port {
-		return t.Delegation, errTransportChanged
-	}
-	if mode, _ := backendAdmission(&d); mode == AdmissionHoldCap && t.Admission != AdmissionHoldCap {
-		return t.Delegation, errHoldCapSince
-	}
-	return delegationOf(&d), nil
+	return names
 }
 
 // grantedTransport opens every request of a placement under its grant.
@@ -170,22 +181,13 @@ func (t *grantedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 func (t *grantedTransport) ask(req *http.Request) error {
 	if t.pl.pick != nil {
-		_, err := t.s.mayOpen(req.Context(), t.pl.grant, t.pl.targets[0])
-		return err
+		return t.s.mayOpen(req.Context(), t.pl.grant, t.pl.targets[0])
 	}
 	i := slices.IndexFunc(t.pl.targets, func(b *BackendRef) bool { return b.URL.Host == req.URL.Host && b.URL.Scheme == req.URL.Scheme })
 	if i < 0 {
 		return errNotGranted
 	}
-	mode, err := t.s.mayOpen(req.Context(), t.pl.grant, t.pl.targets[i])
-	if err != nil || mode != delegationInForce {
-		return err
-	}
-	// Admitted to be entered by its Service, which the first one no longer may be; a fallback is only one that cannot take over.
-	if routeKey(t.pl.targets[i]) == routeKey(t.pl.grant.first) {
-		return t.pl.grant.end(errDelegatedNow)
-	}
-	return errDelegatedNow
+	return t.s.mayOpen(req.Context(), t.pl.grant, t.pl.targets[i])
 }
 
 // askingBody asks once more when the first byte of the prompt is wanted, which is when the connection is there.
