@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -66,26 +67,37 @@ class ExpectTest(unittest.TestCase):
 
     def test_a_request_that_left_no_answer_is_still_counted(self):
         with tempfile.TemporaryDirectory() as root:
-            got = expect_class.expect(self.raw(root, {"sent.0": "0 r-0\n", "sent.1": "1 r-1\n",
+            got = expect_class.expect(self.raw(root, {"sent.0": "0 r-0\n", "sent.1": "1 r-1\n", "exit.0": "0 0\n1 1\n", "1.hdr": "",
                                                       "0.hdr": "  HTTP/1.1 200 OK\n  X-Request-Id: r-0\n", "0.body": USAGE + DONE}))
         self.assertEqual([(q["request_id"], q["class"]) for q in got["requests"]], [("r-0", "exact"), ("r-1", "unknown")])
 
     def test_an_answer_to_another_request_is_refused(self):
         with tempfile.TemporaryDirectory() as root:
-            self.raw(root, {"sent.0": "0 r-0\n", "0.hdr": "  HTTP/1.1 200 OK\n  X-Request-Id: r-9\n"})
-            with self.assertRaises(SystemExit):
+            self.raw(root, {"sent.0": "0 r-0\n", "exit.0": "0 0\n", "0.hdr": "  HTTP/1.1 200 OK\n  X-Request-Id: r-9\n", "0.body": ""})
+            with self.assertRaisesRegex(SystemExit, "answered as r-9"):
                 expect_class.expect(root)
 
+    def test_a_lost_file_is_refused_and_not_read_as_an_answer_that_never_came(self):
+        ok = {"sent.0": "0 r-0\n", "exit.0": "0 0\n", "0.hdr": "  HTTP/1.1 200 OK\n  X-Request-Id: r-0\n", "0.body": USAGE + DONE}
+        for lost, why in ((("0.hdr",), "0.hdr is missing"), (("0.body",), "0.body is missing"), (("exit.0",), "no line in exit"),
+                          (("0.hdr", "0.body", "exit.0"), "no line in exit"), (("sent.0", "0.hdr", "0.body"), "0.hdr is missing")):
+            with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(SystemExit, why):
+                expect_class.expect(self.raw(root, {k: v for k, v in ok.items() if k not in lost}))
+        with tempfile.TemporaryDirectory() as root:
+            # An error status leaves no body file, because busybox wget makes none for it.
+            got = expect_class.expect(self.raw(root, {"exit.0": "0 1\n", "0.hdr": "  HTTP/1.1 503 X\n  X-Request-Id: r-0\n"}))
+            self.assertEqual(got["classes"], {"refused": 1})
+
     def test_no_request_and_no_id_are_refused(self):
-        for files in ({}, {"0.hdr": "  HTTP/1.1 200 OK\n"}):
-            with tempfile.TemporaryDirectory() as root, self.assertRaises(SystemExit):
+        for files, why in (({}, "holds no request"), ({"0.hdr": "  HTTP/1.1 200 OK\n", "0.body": "", "exit.0": "0 0\n"}, "has no id")):
+            with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(SystemExit, why):
                 expect_class.expect(self.raw(root, files))
 
     def test_the_engines_log_corroborates_and_proves_no_count(self):
         # The line is the format string of vLLM v0.27.1's vllm/entrypoints/serve/utils/request_logger.py, filled in.
         line = "INFO 12-26 10:00:00 [request_logger.py:92] Generated response chatcmpl-%s (streaming delta): output: ' a', output_token_ids: [264], finish_reason: None\n"
         with tempfile.TemporaryDirectory() as root:
-            self.raw(root, {"0.hdr": "  HTTP/1.1 200 OK\n  X-Request-Id: r-0\n", "0.body": cells.CHUNK})
+            self.raw(root, {"0.hdr": "  HTTP/1.1 200 OK\n  X-Request-Id: r-0\n", "0.body": cells.CHUNK, "exit.0": "0 0\n"})
             log = os.path.join(root, "engine.log")
             with open(log, "w") as fh:
                 fh.write(line % "r-0" * 5 + line % "r-1")
@@ -184,7 +196,7 @@ class CompareTest(unittest.TestCase):
         lost = cells.replaced()
         lost.ctl, lost.lines = lost.ctl[2:], lost.lines
         self.assertSays(lost, "WEAKER")
-        lost.inv = {"final": True, "amount_usd_exact": cells.D(1)}
+        lost.inv = {"status": "RECONCILED", "final": True, "amount_usd_exact": cells.D(1)}
         self.assertSays(lost, "DISAGREES", "2 lost requests")
 
     def test_a_record_charged_twice_disagrees(self):
@@ -209,14 +221,36 @@ class CompareTest(unittest.TestCase):
         c.gaps = [dict(cells.GAP, from_at="2026-12-12T11:00:00+00:00", to_at=None)]
         self.assertSays(c, "DISAGREES", "A6")
 
-    def test_a_request_the_client_kept_nothing_of_disagrees(self):
+    def test_a_record_that_is_not_whole_is_no_result(self):
+        # An empty ledger file would agree with every unknown request.
         c = cells.cut()
         c.n = 3
-        self.assertSays(c, "DISAGREES", "hold 2 requests and 3 were to be sent")
+        self.assertSays(c, "NO_RESULT", "exit.*: 1 of 3 planned requests")
+        for name in ("control-api-ledger.json", "ingest-gaps.json", "invoice.json"):
+            c = cells.errored()
+            c.drop = [name]
+            self.assertSays(c, "NO_RESULT", name)
+        with mock.patch.object(compare_class, "expected", side_effect=compare_class.NoResult("0.hdr is missing")):
+            self.assertSays(cells.cut(), "NO_RESULT", "0.hdr is missing")
 
-    def test_a_run_with_no_cell_or_a_disagreement_exits_1(self):
+    def test_what_the_other_program_refuses_is_no_result(self):
+        with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(compare_class.NoResult, "expect_class"):
+            os.makedirs(os.path.join(root, "client-raw", "out"))
+            compare_class.expected(root)
+
+    def test_a_request_the_other_program_left_out_disagrees(self):
+        real = compare_class.expected
+
+        def fewer(cell):
+            doc = real(cell)
+            doc["requests"].pop()
+            return doc
+        with mock.patch.object(compare_class, "expected", fewer):
+            self.assertSays(cells.cut(), "DISAGREES", "hold 1 requests and 2 were to be sent")
+
+    def test_a_disagreement_exits_1_and_no_result_exits_3(self):
         with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(compare_class.main([root]), 1)
+            self.assertEqual(compare_class.main([root]), 3)
             cells.errored().save(root)
             out = os.path.join(root, "classes.json")
             self.assertEqual(compare_class.main(["--json", out, root]), 0)
@@ -227,6 +261,13 @@ class CompareTest(unittest.TestCase):
             c.inv["amount_usd_exact"] = cells.D(0)
             c.save(root)
             self.assertEqual(compare_class.main([root]), 1)
+            c = cells.dup()
+            c.drop = ["invoice.json"]
+            c.save(root)
+            self.assertEqual(compare_class.main([root]), 1, "a disagreement is not hidden by a cell that is no result")
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
+            c.save(root)
+            self.assertEqual(compare_class.main([root]), 3)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,10 @@ class KeptSetTest(unittest.TestCase):
                      "resets_before": 0, "resets_after": 0, "conflicts_before": 0, "conflicts_after": 0}
             with open(os.path.join(d, "fault.json"), "w") as fh:
                 json.dump(fault, fh)
+            with open(os.path.join(d, "settings.json")) as fh:
+                settings = dict(json.load(fh), cell="redelivery")
+            with open(os.path.join(d, "settings.json"), "w") as fh:
+                json.dump(settings, fh)
             if change:
                 name = change
                 p = os.path.join(d, name)

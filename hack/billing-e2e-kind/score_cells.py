@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Scores every cell of one hack/billing-e2e-kind.sh run and writes verdict.json and README.md into the run directory.
 
-Each cell is PASS, FAIL, HARNESS_ERROR or NOT_EXERCISED, the last when the fault did not land where its question
-needs it, which is never read as a pass.
+Each cell is PASS, FAIL, HARNESS_ERROR, NOT_EXERCISED or NO_RESULT.
+NO_RESULT is a cell whose record lacks something evidence.py declares it must have.
+It is decided before any scoring and names each file, because a file that is not there would otherwise be read as no rows,
+no gaps or no records, which several rules accept.
+NOT_EXERCISED is a fault that did not land where the cell's question needs it, which is never read as a pass.
 HARNESS_ERROR is a fault the harness itself recorded as untimely, which is the harness's defect and not the chain's,
 and is reported apart so it is neither read as a pass nor mistaken for a cell that could not be exercised.
 FAIL outranks it, because the billing invariants are checked whatever the fault did.
@@ -26,7 +29,8 @@ Registered expectations per cell:
   api-restart    score.py PASS; exercised only when the control API was killed with its cursor inside the cell's rows.
   ingest-lag     first launch, made while the control API could not read the gateway: Job failed, invoice not final,
                  an INCOMPLETE reconciliation; second launch with the same parameters: score.py PASS.
-                 Exercised only when the control API was not caught up at the first launch.
+                 Exercised only when the control API was not caught up at the first launch, by the harness's wait and by the
+                 cursor archived after it.
   batch-kill     exercised only when the runner died in rateUsage after at least one committed chunk; then the
                  relaunch resumes from the committed position (the two executions' rateUsage reads sum to the rows)
                  and ends score.py PASS.
@@ -70,6 +74,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evidence  # noqa: E402  what a cell's record must hold before it is scored
 import score  # noqa: E402  the single-window scorer beside this file
 
 ENGINE = ("engine_final", "engine_partial")
@@ -157,20 +162,8 @@ def overlaps(gap, w_from, w_to):
     return g_from < w_to and (g_to is None or g_to > w_from)
 
 
-# Every cell's final state is read from these; a file the harness did not write, or wrote empty, would read as no rows
-# and no gaps, which several checks accept, so its absence fails the cell rather than passing it.
-REQUIRED = ("invoice.json", "invoice-lines.json", "reconciliations.json", "control-api-ledger.json", "ingest-gaps.json",
-            "prices.json", "job.json", "fault.json")
-
-
 def common(d, settings, at, reasons, checks):
     """I1 to I5 on one cell's final state; returns the facts the cell's own expectations use."""
-    missing = [n for n in REQUIRED if load(d, n) is None]
-    if not os.path.isdir(os.path.join(d, "client-raw", "out")):
-        missing.append("client-raw/out")
-    checks["evidence_missing"] = missing
-    if missing:
-        reasons.append("the cell's evidence is missing or empty: %s" % ", ".join(missing))
     inv = load(d, "invoice.json") or {}
     lines = load(d, "invoice-lines.json", []) or []
     ctl = load(d, "control-api-ledger.json", []) or []
@@ -273,6 +266,23 @@ def ending(a):
     return "dropped"
 
 
+def not_late(first, settings, fault, unexercised):
+    """Whether the first launch was made before the records arrived, by the harness's wait and by the cursor archived after it.
+
+    The wait answers false also when it could not read the cursor, so false alone does not show that the records were late.
+    """
+    mark = load(first, "ingest-cursor.json")["caught_up_at"]
+    if fault.get("caught_at_first_launch") is not False or (mark and score.ts(mark) >= score.ts(settings["window_to"])):
+        unexercised.append("the control API was caught up at the first launch")
+
+
+def kept_streams(at, live, harness):
+    """Every stream the harness counted in flight had content, so a kept body without any is not the one the client had."""
+    served = sum(1 for a in at if a["served"])
+    if isinstance(live, int) and served < live:
+        harness.append("%d streams were in flight at the fault, and only %d kept bodies hold content" % (live, served))
+
+
 def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised, checks):
     """engine-cut and client-cancel: every stream the fault cut, its row, its line and the invoice's state."""
     # The facts are read only when present, so a run from before the harness recorded them scores as it did.
@@ -284,6 +294,7 @@ def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised
     grew = fault.get("streams_growing_at_fault")
     if isinstance(grew, int) and grew < settings["n"]:
         harness.append("%d of %d streams received tokens in the second before the fault" % (grew, settings["n"]))
+    kept_streams(at, live, harness)
     marked = sum(1 for a in at if a["done"])
     if isinstance(late, int) and late > marked:
         harness.append("%d stream(s) reached [DONE] after the fault by the harness's count, and the kept bodies hold %d"
@@ -358,12 +369,15 @@ def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercise
     """mixed-late: finished, cut and refused requests whose records reach the control API after billing first ran."""
     if fault.get("harness_error"):
         harness.append(str(fault["harness_error"]))
-    if fault.get("caught_at_first_launch") is not False:
-        unexercised.append("the control API was caught up at the first launch")
+    first = os.path.join(d, "first")
+    not_late(first, settings, fault, unexercised)
     n_cut = fault.get("cut_streams") or 0
     live = fault.get("streams_in_flight_at_fault")
     if not isinstance(live, int) or live < n_cut:
         harness.append("%s of %d streams were in flight when their client was killed" % (live, n_cut))
+    grew = fault.get("streams_growing_at_fault")
+    if not isinstance(grew, int) or grew < n_cut:
+        harness.append("%s of %d streams received tokens in the second before their client was killed" % (grew, n_cut))
     done = [a for a in at if a["complete"]]
     cut = [a for a in at if a["served"] and not a["ended"]]
     refused = [a for a in at if not a["served"] and (a["status"] or 0) >= 400]
@@ -371,7 +385,6 @@ def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercise
     got = (len(done), len(cut), len(refused))
     if not all(isinstance(v, int) and v > 0 for v in want) or got != want:
         harness.append("the client saw %d finished, %d cut and %d refused requests, and %s were sent" % (got + (want,)))
-    first = os.path.join(d, "first")
     rids = {a["rid"] for a in at}
     fj, finv = load(first, "job.json", {}) or {}, load(first, "invoice.json", {}) or {}
     early = sum(1 for r in load(first, "control-api-ledger.json", []) or [] if r["request_id"] in rids)
@@ -411,12 +424,24 @@ def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercise
                        "reconciliation %s, Job %s" % (len(cut), f["inv"].get("status"), f["final"], last_outcome(d), job))
 
 
-def score_cell(d):
-    settings = load(d, "settings.json")
+def record(d, doc):
+    if os.path.isdir(d):
+        with open(os.path.join(d, "cell-verdict.json"), "w") as fh:
+            json.dump(doc, fh, indent=1, sort_keys=True, default=str)
+    return doc
+
+
+def score_cell(d, paid=False):
+    """The cell's verdict; paid refuses the record of a harness that did not write everything a paid cell must have."""
     cell = os.path.basename(d.rstrip("/"))
+    missing = evidence.missing(d, paid)
+    if missing:
+        return record(d, {"cell": cell, "verdict": "NO_RESULT", "reasons": missing, "harness_errors": [], "not_exercised": [],
+                          "checks": {"evidence_missing": missing}})
+    settings = load(d, "settings.json")
     reasons, checks, unexercised, harness = [], {}, [], []
-    if not isinstance(settings, dict):
-        return {"cell": cell, "verdict": "FAIL", "reasons": ["settings.json is missing"], "checks": {}}
+    if evidence.older_harness(settings):
+        checks["older_harness"] = "it wrote no sent.* and no abort_outcome, and may lack %s" % ", ".join(evidence.LATER_FACTS)
     fault = load(d, "fault.json", {}) or {}
     job = load(d, "job.json", {}) or {}
     at = attempts(d, settings)
@@ -435,8 +460,7 @@ def score_cell(d):
         single(d, reasons, checks)
     elif cell == "ingest-lag":
         first = os.path.join(d, "first")
-        if fault.get("caught_at_first_launch") is not False:
-            unexercised.append("the control API was caught up at the first launch")
+        not_late(first, settings, fault, unexercised)
         fj = load(first, "job.json", {}) or {}
         finv = load(first, "invoice.json", {}) or {}
         checks["first_launch"] = {"job": fj, "final": finv.get("final"), "status": finv.get("status"),
@@ -515,6 +539,7 @@ def score_cell(d):
                           ("streams_growing_at_fault", "received tokens in the second before the gateway was killed")):
             if isinstance(fault.get(key), int) and fault[key] < settings["n"]:
                 harness.append("%d of %d streams %s" % (fault[key], settings["n"], what))
+        kept_streams(at, fault.get("streams_in_flight_at_fault"), harness)
         if fault.get("harness_error"):
             harness.append(str(fault["harness_error"]))
         ra, rb = fault.get("restarts_after"), fault.get("restarts_before")
@@ -532,15 +557,11 @@ def score_cell(d):
                 reasons.append("the window lost rows and its invoice is %s (OPEN required), final=%s, last "
                                "reconciliation %s, Job %s, with %d loss-row gaps over it"
                                % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(loss_gaps)))
-    else:
-        reasons.append("no expectation is registered for cell %s" % cell)
 
     verdict = "FAIL" if reasons else "HARNESS_ERROR" if harness else "NOT_EXERCISED" if unexercised else "PASS"
     doc = {"cell": cell, "verdict": verdict, "reasons": reasons, "harness_errors": harness, "not_exercised": unexercised,
            "checks": checks}
-    with open(os.path.join(d, "cell-verdict.json"), "w") as fh:
-        json.dump(doc, fh, indent=1, sort_keys=True, default=str)
-    return doc
+    return record(d, doc)
 
 
 def main(out):
@@ -549,10 +570,10 @@ def main(out):
     except OSError:
         cells = []
     docs = [score_cell(os.path.join(out, "cells", c)) for c in cells]
-    if not docs:
+    if any(d["verdict"] == "FAIL" for d in docs):
         verdict = "FAIL"
-    elif any(d["verdict"] == "FAIL" for d in docs):
-        verdict = "FAIL"
+    elif not docs or any(d["verdict"] == "NO_RESULT" for d in docs):
+        verdict = "NO_RESULT"
     elif any(d["verdict"] == "HARNESS_ERROR" for d in docs):
         verdict = "HARNESS_ERROR"
     elif all(d["verdict"] == "PASS" for d in docs):
@@ -611,17 +632,17 @@ def write_readme(out, verdict, docs):
 
 
 def no_result(doc):
-    """Whether a cell answered nothing: its fault missed, or the evidence its verdict needs was not kept.
+    """Whether a cell answered nothing: its fault missed, or its record lacks something evidence.py declares.
 
     A FAIL on whole evidence is a result, because it refutes the chain.
     One beside a missed fault is not, because the verdict names only the worse of the two and the fault was still not there.
     """
-    return bool(doc.get("harness_errors") or doc.get("not_exercised")) or bool(doc["checks"].get("evidence_missing", True))
+    return doc["verdict"] == "NO_RESULT" or bool(doc.get("harness_errors") or doc.get("not_exercised"))
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--cell":
-        one = score_cell(sys.argv[2])
+        one = score_cell(sys.argv[2], paid=True)
         print(json.dumps({k: one.get(k) for k in ("cell", "verdict", "reasons", "harness_errors", "not_exercised")}))
         sys.exit(3 if no_result(one) else 0)
     if len(sys.argv) != 2:

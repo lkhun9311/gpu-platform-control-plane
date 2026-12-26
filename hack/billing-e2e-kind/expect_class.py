@@ -9,9 +9,14 @@ Its rules come from the OpenAI stream format and from what vLLM v0.27.1 sends, n
 
 Its inputs are the client's:
   <i>.hdr     busybox wget -S: the status line and headers the client received, with the X-Request-Id it was given;
+              the shell makes it before wget starts, so an empty one is a request with no answer and none is a lost file;
   <i>.body    the response bytes the client received, whose events are the engine's own frames as the gateway passed them;
   sent.*      one line "<i> <request id>" for each request, written before it was sent, when the run's load wrote them;
+  exit.*      one line "<i> <wget's exit code>" for each request, written once wget had ended;
 and, when a second argument names it, the engine's log with --enable-log-requests --enable-log-outputs.
+
+A request that any of them names and whose other files are not there is refused with the name of the file and gets no class.
+An absent file would read as an answer that never came, which is a class of its own.
 
 The class of a request:
   refused   its client got an error status and no token: there is nothing to charge.
@@ -106,7 +111,7 @@ def engine_deltas(path):
 
 def expect(raw, engine_log=None):
     out_dir = os.path.join(raw, "out")
-    sent = {}
+    sent, ended = {}, set()
     names = sorted(os.listdir(out_dir))
     for name in names:
         if name.startswith("sent."):
@@ -114,8 +119,11 @@ def expect(raw, engine_log=None):
                 for line in fh:
                     i, rid = line.split()
                     sent[int(i)] = rid
-    # A request that left no file at all is known only from sent.*, and is still a request that has to have a class.
-    index = sorted({int(n.split(".")[0]) for n in names if re.fullmatch(r"\d+\.(hdr|body)", n)} | set(sent))
+        if name.startswith("exit."):
+            with open(os.path.join(out_dir, name)) as fh:
+                ended.update(int(line.split()[0]) for line in fh)
+    # A request whose own files were lost is known only from sent.* or exit.*, and is still one that was made.
+    index = sorted({int(n.split(".")[0]) for n in names if re.fullmatch(r"\d+\.(hdr|body)", n)} | set(sent) | ended)
     if not index:
         raise SystemExit("expect_class: %s holds no request" % out_dir)
     deltas = engine_deltas(engine_log) if engine_log else None
@@ -127,9 +135,15 @@ def expect(raw, engine_log=None):
                 return ""
             with open(p, encoding="utf-8", errors="replace", newline="") as fh:
                 return fh.read()
+        if i not in ended:
+            raise SystemExit("expect_class: request %d has no line in exit.*, so its client did not finish it" % i)
+        if "%d.hdr" % i not in names:
+            raise SystemExit("expect_class: %d.hdr is missing" % i)
         hdr = text("hdr")
         codes = re.findall(r"HTTP/1\.[01] (\d{3})", hdr)
         status = int(codes[-1]) if codes else None
+        if status == 200 and "%d.body" % i not in names:
+            raise SystemExit("expect_class: %d.body is missing and the request was answered 200" % i)
         given = re.findall(r"(?im)^\s*x-request-id:\s*(\S+)", hdr)
         rid = given[-1] if given else sent.get(i)
         if rid is None:

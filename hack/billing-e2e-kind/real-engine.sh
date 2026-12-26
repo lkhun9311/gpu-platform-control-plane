@@ -17,6 +17,7 @@
 #
 # Exit 0 when every planned run finished, every cell passed and compare_class.py agrees with every invoice.
 # Exit 3 when the plan stopped at a cell that is no result, or ran out of time; nothing after it was run.
+# Exit 3 also when compare_class.py or a run's own verdict says that the evidence of a finished cell is not there.
 # Exit 1 when every planned run finished and a cell or an invoice contradicts the registered claim.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -56,16 +57,21 @@ for i in $(seq 1 "$REPS"); do
   rc=0
   OUT=$d CELLS=$cells STOP_ON_NO_RESULT=1 bash hack/billing-e2e-kind.sh || rc=$?
   runs+=("$d")
-  # 0 is every cell PASS and 1 is a scored run with a FAIL, which is a result; a run that died left no verdict.
-  if [ "$rc" = 3 ] || [ ! -s "$d/verdict.json" ]; then
+  # A run is a result when its verdict is PASS or FAIL; one that died left none, and every other verdict answers nothing.
+  if [ "$rc" = 3 ] || ! grep -qE '"verdict": "(PASS|FAIL)"' "$d/verdict.json" 2>>"$BASE/driver.log"; then
     stop="run $i ended at a cell that is no result (exit $rc)"
     break
   fi
 done
 brc=0
 if [ ${#runs[@]} -gt 0 ]; then
-  python3 hack/billing-e2e-kind/compare_class.py --json "$BASE/classes.json" "${runs[@]}" >"$BASE/classes.txt" 2>&1 || brc=1
+  python3 hack/billing-e2e-kind/compare_class.py --json "$BASE/classes.json" "${runs[@]}" >"$BASE/classes.txt" 2>&1 || brc=$?
   cat "$BASE/classes.txt"
+  if [ "$brc" = 3 ]; then
+    stop=${stop:-"compare_class.py found a cell without its evidence"}
+  elif [ "$brc" != 0 ]; then
+    brc=1
+  fi
 fi
 for d in "${runs[@]}"; do
   grep -q '"verdict": "PASS"' "$d/verdict.json" 2>/dev/null || brc=1

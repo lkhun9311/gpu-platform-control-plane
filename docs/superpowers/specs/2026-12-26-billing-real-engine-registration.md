@@ -82,7 +82,8 @@ How the 10 sets end is reported and predicted by nothing: at the earlier rate of
 
 ## Decision
 
-Two programs judge every cell, and they share no code:
+`hack/billing-e2e-kind/evidence.py` first holds each cell's record against one list of what it must have.
+Then two programs judge the cell, and neither uses anything of the other:
 
 - `hack/billing-e2e-kind/score_cells.py` checks the cell's own rules on the platform's files;
 - `hack/billing-e2e-kind/expect_class.py` is given only the client's files and the engine's log, and decides each request's class. `hack/billing-e2e-kind/compare_class.py` holds that against the rows and the invoice and computes the money again.
@@ -96,7 +97,7 @@ A `FAIL` on whole evidence, or a cell that `DISAGREES`, refutes it and is publis
 - the gateway did not restart in place on the same ledger file, or no stream lost its record;
 - the records were not delivered a second time from the same file, or were not late;
 - the client did not see the requests it was to send;
-- a file its verdict needs is missing, or the harness died.
+- its record lacks a file, a snapshot, a planned request or a fact that `evidence.py` declares for it, or the harness died. That is checked before anything is scored, and what is missing is named.
 
 **Stop rules.**
 

@@ -50,6 +50,13 @@ No invoice was final with an unknown in it, and no request was billed a token it
 - An unknown that becomes exact: only `ingest-lag` had records arrive late, and all of them were counted.
 - How often each ending happens. The 21 sets of streams ended 17, 3 and 1 times in the three ways, all with the same Pod deletion on one engine.
 
+## Whether the record is whole
+
+`evidence.py` declares what each cell's record must hold and is asked before either program reads one.
+Nothing it declares is missing from the 49 cells.
+Two things did not exist in that harness and are not asked of this set: the list of requests written before each was sent, and whether tokens arrived in the second before the fault.
+That every planned request was sent rests here on the line the client wrote when each one ended.
+
 ## Files
 
 - `summary.md` and `summary.json`: `summarize_reps.py` after the present `score_cells.py`.

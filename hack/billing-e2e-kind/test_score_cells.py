@@ -11,6 +11,7 @@ import decimal
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evidence  # noqa: E402
 import score_cells  # noqa: E402
 
 D = decimal.Decimal
@@ -32,6 +34,16 @@ def dump(path, obj):
     text = re.sub(r'"@@([0-9.]+)@@"', r"\1", text)
     with open(path, "w") as f:
         f.write(text + "\n")
+
+
+INVOICE = "requests input_tokens output_tokens amount_usd_exact total_usd fx_rate_id total_krw".split()
+RECONCILIATION = ("billed_requests billed_input_tokens billed_output_tokens metered_requests metered_input_tokens "
+                  "metered_output_tokens").split()
+
+
+def gateway_record(seq):
+    return json.dumps({"seq": seq, "entryId": "g-%d" % seq, "requestId": "r-%d" % seq, "tenant": TENANT,
+                       "endedAt": "2026-12-12T10:01:00Z", "inputTokens": 1, "outputTokens": 1}) + "\n"
 
 
 class Cell:
@@ -49,9 +61,11 @@ class Cell:
         self.fault = {}
         self.job = {"succeeded": 1, "failed": 0}
         self.batch = []
+        self.caught_up_at = "2026-12-12T10:06:00+00:00"
         self.settings = {}  # over the settings every cell has
         self.first = None  # another Cell's files, saved as the state before the cell's second launch
         self.drop = []  # files removed after saving, as a run that failed to archive them would leave
+        self.old = False  # as a harness before 2026-12-26 wrote it: no sent.* and no abort_outcome
 
     def rid(self, i):
         return "%s-%d" % (self.prefix, i // 2 if self.dup else i)
@@ -80,6 +94,10 @@ class Cell:
         os.makedirs(raw)
         for i, (p, c, done, body, status) in enumerate(self.attempts):
             open(os.path.join(raw, "%d.hdr" % i), "w").write("  HTTP/1.1 %d X\n  X-Request-Id: %s\n" % (status, self.rid(i)))
+            if not self.old:
+                open(os.path.join(raw, "sent.%d" % i), "w").write("%d %s\n" % (i, self.rid(i)))
+            if status != 200:
+                continue
             if body is not None:
                 open(os.path.join(raw, "%d.body" % i), "w").write(body)
                 continue
@@ -93,11 +111,19 @@ class Cell:
             "window_from": FROM, "window_to": TO, "request_id_prefix": self.prefix, "price_version": 1,
             "stub_uri": "stub", "settle_after": "10s", "smoke_tries": 1, "caught_up_at_launch": True,
             "accept_not_caught_up": [], "cell": self.name, "target": "kind", "dup_pairs": self.dup, "max_tokens": 0,
-            **self.settings})
+            **({} if self.old else {"abort_outcome": "incomplete"}), **self.settings})
+        dump(os.path.join(d, "ingest-cursor.json"), {"source": "gateway", "ledger_id": "L", "last_seq": 9,
+                                                     "caught_up_at": self.caught_up_at})
+        dump(os.path.join(d, "fx.json"), {"id": 1, "krw_per_usd": D("1400.000000")})
+        for stem in ["gateway-records"] + ["gateway-records-before"] * (self.name == "gw-replaced"):
+            with open(os.path.join(d, stem + ".jsonl"), "w") as f:
+                f.write("".join(map(gateway_record, (3, 4, 5))))
+            dump(os.path.join(d, stem + "-file.json"), {"ledgerId": "L", "maxSeq": 5})
         dump(os.path.join(d, "control-api-ledger.json"), self.ctl)
         dump(os.path.join(d, "invoice-lines.json"), self.lines)
-        dump(os.path.join(d, "invoice.json"), self.inv)
-        dump(os.path.join(d, "reconciliations.json"), self.recs)
+        # Fields a case does not set are there and null, as an open invoice has them.
+        dump(os.path.join(d, "invoice.json"), self.inv and {**dict.fromkeys(INVOICE), **self.inv})
+        dump(os.path.join(d, "reconciliations.json"), [{**dict.fromkeys(RECONCILIATION), **r} for r in self.recs])
         dump(os.path.join(d, "ingest-gaps.json"), self.gaps)
         dump(os.path.join(d, "fault.json"), self.fault)
         dump(os.path.join(d, "job.json"), self.job)
@@ -133,7 +159,7 @@ def killed():
     c = Cell("gw-killed", 2)
     c.served(0, 10, 20, line=False)
     c.served(1, 10, 20)
-    c.fault = {"streams_with_content_at_fault": 2, "restarts_before": 0, "restarts_after": 1, "ledger_before": "L",
+    c.fault = {"streams_in_flight_at_fault": 2, "streams_growing_at_fault": 2, "streams_with_content_at_fault": 2, "restarts_before": 0, "restarts_after": 1, "ledger_before": "L",
                "ledger_after": "L"}
     c.gaps = [dict(GAP, gap_key="L:1")]
     c.inv, c.job, c.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
@@ -145,6 +171,7 @@ def cut(name="engine-cut", final=False, accuracy="estimated", cause="upstream_ab
     for i in range(2):
         c.served(i, 10, 20, done=done, outcome="completed" if done else "cut_short", accuracy=accuracy,
                  cut="" if done else cause)
+    c.fault = dict(IN_FLIGHT, streams_done_after_fault=2 if done else 0)
     if not final:
         c.inv, c.job, c.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
     return c
@@ -168,7 +195,8 @@ ABORTED = CHUNK + ('data: {"id":"x","object":"chat.completion.chunk","created":1
                    '"token_ids":null}]}\n\ndata: {"id":"x","object":"chat.completion.chunk","created":1,'
                    '"model":"Qwen/Qwen2.5-3B-Instruct","choices":[],"usage":{"prompt_tokens":30,"total_tokens":210,'
                    '"completion_tokens":180},"system_fingerprint":"vllm-0.27.1-dc9e5038"}\n\ndata: [DONE]\n\n')
-IN_FLIGHT = {"streams_in_flight_at_fault": 2, "streams_done_after_fault": 2}
+IN_FLIGHT = {"streams_with_content_at_fault": 2, "streams_in_flight_at_fault": 2, "streams_growing_at_fault": 2,
+             "streams_done_after_fault": 2}
 
 
 def errored(final=False, outcome="failed"):
@@ -188,7 +216,6 @@ def aborted(outcome="incomplete", tokens=(30, 180), accuracy="engine_final"):
     for i in range(2):
         c.served(i, *tokens, outcome=outcome, accuracy=accuracy, body=ABORTED)
     c.fault = dict(IN_FLIGHT)
-    c.settings = {"abort_outcome": "incomplete"}
     return c
 
 
@@ -212,12 +239,220 @@ def mixed(final=False):
     # No price table lists the model a refused caller asked for.
     c.ctl[2]["model"] = c.lines[2]["model"] = MODEL + "-not-served"
     c.fault = {"caught_at_first_launch": False, "cut_streams": 1, "finished_requests": 1, "refused_requests": 1,
-               "streams_in_flight_at_fault": 1}
+               "streams_in_flight_at_fault": 1, "streams_growing_at_fault": 1}
     if not final:
         c.inv, c.job, c.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
-    c.first = Cell("mixed-late", 3)
-    c.first.inv, c.first.job, c.first.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
+    c.first = before(c)
     return c
+
+
+def before(c):
+    """The state of c's first launch, made before the control API had read past the window."""
+    f = Cell(c.name, c.n)
+    f.caught_up_at = "2026-12-12T09:59:00+00:00"
+    f.inv, f.job, f.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
+    return f
+
+
+def plain(name):
+    """A cell of four finished requests, with the facts its fault leaves."""
+    c = Cell(name, 4)
+    for i in range(4):
+        c.served(i, 5, 20)
+    c.fault = {"api-restart": {"start_seq": 1, "cursor_at_kill": 3, "gateway_max_seq_after_load": 5, "how": "sigkill"},
+               "ingest-lag": {"caught_at_first_launch": False},
+               "batch-kill": {"killed_at": "STARTED 1 1", "how": "sigkill"}}.get(name, {})
+    if name in ("ingest-lag", "batch-kill"):
+        c.first = before(c)
+    return c
+
+
+# What each cell's record holds, spelled out here and not taken from evidence.py, so a line lost there is seen.
+FILES = ("settings.json job.json invoice.json invoice-lines.json reconciliations.json control-api-ledger.json ingest-cursor.json "
+         "ingest-gaps.json prices.json fx.json").split()
+OWN = ["fault.json", "gateway-records.jsonl", "gateway-records-file.json", "client-raw/out/1.hdr", "client-raw/out/1.body",
+       "client-raw/out/sent.1", "client-raw/out/exit.0"]
+TWICE = FILES + ["first/" + f for f in FILES]
+RECORDS = {
+    "baseline": FILES, "after-gap": FILES, "api-restart": FILES, "ingest-lag": TWICE,
+    "batch-kill": TWICE + ["batch.json", "first/batch.json"], "dup-id": FILES, "engine-cut": FILES, "client-cancel": FILES,
+    "redelivery": FILES, "mixed-late": TWICE, "gw-killed": FILES,
+    "gw-replaced": FILES + ["gateway-records-before.jsonl", "gateway-records-before-file.json"]}
+
+
+def whole(name):
+    made = {"dup-id": dup, "engine-cut": cut, "redelivery": redelivered, "mixed-late": mixed, "gw-killed": killed,
+            "gw-replaced": replaced, "client-cancel": lambda: cut("client-cancel", cause="client_cancelled")}
+    return made[name]() if name in made else plain(name)
+
+
+class EvidenceTest(unittest.TestCase):
+    """Whatever a cell's record lacks makes the cell no result by name, before a scorer can read it as an answer."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def fresh(self, c):
+        shutil.rmtree(self.root)
+        return c.save(self.root)
+
+    def assertNoResult(self, d, text):
+        doc = score_cells.score_cell(d)
+        self.assertEqual(doc["verdict"], "NO_RESULT", (d, text))
+        self.assertIn(text, " ".join(doc["reasons"]))
+        self.assertTrue(score_cells.no_result(doc))
+        self.assertEqual(json.load(open(os.path.join(d, "cell-verdict.json")))["verdict"], "NO_RESULT")
+
+    def test_every_cell_has_a_declared_record_and_a_whole_one_passes_the_check(self):
+        self.assertEqual(set(RECORDS), set(evidence.FACTS))
+        for name in RECORDS:
+            self.assertEqual(evidence.missing(self.fresh(whole(name)), paid=True), [], name)
+
+    def test_each_file_of_each_cell_is_needed_whole(self):
+        for name, files in RECORDS.items():
+            for f in files + OWN:
+                d = self.fresh(whole(name))
+                os.remove(os.path.join(d, f))
+                said = f if not f.startswith("client-raw/") else re.sub(r"\d+(?=\.(hdr|body))", "<i>", re.sub(r"(sent|exit)\.\d", r"\1.*", f))
+                self.assertNoResult(d, said + ":")
+                if f.startswith("client-raw/"):
+                    continue
+                for text in ("", "\n", '[{"a": 1'):
+                    with open(os.path.join(d, f), "w") as fh:
+                        fh.write(text)
+                    self.assertNoResult(d, f + ":")
+
+    def test_each_fact_of_each_fault_is_needed(self):
+        for name in RECORDS:
+            for key in whole(name).fault:
+                c = whole(name)
+                if key in ("ledger_before", "ledger_after"):
+                    c.fault[key] = 7
+                else:
+                    c.fault[key] = "7" if not isinstance(c.fault[key], str) else None
+                self.assertNoResult(self.fresh(c), "fault.json: %s is" % key)
+                del c.fault[key]
+                self.assertNoResult(self.fresh(c), "fault.json: %s is not recorded" % key)
+
+    def test_a_request_never_sent_is_no_result_and_stops_a_paid_run(self):
+        # A baseline whose second worker died: its requests left nothing, and every record of the others is right.
+        c = plain("baseline")
+        d = self.fresh(c)
+        raw = os.path.join(d, "client-raw", "out")
+        for i in (1, 3):
+            for f in ("%d.hdr" % i, "%d.body" % i, "sent.%d" % i):
+                os.remove(os.path.join(raw, f))
+        with open(os.path.join(raw, "exit.0"), "w") as fh:
+            fh.write("0 0\n2 0\n")
+        self.assertNoResult(d, "sent.*: 2 of 4 planned requests without theirs (1, 3)")
+        p = subprocess.run([sys.executable, score_cells.__file__, "--cell", d], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+
+    def test_a_request_sent_under_another_id_or_twice_is_not_the_planned_one(self):
+        for text in ("1 other\n", "1 rid-baseline-1\n1 rid-baseline-1\n", "1\n"):
+            d = self.fresh(plain("baseline"))
+            with open(os.path.join(d, "client-raw", "out", "sent.1"), "w") as fh:
+                fh.write(text)
+            self.assertNoResult(d, "client-raw/out/sent.")
+        d = self.fresh(plain("baseline"))
+        with open(os.path.join(d, "client-raw", "out", "exit.0"), "a") as fh:
+            fh.write("4")
+        self.assertNoResult(d, "client-raw/out/exit.0: a line that is not whole")
+
+    def test_a_cell_without_its_clients_files_is_no_result(self):
+        d = self.fresh(plain("baseline"))
+        shutil.rmtree(os.path.join(d, "client-raw"))
+        self.assertNoResult(d, "client-raw/out: missing")
+
+    def test_a_whole_answer_with_empty_headers_was_not_kept_whole(self):
+        d = self.fresh(plain("baseline"))
+        open(os.path.join(d, "client-raw", "out", "1.hdr"), "w").close()
+        self.assertNoResult(d, "<i>.hdr: 1 of 4")
+
+    def test_a_request_that_got_no_answer_is_evidence(self):
+        d = self.fresh(plain("baseline"))
+        raw = os.path.join(d, "client-raw", "out")
+        open(os.path.join(raw, "1.hdr"), "w").close()
+        os.remove(os.path.join(raw, "1.body"))
+        with open(os.path.join(raw, "exit.0"), "w") as fh:
+            fh.write("0 0\n1 1\n2 0\n3 0\n")
+        self.assertEqual(evidence.missing(d), [])
+        self.assertEqual(score_cells.score_cell(d)["verdict"], "FAIL")
+
+    def test_a_late_window_without_its_first_ledger_proves_no_lateness(self):
+        # The first snapshot alone shows that no record had arrived, so its loss may not read as an empty ledger.
+        for text in (None, "", "{}", "null", '[{"entry_id": "e"}]'):
+            d = self.fresh(mixed())
+            p = os.path.join(d, "first", "control-api-ledger.json")
+            os.remove(p)
+            if text is not None:
+                with open(p, "w") as fh:
+                    fh.write(text)
+            self.assertNoResult(d, "first/control-api-ledger.json")
+
+    def test_a_first_snapshot_of_another_window_is_not_this_cells(self):
+        c = mixed()
+        c.first.settings = {"window_from": "2026-12-12T09:00:00Z"}
+        self.assertNoResult(self.fresh(c), "first/settings.json: another window_from")
+
+    def test_records_of_the_gateway_with_a_hole_or_no_end_are_not_whole(self):
+        r3, r4, r5 = map(gateway_record, (3, 4, 5))
+        for text in (r3 + r5, r3 + r4, r3 + r4 + r5[:20], r3 + r4 + '{"seq": 5}\n', ""):
+            d = self.fresh(plain("baseline"))
+            with open(os.path.join(d, "gateway-records.jsonl"), "w") as fh:
+                fh.write(text)
+            self.assertNoResult(d, "gateway-records.jsonl:")
+
+    def test_a_job_whose_end_was_not_read_and_a_table_without_a_price_are_no_result(self):
+        c = plain("baseline")
+        c.job = {"succeeded": 0, "failed": 0}
+        self.assertNoResult(self.fresh(c), "job.json: no end of the Job")
+        d = self.fresh(plain("baseline"))
+        dump(os.path.join(d, "prices.json"), [])
+        self.assertNoResult(d, "prices.json: no price")
+
+    def test_a_cell_of_another_name_or_with_no_number_of_requests_is_no_result(self):
+        for change, text in (({"cell": "after-gap"}, "of the cell after-gap"), ({"n": 0}, "no number"), ({"n": True}, "no number")):
+            c = plain("baseline")
+            c.settings = change
+            self.assertNoResult(self.fresh(c), text)
+        self.assertNoResult(self.fresh(Cell("unheard-of", 1)), "no evidence is declared")
+
+    def test_an_older_record_is_read_and_said_to_be_one_and_a_paid_run_is_refused_it(self):
+        c = cut()
+        c.old = True
+        c.fault = {"streams_with_content_at_fault": 2}
+        d = self.fresh(c)
+        doc = score_cells.score_cell(d)
+        self.assertEqual(doc["verdict"], "PASS", doc["reasons"])
+        self.assertIn("older_harness", doc["checks"])
+        self.assertEqual(score_cells.score_cell(d, paid=True)["verdict"], "NO_RESULT")
+        self.assertIn("no abort_outcome", " ".join(evidence.missing(d, paid=True)))
+        p = subprocess.run([sys.executable, score_cells.__file__, "--cell", d], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        # What it did record has to be readable all the same.
+        c.fault["streams_in_flight_at_fault"] = None
+        self.assertNoResult(self.fresh(c), "streams_in_flight_at_fault is null")
+        lag = plain("ingest-lag")
+        lag.old, lag.fault = True, {}
+        self.assertNoResult(self.fresh(lag), "caught_at_first_launch is not recorded")
+
+    def test_a_fault_that_was_not_injected_has_no_after(self):
+        c = cut()
+        c.fault["harness_error"] = "it was not injected"
+        del c.fault["streams_done_after_fault"]
+        self.assertEqual(evidence.missing(self.fresh(c)), [])
+
+    def test_a_run_with_no_cell_or_one_that_is_no_result_is_no_result(self):
+        self.assertEqual(score_cells.main(self.root), 1)
+        self.assertEqual(json.load(open(os.path.join(self.root, "verdict.json")))["verdict"], "NO_RESULT")
+        with open(os.path.join(self.root, "cells.txt"), "w") as fh:
+            fh.write("engine-cut\nbaseline\n")
+        cut().save(self.root)
+        self.assertEqual(score_cells.main(self.root), 1)
+        got = json.load(open(os.path.join(self.root, "verdict.json")))
+        self.assertEqual(got, {"verdict": "NO_RESULT", "cells": {"engine-cut": "PASS", "baseline": "NO_RESULT"}})
 
 
 class ScoreCellsTest(unittest.TestCase):
@@ -260,7 +495,7 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_an_aborted_stream_of_an_older_gateway_is_noted_and_not_failed(self):
         c = aborted(outcome="completed")
-        c.settings = {}
+        c.old = True
         with tempfile.TemporaryDirectory() as root:
             doc = score_cells.score_cell(c.save(root))
         self.assertEqual(doc["verdict"], "PASS", doc["reasons"])
@@ -293,8 +528,7 @@ class ScoreCellsTest(unittest.TestCase):
 
     @mock.patch.object(score_cells, "single", lambda *a: None)
     def test_a_second_delivery_that_did_not_happen_is_not_exercised(self):
-        for change in ({"cursor_after": 13}, {"cursor_put_back_to": 11}, {"ledger_after": "M"}, {"resets_after": 1},
-                       {"cursor_put_back_to": None}):
+        for change in ({"cursor_after": 13}, {"cursor_put_back_to": 11}, {"ledger_after": "M"}, {"resets_after": 1}):
             c = redelivered()
             c.fault.update(change)
             self.assertVerdict(c, "NOT_EXERCISED", "delivered a second time")
@@ -346,6 +580,26 @@ class ScoreCellsTest(unittest.TestCase):
         c.first.ctl = [dict(c.ctl[0])]
         self.assertVerdict(c, "NOT_EXERCISED", "had reached the control API")
 
+    @mock.patch.object(score_cells, "single", lambda *a: None)
+    def test_a_first_launch_whose_own_cursor_was_past_the_window_was_not_late(self):
+        # The harness's wait also answers false when it could not read the cursor.
+        for c in (plain("ingest-lag"), mixed()):
+            self.assertVerdict(c, "PASS")
+            c.first.caught_up_at = TO
+            self.assertVerdict(c, "NOT_EXERCISED", "caught up at the first launch")
+            c.first.caught_up_at = None
+            self.assertVerdict(c, "PASS")
+
+    def test_late_streams_that_stood_still_when_cut_are_a_harness_error(self):
+        c = mixed()
+        c.fault["streams_growing_at_fault"] = 0
+        self.assertVerdict(c, "HARNESS_ERROR", "0 of 1 streams received tokens")
+
+    def test_a_stream_in_flight_whose_kept_body_has_no_content_is_a_harness_error(self):
+        for c in (cut(), killed()):
+            c.attempts[0] = c.attempts[0][:3] + ("", 200)
+            self.assertVerdict(c, "HARNESS_ERROR", "only 1 kept bodies hold content")
+
     def test_a_first_launch_that_finalized_fails(self):
         c = mixed()
         c.first.inv = {"status": "RECONCILED", "final": True}
@@ -358,7 +612,7 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_a_paid_run_stops_at_no_result_and_not_at_a_failure(self):
         silent, lacking = cut(), cut()
-        silent.fault = {"streams_in_flight_at_fault": 1}
+        silent.fault["streams_in_flight_at_fault"] = 1
         lacking.drop = ["prices.json"]
         # A missed fault that also leaves the invoice in the wrong state scores FAIL, and the fault was missed all the same.
         both = mixed(final=True)
@@ -386,7 +640,7 @@ class ScoreCellsTest(unittest.TestCase):
     def test_no_invoice_at_all_is_not_the_completeness_guard(self):
         # Billing failing before it opens the invoice also leaves nothing final, and that is not the guard working.
         c = replaced()
-        c.inv, c.lines, c.recs = {}, [], []
+        c.inv, c.lines, c.recs = None, [], []
         self.assertVerdict(c, "FAIL", "OPEN")
 
     def test_witnesses_already_copied_mean_the_fault_was_not_exercised(self):
@@ -399,7 +653,7 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_a_killed_gateway_with_no_invoice_fails(self):
         c = killed()
-        c.inv, c.lines, c.recs = {}, [], []
+        c.inv, c.lines, c.recs = None, [], []
         self.assertVerdict(c, "FAIL", "OPEN")
 
     def test_a_killed_gateway_with_no_loss_row_fails(self):
@@ -426,38 +680,35 @@ class ScoreCellsTest(unittest.TestCase):
         self.assertVerdict(c, "FAIL", "not cut_short")
 
     def test_streams_that_finished_were_not_cut(self):
-        self.assertVerdict(cut(done=True, accuracy="engine_final", final=True), "NOT_EXERCISED")
+        c = cut(done=True, accuracy="engine_final", final=True)
+        c.old, c.fault = True, {"streams_with_content_at_fault": 2}
+        self.assertVerdict(c, "NOT_EXERCISED")
 
     def test_a_fault_due_after_the_streams_finished_is_a_harness_error(self):
         # The EKS run of 2026-12-13: every stream had ended with [DONE] when the fault was due.
         c = cut(done=True, accuracy="engine_final", final=True)
-        c.fault = {"streams_in_flight_at_fault": 0, "harness_error": "only 0 of 2 streams were in flight"}
+        c.fault.update(streams_in_flight_at_fault=0, harness_error="only 0 of 2 streams were in flight")
         self.assertVerdict(c, "HARNESS_ERROR", "only 0 of 2 streams were in flight")
 
     def test_fewer_streams_in_flight_than_requested_is_a_harness_error_without_the_harness_saying_so(self):
         c = cut(done=True, accuracy="engine_final", final=True)
-        c.fault = {"streams_in_flight_at_fault": 1}
+        c.fault["streams_in_flight_at_fault"] = 1
         self.assertVerdict(c, "HARNESS_ERROR", "1 of 2")
 
     def test_a_stream_that_finished_after_the_fault_is_a_harness_error(self):
         # A fault that left a stream time to reach [DONE], as a grace period longer than the stream would.
         c = cut()
-        c.fault = {"streams_in_flight_at_fault": 2, "streams_done_after_fault": 1}
+        c.fault["streams_done_after_fault"] = 1
         self.assertVerdict(c, "HARNESS_ERROR", "1 stream")
-
-    def test_a_timely_fault_scores_as_before(self):
-        c = cut()
-        c.fault = {"streams_in_flight_at_fault": 2, "streams_done_after_fault": 0}
-        self.assertVerdict(c, "PASS")
 
     def test_a_harness_error_does_not_hide_a_billing_failure(self):
         c = cut(final=True)
-        c.fault = {"streams_in_flight_at_fault": 1}
+        c.fault["streams_in_flight_at_fault"] = 1
         self.assertVerdict(c, "FAIL", "carry no engine count")
 
     def test_a_run_with_a_harness_error_is_not_incomplete(self):
         bad = cut(name="client-cancel", cause="client_cancelled", done=True, accuracy="engine_final", final=True)
-        bad.fault = {"streams_in_flight_at_fault": 0}
+        bad.fault["streams_in_flight_at_fault"] = 0
         with tempfile.TemporaryDirectory() as root:
             cut().save(root)
             bad.save(root)
@@ -480,16 +731,6 @@ class ScoreCellsTest(unittest.TestCase):
         c = dup()
         c.lines[0]["output_usd"] += D("0.000000000001")
         self.assertVerdict(c, "FAIL", "I5")
-
-    def test_a_cell_without_its_gap_record_fails(self):
-        c = dup()
-        c.drop = ["ingest-gaps.json"]
-        self.assertVerdict(c, "FAIL", "ingest-gaps.json")
-
-    def test_a_cell_without_its_invoice_fails(self):
-        c = cut(accuracy="engine_partial", final=True)
-        c.drop = ["invoice.json"]
-        self.assertVerdict(c, "FAIL", "invoice.json")
 
     def test_two_requests_with_one_id_are_two_charges(self):
         self.assertVerdict(dup(), "PASS")

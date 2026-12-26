@@ -27,6 +27,8 @@ echo "$r stop=$STOP_ON_NO_RESULT cells=$CELLS" >>"$CALLS"
 case $r in
   "${NO_RESULT:-}") printf '{"verdict": "HARNESS_ERROR"}' >"$OUT/verdict.json"; exit 3 ;;
   "${DIES:-}") exit 1 ;;
+  "${MISSED_AND_FAILED:-}") printf '{"verdict": "FAIL"}' >"$OUT/verdict.json"; exit 3 ;;
+  "${UNANSWERED:-}") printf '{"verdict": "NO_RESULT", "cells": {"engine-cut": "PASS"}}' >"$OUT/verdict.json"; exit 1 ;;
   "${FAILS:-}") printf '{"verdict": "FAIL"}' >"$OUT/verdict.json"; exit 1 ;;
 esac
 printf '{"verdict": "PASS"}' >"$OUT/verdict.json"
@@ -60,7 +62,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(calls[3:], ["run-%02d stop=1 cells=engine-cut" % i for i in range(4, 11)])
 
     def test_nothing_runs_after_a_cell_that_is_no_result(self):
-        for how in ("NO_RESULT", "DIES"):
+        for how in ("NO_RESULT", "DIES", "UNANSWERED", "MISSED_AND_FAILED"):
             rc, calls, state = self.go(**{how: "run-02"})
             self.assertEqual((rc, len(calls)), (3, 2), state)
             self.assertIn("set=NO RESULT", state)
@@ -74,6 +76,11 @@ class DriverTest(unittest.TestCase):
         rc, calls, state = self.go(compare_rc=1)
         self.assertEqual((rc, len(calls)), (1, 10))
         self.assertIn("set=FAIL", state)
+
+    def test_a_comparison_without_its_evidence_is_no_result(self):
+        rc, calls, state = self.go(compare_rc=3)
+        self.assertEqual((rc, len(calls)), (3, 10), state)
+        self.assertIn("set=NO RESULT", state)
 
     def test_a_run_that_may_not_fit_is_not_started(self):
         rc, calls, state = self.go(BUDGET_S="2399")

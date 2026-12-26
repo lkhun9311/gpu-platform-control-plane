@@ -780,7 +780,8 @@ job_record() {
 archive() {
   local d=${1:-$CD} W="tenant_id = '$TENANT' AND window_from = TIMESTAMPTZ '$FROM' AND window_to = TIMESTAMPTZ '$TO'"
   mkdir -p "$d"
-  bpsql "SELECT row_to_json(i) FROM invoices i WHERE $W" >"$d/invoice.json" 2>>"$LOG" || die "read the invoice"
+  # No invoice is written as null, so that an empty file can only mean that the answer was lost.
+  bpsql "SELECT coalesce((SELECT row_to_json(i) FROM invoices i WHERE $W), 'null')" >"$d/invoice.json" 2>>"$LOG" || die "read the invoice"
   bpsql "SELECT coalesce(json_agg(l ORDER BY entry_id), '[]') FROM invoice_lines l WHERE $W" >"$d/invoice-lines.json" 2>>"$LOG" || die "read the lines"
   bpsql "SELECT coalesce(json_agg(r ORDER BY id), '[]') FROM invoice_reconciliations r WHERE $W" >"$d/reconciliations.json" 2>>"$LOG" || die "read the reconciliations"
   bpsql "SELECT coalesce(json_agg(p), '[]') FROM token_prices p" >"$d/prices.json" 2>>"$LOG" || die "read the prices"
@@ -861,7 +862,8 @@ for cell in $CELLS; do
     ;;
   api-restart)
     cell_open api-restart 300 8 "$MODEL" 0 0
-    start=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || start=0
+    # A cursor that could not be read stays unread: zero would put every later cursor inside this cell's rows.
+    start=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || start=""
     load &
     lp=$!
     at=""
@@ -869,7 +871,7 @@ for cell in $CELLS; do
     # cursor stops inside them.
     for _ in $(seq 1 600); do
       cur=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || cur=""
-      if [[ $cur =~ ^[0-9]+$ ]] && [ "$cur" -ge $(( start + 40 )) ] && kill -0 "$lp" 2>/dev/null; then at=$cur; break; fi
+      if [[ $start =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]] && [ "$cur" -ge $(( start + 40 )) ] && kill -0 "$lp" 2>/dev/null; then at=$cur; break; fi
       kill -0 "$lp" 2>/dev/null || break
       sleep 0.3
     done
@@ -879,7 +881,7 @@ for cell in $CELLS; do
     log "api-restart: cursor $start before the load, $at at the kill of $pod ($how)"
     wait "$lp"
     end_seq=$(ledger_page 0 | jq -r .maxSeq)
-    fact start_seq "${start:-0}"
+    fact start_seq "${start:-null}"
     fact cursor_at_kill "${at:-null}"
     fact killed_pod "\"$pod\""
     fact how "\"${how:-none}\""

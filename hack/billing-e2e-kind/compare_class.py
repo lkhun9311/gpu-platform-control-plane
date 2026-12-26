@@ -22,7 +22,10 @@ A cell AGREES when all of these hold:
 A cell whose fault destroys records that were proven (gw-replaced) may lose exact requests, but only on an invoice that is
 not final; it then reads WEAKER, which is the safe direction, and never AGREES.
 Anything else is DISAGREES.
-Exit 0 when no cell disagrees and only gw-replaced is weaker, 1 otherwise.
+
+A cell is NO_RESULT, and nothing in it is compared, when its record lacks something evidence.py declares or expect_class.py
+refuses the client's files, because a missing ledger would agree with every unknown.
+Exit 1 when a cell disagrees; otherwise 3 when a cell is no result or a run holds no cell; otherwise 0.
 """
 import collections
 import decimal
@@ -33,6 +36,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import evidence  # noqa: E402  what a cell's record must hold before it is compared
+
 D = decimal.Decimal
 # The one fault that throws away records the control API had not read, so a proven count can be gone for good.
 MAY_LOSE = ("gw-replaced",)
@@ -57,6 +63,10 @@ def platform_class(row):
     return "unknown"
 
 
+class NoResult(Exception):
+    """The client's own files do not say what became of every request."""
+
+
 def expected(cell):
     argv = [sys.executable, "-I", os.path.join(HERE, "expect_class.py"), os.path.join(cell, "client-raw")]
     log = os.path.join(cell, "engine.log")
@@ -64,20 +74,27 @@ def expected(cell):
         argv.append(log)
     p = subprocess.run(argv, capture_output=True, text=True)
     if p.returncode != 0:
-        raise SystemExit("%s: %s" % (cell, p.stderr.strip()))
+        raise NoResult(p.stderr.strip())
     return json.loads(p.stdout)
 
 
 def compare(cell):
-    want = expected(cell)
+    name = os.path.basename(cell.rstrip("/"))
+    missing, want = evidence.missing(cell), None
+    if not missing:
+        try:
+            want = expected(cell)
+        except NoResult as e:
+            missing = [str(e)]
+    if missing:
+        return {"cell": name, "verdict": "NO_RESULT", "problems": missing, "expected": {}, "endings": {}, "pairs": {}, "lost": 0,
+                "final": None, "amount_proven": None, "amount_billed": None}
     settings = load(cell, "settings.json")
     rows, lines = load(cell, "control-api-ledger.json") or [], load(cell, "invoice-lines.json") or []
-    invoice, gaps = load(cell, "invoice.json") or {}, load(cell, "ingest-gaps.json")
+    invoice, gaps = load(cell, "invoice.json") or {}, load(cell, "ingest-gaps.json") or []
     price = {p["model"]: p for p in load(cell, "prices.json") if p["version"] == settings["price_version"]}
-    name, final = os.path.basename(cell.rstrip("/")), invoice.get("final") is True
+    final = invoice.get("final") is True
     problems, lost, pairs = [], [], collections.Counter()
-    if gaps is None:
-        problems.append("no gap record, so a missing record could not be told from none")
     if len(want["requests"]) != settings["n"]:
         problems.append("the client's files hold %d requests and %d were to be sent" % (len(want["requests"]), settings["n"]))
     lines_of = collections.defaultdict(list)
@@ -131,7 +148,7 @@ def compare(cell):
         problems.append("A5 the invoice is final with %d unknown and %d lost requests" % (unknown, len(lost)))
     if final and not unknown and not lost and D(invoice["amount_usd_exact"]) != amount:
         problems.append("A5 the invoice's amount is %s and the records prove %s" % (invoice["amount_usd_exact"], amount))
-    over = [g for g in gaps or [] if overlaps(g, settings)]
+    over = [g for g in gaps if overlaps(g, settings)]
     if not final and not unknown and not lost and not over:
         problems.append("A6 every request is proven and the invoice is %s" % invoice.get("status"))
     if lost and name not in MAY_LOSE:
@@ -158,16 +175,17 @@ def main(argv):
         out, argv = argv[1], argv[2:]
     if not argv:
         sys.exit("usage: compare_class.py [--json FILE] <run directory>...")
-    docs, bad = [], 0
+    docs, bad, none = [], 0, 0
     for run in argv:
         cells = sorted(glob.glob(os.path.join(run, "cells", "*", "")))
         if not cells:
             print("%s holds no cell" % run)
-            bad += 1
+            none += 1
         for cell in cells:
             doc = dict(compare(cell), run=os.path.basename(run.rstrip("/")))
             docs.append(doc)
             bad += doc["verdict"] == "DISAGREES"
+            none += doc["verdict"] == "NO_RESULT"
             print("%-10s %-14s %-9s final=%-5s %s" % (doc["run"], doc["cell"], doc["verdict"], doc["final"],
                                                      ", ".join("%s %d" % kv for kv in doc["pairs"].items())))
             for p in doc["problems"][:5]:
@@ -181,7 +199,7 @@ def main(argv):
         with open(out, "w") as fh:
             json.dump({"cells": docs, "requests": dict(total)}, fh, indent=1, sort_keys=True)
             fh.write("\n")
-    return 1 if bad else 0
+    return 1 if bad else 3 if none else 0
 
 
 if __name__ == "__main__":
