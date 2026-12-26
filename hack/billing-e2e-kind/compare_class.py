@@ -17,7 +17,7 @@ A cell AGREES when all of these hold:
   A3  every request the records leave unknown is unknown or missing in the platform, and billed no token;
   A4  every refused request is refused or free, and billed no token;
   A5  the invoice is final only if every request is exact or refused, and then its amount is the expected counts at the
-      seeded price, computed here;
+      seeded price, computed here; otherwise it exists and is OPEN;
   A6  the invoice is final if every request is exact or refused and no recorded gap touches its window;
   A7  every line belongs to a row, and that row to a request the client sent.
       In gw-replaced and gw-killed the harness itself asks the restarted gateway for an answer until one comes, inside the
@@ -165,6 +165,9 @@ def compare(cell):
     unknown = want["classes"].get("unknown", 0)
     if final and (unknown or lost):
         problems.append("A5 the invoice is final with %d unknown and %d lost requests" % (unknown, len(lost)))
+    # Without an invoice nothing is final either, and nobody would come back to the requests it was to hold open.
+    if (unknown or lost) and invoice.get("status") != "OPEN":
+        problems.append("A5 %d unknown and %d lost requests need an open invoice and it is %s" % (unknown, len(lost), invoice.get("status")))
     billed_usd = invoice.get("amount_usd_exact")
     if final and not unknown and not lost and (billed_usd is None or D(billed_usd) != amount):
         problems.append("A5 the invoice's amount is %s and the records prove %s" % (billed_usd, amount))

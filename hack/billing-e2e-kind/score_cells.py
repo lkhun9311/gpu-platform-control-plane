@@ -29,7 +29,7 @@ Registered expectations per cell:
   dup-id         final RECONCILED; per shared request id, the token pairs of the client's attempts equal those of the
                  invoice lines, two lines per id, so two served requests are two charges and never one or three.
   api-restart    score.py PASS; exercised only when the control API was killed with its cursor inside the cell's rows.
-  ingest-lag     first launch, made while the control API could not read the gateway: Job failed, invoice not final,
+  ingest-lag     first launch, made while the control API could not read the gateway: Job failed, invoice OPEN,
                  an INCOMPLETE reconciliation; second launch with the same parameters: score.py PASS.
                  Exercised only when the control API was not caught up at the first launch, by the harness's wait and by the
                  cursor archived after it.
@@ -45,7 +45,7 @@ Registered expectations per cell:
                    an engine error event  failed, engine-cut only;
                    finish_reason abort    incomplete, engine-cut only; completed in a run whose settings.json names no
                                           abort_outcome, whose gateway had no other word for it, and that is noted.
-                 A cut the client saw no final count for keeps the invoice not final with an INCOMPLETE reconciliation.
+                 A cut the client saw no final count for keeps the invoice OPEN with an INCOMPLETE reconciliation.
                  One the engine still counted is billed for exactly that count.
                  A cell whose every cut was counted finalizes, and so may a running count (engine_partial), which is
                  priced as the lower bound it is.
@@ -55,7 +55,7 @@ Registered expectations per cell:
                  no money.
   mixed-late     exercised only when the control API was not caught up at the first launch and every long stream was in
                  flight when its client was killed; first launch: Job failed, no line for any request of the cell,
-                 invoice not final, INCOMPLETE; second launch, once the records arrived: every finished request billed at
+                 invoice OPEN, INCOMPLETE; second launch, once the records arrived: every finished request billed at
                  the client's own count, every cut one still without a count and billed nothing, every refused one free,
                  and the invoice OPEN with an INCOMPLETE reconciliation, because arriving late proves no count.
   gw-replaced    exercised only when the witnesses were in the gateway's file, not in the control API, and the file was
@@ -253,12 +253,14 @@ def last_outcome(d):
     return recs[-1].get("outcome") if recs else None
 
 
-def held_open(f, d):
-    """The completeness guard ran: the invoice exists, is OPEN and not final, and billing recorded it INCOMPLETE.
+def held_open(d):
+    """The completeness guard ran: the invoice exists, is OPEN and not final, billing recorded it INCOMPLETE and its Job failed.
 
     A run where billing failed before opening the invoice also leaves nothing final, so not final alone shows nothing.
+    Every cell that expects an open invoice asks here, for its last launch or its first, so none of them can ask for less.
     """
-    return f["inv"].get("status") == "OPEN" and not f["final"] and last_outcome(d) == "INCOMPLETE"
+    inv, job = load(d, "invoice.json", {}) or {}, load(d, "job.json", {}) or {}
+    return inv.get("status") == "OPEN" and inv.get("final") is not True and last_outcome(d) == "INCOMPLETE" and job.get("failed") == 1
 
 
 def ending(a):
@@ -386,9 +388,9 @@ def cut_cell(cell, d, settings, fault, job, at, f, reasons, harness, unexercised
     if problems:
         reasons.append("cut streams were not recorded as cut: " + "; ".join(problems[:5]))
     if uncounted_cut:
-        if f["final"] or job.get("failed") != 1 or last_outcome(d) != "INCOMPLETE":
-            reasons.append("%d cut rows carry no engine count, and the invoice is final=%s with Job %s and last "
-                           "reconciliation %s" % (uncounted_cut, f["final"], job, last_outcome(d)))
+        if not held_open(d):
+            reasons.append("%d cut rows carry no engine count, and the invoice is %s (OPEN required), final=%s with Job %s and last "
+                           "reconciliation %s" % (uncounted_cut, f["inv"].get("status"), f["final"], job, last_outcome(d)))
     elif targets and not problems and not f["over"] and not (f["final"] and job.get("succeeded") == 1):
         reasons.append("every cut stream was counted and nothing is missing, and the invoice is final=%s with Job %s"
                        % (f["final"], job))
@@ -422,8 +424,7 @@ def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercise
                               "last_reconciliation": last_outcome(first), "records_arrived": early}
     if early:
         unexercised.append("%d of the cell's records had reached the control API before the first launch" % early)
-    if fj.get("failed") != 1 or finv.get("status") != "OPEN" or finv.get("final") is True \
-            or last_outcome(first) != "INCOMPLETE":
+    if not held_open(first):
         reasons.append("the launch before the records arrived did not fail with the invoice OPEN and an INCOMPLETE "
                        "reconciliation: %s" % json.dumps(checks["first_launch"]))
     rows, lines = collections.defaultdict(list), {l["entry_id"]: l for l in f["lines"]}
@@ -449,8 +450,8 @@ def mixed_late_cell(d, settings, fault, job, at, f, reasons, harness, unexercise
     checks["mixed"] = {"finished": len(done), "cut": len(cut), "refused": len(refused), "problems": problems[:10]}
     if problems:
         reasons.append("late records were not billed as what they prove: " + "; ".join(problems[:5]))
-    if cut and (not held_open(f, d) or job.get("failed") != 1):
-        reasons.append("%d requests have no count after every record arrived, and the invoice is %s, final=%s, last "
+    if cut and not held_open(d):
+        reasons.append("%d requests have no count after every record arrived, and the invoice is %s (OPEN required), final=%s, last "
                        "reconciliation %s, Job %s" % (len(cut), f["inv"].get("status"), f["final"], last_outcome(d), job))
 
 
@@ -508,8 +509,8 @@ def score_cell(d, paid=False):
         finv = load(first, "invoice.json", {}) or {}
         checks["first_launch"] = {"job": fj, "final": finv.get("final"), "status": finv.get("status"),
                                   "last_reconciliation": last_outcome(first)}
-        if fj.get("failed") != 1 or finv.get("final") is True or last_outcome(first) != "INCOMPLETE":
-            reasons.append("the launch before the control API caught up did not fail with the invoice open and an "
+        if not held_open(first):
+            reasons.append("the launch before the control API caught up did not fail with the invoice OPEN and an "
                            "INCOMPLETE reconciliation: %s" % json.dumps(checks["first_launch"]))
         single(d, reasons, checks)
     elif cell == "batch-kill":
@@ -572,7 +573,7 @@ def score_cell(d, paid=False):
         if not unexercised:
             if lost < 1:
                 reasons.append("no witness was lost although its file was replaced unread")
-            if not replaced or not held_open(f, d) or job.get("failed") != 1:
+            if not replaced or not held_open(d):
                 reasons.append("the window lost rows and its invoice is %s (OPEN required), final=%s, last "
                                "reconciliation %s, Job %s, with %d replaced-file gaps over it"
                                % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(replaced)))
@@ -597,7 +598,7 @@ def score_cell(d, paid=False):
         if not unexercised:
             if lost < 1:
                 unexercised.append("every stream in flight at the kill still has a row, so nothing was lost to detect")
-            elif not loss_gaps or not held_open(f, d) or job.get("failed") != 1:
+            elif not loss_gaps or not held_open(d):
                 reasons.append("the window lost rows and its invoice is %s (OPEN required), final=%s, last "
                                "reconciliation %s, Job %s, with %d loss-row gaps over it"
                                % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(loss_gaps)))

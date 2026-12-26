@@ -616,6 +616,21 @@ class ScoreCellsTest(unittest.TestCase):
         self.assertVerdict(c, "FAIL", "before the records arrived")
 
     @mock.patch.object(score_cells, "single", lambda *a: None)
+    def test_an_invoice_that_has_to_be_open_is_there_and_open(self):
+        # Billing that fails before it opens an invoice leaves nothing final too, and one of another status is not held open.
+        # Each other sign of a guard that ran is asked for as well: the reconciliation it records, and the Job it fails.
+        for bad in ({"inv": None}, {"inv": {"status": "VOID", "final": False}}, {"inv": {"status": "OPEN", "final": True}},
+                    {"recs": [{"outcome": "RECONCILED"}]}, {"job": {"succeeded": 1, "failed": 0}}):
+            for make in (cut, killed, mixed):
+                c = make()
+                vars(c).update(bad)
+                self.assertVerdict(c, "FAIL", "OPEN required")
+            for make in (lambda: plain("ingest-lag"), mixed):
+                c = make()
+                vars(c.first).update(bad)
+                self.assertVerdict(c, "FAIL", "did not fail with the invoice OPEN")
+
+    @mock.patch.object(score_cells, "single", lambda *a: None)
     def test_a_line_billed_before_its_record_arrived_fails(self):
         for c in (plain("ingest-lag"), mixed()):
             c.first.lines = [dict(c.lines[0])]

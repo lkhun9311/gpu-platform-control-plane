@@ -143,7 +143,11 @@ class CompareTest(unittest.TestCase):
             self.assertSays(c, "AGREES")
 
     def test_an_unknown_on_a_final_invoice_disagrees(self):
-        self.assertSays(cells.errored(final=True), "DISAGREES", "A5")
+        self.assertSays(cells.errored(final=True), "DISAGREES", "A5 the invoice is final")
+        for bad in (None, {"status": "VOID", "final": False}):
+            c = cells.errored()
+            c.inv = bad
+            self.assertSays(c, "DISAGREES", "need an open invoice")
 
     def test_an_unknown_made_exact_disagrees(self):
         c = cells.mixed()
