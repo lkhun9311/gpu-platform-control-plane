@@ -77,7 +77,7 @@ func TestAnEngineBehindMutualTLSIsRenderedForTheGatewayAlone(t *testing.T) {
 				t.Errorf("proxy %s %v, want %s", proxy.Image, proxy.Args, want)
 			}
 			v := pod.Volumes[len(pod.Volumes)-1]
-			if v.Secret == nil || v.Secret.SecretName != infd.Name+engineTLSSuffix || v.Secret.Optional != nil {
+			if v.Secret == nil || v.Secret.SecretName != infd.Name+engineTLSSuffix+"-"+string(infd.UID) || v.Secret.Optional != nil {
 				t.Errorf("the certificate is mounted from %+v", v)
 			}
 
@@ -266,7 +266,7 @@ var _ = Describe("mutual TLS to the engines", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(d), &appsv1.Deployment{})).NotTo(Succeed())
 	})
 
-	// Mutations that turn this red: ask for client auth too, name the certificate after anything but the Service, call it in force before the rollout, report HTTP while an engine still expects TLS, and leave the Certificate behind.
+	// Mutations that turn this red: name the Secret by the deployment's name alone, which may be somebody's already, ask for client auth too, name the certificate after anything but the Service, call it in force before the rollout, report HTTP while an engine still expects TLS, and leave the Certificate behind.
 	It("asks for a certificate of the engine's own and reports the transport once every engine has it", func() {
 		Expect(k8sClient.Create(ctx, in(genericInfD(), "chat"))).To(Succeed())
 		look("chat")
@@ -284,7 +284,7 @@ var _ = Describe("mutual TLS to the engines", func() {
 		key := types.NamespacedName{Namespace: ns, Name: "chat" + engineTLSSuffix}
 		Expect(k8sClient.Get(ctx, key, cert)).To(Succeed())
 		Expect(cert.Object["spec"]).To(Equal(map[string]any{
-			"secretName": "chat-engine-tls", "dnsNames": []any{"chat.engine-tls.svc"}, "usages": []any{"digital signature", "server auth"},
+			"secretName": "chat-engine-tls-" + string(d.UID), "dnsNames": []any{"chat.engine-tls.svc"}, "usages": []any{"digital signature", "server auth"},
 			"duration": engineCertificateDuration, "privateKey": map[string]any{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Always"},
 			"issuerRef": map[string]any{"name": engineIssuer, "kind": "ClusterIssuer", "group": "cert-manager.io"},
 		}))

@@ -106,7 +106,9 @@ check ready "$r" "$(jq -c --argjson s "$s" '. + {plain: $s}' <<<"$facts")"
 [ "$r" = pass ] || die "the engines never became ready"
 
 log "== the callers"
-k -n "$B" get secret "$CERT" -o json | jq '{apiVersion, kind, type, data, metadata: {name: "other-engine"}}' >"$WORK/other.json" || die "read the other engine's certificate"
+# engine_secret NAMESPACE is the Secret of its engine's certificate, whose name carries the deployment's UID.
+engine_secret() { k -n "$1" get certificate "$CERT" -o jsonpath='{.spec.secretName}'; }
+k -n "$B" get secret "$(engine_secret "$B")" -o json | jq '{apiVersion, kind, type, data, metadata: {name: "other-engine"}}' >"$WORK/other.json" || die "read the other engine's certificate"
 cat <<YAML | k apply -f - >>"$LOG" 2>&1 || die "namespace $EDGE"
 apiVersion: v1
 kind: Namespace
@@ -226,7 +228,9 @@ serial() { k -n "$1" get secret "$2" -o jsonpath='{.data.tls\.crt}' | base64 -d 
 served() { k -n "$A" logs -l "$CHAT_PODS" -c engine-proxy --tail=-1 2>>"$LOG" | sed -n "s/.*serving the gateway's certificate \([0-9a-f]*\) with the engine's \([0-9a-f]*\).*/\1 \2/p" | tail -1; }
 command -v openssl >/dev/null || die "missing tool openssl"
 run k -n "$SYS" get certificate gateway-engine-client || die "the gateway's Certificate"
-before="$(serial "$SYS" gateway-engine-client-tls) $(serial "$A" "$CERT")"
+ENGINE_SECRET=$(engine_secret "$A")
+[ -n "$ENGINE_SECRET" ] || die "the engine's Secret"
+before="$(serial "$SYS" gateway-engine-client-tls) $(serial "$A" "$ENGINE_SECRET")"
 ask warm-1 2 >/dev/null
 first=$(served)
 ask renewal-long "$LONG" >"$OUT/results/long.json" &
@@ -237,7 +241,7 @@ renewed=false
 renew "$SYS" gateway-engine-client
 renew "$A" "$CERT"
 for _ in $(seq 1 60); do
-  after="$(serial "$SYS" gateway-engine-client-tls) $(serial "$A" "$CERT")"
+  after="$(serial "$SYS" gateway-engine-client-tls) $(serial "$A" "$ENGINE_SECRET")"
   if [ "${after% *}" != "${before% *}" ] && [ "${after#* }" != "${before#* }" ]; then renewed=true; break; fi
   sleep 1
 done

@@ -34,7 +34,7 @@ const (
 	engineTLSVolume = "engine-tls"
 	engineTLSDir    = "/etc/engine-tls"
 
-	// engineTLSSuffix names the Certificate and the Secret cert-manager writes for it, after the deployment.
+	// engineTLSSuffix names the Certificate after the deployment, and begins the name of its Secret.
 	engineTLSSuffix = "-engine-tls"
 
 	// engineTransportAnnotation marks a Pod whose engine is behind the proxy, for the readers that have to choose a port.
@@ -77,6 +77,14 @@ func mtlsRequested(infd *platformv1.InferenceDeployment) bool {
 
 func engineCertificateKey(infd *platformv1.InferenceDeployment) types.NamespacedName {
 	return types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name + engineTLSSuffix}
+}
+
+// engineSecretName is the Secret cert-manager writes the engine's certificate to.
+//
+// cert-manager writes over a Secret that is already there, whoever made it, and this controller may not read Secrets to see that one is.
+// The deployment's UID keeps the name from being anybody else's.
+func engineSecretName(infd *platformv1.InferenceDeployment) string {
+	return infd.Name + engineTLSSuffix + "-" + string(infd.UID)
 }
 
 // prepareEngineTLS asks for the engine's certificate, or refuses a deployment that wants mutual TLS and cannot have it.
@@ -133,7 +141,7 @@ func (r *InferenceDeploymentReconciler) mutateCertificate(infd *platformv1.Infer
 		value any
 		path  []string
 	}{
-		{u.GetName(), []string{"secretName"}},
+		{engineSecretName(infd), []string{"secretName"}},
 		// The host the gateway dials, and the only name in the certificate, so it is good for no other deployment and no other tenant.
 		{[]any{engineHost(infd)}, []string{"dnsNames"}},
 		// Not client auth: an engine's certificate must not open another engine.
@@ -225,7 +233,7 @@ func (r *InferenceDeploymentReconciler) setEngineTLS(infd *platformv1.InferenceD
 	})
 	// Required and not optional: without the certificate the Pod waits, and no engine answers.
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: engineTLSVolume, Secret: &corev1.SecretVolumeSource{
-		SecretName: engineCertificateKey(infd).Name, DefaultMode: new(int32(0o644))}})
+		SecretName: engineSecretName(infd), DefaultMode: new(int32(0o644))}})
 }
 
 // engineMetricsPort is where one engine Pod's metrics are read, by what that Pod runs with and not by what the spec asks for.

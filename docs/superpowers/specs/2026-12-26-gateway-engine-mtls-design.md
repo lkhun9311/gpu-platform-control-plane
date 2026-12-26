@@ -216,6 +216,7 @@ To move without a gap, serve the model under a second name from a deployment on 
 - The CA certificate lasts ten years and keeps its key when it is renewed.
   Replacing the CA's key refuses traffic until every certificate is issued again.
 - cert-manager leaves a Secret behind when its Certificate is deleted, unless it runs with `--enable-certificate-owner-ref`.
+  Its name carries the deployment's UID, so that cert-manager never writes over a Secret that was there before, and a deployment made again leaves another one.
 - There is no revocation. A stolen key works until its certificate expires, or until the CA is replaced.
 - A tenant may leave its deployment on `HTTP`. Nothing forces `MTLS` on a namespace yet.
 - The proxy is a native sidecar, which Kubernetes runs by default from v1.29. An older cluster would never start the engine.
