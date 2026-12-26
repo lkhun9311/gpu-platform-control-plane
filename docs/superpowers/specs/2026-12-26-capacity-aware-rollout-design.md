@@ -65,12 +65,13 @@ Now the phase stays `Progressing`, or `Pending` with nothing serving, while the 
 `Available` then has the reason `CapacityBlocked`.
 An engine that got its GPU late has 600 s from that moment before it counts as failed.
 
-After that deadline `Degraded` needs one of two things as evidence, and `candidateFailed` is the one place that says so:
+After that deadline the rollout has failed unless one of these holds, and `candidateFailed` is the one place that says so:
 
-- a new engine that has had its place for the whole deadline and is not Ready, also while another one waits or is Ready
-- nothing that refuses an engine, while none was made or one has been without a place for the whole deadline, as when no scheduler runs
+- as many new engines are Ready as the target asks for, so the Deployment controller has only to catch up
+- every missing engine is explained, by a refusal for room or by a new engine still within its own deadline
 
-New engines that are all Ready beside a passed deadline are `Progressing` until the Deployment controller catches up.
+A new engine that had its place for the whole deadline and is not Ready is a failure whatever the others do.
+So is one that admission refuses for a reason other than a quota, such as a webhook's.
 
 ## What it reads, and the cost
 

@@ -127,42 +127,55 @@ func TestWhatEvidenceAFailedCandidateNeeds(t *testing.T) {
 	ready, unplaced := engine(time.Hour, corev1.ConditionTrue), corev1.Pod{CreationTimestamp: metav1.NewTime(now.Add(-deadline))}
 	justMade := corev1.Pod{CreationTimestamp: metav1.NewTime(now)}
 	refusal := &capacityBlock{proven: true}
+	pods := func(p ...corev1.Pod) []corev1.Pod { return p }
 	for name, c := range map[string]struct {
 		fresh  []corev1.Pod
 		block  *capacityBlock
+		create bool
+		target int32
 		failed bool
 	}{
-		// return false without a starting engine
-		"no engine and no refusal": {nil, nil, true},
-		// drop the block's own line
-		"refused before it was made": {nil, refusal, false},
-		// call every engine without a refusal a failure
-		"Ready, the Deployment behind": {[]corev1.Pod{ready}, nil, false},
-		// return true for any starting engine
-		"starting in time": {[]corev1.Pod{inTime}, nil, false},
-		// return false for any starting engine
-		"starting too long": {[]corev1.Pod{tooLong}, nil, true},
+		// return false with no engine
+		"no engine and no refusal": {nil, nil, false, 1, true},
+		// drop the block's case
+		"missing, create refused for quota": {nil, refusal, false, 1, false},
+		// drop the createRefused case, with the block set beside it
+		"missing, create refused otherwise": {nil, nil, true, 1, true},
+		// drop the ready case
+		"Ready, the Deployment behind": {pods(ready), nil, false, 1, false},
+		// set the verdict aside for any Ready engine
+		"Ready, another missing and nobody saying why": {pods(ready), nil, false, 2, true},
+		// let a Ready engine within the deadline explain nothing
+		"just Ready, the next not made yet": {pods(engine(time.Minute, corev1.ConditionTrue)), nil, false, 2, false},
+		// let the block's case ask for no Ready engine
+		"Ready, another refused for quota": {pods(ready), refusal, false, 2, false},
+		// drop the createRefused case
+		"just Ready, another refused otherwise": {pods(engine(time.Minute, corev1.ConditionTrue)), nil, true, 2, true},
+		// ask for the createRefused case after the block's
+		"one without room, another refused otherwise": {pods(unplaced), refusal, true, 2, true},
+		// call every engine that is not Ready overdue
+		"starting in time": {pods(inTime), nil, false, 1, false},
+		// drop the overdue case
+		"starting too long": {pods(tooLong), nil, false, 1, true},
 		// look at the engines without a place before the refusal
-		"refused": {[]corev1.Pod{unplaced}, refusal, false},
-		// let only an engine that was never made fail without a refusal
-		"without a place too long, nobody saying why": {[]corev1.Pod{unplaced}, nil, true},
-		// drop the age of an engine without a place
-		"just made": {[]corev1.Pod{justMade}, nil, false},
-		// ask for a Ready engine only when none is refused
-		"Ready and refused": {[]corev1.Pod{ready, unplaced}, refusal, false},
-		// let a Ready engine excuse one that is overdue
-		"Ready and starting too long": {[]corev1.Pod{ready, tooLong}, nil, true},
+		"refused": {pods(unplaced), refusal, false, 1, false},
+		// let an engine within its deadline excuse one without a place too long
+		"without a place too long, another in time": {pods(unplaced, inTime), nil, false, 2, true},
+		// judge an engine without a place whatever its age
+		"just made": {pods(justMade), nil, false, 1, false},
 		// let a refusal excuse one that is overdue
-		"refused and starting too long": {[]corev1.Pod{tooLong, unplaced}, refusal, true},
+		"refused and starting too long": {pods(tooLong, unplaced), refusal, false, 2, true},
 		// let a refusal condemn one that is in time
-		"refused and starting in time": {[]corev1.Pod{inTime, unplaced}, refusal, false},
-		// judge by the engine placed last
-		"starting in time and too long": {[]corev1.Pod{tooLong, inTime}, nil, true},
-		// call a Ready engine beside one in time a failure
-		"Ready and starting in time": {[]corev1.Pod{ready, inTime}, nil, false},
+		"refused and starting in time": {pods(inTime, unplaced), refusal, false, 2, false},
+		// let one in time excuse one that is overdue
+		"starting in time and too long": {pods(inTime, tooLong), nil, false, 2, true},
+		// let a Ready engine excuse one that is overdue
+		"Ready and starting too long": {pods(ready, tooLong), nil, false, 2, true},
+		// let a Ready engine past the deadline hide one in time
+		"Ready and starting in time": {pods(inTime, ready), nil, false, 2, false},
 	} {
-		ro := &engineRollout{at: now, fresh: c.fresh, block: c.block}
-		if got := ro.candidateFailed(deadline); got != c.failed {
+		ro := &engineRollout{at: now, fresh: c.fresh, block: c.block, createRefused: c.create}
+		if got := ro.candidateFailed(c.target, deadline); got != c.failed {
 			t.Errorf("%s: failed = %v, want %v", name, got, c.failed)
 		}
 	}

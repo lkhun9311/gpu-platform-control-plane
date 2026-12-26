@@ -326,6 +326,25 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"))
 	})
 
+	// Mutations that turn this red: read every failure to create an engine as a lack of quota, or none of them.
+	It("calls a rollout failed when admission refuses the rest of it for another reason than room", func() {
+		setGPUs(2)
+		Expect(k8sClient.Create(ctx, object("vllm", 2, nil))).To(Succeed())
+		look()
+		rs := replicaSet("first")
+		serving(engine(rs))
+		rs.Status.Conditions = []appsv1.ReplicaSetCondition{{Type: appsv1.ReplicaSetReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
+			Message: `admission webhook "pods.example.com" denied the request: no`, LastTransitionTime: metav1.Now()}}
+		Expect(k8sClient.Status().Update(ctx, rs)).To(Succeed())
+		observed(1, 1, 1)
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Progressing"), "it was judged before the deadline")
+		observed(1, 1, 1, gaveUp)
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"))
+		Expect(condition(blocked).Status).NotTo(Equal(metav1.ConditionTrue))
+	})
+
 	// The Deployment controller copies an old ReplicaSet's failure when the current one has none.
 	// Mutation that turns this red: read the failure from any ReplicaSet of the Deployment.
 	It("does not take an earlier engine's quota refusal for the new one's", func() {

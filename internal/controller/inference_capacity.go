@@ -72,6 +72,8 @@ type engineRollout struct {
 	holding bool
 	// block is a refusal by the cluster, never a count.
 	block *capacityBlock
+	// createRefused is true while a new engine cannot be made for a reason that is not a quota, such as an admission webhook's.
+	createRefused bool
 }
 
 // observeRollout reads the engines of infd's Deployment before it is synced, or returns nil when infd renders no engine.
@@ -132,6 +134,9 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 		}
 	}
 	ro.block = refusedPlace(making, ro.fresh, ro.at)
+	if c := createFailure(making); c != nil {
+		ro.createRefused = !isQuotaRefusal(c)
+	}
 	if ro.block != nil && ro.block.reason == capacityReasonAwaitingQuota {
 		if err := r.addKueueWord(ctx, ro.block); err != nil {
 			return nil, err
@@ -141,6 +146,24 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 		ro.block.message = clipMessage(ro.block.message)
 	}
 	return ro, nil
+}
+
+// createFailure is why the ReplicaSet cannot make an engine, or nil when it can.
+func createFailure(making *appsv1.ReplicaSet) *appsv1.ReplicaSetCondition {
+	if making == nil {
+		return nil
+	}
+	for i := range making.Status.Conditions {
+		// A failure to delete has the same type and another reason.
+		if c := &making.Status.Conditions[i]; c.Type == appsv1.ReplicaSetReplicaFailure && c.Status == corev1.ConditionTrue && c.Reason == "FailedCreate" {
+			return c
+		}
+	}
+	return nil
+}
+
+func isQuotaRefusal(c *appsv1.ReplicaSetCondition) bool {
+	return strings.Contains(c.Message, "exceeded quota")
 }
 
 // clipMessage keeps a message from elsewhere well inside the length the API server allows a condition, because one too long would have every status update refused.
@@ -183,16 +206,9 @@ func refusedPlace(making *appsv1.ReplicaSet, fresh []corev1.Pod, now time.Time) 
 				message: "the scheduler finds no place for the new engine: " + c.Message})
 		}
 	}
-	if making == nil {
-		return first
-	}
-	for i := range making.Status.Conditions {
-		c := &making.Status.Conditions[i]
-		// Any other failure to create a Pod is not a lack of room, and is left to the Deployment's own deadline.
-		if c.Type == appsv1.ReplicaSetReplicaFailure && c.Status == corev1.ConditionTrue && strings.Contains(c.Message, "exceeded quota") {
-			add(&capacityBlock{reason: capacityReasonQuotaExceeded, proven: true, since: c.LastTransitionTime.Time,
-				message: "a ResourceQuota refuses the new engine: " + c.Message})
-		}
+	if c := createFailure(making); c != nil && isQuotaRefusal(c) {
+		add(&capacityBlock{reason: capacityReasonQuotaExceeded, proven: true, since: c.LastTransitionTime.Time,
+			message: "a ResourceQuota refuses the new engine: " + c.Message})
 	}
 	return first
 }
@@ -221,11 +237,7 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 		if p.Spec.NodeName == "" || podReady(p) {
 			continue
 		}
-		at := p.CreationTimestamp.Time
-		if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue {
-			at = c.LastTransitionTime.Time
-		}
-		if !found || at.Before(since) {
+		if at := placedAt(p); !found || at.Before(since) {
 			since, found = at, true
 		}
 	}
@@ -233,19 +245,46 @@ func (ro *engineRollout) starting() (time.Time, bool) {
 }
 
 // candidateFailed is the one place that says what evidence a passed progress deadline needs to count as a failed candidate.
-// It is a new engine that has had its place for the whole deadline and is not Ready, whatever the others do, or nothing refusing an engine that was never made or has been without a place for that long.
 // The deadline alone is not enough: it runs while an engine waits for room, and the Deployment carries it for a moment after a late engine has turned Ready.
-func (ro *engineRollout) candidateFailed(deadline time.Duration) bool {
-	if since, starting := ro.starting(); starting {
-		return ro.at.Sub(since) >= deadline
+// So it is set aside when target new engines are Ready, or when each one missing is explained: by a refusal for room, or by an engine still within its own deadline.
+func (ro *engineRollout) candidateFailed(target int32, deadline time.Duration) bool {
+	ready, inTime, waitedOut := int32(0), false, false
+	for i := range ro.fresh {
+		p := &ro.fresh[i]
+		since := p.CreationTimestamp.Time
+		if p.Spec.NodeName != "" {
+			since = placedAt(p)
+		}
+		overdue := ro.at.Sub(since) >= deadline
+		switch {
+		case podReady(p):
+			ready++
+		case overdue && p.Spec.NodeName != "":
+			// It had its place for the whole deadline, so nothing the others do explains it.
+			return true
+		case overdue:
+			waitedOut = true
+		}
+		// A Ready engine counts as well: the Deployment's verdict is older than it, and the next engine is made only after it.
+		inTime = inTime || !overdue
 	}
-	if ro.block != nil {
+	switch {
+	case ready >= target:
+		return false
+	case ro.createRefused:
+		return true
+	case ro.block != nil:
 		return false
 	}
-	// Those left here are Ready or without a place, and nobody has said why, as when no scheduler runs.
-	return len(ro.fresh) == 0 || slices.ContainsFunc(ro.fresh, func(p corev1.Pod) bool {
-		return p.Spec.NodeName == "" && ro.at.Sub(p.CreationTimestamp.Time) >= deadline
-	})
+	return waitedOut || !inTime
+}
+
+// placedAt is when a placed engine got its place.
+func placedAt(p *corev1.Pod) time.Time {
+	if c := podCondition(p, corev1.PodScheduled); c != nil && c.Status == corev1.ConditionTrue {
+		return c.LastTransitionTime.Time
+	}
+	return p.CreationTimestamp.Time
 }
 
 // startOver drops what was read of the last rollout when dep now renders another template than before.
@@ -254,7 +293,7 @@ func (ro *engineRollout) startOver(dep *appsv1.Deployment, before *corev1.PodTem
 		return
 	}
 	ro.holding = ro.holding || len(ro.fresh) > 0
-	ro.fresh, ro.block = nil, nil
+	ro.fresh, ro.block, ro.createRefused = nil, nil, false
 }
 
 // reportCapacity says whether a new engine lacks room, and keeps a lack of room from reading as a failed candidate.
@@ -286,7 +325,7 @@ func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd
 	}
 	if cond.Reason == infdReasonDeadlineExceeded {
 		deadline := time.Duration(*dep.Spec.ProgressDeadlineSeconds) * time.Second
-		if ro.candidateFailed(deadline) {
+		if ro.candidateFailed(replicaTarget(infd, dep), deadline) {
 			return block, phase, cond, requeue, nil
 		}
 		phase = waiting
