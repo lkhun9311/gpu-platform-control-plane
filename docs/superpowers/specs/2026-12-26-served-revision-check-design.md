@@ -43,6 +43,9 @@ It lists the ready Pods from the EndpointSlices the gateway already watches, and
 that refuses an answer from any other address (`pickedTransport`, from delegated routing).
 Every ready replica is asked exactly once, so there is no sampling and no probability.
 
+A deployment that no request can reach is not found, by the rules a chat request follows: the attempt cap, HoldCap, the
+endpoint picker, the routing policy and the shared-store refusal.
+
 The bounds are settings and not measurements: 64 replicas per check, 16 at a time, 2 s each, 8 s in all, 4 checks at once
 per gateway.
 A deployment with more than 64 ready replicas is answered as incomplete, which is `UNVERIFIED`.
@@ -142,6 +145,7 @@ That is on purpose, and it is the one change an existing client notices.
   caught.
 - Several deployments can serve one model; the check covers the released one and says nothing about the share of requests
   it gets.
+- `engine.triton` has its own `modelRevision`, which a release does not carry and the check does not compare.
 - On the KServe backend the Pod's arguments are written by KServe; the comparison was not run there.
 - `CreateRelease` still accepts a release on a deployment that is Ready and unverified; rollback targets proven healthy are
   #1016.
@@ -159,12 +163,12 @@ Mutations, each made by hand, run and reverted:
 
 | Suite | Guards removed one at a time | Result |
 |---|---|---|
-| the gateway's `served revision` specs | every replica asked, second look at the slices, one Service only, rate limit, ready replicas only, routing, model name, key kept from the engine, number of checks at once, replicas not asked | 10 of 10 red |
+| the gateway's `served revision` specs | every replica asked, second look at the slices, one Service only, rate limit, ready replicas only, routing, model name, key kept from the engine, number of checks at once, replicas not asked, attempt cap, routing policy, shared-store refusal | 13 of 13 red |
 | `ServedRevisionTest` | engine and Pod address (together and each alone), Pod and engine revision, unnamed revision, image, silent replica, replaced Pod, replica count, incomplete answer, the gateway's generation, UID and namespace, the read after the check, `UNVERIFIED` told from `READY`, missing key, mismatch over silence, key format, slow check, the check itself | 21 of 21 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.
-An eleventh gateway mutation stayed green, because the limit was enforced twice; the second check was removed.
+One more gateway mutation stayed green, because the limit was enforced twice; the second check was removed.
 
 The kind rehearsal has the new steps and has not been run.
 It sets two replicas, requires both to name the release's address before `READY`, requires `UNVERIFIED` without the key,

@@ -178,6 +178,45 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(a.hits()).To(BeEmpty())
 	})
 
+	// Two older deployments of the same model take both attempts a request has, so this one is Ready and never reached.
+	// Mutation: look for the deployment among all candidates.
+	DescribeTable("answers only for a deployment a request can reach", func(others int, edit func(*platformv1.InferenceDeployment), code int) {
+		all := []*platformv1.InferenceDeployment{infd}
+		objs := both()
+		for i := range others {
+			o := newInfD("older-"+strconv.Itoa(i), testTenantNS, testModel, 8090, time.Now().Add(-time.Hour))
+			all, objs = append(all, o), append(objs, o)
+		}
+		for _, d := range all {
+			edit(d)
+		}
+		start(objs...)
+		rr, _ := ask(testKey)
+		Expect(rr.Code).To(Equal(code), rr.Body.String())
+	},
+		Entry("second in line", 1, func(*platformv1.InferenceDeployment) {}, http.StatusOK),
+		Entry("third in line", 2, func(*platformv1.InferenceDeployment) {}, http.StatusNotFound),
+		Entry("third, under a policy that can put it first", 2, func(d *platformv1.InferenceDeployment) {
+			d.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyRoundRobin}
+		}, http.StatusOK),
+		Entry("behind a plain one and HoldCap itself", 1, func(d *platformv1.InferenceDeployment) {
+			if d.Name == name {
+				d.Spec.Admission = &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap, MaxHold: &metav1.Duration{Duration: time.Second}}
+				d.Status.Admission = &platformv1.InferenceAdmissionStatus{Mode: platformv1.AdmissionModeHoldCap, ObservedGeneration: d.Generation}
+			}
+		}, http.StatusNotFound),
+	)
+
+	It("does not answer for a deployment whose every request the shared store refuses", func() {
+		infd.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPrefixAffinity}
+		start(both()...)
+		rr, _ := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		s.sharedStore = true
+		rr, _ = ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusNotFound))
+	})
+
 	// Mutation: leave the rate limit out.
 	It("takes each check from the tenant's rate limit", func() {
 		start(policyFor(testTenant, testTenantNS, 1, 1), engineSlice("chat-a", a.addr, true))

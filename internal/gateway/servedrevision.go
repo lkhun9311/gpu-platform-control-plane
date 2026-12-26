@@ -183,8 +183,7 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	if err != nil {
 		return nil, err
 	}
-	at := slices.IndexFunc(delegatedTargets(refs), func(b *BackendRef) bool { return b.Name == d.Name })
-	if at < 0 {
+	if !s.requestsReach(refs, d.Name) {
 		return nil, ErrNoRoute
 	}
 	engines, oneService, err := s.servingEndpoints(ctx, &d)
@@ -223,6 +222,19 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		}
 	}
 	return answer, nil
+}
+
+// requestsReach reports whether a chat request for these candidates can be sent to the named one.
+func (s *Server) requestsReach(refs []*BackendRef, name string) bool {
+	// Every request for them is refused, so none of them serves.
+	if s.singleGatewayFeature(refs) != "" {
+		return false
+	}
+	// A policy may put any candidate at the head, and the head is always reached.
+	if routingPolicyFor(refs) == "" {
+		refs = reachableTargets(refs)
+	}
+	return slices.ContainsFunc(refs, func(b *BackendRef) bool { return b.Name == name })
 }
 
 // servingEndpoints lists the ready engines a request to d can reach, one per Pod, in a stable order.
