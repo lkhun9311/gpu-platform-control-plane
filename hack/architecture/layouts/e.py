@@ -15,19 +15,20 @@ def app(name, branch, automated):
     return f'k8s:config/argocd/{name}.yaml#Application/gpu-platform-{name}?spec.source.targetRevision={branch}' + ('&spec.syncPolicy.automated.selfHeal=true&spec.syncPolicy.automated.enabled=' if automated else '&spec.syncPolicy.automated=')
 
 
-def build():
-    d = Diagram('E-gitops-delivery-and-cost-safety', 'GitOps delivery and cost safety', 'Git as source · stops on every GPU', h=1032, badges=BADGES)
+def build(clean=False):
+    d = Diagram('E-clean' if clean else 'E-gitops-delivery-and-cost-safety', 'GitOps delivery and cost safety', None if clean else 'Git as source · stops on every GPU', h=944 if clean else 1032,
+                badges=BADGES, clean=clean, terse=clean, fs=15 if clean else 13, sfs=13 if clean else 12)
     badge_legend(d)
 
     # ---- delivery
     d.group('pd', 24, 88, 1552, 264, 'Delivery from main', CI + 'record-deployment:', icon='gha', stroke='#8C4FFF', path=True, badge='gitops-deploy')
     xs = [56 + 192 * i for i in range(8)]
     r1 = [d.node('d0', xs[0], 128, 'user', ['Developer', 'pull request'], 'path:.github/PULL_REQUEST_TEMPLATE.md', owner='pd'),
-          d.node('d1', xs[1], 128, 'github', ['GitHub', 'main'], CI + "github.ref == 'refs/heads/main'", owner='pd', step=1),
+          d.node('d1', xs[1], 128, 'github', ['GitHub', '=main'], CI + "github.ref == 'refs/heads/main'", owner='pd', step=1),
           d.node('d2', xs[2], 128, 'gha', ['GitHub Actions', 'build · scan'], CI + 'image-scan:', owner='pd', step=2),
-          d.node('d3', xs[3], 128, 'iamrole', ['Push role', 'GitHub OIDC'], 'tf:bootstrap/aws_iam_role.ci_image_push', owner='pd'),
+          d.node('d3', xs[3], 128, 'iamrole', ['Push role', '=GitHub OIDC'], 'tf:bootstrap/aws_iam_role.ci_image_push', owner='pd'),
           d.node('d4', xs[4], 128, 'ecr', ['Amazon ECR', 'immutable tags'], 'tf:bootstrap/aws_ecr_repository.operator?image_tag_mutability="IMMUTABLE"', owner='pd'),
-          d.node('d5', xs[5], 128, 'commit', ['Digests', 'deploy branch'], 'text:hack/record-deployment.sh#deploy', owner='pd', step=3),
+          d.node('d5', xs[5], 128, 'commit', ['Digests', '=deploy branch'], 'text:hack/record-deployment.sh#deploy', owner='pd', step=3),
           d.node('d6', xs[6], 128, 'argo', ['Argo CD', 'reads deploy'], 'tf:argo-bootstrap/helm_release.argocd', owner='pd', step=4),
           d.node('d7', xs[7], 128, 'eks', ['EKS cluster', 'per session'], 'tf:cluster/module.eks', owner='pd')]
     chain(d, 'de', r1[:6], 'ctrl', CI + 'record-deployment:')
@@ -72,10 +73,10 @@ def build():
     d.group('pg', 24, 656, 1000, 272, 'Session guards', 'path:hack/eks-gitops-session.sh', icon='timer', stroke='#D13212', path=True, badge='session-guards')
     gx = [56 + 160 * i for i in range(6)]
     kill = 'text:hack/lib/session-teardown.sh#killswitch_program'
-    g = [d.node('g0', gx[0], 696, 'ssm', ['Session lease', 'Parameter Store'], 'text:hack/lib/session-lease.sh#lease_put()', owner='pg', step=7, step_at='r'),
+    g = [d.node('g0', gx[0], 696, 'ssm', ['Session lease', '=Parameter Store'], 'text:hack/lib/session-lease.sh#lease_put()', owner='pg', step=7, step_at='r'),
          d.node('g1', gx[1], 696, 'timer', ['Kill switch', 'TTL watchdog'], kill, owner='pg'),
          d.node('g2', gx[2], 696, 'scheduler', ['GPU deadline', 'armed first'], TTL + 'ttl_arm()', owner='pg'),
-         d.node('g3', gx[3], 696, 'g5', ['GPU work', 'A10G'], 'tf:cluster/var.gpu_single_node_instance_type?default="g5.xlarge"', owner='pg'),
+         d.node('g3', gx[3], 696, 'g5', ['GPU work', '=A10G'], 'tf:cluster/var.gpu_single_node_instance_type?default="g5.xlarge"', owner='pg'),
          d.node('g4', gx[4], 696, 'terraform', ['Destroy', 'cluster root'], SESSION + 'terraform -chdir="$CLUSTER_DIR"', owner='pg', step=8),
          d.node('g5', gx[5], 696, 'search', ['Residue census', 'every query'], DOWN, owner='pg', step=9)]
     chain(d, 'ge', g, 'ctrl', 'path:hack/eks-gitops-session.sh')
@@ -90,7 +91,7 @@ def build():
     # ---- independent stops
     d.group('ps', 1040, 656, 536, 272, 'Independent stops', 'path:infra/aws/bootstrap/reaper.tf', icon='budgets', detail='in AWS', stroke='#D13212')
     e1 = [d.node('s0', 1072, 696, 'evrule', ['EventBridge', 'schedule'], 'tf:bootstrap/aws_cloudwatch_event_rule.reaper', owner='ps', step=10, step_at='r'),
-          d.node('s1', 1200, 696, 'lambda', ['Session reaper', 'Lambda'], 'tf:bootstrap/aws_lambda_function.reaper', owner='ps'),
+          d.node('s1', 1200, 696, 'lambda', ['Session reaper', '=Lambda'], 'tf:bootstrap/aws_lambda_function.reaper', owner='ps'),
           d.node('s2', 1328, 696, 'ssm', ['Leases', 'expired'], 'path:infra/aws/bootstrap/reaper/reaper.py', owner='ps')]
     chain(d, 'se', e1, 'ctrl', 'tf:bootstrap/aws_cloudwatch_event_target.reaper')
     d.node('s3', 1456, 696, 'budgets', ['AWS Budgets', 'alerts'], 'tf:bootstrap/aws_budgets_budget.demo', owner='ps')

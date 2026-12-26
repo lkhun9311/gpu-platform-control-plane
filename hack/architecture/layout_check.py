@@ -2,8 +2,8 @@
 import re
 
 # A digit may appear only inside a name of configuration, never as a result.
-NAMES_WITH_DIGITS = [r'g5\.xlarge', r'g4dn\.12xlarge', r't3\.large', r'A10G', r'ap-northeast-2', r'\bS3\b', r'IMDSv2', r'Xid 79', r'\bx3\b', r'\bEC2\b', r'/v1/', r'\bv1\b']
-PORT = r'\b(TCP|HTTP|HTTPS|NFS) \d+\b'
+NAMES_WITH_DIGITS = [r'g5\.xlarge', r'g4dn\.12xlarge', r't3\.large', r'A10G', r'ap-northeast-2', r'\bS3\b', r'IMDSv2', r'AL2023', r'\bgp3\b', r'Xid 79', r'\bx3\b', r'\bEC2\b', r'/v1/', r'\bv1\b']
+PORT = r'\b(TCP|UDP|HTTP|HTTPS|NFS) \d+(, \d+| to \d+)*\b|(?<= )/\d\d$'
 FORBIDDEN = [r'zero[- ]downtime', r'no downtime', r'uninterrupted', r'never lost', r'lossless', r'guarantee', r'always available', r'100 ?%', r'exactly[- ]once', r'five nines', r'\bproduction\b']
 
 

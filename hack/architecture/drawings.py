@@ -34,12 +34,9 @@ def diagrams(only=None):
     out = []
     for name in LAYOUTS if only is None else only:
         mod = importlib.import_module(name)
-        if name == 'a':
-            mod.BADGES = badges
-            out += [(name, mod.build()), (name, mod.build(clean=False))]
-        else:
-            mod.BADGES = badges
-            out.append((name, mod.build()))
+        mod.BADGES = badges
+        # A to E are drawn twice from one layout: with numbers, badges and a legend, and as the drawing alone.
+        out += [(name, mod.build(clean=c)) for c in (True, False)] if name in 'abcde' else [(name, mod.build())]
     return out, badges
 
 
@@ -140,6 +137,8 @@ def check(repo, docs, ignore_path=os.path.join(HERE, 'ignore.txt'), drawn=None, 
     found, shown = check_sources(repo, drawn, badges)
     ignore, bad = read_ignore(ignore_path)
     out += found + bad + check_new(repo, shown, ignore) + check_files(outputs(drawn), docs)
+    # Read last, because every rule above reads files.
+    out += repo.problems
     return out, sum(len(d.sources) for _, d in drawn), len(ignore)
 
 

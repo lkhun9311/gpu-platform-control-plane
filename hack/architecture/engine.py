@@ -60,11 +60,15 @@ def where():
 
 
 class Diagram:
-    def __init__(self, name, title, subtitle=None, w=1600, h=900, badges=None, clean=False, fs=13, sfs=12, ports=False, max_bends=2, crossings=()):
+    def __init__(self, name, title, subtitle=None, w=1600, h=900, badges=None, clean=False, terse=False, fs=13, sfs=12, ports=False, max_bends=2, crossings=()):
+        """clean leaves out numbers, badges, legends and the footer.
+
+        terse also leaves out every second line, except one that starts with '=' because it names a technology or tells two boxes apart.
+        """
         self.name, self.w, self.h = name, w, h
         self.title, self.subtitle = title, subtitle
         self.badges = badges or {}
-        self.clean, self.fs, self.sfs = clean, fs, sfs
+        self.clean, self.terse, self.fs, self.sfs = clean, terse, fs, sfs
         self.ports, self.max_bends, self.crossings = ports, max_bends, list(crossings)
         self.symbols = {}
         self.groups, self.nodes, self.texts, self.edges, self.marks = [], [], [], [], []
@@ -131,12 +135,19 @@ class Diagram:
             self.text(x + w - 8, y + 21, label, anchor='end', owner=gid, layer='group')
         else:
             self.text(tx, y + 21, label, owner=gid, layer='group')
+        detail = self.kept(detail)
         if detail:
             self.text(round(tx + text_width(label, self.fs) + 12), y + 21, detail, size=self.sfs, fill=MUTED, owner=gid, layer='group')
         self._wrap('group', mark, gid)
         if badge:
             self.badge(badge, x + w - BADGE_W - 8, y + 8, owner=gid, path=path)
         return g
+
+    def kept(self, line):
+        """A second line as this form shows it, or None."""
+        if line and line.startswith('='):
+            return line[1:]
+        return None if self.terse else line
 
     # ---------- boxes
     def node(self, nid, x, y, icon, lines, src, size=48, owner=None, step=None, dashed=False, inset=0, step_at='tl', plate=False):
@@ -145,6 +156,7 @@ class Diagram:
         A line that starts with '+' continues the name.
         plate is for an icon on a frame's border, such as an internet gateway: its label hides the border behind it.
         """
+        lines = [lines[0]] + [x for x in (ln if ln.startswith('+') else self.kept(ln) for ln in lines[1:]) if x]
         name = ' '.join([lines[0]] + [ln[1:] for ln in lines[1:] if ln.startswith('+')])
         self.declare(f'box {nid} "{name}"', src)
         mark = len(self.layers['node'])
@@ -172,6 +184,8 @@ class Diagram:
 
     # ---------- badges and steps
     def badge(self, claim, x, y, owner=None, path=False):
+        if self.clean:
+            return
         state = self.badges[claim]['state']
         bg, fg, dash = BADGE_STYLE[state]
         da = f' stroke-dasharray="{dash}"' if dash else ''
@@ -182,6 +196,8 @@ class Diagram:
         self.used_badges.append(claim)
 
     def step(self, n, cx, cy):
+        if self.clean:
+            return
         self.layers['top'].append(f'<g class="step"><circle cx="{cx:g}" cy="{cy:g}" r="11" fill="#ED7100" stroke="#fff" stroke-width="1.5"/><text x="{cx:g}" y="{cy + 4.5:g}" text-anchor="middle" style="font-size:12.5px;font-weight:700;fill:#fff">{n}</text></g>')
         self.marks.append({'kind': 'step', 'x': cx - 11, 'y': cy - 11, 'w': 22, 'h': 22, 'n': n})
 
@@ -247,6 +263,21 @@ class Diagram:
     def U(n, dx=0):
         return (n['x'] + n['w'] / 2 + dx, n['below'])
 
+    # ---------- a table
+    def table(self, gid, x, y, w, h, title, columns, rows, src, parent=None, step=0, per=None):
+        """Rows of (cells, source) under a header; columns are (offset, heading), and per rows start the next block at step."""
+        self.group(gid, x, y, w, h, title, src, stroke='#7D8998', dash='6 4', parent=parent)
+        mark = len(self.layers['node'])
+        per = per or len(rows)
+        for k in range(0, len(rows), per):
+            for off, head in columns:
+                self.text(x + off + step * (k // per), y + 44, head, size=self.sfs - 1, fill=MUTED, owner=gid)
+        for i, (cells, one) in enumerate(rows):
+            self.declare(f'row {i + 1} of {gid} "{cells[0]}"', one)
+            for (off, _), cell in zip(columns, cells):
+                self.text(x + off + step * (i // per), y + 66 + 22 * (i % per), cell, size=self.sfs, owner=gid)
+        self._wrap('node', mark, gid)
+
     # ---------- a resource type with its fields
     def fields(self, gid, x, y, w, h, kind, spec, status, split):
         """The kind, and its key spec and status fields; each field shown is its own source."""
@@ -283,7 +314,7 @@ def chain(d, eid, nodes, kind, src, heads='end'):
 
 
 def legend_lines(d, x, y, items, cols=1, colw=176, rowh=24):
-    for i, (k, dash, label) in enumerate(items):
+    for i, (k, dash, label) in enumerate([] if d.clean else items):
         cx, cy = x + (i % cols) * colw, y + (i // cols) * rowh
         da = f' stroke-dasharray="{dash}"' if dash else ''
         d.layers['top'].append(f'<path d="M{cx},{cy} L{cx + 28},{cy}" stroke="{COL[k]}" stroke-width="1.75"{da}/>')
@@ -294,7 +325,7 @@ def legend_lines(d, x, y, items, cols=1, colw=176, rowh=24):
 def badge_legend(d):
     """What each badge means, at the top right."""
     words = {'EKS·GPU': 'EKS, physical GPU', 'EKS·CPU': 'EKS, CPU only', 'LOCAL': 'kind, one machine', 'DESIGN': 'not run end to end'}
-    for i, s in enumerate(words):
+    for i, s in enumerate([] if d.clean else words):
         x, y = d.w - 496 + 240 * (i % 2), 20 + 24 * (i // 2)
         bg, fg, dash = BADGE_STYLE[s]
         da = f' stroke-dasharray="{dash}"' if dash else ''
@@ -306,7 +337,7 @@ def badge_legend(d):
 
 def step_legend(d, x, y, steps, cols=5, colw=232, rowh=24, badge_dx=None):
     """What each number means; an entry may carry the badge of the path it is on."""
-    for i, st in enumerate(steps):
+    for i, st in enumerate([] if d.clean else steps):
         label, claim = st if isinstance(st, tuple) else (st, None)
         cx, cy = x + (i % cols) * colw, y + (i // cols) * rowh
         d.layers['top'].append(f'<g class="step"><circle cx="{cx + 9}" cy="{cy}" r="9" fill="#ED7100"/><text x="{cx + 9}" y="{cy + 4}" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#fff">{i + 1}</text></g>')

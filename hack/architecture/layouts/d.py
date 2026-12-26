@@ -21,13 +21,14 @@ def row(d, pid, owner, xs, y, items, steps=None):
     return out
 
 
-def build():
-    d = Diagram('D-usage-and-invoice-integrity', 'Usage and invoice integrity', 'Metered usage to a final or open invoice', h=920, badges=BADGES)
+def build(clean=False):
+    d = Diagram('D-clean' if clean else 'D-usage-and-invoice-integrity', 'Usage and invoice integrity', None if clean else 'Metered usage to a final or open invoice', h=832 if clean else 920,
+                badges=BADGES, clean=clean, terse=clean, fs=15 if clean else 13, sfs=13 if clean else 12)
     badge_legend(d)
 
     # ---- usage ledger: gateway to Control API
     d.group('pu', 24, 88, 1032, 288, 'Usage ledger', U + 'store.go#Store.Append', icon='ledger', stroke='#ED7100', path=True, badge='usage-ledger')
-    d.group('gw', 40, 128, 480, 232, 'Gateway', 'go:internal/gateway/usage.go#UsageLedger', icon='deploy', detail='Go · SQLite', stroke=INK, dash='6 4', rx=8, parent='pu')
+    d.group('gw', 40, 128, 480, 232, 'Gateway', 'go:internal/gateway/usage.go#UsageLedger', icon='deploy', detail='=Go · SQLite', stroke=INK, dash='6 4', rx=8, parent='pu')
     gx = [72, 184, 296, 408]
     g1 = row(d, 'g1', 'gw', gx, 168, [
         ('ledger', ['Usage record', 'outcome · tokens'], U + 'recorder.go#Recorder'), ('spool', ['Disk spool', 'optional'], U + 'spool.go#OpenSpool'),
@@ -36,11 +37,11 @@ def build():
         ('scissors', ['Cut short', 'outcome kept'], 'go:internal/gateway/cutshort.go#cutShortCause'), ('warning', ['ledger_losses', 'counted lost'], 'text:internal/usage/losses.go#ledger_losses'),
         ('watermark', ['Watermark', 'per page'], U + 'export.go#Store.WatermarkFloor'), ('secret', ['usage-token', 'Secret'], 'text:cmd/gateway/main.go#usage-bearer-token-file')])
     chain(d, 'ge', g1, 'usage', U + 'recorder.go#NewSpooledRecorder')
-    d.group('ca', 536, 128, 504, 232, 'control-api', 'k8s:services/control-api/deploy/kind.yaml#Deployment/control-api', icon='nsl', detail='Java · Spring', stroke=INK, dash='6 4', rx=8, parent='pu')
+    d.group('ca', 536, 128, 504, 232, 'control-api', 'k8s:services/control-api/deploy/kind.yaml#Deployment/control-api', icon='nsl', detail='=Java · Spring', stroke=INK, dash='6 4', rx=8, parent='pu')
     cx = [568, 680, 792, 904]
     c1 = row(d, 'c1', 'ca', cx, 168, [
         ('sync', ['UsagePuller', 'scheduled'], JAVA + 'usage/UsagePuller.java#@Scheduled'), ('deploy', ['Control API', 'ingest'], JAVA + 'usage/UsageLedger.java#class UsageLedger'),
-        ('postgres', ['PostgreSQL', 'usage_ledger'], CSQL + 'V1__control_api.sql#CREATE TABLE usage_ledger'), ('grpc', ['UsageService', 'gRPC · TLS'], [PROTO + 'service UsageService', API + 'kotlin/io/github/lkhun9311/gpuaas/controlapi/grpc/GrpcTransport.kt#TLS'])], {1: 4})
+        ('postgres', ['PostgreSQL', 'usage_ledger'], CSQL + 'V1__control_api.sql#CREATE TABLE usage_ledger'), ('grpc', ['UsageService', '=gRPC · TLS'], [PROTO + 'service UsageService', API + 'kotlin/io/github/lkhun9311/gpuaas/controlapi/grpc/GrpcTransport.kt#TLS'])], {1: 4})
     row(d, 'c2', 'ca', cx, 272, [
         ('watermark', ['ingest_cursors', 'per source'], CSQL + 'V1__control_api.sql#CREATE TABLE ingest_cursors'), ('warning', ['ingest_gaps', 'open spans'], CSQL + 'V5__ingest_gaps.sql#CREATE TABLE ingest_gaps'),
         ('db', ['usage_conflicts', 'kept copies'], CSQL + 'V1__control_api.sql#CREATE TABLE usage_conflicts'), ('key', ['Signed token', 'bound caller'], JAVA + 'security/TokenCallers.java#class TokenCallers')])
@@ -49,14 +50,14 @@ def build():
 
     # ---- rating
     d.group('pr', 1072, 88, 504, 288, 'Rating', 'text:services/billing/README.md#rateUsageJob', icon='kotlin', stroke='#ED7100')
-    d.group('bl', 1088, 128, 472, 232, 'billing', 'k8s:services/control-api/deploy/billing-kind.yaml#CronJob/billing-rate', icon='nsl', detail='Kotlin · Spring Batch', stroke=INK, dash='6 4', rx=8, parent='pr')
+    d.group('bl', 1088, 128, 472, 232, 'billing', 'k8s:services/control-api/deploy/billing-kind.yaml#CronJob/billing-rate', icon='nsl', detail='=Kotlin · Spring Batch', stroke=INK, dash='6 4', rx=8, parent='pr')
     bx = [1120, 1232, 1344, 1456]
     b1 = row(d, 'b1', 'bl', bx, 168, [
         ('kotlin', ['rateUsageJob', 'per window'], JOB + '"rateUsageJob"'), ('postgres', ['PostgreSQL', 'invoice lines'], BSQL + 'V1__billing.sql#CREATE TABLE invoice_lines'),
         ('invoice', ['Invoice', 'per tenant'], BSQL + 'V1__billing.sql#CREATE TABLE invoices'), ('money', ['Payable', 'USD then KRW'], JOB + 'Money.payable(exact)')], {0: 5, 2: 6})
     row(d, 'b2', 'bl', bx, 272, [
         ('tag', ['token_prices', 'versioned'], BSQL + 'V1__billing.sql#CREATE TABLE token_prices'), ('money', ['fx_rates', 'dated'], BSQL + 'V1__billing.sql#CREATE TABLE fx_rates'),
-        ('cronjob', ['billing-rate', 'CronJob'], 'k8s:services/control-api/deploy/billing-kind.yaml#CronJob/billing-rate'), ('api', ['Invoice API', 'REST'], BILL + 'web/InvoiceController.kt#@GetMapping("/invoices/{tenant}")')])
+        ('cronjob', ['billing-rate', 'CronJob'], 'k8s:services/control-api/deploy/billing-kind.yaml#CronJob/billing-rate'), ('api', ['Invoice API', '=REST'], BILL + 'web/InvoiceController.kt#@GetMapping("/invoices/{tenant}")')])
     d.edge('grpc', [d.R(c1[3]), d.L(b1[0])], 'usage', c1[3]['id'], b1[0]['id'], BILL + 'controlapi/ControlApiUsage.kt#class ControlApiUsage')
     chain(d, 'be', b1, 'usage', JOB + 'invoiceLineWriter')
 
@@ -65,11 +66,11 @@ def build():
     xs = [56 + 192 * i for i in range(8)]
     k = row(d, 'k', 'pg', xs, 432, [
         ('invoice', ['Invoice', 'window closed'], JOB + 'fun openInvoice'), ('timer', ['Caught up', 'ingested through'], JOB + 'answer.ingestedThrough'),
-        ('calc', ['Counts resolved', 'engine counts'], JOB + 'linesNeedingAnEngineCount'), ('reconcile', ['Billed', 'equals metered'], JOB + 'reconcile(billed, metered)'),
+        ('calc', ['Counts', '+resolved', 'engine counts'], JOB + 'linesNeedingAnEngineCount'), ('reconcile', ['Billed', 'equals metered'], JOB + 'reconcile(billed, metered)'),
         ('money', ['FX rate', 'fresh'], JOB + 'maxRateAge'), ('checklist', ['FINAL', 'reconciled'], JOB + 'store.finalize'),
         ('api', ['Invoice API', 'final or open'], BILL + 'web/InvoiceController.kt#@GetMapping("/invoices/{tenant}")'), ('client', ['Tenant', 'invoice'], BILL + 'web/InvoiceController.kt#fun invoice')], {0: 7, 5: 8})
     chain(d, 'ke', k, 'usage', JOB + 'fun reconcileInvoice')
-    outs = [(['OPEN', 'ledger behind'], 'LedgerIncompleteException'), (['OPEN', 'INCOMPLETE'], 'UncountedUsageException'), (['MISMATCH', 'run failed'], 'InvoiceMismatchException'), (['RECONCILED', 'not final'], 'NoFxRateException')]
+    outs = [(['OPEN', '=ledger behind'], 'LedgerIncompleteException'), (['OPEN', '=INCOMPLETE'], 'UncountedUsageException'), (['MISMATCH', '=run failed'], 'InvoiceMismatchException'), (['RECONCILED', '=not final'], 'NoFxRateException')]
     for i, (lab, name) in enumerate(outs):
         x = xs[i + 1]
         o = d.node(f'o{i}', x, 560, 'warning', lab, JOB + name, owner='pg')
@@ -85,7 +86,7 @@ def build():
     plan = 'manual: no code joins an invoice line to a trace yet'
     lanes = [('lc', 'Cut short', 'scissors', 'cut-short', [('vllm', ['Engine stops', 'mid-stream'], cut), ('scissors', ['Cut short', 'outcome'], cut), ('ledger', ['Record kept', 'engine count'], 'go:internal/gateway/usage.go#recordOutcome')]),
              ('ll', 'Lost record', 'warning', 'lost-record', [('power', ['Process killed', 'records lost'], lost), ('warning', ['ledger_losses', 'span'], lost), ('watermark', ['Ingest gap', 'opened'], gap)]),
-             ('lg', 'Ingest gap', 'watermark', 'ingest-gap', [('db', ['Ledger replaced', 'new file'], 'text:services/control-api/README.md#A new `ledgerId`'), ('warning', ['ingest_gaps', 'from · to'], gap), ('invoice', ['Invoice', 'stays open'], JOB + 'LedgerIncompleteException')]),
+             ('lg', 'Ingest gap', 'watermark', 'ingest-gap', [('db', ['Ledger', '+replaced', 'new file'], 'text:services/control-api/README.md#A new `ledgerId`'), ('warning', ['ingest_gaps', 'from · to'], gap), ('invoice', ['Invoice', 'stays open'], JOB + 'LedgerIncompleteException')]),
              ('lt', 'Trace link', 'link', 'billing-trace', [('invoice', ['Invoice line', 'per request'], BSQL + 'V1__billing.sql#CREATE TABLE invoice_lines'), ('link', ['Trace id', 'in the ledger'], 'path:services/control-api/src/main/resources/db/migration/V4__usage_trace_id.sql'), ('jaeger', ['Request trace', 'Jaeger'], 'k8s:config/tracing-kind/jaeger.yaml#Deployment/jaeger')])]
     for j, (lid, title, icon, claim, items) in enumerate(lanes):
         x0 = 24 + 392 * j

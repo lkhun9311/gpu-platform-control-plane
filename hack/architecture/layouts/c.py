@@ -17,8 +17,9 @@ def row(d, eid, nodes, kinds, srcs):
         d.edge(f'{eid}{i}', [d.R(a), d.L(b)], kinds[i], a['id'], b['id'], srcs[i])
 
 
-def build():
-    d = Diagram('C-gpu-workload-recovery', 'GPU workload recovery', 'Serving and training lanes · one fault signal', h=1072, badges=BADGES)
+def build(clean=False):
+    d = Diagram('C-clean' if clean else 'C-gpu-workload-recovery', 'GPU workload recovery', None if clean else 'Serving and training lanes · one fault signal', h=984 if clean else 1072,
+                badges=BADGES, clean=clean, terse=clean, fs=15 if clean else 13, sfs=13 if clean else 12)
     badge_legend(d)
 
     d.group('cp', 24, 88, 1552, 120, 'Control plane', 'path:cmd/main.go', icon='crd', detail='operator and Kueue', stroke='#8C4FFF')
@@ -33,7 +34,7 @@ def build():
     d.group('pf', 24, 224, 336, 528, 'Fault observation', 'text:internal/controller/gpufault_setup.go#gpu-fault-source', icon='eye', stroke='#D13212', path=True, badge='gpu-fault-detect')
     dc = d.node('dcgm', 64, 264, 'ds', ['DCGM', '+exporter'], 'k8s:config/dcgm-exporter/daemonset.yaml#DaemonSet/dcgm-exporter', owner='pf', step=1, step_at='r')
     nh = d.node('nh', 232, 264, 'deploy', ['NodeHealth', '+controller'], CTL + 'nodehealth_controller.go#NodeHealthReconciler.Reconcile', owner='pf')
-    d.node('sig', 64, 392, 'warning', ['Fatal signal', 'Xid 79 · ECC'], 'go:internal/gpufault/classify.go#Assess', owner='pf')
+    d.node('sig', 64, 392, 'warning', ['Fatal signal', '=Xid 79 · ECC'], 'go:internal/gpufault/classify.go#Assess', owner='pf')
     d.node('latch', 232, 392, 'tag', ['Latched', '+fingerprint'], FAULT + 'decideGPUFault', owner='pf')
     d.node('cond', 64, 520, 'crd', ['GPUHealthy', 'condition'], 'text:internal/controller/nodehealth_gpufault.go#"GPUHealthy"', owner='pf')
     d.node('ack', 232, 520, 'checklist', ['Acknowledge', 'annotation'], 'text:internal/controller/nodehealth_gpufault.go#gpuFaultAnnotationPrefix + "ack', owner='pf')
@@ -77,7 +78,7 @@ def build():
           d.node('t6', S[6], 536, 'pod', ['Trainer', 'checkpoint-aware'], TRAIN, owner='pt'),
           d.node('t7', S[7], 536, 'efs', ['Resume', 'LATEST on EFS'], TRAIN, owner='pt', step=10)]
     row(d, 'te', r2, ['fault', 'ctrl', 'ctrl', 'ctrl', 'ctrl', 'ctrl', 'state'], [RST + 'trigger', RST + 'stopBarrier', RST + 'unfencedNodes', RST + 'afterStopped', RST + 'prepareAttempt', RST + 'runAttempt', TRAIN])
-    d.node('t8', S[0], 664, 'pod', ['Rank Pods', 'NCCL'], TRAIN, owner='pt')
+    d.node('t8', S[0], 664, 'pod', ['Rank Pods', '=NCCL'], TRAIN, owner='pt')
     d.node('t9', S[1], 664, 'crd', ['Workload', 'evicted'], CTL + 'mltrainingjob_restart.go#evictedForRestart', owner='pt')
     d.node('t10', S[2], 664, 'lock', ['Rank finalizer', 'held'], 'text:internal/controller/mltrainingjob_controller.go#finRankStopped', owner='pt')
     d.node('t11', S[3], 664, 'client', ['Session runner', 'fenced nodes'], 'path:hack/lib/restart-session.sh', owner='pt')

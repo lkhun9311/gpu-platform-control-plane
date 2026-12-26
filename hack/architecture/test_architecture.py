@@ -1,7 +1,9 @@
 """Shows that each rule of the drawings' check can fail: every test changes one thing and expects the finding that names it."""
 import os
+import random
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -75,11 +77,14 @@ class Repository(unittest.TestCase):
                 ('infra/aws/bootstrap/second.tf', 'resource "aws_lambda_function" "second" {\n  function_name = "x"\n}\n', 'tf:bootstrap/aws_lambda_function.second'),
                 ('infra/aws/cluster/mesh.tf', 'module "mesh" {\n  source = "./mesh"\n}\n', 'tf:cluster/module.mesh'),
                 ('api/v1/nodepool_types.go', kind, 'crd:NodePool'),
-                ('config/engine-proxy/deployment.yaml', deployment, 'k8s:Deployment/engine-proxy'),
-                ('config/edge/service.yaml', 'apiVersion: v1\nkind: Service\nmetadata:\n  name: edge\nspec:\n  type: LoadBalancer\n', 'k8s:Service/edge'),
-                ('config/edge/ingress.yaml', 'apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: edge\n', 'k8s:Ingress/edge'),
-                ('config/argocd/extra.yaml', 'apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: extra\n', 'k8s:Application/extra'),
-                ('config/engine-mtls/ca.yaml', 'apiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: engine-ca\n', 'k8s:Certificate/engine-ca'),
+                ('config/engine-proxy/deployment.yaml', deployment, 'k8s:config/engine-proxy/deployment.yaml#Deployment/engine-proxy'),
+                ('config/edge/service.yaml', 'apiVersion: v1\nkind: Service\nmetadata:\n  name: edge\nspec:\n  type: LoadBalancer\n', 'k8s:config/edge/service.yaml#Service/edge'),
+                ('config/edge/flow.yaml', 'apiVersion: v1\nkind: Service\nmetadata: {name: flow}\nspec: {type: LoadBalancer}\n', 'k8s:config/edge/flow.yaml#Service/flow'),
+                ('config/edge/list.yaml', 'kind: List\nitems:\n- kind: Ingress\n  metadata: {name: listed}\n', 'k8s:config/edge/list.yaml#Ingress/listed'),
+                ('config/edge/kustomization.yaml', 'kind: Kustomization\nresources:\n- https://example.com/deploy.yaml\n', 'k8s:config/edge/kustomization.yaml#remote/https://example.com/deploy.yaml'),
+                ('config/edge/ingress.yaml', 'apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: edge\n', 'k8s:config/edge/ingress.yaml#Ingress/edge'),
+                ('config/argocd/extra.yaml', 'apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: extra\n', 'k8s:config/argocd/extra.yaml#Application/extra'),
+                ('config/engine-mtls/ca.yaml', 'apiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: engine-ca\n', 'k8s:config/engine-mtls/ca.yaml#Certificate/engine-ca'),
                 ('internal/gateway/servedrevision.go', 'package gateway\n', 'go:internal/gateway/servedrevision.go'),
                 ('internal/console/oidc.go', 'package console\n', 'go:internal/console'),
                 ('cmd/engineproxy/main.go', 'package main\n', 'go:cmd/engineproxy'),
@@ -88,9 +93,24 @@ class Repository(unittest.TestCase):
             with self.subTest(item):
                 self.assertNames(self.findings({path: text}), f'{path}:', f'{item} is in no drawing', 'hack/architecture/layouts/', 'hack/architecture/ignore.txt')
 
+    def test_a_new_object_with_the_name_of_a_drawn_one(self):
+        service = 'kind: Service\nmetadata: {name: gateway, namespace: edge}\nspec: {type: LoadBalancer}\n'
+        self.assertNames(self.findings({'config/edge/gateway.yaml': service}), 'k8s:config/edge/gateway.yaml#Service/gateway is in no drawing')
+        text = read('config/gateway/deployment.yaml')
+        twice = {'config/gateway/deployment.yaml': text + '---\nkind: Deployment\nmetadata: {name: gateway, namespace: edge}\n'}
+        self.assertNames(self.findings(twice), '#Deployment/gateway@edge is in no drawing')
+
     def test_a_new_field_of_a_drawn_kind(self):
         old = '\tNodeName string `json:"nodeName"`\n'
         self.assertNames(self.changed('api/v1/nodehealth_types.go', old, old + '\tZone string `json:"zone"`\n'), 'crd:NodeHealth#spec.zone is in no drawing', 'layouts/h.py')
+
+    def test_a_file_that_cannot_be_read_is_named(self):
+        for path, text in (('infra/aws/cluster/odd.tf', 'resource "a" "b" {\n  c = [1\n}\n'), ('config/edge/odd.yaml', 'kind: Service\nspec: {type: LoadBalancer\n'),
+                           ('api/v1/odd_types.go', 'package v1\n\nfunc init() {\n\tSchemeBuilder.Register(&Odd{}, &OddList{})\n}\n'), ('infra/aws/cluster/odd.tf.json', '{}'),
+                           ('config/edge/text.yaml', 'kind: Service\nmetadata:\n  name: edge\nspec: text\n')):
+            with self.subTest(path):
+                found = self.findings({path: text})
+                self.assertTrue(any(re.match(re.escape(path) + r':\d+: .*cannot read this', f) for f in found), found[:3])
 
     def test_evidence_that_is_gone(self):
         badges = {**self.badges, 'ha-path': {'state': 'LOCAL', 'path': 'x', 'evidence': ['results/none/README.md']}}
@@ -200,6 +220,10 @@ class Layout(unittest.TestCase):
     def test_marks(self):
         d = self.diagram()
         d.step(1, 300, 160)
+        self.assertEqual(d.marks, [])
+        d.clean = False
+        d.step(1, 300, 160)
+        d.clean = True
         self.assertFinds(layout_check.check(d), 'the clean form holds a step')
         d.clean = False
         self.assertFinds(layout_check.check(d), 'step 1 is in the drawing or in the legend but not in both')
@@ -239,9 +263,59 @@ resource "aws_x" "y" { # trailing
         self.assertEqual(body['nested']['z'], '[1, 2]')
         self.assertTrue(body['c'].startswith('{ for k'))
 
-    def test_a_terraform_file_the_reader_cannot_parse_is_an_error(self):
-        with self.assertRaisesRegex(ValueError, 'infra/aws/cluster/odd.tf'):
-            sources.Repo(ROOT, {'infra/aws/cluster/odd.tf': 'resource "a" "b" {\n  = 1\n}\n'}).terraform('cluster')
+    def test_terraform_that_is_not_understood(self):
+        for text, line in (('x = "a', 1), ('a {\n  b = [1,\n}\n', 3), ('a {\n  b = 1\n', 1), ('}\n', 1), ('x = <<EOT\nno end\n', 1), ('/* no end', 1), ('a {\n  = 1\n}', 2),
+                           ('x = "${a', 1), ('x =\n', 1), ('x', 1), ('a "b" c', 1), ('x = 1\nx = 2', 2), ('a {} b {}', 1), ('x = y {\n}', 1), ('x = "\\', 1)):
+            with self.subTest(text), self.assertRaises(sources.Unreadable) as e:
+                sources._Hcl(text).body()
+            self.assertEqual(e.exception.line, line, text)
+        for text in ('x = 1 # comment', 'x = 1 // comment', '# only', 'a {} # c', ''):
+            sources._Hcl(text).body()
+        self.assertEqual(sources._Hcl('x = 1 # comment').body(), {'x': '1'})
+
+    def test_yaml_that_is_not_understood(self):
+        for text, line in (('a: {b: 1', 1), ('a: [1, 2\nb: 2\n', 2), ('a: "x\n', 1), ('a: !tag b', 1), ('a: *none', 1), ('? a\n: b', 1), ('a: b: c', 1), ('a: 1\n   b: 2', 2),
+                           ('a: 1\na: 2', 2), ('\ta: 1', 1), ('- 1\nb: 2', 2), ('a: {b: 1} c', 1), ('%YAML 1.2\n', 1), ('--- a: 1', 1), ('<<: {a: 1}', 1), ('a: |\n    x\n  y', 3), ('a: "\\q"', 1),
+                           ('ok: 1\n---\na: [', 3)):
+            with self.subTest(text), self.assertRaises(sources.Unreadable) as e:
+                sources.yaml_docs(text)
+            self.assertEqual(e.exception.line, line, text)
+
+    def test_yaml_forms(self):
+        def one(text):
+            return sources.yaml_docs(text)[0][1]
+        self.assertEqual(one('spec: {type: LoadBalancer, ports: [{port: 80}, {port: 81}], "k": \'a: b\', e: , u: http://x/y}'),
+                         {'spec': {'type': 'LoadBalancer', 'ports': [{'port': '80'}, {'port': '81'}], 'k': 'a: b', 'e': '', 'u': 'http://x/y'}})
+        self.assertEqual(one('a: [1,\n  2, # why\n  3]\nb: "two\n  rows"\nc: plain\n  text # end\nd: &x {e: 1}\nf: *x\n'),
+                         {'a': ['1', '2', '3'], 'b': 'two rows', 'c': 'plain text', 'd': {'e': '1'}, 'f': {'e': '1'}})
+        self.assertEqual(one('- - 1\n  - a: 2\n    b: 3\n-\n  c: 4\n'), [['1', {'a': '2', 'b': '3'}], {'c': '4'}])
+        self.assertEqual(one('a: |-\n  k: v\n    in\nb: 1'), {'a': 'k: v\n  in', 'b': '1'})
+
+    def test_every_file_cut_anywhere_ends_in_an_answer_or_an_error(self):
+        """Each Terraform file and manifest, whole and cut at random places: never a hang and never another exception."""
+        def late(*_):
+            raise AssertionError('the reader hangs')
+        repo, rnd = sources.Repo(ROOT), random.Random(1)
+        files = [f for f in repo.files if f.endswith('.tf') or (f.endswith(('.yaml', '.yml')) and f.startswith(('config/', 'services/')))]
+        self.assertGreater(len(files), 100)
+        before = signal.signal(signal.SIGALRM, late)
+        try:
+            for f in files:
+                text = repo.read(f)
+                read = (lambda t: sources._Hcl(t).body()) if f.endswith('.tf') else sources.yaml_docs.__wrapped__
+                big = len(text) > 200000
+                signal.alarm(60)
+                read(text)
+                for at in [rnd.randrange(len(text) + 1) for _ in range(1 if big else 25)]:
+                    noise = rnd.choice(['', '', '{', '[', '"', "'", '#', ': ', '&a '])
+                    signal.alarm(60)
+                    try:
+                        read(text[:at] + noise)
+                    except sources.Unreadable as e:
+                        self.assertGreaterEqual(e.line, 1)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
 
     def test_yaml(self):
         docs = sources.yaml_docs('# first\nkind: A # why\nmetadata: {name: x}\n---\nkind: "B"\nmetadata:\n  name: y\nspec:\n  text: |\n    kind: C\n  ports:\n  - name: http\n    port: 80\n  - port: 81\n')

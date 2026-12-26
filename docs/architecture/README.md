@@ -1,9 +1,10 @@
 # Architecture drawings
 
-Ten drawings of the platform as built in this repository, each as an SVG master and a PNG at twice its size.
+Eleven drawings of the platform as built in this repository, each as an SVG master and a PNG at twice its size.
 The overview (A) is a composite of separately tested paths.
 B to E each follow one concern and each path in them carries a badge that says where that path has run.
 F to J show the structure without badges, so their sections below say where their paths have run.
+A to E also come as the drawing alone, without numbers, badges and legend: [A](A-clean.svg), [B](B-clean.svg), [C](C-clean.svg), [D](D-clean.svg) and [E](E-clean.svg).
 The drawings carry components and their roles only; measured results live in the pages linked below and in [results/INDEX.md](../../results/INDEX.md).
 
 ## Badges
@@ -131,6 +132,8 @@ Illustrates [docs/03_GPU_NODE_LIFECYCLE.md](../03_GPU_NODE_LIFECYCLE.md) and [do
 [![Network and traffic of a session cluster](J-network-and-traffic.png)](J-network-and-traffic.svg)
 
 Each arrow starts at the side that opens the connection and carries its protocol and port.
+The tables below the drawing are the two route tables and the rules of the three security groups: the cluster's, the nodes' and the file system's.
+Some of the rules come from the EKS module, and the drawing holds them to the module version that the Terraform pins.
 The VPC has one public and one private subnet in every zone that offers one of the GPU types; the drawing shows the two that hold nodes.
 A training session pins its GPUs to one zone, and the EFS file system is refused without that pin.
 Images come over the NAT gateway from ECR and from public registries, and the layers of ECR images take the S3 endpoint.
@@ -154,6 +157,7 @@ Illustrates [docs/09_AWS_INFRA_ARCHITECTURE.md](../09_AWS_INFRA_ARCHITECTURE.md)
 The layouts are in [hack/architecture/layouts](../../hack/architecture/layouts), one file for each drawing, and every box and line there names its source: a Terraform address, a manifest, a Go function or a field of a custom resource.
 `make docs-check` reads those sources from the files, without Terraform and without a cluster.
 It fails when a source is gone, when a value the drawing depends on changed, when something new is in no drawing, or when an SVG is not what its layout draws.
+A file that the check cannot read fails too, with its line.
 The message names the line of the layout to change.
 
 1. Edit that line, or name the new item with a reason in [hack/architecture/ignore.txt](../../hack/architecture/ignore.txt).

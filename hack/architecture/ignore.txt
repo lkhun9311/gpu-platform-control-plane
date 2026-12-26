@@ -3,25 +3,12 @@
 # drawings.py check names an item here when it is new and in no drawing.
 # Draw it if it changes a path a reader follows; name it here if it does not.
 # A line whose item is gone or is drawn fails too, so the list cannot rot.
-tf:bootstrap/aws_cloudwatch_log_group	logs of the two Lambda functions
-tf:bootstrap/aws_ecr_lifecycle_policy	expires old images of a drawn registry
 tf:bootstrap/aws_ecr_repository.e2e	images of the end-to-end harness only
 tf:bootstrap/aws_ecr_repository.mirror	copies of public images that no manifest points at by default
-tf:bootstrap/aws_iam_role_policy	permissions of the drawn IAM roles
-tf:bootstrap/aws_iam_role_policy_attachment	permissions of the drawn IAM roles
 tf:bootstrap/aws_kms_alias	a second name of the drawn key
 tf:bootstrap/aws_kms_key_policy	permissions of the drawn key
-tf:bootstrap/aws_lambda_function.sweeper	ends tagged EC2 instances of studies that build no cluster
 tf:bootstrap/aws_lambda_permission	lets the drawn rule call the drawn function
-tf:bootstrap/aws_s3_bucket_ownership_controls	a setting of the drawn state bucket
 tf:bootstrap/aws_s3_bucket_policy	a setting of the drawn state bucket
-tf:bootstrap/aws_s3_bucket_public_access_block	a setting of the drawn state bucket
-tf:bootstrap/aws_s3_bucket_versioning	a setting of the drawn state bucket
-tf:cluster/aws_eks_access_entry	who may sign in to the drawn cluster
-tf:cluster/aws_eks_access_policy_association	what the access entry may do
-tf:cluster/aws_iam_role	roles of the two CSI drivers
-tf:cluster/aws_iam_role_policy_attachment	permissions of the CSI driver roles
-tf:cluster/aws_security_group	drawn as the NFS line it admits
 crd:GPUQuotaPolicy#spec.gpuClass	a label for reports, not a path
 crd:GPUQuotaPolicy#status.lastTransitionTime	bookkeeping every status carries
 crd:GPUQuotaPolicy#status.observedGeneration	bookkeeping every status carries
@@ -53,23 +40,23 @@ crd:WorkloadRun#status.recoveredAtSeconds	a part of the drawn verdict
 crd:WorkloadRun#status.relapsedAtSeconds	a part of the drawn verdict
 crd:WorkloadRun#status.startedAt	bookkeeping of one observation
 crd:WorkloadRun#status.targetUID	bookkeeping of one observation
-k8s:Application/cert-manager	issues the certificate of the operator's webhooks
-k8s:Application/gpu-platform-device-plugin	the simulated GPU, off while a real GPU node is up
-k8s:Application/gpu-platform-samples	example objects, synced by hand
-k8s:Application/gpu-platform-storage	one StorageClass for the EBS volumes
-k8s:Certificate/gpu-platform-control-plane-serving-cert	the certificate of the drawn webhooks
-k8s:Issuer/gpu-platform-control-plane-selfsigned-issuer	signs the webhook certificate
-k8s:DaemonSet/gpu-simulator	stands in for a GPU on kind
-k8s:DaemonSet/nvidia-device-plugin-mps	a card sharing study, not the platform's profile
-k8s:DaemonSet/nvidia-device-plugin-timeslicing	a card sharing study, not the platform's profile
-k8s:DaemonSet/nvidia-device-plugin-whole-card	the control arm of the card sharing study
-k8s:DaemonSet/nvidia-mps-control-daemon	a card sharing study, not the platform's profile
-k8s:Deployment/any	a patch target of the card sharing study
-k8s:Deployment/store	stands in for Amazon S3 on kind
-k8s:Deployment/vllm-qwen25-3b	an engine of the early studies, before the operator rendered engines
-k8s:Deployment/vllm-shared-a	an engine of the card sharing study
-k8s:Deployment/vllm-shared-b	an engine of the card sharing study
-k8s:Service/control-api	the Control API's port on kind; on EKS it is reached inside the cluster
+k8s:config/argocd/cert-manager.yaml#Application/cert-manager	issues the certificate of the operator's webhooks
+k8s:config/argocd/device-plugin.yaml#Application/gpu-platform-device-plugin	the simulated GPU, off while a real GPU node is up
+k8s:config/argocd/samples.yaml#Application/gpu-platform-samples	example objects, synced by hand
+k8s:config/argocd/storage.yaml#Application/gpu-platform-storage	one StorageClass for the EBS volumes
+k8s:config/certmanager/certificate.yaml#Certificate/gpu-platform-control-plane-serving-cert	the certificate of the drawn webhooks
+k8s:config/certmanager/certificate.yaml#Issuer/gpu-platform-control-plane-selfsigned-issuer	signs the webhook certificate
+k8s:config/device-plugin/daemonset.yaml#DaemonSet/gpu-simulator	stands in for a GPU on kind
+k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-device-plugin-mps	a card sharing study, not the platform's profile
+k8s:config/nvidia-device-plugin-timeslicing/daemonset.yaml#DaemonSet/nvidia-device-plugin-timeslicing	a card sharing study, not the platform's profile
+k8s:config/nvidia-device-plugin-whole-card/daemonset.yaml#DaemonSet/nvidia-device-plugin-whole-card	the control arm of the card sharing study
+k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-mps-control-daemon	a card sharing study, not the platform's profile
+k8s:config/vllm-shared/mps-shm-patch.yaml#Deployment/any	a patch target of the card sharing study
+k8s:config/model-store/kind/store.yaml#Deployment/store	stands in for Amazon S3 on kind
+k8s:config/vllm/deployment.yaml#Deployment/vllm-qwen25-3b	an engine of the early studies, before the operator rendered engines
+k8s:config/vllm-shared/engine-a.yaml#Deployment/vllm-shared-a	an engine of the card sharing study
+k8s:config/vllm-shared/engine-b.yaml#Deployment/vllm-shared-b	an engine of the card sharing study
+k8s:services/control-api/deploy/kind.yaml#Service/control-api	the Control API's port on kind; on EKS it is reached inside the cluster
 go:cmd/benchharness	drives and scores the studies
 go:cmd/capacityrun	a load generator of the studies
 go:cmd/featurematrix	writes the feature compatibility page
@@ -98,3 +85,16 @@ go:internal/gateway/prospective.go	an admission arm of a study
 go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
 go:internal/ledger	the operations ledger, projected once by hand
 go:internal/queuelab	scores the queue studies
+k8s:config/webhook-component/manager_webhook_volume_patch.yaml#Deployment/controller-manager	a patch of the drawn operator
+tf:bootstrap/aws_ecr_lifecycle_policy	identity and data protection, drawn on its own later
+tf:bootstrap/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later
+tf:bootstrap/aws_iam_role_policy	identity and data protection, drawn on its own later
+tf:bootstrap/aws_cloudwatch_log_group	identity and data protection, drawn on its own later
+tf:bootstrap/aws_s3_bucket_versioning	identity and data protection, drawn on its own later
+tf:bootstrap/aws_s3_bucket_public_access_block	identity and data protection, drawn on its own later
+tf:bootstrap/aws_s3_bucket_ownership_controls	identity and data protection, drawn on its own later
+tf:bootstrap/aws_lambda_function.sweeper	identity and data protection, drawn on its own later
+tf:cluster/aws_iam_role	identity and data protection, drawn on its own later
+tf:cluster/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later
+tf:cluster/aws_eks_access_entry	identity and data protection, drawn on its own later
+tf:cluster/aws_eks_access_policy_association	identity and data protection, drawn on its own later

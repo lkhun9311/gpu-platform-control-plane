@@ -20,7 +20,7 @@ def serving_panel(d, pid, x0, title, claim, admission, second):
     t1 = d.node(pid + 't1', x0 + 32, 168, 'client', ['Premium', '+tenant'], GW + 'admission.go#tierForPolicy', owner=pid)
     t2 = d.node(pid + 't2', x0 + 32, 272, 'client', ['Standard', '+tenant'], GW + 'admission.go#tierForPolicy', owner=pid)
     gw = pid + 'gw'
-    d.group(gw, x0 + 120, 128, 416, 232, 'Gateway', 'k8s:config/gateway/deployment.yaml#Deployment/gateway', icon='deploy', detail='Go', stroke=INK, dash='6 4', rx=8, parent=pid)
+    d.group(gw, x0 + 120, 128, 416, 232, 'Gateway', 'k8s:config/gateway/deployment.yaml#Deployment/gateway', icon='deploy', detail='=Go', stroke=INK, dash='6 4', rx=8, parent=pid)
     s = [x0 + 144 + 104 * i for i in range(4)]
     k = d.node(pid + 'key', s[0], 168, 'key', ['API key', 'tenant lookup'], GW + 'tenant.go#Server.resolveTenant', owner=gw, step=1 if numbered else None, step_at='r')
     b = d.node(pid + 'bk', s[1], 168, 'bucket', ['Tenant policy', 'token bucket'], GW + 'ratelimit.go#bucketRegistry.Decide', owner=gw, step=2 if numbered else None, step_at='r')
@@ -41,14 +41,15 @@ def serving_panel(d, pid, x0, title, claim, admission, second):
     return c, eg
 
 
-def build():
-    d = Diagram('B-inference-tenancy-release', 'Inference, tenancy and release', 'Two serving profiles · one tenant boundary', h=1352, badges=BADGES)
+def build(clean=False):
+    d = Diagram('B-clean' if clean else 'B-inference-tenancy-release', 'Inference, tenancy and release', None if clean else 'Two serving profiles · one tenant boundary', h=1264 if clean else 1352,
+                badges=BADGES, clean=clean, terse=clean, fs=15 if clean else 13, sfs=13 if clean else 12)
     badge_legend(d)
 
     # ---- one shared engine with HoldCap
     a, eg = serving_panel(d, 'ph', 24, 'Shared engine · HoldCap', 'holdcap-path', ('holdcap', ['HoldCap', 'prefill gate'], GW + 'holdcap.go#holdCapAdmitter.Reserve'),
                           ['tier annotation', ('warning', ['Refused', 'bounded wait'], GW + 'server.go#Server.refuseAdmission'), ('ledger', ['Usage record', 'per request'], GW + 'usage.go#Server.startUsage')])
-    es = d.node('ph-es', 600, 168, 'svc', ['Engine Service', 'ClusterIP'], SVC, owner=eg)
+    es = d.node('ph-es', 600, 168, 'svc', ['Engine', '+Service', 'ClusterIP'], SVC, owner=eg)
     vl = d.node('ph-vl', 704, 168, 'vllm', ['vLLM', 'one process'], VLLM, owner=eg)
     d.node('ph-ind', 600, 272, 'crd', ['Inference', '+Deployment'], 'crd:InferenceDeployment#spec.admission.mode', owner=eg)
     d.node('ph-g5', 704, 272, 'g5', ['A10G', 'shared KV'], 'tf:cluster/var.gpu_single_node_instance_type?default="g5.xlarge"', owner=eg)
@@ -58,9 +59,9 @@ def build():
     # ---- several engines with a routing policy
     r, eg2 = serving_panel(d, 'pr', 808, 'Multiple engines · routing', 'routing-path', ('route', ['Routing', '+policy'], GW + 'routing.go#router.route'),
                            ['target namespace', ('ep', ['Backends', 'lookup'], GW + 'router.go#Server.backendsFor'), ('checklist', ['Policy set', 'prefix · queue'], ['crd:InferenceDeployment#spec.routing.policy', GW + 'prefixindex.go#prefixChain'])])
-    ea = d.node('pr-ea', 1384, 168, 'svc', ['Engine A', 'Service'], SVC, owner=eg2)
+    ea = d.node('pr-ea', 1384, 168, 'svc', ['Engine A', '=Service'], SVC, owner=eg2)
     va = d.node('pr-va', 1488, 168, 'vllm', ['vLLM A', 'own A10G'], VLLM, owner=eg2)
-    eb = d.node('pr-eb', 1384, 272, 'svc', ['Engine B', 'Service'], SVC, owner=eg2)
+    eb = d.node('pr-eb', 1384, 272, 'svc', ['Engine B', '=Service'], SVC, owner=eg2)
     vb = d.node('pr-vb', 1488, 272, 'vllm', ['vLLM B', 'own A10G'], VLLM, owner=eg2)
     d.edge('pr-e6', [d.R(r), d.L(ea)], 'req', r['id'], 'pr-ea', GW + 'proxy.go#tryBackendsObserved', heads='both')
     d.edge('pr-e7', [d.R(r, 16), (1352, 208), (1352, 296), d.L(eb)], 'req', r['id'], 'pr-eb', GW + 'proxy.go#tryBackendsObserved', heads='both')
@@ -135,7 +136,7 @@ def build():
     # ---- the endpoint picker, off unless an InferenceDeployment asks for it
     pk = CTL + 'inference_delegated.go#mutatePickerDeployment'
     d.group('ppk', 24, 952, 480, 264, 'Endpoint picker · optional', 'crd:InferenceDeployment#spec.endpointSelection', icon='route', stroke='#7D8998', dash='6 4', path=True, badge='endpoint-picker')
-    p1 = d.node('pk1', 64, 992, 'search', ['llm-d picker', 'gRPC'], pk, owner='ppk', dashed=True)
+    p1 = d.node('pk1', 64, 992, 'search', ['llm-d picker', '=gRPC'], pk, owner='ppk', dashed=True)
     p2 = d.node('pk2', 232, 992, 'deploy', ['Gateway'], GW + 'delegated.go#Server.pickEndpoint', owner='ppk')
     p3 = d.node('pk3', 400, 992, 'pod', ['Engine Pod', 'the one named'], GW + 'delegated.go#Server.confirmPick', owner='ppk')
     d.node('pk4', 64, 1120, 'crd', ['InferencePool', 'owned'], CTL + 'inference_delegated.go#mutateInferencePool', owner='ppk')
@@ -147,7 +148,7 @@ def build():
     # ---- release through the Control API
     d.group('pra', 520, 952, 616, 264, 'Release through the Control API', f'text:{API}proto/gpuaas/controlapi/v1/control_api.proto#service ModelReleaseService', icon='api', stroke='#8C4FFF', path=True, badge='release-api')
     a1 = d.node('ra1', 560, 992, 'client', ['Release caller', 'signed token'], JAVA + 'security/TokenCallers.java#class TokenCallers', owner='pra')
-    a2 = d.node('ra2', 712, 992, 'deploy', ['Control API', 'gRPC · TLS'], f'text:{API}kotlin/io/github/lkhun9311/gpuaas/controlapi/release/grpc/ModelReleaseGrpcService.kt#class ModelReleaseGrpcService', owner='pra')
+    a2 = d.node('ra2', 712, 992, 'deploy', ['Control API', '=gRPC · TLS'], f'text:{API}kotlin/io/github/lkhun9311/gpuaas/controlapi/release/grpc/ModelReleaseGrpcService.kt#class ModelReleaseGrpcService', owner='pra')
     a3 = d.node('ra3', 864, 992, 'postgres', ['Audit entry', 'before the send'], JAVA + 'release/ReleaseIntent.java#ReleaseIntent', owner='pra')
     a4 = d.node('ra4', 1016, 992, 'crd', ['Inference', '+Deployment'], f'text:{API}kotlin/io/github/lkhun9311/gpuaas/controlapi/release/kubernetes/KubernetesInferenceDeployments.kt#class KubernetesInferenceDeployments', owner='pra')
     d.node('ra5', 560, 1120, 'tag', ['Owner label', 'opt-in'], 'text:config/policy/release-owned-fields.yaml#platform.lkhun9311.github.io/release-owner: control-api', owner='pra')
@@ -158,7 +159,7 @@ def build():
 
     # ---- what a tenant's streams are held to
     d.group('pso', 1152, 952, 424, 264, 'Stream objectives', 'path:docs/superpowers/specs/2026-12-25-streaming-objectives-design.md', icon='budget', stroke='#3F8624', path=True, badge='stream-budget')
-    s1 = d.node('so1', 1184, 992, 'pulse', ['Stream outcome', 'lost · late'], GW + 'slo.go#streamTrace.finish', owner='pso')
+    s1 = d.node('so1', 1184, 992, 'pulse', ['Stream', '+outcome', 'lost · late'], GW + 'slo.go#streamTrace.finish', owner='pso')
     s2 = d.node('so2', 1328, 992, 'prom', ['Prometheus', 'monthly budget'], 'text:config/prometheus/gateway_slo_rules.yaml#gateway:stream_lost:increase3d', owner='pso')
     s3 = d.node('so3', 1472, 992, 'bell', ['Burn alert', 'fast · slow'], 'text:config/prometheus/gateway_slo_rules.yaml#GatewayStreamLossBurnFast', owner='pso')
     s4 = d.node('so4', 1184, 1120, 'otel', ['Exported spans', 'counted'], 'path:internal/tracing/accounting.go', owner='pso')
