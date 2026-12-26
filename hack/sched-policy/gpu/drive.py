@@ -269,6 +269,9 @@ def run(context, out):
             try:
                 c = score_gpu.Cell(d)
                 print(f"drive: {cell} took {took:.0f} s: {c.line()}", flush=True)
+                # The scorer refuses a study with such a cell, so every cell bought after it would be wasted.
+                if c.gpu_time()["used_share"] is None:
+                    raise Stop(f"{cell}: too little of the GPU time was read to say how it was used")
                 break
             except score_gpu.Disturbed as e:
                 print(f"drive: {cell} was disturbed: {e}", flush=True)

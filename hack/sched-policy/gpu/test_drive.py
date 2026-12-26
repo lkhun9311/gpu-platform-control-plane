@@ -229,6 +229,15 @@ class Drive(unittest.TestCase):
         # What was recorded until then is kept.
         self.assertTrue(os.path.exists(os.path.join(self.out, "cells", "r1-any-interval", "events.jsonl")))
 
+    def test_a_cell_whose_gpu_use_was_not_read_is_the_last_one_bought(self):
+        self.cluster()
+        with open(os.path.join(self.out, "config.json"), "w", encoding="utf-8") as f:
+            json.dump(cells.config(STEP, 4), f)
+        real = score_gpu.Cell.gpu_time
+        with mock.patch.object(score_gpu.Cell, "gpu_time", lambda c: {**real(c), "used_share": None}), self.assertRaisesRegex(drive.Stop, "too little of the GPU time was read"):
+            drive.run("ctx", self.out)
+        self.assertEqual(os.listdir(os.path.join(self.out, "cells")), ["r1-any-interval"])
+
     def test_no_cell_begins_that_could_not_end_before_the_deadline(self):
         self.cluster()
         with open(os.path.join(self.out, "config.json"), "w", encoding="utf-8") as f:

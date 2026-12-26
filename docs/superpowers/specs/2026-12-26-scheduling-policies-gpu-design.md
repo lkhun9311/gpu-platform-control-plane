@@ -122,6 +122,7 @@ For 2 x 4 the same seven hold with four reclaimed jobs a cell, and:
 - A missing repetition, a gap that leaves the use of any cell unmeasured, or a job that ran twice for a cause other than reclaim is no result, and it is not a smaller study.
 - A cell is **disturbed** when a clock is known to worse than 0.5 s, the owner's create took over 5 s, a container's end was heard more than 3 s late, or a borrower was outside 3.25 to 3.75 intervals at the request. It is kept, named and repeated, at most twice in a session.
 - The session stops at the first cell that is no result for another cause.
+- It also stops at the first cell whose GPU use is "not measured", because the scorer refuses a study with one.
 
 ## The Kueue defect has its own comparison
 
