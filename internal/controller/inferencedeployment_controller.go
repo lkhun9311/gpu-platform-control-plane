@@ -865,6 +865,10 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 		Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionFalse, Reason: infdReasonEngineDegraded, Message: msg,
 		ObservedGeneration: infd.Generation,
 	})
+	// status.engineTransport stays: an engine rendered earlier may still serve, and the gateway has to go on expecting TLS from it.
+	setEngineTransportCondition(desired, infd, metav1.Condition{
+		Type: platformv1.ConditionEngineTransportInForce, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation,
+	})
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
 		if err := r.Status().Update(ctx, infd); err != nil {

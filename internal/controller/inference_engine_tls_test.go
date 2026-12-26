@@ -282,6 +282,28 @@ var _ = Describe("mutual TLS to the engines", func() {
 		Expect(k8sClient.Get(ctx, key, newCertificate())).NotTo(Succeed())
 	})
 
+	// Mutations that turn this red: leave the condition as it was on a refusal, and take the transport off the record there.
+	It("does not call the transport in force while it refuses the deployment", func() {
+		Expect(k8sClient.Create(ctx, in(overMTLS(genericInfD()), "refusing"))).To(Succeed())
+		look("refusing")
+		issued("refusing", "True")
+		rollOut("refusing")
+		Expect(inForce(look("refusing"))).To(Equal("True " + infdReasonEngineTransportInForce))
+
+		r.EngineProxyImage = ""
+		d := look("refusing")
+		Expect(inForce(d)).To(Equal("False " + infdReasonEngineTLSUnavailable))
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS))
+
+		// Back to HTTP, and refused for a reason that has nothing to do with it.
+		d.Spec.EngineTransport = platformv1.EngineTransportHTTP
+		Expect(k8sClient.Update(ctx, fetched(d))).To(Succeed())
+		d = look("refusing")
+		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonModelFetchUnavailable))
+		Expect(inForce(d)).To(Equal("none"))
+		Expect(d.Status.EngineTransport).To(Equal(platformv1.EngineTransportMTLS), "the engine from before still expects TLS")
+	})
+
 	// Mutation that turns this red: put MTLS on record only once its rollout is complete.
 	It("keeps TLS on record when a rollout of it is taken back halfway", func() {
 		Expect(k8sClient.Create(ctx, in(genericInfD(), "back"))).To(Succeed())

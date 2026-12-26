@@ -235,7 +235,7 @@ func engineMetricsPort(infd *platformv1.InferenceDeployment, pod *corev1.Pod) in
 func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Context, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, st *platformv1.InferenceDeploymentStatus) error {
 	settled := engineTransportSettled(infd, dep)
 	if !mtlsRequested(infd) {
-		meta.RemoveStatusCondition(&st.Conditions, platformv1.ConditionEngineTransportInForce)
+		setEngineTransportCondition(st, infd, metav1.Condition{})
 		if !settled {
 			return nil
 		}
@@ -262,8 +262,17 @@ func (r *InferenceDeploymentReconciler) reportEngineTransport(ctx context.Contex
 	if ok, why := certificateIsReady(cert); !ok {
 		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, infdReasonEngineCertNotReady, "Certificate "+engineCertificateKey(infd).Name+": "+why
 	}
-	meta.SetStatusCondition(&st.Conditions, cond)
+	setEngineTransportCondition(st, infd, cond)
 	return nil
+}
+
+// setEngineTransportCondition writes the condition, or removes it when the spec does not ask for MTLS.
+func setEngineTransportCondition(st *platformv1.InferenceDeploymentStatus, infd *platformv1.InferenceDeployment, cond metav1.Condition) {
+	if !mtlsRequested(infd) {
+		meta.RemoveStatusCondition(&st.Conditions, platformv1.ConditionEngineTransportInForce)
+		return
+	}
+	meta.SetStatusCondition(&st.Conditions, cond)
 }
 
 // engineTransportSettled reports whether every Pod behind the Service runs the template with the transport the spec asks for.
