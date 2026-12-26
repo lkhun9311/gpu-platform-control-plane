@@ -427,6 +427,8 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		Entry("its model, and the dial succeeded", func(d *platformv1.InferenceDeployment) { d.Spec.Model.Name = "another" }, true),
 		Entry("it was deleted, and the dial failed", nil, false),
 		Entry("it was deleted, and the dial succeeded", nil, true),
+		Entry("it was made again under its name, and the dial failed", func(d *platformv1.InferenceDeployment) { d.UID = "another" }, false),
+		Entry("it was made again under its name, and the dial succeeded", func(d *platformv1.InferenceDeployment) { d.UID = "another" }, true),
 		Entry("its port, and the dial failed", func(d *platformv1.InferenceDeployment) { d.Spec.Port = 9999 }, false),
 		Entry("its Service, and the dial succeeded", func(d *platformv1.InferenceDeployment) {
 			meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: platformv1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: platformv1.ReasonServiceConflict})

@@ -60,6 +60,8 @@ var (
 	errNotGranted = errors.New("the request was not admitted to this backend")
 	// errGoneSince is a deployment that was deleted.
 	errGoneSince = errors.New("the deployment is gone since the request was admitted")
+	// errReplacedSince is a deployment that was deleted and made again under its name.
+	errReplacedSince = errors.New("the deployment was replaced by another of its name since the request was admitted")
 	// errServiceSince is a deployment whose Service is somebody else's by now.
 	errServiceSince = errors.New("the deployment's Service was taken over after the request was admitted")
 	// errModelChanged is a deployment that no longer serves the model the request asks for.
@@ -106,6 +108,9 @@ func (s *Server) unchanged(ctx context.Context, t *BackendRef) (delegation, erro
 	// The cache answers this read and has no transient failures, so an error means that the deployment is gone.
 	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: t.Namespace, Name: t.Name}, &d); err != nil {
 		return t.Delegation, fmt.Errorf("%w: %w", errGoneSince, err)
+	}
+	if d.UID != t.UID {
+		return t.Delegation, errReplacedSince
 	}
 	if serviceConflicted(&d) {
 		return t.Delegation, errServiceSince

@@ -26,6 +26,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -45,6 +46,8 @@ type BackendRef struct {
 	// Namespace and Name locate the InferenceDeployment, and its same-named Service, that serves the request.
 	Namespace string
 	Name      string
+	// UID tells the InferenceDeployment from a later one of the same name.
+	UID types.UID
 	// Port is the Service port the InferenceDeployment serves on.
 	Port int32
 	// URL is the in-cluster address the proxy forwards the request to.
@@ -275,7 +278,7 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 			return nil, fmt.Errorf("parse backend url: %w", err)
 		}
 		mode, maxHold := backendAdmission(d)
-		refs = append(refs, &BackendRef{Namespace: d.Namespace, Name: d.Name, Port: port, URL: u, Model: model, Admission: mode, MaxHold: maxHold,
+		refs = append(refs, &BackendRef{Namespace: d.Namespace, Name: d.Name, UID: d.UID, Port: port, URL: u, Model: model, Admission: mode, MaxHold: maxHold,
 			PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d), Routing: specRouting(d),
 			Delegation: delegationOf(d), Engines: servingEngines(d)})
 	}
