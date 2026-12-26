@@ -105,10 +105,15 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         Set<String> draining = answer.replicas().stream().filter(ServedModels.Replica::draining)
                 .map(ServedModels.Replica::podUid).collect(Collectors.toSet());
         long distinct = answer.replicas().stream().map(ServedModels.Replica::podUid).filter(u -> !draining.contains(u)).distinct().count();
-        if (worst != Verdict.MISMATCH && (!answer.complete() || distinct == 0 || distinct < at.readyReplicas())) {
+        if (worst != Verdict.MISMATCH && (distinct == 0 || distinct < at.readyReplicas())) {
             worst = Verdict.UNVERIFIED;
-            reasons.add("the gateway reached " + distinct + " replica(s) and cannot show that they are all; the controller counts "
+            reasons.add("the gateway reached " + distinct + " replica(s); the controller counts "
                     + at.readyReplicas() + " ready");
+        }
+        // A request can go where nobody was asked, so what the others said does not speak for the deployment.
+        if (!answer.uncovered().isEmpty()) {
+            worst = worst == Verdict.MISMATCH ? worst : Verdict.UNVERIFIED;
+            reasons.add("the gateway could not ask everything a request can reach: " + String.join(", ", answer.uncovered()));
         }
         // Replicas that all serve the release serve nobody while the gateway refuses the requests to them.
         // It takes nothing from what a replica said, so a mismatch stays one.

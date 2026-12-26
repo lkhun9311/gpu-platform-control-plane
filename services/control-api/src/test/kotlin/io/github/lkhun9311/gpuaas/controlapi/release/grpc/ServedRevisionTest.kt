@@ -105,7 +105,7 @@ class ServedRevisionTest : PostgresTest() {
             val o = cluster.get()
             val body = mutableMapOf<String, Any?>(
                 "namespace" to "serving-a", "name" to "chat", "uid" to o.metadata.uid, "generation" to o.metadata.generation,
-                "model" to "chat", "complete" to true, "refusal" to "",
+                "model" to "chat", "uncovered" to emptyList<String>(), "refusal" to "",
                 "replicas" to replicas.values.toList(),
             )
             answer(body)
@@ -422,8 +422,8 @@ class ServedRevisionTest : PostgresTest() {
         }
         status = 200
 
-        answer = { it["complete"] = false }
-        unverified("cannot show that they are all")
+        answer = { it["uncovered"] = listOf("1 endpoint(s) of its Service name no Pod that can be asked") }
+        unverified("could not ask everything a request can reach: 1 endpoint(s) of its Service name no Pod")
         answer = { it["replicas"] = emptyList<Any>() }
         unverified("reached 0 replica(s)")
         answer = { it["generation"] = 1000 }
@@ -472,7 +472,7 @@ class ServedRevisionTest : PostgresTest() {
         fun unverified(reason: String) = assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, reason)
         raw = { it + it }
         unverified("could not be read")
-        raw = { it.replaceFirst("\"complete\":true", "\"complete\":false,\"complete\":true") }
+        raw = { it.replaceFirst("\"uncovered\":[]", "\"uncovered\":[\"x\"],\"uncovered\":[]") }
         unverified("could not be read")
         raw = { it }
         answer = { it["warning"] = "x" }
@@ -504,12 +504,18 @@ class ServedRevisionTest : PostgresTest() {
         }
         val replica = replicas["chat-a"]!!
         val body = mutableMapOf<String, Any?>(
-            "namespace" to "serving-a", "name" to "chat", "uid" to "u", "generation" to 1, "model" to "chat", "complete" to true,
+            "namespace" to "serving-a", "name" to "chat", "uid" to "u", "generation" to 1, "model" to "chat", "uncovered" to emptyList<String>(),
             "refusal" to "", "replicas" to listOf(replica),
         )
         for (f in listOf("namespace", "name", "uid", "model", "refusal")) refused(f, body) { it is String }
         refused("generation", body) { it is Int }
-        refused("complete", body) { it is Boolean }
+        // The wrong list among the values above holds text, which is right here.
+        refused("uncovered", body) { it is List<*> }
+        for (v in listOf(null, 1, "")) {
+            raw = { ObjectMapper().writeValueAsString(body + ("uncovered" to listOf(v))) }
+            assertThatThrownBy { GatewayServedModels("http://127.0.0.1:${gateway.address.port}").ask(TenantApiKey.of(key), "chat") }
+                .describedAs("uncovered holds $v").hasMessageContaining("wrong type")
+        }
         refused("replicas", body) { it is List<*> }
         for (f in listOf("pod", "podUID", "reason", "model", "artifact", "revision", "draining", "answered")) {
             for (v in wrong.filterNot { if (f == "draining" || f == "answered") it is Boolean else it is String }) {

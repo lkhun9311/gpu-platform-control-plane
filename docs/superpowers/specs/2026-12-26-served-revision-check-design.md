@@ -40,9 +40,22 @@ A known mismatch wins over a replica that could not be asked, because it is the 
 
 The gateway balances through the Service, so one request shows one replica.
 The route therefore does not go through the Service.
-It lists the Pods that can answer from the EndpointSlices the gateway already watches, and asks each address over the transport
+It lists the Pods that can answer from the Service's EndpointSlices, read from the apiserver, and asks each address over the transport
 that refuses an answer from any other address (`pickedTransport`, from delegated routing).
 Every one is asked exactly once, so there is no sampling and no probability.
+
+The answer covers everything a request can reach, or `uncovered` says what it does not cover, and then the deployment is
+`UNVERIFIED`.
+
+| An endpoint of the Service | What the route does |
+|---|---|
+| a Pod that is ready or being deleted, at any port and in either address family | asked, at each address |
+| one that names no Pod, has a host name for an address, or has no port | named in `uncovered` |
+| a Pod that is neither ready nor being deleted | named: the Service opens no connection to it, and an open one still reaches it |
+| one in a slice of another Service | asked, and the two Services are named |
+| one in a slice without the operator's labels | asked: `kube-proxy` goes by the Service's name alone, and the gateway's cache leaves such a slice out, so the list comes from the apiserver |
+| one past the limit, new since the first look, or in a list the apiserver cut | named |
+| under an endpoint picker, all but a ready or draining Pod behind the recorded Service | left out, because `confirmPick` refuses it and no request goes through the Service |
 
 A Pod that is being deleted is asked too.
 A surge rollout deletes the old Pod and lets it drain, no Deployment count includes it by then, and a pooled connection
@@ -64,10 +77,10 @@ per gateway and one per tenant.
 A tenant's own engines decide how long its check lasts, so the limit per tenant is what keeps one tenant from holding up
 the others.
 An address or a revision over 512 bytes is unreadable, and the control API reads at most 1 MiB of an answer.
-A deployment with more than 64 replicas is answered as incomplete, which is `UNVERIFIED`.
+A deployment with more than 64 replicas is answered as not covered, which is `UNVERIFIED`.
 The slices are read again after the replicas answered.
-An address that passed to another Pod loses its answer, and a replica that appeared meanwhile makes the answer
-incomplete.
+An address that passed to another Pod loses its answer, and a replica that appeared meanwhile leaves it
+uncovered.
 
 **Rejected: sampling the Service until every replica was seen.**
 The number of requests has no upper bound, only a probability.
@@ -223,7 +236,8 @@ That is on purpose, and it is the one change an existing client notices.
 - The image's entry point and the values of its environment are not read, so an image that starts another program under
   the rendered arguments is not caught.
 - An address over 512 bytes never reaches `READY`.
-- A Pod that is neither ready nor being deleted is not asked.
+- A Pod taken out of the EndpointSlices altogether, by a changed label, is not seen, although a connection opened before can
+  still reach it.
 
 ## Evidence
 
@@ -248,6 +262,9 @@ After the second push review, the picker's refusal was tested in both suites.
 Seven of seven mutations were red: the reason left out of the gateway's answer, the picker's conflict ignored, its
 readiness ignored, and the picker looked at before the engines answered; `refusal` ignored by the control API, put above a
 mismatch, and allowed to be missing.
+
+For what a request can reach and nobody asked, 14 of 14 mutations were red: each reason left out, each exception under a
+picker removed, the slices read from the cache, and `uncovered` ignored or read loosely by the control API.
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.

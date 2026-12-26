@@ -17,11 +17,11 @@ public interface ServedModels {
     /**
      * The deployment as the gateway knows it and what each replica that can still answer said.
      *
-     * @param complete false when a replica may be missing from the list
+     * @param uncovered each way a request can reach something the list does not speak for, or empty when there is none
      * @param refusal why the gateway refuses chat requests to the deployment now, or empty when it does not
      */
     record Answer(
-            String namespace, String name, String uid, long generation, String model, boolean complete, String refusal,
+            String namespace, String name, String uid, long generation, String model, List<String> uncovered, String refusal,
             List<Replica> replicas) {
     }
 

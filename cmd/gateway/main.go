@@ -39,6 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 )
 
@@ -426,8 +427,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	live, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		log.Error(err, "build the client that reads past the cache")
+		os.Exit(1)
+	}
+
 	s := &gateway.Server{
 		Client:                  cl,
+		LiveSlices:              live,
 		Namespace:               namespace,
 		APIKeySecret:            apiKeySecret,
 		TrustClientTraceContext: trustClientTraceContext,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -82,8 +84,8 @@ type ServedRevision struct {
 	UID        string `json:"uid"`
 	Generation int64  `json:"generation"`
 	Model      string `json:"model"`
-	// Complete is false when some replica was not asked, or when the slices belong to more than one Service.
-	Complete bool `json:"complete"`
+	// Uncovered is every way a request can reach something Replicas does not speak for, and is empty when there is none.
+	Uncovered []string `json:"uncovered"`
 	// Refusal is why the gateway refuses chat requests to the deployment now, or empty when it sends them on.
 	// It is always sent, so a gateway that cannot say it is not read as one that refuses nothing.
 	Refusal  string          `json:"refusal"`
@@ -219,14 +221,13 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	if !s.requestsReach(refs, d.Name) {
 		return nil, ErrNoRoute
 	}
-	engines, _, err := s.servingEndpoints(ctx, &d)
+	before, _, err := s.servingEndpoints(ctx, &d)
 	if err != nil {
 		return nil, err
 	}
 	answer := &ServedRevision{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), Generation: d.Generation,
 		Model: d.Spec.Model.Name}
-	before := engines
-	engines = engines[:min(len(engines), servedReplicaLimit)]
+	engines := before[:min(len(before), servedReplicaLimit)]
 	answer.Replicas = make([]ServedReplica, len(engines))
 	slots := make(chan struct{}, servedParallel)
 	var wg sync.WaitGroup
@@ -239,12 +240,12 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 	}
 	wg.Wait()
 	// An address can pass to another Pod while it is asked, and the answer would then be filed under the wrong replica.
-	now, oneService, err := s.servingEndpoints(ctx, &d)
+	now, uncovered, err := s.servingEndpoints(ctx, &d)
 	if err != nil {
 		return nil, err
 	}
-	// Whose slices they are is judged on this look, because every answer kept below is held to it as well.
-	answer.Complete = oneService
+	// What was left out is judged on this look, because every answer kept below is held to it as well.
+	answer.Uncovered = append([]string{}, uncovered...)
 	for i, e := range engines {
 		// Held to both looks, because an address that two Pods had when it was asked may have one of them left by now.
 		_, was := soleHolder(before, e)
@@ -256,12 +257,9 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 			answer.Replicas[i].Draining = still.terminating
 		}
 	}
-	// A replica past the limit, or one that appeared meanwhile, was not asked, so the list does not cover every
-	// replica that serves.
-	for _, e := range now {
-		if !slices.ContainsFunc(engines, func(o endpoint) bool { return o.uid == e.uid && o.addr == e.addr }) {
-			answer.Complete = false
-		}
+	if unasked := slices.DeleteFunc(now, func(e endpoint) bool { return hasEndpoint(engines, e) }); len(unasked) > 0 {
+		answer.Uncovered = append(answer.Uncovered,
+			fmt.Sprintf("%d endpoint(s) were not asked, being past the limit of %d or new since", len(unasked), servedReplicaLimit))
 	}
 	// Engines that answer here serve nobody while a request is refused before it reaches one.
 	// Asked last, so a picker lost while the engines answered counts.
@@ -300,31 +298,68 @@ func (s *Server) requestsReach(refs []*BackendRef, name string) bool {
 // A Pod with two addresses is asked at both, because either can be what a request reaches.
 // A Pod being deleted is one of them although it is not ready: it drains the requests it has, a pooled connection still
 // reaches it, and the Service sends to it when nothing else is ready.
-// It returns false when their slices belong to more than one Service, because then nobody can say which the name reaches.
-func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDeployment) ([]endpoint, bool, error) {
-	eps, err := s.endpointsOf(ctx, d.Namespace, d.Name)
-	if err != nil {
-		return nil, false, err
+//
+// uncovered says, for each way a request can go to something that is not in the list, what that is.
+// Every endpoint is thus asked, named there, or one that no request goes to.
+func (s *Server) servingEndpoints(ctx context.Context, d *platformv1.InferenceDeployment) (engines []endpoint, uncovered []string, err error) {
+	if s.LiveSlices == nil {
+		return nil, nil, errors.New("no reader of the apiserver's own EndpointSlices is configured")
 	}
-	// Under a picker the gateway sends only to engines behind the recorded Service, so only those are asked.
-	if delegationOf(d) == delegationInForce {
-		eps = behind(eps, d.Status.EngineServiceUID)
+	// The label is all kube-proxy goes by, so a slice that somebody else wrote carries requests as well.
+	// The cache holds the slices with the operator's labels only, and would leave that one out without a word.
+	var list discoveryv1.EndpointSliceList
+	if err := s.LiveSlices.List(ctx, &list, client.InNamespace(d.Namespace), client.MatchingLabels{discoveryv1.LabelServiceName: d.Name}); err != nil {
+		return nil, nil, fmt.Errorf("list the endpointslices of %s/%s: %w", d.Namespace, d.Name, err)
 	}
-	eps = slices.DeleteFunc(eps, func(e endpoint) bool { return !e.ready && !e.terminating })
-	oneService := !slices.ContainsFunc(eps, func(e endpoint) bool { return e.service != eps[0].service })
-	slices.SortFunc(eps, func(a, b endpoint) int {
+	if list.Continue != "" {
+		uncovered = append(uncovered, "the list of its endpoints is not whole")
+	}
+	eps, unplaced := endpointsIn(list.Items)
+	picked := delegationOf(d) == delegationInForce
+	// Under a picker no request goes through the Service, and confirmPick refuses all but a ready Pod behind the recorded one.
+	if picked {
+		eps, unplaced = behind(eps, d.Status.EngineServiceUID), nil
+	}
+	if n := len(unplaced); n > 0 {
+		uncovered = append(uncovered, fmt.Sprintf("%d endpoint(s) of its Service name no Pod that can be asked", n))
+	}
+	var idle []endpoint
+	out := make([]endpoint, 0, len(eps))
+	for _, e := range eps {
+		if e.ready || e.terminating {
+			out = append(out, e)
+		} else if !picked {
+			idle = append(idle, e)
+		}
+	}
+	if slices.ContainsFunc(out, func(e endpoint) bool { return e.service != out[0].service }) {
+		// Nobody can say which of them the name reaches.
+		uncovered = append(uncovered, "its endpoints belong to more than one Service")
+	}
+	slices.SortFunc(out, func(a, b endpoint) int {
 		return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.uid, b.uid), a.addr.Compare(b.addr))
 	})
 	// A Pod in two slices is draining when either says so.
-	out := eps[:0]
-	for _, e := range eps {
-		if n := len(out); n > 0 && out[n-1].uid == e.uid && out[n-1].addr == e.addr {
-			out[n-1].terminating = out[n-1].terminating || e.terminating
+	engines = out[:0]
+	for _, e := range out {
+		if n := len(engines); n > 0 && engines[n-1].uid == e.uid && engines[n-1].addr == e.addr {
+			engines[n-1].terminating = engines[n-1].terminating || e.terminating
 			continue
 		}
-		out = append(out, e)
+		engines = append(engines, e)
 	}
-	return out, oneService, nil
+	// The Service opens no connection to a Pod that is not ready, and one it opened before still reaches it.
+	// The controller's Ready leaves none of its own Pods in that state, so this waits for nobody but a Pod it does not count.
+	idle = slices.DeleteFunc(idle, func(e endpoint) bool { return hasEndpoint(engines, e) })
+	if n := len(idle); n > 0 {
+		uncovered = append(uncovered, fmt.Sprintf("%d endpoint(s) of its Service are not ready, and an open connection can still reach them", n))
+	}
+	return engines, uncovered, nil
+}
+
+// hasEndpoint reports whether eps has e's Pod at e's address.
+func hasEndpoint(eps []endpoint, e endpoint) bool {
+	return slices.ContainsFunc(eps, func(o endpoint) bool { return o.uid == e.uid && o.addr == e.addr })
 }
 
 // servedModel is the part of an OpenAI model list's entry that says what is served.

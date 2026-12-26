@@ -198,7 +198,7 @@ class ServedEvidenceTest {
 
             @Override
             public Answer ask(TenantApiKey key, String deployment) {
-                return new Answer("ns", "chat", "uid", 7, "chat", true, "", List.of(new Replica("p", "pod-uid", false, c.answered(),
+                return new Answer("ns", "chat", "uid", 7, "chat", List.of(), "", List.of(new Replica("p", "pod-uid", false, c.answered(),
                         c.answered() ? "" : "model_not_listed", c.root(), c.reported())));
             }
         };

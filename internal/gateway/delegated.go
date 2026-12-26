@@ -173,34 +173,43 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 	if err := s.Client.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{discoveryv1.LabelServiceName: service}); err != nil {
 		return nil, fmt.Errorf("list endpointslices of %s/%s: %w", namespace, service, err)
 	}
-	var out []endpoint
-	for i := range list.Items {
+	eps, _ := endpointsIn(list.Items)
+	return eps, nil
+}
+
+// endpointsIn reads the Pods out of slices, one for each address and port.
+// unplaced is every endpoint that cannot be put down to a Pod at an address and a port.
+// A pick is never one of those, but a Service sends to them all the same, so a caller that speaks for the Service has to count them.
+func endpointsIn(items []discoveryv1.EndpointSlice) (out, unplaced []endpoint) {
+	for i := range items {
 		// Kubernetes makes the Service the controller of each slice it writes for it, by UID, so a slice of an earlier or later Service of the name is told apart.
 		var service types.UID
-		if ref := metav1.GetControllerOf(&list.Items[i]); ref != nil && ref.Kind == "Service" {
+		if ref := metav1.GetControllerOf(&items[i]); ref != nil && ref.Kind == "Service" {
 			service = ref.UID
 		}
-		for _, e := range list.Items[i].Endpoints {
-			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" {
+		for _, e := range items[i].Endpoints {
+			// A nil Ready means ready, as the API defines it.
+			at := endpoint{ready: e.Conditions.Ready == nil || *e.Conditions.Ready,
+				terminating: e.Conditions.Terminating != nil && *e.Conditions.Terminating, service: service}
+			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" || len(items[i].Ports) == 0 {
+				unplaced = append(unplaced, at)
 				continue
 			}
+			at.pod, at.uid = e.TargetRef.Name, e.TargetRef.UID
 			for _, a := range e.Addresses {
 				ip, err := netip.ParseAddr(a)
-				if err != nil {
-					continue
-				}
-				for _, p := range list.Items[i].Ports {
-					if p.Port != nil {
-						// A nil Ready means ready, as the API defines it.
-						out = append(out, endpoint{addr: netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)), //nolint:gosec // the API bounds a port to 65535
-							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready,
-							terminating: e.Conditions.Terminating != nil && *e.Conditions.Terminating, service: service})
+				for _, p := range items[i].Ports {
+					if err != nil || p.Port == nil {
+						unplaced = append(unplaced, at)
+						continue
 					}
+					at.addr = netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)) //nolint:gosec // the API bounds a port to 65535
+					out = append(out, at)
 				}
 			}
 		}
 	}
-	return out, nil
+	return out, unplaced
 }
 
 // behind keeps the endpoints of the Service with this UID, and none for an empty one.

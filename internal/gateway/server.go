@@ -110,6 +110,9 @@ type Server struct {
 	pickerLook pickerLooks
 	picked     http.RoundTripper
 	pickedOnce sync.Once
+	// LiveSlices reads EndpointSlices from the apiserver and not from the cache, for the served revision check alone.
+	// Without it that check is refused, because the cache leaves out the slices the operator's labels are not on.
+	LiveSlices client.Reader
 	// served bounds how many served revision checks run at once.
 	served servedRuns
 	// inflightLimits is the cap per tenant that inflight enforces.

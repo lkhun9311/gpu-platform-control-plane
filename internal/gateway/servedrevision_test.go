@@ -16,6 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -57,6 +58,7 @@ var _ = Describe("the served revision of a deployment", func() {
 			&corev1.Secret{Name: testSecret, Namespace: testGatewayNS, Data: map[string][]byte{
 				testKey: []byte(testTenant), "other-key": []byte("other"), "no-policy-key": []byte("nobody")}},
 			policyFor("other", "other-ns", 600, 10), infd}, objs...)...)
+		s.LiveSlices = s.Client
 	}
 	both := func() []client.Object {
 		return []client.Object{policyFor(testTenant, testTenantNS, 600, 10),
@@ -81,7 +83,7 @@ var _ = Describe("the served revision of a deployment", func() {
 		start(both()...)
 		rr, got := ask(testKey)
 		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
-		Expect(got).To(Equal(ServedRevision{Namespace: testTenantNS, Name: name, UID: "uid-infd", Generation: 7, Model: testModel, Complete: true,
+		Expect(got).To(Equal(ServedRevision{Namespace: testTenantNS, Name: name, UID: "uid-infd", Generation: 7, Model: testModel, Uncovered: []string{},
 			Replicas: []ServedReplica{
 				{Pod: "chat-a", PodUID: "uid-chat-a", Answered: true, Model: testModel, Artifact: "stub://chat/r2"},
 				{Pod: "chat-b", PodUID: "uid-chat-b", Answered: true, Model: testModel, Artifact: "stub://chat/r1"},
@@ -118,11 +120,81 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(rr.Body.String()).NotTo(ContainSubstring("127.0.0.1"))
 	})
 
-	It("leaves out a replica that is not ready, because no request reaches it", func() {
-		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), engineSlice("chat-b", b.addr, false))
+	// Every endpoint a request can still get to is asked or named, whatever keeps it from being asked.
+	// Mutation: leave out, one at a time, each reason servingEndpoints and endpointsIn give.
+	DescribeTable("says what a request can reach and nobody asked", func(want string, edit func(*discoveryv1.EndpointSlice)) {
+		odd := engineSlice("chat-odd", "127.0.0.1:9", true)
+		edit(odd)
+		start(append(both(), odd)...)
+		rr, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(2))
+		Expect(got.Replicas[0].Answered && got.Replicas[1].Answered).To(BeTrue())
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring(want)))
+		Expect(rr.Body.String()).NotTo(ContainSubstring("127.0.0.1"))
+	},
+		Entry("an endpoint with no target", "1 endpoint(s) of its Service name no Pod", func(e *discoveryv1.EndpointSlice) { e.Endpoints[0].TargetRef = nil }),
+		Entry("one that is a node", "1 endpoint(s) of its Service name no Pod", func(e *discoveryv1.EndpointSlice) { e.Endpoints[0].TargetRef.Kind = "Node" }),
+		Entry("one at a host name", "1 endpoint(s) of its Service name no Pod", func(e *discoveryv1.EndpointSlice) {
+			e.AddressType, e.Endpoints[0].Addresses = discoveryv1.AddressTypeFQDN, []string{"engine.example"}
+		}),
+		Entry("one at any port", "1 endpoint(s) of its Service name no Pod", func(e *discoveryv1.EndpointSlice) { e.Ports[0].Port = nil }),
+		Entry("one in a slice without ports", "1 endpoint(s) of its Service name no Pod", func(e *discoveryv1.EndpointSlice) { e.Ports = nil }),
+		Entry("a Pod that is not ready", "1 endpoint(s) of its Service are not ready", func(e *discoveryv1.EndpointSlice) { e.Endpoints[0].Conditions.Ready = new(false) }),
+	)
+
+	It("asks a Pod at an IPv6 address and at every port of its slice", func() {
+		six := engineSlice("chat-six", "[::1]:9", true)
+		six.AddressType = discoveryv1.AddressTypeIPv6
+		six.Ports = append(six.Ports, discoveryv1.EndpointPort{Port: new(int32(10))})
+		start(append(both(), six)...)
 		_, got := ask(testKey)
-		Expect(got.Replicas).To(HaveLen(1))
-		Expect(got.Complete).To(BeTrue())
+		Expect(got.Uncovered).To(BeEmpty())
+		Expect(got.Replicas).To(HaveLen(4))
+		Expect([]string{got.Replicas[2].Reason, got.Replicas[3].Reason}).To(Equal([]string{"no_answer", "no_answer"}))
+	})
+
+	// The Service is not in a picked request's way, and confirmPick refuses each of these.
+	It("leaves out what no pick can name when a picker is in force", func() {
+		infd.Spec.EndpointSelection, infd.Status.EndpointSelection = platformv1.EndpointSelectionDelegated, platformv1.EndpointSelectionDelegated
+		infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+		nameless := engineSlice("chat-odd", "127.0.0.1:9", true)
+		nameless.Endpoints[0].TargetRef = nil
+		start(append(both(), nameless, engineSlice("chat-idle", "127.0.0.1:9", false),
+			ownedSlice(sliceFor(testTenantNS, name, "chat-other", "127.0.0.1:9", true), "uid-of-an-older-service"),
+			pickerSlice("chat-epp-0", "127.0.0.1:9", pickerServiceUID))...)
+		_, got := ask(testKey)
+		Expect(got.Uncovered).To(BeEmpty())
+		Expect(got.Replicas).To(HaveLen(2))
+	})
+
+	// kube-proxy goes by the Service's name alone, and the gateway's cache holds the slices with the operator's label only.
+	// Mutation: list the slices from the cache.
+	It("asks the engines of a slice the cache leaves out", func() {
+		start(both()...)
+		serving(b, testModel, "stub://chat/r1")
+		live := []client.Object{engineSlice("chat-a", a.addr, true), engineSlice("chat-b", b.addr, true)}
+		s.LiveSlices = newRouterClient(live...)
+		Expect(s.Client.Delete(context.Background(), engineSlice("chat-b", b.addr, true))).To(Succeed())
+		_, got := ask(testKey)
+		Expect(got.Replicas).To(HaveLen(2))
+		Expect(got.Replicas[1].Artifact).To(Equal("stub://chat/r1"))
+	})
+
+	// Mutation: fall back to the cache.
+	It("refuses to check without a reader that sees every slice", func() {
+		start(both()...)
+		s.LiveSlices = nil
+		rr, _ := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusBadGateway))
+		Expect(a.hits()).To(BeEmpty())
+	})
+
+	// Mutation: take a list that says it goes on for the whole of it.
+	It("says when the list of slices is not whole", func() {
+		start(both()...)
+		s.LiveSlices = cutList{s.Client}
+		_, got := ask(testKey)
+		Expect(got.Uncovered).To(ConsistOf("the list of its endpoints is not whole"))
 	})
 
 	// Mutation: drop the second look at the slices.
@@ -139,10 +211,10 @@ var _ = Describe("the served revision of a deployment", func() {
 		}
 		_, got := ask(testKey)
 		Expect(got.Replicas[1]).To(Equal(ServedReplica{Pod: "chat-b", PodUID: "uid-chat-b", Reason: "left_while_asked"}))
-		Expect(got.Complete).To(BeFalse(), "chat-new serves and was not asked as itself")
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring("1 endpoint(s) were not asked")), "chat-new serves and was not asked as itself")
 	})
 
-	// Mutation: report Complete whatever the number of replicas.
+	// Mutation: leave Uncovered empty whatever the number of replicas.
 	It("says it is incomplete when there are more replicas than it asks", func() {
 		objs := []client.Object{policyFor(testTenant, testTenantNS, 600, 10)}
 		for i := range servedReplicaLimit + 1 {
@@ -151,14 +223,14 @@ var _ = Describe("the served revision of a deployment", func() {
 		start(objs...)
 		_, got := ask(testKey)
 		Expect(got.Replicas).To(HaveLen(servedReplicaLimit))
-		Expect(got.Complete).To(BeFalse())
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring("1 endpoint(s) were not asked")))
 	})
 
 	It("says it is incomplete when the name's slices belong to two Services", func() {
 		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true),
 			ownedSlice(sliceFor(testTenantNS, name, "chat-b", b.addr, true), types.UID("uid-of-an-older-service")))
 		_, got := ask(testKey)
-		Expect(got.Complete).To(BeFalse())
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring("more than one Service")))
 	})
 
 	// Mutation: keep only the first look's word on whose slices they are.
@@ -174,7 +246,7 @@ var _ = Describe("the served revision of a deployment", func() {
 		}
 		_, got := ask(testKey)
 		Expect(got.Replicas).To(HaveLen(2))
-		Expect(got.Complete).To(BeFalse())
+		Expect(got.Uncovered).To(ConsistOf(ContainSubstring("more than one Service")))
 	})
 
 	// Mutation: stop at the first entry of the name.
@@ -228,7 +300,7 @@ var _ = Describe("the served revision of a deployment", func() {
 		second.Name = "chat-a-second"
 		start(policyFor(testTenant, testTenantNS, 600, 10), engineSlice("chat-a", a.addr, true), second)
 		_, got := ask(testKey)
-		Expect(got.Complete).To(BeTrue())
+		Expect(got.Uncovered).To(BeEmpty())
 		Expect(got.Replicas).To(HaveLen(2))
 		Expect([]string{got.Replicas[0].Artifact, got.Replicas[1].Artifact}).To(ConsistOf("stub://chat/r2", "stub://chat/r1"))
 	})
@@ -480,3 +552,11 @@ var _ = Describe("the served revision of a deployment", func() {
 		}
 	})
 })
+
+// cutList is a reader whose lists say that more follows.
+type cutList struct{ client.Reader }
+
+func (c cutList) List(ctx context.Context, l client.ObjectList, opts ...client.ListOption) error {
+	defer l.SetContinue("more")
+	return c.Reader.List(ctx, l, opts...)
+}

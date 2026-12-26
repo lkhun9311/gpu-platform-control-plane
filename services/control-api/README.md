@@ -148,6 +148,7 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   check that could not run is `UNVERIFIED`.
   It is `UNVERIFIED` as well, with the gateway's reason, while the gateway refuses the deployment's requests because its
   endpoint picker has no ready Pod or is held by something else, although every replica serves the release.
+  So it is while the Service can send a request to an endpoint nobody could ask, such as one that names no Pod.
   Gateway and control API are upgraded together, because the answer between them is read whole.
   The check needs `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` (the gateway's tenant-facing URL) on the server and `tenant_api_key` in
   the request, and without either the stream ends `UNVERIFIED`; set both before upgrading a pipeline that waits for
