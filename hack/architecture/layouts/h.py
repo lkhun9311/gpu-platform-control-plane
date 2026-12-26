@@ -14,8 +14,8 @@ def build():
     bx, bw = 24, 344
     A, B, Q = 80, 512, 792
     d.fields('infd', bx, A, bw, 408, 'InferenceDeployment',
-             ['backend', 'model', 'image', 'gpuCount', 'replicas', 'autoscaling', 'engine', 'admission', 'routing', 'endpointSelection'],
-             ['phase', 'readyReplicas', 'url', 'autoscaling', 'admission', 'endpointSelection', 'conditions'], 176)
+             ['backend', 'model', 'image', 'gpuCount', 'replicas', 'autoscaling', 'engine', 'admission', 'routing', 'endpointSelection', 'engineTransport'],
+             ['phase', 'readyReplicas', 'url', 'autoscaling', 'admission', 'endpointSelection', 'engineTransport', 'conditions'], 176)
     d.fields('mltj', bx, B, bw, 248, 'MLTrainingJob', ['queue', 'image', 'gpuCount', 'parallelism', 'distributed', 'stateVolume'],
              ['phase', 'admittedAt', 'readyRanks', 'attempts', 'conditions'], 176)
     d.fields('gqp', bx, Q, bw, 296, 'GPUQuotaPolicy', ['tenant', 'targetNamespace', 'limits', 'rateLimit', 'trainingQuota'], ['phase', 'conditions'], 176)
@@ -25,18 +25,23 @@ def build():
     d.fields('gsb', rx, 888, rw, 200, 'GpuSharingBenchmark', ['sharingMode', 'baseline', 'contender', 'repetitions', 'load'], ['phase', 'result', 'conditions'], 232)
 
     # ---- serving
-    dep = d.node('dep', 504, 136, 'deploy', ['Deployment'], INFD + 'mutateDeployment')
-    pod = d.node('pod', 728, 136, 'pod', ['Engine Pods'], INFD + 'mutateDeployment')
-    svc = d.node('svc', 504, 256, 'svc', ['Service'], INFD + 'mutateService')
-    pool = d.node('pool', 504, 376, 'crd', ['InferencePool', 'optional'], CTL + 'inference_delegated.go#mutateInferencePool', dashed=True)
-    pick = d.node('pick', 728, 376, 'deploy', ['Endpoint picker', 'optional'], CTL + 'inference_delegated.go#mutatePickerDeployment', dashed=True)
-    grd = d.node('guard', 1016, 208, 'shield', ['Release guard', 'admission policy'], 'k8s:config/policy/release-owned-fields.yaml#ValidatingAdmissionPolicy/release-owned-fields')
-    d.edge('o1', [(bx + bw, 160), d.L(dep)], 'ctrl', 'infd', 'dep', INFD + 'reconcileServing', label='owns', label_at=(432, 152))
-    d.edge('o2', [(bx + bw, 280), d.L(svc)], 'ctrl', 'infd', 'svc', INFD + 'reconcileServing', label='owns', label_at=(432, 272))
+    dep = d.node('dep', 504, 112, 'deploy', ['Deployment'], INFD + 'mutateDeployment')
+    pod = d.node('pod', 728, 112, 'pod', ['Engine Pods'], INFD + 'mutateDeployment')
+    svc = d.node('svc', 504, 208, 'svc', ['Service'], INFD + 'mutateService')
+    pool = d.node('pool', 504, 296, 'crd', ['InferencePool', 'optional'], CTL + 'inference_delegated.go#mutateInferencePool', dashed=True)
+    pick = d.node('pick', 728, 296, 'deploy', ['Endpoint picker', 'optional'], CTL + 'inference_delegated.go#mutatePickerDeployment', dashed=True)
+    grd = d.node('guard', 1016, 168, 'shield', ['Release guard', 'admission policy'], 'k8s:config/policy/release-owned-fields.yaml#ValidatingAdmissionPolicy/release-owned-fields')
+    d.edge('o1', [(bx + bw, 136), d.L(dep)], 'ctrl', 'infd', 'dep', INFD + 'reconcileServing', label='owns', label_at=(432, 128))
+    d.edge('o2', [(bx + bw, 232), d.L(svc)], 'ctrl', 'infd', 'svc', INFD + 'reconcileServing', label='owns', label_at=(432, 224))
     d.edge('o3', [d.R(dep), d.L(pod)], 'ctrl', 'dep', 'pod', 'manual: the Deployment controller of Kubernetes makes the Pods')
-    d.edge('o8', [(bx + bw, 400), d.L(pool)], 'opt', 'infd', 'pool', CTL + 'inference_delegated.go#InferenceDeploymentReconciler.syncDelegatedRouting', label='owns', label_at=(432, 392))
-    d.edge('o9', [d.R(pool), d.L(pick)], 'opt', 'pool', 'pick', CTL + 'inference_delegated.go#mutateInferencePool', label='names', label_at=(640, 392))
-    d.edge('g1', [d.L(grd), (bx + bw, 232)], 'assoc', 'guard', 'infd', 'k8s:config/policy/release-owned-fields.yaml#ValidatingAdmissionPolicy/release-owned-fields', label='guards release fields', label_at=(912, 224))
+    d.edge('o8', [(bx + bw, 320), d.L(pool)], 'opt', 'infd', 'pool', CTL + 'inference_delegated.go#InferenceDeploymentReconciler.syncDelegatedRouting', label='owns', label_at=(432, 312))
+    d.edge('o9', [d.R(pool), d.L(pick)], 'opt', 'pool', 'pick', CTL + 'inference_delegated.go#mutateInferencePool', label='names', label_at=(640, 312))
+    tls = CTL + 'inference_engine_tls.go#InferenceDeploymentReconciler.prepareEngineTLS'
+    crt = d.node('cert', 504, 400, 'crd', ['Certificate', 'optional'], tls, dashed=True)
+    sec = d.node('sec', 728, 400, 'secret', ['Engine TLS', 'Secret'], CTL + 'inference_engine_tls.go#engineSecretName', dashed=True)
+    d.edge('o10', [(bx + bw, 424), d.L(crt)], 'opt', 'infd', 'cert', tls, label='owns', label_at=(432, 416))
+    d.edge('o11', [d.R(crt), d.L(sec)], 'opt', 'cert', 'sec', 'manual: cert-manager writes the Secret that a Certificate names', label='names', label_at=(640, 416))
+    d.edge('g1', [d.L(grd), (bx + bw, 192)], 'assoc', 'guard', 'infd', 'k8s:config/policy/release-owned-fields.yaml#ValidatingAdmissionPolicy/release-owned-fields', label='guards release fields', label_at=(912, 184))
     d.edge('ob1', [(rx, 104), (bx + bw, 104)], 'assoc', 'run', 'infd', CTL + 'workloadrun_controller.go#WorkloadRunReconciler.observeTarget', label='observes', label_at=(1104, 96))
     d.edge('ob2', [(rx + 184, 256), (rx + 184, 512)], 'assoc', 'run', 'nh', ['crd:WorkloadRun#spec.target.kind', CTL + 'workloadrun_controller.go#WorkloadRunReconciler.observeTarget'], label='observes', label_at=(rx + 194, 388), label_anchor='start')
 

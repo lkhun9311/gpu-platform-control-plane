@@ -20,7 +20,7 @@ import layout_check  # noqa: E402
 import sources  # noqa: E402
 from engine import slurp  # noqa: E402
 
-LAYOUTS = ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j')
+LAYOUTS = ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k')
 RENDERED = 'rendered.sha256'
 
 

@@ -11,7 +11,7 @@ CTL = 'go:internal/controller/'
 
 
 def build():
-    d = Diagram('F-logical-application', 'Logical application architecture', h=1080, clean=True, fs=17, sfs=15, max_bends=2)
+    d = Diagram('F-logical-application', 'Logical application architecture', h=1384, clean=True, fs=17, sfs=15, max_bends=2)
     r1, p, r2, r3, r4, r5 = 160, 280, 464, 592, 784, 928
 
     d.group('serve', 344, 72, 904, 328, 'Serving', 'path:cmd/gateway/main.go', stroke='#1A73E8', rx=8)
@@ -22,9 +22,9 @@ def build():
     gw = d.node('gw', C[1], r1, 'deploy', ['Gateway', 'Go'], 'k8s:config/gateway/deployment.yaml#Deployment/gateway', size=S, owner='serve')
     rd = d.node('redis', C[2], r1, 'redis', ['Redis', 'optional'], 'go:internal/gateway/ratelimit_redis.go#newRedisLimiter', size=S, owner='serve', dashed=True)
     pk = d.node('picker', C[2], p, 'search', ['Endpoint picker', 'llm-d · optional'], CTL + 'inference_delegated.go#mutatePickerDeployment', size=S, owner='serve', dashed=True)
-    vl = d.node('vllm', C[3], r1, 'vllm', ['Inference engine', 'vLLM'], CTL + 'inference_engine.go#mutateEngineDeployment', size=S, owner='serve')
+    vl = d.node('vllm', C[3], r1, 'vllm', ['Inference engine', 'vLLM or Triton'], [CTL + 'inference_engine.go#mutateEngineDeployment', CTL + 'inference_triton.go#mutateTritonDeployment'], size=S, owner='serve')
     d.edge('ask', [d.R(ten), d.L(gw)], 'req', 'tenant', 'gw', 'go:internal/gateway/server.go#Server.chatCompletions', heads='both', label='HTTP · SSE', label_at=(268, 184))
-    d.edge('fwd', [d.T(gw), (440, 120), (1144, 120), d.T(vl)], 'req', 'gw', 'vllm', 'go:internal/gateway/proxy.go#newReverseProxy', heads='both', label='HTTP · SSE', label_at=(792, 112))
+    d.edge('fwd', [d.T(gw), (440, 120), (1144, 120), d.T(vl)], 'req', 'gw', 'vllm', ['go:internal/gateway/proxy.go#newReverseProxy', 'go:internal/gateway/enginetls.go#engineRoundTripper.RoundTrip'], heads='both', label='HTTP · SSE · optional mTLS', label_at=(792, 112))
     d.edge('lim', [d.R(gw), d.L(rd)], 'opt', 'gw', 'redis', 'text:cmd/gateway/main.go#rate-limit-redis-addr', heads='both', label='Redis protocol', label_at=(616, 184))
     d.edge('pick', [d.R(gw, 8), (600, 200), (600, p + 32), d.L(pk)], 'opt', 'gw', 'picker', 'go:internal/gateway/endpointpicker.go#endpointPickers.ask', heads='both', label='gRPC ext-proc', label_at=(676, p + 24))
     d.edge('probe', [d.R(pk), (1016, p + 32), (1016, 208), d.L(vl, 16)], 'opt', 'picker', 'vllm', 'k8s:config/tenants/serve-a/bundle.yaml#NetworkPolicy/allow-picker-to-engines', label='metrics', label_at=(920, p + 24))
@@ -57,4 +57,17 @@ def build():
     d.edge('adm1', [d.L(adm), d.R(bl)], 'ctrl', 'admin', 'bill', 'text:services/billing/src/main/kotlin/io/github/lkhun9311/gpuaas/billing/web/InvoiceController.kt#@GetMapping("/invoices/{tenant}")', heads='both', label='REST', label_at=(1340, r4 + 24))
     d.edge('adm2', [d.T(adm), (1496, 752), (792, 752), d.T(ca)], 'ctrl', 'admin', 'capi', [PROTO + 'service ModelReleaseService', PROTO + 'service KeyService', JAVA + 'tenant/TenantController.java#class TenantController'], heads='both',
            label='REST · gRPC · TLS', label_at=(1040, 770))
+
+    # ---- a person signs in with Google, and the control API judges the same ID token on every request
+    r6, r7, con = 1112, 1264, 'go:internal/console/server.go#Server.'
+    d.group('cons', 344, 1072, 232, 168, 'Console', 'go:cmd/console/main.go#run', stroke='#326CE5', rx=8)
+    br = d.node('person', C[0], r6, 'client', ['Console user', 'browser'], con + 'serveSession', size=S)
+    cs = d.node('console', C[1], r6, 'deploy', ['Console server', 'Go'], ['go:cmd/console/main.go#newServer', con + 'Handler'], size=S, owner='cons')
+    src = d.node('reads', C[2], r6, 'prom', ['Cluster reads', 'Kubernetes · Prometheus'], con + 'readAsAdmin', size=S)
+    gg = d.node('google', C[2], r7, 'key', ['Google', 'OpenID Connect'], 'text:internal/console/oidc.go#https://accounts.google.com', size=S)
+    d.edge('co1', [d.R(br), d.L(cs)], 'ctrl', 'person', 'console', [con + 'session', 'go:internal/console/session.go#setCookie'], heads='both', label='session cookie', label_at=(236, r6 + 24))
+    d.edge('co2', [d.R(cs, -16), (624, r6 + 16), (624, r4 + 48), d.L(ca, 16)], 'ctrl', 'console', 'capi', [con + 'controlAPIRequest', JAVA + 'security/TokenCallers.java#class TokenCallers'], label='REST · ID token', label_at=(632, 1096), label_anchor='start')
+    d.edge('co3', [d.R(cs), d.L(src)], 'ctrl', 'console', 'reads', con + 'readAsAdmin', label='administrators only', label_at=(664, r6 + 52))
+    d.edge('co4', [d.U(cs), (440, r7 + 24), d.L(gg, -8)], 'ctrl', 'console', 'google', ['go:internal/console/oidc.go#Server.redeem', 'go:internal/console/oidc.go#Server.issuerKey'], label='code exchange · signing keys', label_at=(604, r7 + 16))
+    d.edge('co5', [d.U(br), (104, r7 + 48), d.L(gg, 16)], 'ctrl', 'person', 'google', ['go:internal/console/oidc.go#Server.signInURL', con + 'login'], label='sign-in page', label_at=(236, r7 + 40))
     return d

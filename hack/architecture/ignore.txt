@@ -40,7 +40,6 @@ crd:WorkloadRun#status.recoveredAtSeconds	a part of the drawn verdict
 crd:WorkloadRun#status.relapsedAtSeconds	a part of the drawn verdict
 crd:WorkloadRun#status.startedAt	bookkeeping of one observation
 crd:WorkloadRun#status.targetUID	bookkeeping of one observation
-k8s:config/argocd/cert-manager.yaml#Application/cert-manager	issues the certificate of the operator's webhooks
 k8s:config/argocd/device-plugin.yaml#Application/gpu-platform-device-plugin	the simulated GPU, off while a real GPU node is up
 k8s:config/argocd/samples.yaml#Application/gpu-platform-samples	example objects, synced by hand
 k8s:config/argocd/storage.yaml#Application/gpu-platform-storage	one StorageClass for the EBS volumes

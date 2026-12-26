@@ -3,7 +3,7 @@
 Eleven drawings of the platform as built in this repository, each as an SVG master and a PNG at twice its size.
 The overview (A) is a composite of separately tested paths.
 B to E each follow one concern and each path in them carries a badge that says where that path has run.
-F to J show the structure without badges, so their sections below say where their paths have run.
+F to K show the structure without badges, so their sections below say where their paths have run.
 A to E also come as the drawing alone, without numbers, badges and legend: [A](A-clean.svg), [B](B-clean.svg), [C](C-clean.svg), [D](D-clean.svg) and [E](E-clean.svg).
 The drawings carry components and their roles only; measured results live in the pages linked below and in [results/INDEX.md](../../results/INDEX.md).
 
@@ -60,7 +60,7 @@ Illustrates [docs/01_REFERENCE_ARCHITECTURE.md](../01_REFERENCE_ARCHITECTURE.md)
 Two serving profiles (one shared engine under HoldCap, several engines under a routing policy), the gateway HA profile as an alternative, the tenant boundary and release through Git.
 The lower panels are newer: a tenant's model from an object store with a credential the engine never holds, the optional endpoint picker, a release through the Control API, and the monthly budget for lost and late streams.
 The picker and the stream budget have no recorded end-to-end run, so they are badged DESIGN.
-A pinned Triton engine is accepted by the API and reported as not rendered, so it is design and is not drawn.
+Mutual TLS to the engines, a rollout without a spare GPU, the Triton engine and the served revision check are in K.
 Illustrates [docs/05_LLM_SERVING_GATEWAY.md](../05_LLM_SERVING_GATEWAY.md), [docs/04_GPU_GOVERNANCE_AND_ISOLATION.md](../04_GPU_GOVERNANCE_AND_ISOLATION.md) and [docs/17_SERVING_RELEASE_AND_CAPACITY.md](../17_SERVING_RELEASE_AND_CAPACITY.md).
 
 ### C. GPU workload recovery
@@ -96,16 +96,26 @@ A line in the usage colour follows the data: the Control API reads the gateway's
 The request, usage and training paths ran on EKS with a physical GPU.
 Redis is optional and ran on kind, and so did a model release over the Control API's gRPC port.
 The endpoint picker is optional and design here: no recorded run sends traffic through it.
+Mutual TLS to the engine is optional and is drawn in full in K.
+
+The bottom row is the sign-in to the operations console ([cmd/console](../../cmd/console/main.go)).
+The browser signs in at Google, and the console server exchanges the code and keeps the ID token in its own memory.
+The browser holds a session cookie and never the token.
+The Control API verifies that token on each request and alone decides the role and the tenant.
+Kubernetes and Prometheus are read for platform administrators only.
+The sign-in is design here: it has not run against Google, and the console server has no image and no manifest yet ([design](../superpowers/specs/2026-12-26-console-oidc-sign-in-design.md)).
 
 ### G. Inside the Gateway and the Operator
 
 [![Inside the Gateway and the Operator](G-gateway-and-operator-components.png)](G-gateway-and-operator-components.svg)
 
 The gateway's components are in the order in which one request calls them ([internal/gateway/server.go](../../internal/gateway/server.go)).
+The request grant is what admission gave the request: the picker client and the proxy ask it again before anything is sent, and a deployment that changed meanwhile ends it ([internal/gateway/grant.go](../../internal/gateway/grant.go)).
+The served revision check is a route of its own, and it looks its deployment up by the routing of a chat request.
 The operator is one controller manager with its webhooks, its controllers and the parts they call ([cmd/main.go](../../cmd/main.go)).
 The gateway row, the GPUQuotaPolicy, inference and training controllers, the GPU fault path and the engine move ran on EKS with a physical GPU.
 The WorkloadRun controller and the model download ran on kind.
-The NodeHealth provisioner, the GPU meter and the endpoint picker's parts are design here: they are implemented and no recorded run uses them.
+The NodeHealth provisioner, the GPU meter, the endpoint picker's parts, the request grant, the served revision check, engine TLS, the capacity report and the Triton renderer are design here: they are implemented and no recorded run uses them.
 
 ### H. Custom resources
 
@@ -114,8 +124,9 @@ The NodeHealth provisioner, the GPU meter and the endpoint picker's parts are de
 The six custom resources with their key fields, the objects their controllers own and the link to Kueue ([api/v1](../../api/v1)).
 A GPUQuotaPolicy owns the two Kueue queues when `trainingQuota` is true and a ResourceQuota when it is false.
 The release guard holds the release fields of an InferenceDeployment whose owner handed its releases to the Control API.
+An InferenceDeployment with `engineTransport: MTLS` also owns a cert-manager Certificate, whose Secret the engine's proxy mounts.
 The serving, training, quota and node objects ran on EKS and `WorkloadRun` ran on kind.
-`GpuSharingBenchmark` and the InferencePool are design: no controller writes the first one's status and no recorded run uses the second.
+`GpuSharingBenchmark`, the InferencePool and the Certificate are design: no controller writes the first one's status and no recorded run uses the other two.
 Illustrates [docs/02_CONTROL_PLANE_API.md](../02_CONTROL_PLANE_API.md).
 
 ### I. GPU provisioning
@@ -151,6 +162,28 @@ These choices suit a cluster that lives for a few hours, and the right column is
 | Public API endpoint for one address | the machine that runs the session needs it | the private endpoint only, reached over a VPN or Session Manager |
 
 Illustrates [docs/09_AWS_INFRA_ARCHITECTURE.md](../09_AWS_INFRA_ARCHITECTURE.md).
+
+### K. Engine security and rollout
+
+[![Engine security and rollout](K-engine-security-and-rollout.png)](K-engine-security-and-rollout.svg)
+
+Four parts of the serving side that the other drawings show as one box or one line.
+
+- **Mutual TLS.** A proxy of the platform ends TLS beside the engine, which listens on the loopback address only.
+  cert-manager issues both certificates from one CA, and an admission policy limits who may ask that CA.
+  The kubelet and the autoscaler have no certificate, so they read health and metrics on a port of their own.
+- **Rollout without a spare GPU.** `Wait` keeps every old engine until the new one has a GPU, and `ReplaceOne` stops one old engine first.
+  The Deployment controller replaces engines by the strategy the spec asked for, and the operator only reports `CapacityBlocked`.
+  A lack of room is not a failed release, so the phase becomes `Degraded` only on evidence that an engine failed.
+  Both policies apply to vLLM and to Triton.
+- **Triton engine.** The operator writes the model settings into Pod annotations, and the downward API mounts them as the files of Triton's model repository.
+  Mutual TLS is refused for a Triton engine.
+  Triton itself ran on EKS from the session's own manifests ([record](../../results/2026-12-09-triton-vs-vllm/README.md)), and the operator's rendering of it has not.
+- **Served revision.** The Control API reports `READY` after every engine Pod has answered through the gateway and agrees with the release.
+  An old Pod that is still draining is asked too.
+
+All four are design here: they are implemented and tested, and no recorded run on a cluster uses them.
+Illustrates the designs of [mutual TLS](../superpowers/specs/2026-12-26-gateway-engine-mtls-design.md), the [rollout](../superpowers/specs/2026-12-26-capacity-aware-rollout-design.md) and the [served revision check](../superpowers/specs/2026-12-26-served-revision-check-design.md).
 
 ## Keeping the drawings true
 

@@ -72,6 +72,7 @@ class Repository(unittest.TestCase):
     def test_something_new(self):
         kind = read('api/v1/nodehealth_types.go').replace('NodeHealth', 'NodePool')
         deployment = 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: engine-proxy\nspec:\n  replicas: 1\n'
+        # Paths that no drawing names, or the finding would be about the drawn source instead.
         for path, text, item in (
                 ('infra/aws/cluster/cache.tf', 'resource "aws_elasticache_cluster" "x" {\n  engine = "redis"\n}\n', 'tf:cluster/aws_elasticache_cluster'),
                 ('infra/aws/bootstrap/second.tf', 'resource "aws_lambda_function" "second" {\n  function_name = "x"\n}\n', 'tf:bootstrap/aws_lambda_function.second'),
@@ -85,9 +86,9 @@ class Repository(unittest.TestCase):
                 ('config/edge/ingress.yaml', 'apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: edge\n', 'k8s:config/edge/ingress.yaml#Ingress/edge'),
                 ('config/argocd/extra.yaml', 'apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: extra\n', 'k8s:config/argocd/extra.yaml#Application/extra'),
                 ('config/engine-mtls/ca.yaml', 'apiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: engine-ca\n', 'k8s:config/engine-mtls/ca.yaml#Certificate/engine-ca'),
-                ('internal/gateway/servedrevision.go', 'package gateway\n', 'go:internal/gateway/servedrevision.go'),
-                ('internal/console/oidc.go', 'package console\n', 'go:internal/console'),
-                ('cmd/engineproxy/main.go', 'package main\n', 'go:cmd/engineproxy'),
+                ('internal/gateway/newpart.go', 'package gateway\n', 'go:internal/gateway/newpart.go'),
+                ('internal/newpackage/part.go', 'package newpackage\n', 'go:internal/newpackage'),
+                ('cmd/newcommand/main.go', 'package main\n', 'go:cmd/newcommand'),
                 ('services/console/build.gradle', '', 'service:console'),
                 ('services/billing/src/main/proto/b.proto', 'service InvoiceService {\n}\n', 'rpc:InvoiceService')):
             with self.subTest(item):
