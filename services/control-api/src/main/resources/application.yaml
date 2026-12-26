@@ -81,6 +81,10 @@ control-api:
     max-stream-duration: ${CONTROL_API_GRPC_MAX_STREAM_DURATION:5m}
     # How often StreamRollout reads the InferenceDeployment; the console polls a rollout every 3s, also a setting.
     rollout-poll-interval: ${CONTROL_API_GRPC_ROLLOUT_POLL_INTERVAL:2s}
+    # The gateway's tenant-facing URL, asked with the caller's tenant key what each replica serves before a rollout is READY.
+    # Empty leaves every Ready rollout UNVERIFIED; docs/superpowers/specs/2026-12-26-served-revision-check-design.md.
+    release-gateway-url: ${CONTROL_API_GRPC_RELEASE_GATEWAY_URL:}
+    served-check-interval: ${CONTROL_API_GRPC_SERVED_CHECK_INTERVAL:5s}
     # A release whose outcome was lost is settled from the object once its intent is this old; see
     # docs/superpowers/specs/2026-12-22-release-safety-design.md for what the bound has to cover.
     release-settle-after: ${CONTROL_API_GRPC_RELEASE_SETTLE_AFTER:2m}

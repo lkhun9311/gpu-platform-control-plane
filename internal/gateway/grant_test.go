@@ -51,9 +51,9 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 		// What sends, and what each is reached through.
 		"transportFor":    {"chatCompletions"},
 		"sharedTransport": {"transportFor"},
-		"engineTransport": {"transportFor"},
+		"engineTransport": {"transportFor", "probe"},
 		"newTransport":    {"sharedTransport", "engineTransport", "OpenEngineTLS"},
-		"engineTLS":       {"sharedTransport", "UseEngineTLS", "newBackendScraper"},
+		"engineTLS":       {"sharedTransport", "UseEngineTLS", "newBackendScraper", "probe"},
 		"transport":       {"sharedTransport"},
 		"picked":          {"engineTransport"},
 		// The scraper asks for metrics and carries no request.
@@ -61,8 +61,12 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 		"DefaultClient":    nil,
 		"Client{}":         {"newBackendScraper"},
 		"Transport{}":      nil,
-		// Each hands on to the transport it was built around.
-		"RoundTrip": {"RoundTrip"},
+		// The served revision check has no grant to ask: it is no admitted request, and probe takes nothing from its caller that a client sent.
+		// TestAProbeCarriesNothingOfAClient holds it to that.
+		"probe":    {"askServed"},
+		"PinnedTo": {"probe"},
+		// Each hands on to the transport it was built around, and probe sends the one request it makes itself.
+		"RoundTrip": {"RoundTrip", "probe"},
 		"Do":        {"scrape"},
 	}
 	got := map[string]map[string]bool{}
@@ -122,6 +126,32 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 	}
 }
 
+// probe asks no grant, so what a client sent must not be able to reach it: it is given a deployment and an address, and makes a request without a body.
+// Mutations that turn this red: hand probe the request or a header, or give its request a body.
+func TestAProbeCarriesNothingOfAClient(t *testing.T) {
+	want := reflect.TypeFor[func(*Server, context.Context, *BackendRef, netip.AddrPort) (*http.Response, error)]()
+	if got := reflect.TypeOf((*Server).probe); got != want {
+		t.Errorf("probe is %v, want %v", got, want)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "servedrevision.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && exprName(c.Fun) == "NewRequestWithContext" {
+			made++
+			if len(c.Args) != 4 || exprName(c.Args[1]) != "MethodGet" || exprName(c.Args[3]) != "nil" {
+				t.Error("the probe is not a GET without a body")
+			}
+		}
+		return true
+	})
+	if made != 1 {
+		t.Errorf("the served revision check makes %d requests, want the one in probe", made)
+	}
+}
+
 // Every read of an InferenceDeployment in this package, by the function it is in.
 //
 // A function backendRefOf reaches puts what it reads into the snapshot a grant is compared by, so a change of it after admission ends the grant.
@@ -135,6 +165,9 @@ func TestADeploymentIsReadOnlyIntoTheSnapshot(t *testing.T) {
 		"NewCache": {"Spec.Model.Name"},
 		// The metric of the mode in force, which serves no request.
 		"Collect": {"Name", "Namespace"},
+		// What the served revision check reports for the control API to compare, and no request is sent by.
+		// Not in the snapshot, because every edit of the spec raises it, a change of the replica count too, and each would end the grants.
+		"servedRevisionOf": {"Generation"},
 	}
 	reads, calls := deploymentReads(t)
 	if len(reads["backendAdmission"]) == 0 {

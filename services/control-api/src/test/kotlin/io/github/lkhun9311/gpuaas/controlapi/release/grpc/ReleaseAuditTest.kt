@@ -114,7 +114,7 @@ class ReleaseAuditTest : PostgresTest() {
             server.close()
         }
         val releases = ModelReleaseService(deployments, namespaces, journal, TestAccess.byRole())
-        val service = ModelReleaseGrpcService(releases, journal, ClusterCalls(cap), Duration.ofSeconds(20), Duration.ofMillis(20))
+        val service = ModelReleaseGrpcService(releases, EveryReplicaServes, journal, ClusterCalls(cap), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20))
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)
     }
@@ -301,8 +301,8 @@ class ReleaseAuditTest : PostgresTest() {
             }
         }
         val service = ModelReleaseGrpcService(
-            ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole()),
-            slow, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole()), EveryReplicaServes,
+            slow, ClusterCalls(Duration.ofSeconds(10)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20),
         )
         val lifecycle = GrpcServerLifecycle(GrpcServices(listOf(service), production.auth), GrpcProperties(port = 0, plaintext = true))
         lifecycle.start()

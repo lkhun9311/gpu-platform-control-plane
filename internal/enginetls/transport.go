@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -43,6 +44,23 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		err = &Error{CodePeerRefused, err}
 	}
 	return resp, err
+}
+
+// PinnedTo is a Transport with the same certificate and checks that connects to addr whatever host the URL names.
+//
+// The host stays the name the engine's certificate has to carry, so one replica of a Service can be asked by its address.
+// It keeps no connection, because a pool is found by the host and would hand one replica's connection to a request for another.
+func (t *Transport) PinnedTo(addr netip.AddrPort) *Transport {
+	base := t.base.Clone()
+	base.DisableKeepAlives = true
+	dial := base.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	base.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dial(ctx, network, addr.String())
+	}
+	return NewTransport(t.loader, base)
 }
 
 // with is the connection pool of one certificate.

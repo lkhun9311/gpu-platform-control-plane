@@ -139,6 +139,8 @@ type endpoint struct {
 	pod   string
 	uid   types.UID
 	ready bool
+	// terminating is a Pod being deleted, which can still answer until its engine exits.
+	terminating bool
 	// service is the UID of the Service whose slice this is, or empty for a slice no Service controls.
 	service types.UID
 }
@@ -149,33 +151,43 @@ func (s *Server) endpointsOf(ctx context.Context, namespace, service string) ([]
 	if err := s.Client.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{discoveryv1.LabelServiceName: service}); err != nil {
 		return nil, fmt.Errorf("list endpointslices of %s/%s: %w", namespace, service, err)
 	}
-	var out []endpoint
-	for i := range list.Items {
+	eps, _ := endpointsIn(list.Items)
+	return eps, nil
+}
+
+// endpointsIn reads the Pods out of slices, one for each address and port.
+// unplaced is every endpoint that cannot be put down to a Pod at an address and a port.
+// A pick is never one of those, but a Service sends to them all the same, so a caller that speaks for the Service has to count them.
+func endpointsIn(items []discoveryv1.EndpointSlice) (out, unplaced []endpoint) {
+	for i := range items {
 		// Kubernetes makes the Service the controller of each slice it writes for it, by UID, so a slice of an earlier or later Service of the name is told apart.
 		var service types.UID
-		if ref := metav1.GetControllerOf(&list.Items[i]); ref != nil && ref.Kind == "Service" {
+		if ref := metav1.GetControllerOf(&items[i]); ref != nil && ref.Kind == "Service" {
 			service = ref.UID
 		}
-		for _, e := range list.Items[i].Endpoints {
-			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" {
+		for _, e := range items[i].Endpoints {
+			// A nil Ready means ready, as the API defines it.
+			at := endpoint{ready: e.Conditions.Ready == nil || *e.Conditions.Ready,
+				terminating: e.Conditions.Terminating != nil && *e.Conditions.Terminating, service: service}
+			if e.TargetRef == nil || e.TargetRef.Kind != "Pod" || len(items[i].Ports) == 0 {
+				unplaced = append(unplaced, at)
 				continue
 			}
+			at.pod, at.uid = e.TargetRef.Name, e.TargetRef.UID
 			for _, a := range e.Addresses {
 				ip, err := netip.ParseAddr(a)
-				if err != nil {
-					continue
-				}
-				for _, p := range list.Items[i].Ports {
-					if p.Port != nil {
-						// A nil Ready means ready, as the API defines it.
-						out = append(out, endpoint{addr: netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)), //nolint:gosec // the API bounds a port to 65535
-							pod: e.TargetRef.Name, uid: e.TargetRef.UID, ready: e.Conditions.Ready == nil || *e.Conditions.Ready, service: service})
+				for _, p := range items[i].Ports {
+					if err != nil || p.Port == nil {
+						unplaced = append(unplaced, at)
+						continue
 					}
+					at.addr = netip.AddrPortFrom(ip.Unmap(), uint16(*p.Port)) //nolint:gosec // the API bounds a port to 65535
+					out = append(out, at)
 				}
 			}
 		}
 	}
-	return out, nil
+	return out, unplaced
 }
 
 // behind keeps the endpoints of the Service with this UID, and none for an empty one.
@@ -274,6 +286,36 @@ func (s *Server) pickEndpoint(ctx context.Context, g *grant, r *http.Request, bo
 	}
 }
 
+// pickerFor is the picker a request to b's deployment is asked of now, or why the request is refused without asking.
+//
+// An invalid address with no error means that no picker chooses and the Service serves.
+// The served revision route asks it too, so what it calls served is what a request finds.
+// b is the whole of what it knows of the deployment, so a request is asked by the snapshot its grant is compared with.
+// failed is as askPicker has it.
+func (s *Server) pickerFor(ctx context.Context, b *BackendRef, failed map[netip.AddrPort]bool) (netip.AddrPort, *pickError) {
+	name := b.Name + platformv1.EndpointPickerSuffix
+	switch {
+	case b.Delegation != delegationInForce:
+		return netip.AddrPort{}, nil
+	case b.PickerConflicted:
+		e := unavailable(name, "is held by something else", nil)
+		e.again = false
+		return netip.AddrPort{}, e
+	}
+	pickers, err := s.endpointsOf(ctx, b.Namespace, name)
+	if err != nil {
+		return netip.AddrPort{}, unavailable(name, "could not be looked up", err)
+	}
+	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
+	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
+	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
+	at := choosePicker(behind(pickers, b.PickerService), failed)
+	if !at.IsValid() {
+		return netip.AddrPort{}, unavailable(name, "has no ready Pod", nil)
+	}
+	return at, nil
+}
+
 // askPicker asks once.
 // budget bounds the wait for the answer; the stream of an answered question outlives it.
 // failed is the pickers this request got no usable pick from, which are asked again only when no other is ready.
@@ -287,24 +329,12 @@ func (s *Server) askPicker(ctx, budget context.Context, g *grant, r *http.Reques
 	if err := stillGranted(); err != nil {
 		return nil, &pickError{status: http.StatusServiceUnavailable, code: codeGrantEnded, msg: grantEndedMessage, cause: err}
 	}
-	switch {
-	case b.Delegation != delegationInForce:
-		return nil, nil
-	case b.PickerConflicted:
-		e := unavailable(name, "is held by something else", nil)
-		e.again = false
-		return nil, e
+	at, refused := s.pickerFor(ctx, b, failed)
+	if refused != nil {
+		return nil, refused
 	}
-	pickers, err := s.endpointsOf(ctx, b.Namespace, name)
-	if err != nil {
-		return nil, unavailable(name, "could not be looked up", err)
-	}
-	// The address and not the Service's name: a Service made again keeps its old address in DNS caches for a while.
-	// Only behind the Service the operator recorded as its own: the name alone would lead prompts to whatever is made in its place.
-	// A picker Service the operator has just made again is refused until its UID is recorded, which the budget usually covers.
-	at := choosePicker(behind(pickers, b.PickerService), failed)
 	if !at.IsValid() {
-		return nil, unavailable(name, "has no ready Pod", nil)
+		return nil, nil
 	}
 	wait, leave := context.WithCancelCause(budget)
 	defer leave(nil)
