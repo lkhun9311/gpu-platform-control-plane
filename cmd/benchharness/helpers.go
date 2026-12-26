@@ -629,9 +629,15 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 				return fmt.Errorf("model path %q: usage is %q; the only value is request", modelPath, v)
 			}
 			p.usageOnRequest = true
+		// length lets a stub the operator started answer one token to a probe and a long stream to a drain check.
+		case "length":
+			if v := q.Get(key); v != "request" {
+				return fmt.Errorf("model path %q: length is %q; the only value is request", modelPath, v)
+			}
+			p.tokensFromRequest = true
 		default:
 			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
-				"max-running, finish-reasons, metrics and usage", modelPath, key)
+				"max-running, finish-reasons, metrics, usage and length", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
