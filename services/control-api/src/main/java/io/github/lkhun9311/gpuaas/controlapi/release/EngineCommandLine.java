@@ -16,15 +16,16 @@ import java.util.Set;
  */
 final class EngineCommandLine {
 
+    /** --host is in both, because the controller adds it to any engine it puts behind the mutual TLS proxy. */
     enum Grammar {
         /** The address first, or as --model, and flags after it. */
         VLLM("--model", "--served-model-name", true,
-                Set.of("--model", "--served-model-name", "--revision", "--tokenizer-revision", "--port", "--dtype",
+                Set.of("--model", "--served-model-name", "--revision", "--tokenizer-revision", "--port", "--host", "--dtype",
                         "--max-model-len", "--max-num-seqs", "--gpu-memory-utilization", "--max-num-batched-tokens",
                         "--scheduling-policy", "--long-prefill-token-threshold"),
                 Set.of("--enable-prefix-caching", "--no-enable-prefix-caching", "--async-scheduling", "--no-async-scheduling")),
         /** The container of a deployment without spec.engine; the controller renders no revision for it. */
-        GENERIC("--model-path", "--model", false, Set.of("--model", "--model-path", "--revision"), Set.of());
+        GENERIC("--model-path", "--model", false, Set.of("--model", "--model-path", "--revision", "--host"), Set.of());
 
         private final String address;
         private final String servedName;

@@ -39,6 +39,8 @@ class EngineCommandLineTest {
             GENERIC | --model chat --model-path stub://chat/r1?tokens=8                        | stub://chat/r1?tokens=8 | '' | chat
             GENERIC | --model=chat --model-path=stub://chat/r1?tokens=8 --revision=abc         | stub://chat/r1?tokens=8 | abc | chat
             GENERIC | --model org/new --model-path org/old                                     | org/old   | ''  | org/new
+            VLLM    | org/m --served-model-name=chat --revision=abc --host=127.0.0.1           | org/m     | abc | chat
+            GENERIC | --model chat --model-path stub://chat/r1 --host=127.0.0.1                | stub://chat/r1 | '' | chat
             """)
     void eachFieldIsReadFromItsOwnPlace(Grammar g, String line, String address, String revision, String servedName) {
         assertThat(EngineCommandLine.started(g, List.of(), words(line))).isEqualTo(new Started(address, revision, servedName, ""));
@@ -123,6 +125,11 @@ class EngineCommandLineTest {
                 flags.add(m.group(1) + (m.group(2).isEmpty() ? "" : "=x"));
             }
         }
+        // The mutual TLS proxy's flags are in the same file, so only what is added to the engine's own line is taken from it.
+        var added = Pattern.compile("engineLoopbackArg = \"(--[a-z-]+=)")
+                .matcher(Files.readString(REPO.resolve("internal/controller/inference_engine_tls.go")));
+        assertThat(added.find()).isTrue();
+        flags.add(added.group(1) + "x");
         assertThat(flags).contains("--revision=x", "--no-async-scheduling", "--long-prefill-token-threshold=x");
         for (String flag : flags) {
             assertThat(EngineCommandLine.started(Grammar.VLLM, List.of(), List.of("org/m", flag)).unplaced())
