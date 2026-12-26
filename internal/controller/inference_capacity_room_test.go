@@ -93,6 +93,9 @@ func newRoomCase(created, queued bool) *roomCase {
 		c.message = "Kueue has not admitted the new engine to the namespace's queue"
 		wl := workload(c.fresh)
 		wl.Status.ResourceRequests = []kueuev1beta1.PodSetRequest{{Name: "main", Resources: roomList("2")}}
+		// Kueue's own words, as hack/ has them recorded from a real queue.
+		wl.Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending",
+			Message: "couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor gpu, 1 more needed, insufficient unused quota for cpu in flavor gpu, 500m more needed"}}
 		c.workloads = append(c.workloads, wl)
 	}
 	if !created {
@@ -228,18 +231,36 @@ func TestAnOldEngineIsKeptWhereRoomCannotBeShown(t *testing.T) {
 			c.fresh.Spec.SchedulingGates = append(c.fresh.Spec.SchedulingGates, corev1.PodSchedulingGate{Name: "example.com/hold"})
 		}, "not a queue's"},
 		"an old engine of another queue": {true, true, func(c *roomCase) { c.workloads[1].Status.Admission.ClusterQueue = "x" }, "not charged to the new one's"},
-		"an uncounted new engine":        {true, true, func(c *roomCase) { gated(c).Status.ResourceRequests = nil }, "does not say that quota"},
+		"an uncounted new engine":        {true, true, func(c *roomCase) { gated(c).Status.ResourceRequests = nil }, "does not say that unused quota"},
 		"quota reserved, a check pending": {true, true, func(c *roomCase) {
-			gated(c).Status.Conditions = []metav1.Condition{{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionTrue}}
-		}, "does not say that quota"},
-		"a deactivated Workload": {true, true, func(c *roomCase) { gated(c).Spec.Active = new(false) }, "does not say that quota"},
+			gated(c).Status.Conditions[0].Status = metav1.ConditionTrue
+		}, "does not say that unused quota"},
+		"a deactivated Workload": {true, true, func(c *roomCase) { gated(c).Spec.Active = new(false) }, "does not say that unused quota"},
 		"a resource the queue lacks": {true, true, func(c *roomCase) {
 			gated(c).Status.ResourceRequests[0].Resources["example.com/other"] = resource.MustParse("1")
 		}, "has no quota for example.com/other"},
 		"a full node behind the gate": {true, true, func(c *roomCase) { c.node.Status.Allocatable[corev1.ResourceMemory] = resource.MustParse("3") }, "node would still be short of memory"},
 		"a queue behind the quota": {false, true, func(c *roomCase) {
 			c.cq.Spec.ResourceGroups[0].Flavors[0].Resources[0].NominalQuota = resource.MustParse("3")
-		}, "ClusterQueue cq would still be short"},
+		}, "Kueue has not seen the new engine yet"},
+		"a namespace the queue does not match": {true, true, func(c *roomCase) {
+			gated(c).Status.Conditions[0].Message = "workload namespace doesn't match ClusterQueue selector"
+		}, "does not say that unused quota"},
+		"a second reason of Kueue's": {true, true, func(c *roomCase) {
+			gated(c).Status.Conditions[0].Message += ", untolerated taint {a b NoSchedule} in flavor other"
+		}, "does not say that unused quota"},
+		"a scoped quota the old engine may not count in": {false, false, func(c *roomCase) {
+			c.quota.Spec.ScopeSelector = &corev1.ScopeSelector{MatchExpressions: []corev1.ScopedResourceSelectorRequirement{{
+				ScopeName: corev1.ResourceQuotaScopePriorityClass, Operator: corev1.ScopeSelectorOpIn, Values: []string{"new"}}}}
+		}, "ResourceQuota q would still be short"},
+		"a neighbour that refuses it": {true, false, func(c *roomCase) {
+			c.old = append(c.old, *c.old[0].DeepCopy())
+			n := &c.old[2]
+			n.Name, n.UID = "neighbour", "neighbour"
+			n.Spec.Containers[0].Resources = corev1.ResourceRequirements{}
+			n.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{
+				TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchLabels: c.fresh.Labels}}}}}
+		}, "Pod room/neighbour on an old engine's node may refuse"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rc := newRoomCase(c.created, c.queued)

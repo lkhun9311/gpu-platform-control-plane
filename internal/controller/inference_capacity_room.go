@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	resourcehelper "k8s.io/component-helpers/resource"
 	"k8s.io/utils/ptr"
@@ -213,9 +215,14 @@ func (r *InferenceDeploymentReconciler) nodeShort(ctx context.Context, _ string,
 	}
 	used := corev1.ResourceList{}
 	for i := range pods.Items {
-		if !podFinished(&pods.Items[i]) {
-			addAll(used, podRequests(&pods.Items[i]))
+		p := &pods.Items[i]
+		if podFinished(p) {
+			continue
 		}
+		if p.UID != old.UID && repels(p, want.pod) {
+			return fmt.Sprintf("Pod %s/%s on an old engine's node may refuse the new one beside it", p.Namespace, p.Name), nil
+		}
+		addAll(used, podRequests(p))
 	}
 	freed := podRequests(old)
 	for _, name := range sortedNames(want.requests) {
@@ -226,8 +233,19 @@ func (r *InferenceDeploymentReconciler) nodeShort(ctx context.Context, _ string,
 	return "", nil
 }
 
+// repels reports whether a required anti-affinity of p selects other, whatever its namespaces and its topology are.
+func repels(p, other *corev1.Pod) bool {
+	if p.Spec.Affinity == nil || p.Spec.Affinity.PodAntiAffinity == nil {
+		return false
+	}
+	return slices.ContainsFunc(p.Spec.Affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution, func(t corev1.PodAffinityTerm) bool {
+		sel, err := metav1.LabelSelectorAsSelector(t.LabelSelector)
+		return err != nil || sel.Matches(labels.Set(other.Labels))
+	})
+}
+
 // resourceQuotaShort checks every ResourceQuota of the namespace for a Pod that has not been created; one that has is counted already.
-// A quota's scopes are not read, so one that does not count engines can only make the rollout wait.
+// Whether a quota with scopes counts the old engine is not worked out, so nothing is given back to one, and it can only make the rollout wait.
 func (r *InferenceDeploymentReconciler) resourceQuotaShort(ctx context.Context, ns string, want roomRequest, old *corev1.Pod) (string, error) {
 	if want.created {
 		return "", nil
@@ -236,9 +254,12 @@ func (r *InferenceDeploymentReconciler) resourceQuotaShort(ctx context.Context, 
 	if err := r.apiReader().List(ctx, &quotas, client.InNamespace(ns)); err != nil {
 		return "", fmt.Errorf("list the resourcequotas of %s: %w", ns, err)
 	}
-	oldRequests, oldLimits := podRequests(old), podLimits(old)
 	for i := range quotas.Items {
 		q := &quotas.Items[i]
+		oldRequests, oldLimits := podRequests(old), podLimits(old)
+		if len(q.Spec.Scopes) > 0 || q.Spec.ScopeSelector != nil {
+			oldRequests, oldLimits = nil, nil
+		}
 		// The spec is what will be enforced and the status what is enforced now, so the lower of the two is the limit.
 		hard := q.Status.Hard.DeepCopy()
 		if hard == nil {
@@ -285,6 +306,9 @@ func (r *InferenceDeploymentReconciler) queueShort(ctx context.Context, ns strin
 	if !want.queued {
 		return "", nil
 	}
+	if !want.created {
+		return "Kueue has not seen the new engine yet, so what it would say is not known", nil
+	}
 	queue := want.pod.Labels[kueueQueueLabel]
 	if queue == "" || slices.ContainsFunc(want.pod.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool { return !strings.HasPrefix(g.Name, kueueGatePrefix) }) {
 		return "the new engine is held by a gate that is not a queue's", nil
@@ -308,33 +332,21 @@ func (r *InferenceDeploymentReconciler) queueShort(ctx context.Context, ns strin
 		return "", fmt.Errorf("list the workloads of %s: %w", ns, err)
 	}
 	held, flavors := corev1.ResourceList{}, map[corev1.ResourceName]kueuev1beta1.ResourceFlavorReference{}
-	if wl := workloadOf(&workloads, old); wl == nil || wl.Status.Admission == nil || wl.Status.Admission.ClusterQueue != lq.Spec.ClusterQueue {
+	charged := workloadOf(&workloads, old)
+	if charged == nil || charged.Status.Admission == nil || charged.Status.Admission.ClusterQueue != lq.Spec.ClusterQueue {
 		return "an old engine is not charged to the new one's ClusterQueue", nil
-	} else {
-		for _, a := range wl.Status.Admission.PodSetAssignments {
-			addAll(held, a.ResourceUsage)
-			maps.Copy(flavors, a.Flavors)
-		}
+	}
+	for _, a := range charged.Status.Admission.PodSetAssignments {
+		addAll(held, a.ResourceUsage)
+		maps.Copy(flavors, a.Flavors)
+	}
+	wl := workloadOf(&workloads, want.pod)
+	if wl == nil || len(wl.Status.ResourceRequests) == 0 || !ptr.Deref(wl.Spec.Active, true) || !quotaAlone(wl) {
+		return "Kueue does not say that unused quota is all the new engine waits for", nil
 	}
 	need := corev1.ResourceList{}
-	if want.created {
-		wl := workloadOf(&workloads, want.pod)
-		if wl == nil || len(wl.Status.ResourceRequests) == 0 || !ptr.Deref(wl.Spec.Active, true) || meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved) {
-			return "Kueue does not say that quota is what the new engine waits for", nil
-		}
-		for _, p := range wl.Status.ResourceRequests {
-			addAll(need, p.Resources)
-		}
-	} else {
-		// There is no Workload before there is a Pod, but one that asks for no more than the old engine is counted as no more.
-		freed := podRequests(old)
-		for _, name := range sortedNames(want.requests) {
-			have, asked := freed[name], want.requests[name]
-			if asked.Cmp(have) > 0 {
-				return fmt.Sprintf("the new engine asks for more %s than the old one, and Kueue has not counted it yet", name), nil
-			}
-		}
-		need = held
+	for _, p := range wl.Status.ResourceRequests {
+		addAll(need, p.Resources)
 	}
 	for _, name := range sortedNames(need) {
 		flavor, used := flavors[name], resource.Quantity{}
@@ -355,6 +367,18 @@ func (r *InferenceDeploymentReconciler) queueShort(ctx context.Context, ns strin
 		}
 	}
 	return "", nil
+}
+
+// onlyUnusedQuota is Kueue's message when every flavor it tried lacks an amount that others are using.
+// Kueue gives a namespace it does not match, a taint or a request beyond the queue's whole capacity the same condition and reason, so only the message tells them apart.
+var onlyUnusedQuota = regexp.MustCompile(`^couldn't assign flavors to pod set \S+: ` + unusedQuota + `(, ` + unusedQuota + `)*$`)
+
+const unusedQuota = `insufficient unused quota for \S+ in flavor \S+, \S+ more needed`
+
+// quotaAlone reports whether Kueue's last word on a Workload is a lack of unused quota and nothing besides.
+func quotaAlone(wl *kueuev1beta1.Workload) bool {
+	c := meta.FindStatusCondition(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved)
+	return c != nil && c.Status == metav1.ConditionFalse && onlyUnusedQuota.MatchString(c.Message)
 }
 
 func nominalQuota(cq *kueuev1beta1.ClusterQueue, flavor kueuev1beta1.ResourceFlavorReference, name corev1.ResourceName) (resource.Quantity, bool) {

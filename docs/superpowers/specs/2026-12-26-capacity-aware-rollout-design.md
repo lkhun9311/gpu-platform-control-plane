@@ -78,10 +78,12 @@ Anything that cannot be shown means wait, and the condition says what it was.
 Kueue's own numbers are used because its configuration may leave CPU and memory out.
 These are the cases that cannot be shown:
 
-- The scheduler names a reason that is not an amount, or words its message in a way the controller does not know.
+- The scheduler or Kueue names a reason that is not a lack of an amount, or words its message in a way the controller does not know. Both messages are read against the wording of the pinned versions, so a new wording makes the rollout wait and not act.
 - The Pod has a required Pod affinity, a hard topology spread, a host port, a resource claim or a volume that a node may not have.
 - A quota has not been counted, or counts CPU or memory the new engine does not state.
-- Kueue has not said that quota is what the Pod waits for, as when an admission check holds it.
+- Kueue has not said that unused quota is all the Pod waits for. An admission check, a namespace the queue does not match, or a Pod it has not seen are such cases.
+- A quota has scopes. Nothing is given back to it, because the old engine may not count in it.
+- A Pod on the node has a required anti-affinity that selects the new engine.
 
 ## What it reads, and the cost
 
@@ -116,6 +118,7 @@ It may not watch Pods, and this change does not ask for that, because a Pod info
 - `ReplaceOne` does not wait for a node autoscaler. Where one adds nodes, `Wait` is the right value.
 - A candidate that fails after it took an old engine's GPU leaves one engine fewer until the spec is changed.
 - After a ResourceQuota refusal the ReplicaSet controller retries with a growing delay, so the rollout can go on later than the quota was freed.
+- For a Pod the scheduler has not judged yet, an anti-affinity across nodes of a Pod on another node is not seen.
 - Preemption is not predicted. The condition clears when the Pod is placed.
 - Triton's frontend has no revision flag for its tokenizer, so `modelRevision` pins the weights and not the chat template.
 - The rendered Triton Pod adds a weight cache, startup probe and memory limit to what the sessions ran. No rendered Triton engine has run on a GPU.
