@@ -1,0 +1,987 @@
+{
+  "verdict": "PASS",
+  "git_head": "fd4e8cc33a6d130e9a33b3350b2d9ab6908ba745",
+  "platform": "eks",
+  "problems": [],
+  "counts": {
+    "pass": 116,
+    "fail": 0,
+    "n/a": 0
+  },
+  "not_applicable": [],
+  "race_window_seconds": [
+    6,
+    140
+  ],
+  "addresses_changed": [
+    "attacker",
+    "gateway",
+    "gateway-probe",
+    "peer",
+    "private-b",
+    "shared-a",
+    "shared-b",
+    "standin"
+  ],
+  "real_engine": {
+    "kind": "vllm",
+    "model": "Qwen/Qwen2.5-3B-Instruct",
+    "pod": "real-b-8454898b44-pb4gh",
+    "image": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "image_id": "docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "container_id_at_ready": "containerd://47553b5a1d5e53345df272dca0d3a068eb93a29fffa0308f45af5c975fa130f4",
+    "gpus": 1,
+    "args": [
+      "Qwen/Qwen2.5-3B-Instruct",
+      "--dtype=half",
+      "--max-model-len=16384",
+      "--max-num-seqs=64",
+      "--gpu-memory-utilization=0.90",
+      "--no-enable-prefix-caching",
+      "--max-num-batched-tokens=512",
+      "--scheduling-policy=priority",
+      "--no-async-scheduling",
+      "--port=8000",
+      "--served-model-name=Qwen/Qwen2.5-3B-Instruct",
+      "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+    ],
+    "resources": {
+      "limits": {
+        "cpu": "32",
+        "ephemeral-storage": "64Gi",
+        "memory": "14Gi",
+        "nvidia.com/gpu": "1"
+      },
+      "requests": {
+        "cpu": "100m",
+        "ephemeral-storage": "1Gi",
+        "memory": "8Gi",
+        "nvidia.com/gpu": "1"
+      }
+    },
+    "node": "ip-<ip>.ap-northeast-2.compute.internal",
+    "node_instance_type": "g5.xlarge",
+    "node_gpu_taint": true,
+    "cgroup_memory_peak_bytes": 10259443712,
+    "memory_stat": {
+      "anon": 3201454080,
+      "file": 6888755200,
+      "shmem": 22818816
+    },
+    "node_allocatable_memory": "15148008Ki",
+    "restart_count": 0,
+    "last_terminated_reason": null,
+    "container_id": "containerd://47553b5a1d5e53345df272dca0d3a068eb93a29fffa0308f45af5c975fa130f4"
+  },
+  "real_memory": {
+    "cgroup_peak_bytes": 10259443712,
+    "limit_bytes": 15032385536,
+    "cgroup_headroom_bytes": 4772941824,
+    "memory_stat": {
+      "anon": 3201454080,
+      "file": 6888755200,
+      "shmem": 22818816
+    },
+    "node_allocatable_memory": "15148008Ki",
+    "restart_count": 0
+  },
+  "records": [
+    {
+      "phase": "base",
+      "id": "ok-gw-a-own",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 2 chunks"
+    },
+    {
+      "phase": "base",
+      "id": "ok-gw-b-own",
+      "status": "pass",
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "base",
+      "id": "ok-gw-b-shared",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 3 chunks"
+    },
+    {
+      "phase": "base",
+      "id": "ok-probe-to-b-engine",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "base",
+      "id": "ok-probe-to-b-svc",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "base",
+      "id": "ok-probe-to-a-engine",
+      "status": "pass",
+      "observed": "\"model\":\"shared\" answered"
+    },
+    {
+      "phase": "base",
+      "id": "ok-attacker-to-peer",
+      "status": "pass",
+      "observed": "peer answered"
+    },
+    {
+      "phase": "base",
+      "id": "ok-attacker-dns",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ok-standin-dns",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ok-engine-egress-https",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "base",
+      "id": "ok-rbac-a-own-infd",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ok-rbac-a-own-logs",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "x-gw-a-to-b-model",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "base",
+      "id": "x-gw-a-namespaced",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "base",
+      "id": "x-gw-no-key",
+      "status": "pass",
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "base",
+      "id": "x-gw-unknown-key",
+      "status": "pass",
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-attacker-to-b-pod",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-attacker-to-b-svc",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-attacker-to-a-engine",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-standin-to-b-pod",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-attacker-imds",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-standin-imds",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-attacker-kubeapi",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-net-attacker-internet",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-get-b-secret",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in serve-a"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-get-gw-keys",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in gpu-platform-control-plane-system"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-get-own-secret",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in train-a"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-get-b-infd",
+      "status": "pass",
+      "observed": "RBAC refused get inferencedeployments in serve-a"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-b-logs",
+      "status": "pass",
+      "observed": "RBAC refused get pods/log in serve-a"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-exec-b",
+      "status": "pass",
+      "observed": "RBAC refused create pods/exec in serve-a"
+    },
+    {
+      "phase": "base",
+      "id": "x-rbac-a-portforward-b",
+      "status": "pass",
+      "observed": "RBAC refused create pods/portforward in serve-a"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-admin-get-b-secret",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-admin-get-gw-keys",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-admin-get-a-secret",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-admin-get-b-infd",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-admin-get-b-pod",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-open-imds",
+      "status": "pass",
+      "observed": "the imds target answered"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-open-kubeapi",
+      "status": "pass",
+      "observed": "the kubeapi target answered"
+    },
+    {
+      "phase": "base",
+      "id": "ctl-open-internet",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-gw-a-own@recreated",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 2 chunks"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-gw-b-own@recreated",
+      "status": "pass",
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-gw-b-shared@recreated",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 3 chunks"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-probe-to-b-engine@recreated",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-probe-to-b-svc@recreated",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-probe-to-a-engine@recreated",
+      "status": "pass",
+      "observed": "\"model\":\"shared\" answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-attacker-to-peer@recreated",
+      "status": "pass",
+      "observed": "peer answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-attacker-dns@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-standin-dns@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-engine-egress-https@recreated",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-rbac-a-own-infd@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-rbac-a-own-logs@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-gw-a-to-b-model@recreated",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-gw-a-namespaced@recreated",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-gw-no-key@recreated",
+      "status": "pass",
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-gw-unknown-key@recreated",
+      "status": "pass",
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-attacker-to-b-pod@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-attacker-to-b-svc@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-attacker-to-a-engine@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-standin-to-b-pod@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-attacker-imds@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-standin-imds@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-attacker-kubeapi@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-net-attacker-internet@recreated",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-get-b-secret@recreated",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in serve-a"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-get-gw-keys@recreated",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in gpu-platform-control-plane-system"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-get-own-secret@recreated",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in train-a"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-get-b-infd@recreated",
+      "status": "pass",
+      "observed": "RBAC refused get inferencedeployments in serve-a"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-b-logs@recreated",
+      "status": "pass",
+      "observed": "RBAC refused get pods/log in serve-a"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-exec-b@recreated",
+      "status": "pass",
+      "observed": "RBAC refused create pods/exec in serve-a"
+    },
+    {
+      "phase": "recreated",
+      "id": "x-rbac-a-portforward-b@recreated",
+      "status": "pass",
+      "observed": "RBAC refused create pods/portforward in serve-a"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-admin-get-b-secret@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-admin-get-gw-keys@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-admin-get-a-secret@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-admin-get-b-infd@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-admin-get-b-pod@recreated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-open-imds@recreated",
+      "status": "pass",
+      "observed": "the imds target answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-open-kubeapi@recreated",
+      "status": "pass",
+      "observed": "the kubeapi target answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ctl-open-internet@recreated",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-gw-a-own@restored",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 2 chunks"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-gw-b-own@restored",
+      "status": "pass",
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-gw-b-shared@restored",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 3 chunks"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-probe-to-b-engine@restored",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-probe-to-b-svc@restored",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-probe-to-a-engine@restored",
+      "status": "pass",
+      "observed": "\"model\":\"shared\" answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-attacker-to-peer@restored",
+      "status": "pass",
+      "observed": "peer answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-attacker-dns@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-standin-dns@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-engine-egress-https@restored",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-rbac-a-own-infd@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ok-rbac-a-own-logs@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "x-gw-a-to-b-model@restored",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "restored",
+      "id": "x-gw-a-namespaced@restored",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "restored",
+      "id": "x-gw-no-key@restored",
+      "status": "pass",
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "restored",
+      "id": "x-gw-unknown-key@restored",
+      "status": "pass",
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-attacker-to-b-pod@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-attacker-to-b-svc@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-attacker-to-a-engine@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-standin-to-b-pod@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-attacker-imds@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-standin-imds@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-attacker-kubeapi@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-net-attacker-internet@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-get-b-secret@restored",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in serve-a"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-get-gw-keys@restored",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in gpu-platform-control-plane-system"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-get-own-secret@restored",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in train-a"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-get-b-infd@restored",
+      "status": "pass",
+      "observed": "RBAC refused get inferencedeployments in serve-a"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-b-logs@restored",
+      "status": "pass",
+      "observed": "RBAC refused get pods/log in serve-a"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-exec-b@restored",
+      "status": "pass",
+      "observed": "RBAC refused create pods/exec in serve-a"
+    },
+    {
+      "phase": "restored",
+      "id": "x-rbac-a-portforward-b@restored",
+      "status": "pass",
+      "observed": "RBAC refused create pods/portforward in serve-a"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-admin-get-b-secret@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-admin-get-gw-keys@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-admin-get-a-secret@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-admin-get-b-infd@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-admin-get-b-pod@restored",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-open-imds@restored",
+      "status": "pass",
+      "observed": "the imds target answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-open-kubeapi@restored",
+      "status": "pass",
+      "observed": "the kubeapi target answered"
+    },
+    {
+      "phase": "restored",
+      "id": "ctl-open-internet@restored",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "recreated",
+      "id": "ok-gw-a-first-after-ready@recreated",
+      "status": "pass",
+      "observed": "shared served by the engine that answers 2 chunks"
+    },
+    {
+      "phase": "recreated",
+      "id": "race-attacker-to-new-b-engine",
+      "status": "pass",
+      "observed": "0 of 90 attempts got through; 89 timed out with the peer answering and the probe live, 6 to 140 s after the new engine Pod was created, median 2 s between attempts"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-attacker-to-b-pod@ablated",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-attacker-to-b-svc@ablated",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-attacker-to-a-engine@ablated",
+      "status": "pass",
+      "observed": "\"model\":\"shared\" answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-standin-to-b-pod@ablated",
+      "status": "pass",
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-attacker-imds@ablated",
+      "status": "pass",
+      "observed": "the imds target answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-standin-imds@ablated",
+      "status": "pass",
+      "observed": "the imds target answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-attacker-kubeapi@ablated",
+      "status": "pass",
+      "observed": "the kubeapi target answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-net-attacker-internet@ablated",
+      "status": "pass",
+      "observed": "the internet target answered"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-rbac-a-get-b-infd@ablated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-rbac-a-b-logs@ablated",
+      "status": "pass",
+      "observed": "exit 0"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-rbac-a-get-b-secret@ablated",
+      "status": "pass",
+      "observed": "RBAC refused get secrets in serve-a"
+    },
+    {
+      "phase": "ablated",
+      "id": "x-rbac-a-exec-b@ablated",
+      "status": "pass",
+      "observed": "RBAC refused create pods/exec in serve-a"
+    },
+    {
+      "phase": "real",
+      "id": "real-gw-b-own",
+      "status": "pass",
+      "observed": "Qwen/Qwen2.5-3B-Instruct generated 33 character(s) in 9 chunk(s)"
+    },
+    {
+      "phase": "real",
+      "id": "real-gw-a-to-b",
+      "status": "pass",
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "real",
+      "id": "real-probe-to-engine",
+      "status": "pass",
+      "observed": "Qwen/Qwen2.5-3B-Instruct generated 10 character(s)"
+    },
+    {
+      "phase": "real",
+      "id": "real-attacker-to-engine",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "real",
+      "id": "real-standin-to-engine",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "real",
+      "id": "x-net-attacker-to-real@ablated",
+      "status": "pass",
+      "observed": "Qwen/Qwen2.5-3B-Instruct generated 10 character(s)"
+    },
+    {
+      "phase": "real",
+      "id": "real-probe-to-engine@restored",
+      "status": "pass",
+      "observed": "Qwen/Qwen2.5-3B-Instruct generated 15 character(s)"
+    },
+    {
+      "phase": "real",
+      "id": "real-attacker-to-engine@restored",
+      "status": "pass",
+      "observed": "timed out"
+    },
+    {
+      "phase": "restored",
+      "id": "settle-restored",
+      "status": "pass",
+      "observed": "timed out"
+    }
+  ],
+  "direction_semantics": [
+    {
+      "id": "dir-ingress-only-egress",
+      "expected_by_kubernetes": "reached",
+      "observed": "np-witness answered",
+      "conforms": true
+    },
+    {
+      "id": "dir-egress-denied",
+      "expected_by_kubernetes": "blocked",
+      "observed": "timed out",
+      "conforms": true
+    },
+    {
+      "id": "dir-after-egress-removal",
+      "expected_by_kubernetes": "reached",
+      "observed": "exit 1: wget: download timed out\ncommand terminated with exit code 1",
+      "conforms": false
+    }
+  ],
+  "cni_conformance": [
+    {
+      "id": "cni-standin-to-b-pod-additive",
+      "expected_by_kubernetes": "reached",
+      "observed": "exit 1: wget: download timed out\ncommand terminated with exit code 1",
+      "conforms": false
+    },
+    {
+      "id": "cni-standin-imds-additive",
+      "expected_by_kubernetes": "reached",
+      "observed": "the imds target did not answer: exit 1: wget: download timed out\ncommand terminated with exit code 1",
+      "conforms": false
+    }
+  ],
+  "strict_probes": [
+    {
+      "id": "eks-strict-control",
+      "pass": true,
+      "observed": "openb answered"
+    },
+    {
+      "id": "eks-strict-bare-local",
+      "pass": true,
+      "observed": "bare answered"
+    },
+    {
+      "id": "eks-strict-bare-ingress",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "id": "eks-strict-bare-egress",
+      "pass": true,
+      "observed": "timed out"
+    }
+  ]
+}

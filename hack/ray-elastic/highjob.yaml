@@ -1,0 +1,24 @@
+# A higher-priority batch Job that holds JOB_CPU CPUs for JOB_SECONDS seconds.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: JOB_NAME
+  namespace: NAME
+  labels:
+    kueue.x-k8s.io/queue-name: queue
+    kueue.x-k8s.io/priority-class: high
+spec:
+  suspend: true
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      # sleep as process 1 ignores SIGTERM, and a slow exit would hold the quota the next step waits for.
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: hold
+        image: RAY_IMAGE
+        imagePullPolicy: IfNotPresent
+        command: [sleep, "JOB_SECONDS"]
+        resources:
+          requests: {cpu: "JOB_CPU", memory: 64Mi}
