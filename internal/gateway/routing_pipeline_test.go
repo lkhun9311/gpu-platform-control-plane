@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -105,6 +106,39 @@ var _ = Describe("routing through the whole pipeline", func() {
 		Expect(why).To(Equal(routePrefixMatch))
 		Expect(second).To(Equal(first))
 		Expect(a.hits.Load() + b.hits.Load()).To(Equal(int64(2)))
+	})
+
+	// The Service picks an engine when a connection opens, so a pooled connection keeps to one engine: an added engine
+	// gets nothing from it, and a removed one goes on receiving requests until its drain ends and it cuts them.
+	// Mutation that turns this red: send every request through the shared pool, or open a connection for one engine too.
+	It("opens a connection for each request when several engines answer, and keeps the pool for one", func() {
+		for engines, want := range map[int32]int64{1: 1, 2: 4} {
+			var opened atomic.Int64
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{}"))
+			}))
+			srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+				if st == http.StateNew {
+					opened.Add(1)
+				}
+			}
+			srv.Start()
+			DeferCleanup(srv.Close)
+			s := newAdmissionServer("", tierPremium, AdmissionOff, offAdmitter{})
+			s.refsOverride = func(string) []*BackendRef {
+				r := ref(&backend{srv: srv}, "a", "")
+				r.Engines = engines
+				return []*BackendRef{r}
+			}
+			for range 4 {
+				rr := httptest.NewRecorder()
+				s.Handler().ServeHTTP(rr, authedRequest(body("hello")))
+				Expect(rr.Code).To(Equal(http.StatusOK))
+				// The connection is between this gateway and the engine, so the caller is not asked to close its own.
+				Expect(rr.Header().Get("Connection")).To(BeEmpty())
+			}
+			Expect(opened.Load()).To(Equal(want), "connections for %d engine(s)", engines)
+		}
 	})
 
 	// A refused request must give its outstanding place back, or later requests would avoid a backend doing nothing.

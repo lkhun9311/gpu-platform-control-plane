@@ -610,10 +610,18 @@ func (pl placement) urls() []*url.URL {
 // transportFor is the shared transport, or for a pick one that proves where the request went.
 func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl placement) http.RoundTripper {
 	if pl.pick == nil {
+		base := spreadingTransport{base: s.sharedTransport(), many: func(host string) bool {
+			for _, t := range pl.targets {
+				if t.URL.Host == host {
+					return t.Engines > 1
+				}
+			}
+			return false
+		}}
 		if len(pl.targets) < 2 {
-			return s.sharedTransport()
+			return base
 		}
-		return fallbackTransport{base: s.sharedTransport(), head: pl.targets[0].URL.Host, enter: func(host string) bool {
+		return fallbackTransport{base: base, head: pl.targets[0].URL.Host, enter: func(host string) bool {
 			for _, t := range pl.targets[1:] {
 				if t.URL.Host == host {
 					return s.delegationNow(ctx, t) != delegationInForce
@@ -632,6 +640,29 @@ func (s *Server) transportFor(ctx context.Context, w http.ResponseWriter, pl pla
 			w.Header().Set(HeaderEndpointServed, e.pod)
 		}
 	}}
+}
+
+// spreadingTransport gives a request its own connection when several engines answer behind the backend's Service.
+//
+// The Service picks an engine when a connection opens and not for each request on it.
+// So a pooled connection keeps sending to the engine it was opened to: one added by a scale-up is hardly used while the
+// pool lasts, and one being removed goes on receiving requests until the end of its drain, where it cuts them.
+// The CPU lab in docs/20_SLO_AUTOSCALING.md measured the first effect at 0.377 against 0.180 of requests over the bound.
+// The price is one handshake inside the cluster, and a backend with one engine keeps its pool.
+type spreadingTransport struct {
+	base http.RoundTripper
+	many func(host string) bool
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t spreadingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.many(req.URL.Host) {
+		// Cloned because a RoundTripper may not change the request it was given.
+		// ReverseProxy clears Close itself after its Director has run, so this is the first place that can set it.
+		req = req.Clone(req.Context())
+		req.Close = true
+	}
+	return t.base.RoundTrip(req)
 }
 
 // errFallbackDelegated is a fallback that became delegated after the attempts were listed, and is entered only by its picker's choice.
