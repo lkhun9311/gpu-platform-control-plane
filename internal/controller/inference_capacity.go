@@ -258,16 +258,20 @@ func (r *InferenceDeploymentReconciler) reportCapacity(ctx context.Context, infd
 	}
 	since, starting := ro.starting()
 	left := time.Duration(*dep.Spec.ProgressDeadlineSeconds)*time.Second - ro.at.Sub(since)
-	switch {
-	case block != nil && block.proven && !starting:
-		if cond.Reason == infdReasonDeadlineExceeded {
-			phase = waiting
+	refused := block != nil && block.proven
+	if cond.Reason == infdReasonDeadlineExceeded {
+		// An engine that has had its place for the whole deadline is a failed candidate, also while another one waits for room.
+		if starting && left <= 0 || !starting && !refused {
+			return block, phase, cond, requeue, nil
 		}
-		cond.Reason, cond.Message = infdReasonCapacityBlocked, block.message
-	case starting && left > 0 && cond.Reason == infdReasonDeadlineExceeded:
 		phase = waiting
 		cond.Reason, cond.Message = infdReasonRollout, "a new engine got its place late and is still starting"
-		lookAgain(left)
+		if starting {
+			lookAgain(left)
+		}
+	}
+	if refused {
+		cond.Reason, cond.Message = infdReasonCapacityBlocked, block.message
 	}
 	return block, phase, cond, requeue, nil
 }

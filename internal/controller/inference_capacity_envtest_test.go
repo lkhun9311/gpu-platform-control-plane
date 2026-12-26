@@ -164,14 +164,18 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		look()
 		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
 	}
-	release := func(engineName string) {
+	releaseAs := func(engineName, revision string) {
 		GinkgoHelper()
 		var o unstructured.Unstructured
 		o.SetAPIVersion(platformv1.GroupVersion.String())
 		o.SetKind("InferenceDeployment")
 		Expect(k8sClient.Get(ctx, key, &o)).To(Succeed())
-		Expect(unstructured.SetNestedField(o.Object, nextRev, "spec", "engine", engineName, "modelRevision")).To(Succeed())
+		Expect(unstructured.SetNestedField(o.Object, revision, "spec", "engine", engineName, "modelRevision")).To(Succeed())
 		Expect(k8sClient.Update(ctx, &o)).To(Succeed())
+	}
+	release := func(engineName string) {
+		GinkgoHelper()
+		releaseAs(engineName, nextRev)
 	}
 	overQuota := func(rs *appsv1.ReplicaSet) {
 		GinkgoHelper()
@@ -285,6 +289,40 @@ var _ = Describe("a rollout that needs a spare GPU", func() {
 		look()
 		Expect(condition("Available").Reason).To(Equal("DeploymentConflict"))
 		Expect(condition(blocked)).To(Equal(metav1.Condition{}))
+	})
+
+	// Mutation that turns this red: keep the last rollout's refusal in startOver.
+	It("starts a new release without the refusal of the last one", func() {
+		setGPUs(2)
+		running(object("vllm", 1, nil), 1)
+		release("vllm")
+		look()
+		overQuota(replicaSet("new"))
+		observed(1, 0, 1)
+		look()
+		Expect(condition(blocked).Reason).To(Equal("QuotaExceeded"))
+		releaseAs("vllm", "cc8e72537993ba99e69dfaafa59ed015b17504d1")
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	// Mutations that turn this red: report the refusal only while no engine is starting, or let it excuse the one that is overdue.
+	It("reports the refusal of one engine while another starts, and still judges that other one", func() {
+		setGPUs(1)
+		Expect(k8sClient.Create(ctx, object("vllm", 2, nil))).To(Succeed())
+		look()
+		rs := replicaSet("first")
+		bind(engine(rs))
+		refused(engine(rs))
+		observed(2, 2, 0, gaveUp)
+		look()
+		Expect(condition(blocked).Status).To(Equal(metav1.ConditionTrue))
+		Expect(condition("Available").Reason).To(Equal("CapacityBlocked"))
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Pending"))
+		ahead = 601 * time.Second
+		look()
+		Expect(condition("Available").Reason).To(Equal("ProgressDeadlineExceeded"))
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Degraded"))
 	})
 
 	// The Deployment controller copies an old ReplicaSet's failure when the current one has none.
