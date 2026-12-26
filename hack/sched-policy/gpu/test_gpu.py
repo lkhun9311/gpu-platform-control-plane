@@ -461,6 +461,15 @@ class Cells(unittest.TestCase):
             policies = [n.split("-")[0] for n in order]
             self.assertLessEqual(sum(a == b for a, b in zip(policies, policies[1:])), 1, order)
 
+    def test_the_queues_cover_every_resource_a_job_asks_for(self):
+        # Kueue never admits a job with a resource its queue does not list, and says so only in the Workload's condition.
+        for name in ("b0", "o0"):
+            r = cells.job("c", name, "x", {}, "img")["spec"]["template"]["spec"]["containers"][0]["resources"]
+            for q in (o for o in cells.queues("any", 1) if o["kind"] == "ClusterQueue"):
+                g = q["spec"]["resourceGroups"][0]
+                self.assertEqual(set(r["requests"]) | set(r["limits"]), set(g["coveredResources"]))
+                self.assertEqual(g["coveredResources"], [x["name"] for x in g["flavors"][0]["resources"]])
+
     def test_the_policy_is_the_only_thing_the_queues_differ_in(self):
         a, b = json.dumps(cells.queues("never", 1)), json.dumps(cells.queues("any", 1))
         self.assertEqual(a.replace('"reclaimWithinCohort": "Never"', '"reclaimWithinCohort": "Any"'), b)
