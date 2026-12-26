@@ -529,6 +529,58 @@ func TestTheOpsPortKeepsLittleForACaller(t *testing.T) {
 	}
 }
 
+// The engine here takes each request and never answers, which holds the readers that wait for it.
+// Mutations that turn this red: read without a deadline, and let any number wait.
+func TestAStalledEngineLeavesTheProxysOwnProbesAnswered(t *testing.T) {
+	addr, _ := startOps(t, "")
+	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 12 * time.Second}
+	status := make(chan int, 100)
+	began := time.Now()
+	for range cap(status) {
+		go func() {
+			resp, err := c.Get("http://" + addr + "/metrics")
+			if err != nil {
+				status <- 0
+				return
+			}
+			_ = resp.Body.Close()
+			status <- resp.StatusCode
+		}()
+	}
+	// All but the few that may wait are told at once, so none of them keeps a connection.
+	for range cap(status) - 8 {
+		select {
+		case got := <-status:
+			if got != http.StatusServiceUnavailable {
+				t.Fatalf("a reader past the bound got %d", got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("readers past the bound were left waiting for the engine")
+		}
+	}
+	for _, path := range []string{"/live", "/ready"} {
+		if code, _, err := get(t, &http.Client{Timeout: time.Second}, "http://"+addr+path); err != nil || code != 200 {
+			t.Errorf("%s while the engine stalls: %d %v", path, code, err)
+		}
+	}
+	for range 8 {
+		if got := <-status; got != http.StatusBadGateway {
+			t.Errorf("a reader that waited got %d", got)
+		}
+	}
+	if took := time.Since(began); took > 9*time.Second {
+		t.Errorf("the wait for a stalled engine ended after %s", took)
+	}
+}
+
+// Mutation that turns this red: end the response as if the engine had finished it.
+func TestAnExpositionThatWasCutIsNotReadAsWhole(t *testing.T) {
+	addr, _ := startOps(t, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n")
+	if _, body, err := get(t, &http.Client{Timeout: 10 * time.Second}, "http://"+addr+"/metrics"); err == nil {
+		t.Errorf("half an answer read as %q", body)
+	}
+}
+
 // What keeps an engine that ignores --host from answering without a certificate: the proxy has the port on the Pod's address.
 // 127.0.0.2 stands for that address.
 func TestAnEngineCannotTakeThePortTheProxyHolds(t *testing.T) {

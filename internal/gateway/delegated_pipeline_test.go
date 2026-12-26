@@ -902,6 +902,40 @@ var _ = Describe("delegated traffic", func() {
 		nobodyServed()
 	})
 
+	// The way to the picker takes time, and the deployment that was charged can change in it.
+	// Mutation that turns this red: ask the grant only before the connection to the picker is looked for.
+	It("sends no prompt to a picker when mutual TLS is asked for while it is being reached", func() {
+		p := startPicker(always(a.addr))
+		front, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(front.Close)
+		behind := p.addr
+		p.addr = front.Addr().String()
+		start(p)
+		go func() {
+			for {
+				in, err := front.Accept()
+				if err != nil {
+					return
+				}
+				later := newInfD("later", testTenantNS, testModel, 8090, time.Now())
+				later.Spec.EngineTransport = platformv1.EngineTransportMTLS
+				_ = s.Client.Create(ctx, later)
+				out, err := net.Dial("tcp", behind)
+				if err != nil {
+					return
+				}
+				go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+				go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
+			}
+		}()
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
+		Expect(errorCodeOf(rr)).To(Equal(codeGrantEnded))
+		Consistently(p.asked, "200ms").Should(BeEmpty())
+		nobodyServed()
+	})
+
 	It("gives the in-flight slot back before it asks a second time", func() {
 		slots := &countingSlots{}
 		var heldWhileAsked atomic.Int32

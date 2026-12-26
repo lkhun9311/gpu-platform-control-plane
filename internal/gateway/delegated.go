@@ -296,7 +296,8 @@ func (s *Server) pickEndpoint(ctx context.Context, g *grant, b *BackendRef, r *h
 func (s *Server) askPicker(ctx, budget context.Context, g *grant, b *BackendRef, r *http.Request, body []byte, failed map[netip.AddrPort]bool) (*pick, error) {
 	name := b.Name + platformv1.EndpointPickerSuffix
 	// The question carries the prompt, so it is sent under the grant as the request is.
-	if _, err := s.mayOpen(ctx, g, b); err != nil {
+	stillGranted := func() error { _, err := s.mayOpen(ctx, g, b); return err }
+	if err := stillGranted(); err != nil {
 		return nil, &pickError{status: http.StatusServiceUnavailable, code: codeGrantEnded, msg: grantEndedMessage, cause: err}
 	}
 	var d platformv1.InferenceDeployment
@@ -330,7 +331,7 @@ func (s *Server) askPicker(ctx, budget context.Context, g *grant, b *BackendRef,
 	seen := maps.Clone(failed)
 	impatient := time.AfterFunc(pickPatience, func() { s.leavePicker(wait, leave, b, at, seen) })
 	defer impatient.Stop()
-	p, err := s.pickers.ask(ctx, wait, at, name+"."+b.Namespace+".svc", name, r, body)
+	p, err := s.pickers.ask(ctx, wait, at, name+"."+b.Namespace+".svc", name, r, body, stillGranted)
 	if err != nil {
 		failed[at] = true
 		if pe, ok := errors.AsType[*pickError](err); ok {

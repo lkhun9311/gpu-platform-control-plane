@@ -29,9 +29,14 @@ const (
 	// The ops port asks its callers for nothing, so each of them gets little: a request of a few headers, a short wait and a share of a bounded number of connections.
 	// The kubelet opens a connection per probe and Prometheus one per scrape, so opsConns is far above what they use.
 	opsTimeout      = 5 * time.Second
-	opsWriteTimeout = 30 * time.Second
+	opsWriteTimeout = 15 * time.Second
 	opsHeaderBytes  = 8 << 10
 	opsConns        = 64
+
+	// An engine that stalls holds what waits for it, so a wait ends and only a few of each path wait at once.
+	// The probes that the proxy answers itself need neither, and stay answered.
+	opsEngineTimeout = 5 * time.Second
+	opsReads         = 8
 
 	codeUnreachable = "engine_unreachable"
 )
@@ -142,7 +147,17 @@ func (p *Proxy) OpsHandler() http.Handler {
 	})
 	// GET matches HEAD as well, and nothing else.
 	for _, path := range []string{"/health", "/metrics"} {
-		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { p.read(w, r, path) })
+		// Of its own for each path, so metrics readers do not take the place of the engine's probe.
+		waiting := make(chan struct{}, opsReads)
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case waiting <- struct{}{}:
+				defer func() { <-waiting }()
+				p.read(w, r, path)
+			default:
+				refuse(w, http.StatusServiceUnavailable, "engine_busy", "too many readers are waiting for the engine")
+			}
+		})
 	}
 	return mux
 }
@@ -151,7 +166,9 @@ func (p *Proxy) OpsHandler() http.Handler {
 //
 // The request to the engine is a new one and not the caller's passed on, so nothing the caller chose but the method and the accepted encodings reaches the engine.
 func (p *Proxy) read(w http.ResponseWriter, r *http.Request, path string) {
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, p.at.JoinPath(path).String(), nil)
+	ctx, cancel := context.WithTimeout(r.Context(), opsEngineTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, r.Method, p.at.JoinPath(path).String(), nil)
 	if err != nil {
 		refuse(w, http.StatusBadGateway, codeUnreachable, "the engine cannot be asked")
 		return
@@ -179,7 +196,10 @@ func (p *Proxy) read(w http.ResponseWriter, r *http.Request, path string) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		// The connection is cut, or half an exposition would read as a whole one.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (p *Proxy) serveGateway(w http.ResponseWriter, r *http.Request) {

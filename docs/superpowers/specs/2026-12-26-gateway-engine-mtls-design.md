@@ -129,6 +129,7 @@ Port 18081 is plain HTTP and answers `GET` and `HEAD` on exact paths.
 For `/health` and `/metrics` the proxy asks the engine with a request of its own, without a body, and passes back the status, the content headers and the body.
 It takes no other protocol from the engine.
 It holds at most 64 connections, with short timeouts and 8 KiB of headers.
+At most eight readers of each path wait for the engine, for at most five seconds, so an engine that stalls leaves `/live` and `/ready` answered.
 Metrics name the model and its load, and hold no prompt.
 
 ### Renewal

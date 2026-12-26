@@ -74,7 +74,7 @@ var (
 
 // mayOpen decides whether a request may be opened to one backend under its grant, and returns who chooses that backend's engine now.
 //
-// Whatever sends a request, or the prompt in it, asks here right before it sends: the first attempt, a fallback, a replay on a new connection and the question to an endpoint picker.
+// Whatever sends a request, or the prompt in it, asks here before it connects and again right before it sends: the first attempt, a fallback, a replay on a new connection and the question to an endpoint picker.
 // The grant is looked at each time and not only the backend, because it ends for a fallback too once the deployment that was charged has changed.
 // TestEveryWayToAnEngineAsksTheGrant keeps this the only door.
 func (s *Server) mayOpen(ctx context.Context, g *grant, to *BackendRef) (delegation, error) {
