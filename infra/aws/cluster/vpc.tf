@@ -113,6 +113,13 @@ module "vpc" {
   enable_dns_hostnames    = true
   enable_dns_support      = true
 
+  # The VPC's own default route table, network ACL and security group arrive untagged, and adopting them means tagging them.
+  # The CI apply role tags only what it creates, so a run with its boundary leaves the three as AWS made them; nothing uses them.
+  # A run without the boundary adopts them, which empties the default security group.
+  manage_default_route_table    = var.permissions_boundary_name == ""
+  manage_default_network_acl    = var.permissions_boundary_name == ""
+  manage_default_security_group = var.permissions_boundary_name == ""
+
   public_subnet_tags = {
     "kubernetes.io/role/elb"                    = "1"
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"

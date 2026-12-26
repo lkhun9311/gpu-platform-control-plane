@@ -1,3 +1,10 @@
+data "aws_caller_identity" "current" {}
+
+locals {
+  # Null leaves a role without a boundary, which is what the provider and both modules take as "not set".
+  permissions_boundary = var.permissions_boundary_name == "" ? null : "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${var.permissions_boundary_name}"
+}
+
 # The CI apply role is resolved from its name rather than passed in as an ARN.
 #
 # See the comment on var.ci_apply_role_name: the ARN form was never supplied by any caller, so the access
@@ -72,8 +79,9 @@ data "aws_iam_policy_document" "ebs_csi_assume" {
 }
 
 resource "aws_iam_role" "ebs_csi" {
-  name               = "${var.cluster_name}-ebs-csi"
-  assume_role_policy = data.aws_iam_policy_document.ebs_csi_assume.json
+  name                 = "${var.cluster_name}-ebs-csi"
+  assume_role_policy   = data.aws_iam_policy_document.ebs_csi_assume.json
+  permissions_boundary = local.permissions_boundary
 }
 
 resource "aws_iam_role_policy_attachment" "ebs_csi" {

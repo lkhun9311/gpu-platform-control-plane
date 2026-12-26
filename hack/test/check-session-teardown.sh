@@ -110,6 +110,60 @@ if grep -q 'own_gpu_ttl" && -z "${unasked// /}" && -z "${billing_left// /}" ]]; 
   ok "the own deadline is deleted only on a clean census, and counted again otherwise or when the delete fails"
 else bad "the own deadline's deletion block"; fi
 
+# --- the project tag on the mount targets' interfaces ---------------------------------------------------------------
+# EFS answers $MT_OUT with status $MT_RC, and EC2 takes the tag with status $TAG_RC; both calls are recorded.
+mkdir -p "$work/tagbin"
+cat >"$work/tagbin/aws" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$TAG_CALLS"
+case "$1 $2" in
+  "efs describe-mount-targets") [[ "${MT_RC:-0}" == 0 ]] || { echo AccessDeniedException >&2; exit "$MT_RC"; }; printf '%b' "${MT_OUT:-}" ;;
+  "ec2 create-tags") [[ "${TAG_RC:-0}" == 0 ]] || { echo UnauthorizedOperation >&2; exit "$TAG_RC"; } ;;
+  *) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+EOF
+# The session's own function, cut out of the session, around the library's; terraform answers $FS.
+printf '#!/usr/bin/env bash\nprintf %%s "$FS"\n' >"$work/tagbin/terraform"
+chmod +x "$work/tagbin/aws" "$work/tagbin/terraform"
+sed -n '/^MOUNT_TAG_WARNING=""$/,/^}$/p' hack/eks-gitops-session.sh >"$work/tag-session.sh"
+# tagged [LIB]: runs it and says what it left; "bad" would count a failed check and "die" would end the session.
+tagged() {
+  : >"$work/tag.calls"
+  TAG_CALLS="$work/tag.calls" FS="${FS-fs-0ab}" PATH="$work/tagbin:$PATH" EFS="${EFS--var=efs_enabled=true}" bash -c 'set -uo pipefail
+    . "$1"; . "$2"; REGION=ap-northeast-2 CLUSTER_DIR=x EXDIR="$3" TF_TRAIN_VARS="$EFS"
+    log() { echo "log: $*"; }; bad() { echo "bad: $*"; }; die() { echo "die: $*"; exit 1; }
+    tag_session_mounts; echo "went on, warning=[${MOUNT_TAG_WARNING:+set}]"' _ "${1:-hack/lib/session-teardown.sh}" "$work/tag-session.sh" "$work" 2>&1
+}
+want="ec2 create-tags --region ap-northeast-2 --resources eni-0aa eni-0bb --tags Key=project,Value=gpu-platform-control-plane"
+out="$(MT_OUT='eni-0aa\teni-0bb\n' tagged)"
+if [[ "$out" == *"went on, warning=[]" ]] && grep -qxF "$want" "$work/tag.calls"; then ok "every mount target's interface gets the project tag"; else bad "the tag: $out"; fi
+out="$(EFS= tagged)"
+if [[ "$out" == "went on, warning=[]" && ! -s "$work/tag.calls" ]]; then ok "a session without EFS asks nothing"; else bad "a session without EFS: $out"; fi
+# failed_tag NAME REASON: the variables around the call make one step fail; it must be said, and the session must go on.
+failed_tag() {
+  out="$(tagged)"
+  if [[ "$out" == *"log: WARNING: "*"$2"* && "$out" == *"went on, warning=[set]" && "$out" != *"bad: "* && "$out" != *"die: "* ]]; then
+    ok "$1 is a warning and the session goes on"
+  else bad "$1: $out"; fi
+}
+FS= failed_tag "an unknown file system" "ID is ''"
+MT_RC=254 failed_tag "a refused read of the mount targets" AccessDeniedException
+MT_OUT= failed_tag "a file system without a mount target" "has no mount target"
+MT_OUT='None\n' failed_tag "a mount target without an interface" "names no interface"
+MT_OUT='eni-0aa\n' TAG_RC=254 failed_tag "a refused tag" UnauthorizedOperation
+# Mutation: a library that drops the tag call's status must read as tagged here, or the case above would prove nothing.
+sed '/Key=project,Value=/s/|| {.*$/|| true/' hack/lib/session-teardown.sh >"$work/lib-mutated.sh"
+out="$(MT_OUT='eni-0aa\n' TAG_RC=254 tagged "$work/lib-mutated.sh")"
+if ! cmp -s hack/lib/session-teardown.sh "$work/lib-mutated.sh" && [[ "$out" == *"went on, warning=[]" ]]; then
+  ok "mutated: without the status of the tag call, a refused tag passes unseen"
+else bad "the mutated library: $out"; fi
+# The calls sit on both ways out of the apply and nowhere later.
+# tag_order prints them in the session's order.
+tag_order() { awk '/^terraform -chdir="\$CLUSTER_DIR" apply/ {a = 1} a && /^ *tag_session_mounts$/ {print "tag"} a && /^  die "cluster apply failed/ {print "die"} /^endpoint=/ {exit}' "$1" | xargs; }
+if [[ "$(tag_order hack/eks-gitops-session.sh)" == "tag die tag" ]]; then ok "the session tags right after the apply, failed or not"; else bad "the session's tag calls: $(tag_order hack/eks-gitops-session.sh)"; fi
+sed '/^tag_session_mounts$/d' hack/eks-gitops-session.sh >"$work/session-mutated.sh"
+if [[ "$(tag_order "$work/session-mutated.sh")" == "tag die" ]]; then ok "mutated: a session without the call is noticed"; else bad "the mutated session: $(tag_order "$work/session-mutated.sh")"; fi
+
 # --- the kill switch's program --------------------------------------------------------------------------------------
 # A stub terraform that hangs until it is killed, or succeeds; its directory's name holds an apostrophe, as a checkout
 # or evidence path may.

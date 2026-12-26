@@ -96,8 +96,8 @@ func applyClusterQueueSpec(cq *kueuev1beta1.ClusterQueue, policy *platformv1.GPU
 	cq.Spec.Preemption.WithinClusterQueue = kueuev1beta1.PreemptionPolicyLowerPriority
 }
 
-// +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=clusterqueues,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=localqueues,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=clusterqueues,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=localqueues,verbs=get;list;watch;create;update;delete
 
 // syncKueueTrainingQuota ensures the per-tenant Kueue ClusterQueue and LocalQueue track the policy.
 //

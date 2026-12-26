@@ -45,8 +45,10 @@ data "aws_iam_policy_document" "ttl_scaledown" {
     # still owns it and the next session does not have to recreate it. A watchdog that deleted the group
     # would put the account back in a state terraform did not describe, which is a worse failure than the one
     # it prevents.
+    #
+    # In this root's region alone, where every session's cluster is.
     actions   = ["eks:UpdateNodegroupConfig"]
-    resources = ["arn:aws:eks:*:${data.aws_caller_identity.current.account_id}:nodegroup/*/*/*"]
+    resources = ["arn:aws:eks:${var.region}:${data.aws_caller_identity.current.account_id}:nodegroup/*/*/*"]
   }
 }
 

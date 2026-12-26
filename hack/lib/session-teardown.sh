@@ -104,6 +104,27 @@ teardown_residue() {
   unset -f _residue_still
 }
 
+# tag_mount_interfaces REGION FILE_SYSTEM: puts the project tag on the network interface of each mount target.
+#
+# EFS makes the interface, so it carries none of the tags Terraform gives the rest.
+# The reaper and the CI apply role may delete an interface by that tag, whichever way EFS asks for the deletion.
+# It is no aws_ec2_tag, because Terraform destroys that one before the mount target, which is when the tag is needed.
+# It prints the interfaces it tagged, or the reason it did not, and returns non-zero then.
+tag_mount_interfaces() {
+  local out eni enis
+  [[ "$2" =~ ^fs-[0-9a-f]+$ ]] || { echo "the file system's ID is '$2'"; return 1; }
+  out="$(timeout -k 5 60 aws efs describe-mount-targets --region "$1" --file-system-id "$2" \
+    --query 'MountTargets[].NetworkInterfaceId' --output text 2>&1)" || { echo "the mount targets of $2 were not read: ${out:0:300}"; return 1; }
+  read -r -a enis <<<"$(tr -s '[:space:]' ' ' <<<"$out")"
+  ((${#enis[@]} > 0)) || { echo "$2 has no mount target"; return 1; }
+  for eni in "${enis[@]}"; do
+    [[ "$eni" =~ ^eni-[0-9a-f]+$ ]] || { echo "a mount target of $2 names no interface: '${eni:0:80}'"; return 1; }
+  done
+  out="$(timeout -k 5 60 aws ec2 create-tags --region "$1" --resources "${enis[@]}" \
+    --tags Key=project,Value=gpu-platform-control-plane 2>&1)" || { echo "${enis[*]} not tagged: ${out:0:300}"; return 1; }
+  echo "${enis[*]}"
+}
+
 # residue_own_gpu_ttl FILE: takes the session's own GPU deadline, named in FILE, out of billing_left into own_gpu_ttl.
 #
 # It sets variables rather than printing, because a command substitution would change billing_left in a subshell only.
