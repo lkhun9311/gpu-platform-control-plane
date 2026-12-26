@@ -88,7 +88,7 @@ function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: ConsoleApi; 
 }
 
 // App asks who is looking before it draws or loads anything else.
-// makeApi gets a callback for a 401, which means the session ended while the page was open.
+// makeApi gets a callback for a refused read, which means the session or what it may read has changed since.
 export function App({
   loadSession,
   signOut,
@@ -96,7 +96,7 @@ export function App({
 }: {
   loadSession: (signal?: AbortSignal) => Promise<Session>;
   signOut: (csrfToken: string) => Promise<void>;
-  makeApi: (session: Viewer, onSessionEnded: () => void) => ConsoleApi;
+  makeApi: (session: Viewer, onRefused: () => void) => ConsoleApi;
 }) {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState<Error>();
@@ -169,8 +169,8 @@ export function App({
       return (
         api && (
           <Console
-            // A new session starts from empty screens, so nothing one account loaded is shown to the next.
-            key={session.state === "signedIn" ? session.csrfToken : session.state}
+            // Another session, or another role in the same one, starts from empty screens, so nothing loaded before is shown to it.
+            key={JSON.stringify(session)}
             viewer={session}
             api={api}
             onSignOut={() => {

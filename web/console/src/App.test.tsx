@@ -120,6 +120,34 @@ describe("App", () => {
     expect(labels()).toEqual(["Usage"]);
   });
 
+  it("drops an administrator's screens and figures when the same session loses that role", async () => {
+    let session: Session = ADMIN;
+    let refused: () => void = () => undefined;
+    renderApp(() => Promise.resolve(session), {
+      makeApi: (s, onRefused) => {
+        refused = onRefused;
+        const everyTenant = {
+          scope: "s", notice: "n", from: "2026-12-25T00:00:00Z", to: "2026-12-26T00:00:00Z", lostRecords: 0, tenants: [],
+        };
+        const admin = s.state === "signedIn" && s.admin;
+        return fakeApi({
+          listDeployments: () => never(),
+          getUsage: () => (admin ? Promise.resolve({ data: everyTenant, source: LIVE }) : never()),
+        });
+      },
+    });
+    await screen.findByText("Platform administrator, every tenant");
+    await userEvent.click(screen.getByRole("link", { name: /Usage/ }));
+    window.location.hash = "#/usage";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await screen.findByText("No requests in this window");
+    session = { state: "signedIn", admin: false, tenant: "team-a", csrfToken: "csrf-admin" };
+    refused();
+    await screen.findByText("Tenant team-a");
+    expect(labels()).toEqual(["Usage"]);
+    expect(screen.queryByText("No requests in this window")).toBeNull();
+  });
+
   it("shows an error, and no screen, when nobody can say who is signed in", async () => {
     let answer: () => Promise<Session> = () => Promise.reject(new Error("no answer"));
     renderApp(() => answer());

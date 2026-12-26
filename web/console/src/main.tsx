@@ -14,11 +14,11 @@ const browserFetch: Fetch = (...args) => fetch(...args);
 const live: ComponentProps<typeof App> = {
   loadSession: (signal) => loadSession(browserFetch, signal),
   signOut: (csrfToken) => signOut(browserFetch, csrfToken),
-  makeApi: (session, onSessionEnded) => {
+  makeApi: (session, onRefused) => {
     if (session.state !== "signedIn") return createSourcesApi({ ...DEFAULT_BASES, fetch: browserFetch });
     return createControlApi({
       ...DEFAULT_BASES,
-      fetch: sessionFetch(browserFetch, session.csrfToken, onSessionEnded),
+      fetch: sessionFetch(browserFetch, session.csrfToken, onRefused),
     });
   },
 };

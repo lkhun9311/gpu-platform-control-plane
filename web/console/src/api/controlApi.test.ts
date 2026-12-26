@@ -52,7 +52,7 @@ describe("session", () => {
     await expect(loadSession(async () => json({}))).rejects.toBeInstanceOf(ApiError);
   });
 
-  it("sends its session's token with every read and reports a 401 as the session's end", async () => {
+  it("sends its session's token with every read and reports a refusal, but no other failure", async () => {
     let status = 200;
     const fetchFn = vi.fn<Fetch>(async () => json([], status));
     const ended = vi.fn();
@@ -61,9 +61,11 @@ describe("session", () => {
     const sent = new Headers(fetchFn.mock.calls[0]?.[1]?.headers);
     expect([sent.get("X-CSRF-Token"), sent.get("Accept")]).toEqual(["csrf-1", "application/json"]);
     expect(ended).not.toHaveBeenCalled();
-    status = 401;
+    status = 502;
     await read("/api/v1/tenants");
-    expect(ended).toHaveBeenCalledOnce();
+    expect(ended).not.toHaveBeenCalled();
+    for (status of [401, 403]) await read("/api/v1/tenants");
+    expect(ended).toHaveBeenCalledTimes(2);
   });
 
   it("signs out by a POST that carries the CSRF token, and says when it was refused", async () => {
