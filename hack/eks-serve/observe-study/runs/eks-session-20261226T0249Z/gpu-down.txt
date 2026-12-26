@@ -1,0 +1,1 @@
+desiredSize=0 instances=<instance-id>  still-up=none group-holds=none unreadable=none

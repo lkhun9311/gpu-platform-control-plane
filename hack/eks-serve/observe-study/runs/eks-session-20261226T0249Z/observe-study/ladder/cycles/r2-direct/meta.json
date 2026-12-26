@@ -1,0 +1,38 @@
+{
+  "contract": "gateway-sustained-capacity-v1",
+  "seed": 6852,
+  "target": "http://observe.serve-a.svc:8000",
+  "outputTokens": 128,
+  "timeoutS": 60,
+  "poolSize": 211,
+  "segments": [
+    {
+      "name": "baseline",
+      "rateRps": 1.75,
+      "durationS": 150,
+      "startMs": 0,
+      "endMs": 150000,
+      "planned": 280
+    },
+    {
+      "name": "overload",
+      "rateRps": 10.5,
+      "durationS": 90,
+      "startMs": 150000,
+      "endMs": 240000,
+      "planned": 976
+    },
+    {
+      "name": "recovery",
+      "rateRps": 1.75,
+      "durationS": 240,
+      "startMs": 240000,
+      "endMs": 480000,
+      "planned": 424
+    }
+  ],
+  "startedUtc": "2026-12-26T06:47:10.606915582Z",
+  "endedUtc": "2026-12-26T06:55:12.866018529Z",
+  "rows": 1680,
+  "reconciled": true
+}

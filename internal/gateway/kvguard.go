@@ -31,6 +31,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 )
 
 // --- Exposition parser -----------------------------------------------------
@@ -334,6 +336,8 @@ type scraperConfig struct {
 	// Zero selects ten scrape intervals; a set value is used as given.
 	idleTimeout time.Duration
 	clock       clockFunc
+	// engineTLS is Server.engineTLS, for the scrapes.
+	engineTLS *enginetls.Transport
 }
 
 // pressureConfig extracts the subset scraperConfig shares with pressureState.
@@ -386,6 +390,8 @@ func newBackendScraper(ref BackendRef, cfg scraperConfig) *backendScraper {
 		state: newPressureState(cfg.pressureConfig()),
 		client: &http.Client{
 			Timeout: cfg.httpTimeout,
+			// An engine behind mutual TLS answers its metrics on the serving port to the gateway's certificate alone, and is never asked in the clear.
+			Transport: engineRoundTripper{plain: http.DefaultTransport, encrypted: cfg.engineTLS},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return errRedirectRefused
 			},
@@ -915,6 +921,8 @@ type KVAwareConfig struct {
 	// engaged backend rejects it; shared in spirit with static-cap's longThreshold, since both
 	// modes meter the same eligible population.
 	LongThreshold int
+	// EngineTLS scrapes the engines that require mutual TLS; nil leaves their telemetry stale, which the guard bypasses.
+	EngineTLS *enginetls.Transport
 }
 
 // toScraperConfig adapts the exported, flag-friendly KVAwareConfig to the internal
@@ -929,6 +937,7 @@ func (c KVAwareConfig) toScraperConfig() scraperConfig {
 		maxStaleness:   c.MaxStaleness,
 		httpTimeout:    c.HTTPTimeout,
 		idleTimeout:    c.IdleTimeout,
+		engineTLS:      c.EngineTLS,
 		clock:          time.Now,
 	}
 }

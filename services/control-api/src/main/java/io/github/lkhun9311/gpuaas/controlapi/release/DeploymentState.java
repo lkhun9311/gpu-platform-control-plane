@@ -11,7 +11,7 @@ import java.util.Optional;
  * @param recorded the release the last release call wrote, or null; stale when the spec was edited since
  * @param previous the rollback target the last release call kept, or null
  * @param hasEngine whether spec.engine is set, which is where spec.engine.vllm.modelRevision lives
- * @param digestPinned whether spec.model.manifestSHA256 is set, which pins the files of the address in the spec
+ * @param manifestSha256 spec.model.manifestSHA256, which pins the files of the address in the spec, or empty
  * @param trackedBy the Argo CD marker found on the object, or null when Argo CD does not track it
  * @param releaseOwner who the object's owner label hands its releases to, or null when it carries none
  * @param fixedZero whether spec.replicas is the replica target and is zero, which no autoscaler or external owner
@@ -38,7 +38,7 @@ public record DeploymentState(
         ModelRelease recorded,
         ModelRelease previous,
         boolean hasEngine,
-        boolean digestPinned,
+        String manifestSha256,
         String trackedBy,
         String releaseOwner,
         boolean fixedZero,
@@ -65,6 +65,11 @@ public record DeploymentState(
      */
     public ModelRelease serving() {
         return recordedStillServes() ? recorded : spec.named(standingName);
+    }
+
+    /** Whether the platform downloads the model and holds its files to a manifest. */
+    public boolean digestPinned() {
+        return !manifestSha256.isEmpty();
     }
 
     Optional<ReleaseOperation> operation(String id) {

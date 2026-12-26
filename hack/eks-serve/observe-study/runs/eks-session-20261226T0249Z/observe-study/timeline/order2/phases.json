@@ -1,0 +1,1 @@
+[{"name": "idle", "rate_rps": 0, "start": 1798255805.557, "end": 1798256106.393},{"name": "burst", "rate_rps": 8, "start": 1798256106.957, "end": 1798256412.884},{"name": "steady", "rate_rps": 3, "start": 1798256413.442, "end": 1798256718.798}]

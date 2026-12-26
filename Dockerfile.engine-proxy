@@ -1,0 +1,28 @@
+# Builds the proxy that terminates mutual TLS in front of an engine (cmd/engineproxy)
+#
+# An image of its own, because it holds an engine's private key: it carries one binary, no shell and nothing of the operator's.
+# Both bases are pinned by digest: a tag lets two builds of one commit differ (issue 323).
+# Dependabot raises the digests (.github/dependabot.yml), so the pin is moved on purpose, never by drift.
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /workspace
+# Copy go.mod/go.sum first to cache the dependency layer.
+COPY go.mod go.mod
+COPY go.sum go.sum
+RUN go mod download
+
+# Copy the source (.dockerignore filters it).
+COPY . .
+
+# GOARCH is left without a default, so an empty one builds for the host's platform.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o engine-proxy ./cmd/engineproxy
+
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+WORKDIR /
+COPY --from=builder /workspace/engine-proxy .
+# By number, because the Pod asks for a user that is not root and the kubelet cannot check a name.
+USER 65532:65532
+
+ENTRYPOINT ["/engine-proxy"]

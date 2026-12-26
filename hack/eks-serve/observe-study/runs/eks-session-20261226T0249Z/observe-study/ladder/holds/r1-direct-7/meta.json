@@ -1,0 +1,22 @@
+{
+  "contract": "gateway-sustained-capacity-v1",
+  "seed": 6870,
+  "target": "http://observe.serve-a.svc:8000",
+  "outputTokens": 128,
+  "timeoutS": 60,
+  "poolSize": 426,
+  "segments": [
+    {
+      "name": "hold",
+      "rateRps": 7,
+      "durationS": 900,
+      "startMs": 0,
+      "endMs": 900000,
+      "planned": 6375
+    }
+  ],
+  "startedUtc": "2026-12-26T04:16:33.038724443Z",
+  "endedUtc": "2026-12-26T04:31:35.368836346Z",
+  "rows": 6375,
+  "reconciled": true
+}

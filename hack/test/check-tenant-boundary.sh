@@ -40,6 +40,23 @@ else
   bad "a tenant named null or a namespace named 0123 rendered as something other than a string"
 fi
 
+# The control API may read one named Pod of a tenant's namespace and nothing else there.
+if hack/tenant/render.sh t n --stdout | python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+name = "control-api-served-revision"
+own = {d["kind"]: d for d in docs if d["metadata"]["name"] == name}
+role, binding = own["Role"], own["RoleBinding"]
+bound = [d for d in docs if d["kind"].endswith("Binding") and any(s["name"] == "control-api" for s in d["subjects"])]
+sys.exit(0 if role["rules"] == [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]
+         and binding["roleRef"]["kind"] == "Role" and binding["roleRef"]["name"] == name
+         and binding["subjects"] == [{"kind": "ServiceAccount", "name": "control-api", "namespace": "control-api"}]
+         and bound == [binding] and role["metadata"]["namespace"] == binding["metadata"]["namespace"] == "n" else 1)'; then
+  ok "the control API may get Pods in the tenant's namespace and nothing more"
+else
+  bad "the bundle does not grant the control API exactly get on Pods in the tenant's namespace"
+fi
+
 # Orphaned children outlive their parent's count, so each kind the controllers create must be counted itself.
 for key in pods count/services count/serviceaccounts count/rolebindings.rbac.authorization.k8s.io count/deployments.apps count/replicasets.apps count/jobs.batch count/workloads.kueue.x-k8s.io limits.ephemeral-storage; do
   if grep -Fq "    $key: " config/tenant/bundle.yaml.tmpl; then ok "the baseline quota sets $key"; else bad "the baseline quota does not set $key"; fi

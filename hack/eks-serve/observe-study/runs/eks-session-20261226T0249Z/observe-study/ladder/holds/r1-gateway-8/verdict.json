@@ -1,0 +1,81 @@
+{
+ "completed_rps": 8.158333333333333,
+ "dir": "r1-gateway-8",
+ "e2e": {
+  "n": 6853,
+  "p50": 7560.014815,
+  "p90": 11219.263722,
+  "p99": 15043.782606
+ },
+ "first_third_median_ms": 2890.952655,
+ "goodput": 0.723916532905297,
+ "held": false,
+ "invalid_reasons": [],
+ "lagged": 0,
+ "last_third_median_ms": 221.135934,
+ "ledger": {
+  "completed": 6853,
+  "cross": {
+   "200/done": 6853
+  },
+  "failed": 0,
+  "planned": 6853,
+  "rejected": 0,
+  "sent": 6853,
+  "unsent": 0,
+  "usage_unknown": 0
+ },
+ "offered_rps": 8.158333333333333,
+ "output_tokens_per_s": 1044.2666666666667,
+ "rate_rps": 8,
+ "reasons": [
+  "goodput 0.2243 in sub-window 1 of 3",
+  "p99 TTFT 7974.282591 ms in sub-window 1 of 3 (n=2336)",
+  "goodput 0.9729 in sub-window 2 of 3",
+  "p99 TTFT 2201.790383 ms in sub-window 2 of 3 (n=2291)"
+ ],
+ "seed": 6880,
+ "subwindows": [
+  {
+   "goodput": 0.2243150684931507,
+   "k": 0,
+   "planned": 2336,
+   "ttft": {
+    "n": 2336,
+    "p50": 2890.952655,
+    "p90": 5344.108784,
+    "p99": 7974.282591
+   }
+  },
+  {
+   "goodput": 0.9729375818419904,
+   "k": 1,
+   "planned": 2291,
+   "ttft": {
+    "n": 2291,
+    "p50": 299.287399,
+    "p90": 1267.871525,
+    "p99": 2201.790383
+   }
+  },
+  {
+   "goodput": 0.9919137466307277,
+   "k": 2,
+   "planned": 2226,
+   "ttft": {
+    "n": 2226,
+    "p50": 221.135934,
+    "p90": 824.176198,
+    "p99": 1851.780042
+   }
+  }
+ ],
+ "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+ "ttft": {
+  "n": 6853,
+  "p50": 453.799034,
+  "p90": 3754.477561,
+  "p99": 7561.438524
+ },
+ "valid": true
+}

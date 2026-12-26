@@ -1,0 +1,2 @@
+label	instance_type	availability_zone	lifecycle	launch_time	end_time	end_source
+gpu-1	g5.xlarge	ap-northeast-2a	spot	2026-12-26T03:05:03+00:00	2026-12-26T06:58:33+00:00	transition-reason
