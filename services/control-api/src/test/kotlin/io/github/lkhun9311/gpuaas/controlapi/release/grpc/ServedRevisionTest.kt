@@ -317,8 +317,9 @@ class ServedRevisionTest : PostgresTest() {
         replica("chat-a", artifact = uri, args = args)
         replica("chat-b", artifact = "org/model", args = args)
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves org/model, not $uri")
+        // Spelled alike it is no mismatch, and still no evidence, because the release names no commit.
         replica("chat-b", artifact = uri, args = args)
-        assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
+        assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "no commit or manifest says what $uri holds")
     }
 
     /** SGLang repeats the served name, and vLLM names a repository there that can be the one before, spelled the same. */

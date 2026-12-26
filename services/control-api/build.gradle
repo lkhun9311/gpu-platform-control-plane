@@ -123,6 +123,8 @@ tasks.named('test') {
     // GatewayExportContractTest reads the gateway's export golden from outside this project.
     // Without declaring it, a changed golden leaves the test task up to date and its old pass stands.
     inputs.file('../../internal/usage/testdata/export-page.json')
+    // ServedEvidenceTest holds the design's table of evidence to its own cases.
+    inputs.file('../../docs/superpowers/specs/2026-12-26-served-revision-check-design.md')
     // EngineCommandLineTest reads the renderer's goldens and its flags, for the same reason.
     inputs.files('../../internal/controller/inference_engine.go', '../../internal/engineargs/engineargs.go')
     inputs.files(fileTree('../../internal/controller/testdata') { include 'inference-*.golden.json' })

@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class ServedRevisionService implements ServedRevisionUseCase {
+
+    /** A hub commit, as the CRD requires of modelRevision; a branch or a tag can be moved. */
+    private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}");
 
     private final ModelReleaseUseCase releases;
     private final InferenceDeployments deployments;
@@ -213,7 +217,26 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         if (unasked.isPresent()) {
             return Finding.unproven("it names revision " + unasked.get() + ", which the release does not");
         }
+        // Last, because an address that proves nothing can still be refuted by any of the above.
+        if (!namesItsContent(state)) {
+            return Finding.unproven("no commit or manifest says what " + want.storageUri() + " holds, so equal names prove nothing");
+        }
         return new Finding(Verdict.MATCHES, "");
+    }
+
+    /**
+     * Whether the release's address names content, so that a replica that names the same address serves the same model.
+     * It is asked for every runtime alike, and what the engine or its Pod says cannot make up for a no.
+     * Three kinds do: a download held to its manifest, a hub repository at a commit, and a stub, whose address is the whole
+     * model.
+     * A directory, a bucket without a manifest and a repository without a commit can hold something else tomorrow under the
+     * same name.
+     */
+    private static boolean namesItsContent(DeploymentState state) {
+        String uri = state.spec().storageUri();
+        return state.digestPinned()
+                || uri.startsWith("hf://") && COMMIT.matcher(state.spec().modelRevision()).matches()
+                || uri.startsWith("stub://");
     }
 
     private static String unanswered(ServedModels.Replica r) {

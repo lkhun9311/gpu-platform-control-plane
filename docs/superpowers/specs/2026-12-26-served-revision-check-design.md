@@ -100,15 +100,47 @@ and not `READY`.
 vLLM's `/v1/models` gives `id`, the served name, and `root`, the model argument it was started with.
 It gives no revision and no digest (read in the source of v0.27.1 and v0.32.0; `entrypoints/openai/models/serving.py`).
 SGLang repeats the served name in `root`.
-So two witnesses are compared, and both must agree:
+So two witnesses are compared: the engine through the gateway, and its Pod by the UID the gateway named.
 
-| Field of the release | The engine, through the gateway | Its Pod, by the UID the gateway named |
+An address is evidence only when it names content by itself, which one function decides for every runtime
+(`namesItsContent`).
+Whatever equals a directory, a bucket or a branch can hold another model tomorrow under the same name.
+
+`ServedEvidenceTest` has one case for each row and fails when a row has no case or a case no row.
+
+| Row | What is found | Result |
 |---|---|---|
-| model name | `id` must be listed | the served name on the engine's command line |
-| `spec.model.storageUri` | `root`, when it is an address, spelled as the controller hands it to that engine | the model on the engine's command line, without `hf://` for a rendered engine; the fetcher's `--uri`, when the platform downloads the model |
-| `spec.model.manifestSHA256` | `root` must be the directory the fetcher wrote | the fetcher's `--manifest-sha256`, and its `--dir` as the engine's model |
-| `modelRevision` | `revision`, when the engine sends one | `--revision` |
-| `spec.image` | | the image of the serving container, found by its name |
+| A1 | a hub repository at a commit, in a rendered engine | match |
+| A2 | an address the platform downloaded and held to `spec.model.manifestSHA256` | match |
+| A3 | a `stub://` address, which is the whole model of a stub | match |
+| A4 | a directory as the address, equal in the release, the command line and `root` | `UNVERIFIED` |
+| A5 | a hub repository without a commit, equal everywhere | `UNVERIFIED` |
+| A6 | a hub repository at a branch or tag, equal everywhere | `UNVERIFIED` |
+| A7 | a bucket or another address without a manifest, equal everywhere | `UNVERIFIED` |
+| N1 | the engine does not list the model name, or does not answer | `UNVERIFIED` |
+| N2 | the engine was started under another served name | mismatch |
+| M1 | `root` is another address | mismatch |
+| M2 | `root` is the address spelled as the controller does not hand it to that engine | mismatch |
+| M3 | there is no `root`, and the engine was started with another model | mismatch |
+| M4 | there is no `root`, and the engine was started with the model | match |
+| M5 | `root` is the served name and not the address, as SGLang gives it | `UNVERIFIED` |
+| M6 | `root` is a directory and there is no manifest | `UNVERIFIED` |
+| D1 | the fetcher was given another address | mismatch |
+| D2 | the fetcher was given another manifest | mismatch |
+| D3 | `root` is not the directory the fetcher wrote | mismatch |
+| D4 | the engine was started with another directory than the fetcher wrote | mismatch |
+| D5 | the fetcher is missing, or its command line cannot be read | `UNVERIFIED` |
+| R1 | the engine sends another revision | mismatch |
+| R2 | the engine was started with another revision | mismatch |
+| R3 | the engine's command line names no revision, and the release does | `UNVERIFIED` |
+| R4 | the engine or its command line names a revision, and the release does not | `UNVERIFIED` |
+| R5 | a downloaded model whose engine names the revision the release records | match |
+| R6 | a downloaded model whose engine names another revision than the release records | `UNVERIFIED` |
+| P1 | the serving container, found by its name, runs another image | mismatch |
+| P2 | the engine's command line cannot be read | `UNVERIFIED` |
+| P3 | the Pod is gone or was replaced | `UNVERIFIED` |
+| P4 | the Pod has no container that serves, or two | `UNVERIFIED` |
+| P5 | the image ID differs between replicas; it is reported and not compared, because a release names an image | match |
 
 - A command line is read by the grammar of the engine the controller renders (`EngineCommandLine`), into the model, the
   revision and the served name, and only these three are compared.
@@ -123,15 +155,7 @@ So two witnesses are compared, and both must agree:
   `UNVERIFIED`; so gateway and control API are upgraded together.
   A field of the engine's list counts only under its exact name, because Go's decoder would fold a look-alike into it.
   Only a field of the engine's own list that this does not know is passed over, because vLLM's versions differ there.
-- A `root` that is only the served name is `UNVERIFIED`: SGLang always gives that, and a served name can also be the
-  repository of the release before.
-  An engine that gives no `root` is held to its Pod's command line.
-- A directory in `root` is evidence only with a manifest, which held its files; without one the replica is `UNVERIFIED`.
-- A revision that the engine or its Pod names and the release does not is `UNVERIFIED`.
-- With `spec.model.manifestSHA256` the engine loads a directory whose files were held to the manifest, so the revision is a
-  record and is not compared.
-- A release with a revision that the command line does not name is `UNVERIFIED`.
-- The image ID is reported and not compared, because a release names an image and not its ID.
+- A served name can also be the repository of the release before, which is why row M5 is not read either way.
 
 `revision` in the model list is this platform's addition; the stub sends it when it is started with `--revision`.
 
@@ -167,6 +191,8 @@ That is on purpose, and it is the one change an existing client notices.
 ## Limits
 
 - For vLLM the revision is what the process was told to load, not a digest of what is in its memory.
+- A generic container that serves a hub repository, a bucket or a directory never reaches `READY`, because a release has no
+  commit or manifest to give it.
 - An engine that does not answer `/v1/models`, or answers it as SGLang does, never reaches `READY`.
 - A mutable image tag that moved between two replicas is visible in `image_id` and not refused; pin images by digest.
 - An admission webhook that rewrites a Pod's image makes its replica a mismatch.
@@ -206,6 +232,7 @@ Mutations, each made by hand, run and reverted:
 | `ServedRevisionTest` and `KubernetesAdaptersTest`, after the security review | draining Pods judged and not counted, answer length, unasked revision, directory without a manifest, serving container by name, fetcher's arguments, Pod name, `http` warning, the key's type, the request logged in the handler, served name in place of an address, the engine's directory in its answer and on its command line | 14 of 14 red |
 | `EngineCommandLineTest` and `ServedRevisionTest`, after the push review | model, revision and served name each not compared; model, served name and repeated flag misread; unknown flag, own command, environment (twice) and late bare word accepted; unread line accepted; engine without a grammar; downloader's address and unread line | 14 of 14 red |
 | both suites, on answers read whole | first entry only, adapter, repeated key (twice), one address per Pod, two Pods at one address, draining told by one slice or one answer, trailing value, unknown and missing gateway field, two models, first serving container, entries read into a struct, address without its scheme taken from any engine | 15 of 15 red |
+| `ServedEvidenceTest` | one for each row of the table of evidence, which has to turn that row's own case red | 31 of 31 red |
 
 The mutation the issue names, accepting a Ready engine that still serves the previous revision, turns
 `aReadyReplicaThatServesThePreviousRevisionKeepsTheReleaseOutOfReadyAndIsNamed` red.
