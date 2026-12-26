@@ -14,7 +14,8 @@
 #     the engine is a copy of the Deployment the operator renders for the GitOps engine;
 #   - the engine and the operator run by digest, and the engine keeps its device request, node selection, taint and memory:
 #     one node has the GPU node's labels and taint and one made-up nvidia.com/gpu, which only one engine at a time can hold.
-# What differs, and all that does: the stub answers in place of vLLM, because there is no GPU.
+# What differs: the stub answers in place of vLLM, because there is no GPU, and the operator is config/operator without the
+# admission webhook and the cert-manager EKS gives it, which no cell of the plan calls.
 # The GPU node cannot reach docker.io, so the GitOps engine stays without its 19.5 GB image and still holds the device, as
 # the study's engine does on EKS until the session scales it to zero.
 #
@@ -173,7 +174,10 @@ apply() {
 }
 apply "$WORK/kueue-controller.yaml" || die "Kueue"
 run k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=300s || die "Kueue rollout"
-apply config/kueue/resourceflavor.yaml || die "resource flavors"
+# config/kueue-controller carries the gpu flavor with the GPU group's label and taint, as on EKS.
+# The bare config/kueue/resourceflavor.yaml is for the other kind harnesses: applied over this one it empties the spec, which
+# Kueue's definition refuses every time, so no retry gets past it.
+k get resourceflavor gpu -o jsonpath='{.spec.nodeLabels}' 2>>"$LOG" | grep -q train || die "the gpu flavor is not the one EKS gets"
 apply "$WORK/crd.yaml" || die "CRDs"
 apply "$WORK/policy.yaml" || die "admission policies"
 run k create namespace "$SYS_NS" || die "namespace $SYS_NS"
