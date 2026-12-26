@@ -12,6 +12,20 @@ export const ALLOWED_READS: RegExp[] = [
 
 const PREFIXES = ["/k8s", "/prom", "/gateway"];
 
+// localSession tells the page that this dev server signs nobody in, which only cmd/console does.
+// The built page has no such mode of its own: it draws what its server says, so it cannot be talked into local mode by a URL.
+function localSession(): Plugin {
+  return {
+    name: "console-local-session",
+    configureServer(server) {
+      server.middlewares.use("/auth/session", (_req, res) => {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ state: "local" }));
+      });
+    },
+  };
+}
+
 // readOnlyGuard refuses every proxied request that is not a GET of an allowed path.
 // Middleware registered in configureServer runs before Vite's proxy, so a refused request never reaches the upstream.
 function readOnlyGuard(): Plugin {
@@ -32,13 +46,15 @@ function readOnlyGuard(): Plugin {
 
 // The browser only ever talks to its own origin.
 // Each upstream is reached through a same-origin path prefix, so no credential or CORS policy has to be opened on the cluster side.
-// In production the same prefixes and the same allow-list are expected from whatever reverse proxy serves dist/.
+// cmd/console serves dist/ to signed-in people instead, with an allow-list of its own; this server is for one operator's machine.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "CONSOLE_");
   const target = (name: string, fallback: string) => env[name] ?? fallback;
   const strip = (prefix: string) => (p: string) => p.slice(prefix.length);
   return {
-    plugins: [readOnlyGuard(), react()],
+    plugins: [readOnlyGuard(), localSession(), react()],
+    // vite preview would inherit the proxy below without the guard above.
+    preview: { proxy: {} },
     server: {
       proxy: {
         // `kubectl proxy --port 8001` gives a read path to the apiserver with the operator's own kubeconfig.
@@ -50,6 +66,9 @@ export default defineConfig(({ mode }) => {
           target: target("CONSOLE_GATEWAY_URL", "http://127.0.0.1:8081"),
           changeOrigin: true,
           rewrite: strip("/gateway"),
+          // Added here and not by the page, so no script, form or storage of the browser ever holds the shared token.
+          // It has no VITE_ prefix, so a build cannot carry it either.
+          headers: env.CONSOLE_USAGE_TOKEN ? { Authorization: `Bearer ${env.CONSOLE_USAGE_TOKEN}` } : undefined,
         },
       },
     },
