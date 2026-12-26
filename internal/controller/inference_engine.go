@@ -262,6 +262,30 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	return true
 }
 
+// engineLivenessFailures is how many unanswered calls in a row restart an engine; it is the readiness probe's own count.
+const engineLivenessFailures = 3
+
+// engineLiveness is the liveness probe of an engine with these startup and readiness probes.
+//
+// It asks what they ask, and it does not run until the startup probe has succeeded, so a model load is never cut short.
+// It must be slower to give up than readiness, because leaving the Service costs a late engine nothing and a restart
+// costs every request it holds.
+// So each call may take a whole readiness period, where readiness allows one second, and the calls are a startup period apart.
+// An engine that froze is given up after 25 to 35 s, where readiness takes 11 to 16 s.
+//
+// What says a busy engine answers in time is indirect.
+// In the 48 archived hold-cap replays, with up to 64 streams at once, the most the engine runs, and prompts up to 7,695 tokens,
+// no client waited longer than 0.55 s between two chunks, and the same process answers /health.
+// Nobody timed /health itself, and a longer queue, a longer prompt, another model or a throttled CPU was not measured.
+func engineLiveness(startup, readiness *corev1.Probe) *corev1.Probe {
+	return &corev1.Probe{
+		ProbeHandler:     startup.ProbeHandler,
+		PeriodSeconds:    startup.PeriodSeconds,
+		TimeoutSeconds:   readiness.PeriodSeconds,
+		FailureThreshold: engineLivenessFailures,
+	}
+}
+
 // engineCache is where an engine keeps the weights it downloads.
 // By default it is an emptyDir, so every replaced Pod downloads the model again.
 // On 2026-12-07 the engines' first downloads took about ten times as long as the day before, inside a cell whose fresh-engine budget is 600s.
