@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -80,6 +81,8 @@ public class TokenCallers {
 
     private static final Duration WAIT_LIMIT = Duration.ofSeconds(4);
 
+    private static final int REASON_LIMIT = 300;
+
     private final Map<String, Issuer> byName = new HashMap<>();
 
     @Autowired
@@ -124,11 +127,23 @@ public class TokenCallers {
      * @throws AuthenticationServiceException when the issuer's keys cannot be read, so nothing can be said of the token
      */
     public Caller authenticate(String token) {
+        return authenticate(token, null);
+    }
+
+    /**
+     * {@link #authenticate(String)} for a port that serves one kind of caller.
+     *
+     * @param only the kind whose issuers are accepted, or null for every kind
+     */
+    Caller authenticate(String token, CallerKind only) {
         // Read before the signature is checked and used only to choose whose keys to check it with; the decoder then
         // compares the issuer again, on the verified claims.
         Issuer issuer = byName.get(claimedIssuer(token));
         if (issuer == null) {
             throw new BadCredentialsException("the token names no configured issuer");
+        }
+        if (only != null && issuer.kind() != only) {
+            throw new BadCredentialsException("the token's issuer names no caller of this port");
         }
         Jwt jwt = verified(issuer, token);
         Bound bound = issuer.bySubject().get(jwt.getSubject());
@@ -143,6 +158,23 @@ public class TokenCallers {
             throw new AccessDeniedException("this identity is bound to no caller");
         }
         return bound.caller();
+    }
+
+    /**
+     * Why a token was refused, on one line of bounded length.
+     * The JWT library quotes the token's header, which is read before the signature is checked, so this text can be
+     * anything the sender chose.
+     */
+    public static String reason(Throwable refusal) {
+        Set<String> messages = new LinkedHashSet<>();
+        for (Throwable t = refusal; t != null; t = t.getCause()) {
+            if (t.getMessage() != null) {
+                messages.add(t.getMessage());
+            }
+        }
+        // Everything but plain ASCII goes, because a log viewer may break a line at more than a line feed.
+        String line = String.join(": ", messages).replaceAll("[^\\x20-\\x7e]", "?");
+        return line.substring(0, Math.min(line.length(), REASON_LIMIT));
     }
 
     private static String claimedIssuer(String token) {

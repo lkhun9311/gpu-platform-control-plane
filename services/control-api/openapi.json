@@ -122,6 +122,17 @@
         },
         "type" : "object"
       },
+      "Me" : {
+        "properties" : {
+          "admin" : {
+            "type" : "boolean"
+          },
+          "tenant" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Pass" : {
         "properties" : {
           "conflicts" : {
@@ -381,6 +392,24 @@
           }
         },
         "tags" : [ "api-key-controller" ]
+      }
+    },
+    "/api/v1/me" : {
+      "get" : {
+        "operationId" : "me",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Me"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "me-controller" ]
       }
     },
     "/api/v1/tenants" : {
