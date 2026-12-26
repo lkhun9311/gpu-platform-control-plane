@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -390,4 +391,34 @@ func exprName(e ast.Expr) string {
 		return e.Sel.Name
 	}
 	return ""
+}
+
+// The count is the one field that is not compared as it is, so every reader of it must ask no more than whether there are several.
+func TestScalingEndsNoGrantUnlessOneEngineBecomesSeveral(t *testing.T) {
+	for _, c := range []struct {
+		was, is int32
+		same    bool
+	}{{2, 5, true}, {5, 2, true}, {1, 2, false}, {2, 1, false}, {1, 1, true}} {
+		if got := oneOrMore(BackendRef{Engines: c.was}) == oneOrMore(BackendRef{Engines: c.is}); got != c.same {
+			t.Errorf("from %d to %d engines: same = %v, want %v", c.was, c.is, got, c.same)
+		}
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			if strings.Contains(line, ".Engines") && !strings.Contains(line, ".Engines > 1") && !strings.Contains(line, "b.Engines = min(") {
+				t.Errorf("%s:%d reads the engine count for more than whether there are several: %s", f, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
 }

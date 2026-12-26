@@ -132,10 +132,19 @@ func (s *Server) unchanged(ctx context.Context, held *BackendRef) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", errGoneSince, err)
 	}
-	if !reflect.DeepEqual(held, now) {
-		return fmt.Errorf("%w: %s", errChangedSince, strings.Join(changedFields(held, now), ", "))
+	was, is := oneOrMore(*held), oneOrMore(*now)
+	if !reflect.DeepEqual(was, is) {
+		return fmt.Errorf("%w: %s", errChangedSince, strings.Join(changedFields(&was, &is), ", "))
 	}
 	return nil
+}
+
+// oneOrMore keeps of the engine count only what the gateway asks of it, whether there is more than one.
+//
+// An autoscaler moves the count just when requests wait, and each step would otherwise end every waiting request.
+func oneOrMore(b BackendRef) BackendRef {
+	b.Engines = min(b.Engines, 2)
+	return b
 }
 
 // changedFields names what differs, for the log alone.
