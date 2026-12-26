@@ -349,6 +349,10 @@ class ScoreTest(unittest.TestCase):
                 q.update(request(q["seq"], q["sched"]))
         self.assertEqual(self.valid("L1")["restarted_in_place"], 1)
         self.deviates("L1", lambda f: [q.update(restarts=0) for q in f.pods], "restarted the engine once")
+        # One restart before the baseline is not counted, whether or not another follows the fault.
+        early = pod(T0 - 45, "u-old", "eng-old", FAULTED, True, restarts=1)
+        self.assertEqual(self.valid("L1", lambda f: (f.pods.append(early), [q.update(restarts=2) for q in f.pods[2:4]]))["restarted_in_place"], 1)
+        self.deviates("L1", lambda f: (f.pods.append(early), [q.update(restarts=1) for q in f.pods[1:4]]), "restarted the engine once")
         r = self.valid("K1", b)
         self.assertEqual((r["restarted_in_place"], r["recovered_s"], r["lost"]), (1, 100.2, 198))
 
@@ -502,6 +506,17 @@ class ScoreTest(unittest.TestCase):
         subprocess.run(["cp", "-r", os.path.join(root, "E1"), os.path.join(root, "E2")], check=True)
         out = score.score_dir(root)
         self.assertEqual([r["verdict"] for r in out["reps"]], ["VALID", "INVALID"])
+
+    def test_a_repetition_from_another_pair_of_nodes_is_not_compared(self):
+        def elsewhere(f):
+            if f.tag == "E3":
+                nodes = {FAULTED: "n-c", OTHER: "n-d"}
+                f.meta.update(session_nodes=nodes, nodes_start=nodes, nodes_end=nodes)
+                for r in f.nodes:
+                    r["uid"] = nodes[r["name"]]
+        out = score.score_dir(self.study(bend=elsewhere))
+        self.assertEqual([(r["dir"], r["why"][:2]) for r in out["reps"] if r["verdict"] != "VALID"], [("E3", "V5")])
+        self.assertEqual((out["verdict"], [c["primary"] for c in out["comparisons"]]), ("INCOMPLETE", ["not judged", "better"]))
 
     def test_the_registered_order_is_checked(self):
         root = self.study()

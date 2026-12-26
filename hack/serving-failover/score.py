@@ -484,8 +484,9 @@ class Rep:
         if self.arm in SURGE:
             got["the new engine was Ready before the old one went"] = self.new is not None and (self.gone is None or self.new["t"] <= self.gone)
         if self.arm in ("K", "L"):
-            rows = [r["restarts"] for r in self.engine_rows() if r["uid"] == old and r["t"] <= until]
-            self.res["restarted_in_place"] = rows[-1] - rows[0]
+            rows = [r for r in self.engine_rows() if r["uid"] == old and r["t"] <= until]
+            # A restart before the fault is no answer to it, so the count begins where the fault does.
+            self.res["restarted_in_place"] = rows[-1]["restarts"] - [r["restarts"] for r in rows if r["t"] <= self.t0][-1]
             if self.arm == "L":
                 got["the kubelet restarted the engine once"] = self.res["restarted_in_place"] == 1
         self.res["checks_not_held"] = [k for k, v in got.items() if not v]
@@ -526,12 +527,15 @@ def score_dir(root):
     extra = [d for d in found if d not in REGISTERED]
     if extra:
         return {"verdict": "REFUSED", "why": f"directories that are not registered repetitions: {extra}"}
-    rows, targets, began = {}, set(), []
+    rows, targets, began, pair = {}, set(), [], None
     for tag in (t for t in REGISTERED if t in found):
         try:
             rep = Rep(os.path.join(root, tag))
             r = rep.score()
             targets.add(rep.m.get("target"))
+            # Each repetition names its own two nodes, so only here can one from another session be told.
+            if r["verdict"] == "VALID" and rep.m["session_nodes"] != (pair := pair or rep.m["session_nodes"]):
+                r = {**r, "verdict": "INVALID", "why": "V5 its two GPU nodes are not those of the study's first valid repetition"}
             if r["verdict"] == "VALID":
                 began.append(rep.m["t_fault0"])
         except FileNotFoundError as e:
