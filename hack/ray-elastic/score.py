@@ -136,7 +136,7 @@ def score_rep(meta, rows, marks, progress, left):
         return out
 
     # The mark is written when the runner asks for the first preemptor's deletion; the quota is free when Kueue lets it go.
-    released = first(r["t"] for r in rows if r["kind"] == "workloads" and "obj" in r and r["t"] >= freed and "Job/keep" in r["obj"]["owners"]
+    released = first(r["t"] for r in rows if r["kind"] == "workloads" and "obj" in r and r["t"] >= freed and "Job/keep" in r["obj"].get("owners", [])
                      and (r["type"] == "DELETED" or not r["obj"].get("admission") or true(r["obj"], "Finished")))
     if released is None:
         bad.append("the first preemptor's quota was never seen to be freed")
@@ -200,12 +200,12 @@ def score_rep(meta, rows, marks, progress, left):
     # A worker deleted while it was still starting was never a running one.
     ran = {o["uid"] for _, _, o in pods if o["phase"] == "Running"}
     out["workers_removed_before_driver"] = sum(
-        e == "DELETED" and o["bound"] and o["uid"] in ran and o["rayType"] == "worker" and o["owners"] != [f"RayCluster/{first_name}"] and t < min(restarted or freed, freed) and t > readmitted
+        e == "DELETED" and o["bound"] and o["uid"] in ran and o["rayType"] == "worker" and o.get("owners") != [f"RayCluster/{first_name}"] and t < min(restarted or freed, freed) and t > readmitted
         for t, e, o in pods
     )
     # Quota goes back when KubeRay reports Suspended; the Pods of the deleted RayCluster may still run.
     released = first(t for t, o in slices if t >= evicted and not o.get("admission"))
-    old = [t for t, e, o in pods if e == "DELETED" and o.get("rayType") and o["owners"] == [f"RayCluster/{first_name}"]]
+    old = [t for t, e, o in pods if e == "DELETED" and o.get("rayType") and o.get("owners") == [f"RayCluster/{first_name}"]]
     out["old_pods_outlive_quota_s"] = diff(released, max(old, default=None))
     # The cost of a stuck job: quota reserved with nothing running, counted only while quota was short.
     out["held_while_suspended_s"] = diff(readmitted, min(unsuspended or freed, freed))
@@ -214,13 +214,15 @@ def score_rep(meta, rows, marks, progress, left):
     # After the quota is freed: the probe slice, and three workers that compute.
     probe_in = first(t for t, o in slices if t > freed and o.get("annotations", {}).get(REPLACES) and granted(o) == SPEC_WORKERS)
     out["freed_to_probe_admitted_s"] = diff(freed, probe_in)
+    late = [r for r in fresh if r["ev"] == "task" and r["t0"] > freed]
+    # Workers that follow each other are three nodes and never three workers, so three tasks must have run at one moment.
+    at_once = max((len({o["node"] for o in late if o["t0"] <= r["t0"] < o["t1"]}) for r in late), default=0)
     seen, wide = set(), None
-    for r in fresh:
-        if r["ev"] == "task" and r["t0"] > freed:
-            seen.add(r["node"])
-            if len(seen) == SPEC_WORKERS:
-                wide = r["t"]
-                break
+    for r in late if at_once >= SPEC_WORKERS else []:
+        seen.add(r["node"])
+        if len(seen) == SPEC_WORKERS:
+            wide = r["t"]
+            break
     out["freed_to_three_workers_computing_s"] = diff(freed, wide)
     out["scaled_up"] = probe_in is not None and wide is not None
 

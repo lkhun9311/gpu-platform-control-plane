@@ -51,7 +51,7 @@ def queue(reserved):
 
 
 def task(i, t, attempt, node="a"):
-    return {"ev": "task", "i": i, "t": t, "t0": t - 1, "attempt": attempt, "node": node, "primes": 1}
+    return {"ev": "task", "i": i, "t": t, "t0": t - 1, "t1": t, "attempt": attempt, "node": node, "primes": 1}
 
 
 def keep():
@@ -171,6 +171,24 @@ class Repetition(unittest.TestCase):
             if p.get("node") == "c":
                 p["node"] = "b"
         self.assertFalse(score.score_rep(*rep)["scaled_up"])
+
+    def test_workers_one_after_another_are_not_a_scale_up(self):
+        rep = passing()
+        late = [p for p in rep[3] if p.get("t0", 0) > 220]
+        for k, p in enumerate(late):
+            p["t0"], p["t1"] = 230 + k, 230.5 + k
+        self.assertEqual({p["node"] for p in late}, set("abc"))
+        self.assertFalse(score.score_rep(*rep)["scaled_up"])
+
+    def test_an_object_without_an_owner_does_not_end_the_scoring(self):
+        rep = passing()
+        stray = workload("stray", "stray", 1, None)
+        del stray["owners"]
+        rep[1].append({"t": 220.5, "kind": "workloads", "type": "ADDED", "obj": stray})
+        pod = {"name": "p", "uid": "p", "phase": "Running", "bound": True, "requests": [], "rayType": "worker"}
+        rep[1] += [{"t": 221, "kind": "pods", "type": e, "obj": pod} for e in ("ADDED", "DELETED")]
+        rep[1].sort(key=lambda r: r["t"])
+        self.assertEqual(score.score_rep(*rep)["invalid"], [])
 
     def test_quota_above_nominal_is_a_breach_however_short(self):
         rep = passing()
