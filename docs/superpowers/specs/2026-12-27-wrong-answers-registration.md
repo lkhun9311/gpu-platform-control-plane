@@ -205,7 +205,7 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 - The control API said nothing about the release; that is silence and not a missed detection.
 - In `nostart`, no candidate was seen to fail, or one became Ready.
 - In `cut`, no stream was cut, a stream had no first token before the end of its replica, or it carries no completion ID.
-- In `cut`, a stream carries both end marks and no token count.
+- In `cut`, a stream carries an end mark and no token count.
 
 Whether a stream was cut is read from the engine's running token count against the 3,000 tokens it asked for, and never from its end marks, which are what the cell puts in question.
 The share of wrong answers is of the answers, and a failed request is none.
