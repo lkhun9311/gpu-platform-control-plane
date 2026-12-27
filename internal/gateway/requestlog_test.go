@@ -387,10 +387,10 @@ var _ = Describe("the usage export's read counter", func() {
 	It("counts an answered page and not a refused one", func() {
 		status := http.StatusOK
 		h := countExportReads(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
-		before := testutil.ToFloat64(usageExportReads)
+		before := testutil.ToFloat64(usageExportReads.WithLabelValues())
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/usage/records", nil))
 		status = http.StatusInternalServerError
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/usage/records", nil))
-		Expect(testutil.ToFloat64(usageExportReads) - before).To(Equal(1.0))
+		Expect(testutil.ToFloat64(usageExportReads.WithLabelValues()) - before).To(Equal(1.0))
 	})
 })

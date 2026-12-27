@@ -104,7 +104,7 @@ func countExportReads(next http.Handler) http.Handler {
 		cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
 		next.ServeHTTP(cw, r)
 		if cw.code == http.StatusOK {
-			usageExportReads.Inc()
+			usageExportReads.WithLabelValues().Inc()
 		}
 	})
 }
