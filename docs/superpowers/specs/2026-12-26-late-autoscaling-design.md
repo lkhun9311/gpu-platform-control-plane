@@ -1,7 +1,7 @@
 # When a second GPU engine comes too late for a burst: registration
 
 Issue #1125.
-Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal has not run either.
+Status: **registered, not run.** No cell has run on a real GPU. The kind rehearsal ran to its end once with stub engines, which shows that the runner works and is no result.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
 ## The claim
