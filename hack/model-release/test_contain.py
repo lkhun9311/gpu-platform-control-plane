@@ -194,6 +194,14 @@ class Contain(unittest.TestCase):
         self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
         self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"))
 
+    def test_a_pod_that_is_right_at_one_address_only_is_not_its_own_fallback(self):
+        half = replica("wrong", matches=True)
+        self.assertEqual(self.run_on(message(half, WRONG), kube=Kube("wrong")), 1)
+        self.assertEqual((self.kube.patched, self.said[0]["action"]), ([], "stopped"))
+        # With another right replica it is taken out.
+        self.assertEqual(self.run_on(message(half, WRONG, RIGHT)), 0)
+        self.assertEqual(self.kube.patched, ["wrong"])
+
     def test_nothing_is_taken_out_once_the_deployment_has_moved_on(self):
         for now in (("d", 3), ("made-again", 2)):
             kube = Kube("right", "wrong")

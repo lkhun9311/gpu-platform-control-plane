@@ -223,7 +223,10 @@ def follow(lines, kube, name, generation, act, say, ledger):
             say({"action": "unreadable", "reason": f"the control API ended the stream: {message['error']}"})
             last["unreadable"] = "failed"
         wrong, why = targets(message, generation, release[0])
-        right = [r for r in (message.get("served") or {}).get("replicas") or [] if r.get("matches") is True and r.get("pod") and r.get("podUid")]
+        answers = (message.get("served") or {}).get("replicas") or []
+        # A Pod is asked at each of its addresses, and one that is wrong at any of them is no replica to fall back on.
+        differs = {r.get("podUid") for r in answers if r.get("differs") is True}
+        right = [r for r in answers if r.get("matches") is True and r.get("pod") and r.get("podUid") and r["podUid"] not in differs]
         for r in wrong:
             uid = r["podUid"]
             if last.get(uid) in ("removed", "would-remove"):
