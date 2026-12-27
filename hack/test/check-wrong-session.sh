@@ -122,7 +122,7 @@ fi
 src="$work/ex/run/wrong-source"
 # The runner works from the pinned copy alone, so what it reads and builds must be in it.
 if (cd "$src" && [[ "$(python3 -B hack/wrong-answers/score.py cell /nonexistent /nonexistent)" == "no result: "* ]] && [[ -x services/control-api/gradlew && -f services/control-api/Dockerfile ]] &&
-  TARGET=eks CONTEXT=c OUT="$work/pinned" DEADLINE=0 CONTROL_API_IMAGE=x@sha256:0 bash hack/wrong-answers/run.sh 2>&1 | grep -q '^usage: run.sh') >"$work/pinned.log" 2>&1; then
+  [[ "$(TARGET=eks CONTEXT=c OUT="$work/pinned" DEADLINE=0 CONTROL_API_IMAGE=x@sha256:0 bash hack/wrong-answers/run.sh 2>&1)" == "usage: run.sh"* ]]) >"$work/pinned.log" 2>&1; then
   ok "the pinned source holds the runner, its scorer and the control API"
 else
   bad "the pinned source is not enough to run the study: $(tail -n 3 "$work/pinned.log")"
