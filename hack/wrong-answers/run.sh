@@ -17,8 +17,6 @@ cd "$(dirname "$0")/../.."
 . hack/lib/kube-token-issuer.sh
 HERE=hack/wrong-answers
 CONTAIN=hack/model-release/contain.py
-# The identity that may take a replica out, and nothing else (config/release-containment).
-CONTAIN_AS=system:serviceaccount:control-api:release-containment
 NS=serve-a NAME=wrong MODEL=wrong-answers API_NS=control-api SYS=gpu-platform-control-plane-system
 OWNER_LABEL=platform.lkhun9311.github.io/release-owner
 # The root first, because it would put the others' automated sync back.
@@ -44,8 +42,9 @@ case "$TARGET" in
   kind)
     [[ "$CONTEXT" == kind-* && "${WRONG_REHEARSAL:-}" == 1 ]] || { echo "run.sh: TARGET=kind needs a kind context and WRONG_REHEARSAL=1" >&2; exit 2; }
     : "${WRONG_STUB_IMAGE:?}" "${WRONG_CLIENT_IMAGE:?}"
-    OLD_URI="stub://profile/old?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=5000&say=old&usage=request" OLD_REV=""
-    NEW_URI="stub://profile/new?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=5000&say=new&usage=request" NEW_REV=""
+    # Twenty seconds to start, because the replica to leave behind has to be let go while the release is still starting.
+    OLD_URI="stub://profile/old?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=20000&say=old&usage=request" OLD_REV=""
+    NEW_URI="stub://profile/new?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=20000&say=new&usage=request" NEW_REV=""
     # The stub refuses a parameter it does not know and ends, as an engine does that cannot find its model.
     BAD_URI="stub://profile/none?no-such-parameter=1" BAD_REV=""
     CLIENT_IMAGE=$WRONG_CLIENT_IMAGE
@@ -141,7 +140,7 @@ MANIFEST
   gpuClass: a10g
   gpuCount: 1
   port: 8000
-  engine: {vllm: {profile: v0.27.1-a10g, modelRevision: "$4"}, rollout: Recreate}
+  engine: {vllm: {profile: v0.27.1-a10g, modelRevision: "$4"}, rollout: Surge}
 MANIFEST
   else
     printf '  image: %s\n  gpuCount: 0\n  port: 8090\n' "$WRONG_STUB_IMAGE"
@@ -267,6 +266,19 @@ release() {
     timeout --foreground -k 5 400 "$(sed -n 1p "$OUT.cli")" -cp "$(sed -n 2p "$OUT.cli")" \
     io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt "127.0.0.1:$GRPC_PORT" "$@" 2>>"$LOG"
 }
+# contain_access: a kubeconfig for the release step alone, with a token of ten minutes, which is longer than one stream lasts.
+# It holds nothing else, because a client certificate beside the token would make every call the administrator's.
+contain_access() {
+  local cluster token
+  cluster=$(k config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster}') && token=$(k -n "$API_NS" create token release-containment --duration=10m) || return 1
+  (umask 077 && printf '%s\n%s\n' "$token" "$cluster" | python3 -I -c '
+import json, os, sys
+token, cluster = sys.stdin.read().split("\n", 1)
+config = {"apiVersion": "v1", "kind": "Config", "current-context": "c", "clusters": [{"name": "c", "cluster": json.loads(cluster)}],
+          "users": [{"name": "u", "user": {"token": token}}], "contexts": [{"name": "c", "context": {"cluster": "c", "user": "u"}}]}
+json.dump(config, open(sys.argv[1] + ".new", "w"))
+os.replace(sys.argv[1] + ".new", sys.argv[1])' "$SECRETS/containment.json")
+}
 generation() { k -n "$NS" get inferencedeployment "$1" -o jsonpath='{.metadata.generation}'; }
 api_answers() {
   local line
@@ -359,15 +371,20 @@ CONFIG
   fi
   kl 330 -n "$SYS" rollout status "$f" --timeout=300s >>"$LOG" 2>&1 || die "the gateway did not come back with --retire-left-endpoints"
   [[ "$(gateway_args)" == *retire-left-endpoints* ]] || die "the gateway does not carry --retire-left-endpoints"
-  k apply -k config/release-containment >>"$LOG" 2>&1 || die "the release step's rights"
-  allowed() { [ "$(k auth can-i patch pods --as="$CONTAIN_AS" -n "$NS" 2>>"$LOG")" = yes ]; }
-  wait_until 30 allowed || die "the release step may not take a replica out of $NS"
+  bash hack/model-release/install-containment.sh "$CONTEXT" "$API_NS" client >>"$LOG" 2>&1 || die "the release step's limit and right: $(tail -n 1 "$LOG")"
 
   # The operator's webhook answers a little after its Deployment is Available.
   apply_engine() { engine_manifest "$NAME" "$MODEL" "$OLD_URI" "$OLD_REV" | k apply -f - >>"$LOG" 2>&1; }
   wait_until 120 apply_engine || die "the server refused the deployment: $(tail -n 1 "$LOG")"
   rendered() { k -n "$NS" get deploy "$NAME" -o name >/dev/null; }
   wait_until 60 rendered || die "the operator rendered no Deployment"
+  # Asked with the token and the kubeconfig the cells use, on this study's own engine, before a GPU is paid for.
+  may_contain() {
+    local pod
+    pod=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[0].metadata.name}') && [ -n "$pod" ] && contain_access &&
+      python3 -B "$CONTAIN" --kubeconfig "$SECRETS/containment.json" --namespace "$NS" --name "$NAME" --check "$pod" >>"$LOG" 2>&1
+  }
+  wait_until 60 may_contain || die "the release step may not take a replica out, or may do more than that: $(tail -n 1 "$LOG")"
   forward
   wait_until 120 api_answers || die "the control API streams no status for this deployment, see run.log"
   if [ "$TARGET" = eks ]; then
@@ -444,6 +461,7 @@ follow() {
   set -m
   (
     while [ ! -e "$1/stop" ]; do
+      contain_access || true
       release "" stream "$NS" "$NAME" "$2" | python3 -I -u -c '
 import json, sys, time
 for line in sys.stdin:
@@ -451,7 +469,7 @@ for line in sys.stdin:
         with open(sys.argv[1], "a") as f:
             f.write(json.dumps({"t": time.time(), "message": json.loads(line)}) + "\n")
         print(line.strip(), flush=True)' "$1/stream.jsonl" 2>>"$LOG" |
-        python3 -B -u "$CONTAIN" --context "$CONTEXT" --namespace "$NS" --name "$NAME" --generation "$2" --as "$CONTAIN_AS" ${3:+"$3"} >>"$1/contain.jsonl" 2>>"$LOG" || true
+        python3 -B -u "$CONTAIN" --kubeconfig "$SECRETS/containment.json" --namespace "$NS" --name "$NAME" --generation "$2" ${3:+"$3" --ledger "$1/taken-out.jsonl"} >>"$1/contain.jsonl" 2>>"$LOG" || true
       sleep 1
     done
   ) &
@@ -497,36 +515,28 @@ score() {
 
 # ---- the faults ----
 
-# stray_up: the deployment's one replica is let go by its ReplicaSet, so the next release leaves it running behind the Service.
-# Only pod-template-hash is taken off: the Service does not select by it, and the process, its model and its connections stay as they are.
-# The ReplicaSet makes a replacement at once, which the release would only end again.
-# The nodes are closed meanwhile, so that it waits without a card, a download or a grace period.
-stray_up() {
+# stray_pick: the deployment's one replica, which serves now and is the one the release will miss.
+stray_pick() {
   STRAY_UID=""
-  STRAY_POD=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[*].metadata.name}') && [[ -n "$STRAY_POD" && "$STRAY_POD" != *" "* ]] || no_result "there is not exactly one replica to leave behind: $STRAY_POD"
-  STRAY_UID=$(own_pod) || no_result "the replica to leave behind is not one that stays"
-  nodes_open cordon
-  k -n "$NS" label pod "$STRAY_POD" pod-template-hash- >>"$LOG" 2>&1 || die "the replica could not be let go"
+  STRAY_POD=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[*].metadata.name}') && [[ -n "$STRAY_POD" && "$STRAY_POD" != *" "* ]] || no_result "$1: there is not exactly one replica to leave behind: $STRAY_POD"
+  STRAY_UID=$(own_pod) || no_result "$1: the replica to leave behind is not one that stays"
+}
+# stray_let_go: while the release starts, its ReplicaSet lets the old replica go, so the rollout ends without ending it.
+# Only pod-template-hash is taken off: the Service does not select by it, and the process, its model and its connections stay as they are.
+# It waits for the new replica first, because that one then holds the last of the two places the quota gives.
+# So the ReplicaSet cannot make the replacement it asks for, and the finished rollout brings it to zero.
+stray_let_go() {
+  wait_until "$(bound ORPHAN_WAIT_S)" own_pod >>"$LOG" || no_result "$1: the release started no replica of its own"
+  k -n "$NS" label pod "$STRAY_POD" pod-template-hash- >>"$LOG" 2>&1 || die "$1: the replica could not be let go"
   let_go() {
     k -n "$NS" get pod "$STRAY_POD" -o json | python3 -I -c '
 import json, sys
 m = json.load(sys.stdin)["metadata"]
-sys.exit(0 if m["uid"] == sys.argv[1] and not m.get("ownerReferences") and "deletionTimestamp" not in m else 1)' "$STRAY_UID" && own_pod >/dev/null
+sys.exit(0 if m["uid"] == sys.argv[1] and not m.get("ownerReferences") and "deletionTimestamp" not in m else 1)' "$STRAY_UID"
   }
-  wait_until "$(bound ORPHAN_WAIT_S)" let_go || no_result "the ReplicaSet did not let the replica go and replace it"
-  REPLACEMENT=$(own_pod) || no_result "the replacement could not be read"
-}
-nodes_open() { # cordon|uncordon
-  local nodes
-  nodes=$(k get nodes $([ "$TARGET" != eks ] || echo "-l platform.lkhun9311.github.io/gpu=true") -o name) && [ -n "$nodes" ] || die "the nodes could not be read"
-  # shellcheck disable=SC2086 # one argument per node
-  k "$1" $nodes >>"$LOG" 2>&1 || die "the nodes could not be changed: $1"
-}
-# released_open: the nodes take Pods again once the release ended the replacement; a surging rollout keeps it until the new one is Ready.
-released_open() {
-  replaced() { local left; left=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[*].metadata.uid}') && [[ " $left " != *" $REPLACEMENT "* ]]; }
-  [ "$TARGET" = kind ] || wait_until 60 replaced || no_result "the release did not end the replacement of the replica that was left behind"
-  nodes_open uncordon
+  wait_until "$(bound ORPHAN_WAIT_S)" let_go || no_result "$1: the ReplicaSet did not let the old replica go, or had already ended it"
+  sleep 2
+  own_pod >>"$LOG" || no_result "$1: the old ReplicaSet made another replica, which the quota of two should have refused"
 }
 # stray_end: the Pod is deleted by name wherever its labels put it, and is gone before another cell needs its card.
 stray_end() {
@@ -544,12 +554,12 @@ wrong_cell() { # KIND REP RELEASED STRAY VERB...
   [[ "$kind" != *-acted ]] || { act=--act window=ACTED_S; }
   log "r$rep-$kind"
   same_nodes "r$rep-$kind"
-  stray_up
+  stray_pick "r$rep-$kind"
   begin "$d"
   [ "$released" != new ] || revision=$NEW_REV
   release "$revision" "$@" >"$d/answer.json" || no_result "r$rep-$kind: the control API refused: $(cat "$d/answer.json")"
   gen=$(changed "$d/answer.json") || no_result "r$rep-$kind: the control API gave no generation"
-  released_open
+  stray_let_go "r$rep-$kind"
   follow "$d" "$gen" $act
   wait_until "$(bound ENGINE_WAIT_S)" ready_at "$NAME" "$gen" || no_result "r$rep-$kind: the controller did not call generation $gen Ready"
   sleep $(($(bound "$window") + 5))
@@ -658,7 +668,7 @@ calibrate() {
 }
 
 run() {
-  local rep reps gen rc=0
+  local rep reps rc=0
   [ -e "$OUT/provenance.txt" ] || die "prepare has not run"
   [ ! -e "$OUT/answers.json" ] || die "$OUT already holds a run"
   reps=${WRONG_REHEARSAL_REPS:-$(bound REPS)}
@@ -688,13 +698,6 @@ run() {
     stray_end
     clean_cell clean-rollback "$rep" old
   done
-  if [ "$TARGET" = eks ]; then
-    # With Recreate the old engine would be stopped first, and the failed candidate would be an outage that every arm sees.
-    k -n "$NS" patch inferencedeployment "$NAME" --type merge -p '{"spec":{"engine":{"rollout":"Surge"}}}' >>"$LOG" 2>&1 || die "could not change the rollout"
-    gen=$(generation "$NAME")
-    surged() { ready_at "$NAME" "$gen" && own_alone; }
-    wait_until "$(bound ENGINE_WAIT_S)" surged || no_result "the deployment did not come back with the other rollout"
-  fi
   for ((rep = 1; rep <= reps; rep++)); do
     time_left "$(bound NOSTART)" || no_result "the time left does not hold r$rep-nostart"
     nostart_cell "$rep"

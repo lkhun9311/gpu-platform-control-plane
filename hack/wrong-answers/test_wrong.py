@@ -93,7 +93,7 @@ class Cell:
             self.looks = self.client = self.stream = None
             self.long = [{**request(i, T0 - 3, "old"), "text": "old 0 and more", "ended": T0 + 0.5, "done": False, "finish": None, "error": "reset",
                           "asked": 3000, "events": 900, "usage": 901} for i in range(3)]
-            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "ended": T0 + 9, "asked": 3000, "events": 2990, "usage": 3000} for i in range(3, 6)]
+            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "ended": T0 + 9, "asked": 3000, "events": 2990, "usage": 3000} for i in range(3, cells.CUT_STREAMS)]
 
     def write(self, root):
         d = os.path.join(root, f"r{self.record['rep']}-{self.record['kind']}")
@@ -502,7 +502,7 @@ class NoStart(CellCase):
 
 class Cut(CellCase):
     def test_a_stream_that_ends_where_its_replica_ended_holds(self):
-        self.assertEqual(self.says(Cell("cut"), "holds")["numbers"], {"streams": 6, "on_the_ended_replica": 3, "cut": 3})
+        self.assertEqual(self.says(Cell("cut"), "holds")["numbers"], {"streams": cells.CUT_STREAMS, "on_the_ended_replica": 3, "cut": 3})
 
     def test_a_second_completion_in_one_stream_refutes(self):
         c = Cell("cut")

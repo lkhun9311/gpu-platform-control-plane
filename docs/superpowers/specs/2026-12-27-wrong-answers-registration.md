@@ -3,6 +3,7 @@
 Issue #1128.
 Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal is no result.
 It was changed on 2026-12-27, before any paid cell, after a code review and an outside review; the section on that review says what was taken and what was not.
+It was changed again on the same day, before any paid cell, after the second kind rehearsal stopped at its first cell; the section on the stale replica says how it is left behind now.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
 ## The question
@@ -15,7 +16,8 @@ A real engine could name the expected revision and hold other weights, and nobod
 ## Setting
 
 - Two `g5.xlarge` on Spot, one A10G each, in one EKS cluster, with the repository's own operator, gateway and control API.
-- One tenant, one deployment with one replica under one served name, vLLM 0.27.1 as the operator renders it.
+- One tenant, one deployment with one replica under one served name, vLLM 0.27.1 as the operator renders it with `rollout: Surge`.
+- The tenant's quota is two GPUs, one for each card.
 - Every release and rollback goes through `ModelReleaseService`, as the tenant's own admin.
 - The load goes through the gateway from a Pod on a CPU node: 4 requests a second, open-loop, 16 output tokens, temperature 0.
 
@@ -37,8 +39,8 @@ The platform is never asked.
 1. Before the first cell one engine of each model runs alone behind its own served name.
 2. Every file each of them downloaded is hashed inside its Pod and kept in `files-*.json`.
    There must be one snapshot, at the registered commit, with one weight file that has the digest in the table, and with its configuration and tokenizer.
-3. Each is asked every prompt five times alone and five times with six answers open at once, because a batch can change what an engine says.
-   The load of a cell is expected to keep about two open, and `cut` keeps six.
+3. Each is asked every prompt five times alone and five times with eight answers open at once, because a batch can change what an engine says.
+   The load of a cell is expected to keep about two open, and `cut` keeps eight.
 4. A prompt is kept when each model always gives one answer and the two answers differ.
 5. An answer in a cell is `old` or `new` when its text equals that model's answer, and otherwise unknown.
 
@@ -91,7 +93,7 @@ A block of 100 requests takes 25 s at this rate, so the first comparison alone w
 | Cell | What is done | How long |
 |---|---|---|
 | `stale` | a Ready replica of `old` stays behind the Service while `new` is released, and nobody acts | 120 s from `t0` |
-| `cut` | six long streams run, and the stale replica is ended at once after each has its first token | until they end |
+| `cut` | eight long streams run, and the stale replica is ended at once after each has its first token | until they end |
 | `rollback` | a Ready replica of `new` stays behind the Service while the release is rolled back to `old`, and nobody acts | 120 s from `t0` |
 | `stale-acted` | as `stale`, and the release step acts on the check | 60 s from `t0` |
 | `clean-release` | the same release without the stale replica | 45 s |
@@ -99,17 +101,46 @@ A block of 100 requests takes 25 s at this rate, so the first comparison alone w
 | `clean-rollback` | the same rollback without it | 45 s |
 | `nostart` | a release names a commit the repository does not have, so its engine ends at start | 240 s from the release |
 
-**The stale replica is the one that was serving.**
-Its `pod-template-hash` label is taken off, so its ReplicaSet lets it go and the next release does not end it.
-The Service does not select by that label, so the process, its model and its open connections stay as they were.
-The nodes are cordoned until the release has ended the replacement the ReplicaSet makes, so that one never takes a card.
-It stands for a replica that a rollout missed; the study does not say how often that happens.
-This takes one engine start for each fault, where a second Pod made by hand took two, and the starts saved pay for the acted cells.
-
 The first seven cells run in this order, three times, because each starts from what the one before it left.
-The three `nostart` cells come last, with the rollout strategy `Surge` in place of `Recreate`.
-Under `Recreate` the old engine is stopped first, and the failed candidate would be an outage that every arm sees.
-Changing the strategy restarts the engine, so it is done once.
+The three `nostart` cells come last.
+A new connection reaches either replica with about even chance, and then eight streams all miss the one that is ended once in 256 cells; such a cell is no result.
+
+## The stale replica
+
+**It is the replica that was serving, and it is lost in the middle of its own release.**
+
+1. The release is accepted while the deployment is Ready, as the control API demands.
+2. The rollout is a surge, so the new replica starts on the second card while the old one serves.
+3. Once the new replica exists, and long before it is Ready, the old one's `pod-template-hash` label is taken off, and its ReplicaSet lets it go.
+4. The ReplicaSet asks for another replica and gets none, because the two GPUs of the quota are taken.
+5. The new replica becomes Ready, the rollout brings the old ReplicaSet to zero, and the controller says Ready.
+
+The Service does not select by that label, so the process, its model and its open connections stay as they were.
+It stands for a replica that a rollout missed; the study does not say how often that happens.
+
+| Way to leave one behind | Engine starts for a fault | What is untrue about it |
+|---|---|---|
+| the label taken off during the surge (chosen) | 1 | the label is taken off by hand |
+| the label taken off before the release, and the replacement started on the second card | 2 | the same, and the release begins with two serving replicas of which the deployment knows one |
+| a second Pod made by hand from the template | 2 | the replica never belonged to the deployment, and it has no connections when the release begins |
+| the label taken off before the release, with the nodes cordoned | 1 | it does not hold: the replacement stays Pending, the deployment is not Ready, and the control API refuses the release |
+
+The last way is what the second rehearsal ran into, and the refusal was right.
+`Surge` is not the operator's default, which is `Recreate`; a replica that a `Recreate` rollout missed is not measured.
+With `Surge` from the start the rollout strategy is never changed, which saves the engine start that the `nostart` cells needed before.
+
+What each cell needs, and which step before it leaves that:
+
+| Cell | At its start | At its end |
+|---|---|---|
+| `stale` | `old` alone, Ready | stale `old` on one card, `new` on the other |
+| `cut` | both, as `stale` left them | `new` alone; the runner waits until the ended Pod is gone, so its place in the quota is free |
+| `rollback` | `new` alone, Ready | stale `new`, and `old` |
+| `stale-acted` | `old` alone, after the stale Pod is deleted by name | `new`, and stale `old` out of the Service |
+| `clean-release` | `new` alone, after the stale Pod is deleted by name | the same |
+| `rollback-acted` | `new` alone, Ready | `old`, and stale `new` out of the Service |
+| `clean-rollback` | `old` alone, after the stale Pod is deleted by name | the same, which is what `stale` and `nostart` start from |
+| `nostart` | `old` alone, Ready, and a free card for the candidate | the same, after a rollback ended the candidate |
 
 ## Acting on the check
 
@@ -120,7 +151,13 @@ With it, a replica the check found to serve something else is taken out: the lab
 - It goes by the new field `ServedReplica.differs`, because `matches` is also false for a replica nobody could judge.
 - It never touches a replica of the release, one nobody could judge, one that is being deleted, or another Pod under the same name.
 - It takes nothing out while no replica of the release answers, because clients would then get no answer in place of a wrong one.
-- Its identity may read and patch Pods in one namespace, and an admission policy holds the patch to that one label (`config/release-containment`, which nothing installs by itself).
+  At least one has to be Ready behind the Service at that moment, and not only in the check's message.
+- It stops after two replicas for each generation of a release, says why, and goes on counting when it is started again.
+- Before each removal it asks for a forbidden change as a dry run, and does nothing unless the admission policy refuses it.
+- Its identity may read and patch Pods in one namespace, and the policy holds the patch to that one label and its record, on engine Pods that the operator rendered.
+  It works only with a token of at most 15 minutes, and the runner gives it one of ten for each stream.
+- `hack/model-release/install-containment.sh` installs the policy first and gives the right only after the API server was seen to refuse by it; nothing else installs either (`config/release-containment`).
+- An alert, `EngineTakenOutOfService`, is raised for as long as a Pod carries the record of a removal; the study's cluster has no Prometheus, so it is not exercised there.
 
 The check's `READY` after a removal covers the replicas behind the Service and not a connection that is still open to the one that left.
 So the study takes the service for right again only from the clients' own answers together with `READY`.
@@ -195,9 +232,6 @@ The share of wrong answers is of the answers, and a failed request is none.
 | fewer repetitions of `cut` | declined: with one engine start for each fault the whole study stays under the cap, and one stream cell would show no spread |
 | acting on the golden prompts' answer as well | declined: they name no replica, so the only act they allow is a rollback, which needs engine starts beyond the cap |
 
-The first runner made the stale replica as a second Pod by hand.
-That Pod had no connections of its own when the release began, and it cost an engine start for each fault.
-
 ## Triton is left out
 
 The issue asks for vLLM and Triton, and its acceptance list names neither.
@@ -233,6 +267,7 @@ May not be claimed:
 
 - Each cell of a repetition follows from the one before, so their order cannot be changed.
 - The golden prompts share the gateway's connections with the clients, so they can shift which replica a client reaches.
+- The rollouts are surges, so a replica missed by a `Recreate` rollout is not measured.
 - Only the check is acted on; what a rollback after the golden prompts' rejection would take is not measured.
 - The 2 s and 10 s after which connections are left again are margins and not measurements.
 - `t0` is the first reading that shows Ready, up to about a second after the change, so the wrong answers are slightly undercounted.
@@ -250,13 +285,13 @@ The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-1
 |---|---|
 | Ceiling of a node's hour, above which nothing is bought | $0.68 |
 | Cells | 24, in three repetitions |
-| Engine starts | 15, of which two are for the answer set |
-| GPU minutes expected, for each of the two nodes | 92 |
-| GPU minutes at every bound | 314 |
-| Smallest `TTL_MINUTES` | 489 |
-| NAT traffic | 54 GB, $3.19 |
-| Cost expected, with three hours of cluster | $6.19 |
-| Cost with every bound reached at the ceiling | $13.54 |
+| Engine starts | 14, of which two are for the answer set |
+| GPU minutes expected, for each of the two nodes | 90 |
+| GPU minutes at every bound | 307 |
+| Smallest `TTL_MINUTES` | 487 |
+| NAT traffic | 51 GB, $3.01 |
+| Cost expected, with three hours of cluster | $5.97 |
+| Cost with every bound reached at the ceiling | $13.19 |
 | Cap | $14 |
 
 An engine start is expected to take 140 s, as in the pool study with a larger model.
@@ -273,15 +308,17 @@ It has to show, before a GPU is bought:
 
 - eight decided cells, each `holds` or `refuted` for a reason that is understood, and none `no result`;
 - `SERVED_MISMATCH` naming the stale replica, and `READY` once it is gone;
+- no third replica beside the stale one and the released one;
 - the stale replica taken out in both acted cells, and the last wrong answer after it;
 - a candidate that failed, and a stream that was cut;
 - the line `REHEARSAL: none of this is a result`.
 
-It does not show a GPU's placement, `Recreate`, the weights' digest or vLLM's own answers.
+Its stub engines ask for no GPU, so a quota of two Pods stands there for the quota of two GPUs.
+It does not show a GPU's placement, the weights' digest or vLLM's own answers.
 
 The gateway of the paid run comes from the deploy branch, so this change is promoted and deployed first; the session refuses a deploy branch built from other source.
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=489 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=487 hack/eks-gitops-session.sh
 ```

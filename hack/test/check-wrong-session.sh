@@ -42,7 +42,7 @@ cp hack/eks-gitops-session.sh "$work/repo/hack/"
 cp -R hack/lib "$work/repo/hack/"
 cp -R hack/wrong-answers "$work/repo/hack/"
 mkdir -p "$work/repo/hack/model-release" "$work/repo/config"
-cp hack/model-release/contain.py "$work/repo/hack/model-release/"
+cp hack/model-release/contain.py hack/model-release/install-containment.sh "$work/repo/hack/model-release/"
 cp -R config/release-containment "$work/repo/config/"
 mkdir -p "$work/repo/services/control-api"
 git archive HEAD services/control-api | tar -x -C "$work/repo"
@@ -71,7 +71,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=489 EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=487 EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -92,7 +92,7 @@ session() {
 session "without the session's confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "without the study's confirmation" "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge" WRONG_CONFIRM=
 session "with a yes that names no purchase" "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge" WRONG_CONFIRM=yes
-session "with a short TTL" "needs TTL_MINUTES of at least 489" TTL_MINUTES=488
+session "with a short TTL" "needs TTL_MINUTES of at least 487" TTL_MINUTES=486
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
 session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.69
@@ -124,7 +124,7 @@ else
 fi
 src="$work/ex/run/wrong-source"
 # The runner works from the pinned copy alone, so what it reads and builds must be in it.
-if (cd "$src" && [[ "$(python3 -B hack/wrong-answers/score.py cell /nonexistent /nonexistent)" == "no result: "* ]] && [[ -f config/release-containment/policy.yaml ]] && python3 -B hack/model-release/contain.py --help >/dev/null && [[ -x services/control-api/gradlew && -f services/control-api/Dockerfile ]] &&
+if (cd "$src" && [[ "$(python3 -B hack/wrong-answers/score.py cell /nonexistent /nonexistent)" == "no result: "* ]] && [[ -f config/release-containment/policy/policy.yaml && -f config/release-containment/rights/rbac.yaml && -x hack/model-release/install-containment.sh ]] && python3 -B hack/model-release/contain.py --help >/dev/null && [[ -x services/control-api/gradlew && -f services/control-api/Dockerfile ]] &&
   [[ "$(TARGET=eks CONTEXT=c OUT="$work/pinned" DEADLINE=0 CONTROL_API_IMAGE=x@sha256:0 bash hack/wrong-answers/run.sh 2>&1)" == "usage: run.sh"* ]]) >"$work/pinned.log" 2>&1; then
   ok "the pinned source holds the runner, its scorer and the control API"
 else
@@ -142,7 +142,7 @@ purchase() {
 cd "$EXDIR"
 . "$LIB"
 CLUSTER=c REGION=r TRAIN_GROUP=gpu WRONG_TYPE=g5.xlarge WRONG_COMMIT=h WRONG_MAX_PRICE=0.68
-WRONG_GPU_MIN=314 WRONG_RUN_BUDGET=1000 WAIT_GPU_NODE=1 WAIT_GPU_PLUGIN=1 SESSION_CALL=1 LEASE_KEY=l GPU_TTL_FILE=$EXDIR/ttl GPU_INSTANCES_FILE=$EXDIR/instances
+WRONG_GPU_MIN=307 WRONG_RUN_BUDGET=1000 WAIT_GPU_NODE=1 WAIT_GPU_PLUGIN=1 SESSION_CALL=1 LEASE_KEY=l GPU_TTL_FILE=$EXDIR/ttl GPU_INSTANCES_FILE=$EXDIR/instances
 KILL_AT=$(($(date +%s) + ${LEFT_MIN:-600} * 60)) TTL_ROLE_ARN=x SCALED_UP="" GPU_ARMED=""
 log() { :; }; ok() { echo "ok $*" >>"$EXDIR/said"; }; bad() { echo "bad $*" >>"$EXDIR/said"; }
 wrong_money() { echo money >>"$ORDER"; echo "price"; [[ -z "${NO_MONEY:-}" ]]; }
@@ -164,7 +164,7 @@ order() { paste -sd' ' "$work/order"; }
 expect() {
   if [[ "$(order)" == "$2" ]]; then ok "$1"; else bad "$1: want '$2', got '$(order)'"; fi
 }
-before="image runner prepare money rebalance-off arm 314 lease phase scale-up buy phase s0 qualify 2 nodes of 1"
+before="image runner prepare money rebalance-off arm 307 lease phase scale-up buy phase s0 qualify 2 nodes of 1"
 purchase
 expect "the purchase comes after the preparation, the price, the deadline and the lease, and every later call is bounded" "$before phase node-uids phase wronganswers runner run on a-1,b-2 phase spot-check spot returned 0 scaled=1 armed=1"
 purchase NO_GPUS=1
@@ -182,14 +182,14 @@ purchase NO_MONEY=1
 expect "a price or a quota that moved buys nothing" "image runner prepare money returned 1 scaled= armed="
 purchase NO_CGROUP=1
 expect "a machine that cannot bound a phase buys nothing" "image runner prepare money returned 1 scaled= armed="
-purchase LEFT_MIN=318
+purchase LEFT_MIN=316
 expect "too little time before the watchdog buys nothing" "image runner prepare money returned 1 scaled= armed="
 purchase NO_REBALANCE=1
 expect "a group that may replace its nodes buys nothing" "image runner prepare money rebalance-off returned 1 scaled= armed="
 purchase NO_TTL=1
-expect "a deadline that was not registered buys nothing" "image runner prepare money rebalance-off arm 314 returned 1 scaled= armed="
+expect "a deadline that was not registered buys nothing" "image runner prepare money rebalance-off arm 307 returned 1 scaled= armed="
 purchase NO_LEASE=1
-expect "a lease that was not written buys nothing and leaves its deadline to be removed" "image runner prepare money rebalance-off arm 314 lease returned 1 scaled= armed=1"
+expect "a lease that was not written buys nothing and leaves its deadline to be removed" "image runner prepare money rebalance-off arm 307 lease returned 1 scaled= armed=1"
 purchase FAIL_AT=run
 grep -q '^bad wronganswers stopped' "$work/p/said" && ok "a study that stopped is reported as stopped" || bad "a study that stopped was not reported"
 
@@ -235,6 +235,82 @@ nodes "a node that is not Ready ends it as well" "no longer the two that were qu
 nodes "nodes nobody can read are no reason to go on" "could not be read" unreadable
 # Every way into a cell and the way out of it ask; a call that is gone would leave the four checks above green.
 if [[ "$(grep -c '^  same_nodes "' hack/wrong-answers/run.sh)" == 5 ]]; then ok "every cell asks for its nodes before and after"; else bad "a cell does not ask for its nodes: $(grep -n 'same_nodes "' hack/wrong-answers/run.sh)"; fi
+
+# let_go NAME WANT AFTER [FIRST]: stray_let_go against a deployment whose ReplicaSets behave as AFTER says once the label is gone.
+# The Pods are "uid owned|orphan|ending"; FIRST is what is there before, and by default the release has started its own.
+let_go() {
+  local out
+  printf '%s\n' "${4-old owned
+new owned}" >"$work/pods"
+  : >"$work/log"
+  out="$(PODS="$work/pods" LOG="$work/log" AFTER="$3" bash -uc '
+NS=n NAME=m STRAY_POD=old STRAY_UID=old
+bound() { echo 1; }; sleep() { :; }; die() { echo "$1"; exit 1; }; no_result() { die "$1"; }
+wait_until() { shift; "$@"; }
+k() {
+  case "$*" in
+    *"label pod old pod-template-hash-") echo labelled >>"$LOG"; printf "%s\n" "$AFTER" >"$PODS" ;;
+    *) python3 -c "
+import json, os, sys
+pods = [{\"metadata\": {\"uid\": u, **({\"ownerReferences\": [1]} if s == \"owned\" else {}), **({\"deletionTimestamp\": \"now\"} if s == \"ending\" else {})}} for u, s in (l.split() for l in open(os.environ[\"PODS\"]))]
+print(json.dumps(next(p for p in pods if p[\"metadata\"][\"uid\"] == \"old\") if sys.argv[1] == \"one\" else {\"items\": pods}))" "$([[ "$*" == *"get pod old"* ]] && echo one || echo all)" ;;
+  esac
+}
+'"$(sed -n '/^own_pod() {/,/^}/p; /^stray_let_go() {/,/^}/p' hack/wrong-answers/run.sh)"'
+stray_let_go r1-stale; echo left behind' 2>&1)"
+  if [[ "$out" == "$2" ]]; then ok "$1"; else bad "$1: $out"; fi
+}
+let_go "the old replica is let go once the release has one of its own" "left behind" $'old orphan\nnew owned'
+let_go "a release that started nothing is found before the label is taken off" "r1-stale: the release started no replica of its own" $'old orphan' 'old owned'
+if [[ -s "$work/log" ]]; then bad "the label was taken off before the release had a replica"; else ok "and the old replica keeps its label"; fi
+let_go "a replica the rollout is already ending is not one left behind" "r1-stale: the ReplicaSet did not let the old replica go, or had already ended it" $'old ending\nnew owned'
+let_go "a replacement that should have had no place is no result" "r1-stale: the old ReplicaSet made another replica, which the quota of two should have refused" $'old orphan\nnew owned\nmore owned'
+# Every engine is rendered for a surge, because under Recreate the old one would be stopped before it could be let go.
+if [[ "$(grep -c 'rollout: Surge' hack/wrong-answers/run.sh)" == 1 ]] && ! grep -q 'Recreate\|cordon' hack/wrong-answers/run.sh && grep -q 'create quota two-cards --hard=pods=2' hack/wrong-answers/rehearse-kind.sh; then
+  ok "every rollout is a surge, and the rehearsal has two places as the paid run does"
+else
+  bad "the rollout or the two places differ from what the cells need"
+fi
+
+# install NAME WANT_ORDER WANT_RC CHANGE TOKEN: install-containment.sh against an API server that answers a forbidden change and a long token so.
+install() {
+  local out rc=0
+  mkdir -p "$work/install"
+  cat >"$work/install/kubectl" <<'EOF6'
+#!/usr/bin/env bash
+case "$*" in
+  *"apply -k config/release-containment/"*) echo "${!#}" | sed 's#.*/##' >>"$ORDER" ;;
+  *" patch pod p --dry-run=server "*"--as=system:serviceaccount:control-api:release-containment "*) said=$CHANGE ;;
+  *" create token release-containment --duration=1h") said=$TOKEN ;;
+  *) echo "the stub does not know: $*" >>"$ORDER" ;;
+esac
+[[ "${said-allowed}" == allowed ]] || { echo "$said" >&2; exit 1; }
+EOF6
+  chmod +x "$work/install/kubectl"
+  : >"$work/order"
+  out="$(PATH="$work/install:$PATH" ORDER="$work/order" CHANGE="$4" TOKEN="$5" CONTAINMENT_WAIT_S=0 bash hack/model-release/install-containment.sh c n p 2>&1)" || rc=$?
+  if [[ "$(order)" == "$2" && "$rc" == "$3" ]]; then ok "$1"; else bad "$1: '$(order)', exit $rc, $out"; fi
+}
+by_policy="ValidatingAdmissionPolicy 'release-containment' with binding 'release-containment' denied request: no"
+by_tokens="ValidatingAdmissionPolicy 'release-containment-tokens' with binding 'release-containment-tokens' denied request: no"
+install "the right is given once both policies were seen to refuse" "policy rights" 0 "$by_policy" "$by_tokens"
+install "a policy that is not in force yet gives no right" "policy" 1 allowed "$by_tokens"
+install "a refusal by anything else gives no right" "policy" 1 "pods is forbidden: User cannot patch" "$by_tokens"
+install "a token that may last longer gives no right" "policy" 1 "$by_policy" allowed
+install "a server that does not answer gives no right" "policy" 1 "$by_policy" "Unable to connect to the server"
+if grep -rq 'release-containment/rights' --include=*.sh hack --exclude=check-wrong-session.sh --exclude=install-containment.sh; then bad "something else gives the right"; else ok "nothing else in hack gives the right"; fi
+
+# The release step's kubeconfig: an administrator's certificate in it would be used before the token.
+mkdir -p "$work/access"
+if (API_NS=a SECRETS="$work/access" bash -uc '
+k() { case "$*" in "config view"*"jsonpath={.clusters[0].cluster}") echo "{\"server\":\"https://s.example\"}" ;; "-n a create token release-containment --duration=10m") echo short ;; *) return 1 ;; esac; }
+'"$(sed -n '/^contain_access() {/,/^}/p' hack/wrong-answers/run.sh)"'
+contain_access') && [[ "$(python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); print(json.dumps([c["users"], c["clusters"]]))' "$work/access/containment.json")" == '[[{"name": "u", "user": {"token": "short"}}], [{"name": "c", "cluster": {"server": "https://s.example"}}]]' &&
+  "$(stat -c %a "$work/access/containment.json")" == 600 ]]; then
+  ok "the release step holds a short token and nothing else"
+else
+  bad "the release step's kubeconfig is not one short token: $(cat "$work/access/containment.json" 2>&1)"
+fi
 
 # late NAME WANT GONE LABEL: prepare on a cluster where the object GONE never comes; nothing may be changed there, and it is named.
 late() {

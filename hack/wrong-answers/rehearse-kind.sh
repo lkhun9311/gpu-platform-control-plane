@@ -7,7 +7,7 @@
 #   WRONG_REHEARSAL_REPS  repetitions (default 1)
 #
 # It shows that the control API, the gateway and the tenant's key work together, that every fault happens and that every cell is decided.
-# It runs no GPU, no vLLM and no Recreate rollout: a stub's old and new replica overlap, as the operator renders them for a generic container.
+# It runs no GPU and no vLLM; the rollout is a surge, as on EKS, because that is what the operator renders for a generic container.
 # So none of its times is a result, and the scorer says so on its last line but one.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -77,6 +77,9 @@ until_taken "release policy" k apply -f config/policy/release-owned-fields.yaml
 until_taken "serve-a" k apply -f config/serving/namespace.yaml
 until_taken "serve-a's quota" k apply -f config/serving/gpuquotapolicy.yaml
 until_taken "serve-a's boundary" k apply -k config/tenants/serve-a
+# The stub asks for no GPU, so the two places that the GPU quota gives on EKS are counted in Pods here.
+# Without it the old ReplicaSet would make another replica, which it cannot on EKS.
+until_taken "two places" k -n serve-a create quota two-cards --hard=pods=2
 
 export TARGET=kind CONTEXT=$CTX WRONG_REHEARSAL=1 WRONG_REHEARSAL_REPS=${WRONG_REHEARSAL_REPS:-1} WRONG_STUB_IMAGE=benchharness:$TAG WRONG_CLIENT_IMAGE=$CLIENT
 export CONTROL_API_IMAGE=control-api:$TAG DEADLINE=$(($(date +%s) + 6 * 3600))
