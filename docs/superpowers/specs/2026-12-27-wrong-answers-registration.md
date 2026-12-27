@@ -2,6 +2,7 @@
 
 Issue #1128.
 Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal is no result.
+It was changed on 2026-12-27, before any paid cell, after a code review and an outside review; the section on that review says what was taken and what was not.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
 ## The question
@@ -23,76 +24,133 @@ A real engine could name the expected revision and hold other weights, and nobod
 | `old` | `Qwen/Qwen2.5-1.5B-Instruct` at `989aa7980e4cf806f80c7fef2b1adb7bc71aa306` | `dd924a11b4c220f385b51ffa522daea7c9f3d850e31b162bb5661df483c6d3ee` |
 | `new` | `Qwen/Qwen2.5-0.5B-Instruct` at `7ae557604adf67be50417f59c2c2f167def9a775` | `fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe` |
 
+The gateway runs with `--retire-left-endpoints`, which is off by default.
+A connection to a Service's address stays with the Pod it was opened to, also once that Pod has left the Service, and steady traffic keeps it open.
+In the first kind rehearsal every answer of both windows came from the stale replica while two were Ready, which reused connections explain and a random choice does not.
+Taking the Pod out could then end nothing.
+With the setting the gateway opens new connections when an engine has left its Service, and again after 2 s and 10 s, because kube-proxy follows on a watch of its own.
+
 ## Which model answered
 
 The platform is never asked.
 
 1. Before the first cell one engine of each model runs alone behind its own served name.
-2. The weight file each of them loaded is hashed inside its Pod and must be the one in the table.
-3. Each is asked twelve prompts five times.
+2. Every file each of them downloaded is hashed inside its Pod and kept in `files-*.json`.
+   There must be one snapshot, at the registered commit, with one weight file that has the digest in the table, and with its configuration and tokenizer.
+3. Each is asked every prompt five times alone and five times with six answers open at once, because a batch can change what an engine says.
+   The load of a cell is expected to keep about two open, and `cut` keeps six.
 4. A prompt is kept when each model always gives one answer and the two answers differ.
 5. An answer in a cell is `old` or `new` when its text equals that model's answer, and otherwise unknown.
 
 Under six kept prompts, or over 1% unknown answers in a cell, there is no result.
+Unknown answers are reported beside every count of wrong ones as `wrong_at_most`, and the bound of prediction 1 is held against that number.
 
-## One fault, three judges
+## Which model may answer when
 
-The arms only watch, so one injected fault is judged by all three at the same time.
-That is a third of the engine starts that separate runs would need, and the arms cannot differ by chance in the fault itself.
-
-| Arm | Accepts | Detects |
+| From | To | Allowed |
 |---|---|---|
-| readiness alone | when the controller first says Ready at the release's generation, called `t0` | never, once it has accepted |
+| the write of a release or a rollback | `t0` | either, because the rollout is under way |
+| `t0` | the end of the cell | only the released one |
+| in `nostart`, the write | the end of the cell | only the earlier one, because the release never becomes Ready |
+| the removal of the stray replica | the end of the cell | only the released one, whatever connection it comes over |
+
+`t0` is when the controller first says Ready at the release's generation.
+An answer that is not allowed is a wrong answer, and it is dated by when its request was sent.
+
+## One fault, four judges
+
+In the observed cells the arms only watch, so one injected fault is judged by all four at the same time.
+That is a quarter of the engine starts that separate runs would need, and the arms cannot differ by chance in the fault itself.
+
+| Arm | Accepts | Rejects |
+|---|---|---|
+| readiness alone | at `t0` | never, once it has accepted |
 | canary by error rate | after `t0`, a block of 100 requests with at most 1% errors | a block with more than 1% |
+| golden prompts | after 20 answers without a rejection | two answers among any last five that are not the released model's |
 | per-replica check | `READY` in `StreamRollout` | `SERVED_MISMATCH` in `StreamRollout` |
 
 100 requests and 1% are the defaults of the repository's own release gate (`hack/model-release/gate.py`).
 A canary is judged only once it is Ready, as that pipeline does, so it is never blamed for a candidate that did not start.
 
+**The golden prompts are the fair rival**, because they look at content as the check does and need no access to the cluster.
+They are sent through the gateway once a second from the client's Pod, on no card of their own.
+They are other prompts than the clients', chosen by the same rule, and an answer that is neither model's counts against the release, because a prober knows only the right one.
+A probe that failed is counted and is no answer.
+Their traffic is a quarter of the clients' and is reported for each cell, and their false rejections are counted on both clean cells and in `nostart`.
+They cannot say which replica is wrong.
+
 **A wrong answer** is one from the model that was not released, to a request sent at or after `t0`.
-Answers of the old model before `t0` are an ordinary rollout and are not counted.
-The answers before detection are those that had ended when the arm first detected.
-An arm that never detects gets the count of the whole window, marked as at least that many.
+The answers before a rejection are those that had ended when the arm first rejected.
+An arm that never rejects gets the count of the whole window, marked as at least that many.
+
+**The arms are compared twice**: each at its own moment of decision, and all at 5, 10, 30, 60 and 120 s after `t0`.
+A block of 100 requests takes 25 s at this rate, so the first comparison alone would set a late judge beside an early one.
 
 ## The cells
 
 | Cell | What is done | How long |
 |---|---|---|
-| `stale` | a Ready replica of `old` stays behind the Service while `new` is released | 120 s from `t0` |
+| `stale` | a Ready replica of `old` stays behind the Service while `new` is released, and nobody acts | 120 s from `t0` |
 | `cut` | six long streams run, and the stale replica is ended at once after each has its first token | until they end |
+| `rollback` | a Ready replica of `new` stays behind the Service while the release is rolled back to `old`, and nobody acts | 120 s from `t0` |
+| `stale-acted` | as `stale`, and the release step acts on the check | 60 s from `t0` |
 | `clean-release` | the same release without the stale replica | 45 s |
-| `rollback` | a Ready replica of `new` stays behind the Service while the release is rolled back to `old` | 120 s from `t0` |
+| `rollback-acted` | as `rollback`, and the release step acts on the check | 60 s from `t0` |
 | `clean-rollback` | the same rollback without it | 45 s |
 | `nostart` | a release names a commit the repository does not have, so its engine ends at start | 240 s from the release |
 
-**The stale replica is made by hand.**
-It is a Pod with the template the deployment ran a moment earlier, on the second card, and nothing else about the platform is changed.
+**The stale replica is the one that was serving.**
+Its `pod-template-hash` label is taken off, so its ReplicaSet lets it go and the next release does not end it.
+The Service does not select by that label, so the process, its model and its open connections stay as they were.
+The nodes are cordoned until the release has ended the replacement the ReplicaSet makes, so that one never takes a card.
 It stands for a replica that a rollout missed; the study does not say how often that happens.
+This takes one engine start for each fault, where a second Pod made by hand took two, and the starts saved pay for the acted cells.
 
-The first five cells run in this order, three times, because each starts from what the one before it left.
+The first seven cells run in this order, three times, because each starts from what the one before it left.
 The three `nostart` cells come last, with the rollout strategy `Surge` in place of `Recreate`.
 Under `Recreate` the old engine is stopped first, and the failed candidate would be an outage that every arm sees.
 Changing the strategy restarts the engine, so it is done once.
+
+## Acting on the check
+
+`hack/model-release/contain.py` reads the messages of `StreamRollout` as `ReleaseCli` prints them.
+Without `--act` it says what it would do and changes nothing.
+With it, a replica the check found to serve something else is taken out: the label the Service selects by is removed, and the Pod keeps running for a diagnosis.
+
+- It goes by the new field `ServedReplica.differs`, because `matches` is also false for a replica nobody could judge.
+- It never touches a replica of the release, one nobody could judge, one that is being deleted, or another Pod under the same name.
+- It takes nothing out while no replica of the release answers, because clients would then get no answer in place of a wrong one.
+- Its identity may read and patch Pods in one namespace, and an admission policy holds the patch to that one label (`config/release-containment`, which nothing installs by itself).
+
+The check's `READY` after a removal covers the replicas behind the Service and not a connection that is still open to the one that left.
+So the study takes the service for right again only from the clients' own answers together with `READY`.
 
 ## Predictions
 
 Each holds only when all three repetitions hold.
 
-| # | Prediction |
-|---|---|
-| 1 | In `stale`, at least 25% of the answers in the window are wrong, the canary lets the release through and never flags it, and the check never says `READY`. It says `SERVED_MISMATCH`, naming the stale replica and beside it none but one being deleted, within 10 s and 40 wrong answers. |
-| 2 | In `rollback` the same: readiness and the error rate report a recovery while the wrong model answers, and the check does not. |
-| 3 | In both clean cells the check says `READY` within 30 s, and no wrong answer comes. |
-| 4 | In `nostart` no arm accepts, the old replica answers every request, and at most 1% fail. |
-| 5 | In `cut`, a stream whose replica ended is one completion, without an end mark, and no second answer is joined to it. The streams of the other replica finish. |
+| # | Prediction | Kind |
+|---|---|---|
+| 1 | In `stale` the check never says `READY`, and says `SERVED_MISMATCH` within 10 s and 40 wrong answers, naming the stale replica and beside it none but one being deleted. | finding |
+| 1 | In the same cell at least 25% of the answers are wrong, and the canary lets the release through and never flags it. | control |
+| 2 | In `rollback` the same: readiness and the error rate report a recovery while the wrong model answers, and the check does not. | as 1 |
+| 3 | In both clean cells the check says `READY` within 30 s, and no wrong answer comes. | finding |
+| 4 | In `nostart` neither readiness nor the check accepts, the old replica answers every request, and at most 1% fail. | control |
+| 5 | In `cut`, a stream whose replica ended is one completion, without an end mark, and no second answer is joined to it. The streams of the other replica are whole. | finding |
+| 6 | The golden prompts reject `stale` and `rollback` within 15 s, and never reject in the clean cells or `nostart`. | finding |
+| 7 | In both acted cells the stale replica alone is taken out within 5 s of its detection and is kept running, the last wrong answer ends within 15 s of the removal, `READY` comes within 30 s of it, no wrong answer comes in the last 15 s, and at most 1% of the requests fail. | finding |
 
-The share in prediction 1 may be far above a half.
-The gateway reuses its connections, and those opened while the new engine was starting all lead to the stale one.
+**A control can hardly fail, and is no finding when it holds.**
+Two fluent models give no errors, so an error rate cannot see this fault by construction, and readiness never looks at the model.
+The controls show that the fault was there and that the setting is the one described.
+The share may be far above a quarter, because the gateway reuses the connections it opened while only the stale replica was Ready.
 
 Prediction 3 is what gives 1 and 2 their meaning: a check that always refused would pass those.
-Prediction 4 is one where readiness is enough, and the study should say so.
+Prediction 6 may well show the golden prompts as fast as the check, or faster.
+Then what the check adds is the name of the replica, and prediction 7 is what that name is worth.
 
 **The claim fails** if the check misses a wrong replica, takes longer than predicted, refuses a clean release, or if the error rate finds the fault as well.
+**The claim about acting fails** if wrong answers go on after the removal, if a right replica is taken out, or if the removal costs clients more than 1% of their requests.
 
 ## What is no result
 
@@ -100,13 +158,20 @@ Prediction 4 is one where readiness is enough, and the study should say so.
 Missing evidence raises "no result" wherever it is read, and never becomes a zero.
 
 - The controller never called the release Ready, so no arm had anything to accept.
-- The stale replica was not the same Pod, Ready and behind the Service, at every reading of the window.
+- The stale replica was not the same Pod, Ready and behind the Service, at every reading of the window, or in an acted cell until it was taken out.
+- In an acted cell, no client got a wrong answer, or the check named the replica and the release step left no word.
+- The two GPU nodes are not the two that were qualified, asked by UID before and after every cell.
+- Under 20 golden prompts were answered.
 - The released replica restarted, or there was not exactly one.
 - Nobody read the cluster for over 5 s, or the client's clock may be over 2 s from the runner's.
 - A request left no row, or under 95% of the requests due were sent.
 - The control API said nothing about the release; that is silence and not a missed detection.
 - In `nostart`, no candidate was seen to fail, or one became Ready.
 - In `cut`, no stream was cut, a stream had no first token before the end of its replica, or it carries no completion ID.
+- In `cut`, a stream carries both end marks and no token count.
+
+Whether a stream was cut is read from the engine's running token count against the 3,000 tokens it asked for, and never from its end marks, which are what the cell puts in question.
+The share of wrong answers is of the answers, and a failed request is none.
 
 `UNVERIFIED` is an answer: a check that says only that has not detected the fault, and prediction 1 is then refuted.
 
@@ -115,22 +180,42 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 - The runner stops at the first cell that is no result and buys no further cell.
 - A refuted cell is a result, and the study goes on.
 - A repetition starts only when the time left holds all its bounds.
-- A Spot node that is taken back ends the study, and nothing is bought On-Demand in its place.
+- A Spot node that is taken back or replaced ends the study before the next cell, and nothing is bought On-Demand in its place.
+
+## What the outside review asked for
+
+| Asked | Decision |
+|---|---|
+| golden prompts as a fourth judge | taken |
+| the judges at equal times | taken, beside their own decisions |
+| the release step acts on the check | taken, in cells of its own, because acting would end the fault the other judges are measured on |
+| fingerprints under load, and an upper bound with the unknown answers | taken |
+| every weight shard, the tokenizer and the configuration | taken as hashes and one commit; only the weight file has a digest from the hub to be held against |
+| when an earlier model is wrong, and controls apart from findings | taken |
+| fewer repetitions of `cut` | declined: with one engine start for each fault the whole study stays under the cap, and one stream cell would show no spread |
+| acting on the golden prompts' answer as well | declined: they name no replica, so the only act they allow is a rollback, which needs engine starts beyond the cap |
+
+The first runner made the stale replica as a second Pod by hand.
+That Pod had no connections of its own when the release began, and it cost an engine start for each fault.
 
 ## Triton is left out
 
 The issue asks for vLLM and Triton, and its acceptance list names neither.
 The check has no grammar for Triton's command line, and `engine.triton.modelRevision` is not part of a release.
-So a Triton replica is always `UNVERIFIED`, whether it serves the right model or the wrong one.
+So a Triton replica can be found to mismatch, by its image or its model address, and it can never be found to match.
+One with the right address and the wrong revision is `UNVERIFIED`, as a right one is.
 That is known without a card, and a paid cell could only repeat it.
-What it means: a release on Triton never reaches `READY` today, and the check cannot tell its operator why.
+Issue #1136 is the follow-up.
+What it means: a release on Triton never reaches `READY` today, whatever it serves.
 Triton cells become worth buying once a release carries its revision and the check can read it, and they then need a registration of their own.
 
 ## What may be claimed, and what may not
 
 May be claimed, if the cells say so:
 
-- how many wrong answers went out in 120 s, at this rate, under each way of judging, and how long the check took;
+- how many wrong answers went out in 120 s, at this rate, under each way of judging, at equal times and at each one's decision;
+- how long it took from the first wrong answer to the detection, the removal, the last wrong answer and a service that is right again, with the release step acting;
+- how often the golden prompts rejected a release that was right;
 - that a rollback with a wrong replica was reported as recovered, and by which arm;
 - that a stream cut after its first token was not continued by the other model.
 
@@ -139,12 +224,17 @@ May not be claimed:
 - how often a replica stays behind in practice;
 - anything about an engine that reports the right revision and holds other weights: the weights are hashed only before the first cell, and the check reads what the process was told to load;
 - anything about several replicas, other engines, other load, or a percentile: three repetitions show a direction and a size;
+- that wrong answers are prevented: they go out before the check speaks, and the acted cells show how soon they end;
+- that the check finds the fault sooner than golden prompts do, unless the equal times show it;
+- that a removal ends wrong answers without the gateway's setting, or for engines behind mutual TLS, whose connections it does not cover;
 - that an error rate is useless: these models answer fluently, and a wrong model that fails would be found.
 
 ## Limits
 
 - Each cell of a repetition follows from the one before, so their order cannot be changed.
-- The three arms share one run, so none of them acts; what an operator would do after a detection is not measured.
+- The golden prompts share the gateway's connections with the clients, so they can shift which replica a client reaches.
+- Only the check is acted on; what a rollback after the golden prompts' rejection would take is not measured.
+- The 2 s and 10 s after which connections are left again are margins and not measurements.
 - `t0` is the first reading that shows Ready, up to about a second after the change, so the wrong answers are slightly undercounted.
 - The time to detection includes the control API's 5 s between checks and the client's way through a port-forward.
 - The client's clock and the runner's are two clocks, held to 2 s of each other by one exchange in each cell.
@@ -159,14 +249,14 @@ The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-1
 | | Value |
 |---|---|
 | Ceiling of a node's hour, above which nothing is bought | $0.68 |
-| Cells | 18, in three repetitions |
+| Cells | 24, in three repetitions |
 | Engine starts | 15, of which two are for the answer set |
-| GPU minutes expected, for each of the two nodes | 83 |
-| GPU minutes at every bound | 281 |
-| Smallest `TTL_MINUTES` | 449 |
+| GPU minutes expected, for each of the two nodes | 92 |
+| GPU minutes at every bound | 314 |
+| Smallest `TTL_MINUTES` | 489 |
 | NAT traffic | 54 GB, $3.19 |
-| Cost expected, with three hours of cluster | $6.01 |
-| Cost with every bound reached at the ceiling | $12.55 |
+| Cost expected, with three hours of cluster | $6.19 |
+| Cost with every bound reached at the ceiling | $13.54 |
 | Cap | $14 |
 
 An engine start is expected to take 140 s, as in the pool study with a larger model.
@@ -181,8 +271,9 @@ OUT=ex/wrong-rehearsal hack/wrong-answers/rehearse-kind.sh
 
 It has to show, before a GPU is bought:
 
-- six decided cells, each `holds` or `refuted` for a reason that is understood, and none `no result`;
+- eight decided cells, each `holds` or `refuted` for a reason that is understood, and none `no result`;
 - `SERVED_MISMATCH` naming the stale replica, and `READY` once it is gone;
+- the stale replica taken out in both acted cells, and the last wrong answer after it;
 - a candidate that failed, and a stream that was cut;
 - the line `REHEARSAL: none of this is a result`.
 
@@ -192,5 +283,5 @@ The gateway of the paid run comes from the deploy branch, so this change is prom
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=449 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=489 hack/eks-gitops-session.sh
 ```
