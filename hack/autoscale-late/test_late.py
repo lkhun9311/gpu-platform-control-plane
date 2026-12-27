@@ -422,6 +422,20 @@ class Study(unittest.TestCase):
         self.assertEqual(drained(2, 2, (84, False), whole, whole), (0, 1))
         self.assertEqual(drained(2, 2, (82.9, False), whole, whole), (1, 0))
 
+    def test_a_stream_that_reached_the_engine_that_stays_after_its_reading_does_not_hide_one_that_broke_there(self):
+        # It held one, which broke, and took one more that finished, so nobody can say where the cut one ran.
+        # Mutation that turns this red: count only what the reading says it held.
+        at = T0 + 10
+        with tempfile.TemporaryDirectory() as t:
+            d = os.path.join(t, "drain")
+            make_drain(d, ((30, False), (60, True), (60, True)))
+            p = os.path.join(d, "long.json")
+            with open(p, encoding="utf-8") as f:
+                rows = json.load(f)
+            put(d, "long.json", [*rows[:-1], {**rows[-1], "first": at - 0.5}])
+            got = score.drain(d)
+            self.assertEqual((got["blamed"], got["undecided"]), (0, 1))
+
     def test_a_drain_without_a_reading_of_the_engine_that_stays_is_no_result(self):
         with tempfile.TemporaryDirectory() as t:
             d = os.path.join(t, "drain")

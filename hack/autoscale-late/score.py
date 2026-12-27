@@ -350,7 +350,10 @@ def drain(d):
         raise NoResult("drain: nobody read what the engine that stays held at the removal")
     base = max(base, key=lambda c: c["t"])
     count = [(c["t"], c["finished"]) for c in seen if "finished" in c and c["t"] > base["t"]]
-    elsewhere = max(0, base["running"] + base["waiting"] - (count[-1][1] - base["finished"] if count else 0))
+    # A stream without its first token by that reading can have reached this engine after it.
+    # Its end would then be counted and its start not, which would hide a stream that broke here, so it is taken as one held here too.
+    after = sum(r["first"] is None or r["first"] > base["t"] for r in rows)
+    elsewhere = max(0, base["running"] + base["waiting"] + after - (count[-1][1] - base["finished"] if count else 0))
     # One that reached its end was not cut, however many tokens it had, and one its client stopped waiting for does not say who ended it.
     broken = [r for r in running if r["error"] or not r["done"]]
     given_up = [r for r in broken if "timed out" in (r["error"] or "")]
