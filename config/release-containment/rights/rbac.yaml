@@ -1,0 +1,33 @@
+# get to see that the Pod is still the one the check named, and patch to take its label off.
+# RBAC cannot say which field, so ../policy does.
+# list of EndpointSlices to see that a right replica is still behind the Service before a wrong one is taken out.
+# get of the InferenceDeployment to see that the release the check spoke of is still the one that is wanted.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: release-containment
+  namespace: serve-a
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]
+  - apiGroups: ["platform.lkhun9311.github.io"]
+    resources: ["inferencedeployments"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: release-containment
+  namespace: serve-a
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: release-containment
+subjects:
+  - kind: ServiceAccount
+    name: release-containment
+    namespace: control-api

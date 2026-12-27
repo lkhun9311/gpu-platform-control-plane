@@ -35,6 +35,7 @@ with the release.
 
 A state that lasts ends at the stream's cap with `DEADLINE_EXCEEDED`, as an unfinished rollout always did.
 A known mismatch wins over a replica that could not be asked, because it is the firmer finding.
+`ServedReplica.differs` is true for the replica that was found wrong and false for one nobody could judge, so a release step can act on the one and leave the other (`hack/model-release/contain.py`).
 
 ## One replica at a time, through the gateway
 

@@ -334,6 +334,7 @@ private fun ServedCheck.toProto(): WireServed {
                 modelRevision = r.modelRevision()
                 image = r.image()
                 imageId = r.imageId()
+                differs = r.differs()
             }
         }
     }

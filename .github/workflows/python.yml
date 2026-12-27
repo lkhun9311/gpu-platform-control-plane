@@ -38,6 +38,7 @@ on:
       - hack/ray-elastic/**
       - hack/serving-failover/**
       - hack/silent-node/**
+      - hack/wrong-answers/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -80,6 +81,7 @@ on:
       - hack/ray-elastic/**
       - hack/serving-failover/**
       - hack/silent-node/**
+      - hack/wrong-answers/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf

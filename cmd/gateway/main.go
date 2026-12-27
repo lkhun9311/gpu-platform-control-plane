@@ -128,6 +128,18 @@ func newMetricsServer(addr string, h http.Handler, readHeader, read time.Duratio
 	return newAPIServer(addr, h, readHeader, read)
 }
 
+// newScheme registers the core and platform types the gateway reads.
+func newScheme() (*runtime.Scheme, error) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("client-go scheme: %w", err)
+	}
+	if err := platformv1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("platform scheme: %w", err)
+	}
+	return scheme, nil
+}
+
 func main() {
 	// Development mode stays the default, as it is for the operator, and --zap-devel=false selects JSON at info level.
 	// The logger is set after the flags are parsed; ctrl.Log hands what is logged before then to it once it is.
@@ -186,7 +198,8 @@ func main() {
 		// endpointPickerCAFile is empty by default, because the pickers rendered today sign their own certificates.
 		endpointPickerCAFile string
 		// engineTLSDir is empty by default, and empty refuses every request to an engine that requires mutual TLS.
-		engineTLSDir string
+		engineTLSDir        string
+		retireLeftEndpoints bool
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -345,6 +358,9 @@ func main() {
 	flag.StringVar(&engineTLSDir, "engine-tls-dir", "",
 		"directory with tls.crt, tls.key and ca.crt, the client certificate for engines whose InferenceDeployment sets engineTransport MTLS "+
 			"(config/gateway-engine-mtls mounts it). Read again as it is renewed. Empty answers requests to such engines 503 engine_tls_not_configured.")
+	flag.BoolVar(&retireLeftEndpoints, "retire-left-endpoints", false,
+		"open new connections once an engine has left its Service, because an open one stays with it and steady traffic never lets it end. "+
+			"It covers engines without mutual TLS. Off keeps every pooled connection until it has been idle for 4s.")
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
@@ -369,14 +385,9 @@ func main() {
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
-	// Register the core and platform types the gateway reads.
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		log.Error(err, "register client-go scheme")
-		os.Exit(1)
-	}
-	if err := platformv1.AddToScheme(scheme); err != nil {
-		log.Error(err, "register platform scheme")
+	scheme, err := newScheme()
+	if err != nil {
+		log.Error(err, "register the types the gateway reads")
 		os.Exit(1)
 	}
 
@@ -458,6 +469,12 @@ func main() {
 		TrustClientTraceContext: trustClientTraceContext,
 	}
 	s.UseEngineTLS(engineTLS)
+	if retireLeftEndpoints {
+		if err := s.RetireLeftEndpoints(ctx, ca); err != nil {
+			log.Error(err, "retire connections to engines that left")
+			os.Exit(1)
+		}
+	}
 	if err := s.SetRoutingConfig(routing); err != nil {
 		log.Error(err, "configure routing")
 		os.Exit(1)
