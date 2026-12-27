@@ -341,6 +341,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	}
 	requeue = sooner(requeue, again)
 	setCapacityStatus(desired, infd, blocked)
+	requeue = setSilentNodeStatus(desired, infd, rollout, requeue)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
@@ -876,6 +877,7 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 	})
 	// Nothing was rendered, so what an earlier rendering lacked room for no longer describes this object.
 	meta.RemoveStatusCondition(&desired.Conditions, platformv1.ConditionCapacityBlocked)
+	meta.RemoveStatusCondition(&desired.Conditions, platformv1.ConditionEngineOnSilentNode)
 	// Nor may the gateway take the serving engine for a rendered one.
 	setEngineStatus(desired, infd, metav1.Condition{
 		Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionFalse, Reason: infdReasonEngineDegraded, Message: msg,
