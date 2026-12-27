@@ -123,6 +123,10 @@ func TestDecide(t *testing.T) {
 		if got.Verdict != c.want || got.Why == "" || len(each) != len(ev.Handlings) {
 			t.Errorf("%s: got %+v, want %q", c.name, got, c.want)
 		}
+		// A report that says "unknown" above and "not charged" beside its only handling would be read as the second.
+		if len(each) == 1 && each[0].Verdict != got.Verdict {
+			t.Errorf("%s: the only handling is %+v and the whole is %+v", c.name, each[0], got)
+		}
 	}
 }
 

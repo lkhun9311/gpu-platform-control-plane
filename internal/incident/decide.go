@@ -142,6 +142,14 @@ type Judged struct {
 func Decide(ev Evidence) (Judged, []Judged) {
 	each := make([]Judged, len(ev.Handlings))
 	charged, clear := 0, 0
+	unseen := ""
+	switch {
+	case ev.Logs.State != Answered:
+		// A handling whose gateway was killed leaves a log line and no row, so only the logs can show there was no other.
+		unseen = "without the gateway's lines another one could go unseen"
+	case len(ev.LeftOut) > 0:
+		unseen = "not everything was seen: " + strings.Join(ev.LeftOut, "; ")
+	}
 	for i, h := range ev.Handlings {
 		each[i] = decideOne(ev, h)
 		switch each[i].Verdict {
@@ -149,6 +157,10 @@ func Decide(ev Evidence) (Judged, []Judged) {
 			charged++
 		case NotCharged:
 			clear++
+			// What was not seen could name another tenant for this handling too, so its own verdict says no more than the whole.
+			if unseen != "" {
+				each[i] = Judged{Unknown, "a final invoice has it at zero, but " + unseen}
+			}
 		}
 	}
 	n := len(ev.Handlings)
@@ -162,11 +174,8 @@ func Decide(ev Evidence) (Judged, []Judged) {
 		return Judged{Unknown, "no source that answered holds a handling of this request, which does not show that there was none"}, each
 	case clear < n:
 		return Judged{Unknown, fmt.Sprintf("%d of the %d known handlings are not settled", n-clear, n)}, each
-	case ev.Logs.State != Answered:
-		// A handling whose gateway was killed leaves a log line and no row, so only the logs can show there was no other.
-		return Judged{Unknown, "every known handling is free, but without the gateway's lines another one could go unseen"}, each
-	case len(ev.LeftOut) > 0:
-		return Judged{Unknown, "every listed handling is free, but not everything was seen: " + strings.Join(ev.LeftOut, "; ")}, each
+	case unseen != "":
+		return Judged{Unknown, "every listed handling is free, but " + unseen}, each
 	default:
 		return Judged{NotCharged, fmt.Sprintf("every handling asked for is of tenant %q and settled at zero", names[0])}, each
 	}
