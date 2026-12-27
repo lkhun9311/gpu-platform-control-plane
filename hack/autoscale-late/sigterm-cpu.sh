@@ -58,6 +58,8 @@ def stream(i):
 ts = [threading.Thread(target=stream, args=(i,)) for i in range(N)]
 [t.start() for t in ts]
 while not all(first):
+    if any("end" in r for r in out):
+        sys.exit(f"a stream ended before every stream had a token: {[r['error'] for r in out if 'end' in r]}")
     time.sleep(0.05)
 time.sleep(1)
 if any("end" in r for r in out):

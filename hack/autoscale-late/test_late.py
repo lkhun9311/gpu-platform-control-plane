@@ -418,6 +418,9 @@ class Study(unittest.TestCase):
         # Before its first token a request can have been on its way to either engine or to none.
         self.assertEqual(drained(2, 2, cut, whole, whole, first=False), (0, 1))
         self.assertEqual(drained(2, 2, (85.4, False), whole, whole), (0, 0))
+        # Closer to the bound than the clocks agree, it is neither blamed nor passed over.
+        self.assertEqual(drained(2, 2, (84, False), whole, whole), (0, 1))
+        self.assertEqual(drained(2, 2, (82.9, False), whole, whole), (1, 0))
 
     def test_a_drain_without_a_reading_of_the_engine_that_stays_is_no_result(self):
         with tempfile.TemporaryDirectory() as t:
@@ -431,6 +434,16 @@ class Study(unittest.TestCase):
             self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {k: v for k, v in c.items() if k != "waiting"})
             with self.assertRaisesRegex(score.NoResult, "the engine that stays held"):
                 score.drain(d)
+
+    def test_a_cut_is_placed_only_with_the_finished_streams_read_from_the_removal_to_it(self):
+        at = T0 + 10
+        for kept in (lambda c: c["t"] < at, lambda c: c["t"] < at + 2, lambda c: c["t"] < at or c["t"] > at + 100):
+            with tempfile.TemporaryDirectory() as t:
+                d = os.path.join(t, "drain")
+                make_drain(d, ((30, False), (60, True), (60, True)))
+                self.rewrite(os.path.join(d, "client.jsonl"), lambda c: c if kept(c) or c.get("pod") != "late-old" else {k: v for k, v in c.items() if k != "finished"})
+                with self.assertRaisesRegex(score.NoResult, "were not read from the removal to the last cut"):
+                    score.drain(d)
 
     def rewrite(self, path, change):
         with open(path, encoding="utf-8") as f:

@@ -340,15 +340,19 @@ def drain(d):
     load = [c["running"] + c["waiting"] for c in seen if "running" in c and "waiting" in c and at - 3 <= c["t"] <= at + 1]
     if not load:
         raise NoResult("drain: nobody read what the engine that stays held at the removal")
-    count = [c["finished"] for c in seen if "finished" in c and c["t"] >= at]
-    elsewhere = max(0, max(load) - (count[-1] - count[0] if count else 0))
+    count = [(c["t"], c["finished"]) for c in seen if "finished" in c and c["t"] >= at]
+    elsewhere = max(0, max(load) - (count[-1][1] - count[0][1] if count else 0))
     # One that reached its end was not cut, however many tokens it had, and one its client stopped waiting for does not say who ended it.
     broken = [r for r in running if r["error"] or not r["done"]]
     given_up = [r for r in broken if "timed out" in (r["error"] or "")]
     cut = [r for r in broken if r not in given_up]
     # Without a first token before the removal it can have been on its way to either engine, or to none.
-    early = [r for r in cut if r["ended"] - at < head["bound_s"] - 2]
-    placed = [r for r in early if r["first"] is not None and r["first"] <= at]
+    early = [r for r in cut if r["ended"] - at < head["bound_s"]]
+    # Without readings from the removal to the last cut, its count of finished streams says nothing about them.
+    if early and (not count or count[0][0] > at + GAP_S or count[-1][0] < max(r["ended"] for r in early)):
+        raise NoResult("drain: the finished streams of the engine that stays were not read from the removal to the last cut")
+    # The bound and the client's clock agree to within two seconds, so a cut that close to it is early for nobody to say.
+    placed = [r for r in early if r["ended"] - at < head["bound_s"] - 2 and r["first"] is not None and r["first"] <= at]
     blamed = max(0, len(placed) - int(elsewhere))
     return {"removed_at": at, "running": len(running), "cut": len(cut), "given_up": len(given_up), "blamed": blamed, "undecided": len(early) - blamed + len(given_up), "bound_s": head["bound_s"],
             "on_removed": max(held), "cut_after_s": sorted(round(r["ended"] - at, 1) for r in cut)}
