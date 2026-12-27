@@ -1,0 +1,453 @@
+{
+ "contract": "gateway-sustained-capacity-v1",
+ "engine": {
+  "gpus": 1,
+  "namespace": "serve-a",
+  "node": "ip-<ip>.ap-northeast-2.compute.internal",
+  "pod": "observe-796cc85c48-4jqhv",
+  "restarts": 0,
+  "running_since": "2026-12-26T03:10:07Z",
+  "uid": "da362905-0fd0-44d6-bbe9-fc904e92efa8"
+ },
+ "observations": [
+  {
+   "order": "order1",
+   "p50_idle_steady_burst": [
+    0.0,
+    93.0,
+    95.0
+   ],
+   "rises_with_load": true,
+   "signal": "gpu_util_pct"
+  },
+  {
+   "order": "order1",
+   "p50_idle_steady_burst": [
+    0.0,
+    0.0111083984375,
+    0.0914306640625
+   ],
+   "rises_with_load": true,
+   "signal": "kv_usage"
+  },
+  {
+   "order": "order1",
+   "p50_idle_steady_burst": [
+    58.721,
+    188.587,
+    236.374
+   ],
+   "rises_with_load": true,
+   "signal": "power_w"
+  },
+  {
+   "order": "order2",
+   "p50_idle_steady_burst": [
+    0.0,
+    93.0,
+    95.0
+   ],
+   "rises_with_load": true,
+   "signal": "gpu_util_pct"
+  },
+  {
+   "order": "order2",
+   "p50_idle_steady_burst": [
+    0.0,
+    0.010498046875,
+    0.0819091796875
+   ],
+   "rises_with_load": true,
+   "signal": "kv_usage"
+  },
+  {
+   "order": "order2",
+   "p50_idle_steady_burst": [
+    58.87,
+    188.746,
+    233.696
+   ],
+   "rises_with_load": true,
+   "signal": "power_w"
+  }
+ ],
+ "per_tenant": "not reported: one engine serves every tenant, and a device counter cannot say whose request a kernel ran for, so a split of these figures by tenant would be an allocation rule, not a measurement",
+ "phases": [
+  {
+   "engine_ttft": {
+    "mean_ms": null,
+    "requests": 0.0,
+    "source": "histogram sum and count, differenced across the phase"
+   },
+   "fb_used_mib": {
+    "max": 20651.0,
+    "n": 301,
+    "p50": 20651.0,
+    "p95": 20651.0
+   },
+   "gpu_util_pct": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "kv_usage": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "order": "order1",
+   "phase": "idle",
+   "power_w": {
+    "max": 60.413,
+    "n": 301,
+    "p50": 58.721,
+    "p95": 59.871
+   },
+   "rate_rps": 0,
+   "reserved_gpu_s": 300.6230001449585,
+   "running": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "seconds": 300.6230001449585,
+   "util_weighted_gpu_s": 0.0,
+   "waiting": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   }
+  },
+  {
+   "client": {
+    "ledger": {
+     "completed": 888,
+     "cross": {
+      "200/done": 888
+     },
+     "failed": 0,
+     "planned": 888,
+     "rejected": 0,
+     "sent": 888,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "ttft": {
+     "n": 888,
+     "p50": 102.957816,
+     "p90": 150.593339,
+     "p99": 208.117093
+    }
+   },
+   "engine_ttft": {
+    "mean_ms": 110.22652699066713,
+    "requests": 888.0,
+    "source": "histogram sum and count, differenced across the phase"
+   },
+   "fb_used_mib": {
+    "max": 20651.0,
+    "n": 300,
+    "p50": 20651.0,
+    "p95": 20651.0
+   },
+   "gpu_util_pct": {
+    "max": 97.0,
+    "n": 300,
+    "p50": 93.0,
+    "p95": 96.0
+   },
+   "kv_usage": {
+    "max": 0.0296630859375,
+    "n": 300,
+    "p50": 0.0111083984375,
+    "p95": 0.02006022135416663
+   },
+   "order": "order1",
+   "phase": "steady",
+   "power_w": {
+    "max": 213.609,
+    "n": 300,
+    "p50": 188.587,
+    "p95": 202.869
+   },
+   "rate_rps": 3,
+   "reserved_gpu_s": 300.0,
+   "running": {
+    "max": 20.0,
+    "n": 300,
+    "p50": 8.0,
+    "p95": 14.0
+   },
+   "seconds": 300.0,
+   "util_weighted_gpu_s": 278.07,
+   "waiting": {
+    "max": 1.0,
+    "n": 300,
+    "p50": 0.0,
+    "p95": 0.0
+   }
+  },
+  {
+   "client": {
+    "ledger": {
+     "completed": 2472,
+     "cross": {
+      "200/done": 2472
+     },
+     "failed": 0,
+     "planned": 2472,
+     "rejected": 0,
+     "sent": 2472,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "ttft": {
+     "n": 2472,
+     "p50": 714.483084,
+     "p90": 2661.737755,
+     "p99": 3805.603699
+    }
+   },
+   "engine_ttft": {
+    "mean_ms": 1082.1517697223003,
+    "requests": 2468.0,
+    "source": "histogram sum and count, differenced across the phase"
+   },
+   "fb_used_mib": {
+    "max": 20657.0,
+    "n": 300,
+    "p50": 20657.0,
+    "p95": 20657.0
+   },
+   "gpu_util_pct": {
+    "max": 97.0,
+    "n": 300,
+    "p50": 95.0,
+    "p95": 97.0
+   },
+   "kv_usage": {
+    "max": 0.09720865885416663,
+    "n": 300,
+    "p50": 0.0914306640625,
+    "p95": 0.09562174479166663
+   },
+   "order": "order1",
+   "phase": "burst",
+   "power_w": {
+    "max": 249.055,
+    "n": 300,
+    "p50": 236.374,
+    "p95": 246.546
+   },
+   "rate_rps": 8,
+   "reserved_gpu_s": 300.0,
+   "running": {
+    "max": 64.0,
+    "n": 300,
+    "p50": 63.0,
+    "p95": 64.0
+   },
+   "seconds": 300.0,
+   "util_weighted_gpu_s": 282.48,
+   "waiting": {
+    "max": 35.0,
+    "n": 300,
+    "p50": 4.0,
+    "p95": 26.0
+   }
+  },
+  {
+   "engine_ttft": {
+    "mean_ms": null,
+    "requests": 0.0,
+    "source": "histogram sum and count, differenced across the phase"
+   },
+   "fb_used_mib": {
+    "max": 20657.0,
+    "n": 301,
+    "p50": 20657.0,
+    "p95": 20657.0
+   },
+   "gpu_util_pct": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "kv_usage": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "order": "order2",
+   "phase": "idle",
+   "power_w": {
+    "max": 64.914,
+    "n": 301,
+    "p50": 58.87,
+    "p95": 63.193
+   },
+   "rate_rps": 0,
+   "reserved_gpu_s": 300.8359999656677,
+   "running": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "seconds": 300.8359999656677,
+   "util_weighted_gpu_s": 0.0,
+   "waiting": {
+    "max": 0.0,
+    "n": 301,
+    "p50": 0.0,
+    "p95": 0.0
+   }
+  },
+  {
+   "client": {
+    "ledger": {
+     "completed": 2443,
+     "cross": {
+      "200/done": 2443
+     },
+     "failed": 0,
+     "planned": 2443,
+     "rejected": 0,
+     "sent": 2443,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "ttft": {
+     "n": 2443,
+     "p50": 309.086652,
+     "p90": 3536.218915,
+     "p99": 4688.189799
+    }
+   },
+   "engine_ttft": {
+    "mean_ms": 1090.2437077280533,
+    "requests": 2438.0,
+    "source": "histogram sum and count, differenced across the phase"
+   },
+   "fb_used_mib": {
+    "max": 20657.0,
+    "n": 300,
+    "p50": 20657.0,
+    "p95": 20657.0
+   },
+   "gpu_util_pct": {
+    "max": 97.0,
+    "n": 300,
+    "p50": 95.0,
+    "p95": 97.0
+   },
+   "kv_usage": {
+    "max": 0.09651692708333337,
+    "n": 300,
+    "p50": 0.0819091796875,
+    "p95": 0.09529622395833337
+   },
+   "order": "order2",
+   "phase": "burst",
+   "power_w": {
+    "max": 247.982,
+    "n": 300,
+    "p50": 233.696,
+    "p95": 246.02
+   },
+   "rate_rps": 8,
+   "reserved_gpu_s": 300.0,
+   "running": {
+    "max": 64.0,
+    "n": 300,
+    "p50": 56.0,
+    "p95": 64.0
+   },
+   "seconds": 300.0,
+   "util_weighted_gpu_s": 281.84,
+   "waiting": {
+    "max": 42.0,
+    "n": 300,
+    "p50": 1.0,
+    "p95": 31.0
+   }
+  },
+  {
+   "client": {
+    "ledger": {
+     "completed": 877,
+     "cross": {
+      "200/done": 877
+     },
+     "failed": 0,
+     "planned": 877,
+     "rejected": 0,
+     "sent": 877,
+     "unsent": 0,
+     "usage_unknown": 0
+    },
+    "ttft": {
+     "n": 877,
+     "p50": 103.190531,
+     "p90": 149.062481,
+     "p99": 213.058276
+    }
+   },
+   "engine_ttft": {
+    "mean_ms": 109.7302155854773,
+    "requests": 874.0,
+    "source": "histogram sum and count, differenced across the phase"
+   },
+   "fb_used_mib": {
+    "max": 20657.0,
+    "n": 300,
+    "p50": 20657.0,
+    "p95": 20657.0
+   },
+   "gpu_util_pct": {
+    "max": 97.0,
+    "n": 300,
+    "p50": 93.0,
+    "p95": 95.0
+   },
+   "kv_usage": {
+    "max": 0.02632649739583337,
+    "n": 300,
+    "p50": 0.010498046875,
+    "p95": 0.01949055989583337
+   },
+   "order": "order2",
+   "phase": "steady",
+   "power_w": {
+    "max": 212.885,
+    "n": 300,
+    "p50": 188.746,
+    "p95": 203.707
+   },
+   "rate_rps": 3,
+   "reserved_gpu_s": 300.0,
+   "running": {
+    "max": 18.0,
+    "n": 300,
+    "p50": 7.0,
+    "p95": 13.0
+   },
+   "seconds": 300.0,
+   "util_weighted_gpu_s": 277.65999999999997,
+   "waiting": {
+    "max": 1.0,
+    "n": 300,
+    "p50": 0.0,
+    "p95": 0.0
+   }
+  }
+ ],
+ "reasons": [],
+ "verdict": "VALID"
+}

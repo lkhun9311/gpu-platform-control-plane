@@ -139,6 +139,10 @@ func TestTheGatewayRoleReadsOnlyTheAPIKeySecret(t *testing.T) {
 	if len(slices.Items) != 1 || slices.Items[0].Name != "engine" {
 		t.Fatalf("the gateway caches %d EndpointSlices, and only the operator's one was expected", len(slices.Items))
 	}
+	// The served revision check lists a Service's slices past the cache, somebody else's included.
+	if err := direct.List(ctx, &slices, client.InNamespace("default"), client.MatchingLabels{discoveryv1.LabelServiceName: "database"}); err != nil || len(slices.Items) != 1 {
+		t.Fatalf("the gateway's identity could not list a Service's EndpointSlices from the apiserver (%d, err=%v)", len(slices.Items), err)
+	}
 	if err := direct.List(ctx, &corev1.PodList{}); !apierrors.IsForbidden(err) {
 		t.Fatalf("the gateway's identity could list Pods (err=%v)", err)
 	}

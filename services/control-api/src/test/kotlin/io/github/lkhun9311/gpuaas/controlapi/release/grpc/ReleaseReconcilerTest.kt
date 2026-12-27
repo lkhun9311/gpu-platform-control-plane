@@ -447,7 +447,7 @@ class ReleaseReconcilerTest : PostgresTest() {
 
     private fun createOver(deployments: InferenceDeployments, journal: ReleaseJournal = this.journal): Status {
         val service = ModelReleaseGrpcService(
-            service(deployments, journal), journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            service(deployments, journal), EveryReplicaServes, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20),
         )
         InProcessGrpc(GrpcServices(listOf(service), production.auth)).use { server ->
             return statusOf {

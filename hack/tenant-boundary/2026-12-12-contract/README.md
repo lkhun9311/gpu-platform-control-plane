@@ -1,8 +1,11 @@
 # Tenant isolation contract, registration, 2026-12-12
 
-**Status: registered; rehearsed on kind; not run on EKS.**
-Nothing in this directory is an EKS result.
-It says, before the session, what one EKS run of the contract may claim, what it may not, and when it fails.
+**Status: registered; rehearsed on kind; run once on EKS on 2026-12-13.**
+The EKS run scored PASS with 116 records passing, 0 failing and 0 not applicable.
+Its scorer output is in `runs/20261213T035439Z/` (`verdict.json`, `results.jsonl`).
+The two in-cluster Service addresses in the DNS records of `results.jsonl` are replaced with `<cluster-dns-ip>` and `<kubernetes-svc-ip>`; nothing else was changed.
+The rest of this file was written before that session.
+It says what one EKS run of the contract may claim, what it may not, and when it fails.
 
 ## Why a contract beside the attacks
 

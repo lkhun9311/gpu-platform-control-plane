@@ -130,8 +130,9 @@ func headerValue(k, v string) *corev3.HeaderValue {
 // The picker is sent the method, path, content type and body, and an ID made here.
 // It is sent no caller header, because llm-d reads several that pin or narrow the choice.
 // It answers only after the whole body, so all of it is sent before the first receive.
+// stillGranted is asked right before the body goes out, because reaching the picker can take as long as the budget and what allowed the question can end in it.
 // The stream lives until the request ends, so the picker's count of running requests stays right; budget only bounds the wait.
-func (c *endpointPickers) ask(ctx, budget context.Context, addr netip.AddrPort, serverName, picker string, r *http.Request, body []byte) (*pick, error) {
+func (c *endpointPickers) ask(ctx, budget context.Context, addr netip.AddrPort, serverName, picker string, r *http.Request, body []byte, stillGranted func() error) (*pick, error) {
 	pc, err := c.acquire(pickerConnKey{addr, serverName})
 	if err != nil {
 		return nil, unavailable(picker, "could not be reached", err)
@@ -146,7 +147,9 @@ func (c *endpointPickers) ask(ctx, budget context.Context, addr netip.AddrPort, 
 		c.release(pc)
 		return nil, e
 	}
-	p.stream, err = extprocv3.NewExternalProcessorClient(pc.cc).Process(sctx)
+	p.stream, err = extprocv3.NewExternalProcessorClient(pc.cc).Process(sctx,
+		// Nothing is kept to be sent again, so gRPC does not repeat the prompt on another connection by itself and unasked.
+		grpc.MaxRetryRPCBufferSize(0))
 	if err != nil {
 		return fail(unavailable(picker, "could not be reached", err))
 	}
@@ -154,7 +157,9 @@ func (c *endpointPickers) ask(ctx, budget context.Context, addr netip.AddrPort, 
 		headerValue("content-type", "application/json"), headerValue("x-request-id", p.id)}}
 	// A failed send is reported by the receive below, with the reason.
 	_ = p.stream.Send(&extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestHeaders{RequestHeaders: &extprocv3.HttpHeaders{Headers: headers}}})
-	_ = p.stream.Send(&extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestBody{RequestBody: &extprocv3.HttpBody{Body: body, EndOfStream: true}}})
+	if err := sendPrompt(p.stream, body, stillGranted); err != nil {
+		return fail(&pickError{status: http.StatusServiceUnavailable, code: codeGrantEnded, msg: grantEndedMessage, cause: err})
+	}
 	resp, err := p.stream.Recv()
 	if err != nil {
 		return fail(unavailable(picker, "did not answer", err))
@@ -189,6 +194,15 @@ func (c *endpointPickers) ask(ctx, budget context.Context, addr netip.AddrPort, 
 		}
 	}()
 	return p, nil
+}
+
+// sendPrompt is the one place a prompt goes to a picker, and it goes only while stillGranted allows it.
+func sendPrompt(stream extprocv3.ExternalProcessor_ProcessClient, body []byte, stillGranted func() error) error {
+	if err := stillGranted(); err != nil {
+		return err
+	}
+	_ = stream.Send(&extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestBody{RequestBody: &extprocv3.HttpBody{Body: body, EndOfStream: true}}})
+	return nil
 }
 
 // withoutPick reads an answer that names no engine; what the picker wrote for the client is logged and not passed on.

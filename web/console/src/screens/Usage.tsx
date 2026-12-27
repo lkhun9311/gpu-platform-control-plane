@@ -31,12 +31,25 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD",
 // tokenCoverage says how many of a tenant's requests carry engine-reported tokens.
 // Only engine_final and engine_partial records carry tokens, so the token columns undercount by the rest.
 export function tokenCoverage(t: TenantUsage): number | null {
-  if (t.requests === 0) return null;
+  if (t.requests === 0 || t.engineFinal === null || t.enginePartial === null) return null;
   return (t.engineFinal + t.enginePartial) / t.requests;
 }
 
 function pct(v: number | null): string {
   return v === null ? "—" : `${(v * 100).toFixed(1)}%`;
+}
+
+function counted(t: TenantUsage): string {
+  if (t.engineFinal === null || t.enginePartial === null || t.estimated === null || t.unknown === null) return "not reported";
+  return `${fmtInt(t.engineFinal)} final, ${fmtInt(t.enginePartial)} partial, ${fmtInt(t.estimated)} estimated, ${fmtInt(t.unknown)} unknown`;
+}
+
+// sumKnown is null when any tenant's figure is, because a sum over the rest would pass for the whole.
+function sumKnown(tenants: TenantUsage[], f: (t: TenantUsage) => number | null): number | null {
+  return tenants.reduce<number | null>((a, t) => {
+    const v = f(t);
+    return a === null || v === null ? null : a + v;
+  }, 0);
 }
 
 function Table({ tenants }: { tenants: TenantUsage[] }) {
@@ -65,14 +78,11 @@ function Table({ tenants }: { tenants: TenantUsage[] }) {
               <td className="num">{fmtInt(t.outputTokens)}</td>
               <td className="num">
                 {pct(tokenCoverage(t))}
-                <div className="sub">
-                  {fmtInt(t.engineFinal)} final, {fmtInt(t.enginePartial)} partial, {fmtInt(t.estimated)} estimated,{" "}
-                  {fmtInt(t.unknown)} unknown
-                </div>
+                <div className="sub">{counted(t)}</div>
               </td>
               <td className="num">
                 {t.costUSD === null ? "unknown" : usd.format(t.costUSD)}
-                {t.unpriced > 0 && <div className="sub">{fmtInt(t.unpriced)} unpriced records left out</div>}
+                {t.unpriced !== null && t.unpriced > 0 && <div className="sub">{fmtInt(t.unpriced)} unpriced records left out</div>}
               </td>
             </tr>
           ))}
@@ -85,19 +95,20 @@ function Table({ tenants }: { tenants: TenantUsage[] }) {
 function totals(r: UsageReport) {
   const sum = (f: (t: TenantUsage) => number) => r.tenants.reduce((a, t) => a + f(t), 0);
   const requests = sum((t) => t.requests);
+  const exact = sumKnown(r.tenants, (t) => (t.engineFinal === null || t.enginePartial === null ? null : t.engineFinal + t.enginePartial));
   const priced = r.tenants.filter((t) => t.costUSD !== null);
   return {
     requests,
     tokens: sum((t) => t.inputTokens + t.outputTokens),
     output: sum((t) => t.outputTokens),
-    covered: requests === 0 ? null : sum((t) => t.engineFinal + t.enginePartial) / requests,
+    covered: requests === 0 || exact === null ? null : exact / requests,
     cost: priced.length === 0 ? null : priced.reduce((a, t) => a + (t.costUSD ?? 0), 0),
     // Counted per record, because a tenant with some priced records has a non-null cost that still leaves the rest out.
-    unpricedRecords: sum((t) => t.unpriced),
+    unpricedRecords: sumKnown(r.tenants, (t) => t.unpriced),
   };
 }
 
-function Report({ api, token, windowMs, windowLabel }: { api: ConsoleApi; token: string; windowMs: number; windowLabel: string }) {
+function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: number; windowLabel: string }) {
   const [asTable, toggle] = useViewToggle();
   const poll = usePoll(
     (signal) => {
@@ -105,11 +116,11 @@ function Report({ api, token, windowMs, windowLabel }: { api: ConsoleApi; token:
       return api.getUsage(new Date(to.getTime() - windowMs), to, signal);
     },
     USAGE_POLL_MS,
-    // The token is part of the key so a report fetched with another credential is dropped, not shown under the new one.
-    `usage:${windowMs}:${token}`,
+    `usage:${windowMs}`,
   );
   const report = poll.data?.data;
   const t = report ? totals(report) : undefined;
+  const missingPrices = (t?.unpricedRecords ?? 0) > 0;
   return (
     <div className="stack" data-state={report ? "ready" : "loading"}>
       <div className="toolbar">
@@ -128,20 +139,22 @@ function Report({ api, token, windowMs, windowLabel }: { api: ConsoleApi; token:
                 label: <Term k="tokenCoverage" />,
                 value: pct(t.covered),
                 tone: t.covered !== null && t.covered < 0.9 ? "warn" : undefined,
-                hint: "requests with exact token counts",
+                hint: t.covered === null && t.requests > 0 ? "not reported by this source" : "requests with exact token counts",
               },
               {
-                label: t.unpricedRecords > 0 ? "Cost, partial" : "Cost",
+                label: missingPrices ? "Cost, partial" : "Cost",
                 value: t.cost === null ? "unknown" : usd.format(t.cost),
-                tone: t.unpricedRecords > 0 ? "warn" : undefined,
+                tone: missingPrices ? "warn" : undefined,
                 hint:
-                  t.unpricedRecords === 0
+                  t.unpricedRecords === null
+                    ? "requests with no price are left out and not counted"
+                    : t.unpricedRecords === 0
                     ? "at the configured model prices"
                     : `leaves out ${fmtInt(t.unpricedRecords)} request${t.unpricedRecords === 1 ? "" : "s"} with no price set`,
               },
             ]}
           />
-          {report.lostRecords > 0 && (
+          {report.lostRecords !== null && report.lostRecords > 0 && (
             <p className="banner banner-warn" role="alert">
               <StatusPill tone="warn">Incomplete</StatusPill> {fmtInt(report.lostRecords)} records failed to write since the
               gateway started, so every total here is short by those requests.
@@ -170,7 +183,7 @@ function Report({ api, token, windowMs, windowLabel }: { api: ConsoleApi; token:
   );
 }
 
-export function Usage({ api, token }: { api: ConsoleApi; token: string }) {
+export function Usage({ api }: { api: ConsoleApi }) {
   const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
   return (
     <section aria-labelledby="usage-h">
@@ -185,14 +198,7 @@ export function Usage({ api, token }: { api: ConsoleApi; token: string }) {
           ))}
         </fieldset>
       </PageHeader>
-      {token ? (
-        <Report api={api} token={token} windowMs={win.ms} windowLabel={win.label} />
-      ) : (
-        <EmptyState title="Enter the usage token to see this report">
-          The gateway serves per-tenant usage only to a bearer token. Paste it in the token field at the top; it is kept in
-          this tab&apos;s memory and never stored.
-        </EmptyState>
-      )}
+      <Report api={api} windowMs={win.ms} windowLabel={win.label} />
     </section>
   );
 }

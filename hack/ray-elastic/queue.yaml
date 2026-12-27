@@ -1,0 +1,45 @@
+# One repetition's queue: exactly the head Pod, its submitter and three workers fit, so nothing scales up while anyone else runs.
+# CPU of the RayJob: head 500m, autoscaler sidecar 500m, submitter 100m, and 1 for each worker.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: NAME
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: NAME
+spec:
+  namespaceSelector: {}
+  preemption:
+    withinClusterQueue: LowerPriority
+  resourceGroups:
+  - coveredResources: [cpu, memory]
+    flavors:
+    - name: default
+      resources:
+      - name: cpu
+        nominalQuota: 4100m
+      # Memory is covered because the Pods request it, and is never the limit.
+      - name: memory
+        nominalQuota: 64Gi
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: queue
+  namespace: NAME
+spec:
+  clusterQueue: NAME
+---
+# The driver's record lives here and not in the RayCluster, so it survives the cluster KubeRay deletes on preemption.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: progress
+  namespace: NAME
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi

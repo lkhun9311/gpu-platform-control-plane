@@ -46,25 +46,17 @@ class CallAuthInterceptor(
         } catch (e: AuthenticationServiceException) {
             // Nothing was learned about the caller, so it is told to try again and not that its token is bad.
             // One line without a trace, because every call writes it for as long as the issuer is away.
-            log.warn("a call to {} could not be authenticated: {}", call.methodDescriptor.fullMethodName, reason(e))
+            log.warn("a call to {} could not be authenticated: {}", call.methodDescriptor.fullMethodName, TokenCallers.reason(e))
             return refuse(call, Status.UNAVAILABLE.withDescription("the caller's identity cannot be checked now"))
         } catch (e: AuthenticationException) {
             // The caller is told neither which check failed nor whether an account exists; the log says it.
-            log.info("a call to {} was refused: {}", call.methodDescriptor.fullMethodName, reason(e))
+            log.info("a call to {} was refused: {}", call.methodDescriptor.fullMethodName, TokenCallers.reason(e))
             return refuse(call, Status.UNAUTHENTICATED.withDescription(REQUIRED))
         } catch (e: AccessDeniedException) {
             return refuse(call, Status.PERMISSION_DENIED.withDescription(e.message))
         } ?: return refuse(call, Status.UNAUTHENTICATED.withDescription(REQUIRED))
         return Contexts.interceptCall(Context.current().withValue(CALLER, auth), call, headers, next)
     }
-
-    /**
-     * Why a call was refused, on one line of bounded length.
-     * The JWT library quotes the token's header, which is read before the signature is checked, so this text can be
-     * anything the sender chose.
-     */
-    private fun reason(e: Throwable) = generateSequence(e) { it.cause }.mapNotNull { it.message }.distinct()
-        .joinToString(": ").replace(NOT_PRINTABLE, "?").take(REASON_LIMIT)
 
     private fun <Q, R> refuse(call: ServerCall<Q, R>, status: Status): ServerCall.Listener<Q> {
         call.close(status, Metadata())
@@ -98,10 +90,5 @@ class CallAuthInterceptor(
     private companion object {
         /** Names what is accepted, so a client still sending a password learns why it stopped working. */
         const val REQUIRED = "a valid bearer token is required"
-
-        /** Everything but plain ASCII, because a log viewer may break a line at more than a line feed. */
-        val NOT_PRINTABLE = Regex("[^\\x20-\\x7e]")
-
-        const val REASON_LIMIT = 300
     }
 }

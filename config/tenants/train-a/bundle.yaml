@@ -75,6 +75,34 @@ subjects:
     kind: Group
     name: tenant:train-a
 ---
+# The control API compares what a serving Pod was started with before it calls a release READY (docs/superpowers/specs/2026-12-26-served-revision-check-design.md).
+# It is granted here and not cluster-wide, because a Pod's spec can hold what no other namespace's owner agreed to show.
+# get and not list: the gateway names each Pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-api-served-revision
+  namespace: "train-a"
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-api-served-revision
+  namespace: "train-a"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-api-served-revision
+subjects:
+  # The identity services/control-api/deploy/ runs under, as in config/policy/release-owned-fields.yaml.
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
 # Every exception below is to this.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -151,7 +179,7 @@ spec:
 ---
 # The controller-manager reads each engine's /metrics to autoscale it (docs/20_SLO_AUTOSCALING.md).
 # Without this the default deny times out every read, and the autoscaler holds its replicas forever.
-# It is held to the serving port, the only port an engine names, and to the manager's own Pods.
+# It is held to the serving port, the metrics port of an engine behind mutual TLS, and to the manager's own Pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -172,6 +200,8 @@ spec:
               control-plane: controller-manager
       ports:
         - {protocol: TCP, port: http}
+        # An engine behind mutual TLS gives its metrics here, by number because an engine without it names no such port.
+        - {protocol: TCP, port: 18081}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

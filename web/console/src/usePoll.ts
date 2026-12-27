@@ -14,7 +14,7 @@ export type Interval<T> = number | ((last: T | undefined) => number);
 
 // usePoll calls load now and then again after each call settles.
 // Scheduling after settlement, rather than on a fixed interval, keeps a slow source from piling up requests.
-// key restarts the poll and clears the old result, because data for another window or token must not be shown as current.
+// key restarts the poll and clears the old result, because data for another window must not be shown as current.
 export function usePoll<T>(
   load: (signal: AbortSignal) => Promise<T>,
   interval: Interval<T>,

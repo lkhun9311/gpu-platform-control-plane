@@ -23,6 +23,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseAttempt
+import io.github.lkhun9311.gpuaas.controlapi.release.grpc.EveryReplicaServes
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ModelReleaseGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCluster
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
@@ -97,7 +98,7 @@ class GrpcTokenTest : PostgresTest() {
         cluster.deployment(namespace = "serving-b")
         val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), journal, TestAccess.byRole())
         val service = ModelReleaseGrpcService(
-            releases, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            releases, EveryReplicaServes, journal, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20),
         )
         // The usage service is the production one; the release service is rebuilt over the mock apiserver.
         val usage = production.services.filter { it !is ModelReleaseGrpcService }
@@ -337,7 +338,7 @@ class GrpcTokenTest : PostgresTest() {
             KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client), failing, TestAccess.byRole(),
         )
         val service = ModelReleaseGrpcService(
-            releases, failing, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20),
+            releases, EveryReplicaServes, failing, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20), Duration.ofMillis(20),
         )
         InProcessGrpc(GrpcServices(listOf(service), production.auth)).use {
             server = it

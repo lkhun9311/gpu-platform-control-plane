@@ -1,0 +1,12 @@
+2026-12-26T03:03:37.811Z  context: gpu-platform
+secret/gateway-api-keys patched
+   ok   added a key for serve-a to gateway-api-keys (recorded in serve-key.txt)
+application.argoproj.io/gpu-platform-serving patched
+   ok   gpu-platform-serving synced at 3ea48e60ec046ef83a3f3f7ce8b1576a97ae3c02
+2026-12-26T03:03:43.354Z  context: gpu-platform
+   ok   the engine Pod was created: qwen25-3b-holdcap-bfbb6d478-vv6t2
+2026-12-26T03:03:52.197Z     phase=Pending used=1 scheduling: 0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+   ok   Pending for node affinity, as a cluster with no GPU node must leave it
+   ok   charged against gpuquota-serve-a-quota (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)
+   ok   status reports Off while no engine is ready
+   ok   serve-a's key was accepted and no backend answered: 502 bad_gateway

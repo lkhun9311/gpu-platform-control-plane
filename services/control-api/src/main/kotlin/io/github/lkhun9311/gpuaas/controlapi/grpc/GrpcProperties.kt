@@ -17,10 +17,14 @@ private val APISERVER_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(60)
  *     shorter deadline; a setting, not a measurement
  * @param rolloutPollInterval how often StreamRollout reads the InferenceDeployment; a setting, not a measurement
  * @param releasesEnabled true serves ModelReleaseService; it is off by default because its RPCs need RBAC on
- *     InferenceDeployments, GPUQuotaPolicies and namespaces that a deployment serving only keys and usage does not grant
+ *     InferenceDeployments, GPUQuotaPolicies, namespaces and Pods that a deployment serving only keys and usage does not grant
  * @param releaseSettleAfter how old a release's intent must be, with no outcome beside it, before the reconciler reads
  *     what became of it off the object
  * @param releaseReconcileInterval how often the reconciler looks; a setting, not a measurement
+ * @param releaseGatewayUrl the gateway's tenant-facing base URL, which StreamRollout asks what is served; empty leaves
+ *     every Ready rollout UNVERIFIED
+ * @param servedCheckInterval how long StreamRollout waits before it asks the gateway again about an unchanged status,
+ *     because each check takes one request from the tenant's rate limit; a setting, not a measurement
  * @param tls the certificate the port serves with; the port does not start without one unless [plaintext] is on
  * @param plaintext true serves plaintext on the loopback address only, for local development
  * @param basicAuth true also accepts the REST accounts' passwords, for local development; refused
@@ -36,6 +40,8 @@ data class GrpcProperties(
     val releasesEnabled: Boolean = false,
     val releaseSettleAfter: Duration = Duration.ofMinutes(2),
     val releaseReconcileInterval: Duration = Duration.ofSeconds(30),
+    val releaseGatewayUrl: String = "",
+    val servedCheckInterval: Duration = Duration.ofSeconds(5),
     val tls: Tls = Tls(),
     val plaintext: Boolean = false,
     val basicAuth: Boolean = false,
@@ -83,6 +89,13 @@ data class GrpcProperties(
         // The stream waits whole milliseconds, so anything under one would truncate to no wait at all.
         require(rolloutPollInterval.toMillis() >= 1) {
             "control-api.grpc.rollout-poll-interval ($rolloutPollInterval) must be at least 1ms"
+        }
+        require(servedCheckInterval.toMillis() >= 1) {
+            "control-api.grpc.served-check-interval ($servedCheckInterval) must be at least 1ms"
+        }
+        // The URL is joined with a path and gets a tenant's key, so anything but a plain base URL is refused at start.
+        require(releaseGatewayUrl.isBlank() || Regex("https?://[^/?#@\\s]+/?").matches(releaseGatewayUrl)) {
+            "control-api.grpc.release-gateway-url must be http(s)://host[:port] with no path, query or credentials"
         }
     }
 }

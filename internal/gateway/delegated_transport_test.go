@@ -152,7 +152,7 @@ func TestPickedPickersAreReachedWithoutAProxy(t *testing.T) {
 		budget, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 		defer cancel()
 		var c endpointPickers
-		_, _ = c.ask(t.Context(), budget, netip.MustParseAddrPort("192.0.2.1:9002"), "chat-epp.a.svc", "chat-epp", httptest.NewRequest(http.MethodPost, "/", nil), nil)
+		_, _ = c.ask(t.Context(), budget, netip.MustParseAddrPort("192.0.2.1:9002"), "chat-epp.a.svc", "chat-epp", httptest.NewRequest(http.MethodPost, "/", nil), nil, func() error { return nil })
 		return
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")

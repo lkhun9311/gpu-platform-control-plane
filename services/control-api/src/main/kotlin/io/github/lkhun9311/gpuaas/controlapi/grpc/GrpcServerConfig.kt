@@ -3,10 +3,13 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 import io.github.lkhun9311.gpuaas.controlapi.key.grpc.KeyGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseReconciler
+import io.github.lkhun9311.gpuaas.controlapi.release.gateway.GatewayServedModels
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ModelReleaseGrpcService
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ReleaseJournal
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedRevisionUseCase
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
 import io.github.lkhun9311.gpuaas.controlapi.security.TokenCallers
 import io.github.lkhun9311.gpuaas.controlapi.usage.grpc.UsageGrpcService
@@ -82,10 +85,22 @@ class GrpcServerConfig {
         DomainCalls(TransactionTemplate(tx).apply { isReadOnly = true }, jdbc, props.maxCallDuration)
 
     @Bean
+    fun servedModels(props: GrpcProperties): ServedModels {
+        if (props.releaseGatewayUrl.startsWith("http://")) {
+            LoggerFactory.getLogger(GatewayServedModels::class.java).warn(
+                "tenant keys go to the gateway in plaintext (control-api.grpc.release-gateway-url is http://); " +
+                    "use https:// where others can read that network",
+            )
+        }
+        return GatewayServedModels(props.releaseGatewayUrl)
+    }
+
+    @Bean
     fun grpcServices(
         resolving: ResolveKeyUseCase,
         usage: TenantUsageQuery,
         releases: ModelReleaseUseCase,
+        served: ServedRevisionUseCase,
         journal: ReleaseJournal,
         access: Access,
         auth: CallAuthInterceptor,
@@ -101,10 +116,12 @@ class GrpcServerConfig {
                 if (props.releasesEnabled) {
                     ModelReleaseGrpcService(
                         releases,
+                        served,
                         journal,
                         ClusterCalls(props.maxCallDuration),
                         props.maxStreamDuration,
                         props.rolloutPollInterval,
+                        props.servedCheckInterval,
                     )
                 } else {
                     null
