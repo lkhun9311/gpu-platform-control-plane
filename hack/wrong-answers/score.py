@@ -8,7 +8,7 @@ Registration: docs/superpowers/specs/2026-12-27-wrong-answers-registration.md
 
 A cell is decided by verdict() alone, in one order: no result, then refuted, then holds.
 Evidence that is missing raises NoResult wherever it is read, so it never becomes a zero or a pass.
-Exit 0: holds.  1: refuted, which is a result.  2: no result.
+Exit status: 0 holds, 1 refuted, which is a result too, and 2 no result.
 """
 
 import json
