@@ -40,6 +40,9 @@ def gauges(text):
             out[WANTED[m[1]]] = out.get(WANTED[m[1]], 0) + float(m[2])
         elif m[1] == "vllm:request_success_total":
             out["served"] = out.get("served", 0) + float(m[2])
+            # Only the answers an engine finished, since the same counter can hold aborted ones as well.
+            if re.search(r'finished_reason="(stop|length)"', line):
+                out["finished"] = out.get("finished", 0) + float(m[2])
     return out
 
 
@@ -126,7 +129,7 @@ def long(url, model, key_file, out, tokens):
     rows = [None] * len(tokens)
 
     def stream(i):
-        r = rows[i] = {"tokens": tokens[i], "begun": time.time(), "chunks": 0, "finish": None, "done": False, "error": None}
+        r = rows[i] = {"tokens": tokens[i], "begun": time.time(), "chunks": 0, "first": None, "finish": None, "done": False, "error": None}
         body = {"model": model, "messages": [{"role": "user", "content": f"Count upwards from {i}."}], "max_tokens": tokens[i], "min_tokens": tokens[i],
                 "ignore_eos": True, "temperature": 0, "stream": True}
         try:
@@ -138,6 +141,7 @@ def long(url, model, key_file, out, tokens):
                     if line.startswith(b"data: "):
                         d = json.loads(line[6:])
                         r["chunks"] += 1
+                        r["first"] = r["first"] or time.time()
                         r["finish"] = (d.get("choices") or [{}])[0].get("finish_reason") or r["finish"]
                         r["error"] = d.get("error") or r["error"]
         except Exception as e:  # noqa: BLE001 -- how a stream ended is the measurement

@@ -274,15 +274,15 @@ def score_cell(d, plan):
     out["ready_after_burst"] = c.burst + s["start_s"] > c.burst_end
     out["removed_s"] = round(min(removed) - c.burst, 1)
     out["removed_in_burst"] = min(removed) < c.burst_end
+    # Nothing recorded says which engine held a request of the load, so a cell can leave prediction 4 undecided and never refute it.
+    # Only the drain check can, where every stream is known and the engine that stays accounts for its own.
     # One whose end nobody recorded is counted, since it cannot be shown to have come before.
     # One sent when the removed engine was already gone could not reach it, so what broke it was something else.
-    # One sent between the two could have reached either engine, and nothing recorded says which.
     gone = next(q["gone"] for q in c.pods.values() if q["deleted"])
     after = [sent for sent, ended in cut + refused if ended is None or ended >= min(removed) - phases.STAMP_S]
-    late = sum(sent is not None and sent > gone + phases.STAMP_S for sent in after)
-    either = sum(sent is not None and min(removed) + phases.STAMP_S < sent <= gone + phases.STAMP_S for sent in after)
-    out["broken_after_removal"], out["broken_once_gone"], out["broken_while_leaving"] = len(after) - late - either, late, either
-    out["undecided_after_removal"] = either + sum(first <= min(removed) <= until for first, until in given_up)
+    out["broken_once_gone"] = sum(sent is not None and sent > gone + phases.STAMP_S for sent in after)
+    out["broken_after_removal"] = len(after) - out["broken_once_gone"]
+    out["undecided_after_removal"] = out["broken_after_removal"] + sum(first <= min(removed) <= until for first, until in given_up)
     out["served_by_added"] = round(sum(v for p, v in c.shares().items() if p in c.added), 3)
     # An engine under overload that does not answer the controller in time holds the replicas, which would be a cause of lateness of its own.
     said = [w for w in c.seen if w.get("active")]
@@ -331,11 +331,26 @@ def drain(d):
     running = [r for r in rows if r["begun"] < at < r["ended"]]
     if len(running) < len(rows) / 2:
         raise NoResult(f"drain: only {len(running)} of {len(rows)} streams were running when the engine was removed")
+    # What the engine that stays held at the removal and did not finish afterwards is the most streams that can have broken there.
+    # No other request is sent in this check, so every stream above that number was cut on the engine that left.
+    stays = [n for w in watch for n in w["pods"] if n != gone]
+    if len(set(stays)) != 1:
+        raise NoResult(f"drain: {sorted(set(stays))} stayed and one engine was expected to")
+    seen = [c for c in lines(d, "client.jsonl") if c.get("pod") == stays[0]]
+    load = [c["running"] + c["waiting"] for c in seen if "running" in c and "waiting" in c and at - 3 <= c["t"] <= at + 1]
+    if not load:
+        raise NoResult("drain: nobody read what the engine that stays held at the removal")
+    count = [c["finished"] for c in seen if "finished" in c and c["t"] >= at]
+    elsewhere = max(0, max(load) - (count[-1] - count[0] if count else 0))
     # One that reached its end was not cut, however many tokens it had, and one its client stopped waiting for does not say who ended it.
     broken = [r for r in running if r["error"] or not r["done"]]
     given_up = [r for r in broken if "timed out" in (r["error"] or "")]
     cut = [r for r in broken if r not in given_up]
-    return {"removed_at": at, "running": len(running), "cut": len(cut), "given_up": len(given_up), "bound_s": head["bound_s"],
+    # Without a first token before the removal it can have been on its way to either engine, or to none.
+    early = [r for r in cut if r["ended"] - at < head["bound_s"] - 2]
+    placed = [r for r in early if r["first"] is not None and r["first"] <= at]
+    blamed = max(0, len(placed) - int(elsewhere))
+    return {"removed_at": at, "running": len(running), "cut": len(cut), "given_up": len(given_up), "blamed": blamed, "undecided": len(early) - blamed + len(given_up), "bound_s": head["bound_s"],
             "on_removed": max(held), "cut_after_s": sorted(round(r["ended"] - at, 1) for r in cut)}
 
 
@@ -367,13 +382,11 @@ def predictions(got, starts, plan, drained):
     yield (3, all(abs(v) <= ALIKE for v in apart.values()) and all(abs(v) <= TRIGGERS_ALIKE_S for v in trigger.values()),
            "KV-cache use beside the queue: " + "; ".join(f"{n}: misses {100 * apart[n]:+.1f} points, asked {trigger[n]:+.1f} s later" for n in cells.LENGTHS))
     scaled = [c for c in got if c["arm"] in signals]
-    ended = sum(c["broken_after_removal"] for c in scaled)
-    early = [s for s in drained["cut_after_s"] if s < drained["bound_s"] - 2]
     # A stream that outlasts the drain and the engine's own shutdown is cut, and the page says so instead of promising otherwise.
     # Nothing says whether the scale-down ended a stream its client gave up on, so with one of those "none" is not known.
-    undecided = sum(c["undecided_after_removal"] for c in scaled) + drained["given_up"]
-    yield (4, False if ended or early else None if undecided else True,
-           f"scale-down ended {ended} streams of the {len(scaled)} scaled cells and {undecided} broken ones do not say what ended them; of {drained['running']} long streams, {drained['on_removed']:.0f} on the removed engine, it cut {drained['cut']}, after {drained['cut_after_s']} s, "
+    undecided = sum(c["undecided_after_removal"] for c in scaled) + drained["undecided"]
+    yield (4, False if drained["blamed"] else None if undecided else True,
+           f"{undecided} broken streams of the {len(scaled)} scaled cells and the drain check do not say what ended them; of {drained['running']} long streams, {drained['on_removed']:.0f} on the removed engine, {drained['cut']} were cut, after {drained['cut_after_s']} s, and {drained['blamed']} of them early and by the scale-down, "
            f"with a bound of {drained['bound_s']} s")
     kinds = {k: statistics.median(s["start_s"] for s in starts if s["kind"] == k) for k in cells.KINDS}
     # Only an image that was there already has no phase, and the wait for the node counts all the same.

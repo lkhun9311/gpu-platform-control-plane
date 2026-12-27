@@ -317,11 +317,14 @@ def make_drain(d, ends):
     os.makedirs(d)
     at = T0 + 10
     put(d, "cell.json", {"id": "drain", "bound_s": 85})
-    put(d, "long.json", [{"tokens": 1, "begun": T0, "ended": at + e, "chunks": 5, "finish": "length" if whole else None, "done": whole, "error": None if whole else "cut"}
+    put(d, "long.json", [{"tokens": 1, "begun": T0, "first": T0 + 1, "ended": at + e, "chunks": 5, "finish": "length" if whole else None, "done": whole, "error": None if whole else "cut"}
                          for e, whole in ends])
     p = {"deleted": utc(at + 90), "grace": 90}
     jsonl(d, "watch.jsonl", [{"t": at + 1, "pods": {"late-two": p, "late-old": {"deleted": None, "grace": None}}}, {"t": at + 200, "end": True}])
-    jsonl(d, "client.jsonl", [{"t": at - 1, "pod": "late-two", "running": 6}, {"t": at + 200, "end": True}])
+    # The engine that stays holds one of the streams and finishes it.
+    jsonl(d, "client.jsonl", [{"t": at - 1, "pod": "late-two", "running": 6}, {"t": at - 1, "pod": "late-old", "running": 1, "waiting": 0, "finished": 3},
+                              {"t": at + 1, "pod": "late-old", "running": 1, "waiting": 0, "finished": 3},
+                              {"t": at + 190, "pod": "late-old", "running": 0, "waiting": 0, "finished": 4}, {"t": at + 200, "end": True}])
 
 
 class Study(unittest.TestCase):
@@ -364,9 +367,9 @@ class Study(unittest.TestCase):
         self.assertIn("r1-short-fixed-2: missed 0 of 1200 (0.0%), 600 GPU seconds", out)
 
     def test_a_refuted_prediction_ends_the_study_with_1_and_a_stream_the_scale_down_cut_is_one(self):
-        code, out = self.study(self.make(r2_long_queue={"missed": 0.58, "cut_at": 30 + 434.5}))
+        code, out = self.study(self.make(drain=((20, True), (60.5, False), (85.4, False), (150, True))))
         self.assertEqual(code, 1, out)
-        self.assertIn("prediction 4: REFUTED: scale-down ended 1 streams", out)
+        self.assertIn("1 of them early and by the scale-down", out)
         self.assertEqual(out.count("REFUTED"), 1, out)
 
     def test_a_prediction_nobody_can_decide_ends_the_study_with_2(self):
@@ -383,21 +386,69 @@ class Study(unittest.TestCase):
         jsonl(os.path.dirname(raw), "raw.jsonl", rows)
         code, out = self.study(run)
         self.assertEqual(code, 2, out)
-        self.assertIn("prediction 4: no result: scale-down ended 0 streams", out)
+        self.assertIn("prediction 4: no result: 1 broken streams", out)
         self.assertIn("scored to the end", out)
+
+    def test_a_stream_cut_in_a_cell_does_not_say_which_engine_held_it(self):
+        code, out = self.study(self.make(r2_long_queue={"missed": 0.58, "cut_at": 30 + 434.5}))
+        self.assertEqual(code, 2, out)
+        self.assertIn("prediction 4: no result: 1 broken streams", out)
+
+    def test_the_drain_blames_only_what_the_engine_that_stays_cannot_account_for(self):
+        def drained(held, finished, *ends, first=True, waiting=0):
+            with tempfile.TemporaryDirectory() as t:
+                d = os.path.join(t, "drain")
+                make_drain(d, ends)
+                self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": held, "waiting": waiting, "finished": finished if c["t"] > T0 + 20 else 0}
+                             if c.get("pod") == "late-old" else c)
+                if not first:
+                    p = os.path.join(d, "long.json")
+                    with open(p, encoding="utf-8") as f:
+                        rows = json.load(f)
+                    put(d, "long.json", [{**x, "first": None} for x in rows])
+                got = score.drain(d)
+                return got["blamed"], got["undecided"]
+        cut, whole = (30, False), (60, True)
+        # It held two and finished both, so the one that was cut was not among them.
+        self.assertEqual(drained(2, 2, cut, whole, whole), (1, 0))
+        # It finished one of its two, so the cut one may have been its own.
+        self.assertEqual(drained(2, 1, cut, whole, whole), (0, 1))
+        self.assertEqual(drained(2, 1, cut, cut, whole), (1, 1))
+        self.assertEqual(drained(1, 1, cut, whole, whole, waiting=1), (0, 1))
+        # Before its first token a request can have been on its way to either engine or to none.
+        self.assertEqual(drained(2, 2, cut, whole, whole, first=False), (0, 1))
+        self.assertEqual(drained(2, 2, (85.4, False), whole, whole), (0, 0))
+
+    def test_a_drain_without_a_reading_of_the_engine_that_stays_is_no_result(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = os.path.join(t, "drain")
+            make_drain(d, ((20, True), (60, True)))
+            kept = os.path.join(d, "watch.jsonl")
+            self.rewrite(kept, lambda w: {**w, "pods": {**w["pods"], "late-third": {"deleted": None, "grace": None}}} if "pods" in w else w)
+            with self.assertRaisesRegex(score.NoResult, "one engine was expected to"):
+                score.drain(d)
+            self.rewrite(kept, lambda w: {**w, "pods": {k: v for k, v in w["pods"].items() if k != "late-third"}} if "pods" in w else w)
+            self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {k: v for k, v in c.items() if k != "waiting"})
+            with self.assertRaisesRegex(score.NoResult, "the engine that stays held"):
+                score.drain(d)
+
+    def rewrite(self, path, change):
+        with open(path, encoding="utf-8") as f:
+            rows = [change(json.loads(x)) for x in f]
+        os.remove(path)
+        jsonl(os.path.dirname(path), os.path.basename(path), rows)
 
     def test_each_part_of_each_prediction_can_be_refuted_alone(self):
         plan = cells.make_plan({"kv_usage": [0.031]}, starts_rows())
-        drained = {"running": 9, "on_removed": 6, "cut": 1, "given_up": 0, "cut_after_s": [85.2], "bound_s": 85}
+        drained = {"running": 9, "on_removed": 6, "cut": 1, "given_up": 0, "blamed": 0, "undecided": 0, "cut_after_s": [85.2], "bound_s": 85}
 
-        def judged(change=lambda c: None, starts=None, cut_after=(85.2,), as_=False, given_up=0):
+        def judged(change=lambda c: None, starts=None, as_=False, blamed=0, unplaced=0):
             got = []
             for c in plan["cells"]:
-                r = {"rep": c["rep"], "length": c["length"], "arm": c["arm"], "missed_share": MISSED[c["length"]][c["arm"]], "broken_after_removal": 0,
-                     "undecided_after_removal": 0, "gpu_s": {"fixed-1": 300, "fixed-2": 600}.get(c["arm"], 560), "start": {"phases": {"trigger": [0, 8]}}}
+                r = {"rep": c["rep"], "length": c["length"], "arm": c["arm"], "missed_share": MISSED[c["length"]][c["arm"]], "undecided_after_removal": 0, "gpu_s": {"fixed-1": 300, "fixed-2": 600}.get(c["arm"], 560), "start": {"phases": {"trigger": [0, 8]}}}
                 change(r)
                 got.append(r)
-            return [n for n, holds, _ in score.predictions(got, starts or starts_rows(), plan, {**drained, "cut_after_s": list(cut_after), "given_up": given_up}) if holds is as_]
+            return [n for n, holds, _ in score.predictions(got, starts or starts_rows(), plan, {**drained, "blamed": blamed, "undecided": unplaced}) if holds is as_]
 
         def when(length, arm, **values):
             return lambda r: r.update(values) if (r["length"], r["arm"]) == (length, arm) else None
@@ -411,23 +462,17 @@ class Study(unittest.TestCase):
         self.assertEqual(judged(lambda r: r.update(missed_share=0.29) if r["length"] == "long" and r["arm"].startswith("queue") else None), [2])
         self.assertEqual(judged(when("long", "queue-kv", missed_share=0.50)), [3])
         self.assertEqual(judged(when("short", "queue-kv", start={"phases": {"trigger": [0, 19]}})), [3])
-        self.assertEqual(judged(when("long", "queue-kv", broken_after_removal=1)), [4])
-        self.assertEqual(judged(cut_after=[60.5]), [4])
+        self.assertEqual(judged(blamed=1), [4])
         # One nobody can place leaves "none" unknown and refutes nothing, and it hides no stream that was cut.
         self.assertEqual((judged(when("long", "queue-kv", undecided_after_removal=1)), judged(when("long", "queue-kv", undecided_after_removal=1), as_=None)), ([], [4]))
-        self.assertEqual(judged(when("long", "queue-kv", undecided_after_removal=1, broken_after_removal=1)), [4])
-        self.assertEqual((judged(given_up=1), judged(given_up=1, as_=None)), ([], [4]))
+        self.assertEqual(judged(when("long", "queue-kv", undecided_after_removal=1), blamed=1), [4])
+        self.assertEqual((judged(unplaced=1), judged(unplaced=1, as_=None)), ([], [4]))
         quick = [{**s, "phases": {**s["phases"], "image": [100, 150]}} if s["kind"] == "node" else s for s in starts_rows()]
         self.assertEqual(judged(starts=quick), [5])
         # An image that was on the new node already takes nothing from the time its node took.
         there = [{**s, "phases": {"trigger": [0, 8], "node": [8, 300]}} if s["kind"] == "node" else s for s in starts_rows()]
         self.assertEqual(judged(starts=there), [])
         self.assertEqual(judged(starts=[{**s, "start_s": 100} if s["kind"] == "download" else s for s in starts_rows()]), [5])
-
-    def test_a_stream_cut_before_the_engines_time_is_up_refutes_the_fourth(self):
-        code, out = self.study(self.make(drain=((20, True), (60.5, False), (85.4, False), (150, True))))
-        self.assertEqual(code, 1)
-        self.assertIn("prediction 4: REFUTED", out)
 
     def test_only_a_stream_without_its_end_was_cut_by_the_drain(self):
         def drained(**row):
@@ -592,10 +637,10 @@ class OneCell(unittest.TestCase):
         self.assertEqual((s["refused"], s["broken_after_removal"]), (1, 0))
         s = self.cell("r2-short-queue", lose(210))
         # Sent while the engine was leaving, so either one can have refused it.
-        self.assertEqual((s["refused"], s["broken_after_removal"], s["broken_while_leaving"], s["undecided_after_removal"], s["broken_once_gone"]), (1, 0, 1, 1, 0))
-        # Sent before the removal and refused after it: it was on its way when the engine was told to leave.
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["undecided_after_removal"], s["broken_once_gone"]), (1, 1, 1, 0))
+        # Sent before the removal and refused after it, on its way to either one.
         s = self.cell("r1-equal-queue", self.end(30 + 204, disposition="http-error", httpStatus=502, streamTerminated=False, endUnixNanos=int((ORIGIN + 30 + 207) * 1e9)))
-        self.assertEqual((s["refused"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 1, 0))
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 1, 1))
         # The gateway's own limit is no engine's doing.
         s = self.cell("r1-long-queue", self.end(30 + 204, disposition="http-error", httpStatus=429, streamTerminated=False, endUnixNanos=int((ORIGIN + 30 + 207) * 1e9)))
         self.assertEqual((s["refused"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 0, 0))
@@ -632,7 +677,7 @@ class OneCell(unittest.TestCase):
         s = self.cell("r1-short-queue", self.end(30 + 204, disposition="unterminated", streamTerminated=False, finishReason="", endUnixNanos=int((ORIGIN + 30 + 207) * 1e9)))
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 1))
         s = self.cell("r3-short-queue", cut_at=30 + 210)
-        self.assertEqual((s["cut"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 0, 1))
+        self.assertEqual((s["cut"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 1, 1))
         s = self.cell("r2-short-queue", cut_at=30 + 100)
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 0))
 
@@ -797,7 +842,8 @@ class Watching(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(b'# TYPE x gauge\nvllm:num_requests_waiting{engine="0",model_name="m"} 7.0\nvllm:num_requests_running{engine="0"} 3.0\n'
                                  b'vllm:kv_cache_usage_perc{engine="0"} 0.25\nvllm:request_success_total{finished_reason="stop"} 1.0\n'
-                                 b'vllm:request_success_total{finished_reason="length"} 4.0\n')
+                                 b'vllm:request_success_total{finished_reason="length"} 4.0\n'
+                                 b'vllm:request_success_total{finished_reason="abort"} 2.0\n')
 
             def do_POST(self):
                 self.rfile.read(int(self.headers["Content-Length"]))
@@ -827,7 +873,7 @@ class Watching(unittest.TestCase):
         self.assertEqual([r["answer"] for r in rows if "answer" in r], ["London", "Paris"])
         self.assertEqual(len(asked), 3)
         reading = next(r for r in rows if "running" in r)
-        self.assertEqual((reading["running"], reading["waiting"], reading["kv"], reading["served"]), (3, 7, 0.25, 5))
+        self.assertEqual((reading["running"], reading["waiting"], reading["kv"], reading["served"], reading["finished"]), (3, 7, 0.25, 7, 5))
         # A line without its end is one still being written.
         self.assertFalse([r for r in rows if r.get("pod") == "half"])
         self.assertTrue(rows[-1]["end"])
