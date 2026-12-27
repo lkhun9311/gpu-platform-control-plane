@@ -227,9 +227,8 @@ POD
   # Without the version stamp, because the session runs this from an archive that is no repository.
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o "$OUT/capacityrun" ./cmd/capacityrun >>"$LOG" 2>&1 || die "could not build the sender"
   key="late-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-  (umask 077 && printf '%s' "$key" >"$OUT/key.secret")
   k -n "$SYS" patch secret gateway-api-keys --type merge -p "{\"stringData\":{\"$key\":\"$NS\"}}" >>"$LOG" 2>&1 || die "could not add a gateway key"
-  for f in "$OUT/capacityrun" "$CONTRACT" "$HERE/client.py" "$OUT/key.secret"; do
+  for f in "$OUT/capacityrun" "$CONTRACT" "$HERE/client.py"; do
     want=$(sha256sum "$f" | cut -d' ' -f1)
     # An exec stream has dropped bytes on EKS before, so each copy is read back.
     # shellcheck disable=SC2016,SC2094 # expanded in the client, whose file is another one
@@ -237,6 +236,12 @@ POD
     got=$(in_client sha256sum "/work/$(basename "$f")" | cut -d' ' -f1)
     [ "$got" = "$want" ] || die "$(basename "$f") arrived changed"
   done
+  # The key goes to the client only and never through a file here, because this directory is what gets published, also after a setup that failed.
+  want=$(printf '%s' "$key" | sha256sum | cut -d' ' -f1)
+  # shellcheck disable=SC2016 # expanded in the client
+  printf '%s' "$key" | kl -n "$CLIENT_NS" exec -i client -- sh -c 'cat >"$1" && chmod 0600 "$1"' _ /work/key.secret >>"$LOG" 2>&1 || die "could not hand the client its key"
+  got=$(in_client sha256sum /work/key.secret | cut -d' ' -f1)
+  [ "$got" = "$want" ] || die "the client's key arrived changed"
   # The request the load will send, on the way the load will take: the key, the tenant's policy and the model are found, and only an engine is missing.
   svc=$(k -n "$SYS" get svc -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}') || die "there is no gateway"
   echo "http://$svc.$SYS.svc:8080" >"$OUT/gateway.txt"
@@ -244,8 +249,7 @@ POD
   wait_until 120 routed || die "the gateway does not route $MODEL to this study's engine: $(cat "$OUT/route.txt")"
   # A Pod nobody runs, shown to the server because a refusal of the real one would come after the purchase.
   wipe_pod none "$CACHE_DIR/none" | k apply --dry-run=server -f - >>"$LOG" 2>&1 || die "the server refused the Pod that empties a node's cache"
-  # The key stays in the client only, because this directory is what gets published.
-  rm -f "$OUT/key.secret" "$OUT/capacityrun"
+  rm -f "$OUT/capacityrun"
   {
     echo "commit=${LATE_COMMIT:-$(git rev-parse HEAD)}"
     echo "rehearsal=$REHEARSAL"

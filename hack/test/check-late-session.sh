@@ -272,6 +272,7 @@ case "$line" in
   *"get application"*) echo '{"spec":{}}' ;;
   *"get deploy late -o json")
     printf '{"spec":{"template":{"spec":{"containers":[{"args":["x"%s],"lifecycle":{"preStop":{"sleep":{"seconds":60}}}}],"volumes":[{"hostPath":{"path":"/var/lib/gpuaas/hf-cache/serve-a-u"}}]}}}}\n' "${ENGINE_ARG-,\"--shutdown-timeout=25\"}" ;;
+  *"exec client -- sha256sum "*"${SPOILED:-/none}") echo "spoiled  -" ;;
   *"exec client -- sha256sum "*) f=$(basename "${@: -1}"); cat "$KSUMS/$f" ;;
   *"exec -i client -- sh -c cat"*) sha256sum | sed 's/-$//' >"$KSUMS/$(basename "${@: -1}")" ;;
   *"get svc -l app.kubernetes.io/component=gateway"*) echo gateway ;;
@@ -305,7 +306,11 @@ EOF4
 echo 'exit 0' >"$work/nodes-ok"
 runner "a cluster in order is prepared without a GPU" prepare "0 prepared without a GPU"
 grep -q -- '--engine-weight-cache-dir=/var/lib/gpuaas/hf-cache' "$work/kcalls" && ok "and the operator keeps the weights on the node" || bad "the operator was not told to keep the weights"
-[[ -z "$(find "$work/study" -name '*.secret')" ]] && ! grep -rqE 'late-[0-9a-f]{24}' "$work/study" && ok "and the gateway key stays out of the evidence" || bad "the evidence holds the gateway key"
+keyless() { [[ -d "$work/study" && -z "$(find "$work/study" -name '*.secret')" ]] && ! grep -rqE 'late-[0-9a-f]{24}' "$work/study"; }
+keyless && ok "and the gateway key stays out of the evidence" || bad "the evidence holds the gateway key"
+# Mutation that turns this red: hand the key over through a file in the evidence directory.
+runner "a setup that fails with the key in hand is a failure" prepare "1 key arrived changed" SPOILED=key.secret
+keyless && ok "and its evidence holds no gateway key either" || bad "the evidence of a failed setup holds the gateway key"
 runner "an operator that lets engines abort their streams buys nothing" prepare "1 older than this study" ENGINE_ARG=
 # Each object the runner does not make itself comes late once, and nothing may use it before it was seen.
 # The names are written here and not read from the runner, or one it forgot would be forgotten here too.

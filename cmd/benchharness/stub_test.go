@@ -440,6 +440,35 @@ func TestTheStubIsReadyImmediatelyWhenNoDelayIsAsked(t *testing.T) {
 	}
 }
 
+// A request whose client hangs up is one the engine began and never finished.
+//
+// Mutation that turns this red: count a request as finished when it begins, or when its handler returns.
+func TestTheStubDoesNotCountAnAbandonedRequestAsFinished(t *testing.T) {
+	stats := newStubStats()
+	on := httptest.NewServer(stubMux(stubProfile{tokens: 1000, itl: time.Minute, metrics: true}, stats))
+	defer on.Close()
+	ctx, hangUp := context.WithCancel(context.Background())
+	defer hangUp()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, on.URL+"/v1/chat/completions", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hangUp()
+	_ = r.Body.Close()
+	for deadline := time.Now().Add(5 * time.Second); stats.snapshot().InFlight != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the stub still holds a request whose client hung up")
+		}
+	}
+	if snap := stats.snapshot(); snap.RequestsServed != 1 || snap.RequestsFinished != 0 {
+		t.Errorf("began %d and finished %d requests, want 1 and 0", snap.RequestsServed, snap.RequestsFinished)
+	}
+}
+
 // The stub serves /metrics only when asked, and then in vLLM's names, so the m5c rehearsal can drive the
 // engine-metrics scrape down the path a real engine takes: a page with vllm: series, read before and after
 // a replay, whose completed-request counter moves by the requests the replay sent.
@@ -485,6 +514,10 @@ func TestTheStubServesVLLMNamedMetricsOnlyWhenAsked(t *testing.T) {
 	after := read()
 	if !strings.Contains(after, "vllm:request_success_total 3") {
 		t.Errorf("after three requests the counter did not read 3:\n%s", after)
+	}
+	// Mutation that turns this red: count no request as finished.
+	if want := "stub:requests_finished_total 3"; !strings.Contains(after, want) {
+		t.Errorf("after three whole answers the stub's metrics lack %q:\n%s", want, after)
 	}
 	// The pool and routing scorers reconcile each engine's requests with the rows routed to it, in vLLM's HTTP counter.
 	// Mutation that turns this red: drop the line that prints it.

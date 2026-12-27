@@ -43,6 +43,9 @@ def gauges(text):
             # Only the answers an engine finished, since the same counter can hold aborted ones as well.
             if re.search(r'finished_reason="(stop|length)"', line):
                 out["finished"] = out.get("finished", 0) + float(m[2])
+        elif m[1] == "stub:requests_finished_total":
+            # The rehearsal's stub counts the requests it began in vLLM's name, and those it finished in this one.
+            out["finished"] = out.get("finished", 0) + float(m[2])
     return out
 
 

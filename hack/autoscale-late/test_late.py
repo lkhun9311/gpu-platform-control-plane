@@ -866,6 +866,10 @@ class Watching(unittest.TestCase):
         self.assertTrue(r["pods"]["late-wait"]["unschedulable"])
         self.assertIsNone(r["pods"]["late-wait"]["scheduled"])
 
+    def test_the_stub_s_own_count_of_finished_requests_is_read_and_the_one_it_began_is_not(self):
+        self.assertEqual(client.gauges("vllm:request_success_total 6\nstub:requests_finished_total 4\n"), {"served": 6, "finished": 4})
+        self.assertNotIn("finished", client.gauges("vllm:request_success_total 6\n"))
+
     def test_the_client_reads_each_engine_and_asks_until_the_answer_is_right(self):
         asked = []
 
