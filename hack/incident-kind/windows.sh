@@ -75,7 +75,8 @@ settle() {
   sleep 330
 }
 gateway_pod() { k -n "$NS" get pods -l "$GW_SEL" -o jsonpath='{.items[0].metadata.name}'; }
-engine_pod() { k get pods -A -o json | jq -r --arg m "$LONG_MODEL" '[.items[] | select(.metadata.name | startswith($m + "-"))][0] | "\(.metadata.namespace) \(.metadata.name)"'; }
+# By the label of the deployment, because a Pod is named after that and not after the model it serves.
+engine_pod() { k -n "$SERVING_NS" get pods -l "app.kubernetes.io/instance=$LONG_DEPLOY" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG"; }
 streams() {
   cell_open "$1" 4 4 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
   mark "$1" window-open
@@ -91,7 +92,8 @@ settle control
 step "i4. the engine is killed during streams"
 streams engine
 [ "$(wait_in_flight 120)" -ge 4 ] || die "the streams were not in flight"
-read -r ens epod < <(engine_pod)
+ens=$SERVING_NS
+epod=$(engine_pod) && [ -n "$epod" ] || die "find the engine's Pod"
 mark engine fault
 k -n "$ens" delete pod "$epod" --grace-period=0 --force >>"$LOG" 2>&1 || die "kill the engine"
 wait "$LOADER"
@@ -120,8 +122,8 @@ wait "$LOADER"
 settle gateway
 
 step "i7. the Pods that handled the requests are deleted"
-read -r ens epod < <(engine_pod)
-gpod=$(gateway_pod)
+epod=$(engine_pod) && [ -n "$epod" ] || die "find the engine's Pod"
+gpod=$(gateway_pod) && [ -n "$gpod" ] || die "find the gateway's Pod"
 k -n "$NS" delete pod "$gpod" --wait=true >>"$LOG" 2>&1 || die "delete the gateway Pod"
 k -n "$ens" delete pod "$epod" --wait=true >>"$LOG" 2>&1 || die "delete the engine Pod"
 for p in "$NS/$gpod" "$ens/$epod"; do
