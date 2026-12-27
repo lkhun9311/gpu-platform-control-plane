@@ -675,7 +675,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The root span is opened before anything else so every step below is its child.
 	rs, w := s.startRequestSpan(w, r)
 	defer rs.finish()
-	ctx, span := rs.ctx, rs.span
+	span := rs.span
 	tr, w := s.startTrace(w)
 	defer tr.finish()
 	ut, w := s.startUsage(w)
@@ -707,7 +707,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	ut.traceOf(span.SpanContext())
 	rl := s.startRequestLog(rs, ut, cw, rid)
 	defer rl.finish()
-	ctx = rs.ctx
+	ctx := rs.ctx
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)

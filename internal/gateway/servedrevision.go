@@ -105,7 +105,7 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 	if rid == "" {
 		rid = newRequestID()
 	}
-	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues(LogRequestID, boundID(rid)))
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("request_id", boundID(rid)))
 	tenant, ok, err := s.resolveTenant(ctx, r)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot read the api-keys secret")
@@ -117,7 +117,7 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "a valid API key is required")
 		return
 	}
-	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues(LogTenant, tenant))
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("tenant", tenant))
 	policy, err := s.policyForTenant(ctx, tenant)
 	if errors.Is(err, ErrNoPolicy) {
 		writeJSONError(w, http.StatusForbidden, http.StatusText(http.StatusForbidden))

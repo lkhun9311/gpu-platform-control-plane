@@ -299,13 +299,14 @@ func cause(h Handling, logs Source) string {
 }
 
 func describe(l logLine) string {
-	out := l["_msg"]
+	var out strings.Builder
+	out.WriteString(l["_msg"])
 	for _, k := range []string{"status", "cut_short", "reason", "model", "backend", "duration_ms", "error", "pod"} {
 		if l[k] != "" {
-			out += " " + k + "=" + l[k]
+			out.WriteString(" " + k + "=" + l[k])
 		}
 	}
-	return out
+	return out.String()
 }
 
 func (s Sources) trace(ctx context.Context, ids map[string]bool, r *Report) Source {
@@ -340,13 +341,14 @@ func (s Sources) trace(ctx context.Context, ids map[string]bool, r *Report) Sour
 		for _, d := range a.Data {
 			for _, sp := range d.Spans {
 				held = true
-				text := fmt.Sprintf("%s took %dms", sp.OperationName, sp.Duration/1000)
+				var text strings.Builder
+				_, _ = fmt.Fprintf(&text, "%s took %dms", sp.OperationName, sp.Duration/1000)
 				for _, t := range sp.Tags {
 					if t.Key == "error" || t.Key == "gateway.cut_short" || t.Key == "http.response.status_code" {
-						text += fmt.Sprintf(" %s=%v", t.Key, t.Value)
+						_, _ = fmt.Fprintf(&text, " %s=%v", t.Key, t.Value)
 					}
 				}
-				r.Timeline = append(r.Timeline, Event{time.UnixMicro(sp.StartTime).UTC(), "trace", "", text})
+				r.Timeline = append(r.Timeline, Event{time.UnixMicro(sp.StartTime).UTC(), "trace", "", text.String()})
 			}
 		}
 	}

@@ -488,7 +488,7 @@ func (s *Server) confirmPick(ctx context.Context, b *BackendRef, p *pick) error 
 }
 
 // refusePick answers a request its picker placed nowhere.
-func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, model, rid string, err error) {
+func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, model string, err error) {
 	pe, ok := errors.AsType[*pickError](err)
 	if !ok {
 		// The client left while the picker was being asked; nothing reads this answer.
@@ -547,7 +547,7 @@ func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http
 	for range placeRounds {
 		pl, err := s.place(rs.ctx, r, g)
 		if err != nil {
-			s.refusePick(rs.ctx, w, tenant, model, rid, err)
+			s.refusePick(rs.ctx, w, tenant, model, err)
 			return placement{}, noLease{}, false
 		}
 		lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, rid)
@@ -562,7 +562,7 @@ func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http
 		lease.Release()
 		pl.abandon()
 	}
-	s.refusePick(rs.ctx, w, tenant, model, rid, &pickError{status: http.StatusServiceUnavailable, code: codePickInvalid,
+	s.refusePick(rs.ctx, w, tenant, model, &pickError{status: http.StatusServiceUnavailable, code: codePickInvalid,
 		msg: "the engines of this deployment kept changing while the request was being placed"})
 	return placement{}, noLease{}, false
 }

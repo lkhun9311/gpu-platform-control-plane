@@ -88,9 +88,9 @@ func (s *Server) startRequestLog(rs *requestSpan, ut *usageTrace, status *codeWr
 	if sc := rs.span.SpanContext(); sc.HasTraceID() && sc.IsSampled() {
 		l.traceID = sc.TraceID().String()
 	}
-	kv := []any{LogRequestID, l.requestID, LogEntryID, l.entryID}
+	kv := []any{"request_id", l.requestID, "entry_id", l.entryID}
 	if l.traceID != "" {
-		kv = append(kv, LogTraceID, l.traceID)
+		kv = append(kv, "trace_id", l.traceID)
 	}
 	rs.ctx = log.IntoContext(rs.ctx, log.FromContext(rs.ctx).WithValues(kv...))
 	return l
@@ -100,7 +100,7 @@ func (s *Server) startRequestLog(rs *requestSpan, ut *usageTrace, status *codeWr
 // It returns the context whose logger names the tenant from here on.
 func (l *requestLog) accepted(tenant string) context.Context {
 	l.tenant = tenant
-	l.rs.ctx = log.IntoContext(l.rs.ctx, log.FromContext(l.rs.ctx).WithValues(LogTenant, tenant))
+	l.rs.ctx = log.IntoContext(l.rs.ctx, log.FromContext(l.rs.ctx).WithValues("tenant", tenant))
 	l.write(LogAccepted)
 	return l.rs.ctx
 }
@@ -142,7 +142,8 @@ func (l *requestLog) write(msg string, attrs ...slog.Attr) {
 	if l.out == nil {
 		return
 	}
-	ids := []slog.Attr{slog.String(LogRequestID, l.requestID), slog.String(LogEntryID, l.entryID),
-		slog.String(LogTraceID, l.traceID), slog.String(LogTenant, l.tenant)}
-	l.out.LogAttrs(context.Background(), slog.LevelInfo, msg, append(ids, attrs...)...)
+	all := make([]slog.Attr, 0, 4+len(attrs))
+	all = append(all, slog.String(LogRequestID, l.requestID), slog.String(LogEntryID, l.entryID),
+		slog.String(LogTraceID, l.traceID), slog.String(LogTenant, l.tenant))
+	l.out.LogAttrs(context.Background(), slog.LevelInfo, msg, append(all, attrs...)...)
 }

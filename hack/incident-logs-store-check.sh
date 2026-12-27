@@ -38,7 +38,7 @@ put sys_gateway-1_0a1b2c3d-0000-4000-8000-000000000001/gateway \
   "{\"ts\":\"x\",\"level\":\"error\",\"msg\":\"failed with Bearer PLANTED-CREDENTIAL\",\"error\":\"key gpk_PLANTED-CREDENTIAL\",\"stacktrace\":\"PLANTED-PROMPT\",\"messages\":[{\"content\":\"PLANTED-PROMPT\"}],$IDS}" \
   "panic: PLANTED-PROMPT" \
   "{\"ts\":\"x\",\"level\":\"info\",\"msg\":\"request finished\",\"status\":200,\"forwarded\":true,\"cut_short\":\"upstream\",\"service\":\"forged\",$IDS}"
-put serving_llm-1_0a1b2c3d-0000-4000-8000-000000000001/engine \
+put serving_llm-1_0a1b2c3d-0000-4000-8000-000000000001/server \
   "INFO Received request r1: prompt: 'PLANTED-PROMPT', params: ..." \
   "INFO generated PLANTED-ANSWER" \
   "INFO Shutting down PLANTED-ANSWER"
