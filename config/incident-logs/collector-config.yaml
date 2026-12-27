@@ -1,0 +1,70 @@
+# Reads container logs, keeps an allow-list of fields, masks what looks like a credential, and writes to the store.
+#
+# The rule for content is to keep what is known safe, not to delete what is known bad: a field or a line nobody listed is
+# dropped, so a new log statement cannot start storing prompts.
+extensions:
+  file_storage:
+    directory: /state
+receivers:
+  filelog:
+    include:
+      - /var/log/pods/*_gateway-*/gateway/*.log
+      - /var/log/pods/*_*controller-manager-*/manager/*.log
+      - /var/log/pods/*_control-api-*/*/*.log
+      - /var/log/pods/*_billing-*/*/*.log
+      - /var/log/pods/*/engine/*.log
+    exclude:
+      - /var/log/pods/*postgres*/*/*.log
+    # From the beginning, because a Pod may have written its last line before its file was found.
+    start_at: beginning
+    include_file_path: true
+    # Short, because a deleted Pod's file goes with it: a file that was opened is read to its end, one never seen is lost.
+    poll_interval: 200ms
+    storage: file_storage
+    operators:
+      - type: container
+processors:
+  memory_limiter: {check_interval: 1s, limit_mib: 200, spike_limit_mib: 50}
+  transform:
+    # A line that cannot be transformed must not pass as it is; the filter below drops what was not marked.
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["raw"], body)
+          - set(body, "a line that is not JSON was withheld")
+          # Merged before the names below, so a line cannot claim to come from another service.
+          - merge_maps(attributes, ParseJSON(attributes["raw"]), "upsert") where IsMatch(attributes["raw"], "^\\{.*\\}$")
+          - set(attributes["service"], resource.attributes["k8s.container.name"])
+          - set(attributes["pod"], resource.attributes["k8s.pod.name"])
+          - set(attributes["namespace"], resource.attributes["k8s.namespace.name"])
+          - set(body, attributes["msg"]) where attributes["msg"] != nil
+          # An engine writes plain text and may print a prompt, so only its lifecycle is kept, in this file's own words.
+          - set(attributes["level"], "lifecycle") where attributes["msg"] == nil and IsMatch(attributes["raw"], "(?i)(shutting down|application startup complete|started server process|out of memory|EngineDeadError)")
+          - set(body, "the process started, stopped or died") where attributes["msg"] == nil and attributes["level"] == "lifecycle"
+          - keep_keys(attributes, ["service", "pod", "namespace", "level", "request_id", "trace_id", "tenant", "entry_id", "status", "forwarded", "cut_short", "reason", "model", "backend", "duration_ms", "error", "code"])
+          - set(attributes["withheld"], "false")
+          - replace_pattern(body, "(?i)bearer\\s+\\S+|gpk_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "[masked]")
+          - replace_all_patterns(attributes, "value", "(?i)bearer\\s+\\S+|gpk_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "[masked]")
+  # Fails closed: a record that did not reach the end of the statements above still has its raw line.
+  filter:
+    error_mode: propagate
+    logs:
+      log_record:
+        - attributes["raw"] != nil or attributes["withheld"] == nil
+  batch: {timeout: 500ms}
+exporters:
+  otlphttp:
+    logs_endpoint: http://log-store:9428/insert/opentelemetry/v1/logs
+    headers:
+      VL-Stream-Fields: service,namespace
+    retry_on_failure: {max_elapsed_time: 0s}
+service:
+  extensions: [file_storage]
+  telemetry:
+    metrics: {level: none}
+  pipelines:
+    logs:
+      receivers: [filelog]
+      processors: [memory_limiter, transform, filter, batch]
+      exporters: [otlphttp]

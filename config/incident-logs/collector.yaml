@@ -1,0 +1,50 @@
+# One collector per node, reading the container log files the kubelet keeps there.
+#
+# It has no Role and no token: the namespace, Pod and container come from the file's path, not from the API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-collector
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-collector
+spec:
+  selector:
+    matchLabels: {app: log-collector}
+  template:
+    metadata:
+      labels: {app: log-collector}
+    spec:
+      serviceAccountName: log-collector
+      automountServiceAccountToken: false
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector-k8s
+          args: ["--config=/conf/config.yaml"]
+          securityContext:
+            # The log files belong to root and are readable by nobody else, so root is needed, with no capability.
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: conf, mountPath: /conf, readOnly: true}
+            - {name: pods, mountPath: /var/log/pods, readOnly: true}
+            - {name: state, mountPath: /state}
+      volumes:
+        - name: conf
+          configMap: {name: log-collector}
+        - name: pods
+          hostPath: {path: /var/log/pods, type: Directory}
+        # Offsets, so a container restart goes on where it was; a new Pod reads the files again, and the command drops the
+        # repeats, because a line stored twice is better than one never stored.
+        - name: state
+          emptyDir: {sizeLimit: 64Mi}

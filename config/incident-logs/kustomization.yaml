@@ -1,0 +1,24 @@
+# Container logs that outlive their Pods, for explaining a failed request (issue #1132).
+#
+# Off by default: nothing includes this directory, and it is applied by hand with `kubectl apply -k config/incident-logs`.
+# The gateway writes its request lines only with --request-log and --zap-devel=false, and the JVM services write JSON only
+# with LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash; hack/incident-kind.sh sets all three.
+# Design of record: docs/superpowers/specs/2026-12-27-incident-reconstruction-design.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: incident-logs
+resources:
+  - namespace.yaml
+  - store.yaml
+  - collector.yaml
+  - network-policy.yaml
+configMapGenerator:
+  - name: log-collector
+    files: [config.yaml=collector-config.yaml]
+images:
+  - name: otel/opentelemetry-collector-k8s
+    # 0.140.0, the version config/tracing-kind runs; this distribution has the file receiver and the core one does not.
+    digest: sha256:c49e88791be4d24dcd04d5d804e314d6339987b8783292bc055f4e3d2b3a07ba
+  - name: victoriametrics/victoria-logs
+    # v1.56.0
+    digest: sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673

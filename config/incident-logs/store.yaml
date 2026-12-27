@@ -1,0 +1,67 @@
+# One VictoriaLogs replica on one volume.
+# Losing the volume loses the logs, and platformctl incident then reports the source as empty.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-store
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-store
+spec:
+  selector: {app: log-store}
+  ports:
+    - {name: http, port: 9428, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: log-store
+spec:
+  serviceName: log-store
+  replicas: 1
+  selector:
+    matchLabels: {app: log-store}
+  template:
+    metadata:
+      labels: {app: log-store}
+    spec:
+      serviceAccountName: log-store
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: store
+          image: victoriametrics/victoria-logs
+          args:
+            - -storageDataPath=/data
+            # Whichever comes first, and the byte bound leaves room on the volume for merges.
+            - -retentionPeriod=7d
+            - -retention.maxDiskSpaceUsageBytes=2GiB
+            - -httpListenAddr=:9428
+          ports:
+            - {name: http, containerPort: 9428}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 3Gi}

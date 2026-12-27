@@ -63,6 +63,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "incident" {
+		if err := explainIncident(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "platformctl: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) < 3 {
 		usage()
 		os.Exit(2)
@@ -111,7 +118,7 @@ func usage() {
 
 -ledger has no default on purpose: a default would create or read a database nobody named.
 
-`+usageCommandsHelp)
+`+usageCommandsHelp+"\n"+incidentHelp)
 }
 
 // project reads the cluster and records what it finds.

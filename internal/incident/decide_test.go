@@ -1,0 +1,98 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+package incident
+
+import (
+	"testing"
+)
+
+var up = Source{State: Answered}
+
+func down(r string) Source { return Source{State: Missing, Reason: r} }
+
+// free is a cut request the engine never counted, settled at zero: the one verdict every missing source must undo.
+func free() Evidence {
+	return Evidence{Logs: up, Usage: up, Handlings: []Handling{{
+		EntryID: "e1", Tenant: "team-a", Finish: &Finish{Status: 502, Forwarded: true},
+		Row: &Row{EntryID: "e1", Outcome: "failed"}, Billing: up,
+		Invoice: &Invoice{Status: "RECONCILED", Final: true}, Line: &Line{Outcome: "failed", AmountUSDExact: "0.000000000000"},
+	}}}
+}
+
+func paid() Evidence {
+	ev := free()
+	ev.Handlings[0].Row.OutputTokens, ev.Handlings[0].Line.OutputTokens = 7, 7
+	ev.Handlings[0].Line.AmountUSDExact = "0.000004200000"
+	return ev
+}
+
+func refusedEarly() Evidence {
+	return Evidence{Logs: up, Usage: Source{State: Empty}, Handlings: []Handling{{EntryID: "e1", Finish: &Finish{Status: 401}}}}
+}
+
+// TestDecide takes each source away in turn and breaks each rule in turn.
+// Every row is held by one case or condition of Decide, decideOne or decideLine.
+func TestDecide(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ev   func() Evidence
+		edit func(*Evidence)
+		want Verdict
+	}{
+		{"free, every source present", free, func(*Evidence) {}, NotCharged},
+		{"free, logs missing", free, func(e *Evidence) { e.Logs = down("x") }, Unknown},
+		{"free, logs empty", free, func(e *Evidence) { e.Logs = Source{State: Empty} }, Unknown},
+		{"free, usage missing", free, func(e *Evidence) { e.Usage = down("x"); e.Handlings[0].Row = nil }, Unknown},
+		{"free, usage missing with a row kept", free, func(e *Evidence) { e.Usage = down("x") }, Unknown},
+		{"free, row absent", free, func(e *Evidence) { e.Usage = Source{State: Empty}; e.Handlings[0].Row = nil }, Unknown},
+		{"free, billing missing", free, func(e *Evidence) {
+			h := &e.Handlings[0]
+			h.Billing, h.Invoice, h.Line = down("x"), nil, nil
+		}, Unknown},
+		{"free, invoice open", free, func(e *Evidence) { e.Handlings[0].Invoice.Final = false }, Unknown},
+		{"free, no invoice yet", free, func(e *Evidence) { e.Handlings[0].Invoice, e.Handlings[0].Line = nil, nil }, Unknown},
+		{"free, final invoice without the line", free, func(e *Evidence) { e.Handlings[0].Line = nil }, Unknown},
+		{"free, tokens disagree", free, func(e *Evidence) { e.Handlings[0].Row.OutputTokens = 9 }, Unknown},
+		{"free, input tokens disagree", free, func(e *Evidence) { e.Handlings[0].Row.InputTokens = 9 }, Unknown},
+		{"free, amount unreadable", free, func(e *Evidence) { e.Handlings[0].Line.AmountUSDExact = "" }, Unknown},
+		{"free, amount negative", free, func(e *Evidence) { e.Handlings[0].Line.AmountUSDExact = "-1" }, Unknown},
+		{"free, more handlings than sent", free, func(e *Evidence) { e.Truncated = true }, Unknown},
+		{"free beside a killed handling", free, func(e *Evidence) {
+			e.Handlings = append(e.Handlings, Handling{EntryID: "e2", Tenant: "team-a"})
+		}, Unknown},
+		{"paid", paid, func(*Evidence) {}, Charged},
+		{"paid, logs missing", paid, func(e *Evidence) { e.Logs = down("x") }, Charged},
+		{"paid, usage missing", paid, func(e *Evidence) { e.Usage = down("x"); e.Handlings[0].Row = nil }, Charged},
+		{"paid, invoice open", paid, func(e *Evidence) { e.Handlings[0].Invoice.Final = false }, Unknown},
+		{"paid beside a killed handling", paid, func(e *Evidence) {
+			e.Handlings = append(e.Handlings, Handling{EntryID: "e2", Tenant: "team-a"})
+		}, Charged},
+		{"refused before a tenant", refusedEarly, func(*Evidence) {}, NotCharged},
+		{"refused before a tenant, usage missing", refusedEarly, func(e *Evidence) { e.Usage = down("x") }, Unknown},
+		{"no tenant but a backend was asked", refusedEarly, func(e *Evidence) { e.Handlings[0].Finish.Forwarded = true }, Unknown},
+		{"no tenant and no finish line", refusedEarly, func(e *Evidence) { e.Handlings[0].Finish = nil }, Unknown},
+		{"a tenant and no row", refusedEarly, func(e *Evidence) { e.Handlings[0].Tenant = "team-a" }, Unknown},
+		{"nothing known", func() Evidence { return Evidence{Logs: Source{State: Empty}, Usage: Source{State: Empty}} }, func(*Evidence) {}, Unknown},
+		{"nothing known, logs answered", func() Evidence { return Evidence{Logs: up, Usage: up} }, func(*Evidence) {}, Unknown},
+	} {
+		ev := c.ev()
+		c.edit(&ev)
+		got, each := Decide(ev)
+		if got.Verdict != c.want || got.Why == "" || len(each) != len(ev.Handlings) {
+			t.Errorf("%s: got %+v, want %q", c.name, got, c.want)
+		}
+	}
+}
