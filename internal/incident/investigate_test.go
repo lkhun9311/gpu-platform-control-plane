@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
@@ -139,8 +140,11 @@ func (f fixture) serve(t *testing.T) Sources {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	e := Endpoint{URL: srv.URL}
-	return Sources{Logs: e, Traces: e, Usage: e, Billing: e, GatewayNamespace: "platform"}
+	return Sources{Logs: e, Traces: e, Usage: e, Billing: e, GatewayNamespace: "platform", Now: func() time.Time { return askedAt }}
 }
+
+// askedAt is when the question is asked, one pull after the ledger's source was read last.
+var askedAt = time.Date(2026, 12, 27, 1, 0, 5, 0, time.UTC)
 
 func stores(t *testing.T) Sources { return oneCut().serve(t) }
 
@@ -347,6 +351,43 @@ func TestInvestigateNeedsTheGatewaysLineForALongID(t *testing.T) {
 			if r := Investigate(context.Background(), f.serve(t), Ask{RequestID: c.id}); r.Verdict != want {
 				t.Errorf("%s, logged %t: %q, want %q\n%s", c.name, logged, r.Verdict, want, r.Text())
 			}
+		}
+	}
+}
+
+// TestInvestigateCannotRuleOutALaterRetry holds a retry of the same ID that another gateway served and whose lines were
+// lost: only a ledger read up to the question shows there was none.
+//
+// Mutations that turn a case red: hold the mark against the known handling's end alone; ask it of one entry too.
+func TestInvestigateCannotRuleOutALaterRetry(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		asked time.Time
+		ask   Ask
+		want  Verdict
+	}{
+		{"read up to now", askedAt, Ask{}, NotCharged},
+		{"read last an hour ago", askedAt.Add(time.Hour), Ask{}, Unknown},
+		{"the same, asked for the tenant", askedAt.Add(time.Hour), Ask{Tenant: "team-a"}, Unknown},
+		{"the same, asked for one entry", askedAt.Add(time.Hour), Ask{EntryID: "e1"}, NotCharged},
+	} {
+		s := oneCut().serve(t)
+		s.Now = func() time.Time { return c.asked }
+		if r := ask(s, c.ask); r.Verdict != c.want {
+			t.Errorf("%s: %q, want %q\n%s", c.name, r.Verdict, c.want, r.Text())
+		}
+	}
+}
+
+// TestInvestigateDoesNotVouchForRowsUnderAnOldID holds an ID that is stored as a hash now and was not before.
+//
+// Mutation that turns this red: leave the older form out of what was not seen.
+func TestInvestigateDoesNotVouchForRowsUnderAnOldID(t *testing.T) {
+	for id, want := range map[string]Verdict{"r1": NotCharged, "sha256:x": Unknown, strings.Repeat("r", usage.MaxIDBytes+1): Unknown} {
+		f := oneCut()
+		f.lines = strings.ReplaceAll(f.lines, `"r1"`, strconv.Quote(gateway.StoredRequestID(id)))
+		if r := Investigate(context.Background(), f.serve(t), Ask{RequestID: id}); r.Verdict != want {
+			t.Errorf("%.12s: %q, want %q\n%s", id, r.Verdict, want, r.Text())
 		}
 	}
 }

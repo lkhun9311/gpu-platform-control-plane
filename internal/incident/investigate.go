@@ -48,6 +48,15 @@ type Sources struct {
 	Client                       *http.Client
 	// GatewayNamespace is where the gateway runs; a line from anywhere else is no evidence of a handling.
 	GatewayNamespace string
+	// Now is the clock the sources' marks are held against, and nil is the wall clock.
+	Now func() time.Time
+}
+
+func (s Sources) now() time.Time {
+	if s.Now == nil {
+		return time.Now()
+	}
+	return s.Now()
 }
 
 // Ask is the question: a request ID, which only finds candidates, and what narrows them to one tenant or one handling.
@@ -89,6 +98,10 @@ const (
 	// around is how far before and after the request its neighbours' lines are read, to show an engine or a pull that
 	// failed then.
 	around = time.Minute
+
+	// behind is how long before the question a source of the ledger may have been read last.
+	// It is several times the control API's pull interval, so a source that is still read is never behind.
+	behind = time.Minute
 	// aroundIt names those lines among the sources.
 	aroundIt = "logs around it"
 )
@@ -339,6 +352,20 @@ func (s Sources) ledger(ctx context.Context, a Ask, r *Report) (usageAnswer, err
 	return u, err
 }
 
+// unread names the sources that were last read well before the question was asked.
+//
+// A retry can carry the same request ID to another gateway long after the handlings that are known, and its lines can be
+// lost, so then only a ledger that is read up to now shows that there was none.
+func (u usageAnswer) unread(asked time.Time) []string {
+	var out []string
+	for _, src := range u.Sources {
+		if src.CaughtUpAt == nil || src.CaughtUpAt.Before(asked.Add(-behind)) {
+			out = append(out, fmt.Sprintf("the ledger's source %q was not read up to now, so a later handling of the same request ID can be missing; -entry-id asks for one", src.Source))
+		}
+	}
+	return out
+}
+
 // gaps names the spans over the request that a source of the ledger cannot vouch for.
 func (u usageAnswer) gaps(from, to time.Time) []string {
 	var out []string
@@ -360,8 +387,15 @@ func (u usageAnswer) gaps(from, to time.Time) []string {
 func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	r := Report{RequestID: a.RequestID, Tenant: a.Tenant, EntryID: a.EntryID, Sources: map[string]Source{}}
 
+	asked := s.now()
 	// The ledger is read first, because its rows say which other lines the question needs.
 	u, usageErr := s.ledger(ctx, a, &r)
+	if a.EntryID == "" {
+		r.LeftOut = append(r.LeftOut, u.unread(asked)...)
+	}
+	if gateway.LedgerRequestID(a.RequestID) != a.RequestID {
+		r.LeftOut = append(r.LeftOut, "a gateway before IDs were hashed stored such a request ID in another form, and those rows were not asked for")
+	}
 	lines, sent, logsErr := s.lines(ctx, a.lineQuery(u.Entries), mostLines)
 	if sent >= mostLines {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the log store sent its limit of %d lines, so it can hold more", mostLines))
@@ -384,14 +418,14 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	logged, recorded := false, false
 	for _, l := range lines {
 		id := l[gateway.LogEntryID]
-		asked := slices.Contains(f.order, id)
-		if s.gatewayWrote(l) && asked {
+		about := slices.Contains(f.order, id)
+		if s.gatewayWrote(l) && about {
 			logged = true
 			seen(l.at())
 			traces[l[gateway.LogTraceID]] = true
 		}
 		// Another tenant's lines are not part of a narrowed answer.
-		if asked || !narrowed {
+		if about || !narrowed {
 			r.Timeline = append(r.Timeline, Event{l.at(), "log " + strconv.Quote(l["service"]), id, describe(l)})
 		}
 	}
