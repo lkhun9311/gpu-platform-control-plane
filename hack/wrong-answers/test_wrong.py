@@ -564,6 +564,15 @@ class Cut(CellCase):
         del c.long[0]["asked"]
         self.says(c, "no result", "asked for")
 
+    def test_only_the_engines_own_count_says_a_stream_is_whole(self):
+        c = Cell("cut")
+        c.long[4].update(usage=2000, events=3000)
+        self.says(c, "refuted", "stayed was cut")
+        for i in (0, 4):
+            c = Cell("cut")
+            c.long[i].update(usage=None, events=3000)
+            self.says(c, "no result", "no token count")
+
     def test_one_end_mark_without_a_count_is_no_result(self):
         for mark in ({"done": True}, {"finish": "length"}):
             c = Cell("cut")

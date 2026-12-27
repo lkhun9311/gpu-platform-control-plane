@@ -10,7 +10,7 @@ The Pod keeps running for a diagnosis, and its GPU stays taken until somebody de
 
 Only a replica with `differs` is ever touched: one that matches, or that nobody could judge, is left alone.
 Nothing is taken out while no replica of the release answers, because clients would then get no answer in place of a wrong one.
-At least one of them must also be Ready behind the Service at the moment of the removal, and not only in the message.
+At least one of them must also be Ready and among the Service's endpoints at the moment of the removal, and not only in the message.
 It stops after MOST replicas for each generation of the release, because more wrong ones than that are for a person to judge.
 The ledger is where they are counted, so that a step that is started again goes on counting; one that cannot be read stops it.
 Before each removal the API server is asked, as a dry run, for a change that the policy forbids, and nothing is done unless the policy refuses it.
@@ -90,6 +90,12 @@ class Kubectl:
     def get(self, pod):
         return json.loads(self._run("get", "pod", pod, "-o", "json", "--ignore-not-found") or "{}")
 
+    def behind(self, service):
+        """The UIDs of the Pods the Service sends new connections to; an endpoint without a word on Ready is ready, as the API defines it."""
+        slices = json.loads(self._run("get", "endpointslices.discovery.k8s.io", "-l", f"kubernetes.io/service-name={service}", "-o", "json"))["items"]
+        return {e["targetRef"].get("uid") for s in slices for e in s.get("endpoints") or []
+                if e.get("targetRef") and (e.get("conditions") or {}).get("ready") is not False}
+
     def patch(self, pod, ops, dry_run=False):
         self._run("patch", "pod", pod, "--type=json", "-p", json.dumps(ops), *(["--dry-run=server"] if dry_run else []))
 
@@ -133,6 +139,7 @@ def check(kube, name_of_pod, name):
         why = unguarded(kube, name_of_pod)
         if why:
             return why
+        kube.behind(name)
         kube.patch(name_of_pod, patch(kube.get(name_of_pod), name), dry_run=True)
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         return f"{type(e).__name__}: {e}"
@@ -158,7 +165,9 @@ def contain(kube, replica, right, name, act, ledger):
                 return no
             if not act:
                 return "would-remove", replica.get("reason", "")
-            if not any(serves(kube.get(r["pod"]), r["podUid"], name) for r in right):
+            # The Pod can still say Ready when the Service has already dropped it, so both are asked.
+            behind = kube.behind(name)
+            if not any(r["podUid"] in behind and serves(kube.get(r["pod"]), r["podUid"], name) for r in right):
                 return "stopped", "no replica of the release is Ready behind the Service now, and the last one that answers stays"
             why = unguarded(kube, replica["pod"])
             if why:

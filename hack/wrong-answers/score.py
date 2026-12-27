@@ -460,15 +460,16 @@ def judge_nostart(c, answers):
 
 
 def complete(r):
-    """Whether every token that was asked for arrived, by the engine's own running count or, without one, by the pieces of text.
+    """Whether every token that was asked for arrived, by the engine's own running count.
 
     The end marks are what the study puts in question, so they are not asked.
     """
-    if need(r.get("asked"), "how many tokens a stream asked for") <= max(r.get("usage") or 0, r.get("events") or 0):
-        return True
-    # One piece of text can hold several tokens, so too few pieces alone do not show that a stream with an end mark was cut.
-    if r.get("usage") is None and (r["done"] or r["finish"]):
-        raise NoResult("a stream with an end mark carries no token count, so nobody can say whether it was whole")
+    asked = need(r.get("asked"), "how many tokens a stream asked for")
+    if r.get("usage") is not None:
+        return r["usage"] >= asked
+    # Pieces of text are no count of tokens, so without the engine's own only a stream that plainly stopped short is known to be cut.
+    if r["done"] or r["finish"] or (r.get("events") or 0) >= asked:
+        raise NoResult("a stream that may have ended by itself carries no token count, so nobody can say whether it was whole")
     return False
 
 

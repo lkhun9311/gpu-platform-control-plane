@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -134,6 +135,13 @@ var _ = Describe("the right to take a replica out of its Service", Ordered, func
 		account := &corev1.ServiceAccount{}
 		account.Name, account.Namespace = "default", "control-api"
 		Expect(admin.SubResource("token").Create(ctx, account, &authenticationv1.TokenRequest{})).To(Succeed())
+	})
+	It("lists the endpoints of its own namespace alone and changes none", func() {
+		Expect(containment.List(ctx, &discoveryv1.EndpointSliceList{}, client.InNamespace(ns))).To(Succeed())
+		Expect(containment.List(ctx, &discoveryv1.EndpointSliceList{}, client.InNamespace("other"))).To(Satisfy(apierrors.IsForbidden))
+		slice := &discoveryv1.EndpointSlice{AddressType: discoveryv1.AddressTypeIPv4}
+		slice.Name, slice.Namespace = "chat-x", ns
+		Expect(containment.Create(ctx, slice)).To(Satisfy(apierrors.IsForbidden))
 	})
 	It("reaches no other namespace and no other verb", func() {
 		Expect(patch("other", labels(out()))).To(Satisfy(apierrors.IsForbidden))

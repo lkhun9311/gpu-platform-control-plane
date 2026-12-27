@@ -151,10 +151,10 @@ With it, a replica the check found to serve something else is taken out: the lab
 - It goes by the new field `ServedReplica.differs`, because `matches` is also false for a replica nobody could judge.
 - It never touches a replica of the release, one nobody could judge, one that is being deleted, or another Pod under the same name.
 - It takes nothing out while no replica of the release answers, because clients would then get no answer in place of a wrong one.
-  At least one has to be Ready behind the Service at that moment, and not only in the check's message.
+  At least one has to be Ready and among the Service's endpoints at that moment, and not only in the check's message.
 - It stops after two replicas for each generation of a release, says why, and goes on counting when it is started again.
 - Before each removal it asks for a forbidden change as a dry run, and does nothing unless the admission policy refuses it.
-- Its identity may read and patch Pods in one namespace, and the policy holds the patch to that one label and its record, on engine Pods that the operator rendered.
+- Its identity may read and patch Pods and list EndpointSlices in one namespace, and the policy holds the patch to that one label and its record, on engine Pods that the operator rendered.
   It works only with a token of at most 15 minutes, and the runner gives it one of ten for each stream.
 - `hack/model-release/install-containment.sh` installs the policy first and gives the right only after the API server was seen to refuse by it; nothing else installs either (`config/release-containment`).
 - An alert, `EngineTakenOutOfService`, is raised for as long as a Pod carries the record of a removal; the study's cluster has no Prometheus, so it is not exercised there.
@@ -205,7 +205,7 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 - The control API said nothing about the release; that is silence and not a missed detection.
 - In `nostart`, no candidate was seen to fail, or one became Ready.
 - In `cut`, no stream was cut, a stream had no first token before the end of its replica, or it carries no completion ID.
-- In `cut`, a stream carries an end mark and no token count.
+- In `cut`, a stream without a token count carries an end mark, or as many pieces of text as the tokens it asked for.
 
 Whether a stream was cut is read from the engine's running token count against the 3,000 tokens it asked for, and never from its end marks, which are what the cell puts in question.
 The share of wrong answers is of the answers, and a failed request is none.

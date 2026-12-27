@@ -31,11 +31,15 @@ class Kube:
         self.pods = {n: {"metadata": {"name": n, "uid": "u-" + n, "resourceVersion": "1",
                                       "labels": {contain.INSTANCE: "chat", "app.kubernetes.io/name": "inferencedeployment"}},
                          "status": {"conditions": [{"type": "Ready", "status": "True"}]}} for n in names}
-        self.patched, self.fail = [], 0
+        self.patched, self.fail, self.dropped = [], 0, set()
         self.probe = "ValidatingAdmissionPolicy 'release-containment' with binding 'release-containment' denied request"
 
     def get(self, pod):
         return json.loads(json.dumps(self.pods.get(pod, {})))
+
+    def behind(self, service):
+        assert service == "chat"
+        return {p["metadata"]["uid"] for n, p in self.pods.items() if n not in self.dropped}
 
     def patch(self, pod, ops, dry_run=False):
         if contain.INSTANCE.replace("/", "~1") not in json.dumps(ops):
@@ -170,6 +174,23 @@ class Contain(unittest.TestCase):
             self.path = spoiled
             self.assertEqual(self.run_on(message(RIGHT, WRONG)), 1)
             self.assertEqual((self.kube.patched, self.said[0]["action"]), ([], "failed"))
+
+    def test_a_right_replica_the_service_has_dropped_does_not_count_though_its_pod_says_ready(self):
+        kube = Kube("right", "wrong")
+        kube.dropped = {"right"}
+        self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
+        self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"))
+
+    def test_the_endpoints_are_read_from_every_slice_by_uid(self):
+        def end(uid, **conditions):
+            return {"targetRef": {"kind": "Pod", "uid": uid}, "conditions": conditions}
+        slices = {"items": [{"endpoints": [end("a", ready=True), end("b", ready=False), {"conditions": {"ready": True}}]},
+                            {"endpoints": None}, {"endpoints": [end("c")]}]}
+        asked = []
+        kube = contain.Kubectl([], "serve-a")
+        kube._run = lambda *a: asked.append(a) or json.dumps(slices)
+        self.assertEqual(kube.behind("chat"), {"a", "c"})
+        self.assertIn("kubernetes.io/service-name=chat", asked[0])
 
     def test_the_last_right_replica_has_to_be_serving_at_that_moment(self):
         for change in ({"metadata": {"uid": "other"}}, {"metadata": {"deletionTimestamp": "now"}}, {"metadata": {"labels": {}}},
