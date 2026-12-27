@@ -57,14 +57,21 @@ const (
 // plainRequestID is long enough for a UUID, a trace ID and a prefix with a counter, and too short for a text or a JWT.
 var plainRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
+// MaskedInLogs is what config/incident-logs/collector-config.yaml masks in every line and attribute.
+// A test holds the two equal.
+const MaskedInLogs = `(?i)bearer\s+\S+|gpk_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`
+
+var maskedInLogs = regexp.MustCompile(MaskedInLogs)
+
 // StoredRequestID is the form of a caller's X-Request-Id that goes on log lines.
 //
 // The id arrives before the caller is authenticated, so only a short plain one is kept as it is.
+// One the collector would mask is not kept either, because the stored line could not be found by it.
 // Any other is replaced by its SHA-256, which still finds the request for whoever knows the id and stores none of it.
 // A colon is not a plain character, so a kept id never looks like a hash.
 // The header itself is not changed: the caller and the engine see what was sent.
 func StoredRequestID(id string) string {
-	if plainRequestID.MatchString(id) {
+	if plainRequestID.MatchString(id) && !maskedInLogs.MatchString(id) {
 		return id
 	}
 	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(id)))

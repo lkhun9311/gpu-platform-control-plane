@@ -520,8 +520,15 @@ func cause(h Handling, logs Source) string {
 		return fmt.Sprintf("the gateway refused it with %d and asked no backend, for the reason %q", status, h.Finish.Reason)
 	case status >= 400:
 		return fmt.Sprintf("it ended with status %d", status)
-	default:
+	case h.Row == nil:
+		// The finish line has no word on it, and an engine's error or a missing end mark can follow a 200.
+		return fmt.Sprintf("it ended with status %d and was not cut short, and no ledger row says whether the answer was whole", status)
+	case h.Row.Outcome == usage.OutcomeCompleted:
 		return fmt.Sprintf("it ended with status %d and was not cut short", status)
+	case h.Row.Outcome == usage.OutcomeIncomplete:
+		return fmt.Sprintf("the engine ended the answer after status %d without finishing it", status)
+	default:
+		return fmt.Sprintf("it ended with status %d, and the ledger calls it %q", status, h.Row.Outcome)
 	}
 }
 

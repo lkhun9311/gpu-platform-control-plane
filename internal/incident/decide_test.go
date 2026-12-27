@@ -18,6 +18,8 @@ package incident
 import (
 	"strings"
 	"testing"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
 var up = Source{State: Answered}
@@ -141,7 +143,7 @@ func TestDecideNamesWhatWasMissing(t *testing.T) {
 }
 
 func TestCauseClaimsNoAnswerWithoutAStatus(t *testing.T) {
-	up := Source{State: Answered}
+
 	for _, h := range []Handling{
 		{Finish: &Finish{Forwarded: true}},
 		{Finish: &Finish{}},
@@ -151,11 +153,15 @@ func TestCauseClaimsNoAnswerWithoutAStatus(t *testing.T) {
 			t.Errorf("cause(%+v) = %q, want it to say that no status is stored", h, got)
 		}
 	}
+	ok := &Finish{Status: 200, Forwarded: true}
 	for want, h := range map[string]Handling{
+		"without finishing it":      {Finish: ok, Row: &Row{Status: 200, Outcome: usage.OutcomeIncomplete}},
+		`calls it "failed"`:         {Finish: ok, Row: &Row{Status: 200, Outcome: usage.OutcomeFailed}},
+		"no ledger row says":        {Finish: ok},
 		"cut short by":              {Finish: &Finish{Forwarded: true, CutShort: "upstream_aborted"}},
 		"refused it with 401":       {Finish: &Finish{Status: 401}},
 		"status 502":                {Finish: &Finish{Status: 502, Forwarded: true}},
-		"200 and was not cut short": {Finish: &Finish{Status: 200, Forwarded: true}},
+		"200 and was not cut short": {Row: &Row{Status: 200, Outcome: usage.OutcomeCompleted}},
 	} {
 		if got := cause(h, up); !strings.Contains(got, want) {
 			t.Errorf("cause(%+v) = %q, want %q in it", h, got, want)

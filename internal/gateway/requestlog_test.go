@@ -25,7 +25,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -221,12 +223,29 @@ var _ = Describe("the lines of one request", func() {
 
 var _ = Describe("what an unauthenticated request can store", func() {
 	// Mutation that turns this red: keep an id for being short enough, or for its characters alone.
+	It("knows every pattern the collector masks", func() {
+		b, err := os.ReadFile("../../config/incident-logs/collector-config.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		found := regexp.MustCompile(`"(\(\?i\)[^"]*)", "\[masked\]"`).FindAllStringSubmatch(string(b), -1)
+		Expect(found).To(HaveLen(2))
+		for _, m := range found {
+			Expect(strings.ReplaceAll(m[1], `\\`, `\`)).To(Equal(MaskedInLogs))
+		}
+	})
+
 	It("keeps a short plain id and hashes any other", func() {
 		for _, id := range []string{"req-1", "4bf92f3577b34da6a3ce929d0e0e4736", "3f2b8c1e-7d7e-4c56-9a1b-0c2d3e4f5a6b", strings.Repeat("a", 64)} {
 			Expect(StoredRequestID(id)).To(Equal(id))
 		}
 		for _, id := range []string{"", "two words", "a\nb", "a/b", "sha256:ab", "한글", strings.Repeat("a", 65), "a\xff"} {
 			Expect(StoredRequestID(id)).To(MatchRegexp("^sha256:[0-9a-f]{64}$"), id)
+		}
+		for _, id := range []string{"gpk_test", "job-GPK_1", "eyJhbGci.eyJzdWIi.c2ln"} {
+			Expect(StoredRequestID(id)).To(MatchRegexp("^sha256:[0-9a-f]{64}$"), id)
+		}
+		// These only look like one, and the collector leaves them.
+		for _, id := range []string{"gpk_", "gpk-1", "eyJhbGci"} {
+			Expect(StoredRequestID(id)).To(Equal(id))
 		}
 		Expect(StoredRequestID("two words")).NotTo(Equal(StoredRequestID("two  words")))
 	})
