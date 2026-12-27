@@ -1,0 +1,112 @@
+package io.github.lkhun9311.gpuaas.controlapi;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.logging.LoggingSystem;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * What the control API gives someone explaining one request: its ledger rows by request id, and log lines that carry
+ * the identifiers under the gateway's names and nothing a caller must keep secret.
+ *
+ * <p>Mutation that turns the lines' tests red: remove the rename block from application.yaml, or RequestIdFilter.
+ */
+@AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
+@TestPropertySource(properties = "logging.structured.format.console=logstash")
+class RequestEvidenceTest extends PostgresTest {
+
+    static final String TRACE = "0af7651916cd43dd8448eb211c80319c";
+
+    @Autowired MockMvc mvc;
+    @Autowired UsageLedger ledger;
+    private final ObjectMapper json = new ObjectMapper();
+
+    /** An earlier context of the same JVM already set the log format up, and the logging system does that only once. */
+    @BeforeAll
+    @AfterAll
+    static void forgetTheLogFormat() {
+        LoggingSystem.get(RequestEvidenceTest.class.getClassLoader()).cleanUp();
+    }
+
+    static GatewayLedger.Row row(String entry, String rid, long seq, long out) {
+        return new GatewayLedger.Row(seq, entry, rid, "team-a", "m", 200, "cut_short", "upstream", "engine_partial", 5,
+                out, 1, null, "", "2026-12-20T10:00:0" + seq + "Z", "2026-12-20T10:00:09Z", TRACE);
+    }
+
+    @Test
+    void oneRequestIdAnswersEveryHandlingWithHowCompleteTheLedgerIs() throws Exception {
+        String rid = "retry/" + UUID.randomUUID();
+        String first = UUID.randomUUID().toString();
+        String second = UUID.randomUUID().toString();
+        ledger.append("gw-evidence", "L", List.of(row(first, rid, 1, 7), row(second, rid, 2, 9)));
+        mvc.perform(get("/api/v1/usage/requests").param("requestId", rid).with(httpBasic("root", "root-pw")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(2))
+                .andExpect(jsonPath("$.entries[0].entryId").value(first))
+                .andExpect(jsonPath("$.entries[1].outputTokens").value(9))
+                .andExpect(jsonPath("$.entries[0].cutShort").value("upstream"))
+                .andExpect(jsonPath("$.entries[0].traceId").value(TRACE))
+                .andExpect(jsonPath("$.truncated").value(false))
+                .andExpect(jsonPath("$.sources").isArray());
+    }
+
+    @Test
+    void onlyAnAdministratorMayAskAcrossTenants() throws Exception {
+        for (String user : List.of("alice", "billing")) {
+            mvc.perform(get("/api/v1/usage/requests").param("requestId", "x").with(httpBasic(user, user + "-pw")))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void aConflictingRowIsLoggedUnderTheRequestsIds(CapturedOutput out) throws Exception {
+        String rid = UUID.randomUUID().toString();
+        String entry = UUID.randomUUID().toString();
+        ledger.append("gw-evidence", "L", List.of(row(entry, rid, 1, 7)));
+        ledger.append("gw-evidence", "L", List.of(row(entry, rid, 1, 8)));
+        JsonNode line = lineWith(out, rid);
+        assertThat(line.path("trace_id").asText()).isEqualTo(TRACE);
+        assertThat(line.path("tenant").asText()).isEqualTo("team-a");
+        assertThat(line.path("entry_id").asText()).isEqualTo(entry);
+        assertThat(line.path("msg").asText()).contains("disagrees");
+        assertThat(line.path("ts").asText()).isNotEmpty();
+    }
+
+    @Test
+    void aRefusedCallsLineHasItsRequestIdAndNotItsCredential(CapturedOutput out) throws Exception {
+        String rid = UUID.randomUUID().toString();
+        mvc.perform(get("/api/v1/usage/requests").param("requestId", "x").header("X-Request-Id", rid)
+                .header("Authorization", "Bearer PLANTED-CREDENTIAL-3c1d")).andExpect(status().isUnauthorized());
+        assertThat(lineWith(out, rid).path("request_id").asText()).isEqualTo(rid);
+        assertThat(out.getAll()).doesNotContain("PLANTED-CREDENTIAL-3c1d");
+    }
+
+    private JsonNode lineWith(CapturedOutput out, String text) throws Exception {
+        for (String l : out.getAll().split("\n")) {
+            if (l.startsWith("{") && l.contains(text)) {
+                return json.readTree(l);
+            }
+        }
+        throw new AssertionError("no JSON line holds " + text);
+    }
+}

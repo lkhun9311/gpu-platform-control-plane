@@ -60,3 +60,13 @@ billing:
     stale-after: ${BILLING_RUN_STALE_AFTER:40m}
     # How far back a scheduled run rates again the windows an earlier run left not final; 0 turns it off.
     retry-open-for: ${BILLING_RUN_RETRY_OPEN_FOR:7d}
+
+# Lines are JSON only when LOGGING_STRUCTURED_FORMAT_CONSOLE names a format, as config/incident-logs does.
+# The names are the gateway's, so one query finds a request in every service's lines.
+logging:
+  structured:
+    json:
+      rename:
+        "[@timestamp]": ts
+        message: msg
+        traceId: trace_id

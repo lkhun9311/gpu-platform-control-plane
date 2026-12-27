@@ -72,6 +72,18 @@ data class ModelSubtotal(val model: String, val lines: Long, val inputTokens: Lo
 /** The lines of one accuracy; null accuracy is a line that came without one. */
 data class AccuracySubtotal(val accuracy: String?, val lines: Long, val inputTokens: Long, val outputTokens: Long, val usd: BigDecimal)
 
+/** An invoice as someone asking about one entry needs it: which window, and whether it can still change. */
+data class CoveringInvoice(val from: Instant, val to: Instant, val status: ReconcileStatus, val final: Boolean)
+
+data class EntryLine(
+    val invoice: CoveringInvoice,
+    val outcome: String,
+    val accuracy: String?,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val usd: BigDecimal,
+)
+
 @Repository
 class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTemplate) {
 
@@ -259,6 +271,45 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     fun entryIds(key: InvoiceKey): List<String> =
         jdbc.sql("SELECT entry_id FROM invoice_lines WHERE tenant_id = ? AND window_from = ? AND window_to = ? ORDER BY entry_id")
             .params(key.tenant, utc(key.from), utc(key.to)).query(String::class.java).list()
+
+    /** An entry's line and the invoice it is in; an entry has one line at most, because a tenant's windows never overlap. */
+    fun lineOf(tenant: String, entryId: String): EntryLine? =
+        jdbc.sql(
+            """
+            SELECT l.window_from, l.window_to, i.status, i.final, l.outcome, l.accuracy, l.input_tokens, l.output_tokens,
+                l.input_usd + l.output_usd AS usd
+            FROM invoice_lines l JOIN invoices i USING (tenant_id, window_from, window_to)
+            WHERE l.tenant_id = ? AND l.entry_id = ?""",
+        ).params(tenant, entryId).query { rs, _ ->
+            EntryLine(
+                CoveringInvoice(
+                    rs.getObject("window_from", OffsetDateTime::class.java).toInstant(),
+                    rs.getObject("window_to", OffsetDateTime::class.java).toInstant(),
+                    ReconcileStatus.valueOf(rs.getString("status")),
+                    rs.getBoolean("final"),
+                ),
+                rs.getString("outcome"),
+                rs.getString("accuracy"),
+                rs.getLong("input_tokens"),
+                rs.getLong("output_tokens"),
+                rs.getBigDecimal("usd"),
+            )
+        }.optional().orElse(null)
+
+    /** The tenant's invoice whose window holds an instant, with or without a line for what ended then. */
+    fun covering(tenant: String, at: Instant): CoveringInvoice? =
+        jdbc.sql(
+            """
+            SELECT window_from, window_to, status, final FROM invoices
+            WHERE tenant_id = ? AND tstzrange(window_from, window_to) @> CAST(? AS timestamptz)""",
+        ).params(tenant, utc(at)).query { rs, _ ->
+            CoveringInvoice(
+                rs.getObject("window_from", OffsetDateTime::class.java).toInstant(),
+                rs.getObject("window_to", OffsetDateTime::class.java).toInstant(),
+                ReconcileStatus.valueOf(rs.getString("status")),
+                rs.getBoolean("final"),
+            )
+        }.optional().orElse(null)
 
     fun recordReconciliation(key: InvoiceKey, outcome: ReconcileStatus, billed: UsageTotals, metered: UsageTotals) {
         jdbc.sql(

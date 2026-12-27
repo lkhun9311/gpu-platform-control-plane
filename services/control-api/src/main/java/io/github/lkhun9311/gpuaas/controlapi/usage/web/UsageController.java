@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage.web;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.PullUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReconcileUsageUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.RequestUsageQuery;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery;
 import java.time.OffsetDateTime;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -20,11 +21,14 @@ public class UsageController {
     private final TenantUsageQuery usage;
     private final ReconcileUsageUseCase reconciling;
     private final PullUsageUseCase pulling;
+    private final RequestUsageQuery byRequest;
 
-    public UsageController(TenantUsageQuery usage, ReconcileUsageUseCase reconciling, PullUsageUseCase pulling) {
+    public UsageController(TenantUsageQuery usage, ReconcileUsageUseCase reconciling, PullUsageUseCase pulling,
+            RequestUsageQuery byRequest) {
         this.usage = usage;
         this.reconciling = reconciling;
         this.pulling = pulling;
+        this.byRequest = byRequest;
     }
 
     @GetMapping("/api/v1/tenants/{tenant}/usage")
@@ -33,6 +37,13 @@ public class UsageController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to) {
         return usage.usage(tenant, from, to);
+    }
+
+    /** The id is a parameter and not a path segment, because a caller may have put any character in it. */
+    @GetMapping("/api/v1/usage/requests")
+    @PreAuthorize("@access.isAdmin(authentication)")
+    public RequestUsageQuery.RequestUsage request(@RequestParam String requestId) {
+        return byRequest.byRequest(requestId);
     }
 
     @PostMapping("/api/v1/usage/sources/{source}/pull")

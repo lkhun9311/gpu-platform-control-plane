@@ -61,33 +61,67 @@
       },
       "Entry" : {
         "properties" : {
-          "action" : {
+          "accuracy" : {
             "type" : "string"
           },
-          "actor" : {
+          "costUsd" : {
+            "type" : "number"
+          },
+          "cutShort" : {
             "type" : "string"
           },
-          "actorRole" : {
-            "type" : "string"
-          },
-          "at" : {
+          "endedAt" : {
             "format" : "date-time",
             "type" : "string"
           },
-          "detail" : {
+          "entryId" : {
             "type" : "string"
           },
-          "id" : {
+          "inputTokens" : {
             "format" : "int64",
             "type" : "integer"
           },
-          "targetId" : {
+          "model" : {
             "type" : "string"
           },
-          "targetType" : {
+          "outcome" : {
             "type" : "string"
           },
-          "tenantId" : {
+          "outputTokens" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "startedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "status" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "tenant" : {
+            "type" : "string"
+          },
+          "traceId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Gap" : {
+        "properties" : {
+          "from" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "to" : {
+            "format" : "date-time",
             "type" : "string"
           }
         },
@@ -221,6 +255,47 @@
           },
           "to" : {
             "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "RequestUsage" : {
+        "properties" : {
+          "entries" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Entry"
+            },
+            "type" : "array"
+          },
+          "requestId" : {
+            "type" : "string"
+          },
+          "sources" : {
+            "items" : {
+              "$ref" : "#/components/schemas/SourceState"
+            },
+            "type" : "array"
+          },
+          "truncated" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "SourceState" : {
+        "properties" : {
+          "caughtUpAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "gaps" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Gap"
+            },
+            "type" : "array"
+          },
+          "source" : {
             "type" : "string"
           }
         },
@@ -656,6 +731,32 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/Reconciliation"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "usage-controller" ]
+      }
+    },
+    "/api/v1/usage/requests" : {
+      "get" : {
+        "operationId" : "request",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "requestId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RequestUsage"
                 }
               }
             },
