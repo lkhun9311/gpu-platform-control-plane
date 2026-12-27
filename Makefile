@@ -738,7 +738,7 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gi
 	bash hack/test/check-ci-image-lookup.sh
 
 .PHONY: docs-check
-docs-check: ## Check that every name the published docs put in backticks exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.
+docs-check: ## Check that every name the published docs put in backticks and every path they link to exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.
 	@# The self-test runs FIRST, and it runs here rather than being available to run.
 	@#
 	@# The checker carries a probe that proves an absent name would be reported. It had been failing for
@@ -747,6 +747,9 @@ docs-check: ## Check that every name the published docs put in backticks exists 
 	@# nobody has shown can fail is the thing this whole check exists to stop other documents doing.
 	./hack/check-doc-symbols.sh --self-test
 	./hack/check-doc-symbols.sh
+	@# A link to a run directory that is not there takes the evidence away without a sign.
+	python3 -B -m unittest hack/test_check_doc_links.py
+	python3 -B hack/check-doc-links.py
 	@# The architecture drawings name a source for every box and line, and the check reads each one.
 	@# Its tests change the repository in memory once per rule, so a rule that stopped failing is seen here first.
 	python3 -B -m unittest hack/architecture/test_architecture.py
