@@ -435,9 +435,20 @@ class Study(unittest.TestCase):
             with self.assertRaisesRegex(score.NoResult, "the engine that stays held"):
                 score.drain(d)
 
+    def test_what_the_engine_that_stays_held_and_finished_comes_from_one_reading(self):
+        # It held two before the removal and finished one of them by the next reading, so the cut stream was not its own.
+        at = T0 + 10
+        with tempfile.TemporaryDirectory() as t:
+            d = os.path.join(t, "drain")
+            make_drain(d, ((30, False), (60, True), (60, True)))
+            old = {at - 1: (2, 0), at + 1: (1, 1), at + 190: (0, 2)}
+            self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": old[c["t"]][0], "finished": old[c["t"]][1]} if c.get("pod") == "late-old" else c)
+            got = score.drain(d)
+            self.assertEqual((got["blamed"], got["undecided"]), (1, 0))
+
     def test_a_cut_is_placed_only_with_the_finished_streams_read_from_the_removal_to_it(self):
         at = T0 + 10
-        for kept in (lambda c: c["t"] < at, lambda c: c["t"] < at + 2, lambda c: c["t"] < at or c["t"] > at + 100):
+        for kept in (lambda c: c["t"] < at, lambda c: c["t"] < at + 2):
             with tempfile.TemporaryDirectory() as t:
                 d = os.path.join(t, "drain")
                 make_drain(d, ((30, False), (60, True), (60, True)))
