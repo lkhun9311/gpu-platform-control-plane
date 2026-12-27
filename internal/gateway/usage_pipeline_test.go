@@ -309,16 +309,16 @@ var _ = Describe("the usage ledger", func() {
 
 	// The request id comes from a header and the model from the body, so both are bounded before they are stored.
 	// Mutation that turns this red: store the caller's request id as it came.
-	It("stores a caller's overlong request id cut to the bound", func() {
+	It("stores the hash of a caller's overlong request id", func() {
 		gw := serve(nil, backend(vllmLike(1)))
 		send(gw, streamBody, strings.Repeat("r", 4000))
 		rows(1)
 		db, err := sql.Open("sqlite", dbPath)
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { _ = db.Close() }()
-		var n int
-		Expect(db.QueryRow(`SELECT length(request_id) FROM usage_records`).Scan(&n)).To(Succeed())
-		Expect(n).To(Equal(usage.MaxIDBytes))
+		var id string
+		Expect(db.QueryRow(`SELECT request_id FROM usage_records`).Scan(&id)).To(Succeed())
+		Expect(id).To(Equal(StoredRequestID(strings.Repeat("r", 4000))))
 	})
 
 	// The row carries the trace id of a sampled request span, which is how a reader of the ledger finds its trace,

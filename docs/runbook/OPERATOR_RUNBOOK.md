@@ -484,6 +484,26 @@ In ten minutes the gateway ended more than 2560 spans beyond those it exported o
 This follows an export stuck in its retries, usually beside GatewayTraceExportFailing, and is resolved the same way.
 A drop smaller than the queue's own growth does not fire it, so its absence does not prove no span was dropped; `ended − exported − export_error` read after traffic stops is the exact count.
 
+#### GatewayResponsesCutShort
+
+A stream ended after its 200 for a reason other than the client leaving, so `requests_total` counts it as a success.
+Take a request ID from the client and run `platformctl incident -request-id - -tenant TENANT`, with the log store's reader token in `-logs-credentials`.
+Paste the ID when the command waits, then press Enter and Ctrl-D: the client chose that text, so it never goes on the command line.
+The cause is `upstream_aborted`, `idle_timeout` or `inflight_lease_lost`.
+With `upstream_aborted`, look at the engine Pod's restarts first.
+
+#### GatewayRestartedInPlace
+
+The gateway's process ended and the kubelet started it again in the same Pod.
+Requests in flight were cut, and the usage ledger holds a gap over them, so billing leaves the window open.
+Read the last state of the container for the reason, and `platformctl incident` for one request.
+
+#### GatewayUsageNotCollected
+
+The control API has not read this gateway's usage ledger for over two minutes.
+Check the control API's Pod, its usage token and its path to the gateway's metrics port.
+No row is lost while the gateway keeps its ledger volume; do not delete the gateway Pod until a read succeeds.
+
 ### 8.7 Lost and late streams
 
 A streamed answer sends its 200 before it can fail, so these alerts read `gpuaas_gateway_stream_outcomes_total{tenant,model,outcome}` and not status codes.

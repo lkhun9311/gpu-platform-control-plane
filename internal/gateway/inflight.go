@@ -421,7 +421,7 @@ func (r *redisInflight) Acquire(ctx context.Context, tenant string, limit int) (
 		return nil, 0, 0, fmt.Errorf("redis records an in-flight lease TTL of %dus and this gateway's is %s", res[1], r.ttl)
 	case 1:
 		l := &redisLease{r: r, key: keys, member: member, lost: make(chan struct{}), done: make(chan struct{}), exited: make(chan struct{})}
-		go l.renew(log.FromContext(ctx).WithValues("tenant", tenant), sent.Add(r.ttl-r.timeout))
+		go l.renew(log.FromContext(ctx), sent.Add(r.ttl-r.timeout))
 		return l, inflightAdmitted, 0, nil
 	case 0:
 		return nil, inflightFull, 0, nil

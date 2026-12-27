@@ -352,3 +352,66 @@ tests:
       - eval_time: 17m
         alertname: GatewayTraceSpansDropped
         exp_alerts: []
+
+  # One cut in a process that had none: the series is born at 1, which increase alone reads as nothing.
+  # The client that left at the same time fires nothing.
+  - interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_responses_cut_short_total{tenant="a", model="m", cause="upstream"}'
+        values: '_x4 1x20'
+      - series: 'gpuaas_gateway_responses_cut_short_total{tenant="a", model="n", cause="client_gone"}'
+        values: '_x4 1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GatewayResponsesCutShort
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: GatewayResponsesCutShort
+        exp_alerts:
+          - exp_labels: {severity: warning, model: m}
+            exp_annotations:
+              summary: "Responses of model m are cut short after they started"
+              description: "Clients got a 200 and an answer with no end. Ask platformctl incident for one of the request IDs."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayresponsescutshort
+      - eval_time: 8m
+        alertname: GatewayResponsesCutShort
+        exp_alerts: []
+
+  # Restarted in place, beside a gateway that was rolled: the second is a new series and must stay quiet.
+  - interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{container="gateway", pod="gateway-0"}'
+        values: '100x5 280x20'
+      - series: 'process_start_time_seconds{container="gateway", pod="gateway-old"}'
+        values: '100x5 stale'
+      - series: 'process_start_time_seconds{container="gateway", pod="gateway-new"}'
+        values: '_x5 280x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GatewayRestartedInPlace
+        exp_alerts:
+          - exp_labels: {severity: warning, container: gateway, pod: gateway-0}
+            exp_annotations:
+              summary: "Gateway gateway-0 restarted in place"
+              description: "Its process ended without the Pod being replaced, so requests in flight were cut and may have no usage row."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayrestartedinplace
+
+  # Reads stop at 2m for gateway-0 and go on for gateway-1.
+  - interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_usage_export_reads_total{pod="gateway-0"}'
+        values: '0+6x4 24x20'
+      - series: 'gpuaas_gateway_usage_export_reads_total{pod="gateway-1"}'
+        values: '0+6x24'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GatewayUsageNotCollected
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: GatewayUsageNotCollected
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: gateway-0}
+            exp_annotations:
+              summary: "Nobody reads the usage ledger of gateway gateway-0"
+              description: "The control API has not read this gateway's usage, so invoices wait. Rows are kept in the gateway's ledger until read."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayusagenotcollected

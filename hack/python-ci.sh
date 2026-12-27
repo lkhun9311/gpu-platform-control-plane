@@ -26,6 +26,7 @@ SUITES=(
   hack/eks-serve/release-study
   hack/gie-epp
   hack/e2e-kind
+  hack/incident-kind
   hack/eks-serve/gpu-case
   hack/eks-serve/rollback-case
   hack/prospective-pilot

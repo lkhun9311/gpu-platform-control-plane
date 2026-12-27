@@ -1,0 +1,19 @@
+# Who may do what with the store, by token: the collector writes, a reader reads, and neither can do the other's part.
+# The store itself listens on the Pod's loopback only, so this file is the only way to it.
+# Paths that are not listed are refused, deletion among them.
+users:
+  - name: writer
+    bearer_token: "%{WRITER_TOKEN}"
+    url_map:
+      - src_paths: ["/insert/opentelemetry/v1/logs"]
+        url_prefix: http://127.0.0.1:9429
+  - name: reader
+    bearer_token: "%{READER_TOKEN}"
+    url_map:
+      - src_paths: ["/select/logsql/query"]
+        url_prefix: http://127.0.0.1:9429
+# The kubelet's probe has no token, and learns only whether the store answers.
+unauthorized_user:
+  url_map:
+    - src_paths: ["/health"]
+      url_prefix: http://127.0.0.1:9429

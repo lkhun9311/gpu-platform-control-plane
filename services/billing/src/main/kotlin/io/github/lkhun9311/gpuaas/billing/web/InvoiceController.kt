@@ -43,6 +43,13 @@ data class ModelView(val model: String, val lines: Long, val inputTokens: Long, 
  */
 data class AccuracyView(val accuracy: String?, val lines: Long, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
 
+/** One ledger entry's line and the invoice it is in, either null when billing has none. */
+data class EntryView(val tenant: String, val entryId: String, val invoice: InvoiceRef?, val line: LineView?)
+
+data class InvoiceRef(val windowFrom: String, val windowTo: String, val status: String, val final: Boolean)
+
+data class LineView(val outcome: String, val accuracy: String?, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
+
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
@@ -78,6 +85,27 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             byAccuracy = store.accuracySubtotals(key).map {
                 AccuracyView(it.accuracy, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
             },
+        )
+    }
+
+    /**
+     * What billing holds for one ledger entry.
+     * An absent line is an answer and not a 404, so a caller can tell it from a route or a tenant it got wrong.
+     *
+     * @param endedAt when the entry ended, if the caller knows; it finds the invoice an entry without a line belongs to
+     */
+    @GetMapping("/invoices/{tenant}/entries/{entryId}")
+    fun entry(@PathVariable tenant: String, @PathVariable entryId: String, @RequestParam(required = false) endedAt: Instant?, auth: Authentication?): EntryView {
+        if (!access.canRead(auth, tenant)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        }
+        val line = store.lineOf(tenant, entryId)
+        val inv = line?.invoice ?: endedAt?.let { store.covering(tenant, it) }
+        return EntryView(
+            tenant = tenant,
+            entryId = entryId,
+            invoice = inv?.let { InvoiceRef(it.from.toString(), it.to.toString(), it.status.name, it.final) },
+            line = line?.let { LineView(it.outcome, it.accuracy, it.inputTokens, it.outputTokens, it.usd.toPlainString()) },
         )
     }
 

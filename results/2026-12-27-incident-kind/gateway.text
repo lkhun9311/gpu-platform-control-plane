@@ -1,0 +1,22 @@
+request "billing-e2e-46ec3df1-gateway-0"
+charged: unknown
+  1 of the 1 known handlings are not settled
+
+sources
+  logs     ANSWERED 
+  trace    MISSING  it answered 404
+  usage    EMPTY    the ledger answered and holds no row of it
+  invoice  EMPTY    billing answered and holds no line of this request
+  ledger   READ TO  2026-12-27T07:07:56Z, so a handling that ended later is not in this answer
+  ledger   GAP      "gateway": rows from 2026-12-27T06:56:40Z may be missing: "a previous process exited without closing the ledger, so its queued records and requests in flight were not written"
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T06:56:40Z, so a later handling of the same request ID can be missing; -entry-id asks for one
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T07:07:17Z, so a later handling of the same request ID can be missing; -entry-id asks for one
+
+handling "3e3c77161fdf9ec30e41a7c839a7e87f" tenant "load"
+  why it ended: the gateway accepted it and no end is stored: it is still running, its gateway was killed, or the line was lost
+  charged: unknown
+    the gateway logged this handling and the usage ledger holds no row for it
+
+timeline
+  2026-12-27T06:56:39.445Z  log "gateway"        "request accepted" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:56:39.445Z  log "gateway"        "request handed to backend" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" pod="gateway-8c79f57fc-fhbs9"

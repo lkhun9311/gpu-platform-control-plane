@@ -1,0 +1,40 @@
+time engine: detected after 12.5s, delivered after 22.6s
+time ingest: detected after 166.7s, delivered after 176.7s
+time gateway: detected after 12.9s, delivered after 22.9s
+PASS control: a handling was found
+PASS control: charged agrees with billing's charged
+PASS control: logs answered after the Pods were gone
+PASS control: no alert, got []
+PASS control: charged
+PASS engine: a handling was found
+PASS engine: unknown agrees with billing's unknown
+PASS engine: logs answered after the Pods were gone
+PASS engine: GatewayResponsesCutShort reached the receiver
+PASS ingest: a handling was found
+PASS ingest: charged agrees with billing's charged
+PASS ingest: logs answered after the Pods were gone
+PASS ingest: GatewayUsageNotCollected reached the receiver
+PASS gateway: a handling was found
+PASS gateway: unknown agrees with billing's unknown
+PASS gateway: logs answered after the Pods were gone
+PASS gateway: GatewayRestartedInPlace reached the receiver
+PASS engine: the cause is the upstream
+PASS gateway: unknown, never not charged
+PASS gateway: a ledger gap is named
+PASS forged: the engine's lines were read, as a fact
+PASS forged: nothing the engine wrote is stored
+PASS forged: the killed handling and the refused call, got tenants ['', 'load']
+PASS forged: the killed handling still has no end
+PASS forged: unknown, got unknown
+PASS shared: no verdict without a tenant, got no verdict
+PASS shared: the first tenant's is unknown, got unknown
+PASS shared: the second tenant's is charged, got charged
+PASS access: 7 tries were made
+PASS access: a namespace without the label, any path: shut
+PASS access: a namespace without the label, with the reader's token: shut
+PASS access: a labelled namespace, health: open
+PASS access: a labelled namespace, read with the reader's token: open
+PASS access: a labelled namespace, read with no token: shut
+PASS access: a labelled namespace, write with the reader's token: shut
+PASS access: a labelled namespace, read with the collector's token: shut
+36 of 36 checks passed
