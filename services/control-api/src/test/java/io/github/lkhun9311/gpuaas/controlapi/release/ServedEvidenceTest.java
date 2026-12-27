@@ -162,6 +162,8 @@ class ServedEvidenceTest {
         ServedCheck got = check(c);
         assertThat(got.verdict()).describedAs(got.reason()).isEqualTo(c.want());
         assertThat(got.reason()).contains(c.reason());
+        // Whoever takes a replica out of the Service goes by this, so one nobody could judge must not look like a wrong one.
+        assertThat(got.replicas()).extracting(ServedReplica::differs).containsOnly(c.want() == MISMATCH);
         if (c.want() == MATCH) {
             assertThat(got.reason()).isEmpty();
         }

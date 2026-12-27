@@ -369,7 +369,7 @@ answers settled from the object), `ModelReleaseContractTest` (2, the release RPC
 read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (32, a
 rollout that is `READY` only once every replica serves the release),
 `KubernetesAdaptersTest` (10, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
-the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (9, the rehearsal client's own
+the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (10, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 

@@ -341,4 +341,7 @@ message ServedReplica {
   string image = 7;
   // The image ID the kubelet reports, which is recorded and not compared: a release names an image and not its ID.
   string image_id = 8;
+  // True only when this replica was found to serve something other than the release.
+  // It is false for one that matches and for one nobody could judge, so whoever acts on a replica reads this and not matches.
+  bool differs = 9;
 }

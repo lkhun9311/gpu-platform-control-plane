@@ -36,6 +36,7 @@ SUITES=(
   hack/model-release
   hack/ray-elastic
   hack/serving-failover
+  hack/wrong-answers
 )
 LOG=$(mktemp -d)
 fails=0
@@ -94,6 +95,18 @@ else
   echo "FAIL e2e mutants (exit $rc)"
   grep -E 'SURVIVED|STALE|INVALID|BROKEN' "$LOG/e2e-mutants.log"
   tail -1 "$LOG/e2e-mutants.log"
+  fails=$((fails + 1))
+fi
+
+# Each mutant takes one rule of the wrong-answers scorer away, and a survivor is a rule nothing would miss.
+"$PY" -B hack/wrong-answers/mutate.py > "$LOG/wrong-mutants.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "ok   wrong-answers mutants: $(tail -1 "$LOG/wrong-mutants.log")"
+else
+  echo "FAIL wrong-answers mutants (exit $rc)"
+  grep -E 'SURVIVED|STALE' "$LOG/wrong-mutants.log"
+  tail -1 "$LOG/wrong-mutants.log"
   fails=$((fails + 1))
 fi
 
