@@ -314,9 +314,12 @@ def kept_streams(at, live, harness):
         harness.append("%d streams were in flight at the fault, and only %d kept bodies hold content" % (live, served))
 
 
-def outran(at, live, settings, harness):
-    """A stream counted in flight that still reached its own end was not cut, whatever else the fault cut."""
-    whole = [a for a in at if a["served"] and a["ended"]]
+def outran(at, live, settings, harness, end="ended"):
+    """A stream counted in flight that still reached its own end was not cut, whatever else the fault cut.
+
+    A dead gateway passes nothing on, so behind it any [DONE] came before the kill, also one after an engine's abort.
+    """
+    whole = [a for a in at if a["served"] and a[end]]
     if whole and isinstance(live, int) and live == settings["n"]:
         harness.append("%d stream(s) ran to their own end after the fault, so it did not cut them" % len(whole))
 
@@ -606,7 +609,7 @@ def score_cell(d, paid=False):
             if isinstance(fault.get(key), int) and fault[key] < settings["n"]:
                 harness.append("%d of %d streams %s" % (fault[key], settings["n"], what))
         kept_streams(at, fault.get("streams_in_flight_at_fault"), harness)
-        outran(at, fault.get("streams_in_flight_at_fault"), settings, harness)
+        outran(at, fault.get("streams_in_flight_at_fault"), settings, harness, end="done")
         if fault.get("harness_error"):
             harness.append(str(fault["harness_error"]))
         ra, rb = fault.get("restarts_after"), fault.get("restarts_before")

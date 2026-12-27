@@ -360,6 +360,12 @@ class EvidenceTest(unittest.TestCase):
         p = subprocess.run([sys.executable, score_cells.__file__, "--cell", d], capture_output=True, text=True)
         self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
 
+    def test_an_empty_body_of_a_whole_answer_is_missing_evidence(self):
+        d = self.fresh(plain("baseline"))
+        # One that was cut can have ended before its first byte, and says so by its exit code.
+        open(os.path.join(d, "client-raw", "out", "0.body"), "w").close()
+        self.assertNoResult(d, "<i>.body")
+
     def test_a_request_sent_under_another_id_or_twice_is_not_the_planned_one(self):
         for text in ("1 other\n", "1 rid-baseline-1\n1 rid-baseline-1\n", "1\n"):
             d = self.fresh(plain("baseline"))
@@ -610,7 +616,7 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_a_stream_in_flight_whose_kept_body_has_no_content_is_a_harness_error(self):
         for c in (cut(), killed()):
-            c.attempts[0] = c.attempts[0][:3] + ("", 200)
+            c.attempts[0] = c.attempts[0][:3] + ("data: {}\n\n", 200)
             self.assertVerdict(c, "HARNESS_ERROR", "only 1 kept bodies hold content")
 
     def test_a_first_launch_that_finalized_fails(self):
@@ -694,6 +700,12 @@ class ScoreCellsTest(unittest.TestCase):
         # Counted in flight and billed at the client's own count, so without this check only the lost one would be judged.
         c.served(1, 10, 20)
         self.assertVerdict(c, "HARNESS_ERROR")
+        # An abort with its count and [DONE] is no end of its own, and it too was over before the kill.
+        c = killed()
+        c.attempts, c.ctl, c.lines = [], [], []
+        c.served(0, 0, 0, done=False, line=False)
+        c.served(1, 30, 180, outcome="incomplete", body=ABORTED)
+        self.assertVerdict(c, "HARNESS_ERROR", "ran to their own end")
 
     def test_an_engine_error_without_done_is_failed_or_cut_at_the_gateway(self):
         # The gateway calls it failed when the engine closed the connection and cut when it broke; its client sees one ending.

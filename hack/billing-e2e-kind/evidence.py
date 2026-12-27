@@ -177,7 +177,10 @@ def client(d, settings, older, out):
         if ended.get(i) == ["0"] and not codes:
             lacks.setdefault("<i>.hdr", []).append(i)
         # busybox wget makes no body file for an error status or for no answer at all.
-        if codes and codes[-1] == "200" and not os.path.exists(os.path.join(raw, "%d.body" % i)):
+        body = os.path.join(raw, "%d.body" % i)
+        size = os.path.getsize(body) if os.path.exists(body) else None
+        # One it read to the end held something, and only a request that was cut can have ended before its first byte.
+        if codes and codes[-1] == "200" and (size is None or size == 0 and ended.get(i) == ["0"]):
             lacks.setdefault("<i>.body", []).append(i)
     for name, which in lacks.items():
         if which:
