@@ -303,6 +303,27 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(marked(start = from.plusNanos(100)).hasSettledThrough()).isFalse()
     }
 
+    /**
+     * A file was replaced while the clock that wrote it was ahead of every clock that came after, so the gap has no length
+     * and the rows lost with the file are at or after its start.
+     *
+     * Mutations that turn this red: hold only windows a gap ends in, in either query or in the check.
+     */
+    @Test
+    fun `a gap of no length holds the window it starts in until it is settled, and no other`() {
+        // At the end of the first of this test's days and the start of the second.
+        val next = to.plusDays(1)
+        val key = gap(to, to)
+        assertThat(marked().ingestedThrough.toOffsetDateTime("t")).isAfter(to)
+        assertThat(read("gaps").tree()).isEmpty()
+        assertThat(settle(body("gapKey" to key)).status).isEqualTo(400)
+
+        assertThat(marked(start = to, end = next).ingestedThrough.toOffsetDateTime("t")).isEqualTo(to)
+        val own = body("gapKey" to key, "from" to to.toString(), "to" to next.toString())
+        assertThat(settle(own).status).isEqualTo(201)
+        assertThat(marked(start = to, end = next).settledThrough.toOffsetDateTime("t")).isAfter(next)
+    }
+
     @Test
     fun `a decision is append-only in the database`() {
         val key = gap()
