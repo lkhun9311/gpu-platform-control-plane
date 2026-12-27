@@ -3,12 +3,8 @@
 After both Pods were gone, one command said why each request ended and whether it was charged, and it agreed with billing's own tables in all four windows.
 The engine was a stub, so this shows the chain and says nothing about what a real engine prints.
 
-**This run was made before later changes and has not been repeated.**
-Since then the collector treats engine output as untrusted, the store wants a token, the command judges only authenticated handlings,
-and the script has steps for request IDs that others reuse and for access to the store.
-The numbers and files here are of the earlier code, and none of them is evidence for those changes.
-
-Run on 2026-12-27 at `881d49cd7` with `hack/incident-kind.sh`, one node, about 45 minutes.
+Run on 2026-12-27 at `d1955d2dc` with `hack/incident-kind.sh`, one node, about 50 minutes.
+An earlier run at `881d49cd7`, before request identities, the store's tokens and the network test were added, gave the same verdict in each window.
 
 ## What was asked
 
@@ -25,25 +21,36 @@ Then the gateway Pod and the engine Pod were deleted, and `platformctl incident`
 For the killed gateway the command names the gap in the usage ledger and stays at unknown.
 It never says "not charged" there, because the record that would prove it was lost with the process.
 
+The gateway's gaps come after the other three windows, so the command also says there that a later handling of the same request ID could be missing.
+That changes no verdict here, and it would turn a "not charged" into unknown unless one handling is asked for by its entry ID.
+
+## Request IDs that others use again, and access to the store
+
+- An engine that printed lines in the gateway's format, and a call without a valid key, both used the killed request's ID.
+  The request stayed unknown, and nothing the engine wrote was stored.
+- A second tenant used another of the killed gateway's IDs for a call of its own.
+  Without a tenant the command gave no verdict; asked for each, it said unknown for the first and charged for the second.
+- From a namespace without the readers' label no path of the store answered.
+  With the label, only the health path and a read with the reader's token did; no token, the collector's token, and a write with the reader's token were refused.
+
 ## When the alerts reached the receiver
 
 Seconds after the fault, at a webhook receiver behind Alertmanager.
 
 | Window | Alert | Arrived | Resolved |
 |---|---|---:|---:|
-| engine | `GatewayResponsesCutShort` | 36 | 156 |
-| gateway | `GatewayRestartedInPlace` | 41 | 311 |
-| ingest | `GatewayUsageNotCollected` | 162 | 282 |
+| engine | `GatewayResponsesCutShort` | 23 | 143 |
+| gateway | `GatewayRestartedInPlace` | 23 | 323 |
+| ingest | `GatewayUsageNotCollected` | 177 | 267 |
 | control | none | | |
 
-One run gives one reading of each time, so these are examples and no distribution.
+The earlier run read 36, 41 and 162 for the arrivals, so these are examples and no distribution.
 
 ## What it does not show
 
 - A real engine, a GPU or EKS.
-- Whether the NetworkPolicies hold; this run did not test them.
 - More than one node, or a node that is lost together with its logs before they were read.
 
 ## Files
 
-`score.txt` holds the 20 checks, `events.tsv` the times of the faults, and the four `.text` files are what the command printed.
+`score.txt` holds the 36 checks, `events.tsv` the times of the faults, and the four `.text` files are what the command printed.

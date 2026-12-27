@@ -1,70 +1,74 @@
-request "billing-e2e-3746ebe9-ingest-0"
+request "billing-e2e-46ec3df1-ingest-0"
 charged: charged
-  1 of the 1 known handlings are on a final invoice with an amount
+  1 of the 1 known handlings are on a final invoice of tenant "load" with an amount
 
 sources
   logs     ANSWERED 
   trace    ANSWERED 
   usage    ANSWERED 
   invoice  ANSWERED 
+  logs around it ANSWERED 40 of 52 lines are shown and 12 were left out
+  ledger   READ TO  2026-12-27T07:07:56Z, so a handling that ended later is not in this answer
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T06:56:40Z, so a later handling of the same request ID can be missing; -entry-id asks for one
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T07:07:17Z, so a later handling of the same request ID can be missing; -entry-id asks for one
 
-handling a36a5211df27568bcb7084d9d0c78775 tenant "load"
+handling "dccc20758444a174990025fa62ede37f" tenant "load"
   why it ended: it ended with status 200 and was not cut short
   charged: charged
     a final invoice has it at 0.030003000000 USD
 
 timeline
-  2026-12-27T02:58:09.185Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:09.965Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-6f9887d4b5-cl7c5
-  2026-12-27T02:58:11.189Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:13.193Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:15.197Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:17.202Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:19.208Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:21.211Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:23.215Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:25.219Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:27.222Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:29.228Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:31.232Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:33.235Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:33.606Z  trace                gateway.request took 20446ms http.response.status_code=200
-  2026-12-27T02:58:33.606Z  trace                gateway.auth took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.policy took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.rate_limit took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.body took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.backend_lookup took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.routing took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.admission took 0ms
-  2026-12-27T02:58:33.606Z  trace                gateway.upstream took 20446ms http.response.status_code=200
-  2026-12-27T02:58:33.607Z  log gateway          request accepted pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:58:33.607Z  log gateway          request handed to backend model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:58:35.239Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:37.243Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:39.248Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:41.253Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:43.257Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:45.261Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:47.266Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:49.280Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:51.284Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:53.288Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:54.053Z  usage                completed, status 200, cut short by "", 1 tokens in and 2000 out (engine_final)
-  2026-12-27T02:58:54.053Z  log gateway          request finished status=200 reason=admission_off model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 duration_ms=20446 pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:58:55.291Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:57.294Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:58:59.307Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:01.311Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:03.314Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:05.317Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:07.321Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:09.326Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:11.329Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:13.333Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:15.336Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:17.339Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:19.345Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:21.348Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:23.351Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T02:59:25.354Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
-  2026-12-27T03:02:39.000Z  invoice              line of 0.030003000000 USD, RECONCILED, final=true
+  2026-12-27T06:46:15.799Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:17.805Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:19.809Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:21.813Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:23.818Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:25.835Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:27.839Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:29.843Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:31.847Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:33.851Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:35.856Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:37.860Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:39.555Z  trace                "gateway.request" took 20520ms http.response.status_code="200"
+  2026-12-27T06:46:39.555Z  trace                "gateway.auth" took 0ms
+  2026-12-27T06:46:39.555Z  trace                "gateway.policy" took 0ms
+  2026-12-27T06:46:39.555Z  trace                "gateway.rate_limit" took 0ms
+  2026-12-27T06:46:39.555Z  trace                "gateway.body" took 0ms
+  2026-12-27T06:46:39.555Z  trace                "gateway.backend_lookup" took 0ms
+  2026-12-27T06:46:39.555Z  log "gateway"        "request accepted" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:46:39.555Z  trace                "gateway.routing" took 0ms
+  2026-12-27T06:46:39.555Z  trace                "gateway.admission" took 0ms
+  2026-12-27T06:46:39.555Z  trace                "gateway.upstream" took 20520ms http.response.status_code="200"
+  2026-12-27T06:46:39.555Z  log "gateway"        "request handed to backend" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:46:39.864Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:41.867Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:43.871Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:45.878Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:47.882Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:49.886Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:51.890Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:53.893Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:55.906Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:57.911Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:46:59.913Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:00.076Z  usage                "completed", status 200, cut short by "", 1 tokens in and 2000 out ("engine_final")
+  2026-12-27T06:47:00.076Z  log "gateway"        "request finished" status="200" reason="admission_off" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" duration_ms="20520" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:47:01.923Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:03.926Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:05.953Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:07.957Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:09.960Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:11.963Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:13.966Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:15.972Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:17.975Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:19.977Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:21.981Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:23.984Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:25.988Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:27.991Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:29.995Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:31.999Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:47:34.002Z  around "control-api" "usage pull from gateway failed; the next pass resumes from the same cursor" pod="control-api-5d67d87bc8-lnhfc"
+  2026-12-27T06:50:45.000Z  invoice              line of "0.030003000000" USD, "RECONCILED", final=true

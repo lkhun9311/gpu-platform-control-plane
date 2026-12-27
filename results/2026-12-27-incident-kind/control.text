@@ -1,33 +1,36 @@
-request "billing-e2e-3746ebe9-control-0"
+request "billing-e2e-46ec3df1-control-0"
 charged: charged
-  1 of the 1 known handlings are on a final invoice with an amount
+  1 of the 1 known handlings are on a final invoice of tenant "load" with an amount
 
 sources
   logs     ANSWERED 
   trace    ANSWERED 
   usage    ANSWERED 
   invoice  ANSWERED 
+  ledger   READ TO  2026-12-27T07:07:56Z, so a handling that ended later is not in this answer
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T06:56:40Z, so a later handling of the same request ID can be missing; -entry-id asks for one
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T07:07:17Z, so a later handling of the same request ID can be missing; -entry-id asks for one
 
-handling 107a94b43170b575eb77bb0378149b07 tenant "load"
+handling "bc3a2830b32a6d1d2400d56030bc48b2" tenant "load"
   why it ended: it ended with status 200 and was not cut short
   charged: charged
     a final invoice has it at 0.030003000000 USD
 
 timeline
-  2026-12-27T02:38:06.722Z  around billing       org.springframework.batch.item.ItemStreamReader is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used. pod=billing-web-86df87b578-6qllf
-  2026-12-27T02:38:06.723Z  around billing       org.springframework.batch.item.ItemWriter is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used. pod=billing-web-86df87b578-6qllf
-  2026-12-27T02:38:06.724Z  around billing       org.springframework.batch.item.ItemProcessor is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used. pod=billing-web-86df87b578-6qllf
-  2026-12-27T02:38:08.214Z  trace                gateway.request took 20456ms http.response.status_code=200
-  2026-12-27T02:38:08.214Z  trace                gateway.auth took 0ms
-  2026-12-27T02:38:08.214Z  trace                gateway.policy took 0ms
-  2026-12-27T02:38:08.214Z  trace                gateway.rate_limit took 0ms
-  2026-12-27T02:38:08.214Z  trace                gateway.body took 0ms
-  2026-12-27T02:38:08.214Z  log gateway          request accepted pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:38:08.214Z  trace                gateway.backend_lookup took 0ms
-  2026-12-27T02:38:08.214Z  trace                gateway.routing took 0ms
-  2026-12-27T02:38:08.214Z  trace                gateway.admission took 0ms
-  2026-12-27T02:38:08.214Z  trace                gateway.upstream took 20455ms http.response.status_code=200
-  2026-12-27T02:38:08.214Z  log gateway          request handed to backend model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:38:28.670Z  usage                completed, status 200, cut short by "", 1 tokens in and 2000 out (engine_final)
-  2026-12-27T02:38:28.670Z  log gateway          request finished status=200 reason=admission_off model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 duration_ms=20456 pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:42:14.000Z  invoice              line of 0.030003000000 USD, RECONCILED, final=true
+  2026-12-27T06:26:11.217Z  around "billing"     "org.springframework.batch.item.ItemStreamReader is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used." pod="billing-web-86df87b578-8c77b"
+  2026-12-27T06:26:11.219Z  around "billing"     "org.springframework.batch.item.ItemWriter is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used." pod="billing-web-86df87b578-8c77b"
+  2026-12-27T06:26:11.219Z  around "billing"     "org.springframework.batch.item.ItemProcessor is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used." pod="billing-web-86df87b578-8c77b"
+  2026-12-27T06:26:12.690Z  trace                "gateway.request" took 20383ms http.response.status_code="200"
+  2026-12-27T06:26:12.690Z  trace                "gateway.auth" took 0ms
+  2026-12-27T06:26:12.690Z  trace                "gateway.policy" took 0ms
+  2026-12-27T06:26:12.690Z  trace                "gateway.rate_limit" took 0ms
+  2026-12-27T06:26:12.690Z  trace                "gateway.body" took 0ms
+  2026-12-27T06:26:12.690Z  log "gateway"        "request accepted" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:26:12.690Z  trace                "gateway.backend_lookup" took 0ms
+  2026-12-27T06:26:12.691Z  trace                "gateway.routing" took 0ms
+  2026-12-27T06:26:12.691Z  trace                "gateway.admission" took 0ms
+  2026-12-27T06:26:12.691Z  trace                "gateway.upstream" took 20383ms http.response.status_code="200"
+  2026-12-27T06:26:12.691Z  log "gateway"        "request handed to backend" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:26:33.074Z  usage                "completed", status 200, cut short by "", 1 tokens in and 2000 out ("engine_final")
+  2026-12-27T06:26:33.074Z  log "gateway"        "request finished" status="200" reason="admission_off" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" duration_ms="20383" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:30:18.000Z  invoice              line of "0.030003000000" USD, "RECONCILED", final=true

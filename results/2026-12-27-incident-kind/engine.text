@@ -1,4 +1,4 @@
-request "billing-e2e-3746ebe9-engine-0"
+request "billing-e2e-46ec3df1-engine-0"
 charged: unknown
   1 of the 1 known handlings are not settled
 
@@ -7,24 +7,27 @@ sources
   trace    ANSWERED 
   usage    ANSWERED 
   invoice  ANSWERED 
+  ledger   READ TO  2026-12-27T07:07:56Z, so a handling that ended later is not in this answer
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T06:56:40Z, so a later handling of the same request ID can be missing; -entry-id asks for one
+  left out          the ledger's source "gateway" may miss rows from 2026-12-27T07:07:17Z, so a later handling of the same request ID can be missing; -entry-id asks for one
 
-handling 983c43a936be4eec93f692d8a3a693ef tenant "load"
-  why it ended: the response had started and was cut short by: upstream_aborted
+handling "446de20d27a7dbf7466d677224422ffc" tenant "load"
+  why it ended: the response had started and was cut short by: "upstream_aborted"
   charged: unknown
     it has an invoice line of 0.000000000000 USD, and that invoice is not final
 
 timeline
-  2026-12-27T02:48:05.831Z  trace                gateway.request took 3634ms error=true gateway.cut_short=upstream_aborted http.response.status_code=200
-  2026-12-27T02:48:05.831Z  trace                gateway.auth took 0ms
-  2026-12-27T02:48:05.831Z  trace                gateway.policy took 0ms
-  2026-12-27T02:48:05.831Z  trace                gateway.rate_limit took 0ms
-  2026-12-27T02:48:05.831Z  trace                gateway.body took 0ms
-  2026-12-27T02:48:05.831Z  log gateway          request accepted pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:48:05.831Z  trace                gateway.backend_lookup took 0ms
-  2026-12-27T02:48:05.831Z  trace                gateway.routing took 0ms
-  2026-12-27T02:48:05.831Z  trace                gateway.admission took 0ms
-  2026-12-27T02:48:05.831Z  trace                gateway.upstream took 3634ms error=true http.response.status_code=200
-  2026-12-27T02:48:05.831Z  log gateway          request handed to backend model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:48:09.466Z  usage                cut_short, status 200, cut short by "upstream_aborted", 0 tokens in and 0 out (estimated)
-  2026-12-27T02:48:09.466Z  log gateway          request finished status=200 cut_short=upstream_aborted reason=admission_off model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 duration_ms=3634 pod=gateway-8c79f57fc-4ssns
-  2026-12-27T02:52:13.000Z  invoice              line of 0.000000000000 USD, OPEN, final=false
+  2026-12-27T06:36:10.096Z  trace                "gateway.request" took 3625ms error="true" gateway.cut_short="upstream_aborted" http.response.status_code="200"
+  2026-12-27T06:36:10.098Z  trace                "gateway.auth" took 1ms
+  2026-12-27T06:36:10.103Z  trace                "gateway.policy" took 0ms
+  2026-12-27T06:36:10.103Z  trace                "gateway.rate_limit" took 0ms
+  2026-12-27T06:36:10.103Z  trace                "gateway.body" took 0ms
+  2026-12-27T06:36:10.103Z  log "gateway"        "request accepted" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:36:10.103Z  trace                "gateway.backend_lookup" took 0ms
+  2026-12-27T06:36:10.103Z  trace                "gateway.routing" took 0ms
+  2026-12-27T06:36:10.103Z  trace                "gateway.admission" took 0ms
+  2026-12-27T06:36:10.103Z  trace                "gateway.upstream" took 3618ms error="true" http.response.status_code="200"
+  2026-12-27T06:36:10.103Z  log "gateway"        "request handed to backend" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:36:13.722Z  usage                "cut_short", status 200, cut short by "upstream_aborted", 0 tokens in and 0 out ("estimated")
+  2026-12-27T06:36:13.722Z  log "gateway"        "request finished" status="200" cut_short="upstream_aborted" reason="admission_off" model="qwen-long-stub" backend="qwen-long.load-ns.svc:8090" duration_ms="3625" pod="gateway-8c79f57fc-fhbs9"
+  2026-12-27T06:40:17.000Z  invoice              line of "0.000000000000" USD, "OPEN", final=false
