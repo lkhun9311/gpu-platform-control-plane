@@ -45,7 +45,8 @@ The platform is never asked.
 5. An answer in a cell is `old` or `new` when its text equals that model's answer, and otherwise unknown.
 
 Under six kept prompts, or over 1% unknown answers in a cell, there is no result.
-Unknown answers are reported beside every count of wrong ones as `wrong_at_most`, and the bound of prediction 1 is held against that number.
+Unknown answers are reported beside every count of wrong ones as `wrong_at_most`, and the limits of prediction 1 are held against both numbers.
+Where only the unknown answers would decide a limit, the cell is no result.
 
 ## Which model may answer when
 

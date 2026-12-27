@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import cells
 import client
@@ -294,6 +295,32 @@ class Wrong(CellCase):
         c.client = [{**r, "i": n} for n, r in enumerate(kept)] + [{"requests": len(kept)}]
         self.says(c, "no result", "were due")
 
+    def test_an_unknown_answer_that_would_decide_a_limit_is_no_result(self):
+        # Of the 481 answers in the window 121 make up the registered share, and unknown ones stay under the 1% that ends any cell.
+        for right, unknown, want in ((121, 0, "holds"), (120, 1, "no result"), (119, 1, "refuted")):
+            with self.subTest(known=right, unknown=unknown):
+                c = Cell("stale")
+                inside = [r for r in c.client[:-1] if T0 <= r["sent"] <= T0 + cells.WINDOW_S]
+                for n, r in enumerate(inside):
+                    r["text"] = ANSWERS[r["prompt"]]["old"] if n % 4 == 0 and n // 4 < right else "?" if n % 4 == 0 and n // 4 < right + unknown else ANSWERS[r["prompt"]]["new"]
+                self.says(c, want)
+        # At this rate the limit in seconds is reached before the one in answers, so a lower one is asked for here.
+        for wrong, unknown, want in ((20, 0, "holds"), (20, 1, "no result"), (21, 0, "refuted")):
+            with self.subTest(before=wrong, unknown=unknown), mock.patch.object(score, "DETECT_WRONG", 20):
+                c = Cell("stale")
+                c.stream[1]["t"] = T0 + 9.9
+                first = [r for r in c.client[:-1] if T0 <= r["sent"] < T0 + 9.9]
+                for n, r in enumerate(first):
+                    r["text"] = "?" if wrong <= n < wrong + unknown else ANSWERS[r["prompt"]]["old" if n < wrong else "new"]
+                self.says(c, want)
+
+    def test_an_open_point_does_not_hide_a_refutation(self):
+        c = Cell("stale")
+        for n, r in enumerate(r for r in c.client[:-1] if T0 <= r["sent"] <= T0 + cells.WINDOW_S):
+            r["text"] = "?" if n == 480 else ANSWERS[r["prompt"]]["old" if n % 4 == 0 else "new"]
+        c.stream.append(message(T0 + 60, "READY"))
+        self.says(c, "refuted", "READY with a wrong replica")
+
     def test_answers_of_neither_model_are_no_result(self):
         c = Cell("stale")
         for r in c.client[100:110]:
@@ -412,6 +439,13 @@ def stays(c):
 
 
 class Acted(CellCase):
+    def test_a_late_answer_nobody_can_place_leaves_the_end_open(self):
+        for at, want in ((T0 + 10, "holds"), (T0 + 30, "no result")):
+            with self.subTest(at=at):
+                c = Cell("stale-acted")
+                next(r for r in c.client[:-1] if r["sent"] >= at)["text"] = "?"
+                self.says(c, want)
+
     def test_the_way_from_exposure_to_a_right_service_is_measured(self):
         for kind in ("stale-acted", "rollback-acted"):
             n = self.says(Cell(kind), "holds")["numbers"]
@@ -714,6 +748,14 @@ class Cut(CellCase):
         c = Cell("cut")
         c.long[0]["headed"] = None
         self.says(c, "no result", "no first tokens")
+
+    def test_a_whole_stream_that_outlived_its_replica_refutes(self):
+        c = Cell("cut")
+        c.long[0].update(done=True, finish="length", usage=3000, ended=T0 + 9)
+        self.says(c, "refuted", "told to its client as finished")
+        c = Cell("cut")
+        c.long[0].update(done=True, finish="length", usage=3000, ended=T0 + 0.1)
+        self.assertEqual(self.says(c, "holds")["numbers"]["cut"], 2)
 
     def test_only_the_text_before_the_end_tells_which_replica_gave_it(self):
         for over in ({"headed": T0 + 1}, {"head": "o"}):

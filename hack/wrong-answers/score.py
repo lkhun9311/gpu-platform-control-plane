@@ -310,6 +310,12 @@ def by_then(rows, t):
     return sum(r["sent"] < t for r in rows)
 
 
+def undecided(refuted, open_points):
+    """Ends a cell nothing refutes when an answer nobody can place would settle one of its limits."""
+    if open_points and not refuted:
+        raise NoResult("answers of neither model decide it: " + "; ".join(open_points))
+
+
 def judge_wrong(c, answers):
     """stale and rollback: a rollout the controller calls Ready, with a replica of the other model behind the Service."""
     seen = observations(c)
@@ -340,9 +346,11 @@ def judge_wrong(c, answers):
         t = t0 + m
         marks[m] = {"wrong": by_then(wrong, t), "wrong_at_most": by_then(wrong + unknown, t),
                     **{arm: "rejected" if no is not None and no <= t else "accepted" if yes is not None and yes <= t else "undecided" for arm, (yes, no) in at.items()}}
-    refuted = []
-    if len(wrong) < WRONG_SHARE * answered:
+    refuted, unsure = [], []
+    if len(wrong) + len(unknown) < WRONG_SHARE * answered:
         refuted.append(f"{len(wrong)} of {answered} answers were wrong, under {WRONG_SHARE:.0%}")
+    elif len(wrong) < WRONG_SHARE * answered:
+        unsure.append(f"{len(wrong)} to {len(wrong) + len(unknown)} of {answered} answers were wrong, around {WRONG_SHARE:.0%}")
     if accepted is None or flagged is not None:
         refuted.append("the canary's error rate did not let the release through")
     if ready is not None:
@@ -351,10 +359,13 @@ def judge_wrong(c, answers):
         refuted.append("the check never reported a mismatch")
     elif c.get("stray_pod") not in names or (beside := set(names) - {c["stray_pod"]}) - leaving(seen, mismatch["t"], beside):
         refuted.append(f"the check named {names} and not the stray replica, or one beside it that was not on its way out")
-    elif mismatch["t"] - t0 > DETECT_S or arms["check"]["wrong_at_most"] > DETECT_WRONG:
-        refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_at_most']} wrong answers")
+    elif mismatch["t"] - t0 > DETECT_S or arms["check"]["wrong_before_detection"] > DETECT_WRONG:
+        refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_before_detection']} wrong answers")
+    elif arms["check"]["wrong_at_most"] > DETECT_WRONG:
+        unsure.append(f"the check took {arms['check']['wrong_before_detection']} to {arms['check']['wrong_at_most']} wrong answers, around {DETECT_WRONG}")
     if rejected is None or rejected - t0 > GOLDEN_S:
         refuted.append(GOLDEN + f"did not reject the release within {GOLDEN_S:.0f} s")
+    undecided(refuted, unsure)
     return refuted, {"requests": len(got), "answers": answered, "wrong": len(wrong), "unknown": len(unknown), "arms": arms, "marks": marks, "golden": probes}
 
 
@@ -436,6 +447,9 @@ def judge_acted(c, answers):
             refuted.append(f"the service was not seen to be right for {QUIET_S:.0f} s")
     if errors > CANARY_ERROR_RATE * len(got):
         refuted.append(f"{errors} of {len(got)} requests failed")
+    # The stale replica still runs after its removal, so a late answer nobody can place may be one of its own.
+    late = sum(r["ended"] - removed > LAST_WRONG_S for r in unknown)
+    undecided(refuted, [f"{late} came over {LAST_WRONG_S:.0f} s after the removal"] if late else [])
     return refuted, numbers
 
 
@@ -541,7 +555,9 @@ def judge_cut(c, answers):
     refuted = []
     if any(len(r["ids"]) != 1 for r in rows):
         refuted.append("a stream holds more than one completion")
-    if any(r["done"] or r["finish"] for r in cut):
+    # One that outlived the first cut outlived its replica too, so a whole answer in it came from elsewhere.
+    gone = min(r["ended"] for r in cut)
+    if any((r["done"] or r["finish"]) and (r in cut or r["ended"] > gone) for r in mine):
         refuted.append("a cut stream was told to its client as finished")
     if not all(done and whole for done, whole in stayed):
         refuted.append("a stream of the replica that stayed was cut as well")
