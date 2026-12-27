@@ -5,6 +5,7 @@
 A read that failed is written as an error and not as an empty cluster, and the scorer refuses the gap it leaves.
 """
 
+import datetime
 import json
 import os
 import subprocess
@@ -22,10 +23,18 @@ def get(context, namespace, *what):
     return json.loads(out.stdout)
 
 
+def deleted_at(meta):
+    """When the deletion was asked for: Kubernetes writes when it is due, which is later by the grace period, and in whole seconds."""
+    if "deletionTimestamp" not in meta:
+        return None
+    due = datetime.datetime.fromisoformat(meta["deletionTimestamp"].replace("Z", "+00:00"))
+    return due.timestamp() - (meta.get("deletionGracePeriodSeconds") or 0)
+
+
 def pod_row(p, behind):
     st = p.get("status", {})
     ran = [s for c in st.get("containerStatuses", []) for s in (c.get("state", {}), c.get("lastState", {}))]
-    return {"name": p["metadata"]["name"], "uid": p["metadata"]["uid"], "deleting": "deletionTimestamp" in p["metadata"],
+    return {"name": p["metadata"]["name"], "uid": p["metadata"]["uid"], "deleting": "deletionTimestamp" in p["metadata"], "deleted_at": deleted_at(p["metadata"]),
             "ready": any(c["type"] == "Ready" and c["status"] == "True" for c in st.get("conditions", [])),
             "restarts": sum(c.get("restartCount", 0) for c in st.get("containerStatuses", [])),
             "failed": any(s.get("terminated", {}).get("exitCode", 0) != 0 for s in ran),

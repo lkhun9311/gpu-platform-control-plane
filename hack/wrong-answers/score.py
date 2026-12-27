@@ -82,7 +82,7 @@ def read_rows(path):
 
 
 # What client.stream writes for every answer, whatever came of it.
-ANSWER_ROW = {"prompt", "sent", "first", "ended", "status", "text", "ids", "done", "finish", "error", "asked", "events", "usage"}
+ANSWER_ROW = {"prompt", "sent", "first", "ended", "status", "text", "ids", "done", "finish", "error", "asked", "events", "usage", "head", "headed"}
 
 
 def whole_rows(rows):
@@ -280,12 +280,16 @@ def others_steady(c, seen):
             raise NoResult("the released replica was not Ready behind the Service the whole time")
 
 
-def leaving(seen, t):
-    """The replicas the cluster was already removing when the check spoke.
+def leaving(seen, t, names):
+    """Those of NAMES the cluster was already removing when the check spoke.
 
     One of the earlier release still answers with the earlier model until it is gone, so naming it is right.
+    The cluster dates a removal by its own clock and in whole seconds, so one too near the check's word is neither excused nor held against it.
     """
-    return {p["name"] for o in seen if t - CLOCK_S <= o["t"] <= t + CLOCK_S for p in o["pods"] if p["deleting"]}
+    began = {p["name"]: p["deleted_at"] for o in seen if t - CLOCK_S <= o["t"] <= t + CLOCK_S for p in o["pods"] if p["deleting"] and p["name"] in names}
+    if any(abs(at - t) < CLOCK_S for at in began.values()):
+        raise NoResult("a replica named beside the stray one began to leave too near the check's word to say which came first")
+    return {name for name, at in began.items() if at < t}
 
 
 def split(got, other):
@@ -302,7 +306,8 @@ def mismatch_names(m):
 
 
 def by_then(rows, t):
-    return sum(r["ended"] <= t for r in rows)
+    """The requests sent before T, since one that was under way then was exposed too."""
+    return sum(r["sent"] < t for r in rows)
 
 
 def judge_wrong(c, answers):
@@ -344,7 +349,7 @@ def judge_wrong(c, answers):
         refuted.append("the check called the release READY with a wrong replica behind it")
     if mismatch is None:
         refuted.append("the check never reported a mismatch")
-    elif c.get("stray_pod") not in names or set(names) - {c["stray_pod"]} - leaving(seen, mismatch["t"]):
+    elif c.get("stray_pod") not in names or (beside := set(names) - {c["stray_pod"]}) - leaving(seen, mismatch["t"], beside):
         refuted.append(f"the check named {names} and not the stray replica, or one beside it that was not on its way out")
     elif mismatch["t"] - t0 > DETECT_S or arms["check"]["wrong_at_most"] > DETECT_WRONG:
         refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_at_most']} wrong answers")
@@ -520,8 +525,9 @@ def judge_cut(c, answers):
         raise NoResult(f"{len(rows)} of {cells.CUT_STREAMS} streams left a row")
     known = need(answers.get(c.get("long_prompt")), "each model's answer to the long prompt")
     for r in rows:
-        starts = [m for m in ("old", "new") if r["text"].startswith(known[m])]
-        if r["first"] is None or r["first"] >= ended or len(starts) != 1:
+        # Only what had arrived before the end tells which replica gave it, since another may have gone on with it.
+        starts = [m for m in ("old", "new") if r["headed"] is not None and r["headed"] < ended and r["head"].startswith(known[m])]
+        if len(starts) != 1:
             raise NoResult("a stream had no first tokens of a known model before the replica was ended")
         if not r["ids"]:
             raise NoResult("a stream carries no completion id, so a second answer in it would not be seen")

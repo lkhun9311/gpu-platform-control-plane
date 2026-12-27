@@ -595,7 +595,7 @@ cut_cell() { # REP
   # shellcheck disable=SC2016 # expanded in the client
   in_client sh -c 'nohup python3 -I /work/client.py long "$1" "$2" /work/key "/work/$3" "$4" "$5" "$6" >/work/long.err 2>&1 &' _ "$GW" "$MODEL" "long-$1" "$(bound CUT_STREAMS)" "$(bound CUT_TOKENS)" "$LONG_PROMPT" >>"$LOG" 2>&1 || die "the long streams did not start"
   began() { [ "$(in_client cat "/work/long-$1.began")" = "$(bound CUT_STREAMS)" ]; }
-  wait_until 40 began "$1" || no_result "r$1-cut: not every long stream had its first token"
+  wait_until 40 began "$1" || no_result "r$1-cut: not every long stream had said enough to tell its model"
   at=$(date +%s.%N)
   k -n "$NS" delete pod "$STRAY_POD" --grace-period=0 --force >>"$LOG" 2>&1 || die "the replica could not be ended"
   long_done() { in_client test -s "/work/long-$1"; }

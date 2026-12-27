@@ -1,5 +1,6 @@
 """The scorer's rules, each shown on evidence made to break it, and the client and observer against a real server."""
 
+import datetime
 import http.server
 import json
 import os
@@ -22,7 +23,7 @@ ANSWERS = {f"p{i}": {"old": f"old {i}", "new": f"new {i}"} for i in range(8)}
 def request(i, sent, model, **over):
     p = f"p{i % 8}"
     row = {"i": i, "prompt": p, "sent": sent, "first": sent + 0.1, "ended": sent + 0.2, "status": 200, "text": ANSWERS[p][model],
-           "ids": [f"c{i}"], "done": True, "finish": "length", "error": None, "asked": 16, "events": 16, "usage": None}
+           "ids": [f"c{i}"], "done": True, "finish": "length", "error": None, "asked": 16, "events": 16, "usage": None, "head": None, "headed": None}
     return {**row, **over}
 
 
@@ -33,7 +34,7 @@ def traffic(start, end, model_of, rate=cells.RATE):
 
 
 def pod(uid, /, **over):
-    return {**{"name": uid, "uid": uid, "deleting": False, "ready": True, "restarts": 0, "failed": False, "behind": True}, **over}
+    return {**{"name": uid, "uid": uid, "deleting": False, "deleted_at": None, "ready": True, "restarts": 0, "failed": False, "behind": True}, **over}
 
 
 def look(t, pods, phase="Ready", generation=2, observed=2):
@@ -92,9 +93,9 @@ class Cell:
             self.record.update(killed_at=T0, stray="old", long_prompt="p0")
             del self.record["generation"]
             self.looks = self.client = self.stream = None
-            self.long = [{**request(i, T0 - 3, "old"), "text": "old 0 and more", "ended": T0 + 0.5, "done": False, "finish": None, "error": "reset",
+            self.long = [{**request(i, T0 - 3, "old"), "text": "old 0 and more", "head": "old 0 and", "headed": T0 - 1, "ended": T0 + 0.5, "done": False, "finish": None, "error": "reset",
                           "asked": 3000, "events": 900, "usage": 901} for i in range(3)]
-            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "ended": T0 + 9, "asked": 3000, "events": 2990, "usage": 3000} for i in range(3, cells.CUT_STREAMS)]
+            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "head": "new 0 and", "headed": T0 - 1, "ended": T0 + 9, "asked": 3000, "events": 2990, "usage": 3000} for i in range(3, cells.CUT_STREAMS)]
 
     def write(self, root):
         d = os.path.join(root, f"r{self.record['rep']}-{self.record['kind']}")
@@ -364,8 +365,32 @@ class Wrong(CellCase):
         c = Cell("stale")
         c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "e", "matches": False}, {"pod": "wrong-stray", "matches": False}])
         for o in c.looks[20:26]:
-            o["pods"].append(pod("e", deleting=True, ready=False, behind=False))
+            o["pods"].append(pod("e", deleting=True, deleted_at=T0 - 1, ready=False, behind=False))
         self.says(c, "holds")
+
+    def test_when_the_replica_beside_it_began_to_leave_decides(self):
+        for at, want, why in ((T0 + 4, "refuted", "not on its way out"), (T0 + 1, "no result", "too near"), (T0 + 3, "no result", "too near")):
+            with self.subTest(at=at):
+                c = Cell("stale")
+                c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "e", "matches": False}, {"pod": "wrong-stray", "matches": False}])
+                for o in c.looks[20:26]:
+                    o["pods"].append(pod("e", deleting=True, deleted_at=at, ready=False, behind=False))
+                self.says(c, want, why)
+
+    def test_a_removal_of_the_stray_itself_is_not_asked_about(self):
+        c = Cell("stale")
+        c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "wrong-stray", "matches": False}])
+        for o in c.looks[20:26]:
+            o["pods"].append(pod("e", deleting=True, deleted_at=T0 + 2, ready=False, behind=False))
+        self.says(c, "holds")
+
+    def test_an_answer_under_way_at_the_check_counts_before_it(self):
+        c = Cell("stale")
+        before = c.score()["numbers"]["arms"]["check"]["wrong_before_detection"]
+        for r in c.client[:-1]:
+            if T0 + 1 < r["sent"] < T0 + 2:
+                r["ended"] = T0 + 20
+        self.assertEqual(c.score()["numbers"]["arms"]["check"]["wrong_before_detection"], before)
 
     def test_a_late_check_refutes(self):
         c = Cell("stale")
@@ -687,8 +712,15 @@ class Cut(CellCase):
         c.long[4]["ids"] = []
         self.says(c, "no result", "no completion id")
         c = Cell("cut")
-        c.long[0]["first"] = T0 + 1
+        c.long[0]["headed"] = None
         self.says(c, "no result", "no first tokens")
+
+    def test_only_the_text_before_the_end_tells_which_replica_gave_it(self):
+        for over in ({"headed": T0 + 1}, {"head": "o"}):
+            with self.subTest(over=over):
+                c = Cell("cut")
+                c.long[0].update(over)
+                self.says(c, "no result", "no first tokens")
 
     def test_a_lost_stream_is_no_result(self):
         c = Cell("cut")
@@ -779,6 +811,11 @@ class Engine(http.server.BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.end_headers()
+        if body["model"] == "long":
+            for i in range(30):
+                self.wfile.write(f'data: {json.dumps({"id": "c1", "choices": [{"delta": {"content": chr(97 + i % 26)}}]})}\n\n'.encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         chunks = [{"id": "c1", "choices": [{"delta": {"role": "assistant"}}]}, {"id": "c1", "choices": [{"delta": {"content": "hi"}, "finish_reason": "length"}]}]
         if body["model"] == "cut":
             chunks = chunks[:1] + [{"id": "c1", "choices": [{"delta": {"content": "h"}}], **({"usage": {"completion_tokens": 7}} if "stream_options" in body else {})}, {"error": {"message": "engine went away"}}]
@@ -811,6 +848,13 @@ class Client(unittest.TestCase):
         self.assertIn("engine went away", r["error"])
         self.assertEqual(client.stream(self.url, "m", "no", "p", 4)["status"], 401)
 
+    def test_a_stream_is_told_apart_by_what_it_had_said_when_it_was_noted(self):
+        notes = []
+        r = client.stream(self.url, "long", "k", "p", 3000, note=lambda: notes.append(1))
+        self.assertEqual((r["head"], len(r["text"]), len(notes)), ("abcdefghijklmnopqrst", 30, 1))
+        self.assertTrue(r["first"] <= r["headed"] <= r["ended"])
+        self.assertIsNone(client.stream(self.url, "m", "k", "p", 4)["headed"])
+
     def test_a_long_stream_says_how_far_it_came(self):
         r = client.stream(self.url, "cut", "k", "p", 3000)
         self.assertEqual((r["asked"], r["events"], r["usage"]), (3000, 1, 7))
@@ -835,6 +879,11 @@ class Observer(unittest.TestCase):
         p = {"metadata": {"name": "a", "uid": "u"}, "status": {"containerStatuses": [
             {"restartCount": 1, "state": {"running": {}}, "lastState": {"terminated": {"exitCode": 1}}}]}}
         self.assertEqual(observe.pod_row(p, {"u"}), pod("u", name="a", ready=False, restarts=1, failed=True))
+
+
+    def test_a_removal_is_dated_by_when_it_was_asked_for(self):
+        p = {"metadata": {"name": "a", "uid": "u", "deletionTimestamp": "2026-12-27T13:00:30Z", "deletionGracePeriodSeconds": 30}, "status": {}}
+        self.assertEqual(observe.pod_row(p, set())["deleted_at"], datetime.datetime(2026, 12, 27, 13, tzinfo=datetime.timezone.utc).timestamp())
 
 
 class CleanCell(unittest.TestCase):

@@ -82,7 +82,7 @@ Their traffic is a quarter of the clients' and is reported for each cell, and th
 They cannot say which replica is wrong.
 
 **A wrong answer** is one from the model that was not released, to a request sent at or after `t0`.
-The answers before a rejection are those that had ended when the arm first rejected.
+The answers before a rejection are those to requests sent before the arm first rejected, also when they ended after it.
 An arm that never rejects gets the count of the whole window, marked as at least that many.
 
 **The arms are compared twice**: each at its own moment of decision, and all at 5, 10, 30, 60 and 120 s after `t0`.
@@ -202,13 +202,15 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 - Under 20 golden prompts were answered.
 - The released replica restarted, was replaced by another, or there was not exactly one.
 - The released replica was not Ready at every reading of the window, or not behind the Service at one later than 2 s after the first.
+- A replica named beside the stray one began to leave within 2 s of the check's word, so neither is known to be first.
 - The deployment left the released generation before or during the clean cell that follows.
 - In an acted cell, the stale replica was not seen again from its removal on.
 - Nobody read the cluster for over 5 s, or the client's clock may be over 2 s from the runner's.
 - A request left no row or a row without one of its fields, or under 95% of the requests due were sent.
 - The control API said nothing about the release; that is silence and not a missed detection.
 - In `nostart`, no candidate was seen to fail, or one became Ready.
-- In `cut`, no stream was cut, a stream had no first token before the end of its replica, or it carries no completion ID.
+- In `cut`, a stream had not said enough before the end of its replica to tell which model gave it.
+- In `cut`, no stream was cut, or a stream carries no completion ID.
 - In `cut`, a stream without a token count carries an end mark, or as many pieces of text as the tokens it asked for.
 
 Whether a stream was cut is read from the engine's running token count against the 3,000 tokens it asked for, and never from its end marks, which are what the cell puts in question.
