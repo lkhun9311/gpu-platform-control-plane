@@ -128,6 +128,18 @@ func newMetricsServer(addr string, h http.Handler, readHeader, read time.Duratio
 	return newAPIServer(addr, h, readHeader, read)
 }
 
+// newScheme registers the core and platform types the gateway reads.
+func newScheme() (*runtime.Scheme, error) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("client-go scheme: %w", err)
+	}
+	if err := platformv1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("platform scheme: %w", err)
+	}
+	return scheme, nil
+}
+
 func main() {
 	// Development mode stays the default, as it is for the operator, and --zap-devel=false selects JSON at info level.
 	// The logger is set after the flags are parsed; ctrl.Log hands what is logged before then to it once it is.
@@ -373,14 +385,9 @@ func main() {
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
-	// Register the core and platform types the gateway reads.
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		log.Error(err, "register client-go scheme")
-		os.Exit(1)
-	}
-	if err := platformv1.AddToScheme(scheme); err != nil {
-		log.Error(err, "register platform scheme")
+	scheme, err := newScheme()
+	if err != nil {
+		log.Error(err, "register the types the gateway reads")
 		os.Exit(1)
 	}
 
