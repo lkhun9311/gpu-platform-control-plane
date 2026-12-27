@@ -45,6 +45,8 @@ STEADY_S = 20.0
 AFTER_S = 80.0
 # The longest silence after which a node may still not read as not Ready.
 NOTICE_S = 65.0
+# load.py asks a returned engine once a second and waits up to 5 s for it.
+DIRECT_GAP_S = 8.0
 STREAMS = {"pods": "pod", "nodes": "node", "infd": "infd"}
 
 
@@ -122,8 +124,15 @@ def read_load(path, rep):
          "the load does not cover the case")
     steady = [r for r in reqs if rep["steady_begin"] <= r["sent"] and r["end"] < rep["freeze_begin"]]
     need(len(steady) >= STEADY_S / interval / 2 and not any(r["error"] for r in steady), "requests already failed before the freeze")
-    asked = {r["direct"] for r in rows if "direct" in r and r["sent"] >= rep["return_end"]}
-    need(asked == {e["name"] for e in rep["engines"] if e["node"] in rep["frozen"]}, "a returned engine was not asked at its own address")
+    asked = {}
+    for r in rows:
+        if "direct" in r and rep["return_end"] <= r["sent"] < rep["window_end"]:
+            asked.setdefault(r["direct"], []).append(r["sent"])
+    need(set(asked) == {e["name"] for e in rep["engines"] if e["node"] in rep["frozen"]}, "a returned engine was not asked at its own address")
+    # One that nobody asked any more could still be answering, so the questions have to go on until the case ends.
+    for sent in asked.values():
+        times = [rep["return_end"], *sorted(sent), rep["window_end"]]
+        need(max(b - a for a, b in zip(times, times[1:], strict=False)) <= DIRECT_GAP_S, "a returned engine was not asked at its own address until the case ended")
     return reqs, [r for r in rows if "direct" in r]
 
 

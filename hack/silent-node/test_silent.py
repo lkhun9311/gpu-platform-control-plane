@@ -214,8 +214,15 @@ class Scorer(unittest.TestCase):
         def not_asked(ev):
             ev["load"] = [r for r in ev["load"] if "direct" not in r]
 
+        # The first question after the return went unanswered and nobody asked again, so the engine may still be answering.
+        def asked_once(ev):
+            back = ev["rep"]["return_end"]
+            late = [r for r in ev["load"] if "direct" in r and r["sent"] >= back]
+            late[0]["answered"] = False
+            ev["load"] = [r for r in ev["load"] if r not in late[1:]]
+
         for why, edit in (("requests are missing", drop), ("does not cover the case", pause), ("before the freeze", early_failure),
-                          ("at its own address", not_asked)):
+                          ("at its own address", not_asked), ("until the case ended", asked_once)):
             with self.subTest(why=why):
                 self.no_result("over-1", why, edit)
 
