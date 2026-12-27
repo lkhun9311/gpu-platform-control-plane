@@ -3,7 +3,8 @@
 Date: 2026-12-28.
 Issue: #1150.
 Scope: the native backend of `InferenceDeployment` with `spec.engine`, so vLLM and Triton alike.
-Status: the field and the condition are built and tested; **the kind rehearsal has not been run**, so no figure below is a measurement.
+Status: the field and the condition are built and tested, and the kind rehearsal passed once on 2026-12-28 with a stub engine.
+Nothing has run on a real GPU or a managed cluster.
 
 ## Decision
 
@@ -35,8 +36,9 @@ It also throws away the loaded weights of an engine whose node would have come b
 A long wait keeps the weights and leaves a deployment with one replica serving nothing for as long.
 With two replicas the other engine serves meanwhile, so waiting costs capacity and not availability.
 
-The default stays at Kubernetes' 300 s until the rehearsal has run.
-It is the value every existing engine already has, so keeping it changes nothing, and that is its only reason so far.
+The default stays at Kubernetes' 300 s.
+Another default would change the Pod template of every existing engine and so roll them all at once.
+The rehearsal shows what a shorter wait gains with an engine that starts in 20 s, and not what a real engine pays to load its weights again.
 
 ## When most nodes go silent
 
@@ -104,6 +106,31 @@ Every case also requires that no moved engine answers clients after its node cam
 Each records the failed requests, the longest time without an answer, the time without a Ready engine and the engines started.
 
 A case whose evidence is missing, cut short, or does not show its situation is `NO RESULT`, and one such case leaves the whole rehearsal without a verdict.
+
+### Result
+
+One run on 2026-12-28 at ae29ca2cc, on Kubernetes v1.35.8 in kind: all eight cases passed.
+
+| Case | Engines moved | Longest time without an answer | Time without a Ready engine | Failed of all requests |
+|---|---:|---:|---:|---:|
+| `short-1` | 0 | 26.2 s | 0 s | 52 of 222 |
+| `short-2` | 0 | 3.0 s | 0 s | 33 of 222 |
+| `under-1` | 0 | 78.2 s | 31.5 s | 160 of 322 |
+| `under-2` | 0 | 3.5 s | 0 s | 53 of 322 |
+| `over-1` | 1 | 135.7 s | 90.5 s | 275 of 562 |
+| `over-2` | 1 | 4.0 s | 0 s | 40 of 562 |
+| `most-3` | 1 of 3 | 133.7 s | 85.4 s | 270 of 563 |
+| `default-1` | 1 | 375.2 s | 330.5 s | 754 of 1022 |
+
+- Both waits ended when they should: 60.0 s and 300.0 s after the mark.
+  The replacement was Ready about 30 s later, with a stub that takes 20 s to start.
+- With one engine, a wait of 60 s instead of 300 s cut the longest time without an answer from 375.2 s to 135.7 s.
+  The two silences had different lengths, 200 s and 430 s, and both outlasted the move.
+- A second engine cut it to 4.0 s, which is more than any wait does.
+  It does not prevent failures: until the silent node reads as not Ready, its engine still gets a share of the requests.
+- When three of five nodes went silent, one node was marked and one engine moved, and Kubernetes held the other two back.
+
+Each case ran once, so the figures have no spread.
 
 What it does not show: a real engine's start time, a GPU, the gateway's own retries, or a node that is really lost.
 A frozen node's kernel still accepts connections, so a client waits for its timeout where a dead node may refuse at once.
