@@ -345,6 +345,8 @@ def judge_acted(c, answers):
     numbers = {"requests": len(got), "answers": answered, "errors": errors, "wrong": len(wrong), "unknown": len(unknown),
                "wrong_at_most": len(wrong) + len(unknown), "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1)}
     if mismatch is None:
+        # A stray that left by itself is a fault that ended early, and not one the check missed.
+        stray_held(c, inside)
         return ["the check never reported the stray replica, so nothing was done"], numbers
     try:
         did = read_rows(os.path.join(c["dir"], "contain.jsonl"))
@@ -356,6 +358,9 @@ def judge_acted(c, answers):
     if any(r["action"] == "removed" and r["podUid"] != uid for r in did):
         refuted.append("a replica other than the stray one was taken out")
     if removed is None:
+        # A replica that was taken out in its place stays a refutation, whatever became of the stray.
+        if not refuted:
+            stray_held(c, inside)
         return refuted + ["the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
     # The stray had to be there to be exposed, or its removal removed nothing.
     if any(not any(p["uid"] == uid and p["ready"] and p["behind"] for p in o["pods"]) for o in inside if o["t"] < removed - CLOCK_S):
@@ -477,12 +482,14 @@ def judge_cut(c, answers):
     cut = [r for r in mine if not complete(r)]
     if not cut or any(r["ended"] < ended for r in cut):
         raise NoResult(f"{len(mine)} streams ran on the ended replica and {len(cut)} of them were cut by its end")
+    # Every stream is looked at before any verdict, so one that failed cannot hide one that carries no count.
+    stayed = [(r["done"], complete(r)) for r in rows if r["model"] != c["stray"]]
     refuted = []
     if any(len(r["ids"]) != 1 for r in rows):
         refuted.append("a stream holds more than one completion")
     if any(r["done"] or r["finish"] for r in cut):
         refuted.append("a cut stream was told to its client as finished")
-    if any(not (r["done"] and complete(r)) for r in rows if r["model"] != c["stray"]):
+    if not all(done and whole for done, whole in stayed):
         refuted.append("a stream of the replica that stayed was cut as well")
     return refuted, {"streams": len(rows), "on_the_ended_replica": len(mine), "cut": len(cut)}
 

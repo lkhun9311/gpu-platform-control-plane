@@ -340,6 +340,13 @@ class Wrong(CellCase):
         self.says(c, "no result")
 
 
+def stays(c):
+    """The stray replica is never taken out."""
+    for o in c.looks:
+        o.update(pods=[pod("s", name="wrong-stray"), pod("o")], out=[])
+    return c
+
+
 class Acted(CellCase):
     def test_the_way_from_exposure_to_a_right_service_is_measured(self):
         for kind in ("stale-acted", "rollback-acted"):
@@ -354,7 +361,7 @@ class Acted(CellCase):
         self.says(c, "no result", "no exposure")
 
     def test_a_check_that_never_named_it_refutes_and_a_silent_release_step_is_no_result(self):
-        c = Cell("stale-acted")
+        c = stays(Cell("stale-acted"))
         c.stream = [message(T0 + 2, "UNVERIFIED")]
         self.says(c, "refuted", "nothing was done")
         for left in (None, []):
@@ -363,9 +370,19 @@ class Acted(CellCase):
             self.says(c, "no result", "left no word")
 
     def test_a_replica_that_was_not_taken_out_refutes(self):
-        c = Cell("stale-acted")
+        c = stays(Cell("stale-acted"))
         c.contain[0]["action"] = "failed"
         self.says(c, "refuted", "not taken out: failed")
+
+    def test_a_stray_that_left_by_itself_is_no_result_and_no_missed_detection_or_removal(self):
+        c = Cell("stale-acted")
+        c.stream = [message(T0 + 2, "UNVERIFIED")]
+        self.says(c, "no result", "the whole time")
+        c = Cell("stale-acted")
+        c.contain[0]["action"] = "failed"
+        self.says(c, "no result", "the whole time")
+        c.contain.append({"t": T0 + 4, "action": "removed", "pod": "o", "podUid": "o", "reason": ""})
+        self.says(c, "refuted", "other than the stray one")
 
     def test_another_replica_taken_out_refutes(self):
         c = Cell("stale-acted")
@@ -537,6 +554,12 @@ class Cut(CellCase):
         c = Cell("cut")
         c.long[4].update(done=False)
         self.says(c, "refuted", "stayed was cut")
+
+    def test_a_stream_without_a_count_is_no_result_beside_one_that_was_cut_on_the_replica_that_stayed(self):
+        c = Cell("cut")
+        c.long[3].update(done=False)
+        c.long[4].update(done=True, finish="length", error=None, usage=None, events=5)
+        self.says(c, "no result", "no token count")
 
     def test_no_cut_stream_is_no_result(self):
         c = Cell("cut")
