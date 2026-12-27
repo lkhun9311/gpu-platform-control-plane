@@ -134,4 +134,6 @@ Each rule was then taken away by hand, one at a time, and a test went red for ea
 | `hack/triton-rollout/mutate.py` | 25 rules of the judgement, run by `hack/python-ci.sh` |
 
 A test in `internal/controller` asks a real apiserver for the order of the two times that rule 3 rests on.
-The kind rehearsal has these steps and has not been run at the time of writing.
+The kind rehearsal ran once on 2026-12-28 at 2f700c1da and passed all four checks, beside the six of the rollout that were there before.
+The wrong replica and the edited one were each named alone, and the rollback was `READY` on the first revision once the wrong replica was gone.
+A run before it, at 5177056a5, stopped at the wrong replica because the script gave that Pod a drain longer than its grace, so it says nothing about the check.
