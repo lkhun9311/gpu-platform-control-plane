@@ -633,6 +633,24 @@ class OneCell(unittest.TestCase):
         for name, pod in (("r1-short-fixed-1", "late-old"), ("r1-short-fixed-2", "late-two"), ("r1-short-queue", "late-new")):
             self.refused("never gave the right answer", name, lambda d, pod=pod: self.rows(d, "client.jsonl", lambda r: None if r.get("pod") == pod and "answer" in r else r))
 
+    def test_a_removed_engine_is_read_at_its_last_look_and_not_at_an_earlier_idle_one(self):
+        def once_idle(d):
+            quiet = ORIGIN + 30 + 205
+            self.rows(d, "client.jsonl", lambda r: {**r, "running": 0} if r.get("pod") == "late-new" and quiet + 2 <= r["t"] < quiet + 3 else r)
+        plain, late = self.cell("r1-long-queue", removed_s=205), self.cell("r2-long-queue", once_idle, removed_s=205)
+        self.assertAlmostEqual(late["served_by_added"], plain["served_by_added"], delta=0.005)
+
+    def test_two_removals_are_no_result(self):
+        def both(d):
+            def f(r):
+                if "pods" in r and r["t"] > ORIGIN + 30 + 300:
+                    r["pods"].pop("late-old", None)
+                elif "pods" in r and r["t"] > ORIGIN + 30 + 280:
+                    r["pods"]["late-old"].update(deleted=utc(ORIGIN + 30 + 370), grace=90)
+                return r
+            self.rows(d, "watch.jsonl", f)
+        self.refused("2 engines were removed", "r1-long-queue", both, removed_s=205)
+
     def test_the_wait_counts_from_when_a_request_was_due(self):
         def slip(d):
             def f(r):

@@ -212,9 +212,11 @@ class Cell:
         # One that left during the burst has no counter at the burst's end.
         at = self.burst_end if q["gone"] is None else min(self.burst_end, q["gone"])
         if q["deleted"]:
-            # Nothing new reaches a removed engine, so its count is final once it is idle, however long it then takes to go.
-            at = max((c["t"] for c in self.client if c.get("pod") == name and "served" in c and q["deleted"] <= c["t"] <= at
-                      and c.get("running") == 0 and c.get("waiting") == 0), default=at)
+            # Its count is final when the last reading before it went shows it idle, however long it then takes to go.
+            # An earlier idle reading is not enough, because requests still arrive until every node has dropped its endpoint.
+            last = max((c for c in self.client if c.get("pod") == name and "served" in c and q["deleted"] <= c["t"] <= at), key=lambda c: c["t"], default=None)
+            if last and last.get("running") == 0 and last.get("waiting") == 0:
+                at = last["t"]
         until, after = self.counted(name, at, max(since, ready))
         if after < before:
             raise NoResult(f"{self.id}: the counter of engine {name} fell from {before:g} to {after:g}")
@@ -265,6 +267,8 @@ def score_cell(d, plan):
     # Without them "no stream ended after the removal" and the GPU time would be about a scale-down nobody saw.
     if not removed or any(q["deleted"] and q["gone"] is None for q in c.pods.values()):
         raise NoResult(f"{c.id}: nobody saw an engine being removed and gone")
+    if len(removed) != 1:
+        raise NoResult(f"{c.id}: {len(removed)} engines were removed and one scale-down was expected, so what followed cannot be laid to one of them")
     out["ready_after_burst"] = c.burst + s["start_s"] > c.burst_end
     out["removed_s"] = round(min(removed) - c.burst, 1)
     out["removed_in_burst"] = min(removed) < c.burst_end
