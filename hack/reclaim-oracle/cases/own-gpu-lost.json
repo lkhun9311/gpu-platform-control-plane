@@ -1,0 +1,123 @@
+{
+  "cluster": {
+    "seed": 3,
+    "index": 3719,
+    "topology": false,
+    "fairSharing": false,
+    "nodes": [
+      [
+        2,
+        1
+      ]
+    ],
+    "queues": [
+      {
+        "name": "a",
+        "nominal": [
+          1,
+          1
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "name": "b",
+        "nominal": [
+          1,
+          0
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "name": "c",
+        "nominal": [
+          0,
+          0
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      }
+    ],
+    "running": [
+      {
+        "name": "b0",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          0,
+          1
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 2
+      },
+      {
+        "name": "c1",
+        "queue": 2,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 0
+      },
+      {
+        "name": "b4",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 3
+      }
+    ],
+    "owner": {
+      "name": "owner",
+      "queue": 0,
+      "priority": 0,
+      "perPod": [
+        1,
+        1
+      ],
+      "pods": 1,
+      "at": 1
+    },
+    "oneNode": false,
+    "withinClusterQueue": "Never",
+    "reclaimWithinCohort": "Any",
+    "borrowWithinCohort": "Never"
+  },
+  "decision": {
+    "mode": "Preempt",
+    "targets": [
+      "b0",
+      "b4"
+    ]
+  },
+  "judgement": {
+    "class": "broken-rule",
+    "rule": "nominal",
+    "better": [
+      "b0",
+      "c1"
+    ]
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "cluster": {
+    "seed": 0,
+    "index": 0,
+    "topology": true,
+    "fairSharing": false,
+    "nodes": [
+      [
+        4,
+        0
+      ],
+      [
+        4,
+        0
+      ]
+    ],
+    "queues": [
+      {
+        "name": "y",
+        "nominal": [
+          4,
+          0
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "name": "x",
+        "nominal": [
+          4,
+          0
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      }
+    ],
+    "running": [
+      {
+        "name": "x1",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 0
+      },
+      {
+        "name": "x2",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          1
+        ],
+        "at": 1
+      },
+      {
+        "name": "x3",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 2
+      },
+      {
+        "name": "x4",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          1
+        ],
+        "at": 3
+      },
+      {
+        "name": "x5",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 4
+      },
+      {
+        "name": "x6",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          1
+        ],
+        "at": 5
+      },
+      {
+        "name": "x7",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 6
+      },
+      {
+        "name": "x8",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          1
+        ],
+        "at": 7
+      }
+    ],
+    "owner": {
+      "name": "owner",
+      "queue": 0,
+      "priority": 0,
+      "perPod": [
+        4,
+        0
+      ],
+      "pods": 1,
+      "at": 100
+    },
+    "oneNode": true,
+    "withinClusterQueue": "LowerPriority",
+    "reclaimWithinCohort": "Any",
+    "borrowWithinCohort": "Never"
+  },
+  "decision": {
+    "mode": "Preempt",
+    "targets": []
+  },
+  "judgement": {
+    "class": "missed",
+    "better": [
+      "x1",
+      "x3",
+      "x5",
+      "x7"
+    ]
+  }
+}

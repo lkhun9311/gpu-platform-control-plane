@@ -475,7 +475,7 @@ shell-check: ## Parse every shell script under hack/, oss/ and .githooks/.
 		hack/test/spot-lifecycle/bin/aws hack/test/spot-lifecycle/bin/git hack/test/spot-lifecycle/bin/sleep \
 		hack/test/spot-lifecycle/golden/*/user-data*.sh \
 		hack/test/teardown-replay/*.sh hack/test/teardown-replay/bin/aws \
-		hack/eks-serve/holdcap-study/*.sh hack/eks-serve/prefix-route-study/*.sh hack/eks-integration/*.sh hack/slurm-ec2/*.sh hack/slurm-ec2/gpuhc-ec2.sh hack/slurm-ec2/rehearsal-nvidia-smi \
+		hack/eks-serve/holdcap-study/*.sh hack/eks-serve/prefix-route-study/*.sh hack/eks-integration/*.sh hack/slurm-ec2/*.sh hack/slurm-ec2/gpuhc-ec2.sh hack/slurm-ec2/rehearsal-nvidia-smi hack/reclaim-oracle/*.sh \
 		oss/*/*/*.sh .githooks/*.sh .githooks/commit-msg .githooks/pre-push; do \
 		[ -f "$$f" ] || continue; \
 		bash -n "$$f" || { echo "shell-check: $$f does not parse" >&2; fail=1; }; \
@@ -536,6 +536,10 @@ w2-control: ## Run the W2 TF-IDF control's tests in a throwaway environment buil
 	fi; \
 	"$$d/bin/python" -c "import sklearn" || { echo "w2-control: the environment has no scikit-learn" >&2; exit 1; }; \
 	"$$d/bin/python" -m unittest experiments/mlops-w2/test_tfidf.py
+
+.PHONY: reclaim-oracle
+reclaim-oracle: ## Compare the deployed Kueue release with an exhaustive search on 500 seeded clusters, and replay the saved disagreements.
+	hack/reclaim-oracle/check.sh
 
 .PHONY: sweeper-tests
 sweeper-tests: ## Run the termination sweeper's tests, which pin what it terminates and that a refusal fails the invocation.
