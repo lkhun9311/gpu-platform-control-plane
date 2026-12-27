@@ -8,7 +8,7 @@ Any change to a prediction, a bound, a rule or the order after the first paid ce
 
 **With the model already on the node's disk, a burst no longer than the measured start time of an engine misses as many first-token objectives with reactive scaling as with one fixed engine, to within 5 points, and takes at least 20% more GPU time.**
 
-It fails if either signal saves more than 5 points at either of the two burst lengths, or if the added engine costs less than that.
+It fails if the misses of either signal differ by more than 5 points from the fixed engine at either of the two burst lengths, or if the added engine costs less than that.
 
 ## Why the question is open
 
