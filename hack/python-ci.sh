@@ -37,6 +37,7 @@ SUITES=(
   hack/ray-elastic
   hack/serving-failover
   hack/wrong-answers
+  hack/meter-replicas
 )
 LOG=$(mktemp -d)
 fails=0
