@@ -435,6 +435,21 @@ class Study(unittest.TestCase):
             with self.assertRaisesRegex(score.NoResult, "the engine that stays held"):
                 score.drain(d)
 
+    def test_a_drain_whose_recording_was_cut_is_no_result(self):
+        # Mutation that turns this red: read either recording without looking for its last line.
+        for name in ("watch.jsonl", "client.jsonl"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as t:
+                d = os.path.join(t, "drain")
+                make_drain(d, ((20, True), (60, True)))
+                score.drain(d)
+                p = os.path.join(d, name)
+                with open(p, encoding="utf-8") as f:
+                    rows = f.readlines()
+                with open(p, "w", encoding="utf-8") as f:
+                    f.writelines(rows[:-1])
+                with self.assertRaisesRegex(score.NoResult, f"drain: {name} was cut"):
+                    score.drain(d)
+
     def test_what_the_engine_that_stays_held_and_finished_comes_from_one_reading(self):
         # It held two before the removal and finished one of them by the next reading, so the cut stream was not its own.
         at = T0 + 10
@@ -454,7 +469,7 @@ class Study(unittest.TestCase):
             old = {at - 1: (2, 0), at + 0.1: (1, 0), at + 1: (1, 0), at + 190: (0, 1)}
             self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": old[c["t"]][0], "finished": old[c["t"]][1]} if c.get("pod") == "late-old" else c)
             with open(os.path.join(d, "client.jsonl"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"t": at + 0.1, "pod": "late-old", "running": 1, "waiting": 0, "finished": 0}) + "\n")
+                f.write(json.dumps({"t": at + 0.1, "pod": "late-old", "running": 1, "waiting": 0, "finished": 0}) + "\n" + json.dumps({"t": at + 200, "end": True}) + "\n")
             got = score.drain(d)
             self.assertEqual((got["blamed"], got["undecided"]), (0, 1))
 

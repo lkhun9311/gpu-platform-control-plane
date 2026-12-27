@@ -51,6 +51,14 @@ def lines(d, name):
         raise NoResult(f"{os.path.basename(d)}: {name}: {e}") from None
 
 
+def recording(d, name):
+    """A recording that was closed, since what followed the last line of a cut one is unknown."""
+    rows = lines(d, name)
+    if not rows or not rows[-1].get("end"):
+        raise NoResult(f"{os.path.basename(os.path.normpath(d))}: {name} was cut, so what followed its last line is unknown")
+    return rows
+
+
 class Cell:
     """One recorded load with the engines that were there while it ran."""
 
@@ -58,14 +66,11 @@ class Cell:
         self.dir, self.id = d, os.path.basename(os.path.normpath(d))
         self.head = json.loads(read(d, "cell.json"))
         self.contract = json.loads(read(d, "contract.json"))
-        self.watch, self.client = lines(d, "watch.jsonl"), lines(d, "client.jsonl")
+        self.watch, self.client = recording(d, "watch.jsonl"), recording(d, "client.jsonl")
         try:
             self.meta, self.rows = analysis.read_stage(os.path.join(d, "load"))
         except (analysis.Refused, OSError, ValueError, KeyError) as e:
             raise NoResult(f"{self.id}: {e}") from None
-        for name, rows in (("watch.jsonl", self.watch), ("client.jsonl", self.client)):
-            if not rows or not rows[-1].get("end"):
-                raise NoResult(f"{self.id}: {name} was cut, so what followed its last line is unknown")
         want = [f"{s['name']}:{s['rateRps']:g}:{s['durationS']:g}" for s in self.meta["segments"]]
         if ",".join(want) != self.head["segments"] or self.meta["seed"] != self.head["seed"]:
             raise NoResult(f"{self.id}: the load was {want} with seed {self.meta['seed']} and not what the cell asked for")
@@ -318,13 +323,14 @@ def drain(d):
     """What a scale-down did to streams of three lengths that were running on two engines when one was removed."""
     rows = json.loads(read(d, "long.json"))
     head = json.loads(read(d, "cell.json"))
-    watch = [w for w in lines(d, "watch.jsonl") if "pods" in w]
+    client = recording(d, "client.jsonl")
+    watch = [w for w in recording(d, "watch.jsonl") if "pods" in w]
     asked = [phases.stamp(p["deleted"]) - (p["grace"] or 0) for w in watch for p in w["pods"].values() if p["deleted"]]
     if not asked:
         raise NoResult("drain: no engine was removed")
     at = min(asked)
     gone = next(n for w in watch for n, p in w["pods"].items() if p["deleted"])
-    held = [c["running"] for c in lines(d, "client.jsonl") if c.get("pod") == gone and "running" in c and at - 3 <= c["t"] <= at + 1]
+    held = [c["running"] for c in client if c.get("pod") == gone and "running" in c and at - 3 <= c["t"] <= at + 1]
     if not held or max(held) < 2:
         raise NoResult(f"drain: the removed engine was seen with {held} running streams, so removing it tested nothing")
     # Judged by the stream's end and not by its chunks, since one chunk can carry several tokens.
@@ -336,7 +342,7 @@ def drain(d):
     stays = [n for w in watch for n in w["pods"] if n != gone]
     if len(set(stays)) != 1:
         raise NoResult(f"drain: {sorted(set(stays))} stayed and one engine was expected to")
-    seen = [c for c in lines(d, "client.jsonl") if c.get("pod") == stays[0]]
+    seen = [c for c in client if c.get("pod") == stays[0]]
     # Both numbers from one reading, or a stream that finished between two of them would still be held against this engine.
     # A reading after the removal would miss a stream this engine had already dropped by then.
     base = [c for c in seen if {"running", "waiting", "finished"} <= c.keys() and at - 3 <= c["t"] <= at]
