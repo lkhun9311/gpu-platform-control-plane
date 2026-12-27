@@ -438,7 +438,30 @@ def stays(c):
     return c
 
 
+class Unplaced(CellCase):
+    def test_one_where_no_wrong_answer_may_come_is_no_result(self):
+        for kind in ("clean-release", "clean-rollback", "nostart"):
+            with self.subTest(kind=kind):
+                c = Cell(kind)
+                next(r for r in c.client[:-1] if r["sent"] > T0 + 5)["text"] = "?"
+                self.says(c, "no result", "no wrong one may")
+
+    def test_a_refuted_clean_cell_stays_refuted(self):
+        c = Cell("clean-release")
+        rows = [r for r in c.client[:-1] if r["sent"] > T0 + 5]
+        rows[0]["text"], rows[1]["text"] = "?", ANSWERS[rows[1]["prompt"]]["old"]
+        self.says(c, "refuted", "came after its replica was gone")
+
+
 class Acted(CellCase):
+    def test_an_unplaced_answer_in_the_last_seconds_leaves_the_quiet_open(self):
+        with mock.patch.object(score, "LAST_WRONG_S", 60):
+            for at, want in ((T0 + 40, "holds"), (T0 + 50, "no result")):
+                with self.subTest(at=at):
+                    c = Cell("stale-acted")
+                    next(r for r in c.client[:-1] if r["sent"] >= at)["text"] = "?"
+                    self.says(c, want)
+
     def test_a_late_answer_nobody_can_place_leaves_the_end_open(self):
         for at, want in ((T0 + 10, "holds"), (T0 + 30, "no result")):
             with self.subTest(at=at):

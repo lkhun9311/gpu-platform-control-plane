@@ -448,8 +448,8 @@ def judge_acted(c, answers):
     if errors > CANARY_ERROR_RATE * len(got):
         refuted.append(f"{errors} of {len(got)} requests failed")
     # The stale replica still runs after its removal, so a late answer nobody can place may be one of its own.
-    late = sum(r["ended"] - removed > LAST_WRONG_S for r in unknown)
-    undecided(refuted, [f"{late} came over {LAST_WRONG_S:.0f} s after the removal"] if late else [])
+    late = sum(r["ended"] - removed > LAST_WRONG_S or end - r["ended"] < QUIET_S for r in unknown)
+    undecided(refuted, [f"{late} came over {LAST_WRONG_S:.0f} s after the removal or in the last {QUIET_S:.0f} s"] if late else [])
     return refuted, numbers
 
 
@@ -481,6 +481,7 @@ def judge_clean(c, answers):
         refuted.append("the check reported a mismatch after it had called the clean release READY")
     if rejected is not None:
         refuted.append(GOLDEN + "rejected a clean release")
+    undecided(refuted, [f"{unknown} came where no wrong one may"] if unknown else [])
     return refuted, {"requests": len(got), "wrong": wrong, "wrong_at_most": wrong + unknown, "errors": errors, "golden": probes, "ready_s": None if ready is None else round(ready["t"] - gone, 1)}
 
 
@@ -499,6 +500,7 @@ def judge_nostart(c, answers):
         raise NoResult("no candidate was seen to fail, so nothing was refused for the reason under test")
     got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), start, end), answers)
     wrong = sum(m not in (c["serving"], "unknown", "error") for _, m in got)
+    unknown = sum(m == "unknown" for _, m in got)
     errors = sum(m == "error" for _, m in got)
     # The old replica answers these too, so an acceptance is no fault of theirs, but it lets a release through that never served.
     let, rejected, probes = golden(c, start, end, answers)
@@ -512,6 +514,7 @@ def judge_nostart(c, answers):
         refuted.append("the check called a release READY whose engine never started")
     if wrong or errors > CANARY_ERROR_RATE * len(got):
         refuted.append(f"{errors} errors and {wrong} answers of another model in {len(got)}")
+    undecided(refuted, [f"{unknown} came where no wrong one may"] if unknown else [])
     # The canary is asked only once a release is Ready, so it accepts here exactly when readiness does.
     return refuted, {"requests": len(got), "errors": errors, "wrong": wrong, "golden": probes, "golden_accepted_s": None if let is None else round(let - start, 1),
                      "last_state": messages[-1]["state"]}
