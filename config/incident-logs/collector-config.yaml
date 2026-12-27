@@ -26,6 +26,8 @@ receivers:
     # Short, because a deleted Pod's file goes with it: a file that was opened is read to its end, one never seen is lost.
     poll_interval: 200ms
     storage: file_storage
+    # The memory limiter refuses lines when the store is slow; without this the reader drops what was refused.
+    retry_on_failure: {enabled: true, max_elapsed_time: 0s}
     operators: &container
       - type: container
   filelog/engine:
@@ -36,6 +38,7 @@ receivers:
     include_file_path: true
     poll_interval: 200ms
     storage: file_storage
+    retry_on_failure: {enabled: true, max_elapsed_time: 0s}
     operators: *container
 processors:
   memory_limiter: {check_interval: 1s, limit_mib: 200, spike_limit_mib: 50}
@@ -53,10 +56,12 @@ processors:
           - set(attributes["pod"], resource.attributes["k8s.pod.name"])
           - set(attributes["namespace"], resource.attributes["k8s.namespace.name"])
           - set(body, attributes["msg"]) where attributes["msg"] != nil
-          - keep_keys(attributes, ["service", "pod", "namespace", "level", "request_id", "trace_id", "tenant", "entry_id", "status", "forwarded", "cut_short", "reason", "model", "backend", "duration_ms", "error", "code"])
-          # The control API writes one line for each call it refuses, and anybody can make those.
-          # So the line loses what differs between two of them, and the repeats of ten seconds are stored as one.
-          - set(attributes["repeats"], "true") where attributes["service"] == "control-api" and IsMatch(body, "^(a REST request|a call to \\S+) (was refused|could not be authenticated)")
+          - keep_keys(attributes, ["service", "pod", "namespace", "level", "request_id", "trace_id", "tenant", "entry_id", "status", "forwarded", "cut_short", "reason", "model", "backend", "duration_ms", "error", "code", "lines_left_out"])
+          # The control API writes one line for each call it refuses or whose identity it knows for no caller, and nothing
+          # bounds those calls.
+          # So the line loses what differs between two of them, and the repeats of ten seconds are stored as one with
+          # their number; the Pod's own log keeps the full lines while the Pod lives.
+          - set(attributes["repeats"], "true") where attributes["service"] == "control-api" and IsMatch(body, "^((a REST request|a call to \\S+) (was refused|could not be authenticated)|a valid token of .* is bound to no caller)")
           - set(body, "a call was refused or could not be authenticated") where attributes["repeats"] == "true"
           - keep_keys(attributes, ["service", "pod", "namespace", "level", "repeats"]) where attributes["repeats"] == "true"
           - set(attributes["at"], FormatTime(TruncateTime(time, Duration("10s")), "%Y-%m-%dT%H:%M:%SZ")) where attributes["repeats"] == "true"
@@ -93,6 +98,7 @@ processors:
       log_record:
         - 'attributes["at"] == nil or not IsMatch(body, "^the engine''s own output says: (start|stop|exit|out of memory)$")'
   # The same fact of the same Pod within ten seconds is stored once, so a Pod that repeats itself cannot fill the store.
+  # Its log_count says how many lines that one stands for.
   logdedup:
     interval: 10s
     conditions: ['attributes["at"] != nil']
@@ -105,7 +111,7 @@ processors:
         statements:
           - set(time, Time(attributes["at"], "%Y-%m-%dT%H:%M:%SZ"))
           - set(attributes["window"], "10s")
-          - keep_keys(attributes, ["service", "pod", "namespace", "level", "fact", "window", "withheld"])
+          - keep_keys(attributes, ["service", "pod", "namespace", "level", "fact", "window", "withheld", "log_count"])
   batch: {timeout: 500ms}
 exporters:
   otlphttp:
@@ -114,6 +120,8 @@ exporters:
     headers:
       VL-Stream-Fields: service,namespace
     retry_on_failure: {max_elapsed_time: 0s}
+    # A full queue holds the readers back instead of dropping lines, which stay in their files meanwhile.
+    sending_queue: {block_on_overflow: true}
 service:
   extensions: [file_storage, bearertokenauth]
   telemetry:

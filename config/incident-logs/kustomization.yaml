@@ -8,7 +8,8 @@
 #   kubectl create namespace incident-logs
 #   kubectl -n incident-logs create secret generic log-store-tokens \
 #     --from-file=writer=<(openssl rand -hex 24 | tr -d '\n') --from-file=reader=<(openssl rand -hex 24 | tr -d '\n')
-# Where NetworkPolicy is not enforced the store does not start, and its init container's log says so.
+# An empty token, or the same one twice, keeps the store's front from starting.
+# Where NetworkPolicy is not enforced, or cannot be tested, the store does not start, and its init container's log says so.
 # Design of record: docs/superpowers/specs/2026-12-27-incident-reconstruction-design.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

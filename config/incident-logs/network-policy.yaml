@@ -1,6 +1,7 @@
 # As config/network-policy does for metrics: a reader is let in by a label on its namespace.
 # The label opens the port and nothing more: reading needs the reader's token and writing the collector's (store-access.yaml).
-# The store reaches nothing, which its init container also uses to test that policies are enforced at all.
+# The store reaches one port, the metrics of the cluster's DNS server, which it does not need: its init container tests that
+# this port answers and that the same server's DNS port does not, and so sees that policies are enforced.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -18,7 +19,14 @@ spec:
               incident-logs: reader  # Only from namespaces with this label
       ports:
         - {port: 9428, protocol: TCP}
-  egress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 9153, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -63,16 +63,36 @@ VictoriaLogs is chosen: the only question asked here is one ID across a few days
 OpenSearch was not compared further, because its heap alone is larger than the rest of this overlay.
 Retention is 7 days or 2 GiB, whichever comes first.
 
-What callers without a tenant, and engines, can add to those 2 GiB is bounded:
+What requests that reach no engine, calls the control API refuses, and engines can add to those 2 GiB is bounded:
 
-- The gateway writes at most 5 request lines a second, after a burst of 50, for requests with no tenant, on each replica.
-  That is three million lines in seven days, which leaves 700 bytes of the 2 GiB for each, more than one takes when compressed.
-  `gpuaas_gateway_request_lines_withheld_total` counts the rest, and a tenant's lines are never withheld.
-- The control API's lines for refused calls lose their request ID and reason, and the repeats of ten seconds are stored as one.
-- An engine's fact is stored once in ten seconds for each Pod, with the start of those ten seconds as its time.
+- For requests with no tenant the gateway writes at most 5 lines a second on each replica, after a burst of 50.
+- For each tenant's refused requests it writes the two lines of one request every two seconds on each replica, after a burst
+  of 50 requests.
+  Each tenant has its own budget, so one tenant's refusals never withhold another's lines.
+- A request that is handed to a backend always has its three lines.
+  Its tenant's rate limit let it through, and that limit alone bounds what served requests take of the store.
+- What was withheld is counted in `gpuaas_gateway_request_lines_withheld_total`, and in a line `request lines withheld` with the
+  tenant and the number, written at once and then at most every ten seconds.
+  A gateway killed before a held back request ended leaves no such line, and the ledger's gap over that time stands for it.
+- The control API's lines for calls it refused or could not authenticate, and for valid tokens bound to no caller, lose what
+  differs between them, and the repeats of ten seconds are stored as one with their number.
+  The Pod's own log keeps the subject of an unbound token.
+- An engine's fact is stored once in ten seconds for each Pod, with the start of those ten seconds as its time and its number.
+
+A million lines of refused requests, each with its own random IDs, took 46 bytes a line in this store (single run, 2026-12-27).
+At that size one replica's bounded lines over seven days are 140 MB for no tenant and about 31 MB for each tenant.
+Some sixty tenants at their bound would fill the store, and served requests need room beside them, so an install with many
+tenants or replicas needs a larger one.
 
 While the gateway cannot read its key Secret, each request also makes an error line of the process logger.
 Only that logger's own sampling, one in a hundred above a hundred a second, bounds those.
+
+A slow store loses no line by itself: the collector's memory limit and its full queue hold the file readers back, and they read
+the refused lines again.
+In a trial with the limit lowered to 60 MiB, 200,000 lines were all stored, and 63,323 of them without that retry.
+Three losses are left, and no alert covers them: what the collector held in memory when it was killed, the file of a Pod deleted
+or rotated away while its reader was held back, and a Pod deleted before its file was opened.
+The collector serves no metrics, so nothing counts them; to the command such a line looks like one never written.
 
 ## Who can reach the store
 
@@ -86,14 +106,18 @@ The store listens on the Pod's loopback only.
 | none | the health path |
 
 Both tokens are made in the cluster by hand, and the Pods wait until the Secret exists.
+`vmauth` does not start with an empty token or with two equal ones.
 A reader sees every tenant's lines, so the reader's token is an administrator's.
 The tokens cross the Pod network without TLS.
 
 The NetworkPolicy opens the port to the collector and to namespaces labelled for it, and is worth nothing where the cluster does
 not enforce it.
-So the store's Pod first tries to reach the cluster's DNS, which its own policy forbids.
-If that still works after 30 tries the Pod does not start, and its init container says why.
-A DNS server that is down looks like an enforced policy to that test, so it can miss a fault.
+So the store's Pod first asks the cluster's DNS server on two ports.
+Its policy allows the metrics port, 9153, which must answer, and not the DNS port, 53, which must not.
+The answer on the first shows that the server, the network and the tool work, so silence on the second is the policy's doing.
+If that does not hold within 30 tries the Pod does not start, and its init container says which half failed.
+Where the DNS server serves no metrics on that port the store refuses to start until `REACHABLE` and the policy name another
+address.
 
 ## Names every service uses
 
@@ -121,7 +145,11 @@ Three rules hold this, each on its own:
 The request ID is the caller's own text and arrives before authentication.
 An ID of up to 64 letters, digits, dots, dashes and underscores is logged as it is, and of any other only the SHA-256.
 The header itself is not changed: the caller gets back and the engine receives what was sent.
-The ledger still holds the ID as it was sent, up to 256 bytes, because it holds only authenticated requests.
+The ledger holds the ID as it was sent, because it holds only authenticated requests.
+An ID over 256 bytes, one that is not UTF-8, and one that begins like such a hash are kept there as the hash too, and never cut,
+so no two IDs share a row's key.
+Rows of gateways before this rule can hold a cut ID, so for an ID of 253 bytes or more, or one kept as a hash, a row counts only
+beside a gateway line that names its entry.
 The command takes the ID as the caller knows it and asks each store for the form it holds.
 A secret that is itself a short plain ID is still logged, and only the patterns of rule 3 catch it.
 
@@ -129,16 +157,25 @@ A secret that is itself a short plain ID is still logged, and only the patterns 
 
 `platformctl incident -request-id ID` prints each source's state, one timeline, and a verdict for each handling.
 `-tenant` and `-entry-id` narrow the question to one tenant's handlings or to one.
+Both are part of the log store's query, and `-entry-id` of the ledger's too, so another tenant's lines do not use up a limit.
+`-request-id -` reads the ID from standard input, because a client chose that text and it does not belong on a command line.
 Every stored value is printed quoted, so it stays on its line and cannot look like the report's own words.
 
 A source is *answered*, *empty* or *missing*, and the last two are printed with the reason.
 Empty says that the source answered and knows nothing of the request, which is not evidence that nothing happened.
 
+The report names what was left out: that the log store or the ledger sent as much as its limit, and how many lines the gateway
+withheld of the tenant, or of requests without one, from a minute before the request to a minute after it.
+Any of these turns "not charged" into unknown.
+A request withheld at another time was refused before any backend was asked, so it cannot have been charged.
+Of the lines around the request that name none, 40 are shown and the rest are counted; they prove nothing about a charge and
+change no verdict.
+
 `incident.Decide` is the only place that makes the verdict:
 
 - **charged**: a final invoice holds a line for the handling with an amount above zero.
 - **not charged**: the ledger holds the row, a final invoice holds its line, the amount is zero, both agree on the tokens, and
-  the ledger has no gap over the request.
+  the ledger has no gap over the request, and nothing was left out.
 - **unknown**: everything else, always with the reason.
   A handling without an authenticated tenant is unknown, and so is one for which two sources name different tenants.
 - **no verdict**: handlings of more than one tenant share the request ID.
@@ -150,6 +187,12 @@ handling that left no row would go unseen.
 A refused call with the same ID therefore turns "not charged" into unknown until the question names the tenant.
 Then the refused call is left out, because a finish line always names the tenant if there was one.
 A handling with neither a tenant nor an end stays in, because the line that named its tenant can be the one lost.
+The ledger answers for every source it ever read, those no longer configured included, and a row of a source it does not list
+is not free.
+A source last read before the request's end may miss a row.
+So once a gateway is taken out of the configuration, no later request is called "not charged": nothing yet records that such a
+gateway had ended.
+A charge on a final invoice stays a charge whatever is missing beside it.
 A line in an invoice that is not final is unknown: billing can still change it.
 
 So a gateway killed during a stream gives unknown, and stays so.
