@@ -532,6 +532,9 @@ class _Yaml:
             if close == '}':
                 if not isinstance(value, str) or value in out:
                     raise fail('a key that is a collection or is set twice')
+                # A merge key would bring in fields this reader does not see, so the object could lose its kind unnoticed.
+                if value == '<<':
+                    raise fail('a merge key')
                 key, value = value, ''
                 if t[i:i + 1] == ':':
                     i += 1

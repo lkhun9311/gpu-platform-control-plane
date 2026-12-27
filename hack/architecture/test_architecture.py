@@ -276,7 +276,7 @@ resource "aws_x" "y" { # trailing
 
     def test_yaml_that_is_not_understood(self):
         for text, line in (('a: {b: 1', 1), ('a: [1, 2\nb: 2\n', 2), ('a: "x\n', 1), ('a: !tag b', 1), ('a: *none', 1), ('? a\n: b', 1), ('a: b: c', 1), ('a: 1\n   b: 2', 2),
-                           ('a: 1\na: 2', 2), ('\ta: 1', 1), ('- 1\nb: 2', 2), ('a: {b: 1} c', 1), ('%YAML 1.2\n', 1), ('--- a: 1', 1), ('<<: {a: 1}', 1), ('a: |\n    x\n  y', 3), ('a: "\\q"', 1),
+                           ('a: 1\na: 2', 2), ('\ta: 1', 1), ('- 1\nb: 2', 2), ('a: {b: 1} c', 1), ('%YAML 1.2\n', 1), ('--- a: 1', 1), ('<<: {a: 1}', 1), ('- {<<: {kind: Deployment}}', 1), ('a: 1\nb: {<<: {c: 1}}', 2), ('a: |\n    x\n  y', 3), ('a: "\\q"', 1),
                            ('ok: 1\n---\na: [', 3)):
             with self.subTest(text), self.assertRaises(sources.Unreadable) as e:
                 sources.yaml_docs(text)
