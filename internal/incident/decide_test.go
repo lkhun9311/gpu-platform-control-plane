@@ -16,6 +16,7 @@ limitations under the License.
 package incident
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -45,6 +46,8 @@ func refusedEarly() Evidence {
 
 // TestDecide takes each source away in turn and breaks each rule in turn.
 // Every row is held by one case or condition of Decide, decideOne or decideLine.
+//
+// Mutation that turns "a zero line of no known tenant" red: judge the line before the tenant.
 func TestDecide(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -80,7 +83,26 @@ func TestDecide(t *testing.T) {
 		{"paid beside a killed handling", paid, func(e *Evidence) {
 			e.Handlings = append(e.Handlings, Handling{EntryID: "e2", Tenant: "team-a"})
 		}, Charged},
-		{"refused before a tenant", refusedEarly, func(*Evidence) {}, NotCharged},
+		{"free, a gap in the ledger", free, func(e *Evidence) { e.Gaps = []string{"killed"} }, Unknown},
+		{"free, two tenants named for one handling", free, func(e *Evidence) { e.Handlings[0].Disputed = true }, Unknown},
+		{"free beside a handling of no known tenant", free, func(e *Evidence) {
+			e.Handlings = append(e.Handlings, refusedEarly().Handlings...)
+		}, Unknown},
+		{"free beside another tenant's paid one", free, func(e *Evidence) {
+			h := paid().Handlings[0]
+			h.EntryID, h.Tenant = "e2", "team-b"
+			e.Handlings = append(e.Handlings, h)
+		}, NoVerdict},
+		{"unsettled beside another tenant's free one", free, func(e *Evidence) {
+			e.Handlings = append(e.Handlings, Handling{EntryID: "e2", Tenant: "team-b"})
+		}, NoVerdict},
+		{"paid, a gap in the ledger", paid, func(e *Evidence) { e.Gaps = []string{"killed"} }, Charged},
+		{"paid, two tenants named for one handling", paid, func(e *Evidence) { e.Handlings[0].Disputed = true }, Unknown},
+		{"paid beside a handling of no known tenant", paid, func(e *Evidence) {
+			e.Handlings = append(e.Handlings, refusedEarly().Handlings...)
+		}, Charged},
+		{"a zero line of no known tenant", free, func(e *Evidence) { e.Handlings[0].Tenant = "" }, Unknown},
+		{"refused before a tenant", refusedEarly, func(*Evidence) {}, Unknown},
 		{"refused before a tenant, usage missing", refusedEarly, func(e *Evidence) { e.Usage = down("x") }, Unknown},
 		{"no tenant but a backend was asked", refusedEarly, func(e *Evidence) { e.Handlings[0].Finish.Forwarded = true }, Unknown},
 		{"no tenant and no finish line", refusedEarly, func(e *Evidence) { e.Handlings[0].Finish = nil }, Unknown},
@@ -94,5 +116,14 @@ func TestDecide(t *testing.T) {
 		if got.Verdict != c.want || got.Why == "" || len(each) != len(ev.Handlings) {
 			t.Errorf("%s: got %+v, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// A ledger that did not answer must not be reported as one that holds no row.
+func TestDecideNamesTheLedgerThatDidNotAnswer(t *testing.T) {
+	ev := free()
+	ev.Usage, ev.Handlings[0].Row, ev.Handlings[0].Line = down("refused"), nil, nil
+	if _, each := Decide(ev); !strings.Contains(each[0].Why, "did not answer: refused") {
+		t.Errorf("the reason is %q", each[0].Why)
 	}
 }

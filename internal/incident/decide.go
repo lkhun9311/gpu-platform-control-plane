@@ -21,6 +21,8 @@ package incident
 import (
 	"fmt"
 	"math/big"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -82,10 +84,14 @@ type Finish struct {
 	Reason    string
 }
 
-// Handling is one time the gateway handled the request; a retry with the same request ID is another.
+// Handling is one time the gateway handled a request, named by the entry ID the gateway minted for it.
+// A request ID names nothing: any caller may send any, so several handlings and several tenants can share one.
 type Handling struct {
 	EntryID string
-	Tenant  string
+	// Tenant is the one the gateway authenticated, and empty when no source that may say so names one.
+	Tenant string
+	// Disputed says that the gateway's lines and the ledger name different tenants for this entry ID.
+	Disputed bool
 	// Finish is nil when no finish line is stored.
 	Finish *Finish
 	Row    *Row
@@ -101,6 +107,8 @@ type Evidence struct {
 	Handlings   []Handling
 	// Truncated says that a source held more than it sent, so there can be handlings that are not listed.
 	Truncated bool
+	// Gaps are the spans over the request that the ledger cannot vouch for.
+	Gaps []string
 }
 
 // Verdict says whether a request was charged.
@@ -110,6 +118,8 @@ const (
 	Charged    Verdict = "charged"
 	NotCharged Verdict = "not charged"
 	Unknown    Verdict = "unknown"
+	// NoVerdict is the answer for a request ID that several tenants used, because no one answer is true of them all.
+	NoVerdict Verdict = "no verdict"
 )
 
 // Judged is a verdict and what it rests on.
@@ -122,11 +132,12 @@ type Judged struct {
 //
 // It is the only place that makes the verdict.
 // "Not charged" needs every source that could contradict it to have answered, so taking any one away gives Unknown.
+// So does a ledger with a gap over the request, and so does a handling with no authenticated tenant.
 func Decide(ev Evidence) (Judged, []Judged) {
 	each := make([]Judged, len(ev.Handlings))
 	charged, clear := 0, 0
 	for i, h := range ev.Handlings {
-		each[i] = decideOne(ev.Usage, h)
+		each[i] = decideOne(ev, h)
 		switch each[i].Verdict {
 		case Charged:
 			charged++
@@ -135,9 +146,12 @@ func Decide(ev Evidence) (Judged, []Judged) {
 		}
 	}
 	n := len(ev.Handlings)
+	names := tenants(ev.Handlings)
 	switch {
+	case len(names) > 1:
+		return Judged{NoVerdict, fmt.Sprintf("this request ID is on handlings of %d tenants, %q; ask again with -tenant or -entry-id", len(names), names)}, each
 	case charged > 0:
-		return Judged{Charged, fmt.Sprintf("%d of the %d known handlings are on a final invoice with an amount", charged, n)}, each
+		return Judged{Charged, fmt.Sprintf("%d of the %d known handlings are on a final invoice of tenant %q with an amount", charged, n, names[0])}, each
 	case n == 0:
 		return Judged{Unknown, "no source that answered holds a handling of this request, which does not show that there was none"}, each
 	case clear < n:
@@ -148,20 +162,33 @@ func Decide(ev Evidence) (Judged, []Judged) {
 	case ev.Truncated:
 		return Judged{Unknown, "every listed handling is free, but a source held more than it sent"}, each
 	default:
-		return Judged{NotCharged, "every handling is settled at zero"}, each
+		return Judged{NotCharged, fmt.Sprintf("every handling of tenant %q is settled at zero", names[0])}, each
 	}
 }
 
-func decideOne(usage Source, h Handling) Judged {
-	if h.Line != nil {
-		return decideLine(usage, h)
+// tenants is every authenticated tenant of the handlings, each once and in order.
+func tenants(hs []Handling) []string {
+	var out []string
+	for _, h := range hs {
+		if h.Tenant != "" && !slices.Contains(out, h.Tenant) {
+			out = append(out, h.Tenant)
+		}
 	}
+	slices.Sort(out)
+	return out
+}
+
+func decideOne(ev Evidence, h Handling) Judged {
 	switch {
-	case usage.State == Missing:
-		return Judged{Unknown, "the usage ledger did not answer: " + usage.Reason}
-	case h.Row == nil && h.Finish != nil && h.Tenant == "" && !h.Finish.Forwarded:
-		// The ledger's rows are per tenant, so this is the one handling that has no row by design.
-		return Judged{NotCharged, "the gateway refused it before it knew a tenant and asked no backend, and the ledger holds no row"}
+	case h.Disputed:
+		return Judged{Unknown, "the gateway's lines and the usage ledger name different tenants for it"}
+	case h.Tenant == "":
+		// A handling that names nobody says nothing about anybody's charge.
+		return Judged{Unknown, "no tenant was authenticated for it, so it is evidence of nobody's charge"}
+	case h.Line != nil:
+		return decideLine(ev, h)
+	case ev.Usage.State == Missing:
+		return Judged{Unknown, "the usage ledger did not answer: " + ev.Usage.Reason}
 	case h.Row == nil:
 		return Judged{Unknown, "the gateway logged this handling and the usage ledger holds no row for it"}
 	case h.Billing.State == Missing:
@@ -171,11 +198,11 @@ func decideOne(usage Source, h Handling) Judged {
 	case h.Invoice.Final:
 		return Judged{Unknown, "the ledger holds a row that the final invoice over its end does not have"}
 	default:
-		return Judged{Unknown, "the invoice over its end is " + h.Invoice.Status + " and has no line for it yet"}
+		return Judged{Unknown, "the invoice over its end is " + strconv.Quote(h.Invoice.Status) + " and has no line for it yet"}
 	}
 }
 
-func decideLine(usage Source, h Handling) Judged {
+func decideLine(ev Evidence, h Handling) Judged {
 	amount, ok := new(big.Rat).SetString(h.Line.AmountUSDExact)
 	switch {
 	case !ok || amount.Sign() < 0:
@@ -184,12 +211,14 @@ func decideLine(usage Source, h Handling) Judged {
 		return Judged{Unknown, "it has an invoice line of " + h.Line.AmountUSDExact + " USD, and that invoice is not final"}
 	case amount.Sign() > 0:
 		return Judged{Charged, "a final invoice has it at " + h.Line.AmountUSDExact + " USD"}
-	case usage.State == Missing:
-		return Judged{Unknown, "its final invoice line is zero, and the usage ledger did not answer to confirm it: " + usage.Reason}
+	case ev.Usage.State == Missing:
+		return Judged{Unknown, "its final invoice line is zero, and the usage ledger did not answer to confirm it: " + ev.Usage.Reason}
 	case h.Row == nil:
 		return Judged{Unknown, "its final invoice line is zero, and the usage ledger holds no row for it"}
 	case h.Row.InputTokens != h.Line.InputTokens || h.Row.OutputTokens != h.Line.OutputTokens:
 		return Judged{Unknown, "its final invoice line is zero, and the ledger counts other tokens than the line"}
+	case len(ev.Gaps) > 0:
+		return Judged{Unknown, "its final invoice line is zero, and the usage ledger cannot vouch for the time it ran in"}
 	default:
 		return Judged{NotCharged, "a final invoice has it at zero, and the ledger agrees on the tokens"}
 	}

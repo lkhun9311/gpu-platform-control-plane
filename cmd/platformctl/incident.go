@@ -28,22 +28,31 @@ import (
 
 const incidentHelp = `platformctl incident explains one request from stored evidence, after the Pods that handled it are gone.
 
-  platformctl incident -request-id ID [-logs-url URL] [-traces-url URL] [-control-api-url URL] [-billing-url URL]
-        [-control-api-credentials FILE] [-billing-credentials FILE] [-format text|json]
+  platformctl incident -request-id ID [-tenant TENANT] [-entry-id ID] [-logs-url URL] [-traces-url URL]
+        [-control-api-url URL] [-billing-url URL] [-logs-credentials FILE] [-control-api-credentials FILE]
+        [-billing-credentials FILE] [-gateway-namespace NAMESPACE] [-format text|json]
         prints a timeline from the log store, the trace store, the usage ledger and the invoice, and whether the request
         was charged: charged, not charged or unknown.
+        A request ID is only a search key, because any caller may send any: when handlings of several tenants share one,
+        the answer is "no verdict", and -tenant or -entry-id says which is meant.
         A source with no URL, or one that does not answer, is printed as MISSING and is never read as nothing happened.
-        A credential file holds user:password or a bearer token; the control API wants an administrator.
+        A credential file holds user:password or a bearer token; the control API wants an administrator, and
+        the log store the reader token of config/incident-logs.
 `
 
 func explainIncident(out io.Writer, args []string) error {
 	fs := flag.NewFlagSet("incident", flag.ContinueOnError)
 	id := fs.String("request-id", "", "the request's X-Request-Id (required)")
+	tenant := fs.String("tenant", "", "judge only this tenant's handlings of the request ID")
+	entry := fs.String("entry-id", "", "judge only this handling, by the ID the gateway gave it")
 	var s incident.Sources
+	fs.StringVar(&s.GatewayNamespace, "gateway-namespace", "gpu-platform-control-plane-system",
+		"where the gateway runs; request lines from any other namespace are not evidence")
 	fs.StringVar(&s.Logs.URL, "logs-url", "", "the log store, VictoriaLogs")
 	fs.StringVar(&s.Traces.URL, "traces-url", "", "the trace store, Jaeger's query address")
 	fs.StringVar(&s.Usage.URL, "control-api-url", "", "the control API")
 	fs.StringVar(&s.Billing.URL, "billing-url", "", "the billing service")
+	logsCred := fs.String("logs-credentials", "", "file with the log store's reader token")
 	usageCred := fs.String("control-api-credentials", "", "file with user:password or a bearer token")
 	billingCred := fs.String("billing-credentials", "", "file with user:password or a bearer token")
 	timeout := fs.Duration("timeout", 30*time.Second, "bound on all the reads together")
@@ -58,6 +67,9 @@ func explainIncident(out io.Writer, args []string) error {
 		return err
 	}
 	var err error
+	if s.Logs.Authorization, err = incident.ReadAuthorization(*logsCred); err != nil {
+		return err
+	}
 	if s.Usage.Authorization, err = incident.ReadAuthorization(*usageCred); err != nil {
 		return err
 	}
@@ -66,7 +78,7 @@ func explainIncident(out io.Writer, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	r := incident.Investigate(ctx, s, *id)
+	r := incident.Investigate(ctx, s, incident.Ask{RequestID: *id, Tenant: *tenant, EntryID: *entry})
 	b := r.Text()
 	if *format == formatJSON {
 		if b, err = json.MarshalIndent(r, "", "  "); err != nil {
