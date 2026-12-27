@@ -216,7 +216,8 @@ one_cell() {
 }
 
 step "m1. Redis, the metered replicas, and the control API pointed at each of them"
-k -n "$NS" create deployment gateway-redis --image=redis:7.4.7-alpine --port=6379 >>"$LOG" 2>&1 || die "redis"
+# The gateway refuses to start on a Redis that saves to disk, because one that restores old data can lose reservations.
+k -n "$NS" create deployment gateway-redis --image=redis:7.4.7-alpine --port=6379 -- redis-server --save "" --appendonly no >>"$LOG" 2>&1 || die "redis"
 run k -n "$NS" expose deployment gateway-redis --port=6379 || die "redis service"
 run k -n "$NS" rollout status deploy/gateway-redis --timeout=240s || die "redis rollout"
 k -n "$NS" create secret generic gateway-usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token"
@@ -229,7 +230,11 @@ kubectl kustomize config/gateway-ha-metered >"$WORK/metered.yaml" 2>>"$LOG" || d
 sed -i "s#image: pinned-on-deploy-branch\\.invalid/gpu-platform-gateway@.*#image: gateway:$TAG#" "$WORK/metered.yaml"
 grep -q "image: gateway:$TAG\$" "$WORK/metered.yaml" || die "name the built gateway image"
 run k apply --server-side --force-conflicts -f "$WORK/metered.yaml" || die "metered profile"
-until_true "three replicas" 300 all_ready 3 || die "the metered replicas did not get ready"
+until_true "three replicas" 300 all_ready 3 || {
+  # die records the single gateway's log, which is gone by now.
+  k -n "$NS" logs -l app.kubernetes.io/name=gateway --prefix --tail=20 >>"$LOG" 2>&1
+  die "the metered replicas did not get ready"
+}
 control_api_reads 3 || die "point the control API at the replicas"
 until_true "the control API to answer" 60 control_api_answers || die "the control API does not answer"
 # The single gateway is a source the configuration no longer names, so it holds every invoice until it is retired.
