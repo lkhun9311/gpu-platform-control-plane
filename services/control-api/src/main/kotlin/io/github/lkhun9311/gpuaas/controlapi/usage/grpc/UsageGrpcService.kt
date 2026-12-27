@@ -10,10 +10,14 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamUsageRecordsRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.TenantUsage
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpcKt
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageSettlement
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Window
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.settledGap
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.tenantUsage
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.usageRecord
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.usageSettlement
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
+import io.github.lkhun9311.gpuaas.controlapi.usage.Settlement
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord as LedgerRow
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageWindow
@@ -51,6 +55,8 @@ class UsageGrpcService(
         val u = marked.usage()
         return tenantUsage {
             marked.ingestedThrough()?.let { ingestedThrough = it.toTimestamp() }
+            marked.settledThrough()?.let { settledThrough = it.toTimestamp() }
+            settlements += marked.settlements().map { it.toProto() }
             tenantId = u.tenant()
             from = u.from().toTimestamp()
             to = u.to().toTimestamp()
@@ -133,6 +139,24 @@ private fun StreamPosition.toPosition(): UsagePosition {
 private fun Window.fromOrNull() = if (hasFrom()) from.toOffsetDateTime("window.from") else null
 
 private fun Window.toOrNull() = if (hasTo()) to.toOffsetDateTime("window.to") else null
+
+private fun Settlement.toProto(): UsageSettlement {
+    val s = this
+    return usageSettlement {
+        id = s.id()
+        s.gapKey()?.let {
+            gap = settledGap {
+                source = s.source()
+                key = it
+            }
+        }
+        s.uncountedRequests()?.let { uncountedRequests = it }
+        adjustment = s.adjustment().toPlainString()
+        unit = s.unit()
+        reason = s.reason()
+        settledAt = s.settledAt().toTimestamp()
+    }
+}
 
 private fun LedgerRow.toProto(): UsageRecord {
     val r = this

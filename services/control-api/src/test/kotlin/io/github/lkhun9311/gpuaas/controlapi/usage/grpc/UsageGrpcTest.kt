@@ -10,6 +10,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.Settlements
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
@@ -77,6 +78,7 @@ class UsageGrpcTest : PostgresTest() {
     @Autowired lateinit var usage: TenantUsageQuery
     @Autowired lateinit var calls: DomainCalls
     @Autowired lateinit var marks: IngestMarks
+    @Autowired lateinit var settlements: Settlements
     @Autowired lateinit var jdbc: JdbcClient
     @Autowired lateinit var puller: UsagePuller
     @Autowired lateinit var gatewayClient: GatewayUsageClient
@@ -389,7 +391,7 @@ class UsageGrpcTest : PostgresTest() {
             ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
             ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, Duration.ofHours(1), 100),
         )
-        return UsageService(tenants, ledger, puller, gatewayClient, p, reader, marks)
+        return UsageService(tenants, ledger, puller, gatewayClient, p, reader, marks, settlements)
     }
 
     private fun streamOf(t: String) = streamUsageRecordsRequest {

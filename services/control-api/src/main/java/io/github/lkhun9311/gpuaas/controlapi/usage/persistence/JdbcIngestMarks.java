@@ -1,6 +1,9 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.persistence;
 
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageGap;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -114,5 +117,29 @@ public class JdbcIngestMarks implements IngestMarks {
                 .params(sources.toArray(String[]::new), to, from)
                 .query((rs, i) -> Optional.ofNullable(rs.getObject(1, OffsetDateTime.class)))
                 .single();
+    }
+
+    @Override
+    public List<UsageGap> gaps(List<String> sources, OffsetDateTime from, OffsetDateTime to) {
+        return jdbc.sql("""
+                        SELECT source, gap_key, from_at, to_at, records, reason FROM ingest_gaps
+                        WHERE source = ANY(?) AND from_at < ? AND (to_at IS NULL OR to_at > ?)
+                        ORDER BY from_at, source, gap_key""")
+                .params(sources.toArray(String[]::new), to, from)
+                .query(JdbcIngestMarks::gap)
+                .list();
+    }
+
+    @Override
+    public Optional<UsageGap> gap(String source, String key) {
+        return jdbc.sql("SELECT source, gap_key, from_at, to_at, records, reason FROM ingest_gaps WHERE source = ? AND gap_key = ?")
+                .params(source, key)
+                .query(JdbcIngestMarks::gap)
+                .optional();
+    }
+
+    private static UsageGap gap(ResultSet rs, int row) throws SQLException {
+        return new UsageGap(rs.getString(1), rs.getString(2), rs.getObject(3, OffsetDateTime.class),
+                rs.getObject(4, OffsetDateTime.class), (Long) rs.getObject(5), rs.getString(6));
     }
 }

@@ -77,6 +77,39 @@ message TenantUsage {
   // A total over a window ending after it may still grow, so a caller that must not undercount waits until it passes
   // the window's end.
   google.protobuf.Timestamp ingested_through = 8;
+  // The time ingested_through would have if the gaps that `settlements` name counted as complete.
+  // It is a decision and not evidence, so it is a field of its own: a caller that reads only ingested_through still sees
+  // the gap, and one that relies on this time has to say which settlements it relied on.
+  // Unset when no settled gap holds ingested_through back.
+  google.protobuf.Timestamp settled_through = 9;
+  // The decisions made for exactly this tenant and window: every one settled_through needs, and every one about requests
+  // without an engine count.
+  repeated UsageSettlement settlements = 10;
+}
+
+// An administrator's decision on usage the ledger cannot establish, for one tenant and one window.
+// It is written once and never changed.
+message UsageSettlement {
+  int64 id = 1;
+  // What was decided on; a caller that does not know the case must not rely on the decision.
+  oneof subject {
+    SettledGap gap = 2;
+    // How many served requests without an engine token count the decision covers.
+    // It covers that many and no other number, so a request that arrives later is not covered unseen.
+    int64 uncounted_requests = 3;
+  }
+  // A signed decimal string: what to add to the tenant's bill, or to take off it.
+  string adjustment = 4;
+  // The adjustment's unit; USD is the only one today.
+  string unit = 5;
+  string reason = 6;
+  google.protobuf.Timestamp settled_at = 7;
+}
+
+// The gap of one gateway's ledger, by the key the control API recorded it under.
+message SettledGap {
+  string source = 1;
+  string key = 2;
 }
 
 message StreamUsageRecordsRequest {

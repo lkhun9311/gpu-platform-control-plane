@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  * <p>With {@link RolePermissions} the answers are:
  *
  * <ul>
- *   <li>admin: everything, including creating tenants, reading the audit log and reconciling usage.
+ *   <li>admin: everything, including creating tenants, reading the audit log, reconciling usage and settling its gaps.
  *   <li>tenant-admin: read its own tenant, and issue and revoke that tenant's keys.
  *   <li>viewer: read its own tenant's keys, usage and rollout status, and change nothing.
  *   <li>tenant-admin and admin also release and roll back models, in the namespace of the tenant they act on.
