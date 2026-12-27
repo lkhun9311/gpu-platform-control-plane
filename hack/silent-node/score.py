@@ -194,7 +194,7 @@ def score_case(path, name):
 
     inside = [r for r in reqs if froze <= r["sent"] < end]
     answered = [froze] + [r["sent"] for r in inside if not r["error"]] + [end]
-    old = [r["end"] for r in directs if r["direct"] in names and r["answered"] and r["sent"] >= back]
+    old = [r["end"] for r in directs if r["direct"] in names and r["answered"] and back <= r["sent"] < end]
     stale = [r for r in inside if r["engine"] in names and r["sent"] >= back]
     out = {
         "requests": len(inside), "failed": sum(1 for r in inside if r["error"]),

@@ -281,6 +281,12 @@ class Scorer(unittest.TestCase):
 
         self.fails("over-1", "answered clients again", answers_clients)
         self.fails("over-1", "still answering beside", answers_directly)
+
+        # The load goes on after the case, and what is answered then belongs to no case.
+        def answers_after(ev):
+            t = ev["rep"]["window_end"] + 1
+            ev["load"].insert(-1, {"direct": "old-0", "sent": t, "end": t + 0.01, "answered": True, "error": None})
+        self.assertEqual(self.case("over-1", answers_after), self.case("over-1"))
         self.fails("over-1", "one engine for each replica", stays)
 
     def test_a_deletion_that_was_no_eviction_fails(self):
