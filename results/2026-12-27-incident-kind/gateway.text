@@ -1,0 +1,25 @@
+request "billing-e2e-3746ebe9-gateway-0"
+charged: unknown
+  1 of the 1 known handlings are not settled
+
+sources
+  logs     ANSWERED 
+  trace    MISSING  it answered 404
+  usage    EMPTY    the ledger answered and holds no row of this request
+  invoice  EMPTY    billing answered and holds no line of this request
+  ledger   GAP      gateway: rows from 2026-12-27T03:08:30Z may be missing: a previous process exited without closing the ledger, so its queued records and requests in flight were not written
+
+handling b11094824aec4fbc3f67dd5840482bbe tenant "load"
+  why it ended: the gateway accepted it and no end is stored: it is still running, its gateway was killed, or the line was lost
+  charged: unknown
+    the gateway logged this handling and the usage ledger holds no row for it
+
+timeline
+  2026-12-27T03:08:31.109Z  log gateway          request accepted pod=gateway-8c79f57fc-4ssns
+  2026-12-27T03:08:31.110Z  log gateway          request handed to backend model=qwen-long-stub backend=qwen-long.load-ns.svc:8090 pod=gateway-8c79f57fc-4ssns
+  2026-12-27T03:08:32.531Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
+  2026-12-27T03:08:34.534Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
+  2026-12-27T03:08:36.537Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
+  2026-12-27T03:08:38.539Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
+  2026-12-27T03:08:40.542Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl
+  2026-12-27T03:08:42.544Z  around control-api   usage pull from gateway failed; the next pass resumes from the same cursor pod=control-api-665b478fbc-8wgdl

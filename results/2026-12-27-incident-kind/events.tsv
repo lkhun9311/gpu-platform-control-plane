@@ -1,0 +1,13 @@
+2026-12-27T02:38:08.157Z	control	window-open
+2026-12-27T02:42:32.752Z	control	window-closed
+2026-12-27T02:48:05.778Z	engine	window-open
+2026-12-27T02:48:06.419Z	engine	fault
+2026-12-27T02:52:34.545Z	engine	window-closed
+2026-12-27T02:58:30.543Z	ingest	fault
+2026-12-27T02:58:33.561Z	ingest	window-open
+2026-12-27T03:02:32.476Z	ingest	restored
+2026-12-27T03:02:58.421Z	ingest	window-closed
+2026-12-27T03:08:31.624Z	gateway	window-open
+2026-12-27T03:08:31.749Z	gateway	fault
+2026-12-27T03:12:55.730Z	gateway	window-closed
+2026-12-27T03:18:57.486Z	all	pods-deleted

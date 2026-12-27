@@ -1,0 +1,24 @@
+time engine: detected after 25.9s, delivered after 36.0s
+time ingest: detected after 151.8s, delivered after 161.8s
+time gateway: detected after 30.6s, delivered after 40.6s
+PASS control: a handling was found
+PASS control: charged agrees with billing's charged
+PASS control: logs answered after the Pods were gone
+PASS control: no alert, got []
+PASS control: charged
+PASS engine: a handling was found
+PASS engine: unknown agrees with billing's unknown
+PASS engine: logs answered after the Pods were gone
+PASS engine: GatewayResponsesCutShort reached the receiver
+PASS ingest: a handling was found
+PASS ingest: charged agrees with billing's charged
+PASS ingest: logs answered after the Pods were gone
+PASS ingest: GatewayUsageNotCollected reached the receiver
+PASS gateway: a handling was found
+PASS gateway: unknown agrees with billing's unknown
+PASS gateway: logs answered after the Pods were gone
+PASS gateway: GatewayRestartedInPlace reached the receiver
+PASS engine: the cause is the upstream
+PASS gateway: unknown, never not charged
+PASS gateway: a ledger gap is named
+20 of 20 checks passed
