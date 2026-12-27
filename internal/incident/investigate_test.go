@@ -167,8 +167,8 @@ func TestInvestigateCountsOnlyWhatProvesAHandling(t *testing.T) {
 	unlisted.usage = strings.Replace(unlisted.usage, `"source":"gw","caught`, `"source":"gw2","caught`, 1)
 	removed := oneCut()
 	removed.usage = strings.Replace(removed.usage, `"sources":[`, `"sources":[{"source":"gone","caughtUpAt":"2026-12-26T00:00:00Z","gaps":[]},`, 1)
-	flooded := oneCut()
-	flooded.lines = strings.Repeat(line("0", gw, "e8", "team-b", accepted), mostLines) + flooded.lines
+	crowded := oneCut()
+	crowded.lines = strings.Repeat(line("0", gw, "e8", "team-b", accepted), mostLines) + crowded.lines
 	unlogged := oneCut()
 	unlogged.lines = line("1", "billing@platform", "e1", "team-a", accepted)
 	disputed := oneCut()
@@ -200,8 +200,8 @@ func TestInvestigateCountsOnlyWhatProvesAHandling(t *testing.T) {
 		{"a gap over the request", gap, Ask{}, Unknown, 1},
 		{"a row of a source the ledger does not list", unlisted, Ask{}, Unknown, 1},
 		{"a source last read before the request", removed, Ask{}, Unknown, 1},
-		{"another tenant's lines up to the limit, asked for the tenant", flooded, Ask{Tenant: "team-a"}, NotCharged, 1},
-		{"the same, asked for the entry", flooded, Ask{EntryID: "e1"}, NotCharged, 1},
+		{"another tenant's lines up to the limit, asked for the tenant", crowded, Ask{Tenant: "team-a"}, NotCharged, 1},
+		{"the same, asked for the entry", crowded, Ask{EntryID: "e1"}, NotCharged, 1},
 		{"a row of another tenant than the line", disputed, Ask{}, Unknown, 1},
 		{"the same, asked for the row's tenant", disputed, Ask{Tenant: "team-b"}, Unknown, 1},
 		{"the same, asked for the line's tenant", disputed, Ask{Tenant: "team-a"}, Unknown, 1},
