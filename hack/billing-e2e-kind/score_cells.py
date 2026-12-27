@@ -148,7 +148,8 @@ def attempts(d, settings):
                         a["content"] = True
                     if isinstance(ch, dict) and ch.get("finish_reason") == "abort":
                         a["aborted"] = True
-                if obj.get("usage"):
+                # As in expect_class.py: a total beside a choice is a running one and proves no final count.
+                if obj.get("usage") and not obj.get("choices"):
                     a["prompt"] = obj["usage"].get("prompt_tokens")
                     a["completion"] = obj["usage"].get("completion_tokens")
         a["served"] = a["status"] == 200 and a["content"]
