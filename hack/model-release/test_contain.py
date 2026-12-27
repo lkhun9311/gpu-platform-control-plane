@@ -1,6 +1,9 @@
 """Which replica is taken out of the Service, and above all which is not."""
 
+import contextlib
 import json
+import os
+import tempfile
 import unittest
 
 import contain
@@ -23,13 +26,22 @@ class Kube:
 
     def __init__(self, *names):
         self.pods = {n: {"metadata": {"name": n, "uid": "u-" + n, "resourceVersion": "1",
-                                      "labels": {contain.INSTANCE: "chat", "app.kubernetes.io/name": "inferencedeployment"}}} for n in names}
+                                      "labels": {contain.INSTANCE: "chat", "app.kubernetes.io/name": "inferencedeployment"}},
+                         "status": {"conditions": [{"type": "Ready", "status": "True"}]}} for n in names}
         self.patched, self.fail = [], 0
+        self.probe = "ValidatingAdmissionPolicy 'release-containment' with binding 'release-containment' denied request"
 
     def get(self, pod):
         return json.loads(json.dumps(self.pods.get(pod, {})))
 
-    def patch(self, pod, ops):
+    def patch(self, pod, ops, dry_run=False):
+        if contain.INSTANCE.replace("/", "~1") not in json.dumps(ops):
+            assert dry_run, "a change that must be refused was sent for real"
+            if self.probe:
+                raise RuntimeError(self.probe)
+            return
+        if dry_run:
+            return
         if self.fail:
             self.fail -= 1
             raise RuntimeError("conflict")
@@ -46,10 +58,15 @@ class Kube:
 
 
 class Contain(unittest.TestCase):
-    def run_on(self, *lines, act=True, kube=None):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = os.path.join(d.name, "ledger")
+
+    def run_on(self, *lines, act=True, kube=None, generation=2):
         self.kube = kube or Kube("right", "wrong", "unjudged")
         self.said = []
-        return contain.follow(lines, self.kube, "chat", 2, act, self.said.append)
+        return contain.follow(lines, self.kube, "chat", generation, act, self.said.append, contain.Ledger(self.path, "serve-a", "chat", generation))
 
     def test_only_the_wrong_replica_leaves_the_service_and_it_is_kept(self):
         self.assertEqual(self.run_on(message(RIGHT, WRONG, UNJUDGED)), 0)
@@ -85,24 +102,85 @@ class Contain(unittest.TestCase):
 
     def test_a_pod_that_is_not_the_one_named_is_left(self):
         for change, action in (({"uid": "other"}, "gone"), ({"deletionTimestamp": "now"}, "leaving"), ({"labels": {contain.INSTANCE: "else"}}, "gone"), ({"labels": {}}, "gone")):
-            kube = Kube("wrong")
+            kube = Kube("right", "wrong")
             kube.pods["wrong"]["metadata"].update(change)
             self.run_on(message(RIGHT, WRONG), kube=kube)
             self.assertEqual((kube.patched, self.said[0]["action"]), ([], action))
-        self.run_on(message(RIGHT, WRONG), kube=Kube())
+        self.run_on(message(RIGHT, WRONG), kube=Kube("right"))
         self.assertEqual(self.said[0]["action"], "gone")
 
     def test_a_conflict_is_tried_again_and_a_lasting_one_is_a_failure(self):
-        kube = Kube("wrong")
+        kube = Kube("right", "wrong")
         kube.fail = 2
         self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 0)
-        kube = Kube("wrong")
+        kube = Kube("right", "wrong")
         kube.fail = 3
         self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
         self.assertEqual(self.said[0]["action"], "failed")
         # The stream says it again, and so it is tried again.
         kube.fail = 3
         self.assertEqual(self.run_on(message(RIGHT, WRONG), message(RIGHT, WRONG), kube=kube), 0)
+
+    def test_it_stops_after_a_few_and_says_why(self):
+        many = [replica(f"wrong-{i}", differs=True) for i in range(contain.MOST + 2)]
+        kube = Kube("right", *(r["pod"] for r in many))
+        self.assertEqual(self.run_on(message(RIGHT, *many), kube=kube), 1)
+        self.assertEqual(kube.patched, [r["pod"] for r in many[:contain.MOST]])
+        self.assertEqual([s["action"] for s in self.said], ["removed"] * contain.MOST + ["stopped"] * 2)
+        self.assertIn(f"{contain.MOST} replicas were already taken out", self.said[-1]["reason"])
+        # The runner starts it again for every stream, and that must not start the count again.
+        self.assertEqual(self.run_on(message(RIGHT, *many[contain.MOST:]), kube=kube), 1)
+        self.assertEqual((len(kube.patched), self.said[0]["action"]), (contain.MOST, "stopped"))
+        # Another generation is another release, with a count of its own.
+        again = message(RIGHT, many[-1], targetGeneration="3", generation="3", observedGeneration="3")
+        self.assertEqual(self.run_on(again, kube=kube, generation=3), 0)
+        self.assertEqual(len(kube.patched), contain.MOST + 1)
+
+    def test_a_removal_tried_again_is_counted_once(self):
+        # The last one the limit allows fails at first, and its second try is not one more.
+        kube = Kube("right", *(f"wrong-{i}" for i in range(contain.MOST)))
+        many = [replica(f"wrong-{i}", differs=True) for i in range(contain.MOST)]
+        self.run_on(message(RIGHT, *many[:-1]), kube=kube)
+        kube.fail = 3
+        self.assertEqual(self.run_on(message(RIGHT, many[-1]), message(RIGHT, many[-1]), kube=kube), 0)
+        self.assertEqual([s["action"] for s in self.said], ["failed", "removed"])
+
+    def test_a_count_nobody_can_read_or_write_takes_nothing_out(self):
+        for spoiled in (self.path, os.path.dirname(self.path)):
+            with open(self.path, "w", encoding="utf-8") as f:
+                f.write("nonsense\n")
+            self.path = spoiled
+            self.assertEqual(self.run_on(message(RIGHT, WRONG)), 1)
+            self.assertEqual((self.kube.patched, self.said[0]["action"]), ([], "failed"))
+
+    def test_the_last_right_replica_has_to_be_serving_at_that_moment(self):
+        for change in ({"metadata": {"uid": "other"}}, {"metadata": {"deletionTimestamp": "now"}}, {"metadata": {"labels": {}}},
+                       {"status": {"conditions": [{"type": "Ready", "status": "False"}]}}, {"status": {}}):
+            kube = Kube("right", "wrong", "unjudged")
+            for part, values in change.items():
+                kube.pods["right"][part] = {**kube.pods["right"][part], **values} if values else {}
+            self.assertEqual(self.run_on(message(RIGHT, WRONG, UNJUDGED), kube=kube), 1)
+            self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"), change)
+            self.assertIn("no replica of the release", self.said[0]["reason"])
+        # A second one that serves is enough.
+        kube = Kube("right", "right-2", "wrong")
+        del kube.pods["right"]
+        self.assertEqual(self.run_on(message(RIGHT, replica("right-2", matches=True), WRONG), kube=kube), 0)
+
+    def test_nothing_is_taken_out_unless_the_policy_refuses_a_forbidden_change(self):
+        for probe in (None, 'pods "wrong" is forbidden: User cannot patch resource "pods"', "Unable to connect to the server"):
+            kube = Kube("right", "wrong")
+            kube.probe = probe
+            self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
+            self.assertEqual((kube.patched, self.said[0]["action"]), ([], "failed"), probe)
+            self.assertIn("policy", self.said[0]["reason"])
+            self.assertIn("policy", contain.check(kube, "wrong", "chat") or "")
+        self.assertIsNone(contain.check(Kube("wrong"), "wrong", "chat"))
+
+    def test_acting_needs_a_place_for_its_count(self):
+        with self.assertRaises(SystemExit) as e, open(os.devnull, "w") as null, contextlib.redirect_stderr(null):
+            contain.main(["--context", "c", "--namespace", "n", "--name", "chat", "--generation", "2", "--act"])
+        self.assertEqual(e.exception.code, 2)
 
     def test_a_line_that_is_no_message_is_no_success(self):
         self.assertEqual(self.run_on("nonsense"), 1)

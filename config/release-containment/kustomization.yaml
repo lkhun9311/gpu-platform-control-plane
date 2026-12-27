@@ -1,6 +1,0 @@
-# The right hack/model-release/contain.py --act needs, and nothing installs it: a cluster that wants a release to take a wrong replica out applies it.
-#   kubectl apply -k config/release-containment
-# It names one tenant, serve-a; another tenant needs a Role and a RoleBinding of its own.
-resources:
-- rbac.yaml
-- policy.yaml

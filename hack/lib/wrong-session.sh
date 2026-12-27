@@ -11,17 +11,17 @@
 #   WRONG_MAX_PRICE  lowers the registered ceiling of a node's hour, and never raises it
 #   WRONG_COST_CAP   lowers the registered ceiling of the session's bounded cost, and never raises it
 
-# Through the NAT gateway at $0.059 a GB: the 9.11 GB image on two nodes, 8 downloads of 3.09 GB and 7 of 0.99 GB, and 4 GB of small images.
-WRONG_NAT_GB=54
+# Through the NAT gateway at $0.059 a GB: the 9.11 GB image on two nodes, 7 downloads of 3.09 GB and 7 of 0.99 GB, and 4 GB of small images.
+WRONG_NAT_GB=51
 # The control plane, two t3.large and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
 WRONG_CLUSTER_HOUR=0.367
 # The preparation's own waits: the objects 300 s, the engine's removal 330, the quota 300, the client's build 600, the control API 60,
-# its two rollouts, the client Pod and the gateway 330 each, the release step's rights 90, the engine and its rendering 180, the stream 120, the route 180, and five minutes for single calls.
-WRONG_PREPARE_BOUND=3780
+# its two rollouts, the client Pod and the gateway 330 each, the release step's limit and right 240 and the question whether they hold 110, the engine and its rendering 180, the stream 120, the route 180, and five minutes for single calls.
+WRONG_PREPARE_BOUND=4040
 # The build of the control API's image and its push.
 WRONG_IMAGE_BOUND=1200
 # What the runner needs from the commit: itself, the two libraries it sources, the release step with its rights and the control API with its client.
-WRONG_SOURCE=(hack/wrong-answers hack/model-release/contain.py config/release-containment hack/lib/grpc-tls.sh hack/lib/kube-token-issuer.sh services/control-api)
+WRONG_SOURCE=(hack/wrong-answers hack/model-release/contain.py hack/model-release/install-containment.sh config/release-containment hack/lib/grpc-tls.sh hack/lib/kube-token-issuer.sh services/control-api)
 
 # wrong_below VALUE CEILING: a plain positive number no greater than CEILING.
 wrong_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 > 0 && p + 0 <= c + 0) }'; }

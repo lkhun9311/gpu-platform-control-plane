@@ -1,4 +1,4 @@
-"""Takes the scorer's rules away one at a time; the run fails unless the tests catch every one.
+"""Takes the rules of the scorer and of the release step away one at a time; the run fails unless the tests catch every one.
 
 A rule that nothing catches would let missing evidence, or a wrong model, read as a pass.
 """
@@ -83,29 +83,65 @@ MUTANTS = (
     ("another commit is accepted", 'if got["snapshots"] != [revision]:', "if False:"),
     ("missing settings are accepted", "if missing else None", "if False else None"),
 )
+# The rules that keep the release step from taking out more than it may (hack/model-release/contain.py).
+CONTAIN = (
+    ("there is no limit", "if len(taken) >= MOST:", "if False:"),
+    ("the limit is one more", "if len(taken) >= MOST:", "if len(taken) > MOST:"),
+    ("a new start counts anew", "            ledger.add(uid)", "            pass"),
+    ("every generation shares one count", "if {k: r[k] for k in self.key} == self.key", "if True"),
+    ("a replica tried again counts twice", "ledger.taken() - {uid}", "ledger.taken()"),
+    ("the last right replica need not serve", "if not any(serves(kube.get(r[\"pod\"]), r[\"podUid\"], name) for r in right):", "if False:"),
+    ("a right replica need not be Ready", "return ready and refusal(pod, uid, name) is None", "return refusal(pod, uid, name) is None"),
+    ("a right replica need not be the one named", "return ready and refusal(pod, uid, name) is None", "return ready"),
+    ("the policy is not asked", '            if why:\n                return "failed", why\n', ""),
+    ("any refusal is the policy's", "return None if REFUSED_BY in str(e) else", "return None if True else"),
+    ("an allowed forbidden change is no reason", 'return "the policy is not in force: a forbidden change was allowed"', "return None"),
+    ("the question is asked for real", '"value": "refused"}], dry_run=True)', '"value": "refused"}])'),
+    ("a stop is a success", '("failed", "left", "stopped", "would-remove")', '("failed", "left", "would-remove")'),
+    ("acting needs no ledger", "if a.act and not a.ledger:", "if False:"),
+    ("a replica nobody could judge is taken out", 'if r.get("differs") is True and', "if"),
+)
+SUITES = (
+    (HERE, "score.py", "test_wrong", ("cells.py", "client.py", "observe.py", "run.sh", "test_wrong.py"), MUTANTS),
+    (os.path.join(HERE, "..", "model-release"), "contain.py", "test_contain", ("test_contain.py",), CONTAIN),
+)
 
 
 def main():
-    with open(os.path.join(HERE, "score.py"), encoding="utf-8") as f:
+    left = 0
+    for where, module, tests, beside, mutants in SUITES:
+        left += run(where, module, tests, beside, mutants)
+    total = sum(len(s[-1]) for s in SUITES)
+    print(f"{total - left} of {total} mutants caught")
+    return 1 if left else 0
+
+
+def run(where, module, tests, beside, mutants):
+    with open(os.path.join(where, module), encoding="utf-8") as f:
         source = f.read()
     left = 0
-    for name, old, new in MUTANTS:
-        if source.count(old) != 1:
-            print(f"STALE    {name}: its text is in score.py {source.count(old)} times")
+    # First without a mutant: tests that already fail would catch every one of them and show nothing.
+    for name, old, new in (("nothing", "", ""), *mutants):
+        if old and source.count(old) != 1:
+            print(f"STALE    {name}: its text is in {module} {source.count(old)} times")
             left += 1
             continue
         with tempfile.TemporaryDirectory() as d:
-            for f in ("cells.py", "client.py", "observe.py", "run.sh", "test_wrong.py"):
-                shutil.copy(os.path.join(HERE, f), d)
-            with open(os.path.join(d, "score.py"), "w", encoding="utf-8") as f:
-                f.write(source.replace(old, new))
-            r = subprocess.run([sys.executable, "-B", "-m", "unittest", "test_wrong"], cwd=d, capture_output=True, text=True, timeout=120, check=False)
+            for f in beside:
+                shutil.copy(os.path.join(where, f), d)
+            with open(os.path.join(d, module), "w", encoding="utf-8") as f:
+                f.write(source.replace(old, new) if old else source)
+            r = subprocess.run([sys.executable, "-B", "-m", "unittest", tests], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, check=False)
+        if not old:
+            if r.returncode != 0:
+                print(f"BROKEN   {tests} fails without a mutant: {r.stderr[-300:]}")
+                return len(mutants)
+            continue
         # A mutant that does not even import is caught by nothing in particular, so it proves nothing.
         if r.returncode == 0 or "SyntaxError" in r.stderr or "FAILED" not in r.stderr:
             print(f"SURVIVED {name}")
             left += 1
-    print(f"{len(MUTANTS) - left} of {len(MUTANTS)} mutants caught")
-    return 1 if left else 0
+    return left
 
 
 if __name__ == "__main__":

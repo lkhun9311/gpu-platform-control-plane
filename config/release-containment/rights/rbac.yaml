@@ -1,12 +1,5 @@
-# The identity is outside the tenant's namespace, because whoever may start a Pod there could run as it.
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: release-containment
-  namespace: control-api
----
 # get to see that the Pod is still the one the check named, and patch to take its label off.
-# RBAC cannot say which field, so policy.yaml does.
+# RBAC cannot say which field, so ../policy does.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
