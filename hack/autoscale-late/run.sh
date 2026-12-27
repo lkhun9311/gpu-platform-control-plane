@@ -425,7 +425,7 @@ drain_check() {
   wait_until 240 settled 1 || die "the drained engine did not go away"
   stop_watch "$d" drain
   in_client cat /work/long.json >"$d/long.json" 2>>"$LOG" || die "the drain check's rows"
-  head_json "$d" fixed-1 0 '{"id": "drain", "bound_s": 85}'
+  head_json "$d" fixed-1 '{"id": "drain", "bound_s": 85}'
 }
 
 run() {

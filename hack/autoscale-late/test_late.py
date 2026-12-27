@@ -708,6 +708,32 @@ class OneCell(unittest.TestCase):
                     score.score_start(d)
 
 
+class CellHeads(unittest.TestCase):
+    def test_every_call_of_the_runner_writes_a_cell_head(self):
+        """The last call runs after all cells, so one that fails would lose a whole paid run."""
+        with open(os.path.join(HERE, "run.sh"), encoding="utf-8") as f:
+            text = f.read()
+        function = text[text.index("head_json() {"):]
+        function = function[:function.index("\n}\n") + 3]
+        calls = [line.strip() for line in text.splitlines() if line.strip().startswith("head_json ")]
+        self.assertEqual(len(calls), 4, calls)
+        for call in calls:
+            with self.subTest(call=call), tempfile.TemporaryDirectory() as d:
+                script = f"""spec() {{ echo '{{"arm": "'"$1"'"}}'; }}
+{function}
+one() {{ {call}
+}}
+one '{{"id": "a", "arm": "queue"}}'"""
+                env = {**os.environ, "d": d, "id": "a", "arm": "queue", "segs": "base:2:30", "rep": "1", "kind": "short", "seed": "7", "REHEARSAL": "0"}
+                r = subprocess.run(["bash", "-euc", script], env=env, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr[-300:])
+                with open(os.path.join(d, "cell.json"), encoding="utf-8") as f:
+                    head = json.load(f)
+                self.assertIn("id", head)
+                self.assertIn("arm", head["spec"])
+                self.assertIs(head["rehearsal"], False)
+
+
 class Watching(unittest.TestCase):
     def test_the_observer_keeps_what_the_scorer_reads(self):
         p = pod("late-new", "n2", T0, T0, T0 + 2, T0 + 100)
