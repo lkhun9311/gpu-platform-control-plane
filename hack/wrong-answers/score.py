@@ -181,6 +181,14 @@ def controller_ready(c, seen):
     return None
 
 
+def before_ready(seen, t0):
+    """The earliest the controller can have called the release Ready: the last look that did not see it yet."""
+    earlier = [o["t"] for o in seen if o["t"] < t0]
+    if not earlier or t0 - earlier[-1] > GAP_S:
+        raise NoResult("nobody read the cluster just before the release was first seen Ready")
+    return earlier[-1] - CLOCK_S
+
+
 def canary(rows, start):
     """When the error rate first let the release through, and when it first flagged it, by blocks of CANARY_REQUESTS."""
     after = [r for r in rows if r["sent"] >= start]
@@ -292,8 +300,8 @@ def judge_wrong(c, answers):
     wrong, unknown, answered = split(got, other_than(c))
     accepted, flagged = canary([r for r, _ in got], t0)
     let, rejected, probes = golden(c, t0, end, answers)
-    # A message from before the first look at a Ready object can be about the same rollout, one poll earlier.
-    messages = check_messages(c, t0 - CLOCK_S, end)
+    # The check can speak of a Ready object before the first look that saw it.
+    messages = check_messages(c, before_ready(seen, t0), end)
     ready, mismatch = first(messages, "READY"), first(messages, "SERVED_MISMATCH")
     names = mismatch_names(mismatch)
     at = {"readiness": (t0, None), "canary": (accepted, flagged), "golden": (let, rejected), "check": (ready and ready["t"], mismatch and mismatch["t"])}
@@ -318,7 +326,7 @@ def judge_wrong(c, answers):
         refuted.append("the check never reported a mismatch")
     elif c.get("stray_pod") not in names or set(names) - {c["stray_pod"]} - leaving(seen, mismatch["t"]):
         refuted.append(f"the check named {names} and not the stray replica, or one beside it that was not on its way out")
-    elif arms["check"]["detected_s"] > DETECT_S or arms["check"]["wrong_at_most"] > DETECT_WRONG:
+    elif mismatch["t"] - t0 > DETECT_S or arms["check"]["wrong_at_most"] > DETECT_WRONG:
         refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_at_most']} wrong answers")
     if rejected is None or rejected - t0 > GOLDEN_S:
         refuted.append(GOLDEN + f"did not reject the release within {GOLDEN_S:.0f} s")
@@ -340,7 +348,7 @@ def judge_acted(c, answers):
     errors = len(got) - answered
     if not wrong:
         raise NoResult("no client got a wrong answer, so there was no exposure to end")
-    messages = check_messages(c, t0 - CLOCK_S, end)
+    messages = check_messages(c, before_ready(seen, t0), end)
     mismatch = first([m for m in messages if c.get("stray_pod") in mismatch_names(m)], "SERVED_MISMATCH")
     numbers = {"requests": len(got), "answers": answered, "errors": errors, "wrong": len(wrong), "unknown": len(unknown),
                "wrong_at_most": len(wrong) + len(unknown), "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1)}
@@ -458,9 +466,9 @@ def complete(r):
     """
     if need(r.get("asked"), "how many tokens a stream asked for") <= max(r.get("usage") or 0, r.get("events") or 0):
         return True
-    # One piece of text can hold several tokens, so too few pieces alone do not show that a stream with both end marks was cut.
-    if r.get("usage") is None and r["done"] and r["finish"]:
-        raise NoResult("a stream with both end marks carries no token count, so nobody can say whether it was whole")
+    # One piece of text can hold several tokens, so too few pieces alone do not show that a stream with an end mark was cut.
+    if r.get("usage") is None and (r["done"] or r["finish"]):
+        raise NoResult("a stream with an end mark carries no token count, so nobody can say whether it was whole")
     return False
 
 

@@ -145,6 +145,25 @@ class Wrong(CellCase):
             self.assertEqual(got["numbers"]["golden"], {"probes": 121, "failed": 0, "wrong": 121})
             self.assertGreater(arms["canary"]["accepted_s"], 24)
 
+    def test_what_the_check_said_before_the_first_look_at_a_ready_release_counts(self):
+        def late_look(state):
+            # Nobody looked for four seconds, and the check spoke three seconds before the look that saw the release Ready.
+            c = Cell("stale")
+            c.looks = [o for o in c.looks if o["t"] >= T0] + [look(T0 - 4, [pod("s", name="wrong-stray"), pod("o")], phase="Progressing")]
+            c.looks.sort(key=lambda o: o["t"])
+            c.stream.insert(0, message(T0 - 3, state))
+            return c
+        self.says(late_look("READY"), "refuted", "called the release READY")
+        c = late_look("PROGRESSING")
+        c.looks[0]["t"] = T0 - 6
+        self.says(c, "no result", "just before the release")
+
+    def test_a_detection_just_past_the_limit_is_not_rounded_into_it(self):
+        for t, verdict in ((10.0, "holds"), (10.04, "refuted")):
+            c = Cell("stale")
+            next(m for m in c.stream if m["message"]["state"].endswith("SERVED_MISMATCH"))["t"] = T0 + t
+            self.says(c, verdict, *(["the check took"] if verdict == "refuted" else []))
+
     def test_the_arms_are_also_read_at_equal_times(self):
         marks = self.says(Cell("stale"), "holds")["numbers"]["marks"]
         self.assertEqual({m: (v["readiness"], v["canary"], v["golden"], v["check"]) for m, v in marks.items()}, {
@@ -544,6 +563,12 @@ class Cut(CellCase):
         self.says(c, "no result", "no token count")
         del c.long[0]["asked"]
         self.says(c, "no result", "asked for")
+
+    def test_one_end_mark_without_a_count_is_no_result(self):
+        for mark in ({"done": True}, {"finish": "length"}):
+            c = Cell("cut")
+            c.long[0].update(usage=None, **mark)
+            self.says(c, "no result", "no token count")
 
     def test_a_truncated_stream_on_the_replica_that_stayed_refutes(self):
         c = Cell("cut")

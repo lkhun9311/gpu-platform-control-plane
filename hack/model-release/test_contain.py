@@ -4,7 +4,10 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 import contain
 
@@ -120,6 +123,21 @@ class Contain(unittest.TestCase):
         # The stream says it again, and so it is tried again.
         kube.fail = 3
         self.assertEqual(self.run_on(message(RIGHT, WRONG), message(RIGHT, WRONG), kube=kube), 0)
+
+    def test_steps_that_ask_at_the_same_moment_share_one_count(self):
+        dumps = json.dumps
+
+        def slow(row):
+            time.sleep(0.05)
+            return dumps(row)
+        got = []
+        steps = [threading.Thread(target=lambda i=i: got.append(contain.Ledger(self.path, "serve-a", "chat", "2").reserve(f"wrong-{i}"))) for i in range(contain.MOST + 3)]
+        with mock.patch.object(contain.json, "dumps", slow):
+            for s in steps:
+                s.start()
+            for s in steps:
+                s.join()
+        self.assertEqual((got.count(True), got.count(False)), (contain.MOST, 3))
 
     def test_it_stops_after_a_few_and_says_why(self):
         many = [replica(f"wrong-{i}", differs=True) for i in range(contain.MOST + 2)]

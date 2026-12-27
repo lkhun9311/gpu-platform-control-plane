@@ -25,6 +25,7 @@ A 0 does not say that the release is right; READY in the stream does.
 """
 
 import argparse
+import fcntl
 import json
 import subprocess
 import sys
@@ -99,17 +100,21 @@ class Ledger:
     def __init__(self, path, namespace, name, generation):
         self.path, self.key = path, {"namespace": namespace, "name": name, "generation": generation}
 
-    def taken(self):
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                rows = [json.loads(line) for line in f if line.strip()]
-        except FileNotFoundError:
-            return set()
-        return {r["podUid"] for r in rows if {k: r[k] for k in self.key} == self.key}
+    def reserve(self, uid):
+        """Whether this replica may still be taken out, counted from now on if it may.
 
-    def add(self, uid):
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({**self.key, "podUid": uid, "t": time.time()}) + "\n")
+        The file is locked from the count to the new line, since a second step on the same release may ask at the same moment.
+        """
+        with open(self.path, "a+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            rows = [json.loads(line) for line in f if line.strip()]
+            taken = {r["podUid"] for r in rows if {k: r[k] for k in self.key} == self.key}
+            if uid not in taken:
+                if len(taken) >= MOST:
+                    return False
+                f.write(json.dumps({**self.key, "podUid": uid, "t": time.time()}) + "\n")
+        return True
 
 
 def unguarded(kube, pod):
@@ -153,17 +158,14 @@ def contain(kube, replica, right, name, act, ledger):
                 return no
             if not act:
                 return "would-remove", replica.get("reason", "")
-            taken = ledger.taken() - {uid}
-            if len(taken) >= MOST:
-                return "stopped", f"{MOST} replicas were already taken out for this generation, and a person has to judge the rest"
             if not any(serves(kube.get(r["pod"]), r["podUid"], name) for r in right):
                 return "stopped", "no replica of the release is Ready behind the Service now, and the last one that answers stays"
             why = unguarded(kube, replica["pod"])
             if why:
                 return "failed", why
             # Counted before it is done, so a step that ends in between has counted one too many and never one too few.
-            if uid not in ledger.taken():
-                ledger.add(uid)
+            if not ledger.reserve(uid):
+                return "stopped", f"{MOST} replicas were already taken out for this generation, and a person has to judge the rest"
             try:
                 kube.patch(replica["pod"], patch(pod, name))
                 return "removed", replica.get("reason", "")
