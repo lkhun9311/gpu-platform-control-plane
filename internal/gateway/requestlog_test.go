@@ -1,0 +1,204 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
+)
+
+// lineBuffer is where both loggers write in these tests, as both write to stderr in the process.
+type lineBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lineBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lineBuffer) lines() (string, []map[string]any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	raw := l.b.String()
+	var out []map[string]any
+	for line := range strings.Lines(raw) {
+		m := map[string]any{}
+		ExpectWithOffset(1, json.Unmarshal([]byte(line), &m)).To(Succeed(), line)
+		out = append(out, m)
+	}
+	return raw, out
+}
+
+var _ = Describe("the lines of one request", func() {
+	const (
+		prompt = "PLANTED-PROMPT-7f3a"
+		answer = "PLANTED-ANSWER-91bc"
+		frame  = "data: {\"choices\":[{\"delta\":{\"content\":\"" + answer + "\"}}]}\n\n"
+	)
+	var buf *lineBuffer
+	var store *usage.Store
+	serve := func(backend string) *httptest.Server {
+		buf = &lineBuffer{}
+		var err error
+		store, err = usage.Open(filepath.Join(GinkgoT().TempDir(), "usage.db"))
+		Expect(err).NotTo(HaveOccurred())
+		rec := usage.NewRecorder(store, 64, nil, nil)
+		s := newAdmissionServer("", tierStandard, AdmissionOff, nil)
+		// With no backend given the model is looked up as in the process, and nobody serves it.
+		if backend != "" {
+			u, err := url.Parse(backend)
+			Expect(err).NotTo(HaveOccurred())
+			s.backendsOverride = func(string) []*url.URL { return []*url.URL{u} }
+		}
+		s.TracerProvider = sdktrace.NewTracerProvider()
+		s.RecordUsage(&UsageLedger{Store: store, Recorder: rec})
+		s.LogRequests(buf)
+		gw := httptest.NewUnstartedServer(s.Handler())
+		// The process logger as the overlay runs it, JSON with no sampling to hide a line from the check.
+		gw.Config.BaseContext = func(net.Listener) context.Context {
+			return log.IntoContext(context.Background(), zap.New(zap.WriteTo(buf), zap.JSONEncoder(), zap.UseDevMode(true)))
+		}
+		gw.Start()
+		DeferCleanup(func() { gw.Close(); rec.Close(); _ = store.Close() })
+		return gw
+	}
+	send := func(gw *httptest.Server, key, model string) {
+		body := `{"model":"` + model + `","messages":[{"role":"user","content":"` + prompt + `"}],"stream":true}`
+		req, _ := http.NewRequest(http.MethodPost, gw.URL+"/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-Request-Id", "req-1")
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+	}
+	// finished waits for the last line, which is written as the handler unwinds.
+	finished := func() (string, []map[string]any) {
+		Eventually(func() string { raw, _ := buf.lines(); return raw }).Should(ContainSubstring(LogFinished))
+		return buf.lines()
+	}
+	// clean holds every line, of both loggers, to the two rules: the identifiers are there and the content is not.
+	clean := func(raw string, lines []map[string]any, keys ...string) {
+		for _, secret := range append([]string{prompt, answer}, keys...) {
+			ExpectWithOffset(1, raw).NotTo(ContainSubstring(secret))
+		}
+		for _, l := range lines {
+			ExpectWithOffset(1, l).To(HaveKeyWithValue(LogRequestID, "req-1"))
+			ExpectWithOffset(1, l[LogEntryID]).NotTo(BeEmpty())
+			ExpectWithOffset(1, l[LogTraceID]).To(HaveLen(32))
+		}
+	}
+
+	It("names the request, the entry, the trace and the tenant, and joins the usage row", func() {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(frame + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n"))
+		}))
+		DeferCleanup(up.Close)
+		send(serve(up.URL), testKey, testModel)
+		raw, lines := finished()
+		clean(raw, lines, testKey)
+		Expect(lines).To(HaveLen(3))
+		for i, msg := range []string{LogAccepted, LogForwarded, LogFinished} {
+			Expect(lines[i]).To(HaveKeyWithValue("msg", msg))
+			Expect(lines[i]).To(HaveKeyWithValue(LogTenant, testTenant))
+		}
+		Expect(lines[2]).To(And(HaveKeyWithValue("status", 200.0), HaveKeyWithValue("cut_short", ""), HaveKeyWithValue("forwarded", true)))
+		Eventually(func() []usage.ExportedRecord {
+			p, err := store.After(context.Background(), 0, 10)
+			Expect(err).NotTo(HaveOccurred())
+			return p.Records
+		}).Should(HaveLen(1))
+		p, _ := store.After(context.Background(), 0, 10)
+		Expect(p.Records[0].EntryID).To(Equal(lines[0][LogEntryID]))
+		Expect(p.Records[0].TraceID).To(Equal(lines[0][LogTraceID]))
+	})
+
+	It("says why a stream was cut, and an engine's error text stays out", func() {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(frame))
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}))
+		DeferCleanup(up.Close)
+		send(serve(up.URL), testKey, testModel)
+		raw, lines := finished()
+		clean(raw, lines, testKey)
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("cut_short", cutShortUpstream))
+	})
+
+	It("puts the same identifiers on the process logger's lines", func() {
+		up := httptest.NewServer(nil)
+		up.Close()
+		send(serve(up.URL), testKey, testModel)
+		raw, lines := finished()
+		clean(raw, lines, testKey)
+		Expect(raw).To(ContainSubstring("upstream request failed"))
+		Expect(strings.Count(raw, `"`+LogTenant+`":"`+testTenant+`"`)).To(Equal(len(lines)))
+	})
+
+	// The model is the one body field a line may carry, so a prompt sent as a model name must not get there.
+	It("does not write a model name nobody serves", func() {
+		send(serve(""), testKey, prompt)
+		raw, lines := finished()
+		clean(raw, lines, testKey)
+		Expect(raw).To(ContainSubstring("no backend for model"))
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("forwarded", false))
+	})
+
+	It("records a refused credential without the credential or a tenant", func() {
+		send(serve("http://127.0.0.1:1"), "PLANTED-KEY-55d0", testModel)
+		raw, lines := finished()
+		clean(raw, lines, "PLANTED-KEY-55d0")
+		Expect(lines).To(HaveLen(1))
+		Expect(lines[0]).To(And(HaveKeyWithValue("status", 401.0), HaveKeyWithValue(LogTenant, "")))
+	})
+})
+
+var _ = Describe("the usage export's read counter", func() {
+	It("counts an answered page and not a refused one", func() {
+		status := http.StatusOK
+		h := countExportReads(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		before := testutil.ToFloat64(usageExportReads)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/usage/records", nil))
+		status = http.StatusInternalServerError
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/usage/records", nil))
+		Expect(testutil.ToFloat64(usageExportReads) - before).To(Equal(1.0))
+	})
+})

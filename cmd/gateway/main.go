@@ -157,6 +157,8 @@ func main() {
 		trustClientTraceContext bool
 		// requestRecordPath is empty by default, and an empty path records nothing.
 		requestRecordPath string
+		// requestLog writes three lines a request, so it is off unless something collects them.
+		requestLog bool
 		// diagnosticsRequests is 0 by default, and 0 keeps nothing to read back.
 		diagnosticsRequests int
 		// usageLedgerPath is empty by default, and an empty path keeps no usage ledger.
@@ -266,6 +268,9 @@ func main() {
 		"make a caller's W3C traceparent the parent of the gateway's request span and pass it to the engine. Off by default: "+
 			"the header arrives before authentication, so an untrusted caller's request starts a new trace linked to its own, "+
 			"and its traceparent, tracestate and baggage are dropped before the engine. Turn it on only behind a proxy or mesh that sets the header itself.")
+	flag.BoolVar(&requestLog, "request-log", false,
+		"write one JSON line to stderr when a request is accepted, handed to a backend and finished, with its request, entry and trace IDs "+
+			"and tenant and none of its content; config/incident-logs collects them.")
 	flag.StringVar(&requestRecordPath, "request-record-path", "",
 		"append the gateway's per-request record (arrival, decision, forward, release, first content) to this file "+
 			"as JSON lines. For the benchmark only: each arrival is synced to disk before admission, which costs "+
@@ -518,6 +523,9 @@ func main() {
 	s.ReportBackendState(admissionReportBackendState)
 	s.EnforceBenchmarkProfile(enforceBenchmarkProfile)
 	s.BindPriority(bindPriority)
+	if requestLog {
+		s.LogRequests(os.Stderr)
+	}
 	if requestRecordPath != "" {
 		rec, err := gateway.OpenRequestRecorder(requestRecordPath)
 		if err != nil {

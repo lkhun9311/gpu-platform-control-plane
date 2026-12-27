@@ -494,7 +494,7 @@ func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, 
 		// The client left while the picker was being asked; nothing reads this answer.
 		pe = &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the request ended before an engine was chosen"}
 	}
-	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "tenant", tenant, "model", model, "request_id", rid, "code", pe.code)
+	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "model", model, "code", pe.code)
 	// No picker had a part in this one.
 	if pe.code != codeGrantEnded {
 		endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()

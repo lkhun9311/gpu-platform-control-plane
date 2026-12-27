@@ -93,7 +93,20 @@ func (s *Server) usageHandler() http.Handler {
 // usageExportHandler serves the ledger's rows by cursor behind the same token as the report.
 // The rows carry every tenant's requests, which is more than the report reveals, so they are never served open either.
 func (s *Server) usageExportHandler() http.Handler {
-	return s.requireUsageToken(usage.RecorderExportHandler(s.usage.Store, s.usage.Recorder))
+	return s.requireUsageToken(countExportReads(usage.RecorderExportHandler(s.usage.Store, s.usage.Recorder)))
+}
+
+// countExportReads counts the reads of the usage export that were answered in full, so an alert can see that nobody
+// collects the ledger.
+// It sits behind the token, so a caller without one cannot keep the alert quiet.
+func countExportReads(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(cw, r)
+		if cw.code == http.StatusOK {
+			usageExportReads.Inc()
+		}
+	})
 }
 
 func (s *Server) requireUsageToken(next http.Handler) http.Handler {

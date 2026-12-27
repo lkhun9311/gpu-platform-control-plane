@@ -37,6 +37,10 @@ var (
 		Help: "Cost in US dollars recorded in the usage ledger at the price in force when each request was recorded, " +
 			"by tenant and model; unpriced records are absent.",
 	}, []string{"tenant", "model"})
+	usageExportReads = promauto.With(metrics.Registry).NewCounter(prometheus.CounterOpts{
+		Name: metricPrefix + "usage_export_reads_total",
+		Help: "Reads of /usage/records answered with a page; the control API makes one every few seconds.",
+	})
 	// usageLost reads the recorder's own count, because records are lost in several places, a full queue, a write
 	// that failed every attempt and an exit that could not wait, and only the recorder sees them all.
 	_ = promauto.With(metrics.Registry).NewCounterFunc(prometheus.CounterOpts{

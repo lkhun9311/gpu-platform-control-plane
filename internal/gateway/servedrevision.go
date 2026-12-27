@@ -101,6 +101,11 @@ type ServedRevision struct {
 func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), servedBudget)
 	defer cancel()
+	rid := r.Header.Get("X-Request-Id")
+	if rid == "" {
+		rid = newRequestID()
+	}
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues(LogRequestID, boundID(rid)))
 	tenant, ok, err := s.resolveTenant(ctx, r)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot read the api-keys secret")
@@ -112,13 +117,14 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "a valid API key is required")
 		return
 	}
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues(LogTenant, tenant))
 	policy, err := s.policyForTenant(ctx, tenant)
 	if errors.Is(err, ErrNoPolicy) {
 		writeJSONError(w, http.StatusForbidden, http.StatusText(http.StatusForbidden))
 		return
 	}
 	if err != nil {
-		log.FromContext(ctx).Error(err, "policy lookup failed", "tenant", tenant)
+		log.FromContext(ctx).Error(err, "policy lookup failed")
 		writeJSONError(w, http.StatusBadGateway, http.StatusText(http.StatusBadGateway))
 		return
 	}
@@ -143,7 +149,7 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.FromContext(ctx).Error(err, "served revision lookup failed", "tenant", tenant)
+		log.FromContext(ctx).Error(err, "served revision lookup failed")
 		writeJSONError(w, http.StatusBadGateway, http.StatusText(http.StatusBadGateway))
 		return
 	}
@@ -191,7 +197,7 @@ func (s *Server) servedCheckAllowed(ctx context.Context, w http.ResponseWriter, 
 	}
 	ok, wait, err := limiter.Decide(ctx, tenant, policy.Spec.RateLimit)
 	if err != nil {
-		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing", "tenant", tenant)
+		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
 		w.Header().Set("Retry-After", "1")
 		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable", "the shared rate limit store is unavailable")
 		return false
