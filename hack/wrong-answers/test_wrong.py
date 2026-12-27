@@ -523,7 +523,10 @@ class Clean(CellCase):
 
 class NoStart(CellCase):
     def test_a_candidate_nobody_accepts_holds(self):
-        self.assertEqual(self.says(Cell("nostart"), "holds")["numbers"]["last_state"], "FAILED")
+        numbers = self.says(Cell("nostart"), "holds")["numbers"]
+        self.assertEqual(numbers["last_state"], "FAILED")
+        # Only the old replica answered, and the golden prompts cannot tell that from the release.
+        self.assertGreater(numbers["golden_accepted_s"], 0)
 
     def test_a_candidate_that_was_never_seen_to_fail_is_no_result(self):
         c = Cell("nostart")

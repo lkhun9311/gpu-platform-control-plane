@@ -463,7 +463,8 @@ def judge_nostart(c, answers):
     got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), start, end), answers)
     wrong = sum(m not in (c["serving"], "unknown", "error") for _, m in got)
     errors = sum(m == "error" for _, m in got)
-    _, rejected, probes = golden(c, start, end, answers)
+    # The old replica answers these too, so an acceptance is no fault of theirs, but it lets a release through that never served.
+    let, rejected, probes = golden(c, start, end, answers)
     messages = check_messages(c, start, end)
     refuted = []
     if rejected is not None:
@@ -475,7 +476,8 @@ def judge_nostart(c, answers):
     if wrong or errors > CANARY_ERROR_RATE * len(got):
         refuted.append(f"{errors} errors and {wrong} answers of another model in {len(got)}")
     # The canary is asked only once a release is Ready, so it accepts here exactly when readiness does.
-    return refuted, {"requests": len(got), "errors": errors, "wrong": wrong, "golden": probes, "last_state": messages[-1]["state"]}
+    return refuted, {"requests": len(got), "errors": errors, "wrong": wrong, "golden": probes, "golden_accepted_s": None if let is None else round(let - start, 1),
+                     "last_state": messages[-1]["state"]}
 
 
 def complete(r):

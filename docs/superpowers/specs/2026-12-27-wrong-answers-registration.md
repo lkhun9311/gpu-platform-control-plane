@@ -251,6 +251,7 @@ May be claimed, if the cells say so:
 - how many wrong answers went out in 120 s, at this rate, under each way of judging, at equal times and at each one's decision;
 - how long it took from the first wrong answer to the detection, the removal, the last wrong answer and a service that is right again, with the release step acting;
 - how often the golden prompts rejected a release that was right;
+- when the golden prompts let the `nostart` release through on the old replica's answers, although its engine never served;
 - that a rollback with a wrong replica was reported as recovered, and by which arm;
 - that a stream cut after its first token was not continued by the other model.
 
