@@ -37,6 +37,7 @@ import kotlinx.coroutines.runBlocking
  *
  * The caller's signed token is read from RELEASE_CLI_TOKEN, so it is not on the command line for ps to show.
  * RELEASE_CLI_TENANT_KEY is the tenant's gateway key a stream sends, without which no rollout is reported READY.
+ * RELEASE_CLI_MODEL_REVISION is the revision a create asks for, which a hub repository needs before a rollout can be READY.
  * RELEASE_CLI_CA_FILE names the CA that signed the server's certificate, and without it the JVM's trust store decides.
  * RELEASE_CLI_SERVER_NAME is the name the certificate must carry when it is not the host dialled.
  * Each answer, or each streamed message, is one JSON line on stdout.
@@ -64,7 +65,11 @@ fun main(args: Array<String>) {
     val printer = JsonFormat.printer().omittingInsignificantWhitespace().includingDefaultValueFields()
     val code = try {
         runBlocking {
-            runVerb(stub, headers, args, tenantKey = System.getenv("RELEASE_CLI_TENANT_KEY") ?: "") { m ->
+            runVerb(
+                stub, headers, args,
+                tenantKey = System.getenv("RELEASE_CLI_TENANT_KEY") ?: "",
+                revision = System.getenv("RELEASE_CLI_MODEL_REVISION") ?: "",
+            ) { m ->
                 println(printer.print(m))
                 System.out.flush()
             }
@@ -110,6 +115,7 @@ internal suspend fun runVerb(
     callDeadline: Duration = CALL_DEADLINE,
     streamDeadline: Duration = STREAM_DEADLINE,
     tenantKey: String = "",
+    revision: String = "",
     print: (MessageOrBuilder) -> Unit,
 ) {
     val (_, verb, namespace, name) = args
@@ -145,6 +151,7 @@ internal suspend fun runVerb(
                     release = releaseSpec {
                         releaseId = args[4]
                         storageUri = args[5]
+                        modelRevision = revision
                     }
                     expected?.let {
                         expectedUid = it.uid
