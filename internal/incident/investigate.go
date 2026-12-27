@@ -691,7 +691,11 @@ func (r Report) Text() []byte {
 	}
 	_, _ = fmt.Fprint(&b, "\ntimeline\n")
 	for _, e := range r.Timeline {
-		_, _ = fmt.Fprintf(&b, "  %s  %-20s %s\n", e.At.UTC().Format("2006-01-02T15:04:05.000Z"), e.Source, e.Text)
+		entry := ""
+		if e.EntryID != "" {
+			entry = fmt.Sprintf("entry %q ", e.EntryID)
+		}
+		_, _ = fmt.Fprintf(&b, "  %s  %-20s %s%s\n", e.At.UTC().Format("2006-01-02T15:04:05.000Z"), e.Source, entry, e.Text)
 	}
 	return b.Bytes()
 }

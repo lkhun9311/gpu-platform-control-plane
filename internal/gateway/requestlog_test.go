@@ -207,12 +207,13 @@ var _ = Describe("the lines of one request", func() {
 		Expect(strings.Count(raw, `"`+LogTenant+`":"`+testTenant+`"`)).To(Equal(len(lines)))
 	})
 
-	// The model is the one body field a line may carry, so a prompt sent as a model name must not get there.
-	It("does not write a model name nobody serves", func() {
+	// A caller can send a prompt as a model name, so the name stays in the Pod's own log and under a key the store drops.
+	It("writes a model name nobody serves only where the store does not keep it", func() {
 		send(serve(), testKey, prompt)
 		raw, lines := finished()
-		clean(raw, lines, testKey)
 		Expect(raw).To(ContainSubstring("no backend for model"))
+		Expect(strings.Count(raw, prompt)).To(Equal(1))
+		Expect(raw).To(ContainSubstring(`"requested_model":"` + prompt + `"`))
 		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("forwarded", false))
 	})
 
@@ -244,6 +245,17 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		Expect(found).To(HaveLen(2))
 		for _, m := range found {
 			Expect(strings.ReplaceAll(m[1], `\\`, `\`)).To(Equal(MaskedInLogs))
+		}
+	})
+
+	// Mutation that turns this red: keep one of the two keys.
+	It("keeps neither a picker's words nor a model name nobody serves", func() {
+		b, err := os.ReadFile("../../config/incident-logs/collector-config.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		kept := regexp.MustCompile(`keep_keys\(attributes, \[([^\]]*)\]\)`).FindAllStringSubmatch(string(b), -1)
+		Expect(kept).NotTo(BeEmpty())
+		for _, k := range kept {
+			Expect(k[1]).NotTo(Or(ContainSubstring("picker_cause"), ContainSubstring("requested_model")))
 		}
 	})
 

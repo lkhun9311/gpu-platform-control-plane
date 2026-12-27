@@ -847,7 +847,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// An ordinary "no such model" outcome, so Info rather than Error.
 		//
 		// It is logged at all because the metric now records the sentinel label, and without this line the requested name would survive nowhere the operator can reach it.
-		log.FromContext(ctx).Info("no backend for model")
+		// The name is the caller's own text and may be a prompt, so its key is one the incident store does not keep.
+		log.FromContext(ctx).Info("no backend for model", "requested_model", boundID(meta.Model))
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusNotFound)
 		return
 	}

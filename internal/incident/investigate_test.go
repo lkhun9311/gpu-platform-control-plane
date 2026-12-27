@@ -300,6 +300,24 @@ func TestInvestigateNamesWhatWasLeftOut(t *testing.T) {
 	}
 }
 
+// Mutation that turns this red: print an event without the handling it belongs to.
+func TestInvestigateNamesTheHandlingOfEachEvent(t *testing.T) {
+	r := ask(oneCut().serve(t), Ask{})
+	_, timeline, _ := strings.Cut(string(r.Text()), "\ntimeline\n")
+	named := 0
+	for i, line := range strings.Split(strings.TrimSuffix(timeline, "\n"), "\n") {
+		if id := r.Timeline[i].EntryID; id != "" {
+			named++
+			if !strings.Contains(line, fmt.Sprintf(" entry %q ", id)) {
+				t.Errorf("no entry %q in %s", id, line)
+			}
+		}
+	}
+	if named == 0 {
+		t.Error("no event names a handling, so nothing was checked")
+	}
+}
+
 // Mutations that turn this red: do not count the lines, or count what is shown.
 func TestInvestigateSaysHowManyNeighboursAreNotShown(t *testing.T) {
 	for around, says := range map[int]string{mostAround - 1: "", mostAround: "", mostAround + 17: "40 of 57 lines are shown and 17 were left out"} {

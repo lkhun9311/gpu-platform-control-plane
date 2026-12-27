@@ -494,7 +494,9 @@ func (s *Server) refusePick(ctx context.Context, w http.ResponseWriter, tenant, 
 		// The client left while the picker was being asked; nothing reads this answer.
 		pe = &pickError{status: http.StatusServiceUnavailable, code: codePickerUnavailable, msg: "the request ended before an engine was chosen"}
 	}
-	log.FromContext(ctx).Error(err, "no engine was chosen; refusing", "model", model, "code", pe.code)
+	// The cause can hold a picker's own words, which may repeat a prompt.
+	// So it has a key of its own, which the incident store does not keep, and the error is what the client is told.
+	log.FromContext(ctx).Error(errors.New(pe.msg), "no engine was chosen; refusing", "model", model, "code", pe.code, "picker_cause", err.Error())
 	// No picker had a part in this one.
 	if pe.code != codeGrantEnded {
 		endpointPicks.WithLabelValues(tenant, model, pe.code).Inc()
