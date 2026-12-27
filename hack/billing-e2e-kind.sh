@@ -766,6 +766,14 @@ kill_container() {
   fi
 }
 
+# AFTER_SETUP names a script that runs here instead of the cells, with this one's stack, functions and cleanup, so another
+# rehearsal of the same chain does not repeat the setup (hack/incident-kind.sh).
+if [ -n "${AFTER_SETUP:-}" ]; then
+  # shellcheck source=/dev/null
+  . "$AFTER_SETUP"
+  exit $?
+fi
+
 step "10. the cells: $CELLS"
 mkdir -p "$OUT/cells"
 : >"$OUT/cells.txt"
