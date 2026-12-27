@@ -13,14 +13,18 @@
 # Each cell is one window and one invoice, and each injects one fault while its load runs:
 #   baseline       none, N requests
 #   dup-id         pairs of requests that share one X-Request-Id, with prompts of different lengths
+#   redelivery     the control API's cursor is put back to where the cell began, so it reads every record a second time
 #   api-restart    the control API Pod is killed while its cursor is inside the cell's rows
 #   ingest-lag     the control API cannot reach the gateway's ledger; billing runs, then runs again once it can
+#   mixed-late     finished, cut and refused requests in one window whose records reach the control API only after
+#                  billing has run once; billing then runs again
 #   batch-kill     billing's runner is killed after a committed chunk, and relaunched with the same parameters
 #   engine-cut     the engine Pod of long streams is deleted once every stream is in flight
 #   client-cancel  the client kills its long streams once every stream is in flight
-#                  (both inject nothing, and score HARNESS_ERROR, unless every stream is in flight just before)
+#                  (both, and gw-killed, inject nothing and score HARNESS_ERROR unless every stream is in flight and
+#                  received tokens in the second before)
 #   gw-replaced    rows the control API has not read are in the gateway's file when the gateway Pod and its volume go
-#   gw-killed      the gateway process is SIGKILLed in place with long streams in flight (kind only: it needs the node)
+#   gw-killed      the gateway process is SIGKILLed in place with long streams in flight, from a hostPID Pod on its node
 #   after-gap      none: a window after every fault, which must finalize, so a guard that blocks forever fails
 # hack/billing-e2e-kind/score_cells.py scores every cell against the expectations registered in its docstring, and the
 # baseline-shaped cells also through hack/billing-e2e-kind/score.py, which joins every client request to its gateway
@@ -38,6 +42,11 @@
 # TARGET=eks creates nothing outside a client namespace and a read Service of its own, and deletes only those; the
 # faults act on workloads it adopts from the named run (the gateway, control API and engine Pods, the control API's
 # usage Service, which it restores), and it refuses a stack whose binaries lack the loss rows and gaps it scores.
+#
+# STOP_ON_NO_RESULT=1 judges each cell as it ends, by score_cells.py and compare_class.py together, and runs no further cell
+# after one that is no result, with exit 3, so a paid session stops buying there.
+# ENGINE_STUB=1 with TARGET=eks says that the attached stack's engine is the CPU stub, as in the kind rehearsal of the EKS
+# path (hack/billing-e2e-kind/rehearse-eks-path.sh); it changes what the record calls the engine and nothing that runs.
 #
 # Expected cost on this host, estimated from the parts: about 35 to 45 minutes wall time (builds about 10 on a cold
 # cache, each cell 1 to 4, batch-kill longest for its stale-after wait), about 4.5 GiB of memory at peak.
@@ -64,7 +73,9 @@ MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-8}
 ALLOW_OTHER_KIND=${ALLOW_OTHER_KIND:-0}
 ACCEPT_NOT_CAUGHT_UP=${ACCEPT_NOT_CAUGHT_UP:-}
 CAUGHT_UP_WAIT=${CAUGHT_UP_WAIT:-120}
-ALL_CELLS="baseline dup-id api-restart ingest-lag batch-kill engine-cut client-cancel gw-replaced gw-killed after-gap"
+STOP_ON_NO_RESULT=${STOP_ON_NO_RESULT:-0}
+ENGINE_STUB=${ENGINE_STUB:-0}
+ALL_CELLS="baseline dup-id redelivery api-restart ingest-lag mixed-late batch-kill engine-cut client-cancel gw-replaced gw-killed after-gap"
 # The CPUs this rehearsal's builds and cluster may use; the host is shared with other work.
 CPUSET=${CPUSET:-16-31}
 TAG=billing-e2e
@@ -99,7 +110,8 @@ if [ "$TARGET" = eks ]; then
   LONG_MODEL=$MODEL
   LONG_MAX_TOKENS=${LONG_MAX_TOKENS:-1500}
   ENGINE_DESC="vLLM, the integration run's engine deployment $ENGINE_NS/$ENGINE_DEPLOY"
-  CELLS=${CELLS:-${ALL_CELLS/ gw-killed/}}
+  [ "$ENGINE_STUB" != 1 ] || ENGINE_DESC="the CPU stub behind the integration run's engine deployment $ENGINE_NS/$ENGINE_DEPLOY, no GPU"
+  CELLS=${CELLS:-$ALL_CELLS}
   ENGINE_ROLLOUT=${ENGINE_ROLLOUT:-1200}
 else
   KCTX=kind-$CLUSTER
@@ -130,17 +142,22 @@ case $TARGET in kind | eks) ;; *) die_early "TARGET must be kind or eks, got '$T
 [ -n "$CELLS" ] || die_early "CELLS is empty"
 for cell in $CELLS; do
   grep -qw -- "$cell" <<<"$ALL_CELLS" || die_early "CELLS names '$cell'; known: $ALL_CELLS"
-  # Killing the gateway process in place needs a shell on its node, which the harness has only on kind.
-  [ "$TARGET" = kind ] || [ "$cell" != gw-killed ] || die_early "gw-killed needs the node's shell and runs on kind only"
+done
+for v in STOP_ON_NO_RESULT ENGINE_STUB; do
+  case ${!v} in 0 | 1) ;; *) die_early "$v must be 0 or 1, got '${!v}'" ;; esac
 done
 for tool in kubectl jq python3 git base64 openssl; do
   command -v "$tool" >/dev/null || die_early "missing $tool"
 done
-# The two scripts the client Pod runs are read here, so a run without them stops before its cluster and images exist.
+# The scripts the run's Pods run are read here, so a run without them stops before its cluster and images exist.
 LOAD_SH=$(cat hack/billing-e2e-kind/load.sh 2>/dev/null) && [ -n "$LOAD_SH" ] ||
   die_early "cannot read hack/billing-e2e-kind/load.sh, the client's load"
 INFLIGHT_SH=$(cat hack/billing-e2e-kind/streams-in-flight.sh 2>/dev/null) && [ -n "$INFLIGHT_SH" ] ||
   die_early "cannot read hack/billing-e2e-kind/streams-in-flight.sh, the cut cells' precheck"
+GROWING_SH=$(cat hack/billing-e2e-kind/streams-growing.sh 2>/dev/null) && [ -n "$GROWING_SH" ] ||
+  die_early "cannot read hack/billing-e2e-kind/streams-growing.sh, the check that tokens are arriving"
+KILL_SH=$(cat hack/billing-e2e-kind/kill-process.sh 2>/dev/null) && [ -n "$KILL_SH" ] ||
+  die_early "cannot read hack/billing-e2e-kind/kill-process.sh, the gateway's kill"
 # The record names a commit, so what was built, or on EKS what scored and drove the cells, must be that commit.
 dirty=$(git status --porcelain -- cmd internal api config services Dockerfile Dockerfile.gateway \
   Dockerfile.benchharness hack/billing-e2e-kind.sh hack/billing-e2e-kind hack/lib) || die_early "could not read the tree's state"
@@ -225,7 +242,9 @@ cut_usage_service() {
 restore_usage_service() {
   k apply -f "$WORK/usage-service.json" >>"$LOG" 2>&1 && USAGE_SVC_CUT=""
 }
+ELOG_PID=""
 cleanup() {
+  [ -z "$ELOG_PID" ] || kill "$ELOG_PID" 2>/dev/null
   if [ -n "$USAGE_SVC_CUT" ]; then
     cp "$WORK/usage-service.json" "$OUT/usage-service.json" 2>/dev/null
     restore_usage_service || log "could not put back $NS/gateway-usage; it is in $OUT/usage-service.json"
@@ -624,10 +643,24 @@ cell_open() {
 }
 # fact KEY JSON: records one observation of the fault in fault.json.
 fact() { jq --arg k "$1" --argjson v "$2" '.[$k] = $v' "$CD/fault.json" >"$CD/fault.tmp" && mv "$CD/fault.tmp" "$CD/fault.json"; }
+# load [N C MODEL MAXTOK FIRST]: the cell's own load, or N further attempts of another shape from index FIRST.
 load() {
-  timeout 900 kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "$LOAD_SH" load "/work/$CELL" "$CN" "$CC" \
-    "$CPREFIX" "$LOAD_KEY" "$CMODEL" "$GW" "$CMAXTOK" "$CDUP" >>"$LOG" 2>&1 ||
+  timeout 900 kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "$LOAD_SH" load "/work/$CELL" "${1:-$CN}" \
+    "${2:-$CC}" "$CPREFIX" "$LOAD_KEY" "${3:-$CMODEL}" "$GW" "${4:-$CMAXTOK}" "$CDUP" "${5:-0}" >>"$LOG" 2>&1 ||
     log "the load command exited non-zero; what the client wrote is still scored"
+}
+# engine_log_start: follows the engine's log into the cell, because the log goes with a Pod the cell deletes.
+# It is the engine's own account of what it generated, which expect_class.py reads beside the client's files.
+engine_log_start() {
+  # kubectl itself and not k, whose subshell would be what ELOG_PID names, and killing that leaves kubectl running.
+  kubectl --context "$KCTX" -n "$ENGINE_NS" logs -f "deploy/$LONG_DEPLOY" --since=1s >"$CD/engine.log" 2>>"$LOG" &
+  ELOG_PID=$!
+}
+engine_log_stop() {
+  [ -n "$ELOG_PID" ] || return 0
+  kill "$ELOG_PID" 2>/dev/null
+  wait "$ELOG_PID" 2>/dev/null
+  ELOG_PID=""
 }
 # streams_with_content: how many of the cell's attempts have received at least one content chunk so far.
 streams_with_content() {
@@ -645,6 +678,26 @@ wait_content() {
 }
 # streams_in_flight: how many of the cell's attempts a fault can still cut, as streams-in-flight.sh counts them.
 streams_in_flight() { cx sh -c "$INFLIGHT_SH" in-flight "/work/$CELL" 2>>"$LOG"; }
+# streams_growing: how many of the cell's attempts received content within one second, as streams-growing.sh counts them.
+streams_growing() { cx sh -c "$GROWING_SH" growing "/work/$CELL" 1 2>>"$LOG"; }
+# fault_due: whether the cell's fault may be injected: every one of its CN streams is in flight and received tokens in the
+# second before.
+# Otherwise the fault would land on finished or silent streams and the cell would read NOT_EXERCISED, which says the chain
+# could not be tested when it is the harness that missed; the scorer reports it as a harness error instead.
+fault_due() {
+  local grew live
+  grew=$(streams_growing) || grew=0
+  # Read last, so the least time passes between the count of live streams and the fault.
+  live=$(streams_in_flight) || live=0
+  fact streams_growing_at_fault "${grew:-0}"
+  fact streams_in_flight_at_fault "${live:-0}"
+  LIVE=${live:-0}
+  if [ "${live:-0}" -lt "$CN" ] || [ "${grew:-0}" -lt "$CN" ]; then
+    fact harness_error "\"only ${live:-0} of $CN streams were in flight and ${grew:-0} receiving tokens when the fault was due, so it was not injected\""
+    log "$CELL: HARNESS ERROR, ${live:-0} of $CN streams in flight, ${grew:-0} receiving tokens; no fault injected"
+    return 1
+  fi
+}
 # streams_done: how many of the cell's attempts have received [DONE].
 streams_done() {
   cx sh -c "n=0; for f in /work/$CELL/*.body; do grep -q '^data: \[DONE\]' \"\$f\" 2>/dev/null && n=\$((n+1)); done; echo \$n" 2>>"$LOG"
@@ -677,6 +730,7 @@ dump_ledger() {
   jq -c '{ledgerId, createdAt, losses, maxSeq}' "$WORK/page.json" >"${1%.jsonl}-file.json"
 }
 cell_close() {
+  engine_log_stop
   local prev="" cur settled="" end=$(( $(date +%s) + 120 ))
   cx tar cf - -C "/work/$CELL" . 2>>"$LOG" | { mkdir -p "$CD/client-raw/out" && tar xf - -C "$CD/client-raw/out"; } ||
     die "copy the client's files of $CELL"
@@ -726,7 +780,8 @@ job_record() {
 archive() {
   local d=${1:-$CD} W="tenant_id = '$TENANT' AND window_from = TIMESTAMPTZ '$FROM' AND window_to = TIMESTAMPTZ '$TO'"
   mkdir -p "$d"
-  bpsql "SELECT row_to_json(i) FROM invoices i WHERE $W" >"$d/invoice.json" 2>>"$LOG" || die "read the invoice"
+  # No invoice is written as null, so that an empty file can only mean that the answer was lost.
+  bpsql "SELECT coalesce((SELECT row_to_json(i) FROM invoices i WHERE $W), 'null')" >"$d/invoice.json" 2>>"$LOG" || die "read the invoice"
   bpsql "SELECT coalesce(json_agg(l ORDER BY entry_id), '[]') FROM invoice_lines l WHERE $W" >"$d/invoice-lines.json" 2>>"$LOG" || die "read the lines"
   bpsql "SELECT coalesce(json_agg(r ORDER BY id), '[]') FROM invoice_reconciliations r WHERE $W" >"$d/reconciliations.json" 2>>"$LOG" || die "read the reconciliations"
   bpsql "SELECT coalesce(json_agg(p), '[]') FROM token_prices p" >"$d/prices.json" 2>>"$LOG" || die "read the prices"
@@ -747,11 +802,12 @@ archive() {
   jq -n --arg commit "$(git rev-parse HEAD)" --arg tenant "$TENANT" --arg model "$CMODEL" --argjson n "$CN" --argjson c "$CC" \
     --arg from "$FROM" --arg to "$TO" --arg prefix "$CPREFIX" --argjson pv "$PRICE_VERSION" --arg stub "$ENGINE_DESC" \
     --arg settle "$SETTLE_AFTER" --argjson caught "$CAUGHT" --arg accept "$ACCEPT_NOT_CAUGHT_UP" --argjson smoke "$smoke" \
-    --arg cell "$CELL" --arg target "$TARGET" --argjson dup "$CDUP" --argjson maxtok "$CMAXTOK" '
+    --arg cell "$CELL" --arg target "$TARGET" --argjson dup "$CDUP" --argjson maxtok "$CMAXTOK" --argjson stub_engine "$ENGINE_STUB" '
     {commit: $commit, clean: true, tenant: $tenant, model: $model, n: $n, c: $c, window_from: $from, window_to: $to,
      request_id_prefix: $prefix, price_version: $pv, stub_uri: $stub, settle_after: $settle, smoke_tries: $smoke,
      caught_up_at_launch: $caught, accept_not_caught_up: ($accept | split(",") | map(select(. != ""))),
-     cell: $cell, target: $target, dup_pairs: ($dup == 1), max_tokens: $maxtok}' >"$d/settings.json" || die "record the settings"
+     cell: $cell, target: $target, dup_pairs: ($dup == 1), max_tokens: $maxtok,
+     engine_is_stub: ($target == "kind" or $stub_engine == 1), abort_outcome: "incomplete"}' >"$d/settings.json" || die "record the settings"
 }
 # kill_container POD NS: SIGKILL the Pod's first container where the harness has the node (kind), or force-delete the
 # Pod where it does not (EKS), which the kubelet ends with the shortest grace it allows; fault.json says which.
@@ -778,6 +834,19 @@ step "10. the cells: $CELLS"
 mkdir -p "$OUT/cells"
 : >"$OUT/cells.txt"
 GW_POD_SEL=$GW_SEL
+STOPPED=""
+LIVE=0
+# cursor_state WHEN: where the control API's copy of the gateway's ledger stands, for the cell that delivers it twice.
+cursor_state() {
+  local c
+  c=$(cpsql "SELECT json_build_object('seq', last_seq, 'ledger', ledger_id, 'resets', resets,
+    'conflicts', (SELECT count(*) FROM usage_conflicts WHERE source = 'gateway')) FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") && [ -n "$c" ] ||
+    die "read the control API's cursor"
+  fact "cursor_$1" "$(jq .seq <<<"$c")"
+  fact "ledger_$1" "$(jq .ledger <<<"$c")"
+  fact "resets_$1" "$(jq .resets <<<"$c")"
+  fact "conflicts_$1" "$(jq .conflicts <<<"$c")"
+}
 for cell in $CELLS; do
   echo "$cell" >>"$OUT/cells.txt"
   case $cell in
@@ -801,7 +870,8 @@ for cell in $CELLS; do
     ;;
   api-restart)
     cell_open api-restart 300 8 "$MODEL" 0 0
-    start=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || start=0
+    # A cursor that could not be read stays unread: zero would put every later cursor inside this cell's rows.
+    start=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || start=""
     load &
     lp=$!
     at=""
@@ -809,7 +879,7 @@ for cell in $CELLS; do
     # cursor stops inside them.
     for _ in $(seq 1 600); do
       cur=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || cur=""
-      if [[ $cur =~ ^[0-9]+$ ]] && [ "$cur" -ge $(( start + 40 )) ] && kill -0 "$lp" 2>/dev/null; then at=$cur; break; fi
+      if [[ $start =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]] && [ "$cur" -ge $(( start + 40 )) ] && kill -0 "$lp" 2>/dev/null; then at=$cur; break; fi
       kill -0 "$lp" 2>/dev/null || break
       sleep 0.3
     done
@@ -819,7 +889,7 @@ for cell in $CELLS; do
     log "api-restart: cursor $start before the load, $at at the kill of $pod ($how)"
     wait "$lp"
     end_seq=$(ledger_page 0 | jq -r .maxSeq)
-    fact start_seq "${start:-0}"
+    fact start_seq "${start:-null}"
     fact cursor_at_kill "${at:-null}"
     fact killed_pod "\"$pod\""
     fact how "\"${how:-none}\""
@@ -848,6 +918,59 @@ for cell in $CELLS; do
     restore_usage_service || die "put back gateway-usage"
     wait_caught "$CAUGHT_UP_WAIT"
     rate br-$RUN_ID-ingest-lag-2
+    archive
+    ;;
+  redelivery)
+    start=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || start=""
+    cell_open redelivery 50 8 "$MODEL" 0 0
+    load
+    cell_close
+    wait_caught "$CAUGHT_UP_WAIT"
+    cursor_state before
+    fact cursor_put_back_to "${start:-null}"
+    # The control API copies a page and moves its cursor in one transaction, so a record comes twice only when the cursor
+    # goes back, as it does when its database is restored from a backup.
+    # The rows themselves stay, so the second copies meet the first ones.
+    if [[ $start =~ ^[0-9]+$ ]]; then
+      cpsql "UPDATE ingest_cursors SET last_seq = $start WHERE source = 'gateway'" >>"$LOG" 2>&1 || die "put the cursor back"
+      for _ in $(seq 1 60); do
+        cur=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || cur=""
+        [[ $cur =~ ^[0-9]+$ ]] && [ "$cur" -ge "$(jq '.cursor_before // 0' "$CD/fault.json")" ] && break
+        sleep 1
+      done
+    fi
+    cursor_state after
+    log "redelivery: cursor put back to ${start:-none} and now $(jq -c .cursor_after "$CD/fault.json")"
+    rate br-$RUN_ID-redelivery
+    archive
+    ;;
+  mixed-late)
+    # Every record of the window is held back: the control API's path to the gateway's ledger is cut before it opens.
+    cut_usage_service || die "cut gateway-usage"
+    cell_open mixed-late 8 8 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
+    engine_log_start
+    load &
+    lp=$!
+    wait_in_flight 300 >/dev/null
+    fact cut_streams 8
+    fact finished_requests 8
+    fact refused_requests 4
+    if fault_due; then cx killall wget >>"$LOG" 2>&1 || log "mixed-late: killall wget found nothing"; fi
+    wait "$lp"
+    load 8 8 "$MODEL" 0 8
+    # No backend serves this model, so the gateway answers these itself and there is nothing to charge.
+    load 4 4 "$MODEL-not-served" 0 16
+    CN=20
+    cell_close
+    wait_caught 20
+    fact caught_at_first_launch "$CAUGHT"
+    rate br-$RUN_ID-mixed-late-1
+    mkdir -p "$CD/first"
+    cp "$CD/job.json" "$CD/first/job.json"
+    archive "$CD/first"
+    restore_usage_service || die "put back gateway-usage"
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate br-$RUN_ID-mixed-late-2
     archive
     ;;
   batch-kill)
@@ -888,6 +1011,7 @@ for cell in $CELLS; do
     ;;
   engine-cut | client-cancel)
     cell_open "$cell" 8 8 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
+    engine_log_start
     load &
     lp=$!
     wait_in_flight 300 >/dev/null
@@ -898,14 +1022,8 @@ for cell in $CELLS; do
       esel=$(selector "$LONG_DEPLOY" "$ENGINE_NS")
       pod=$(k -n "$ENGINE_NS" get pods -l "$esel" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
     fi
-    # The precheck: a fault is injected only while every stream has content, no [DONE] and a live client.
-    # Otherwise it would land on finished streams and the cell would read NOT_EXERCISED, which says the chain could
-    # not be tested when it is the harness that missed; the scorer reports it as a harness error instead.
-    live=$(streams_in_flight) || live=0
-    fact streams_in_flight_at_fault "${live:-0}"
-    if [ "${live:-0}" -lt "$CN" ]; then
-      fact harness_error "\"only ${live:-0} of $CN streams were in flight when the fault was due, so it was not injected\""
-      log "$cell: HARNESS ERROR, only ${live:-0} of $CN streams in flight; no fault injected"
+    if ! fault_due; then
+      :
     elif [ "$cell" = engine-cut ]; then
       # Grace 1 and not a forced delete: the API keeps the Pod, and with it the GPU, until the kubelet has killed it,
       # so the replacement cannot be admitted onto a device the old container still holds.
@@ -917,9 +1035,10 @@ for cell in $CELLS; do
       cx killall wget >>"$LOG" 2>&1 || log "client-cancel: killall wget found nothing"
       cut=1
     fi
-    log "$cell: fault at ${live:-0} of $CN streams in flight"
+    log "$cell: fault at $LIVE of $CN streams in flight"
     wait "$lp"
-    # Every stream was in flight at the precheck, so any [DONE] now arrived after the fault, which therefore missed it.
+    # Every stream was in flight at the precheck, so any [DONE] now arrived after the fault.
+    # It does not say the fault missed: vLLM told to stop sends [DONE] on a stream it gave up, and the scorer reads how each ended.
     [ -n "$cut" ] && fact streams_done_after_fault "$(streams_done || echo null)"
     if [ "$cell" = engine-cut ] && [ -n "$cut" ]; then
       for _ in $(seq 1 30); do k -n "$ENGINE_NS" get pods -l "$esel" -o name 2>/dev/null | grep -qv "$pod" && break; sleep 2; done
@@ -958,32 +1077,51 @@ for cell in $CELLS; do
     archive
     ;;
   gw-killed)
-    cell_open gw-killed 4 4 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
+    cell_open gw-killed 8 8 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
     dump_ledger "$WORK/gw-before.jsonl" || die "read the gateway's ledger"
     fact ledger_before "$(jq -c .ledgerId "$WORK/gw-before-file.json")"
+    pod=$(k -n "$NS" get pods -l "$GW_POD_SEL" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+    k -n "$NS" get pod "$pod" -o json >"$WORK/gw-pod.json" 2>>"$LOG" || die "read the gateway Pod"
+    before=$(jq -r '.status.containerStatuses[0].restartCount' "$WORK/gw-pod.json")
+    cid=$(jq -r '.status.containerStatuses[0].containerID // "" | sub("^[a-z-]+://"; "")' "$WORK/gw-pod.json")
+    [ -n "$cid" ] || die "read the gateway's container id"
+    # The killer is Ready on the gateway's node before the load starts, so only one exec stands between the count and the kill.
+    # It names its node itself, because nothing but that node's processes is of use to it.
+    k -n "$CLIENT_NS" delete pod gw-killer --ignore-not-found --wait=true >>"$LOG" 2>&1
+    jq -n --arg node "$(jq -r .spec.nodeName "$WORK/gw-pod.json")" '{apiVersion: "v1", kind: "Pod", metadata: {name: "gw-killer"},
+      spec: {nodeName: $node, hostPID: true, restartPolicy: "Never", tolerations: [{operator: "Exists"}],
+        containers: [{name: "killer", image: "busybox:1.37.0", command: ["sleep", "3600"], securityContext: {privileged: true}}]}}' |
+      k -n "$CLIENT_NS" create -f - >>"$LOG" 2>&1 || die "make the Pod that kills the gateway's process"
+    k -n "$CLIENT_NS" wait --for=condition=Ready pod/gw-killer --timeout=120s >>"$LOG" 2>&1 || die "the killer Pod is not Ready"
+    engine_log_start
     load &
     lp=$!
-    got=$(wait_content 120)
-    pod=$(k -n "$NS" get pods -l "$GW_POD_SEL" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
-    before=$(k -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
-    # SIGKILL to the gateway's process inside its container: the Pod and its volume stay, and the process gets no
-    # chance to write, count or drain anything.
-    cid=$(docker exec "$CLUSTER-control-plane" crictl ps -q --label "io.kubernetes.pod.name=$pod" | head -1)
-    pid=$(docker exec "$CLUSTER-control-plane" crictl inspect -o go-template --template '{{.info.pid}}' "$cid" 2>>"$LOG")
-    [[ $pid =~ ^[0-9]+$ ]] || die "find the gateway's process"
-    docker exec "$CLUSTER-control-plane" kill -9 "$pid" >>"$LOG" 2>&1 || die "kill the gateway's process"
-    log "gw-killed: SIGKILL to pid $pid of $pod with $got of 4 streams carrying content"
-    fact streams_with_content_at_fault "$got"
+    wait_in_flight 300 >/dev/null
+    got=$(streams_with_content || echo 0)
+    fact streams_with_content_at_fault "${got:-0}"
     fact gateway_pod "\"$pod\""
     fact restarts_before "${before:-null}"
+    after=$before
+    killed=""
+    if fault_due; then
+      # SIGKILL to the gateway's process inside its container: the Pod and its volume stay, and the process gets no
+      # chance to write, count or drain anything.
+      pid=$(k -n "$CLIENT_NS" exec gw-killer -- sh -c "$KILL_SH" kill "$cid" 2>>"$LOG") || die "kill the gateway's process"
+      killed=1
+      log "gw-killed: SIGKILL to pid $pid of $pod with $LIVE of $CN streams in flight"
+    fi
     wait "$lp"
-    for _ in $(seq 1 60); do
+    # A container killed again within ten minutes waits out the kubelet's back-off, which starts at 10 s, doubles and stops
+    # at 300 s, so the wait is longer than the longest of them.
+    for _ in $(seq 1 165); do
+      [ -n "$killed" ] || break
       after=$(k -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>>"$LOG")
       ready=$(k -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].ready}' 2>>"$LOG")
       [ "${after:-0}" -gt "${before:-0}" ] && [ "$ready" = true ] && break
       sleep 2
     done
     fact restarts_after "${after:-null}"
+    k -n "$CLIENT_NS" delete pod gw-killer --wait=false >>"$LOG" 2>&1
     for _ in $(seq 1 40); do chat && break; sleep 3; done
     cell_close
     fact ledger_after "$(jq -c .ledgerId "$CD/gateway-records-file.json")"
@@ -992,6 +1130,16 @@ for cell in $CELLS; do
     archive
     ;;
   esac
+  if [ "$STOP_ON_NO_RESULT" = 1 ]; then
+    vrc=0
+    python3 hack/billing-e2e-kind/score_cells.py --cell "$CD" >>"$LOG" 2>&1 || vrc=$?
+    # Both programs that judge a cell have to have answered before more is bought.
+    if ! python3 hack/billing-e2e-kind/decide.py --result "$vrc" "$CD/cell-verdict.json" >>"$LOG" 2>&1; then
+      STOPPED=$cell
+      log "STOPPED: $cell is no result (score_cells.py --cell exited $vrc), so no further cell is run"
+      break
+    fi
+  fi
 done
 
 step "11. images and logs"
@@ -1005,4 +1153,5 @@ step "12. score"
 python3 hack/billing-e2e-kind/score_cells.py "$OUT" | tee -a "$LOG"
 rc=${PIPESTATUS[0]}
 log "record: $OUT"
+[ -z "$STOPPED" ] || exit 3
 exit "$rc"

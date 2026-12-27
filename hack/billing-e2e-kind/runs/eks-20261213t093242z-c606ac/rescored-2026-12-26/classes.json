@@ -1,0 +1,940 @@
+{
+ "cells": [
+  {
+   "amount_billed": "0.051456000000",
+   "amount_proven": "0.051456",
+   "cell": "after-gap",
+   "endings": {
+    "finish_reason stop, then [DONE]": 50
+   },
+   "expected": {
+    "exact": 50
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 50
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": "0.321300000000",
+   "amount_proven": "0.321300",
+   "cell": "api-restart",
+   "endings": {
+    "finish_reason stop, then [DONE]": 300
+   },
+   "expected": {
+    "exact": 300
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 300
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": "0.210525000000",
+   "amount_proven": "0.210525",
+   "cell": "baseline",
+   "endings": {
+    "finish_reason stop, then [DONE]": 200
+   },
+   "expected": {
+    "exact": 200
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 200
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": "0.642300000000",
+   "amount_proven": "0.642300",
+   "cell": "batch-kill",
+   "endings": {
+    "finish_reason stop, then [DONE]": 600
+   },
+   "expected": {
+    "exact": 600
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 600
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": "0.019215000000",
+   "amount_proven": "0.019215",
+   "cell": "dup-id",
+   "endings": {
+    "finish_reason stop, then [DONE]": 20
+   },
+   "expected": {
+    "exact": 20
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 20
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0.020625",
+   "cell": "gw-replaced",
+   "endings": {
+    "finish_reason stop, then [DONE]": 20
+   },
+   "expected": {
+    "exact": 20
+   },
+   "final": false,
+   "lost": 20,
+   "pairs": {
+    "exact->missing": 20
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "WEAKER"
+  },
+  {
+   "amount_billed": "0.108840000000",
+   "amount_proven": "0.108840",
+   "cell": "ingest-lag",
+   "endings": {
+    "finish_reason stop, then [DONE]": 100
+   },
+   "expected": {
+    "exact": 100
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 100
+   },
+   "problems": [],
+   "run": "full",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-01",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-01",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-02",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-02",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-03",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-03",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-04",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, then [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-04",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-05",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, then [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-05",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-06",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": "0.023610000000",
+   "amount_proven": "0.023610",
+   "cell": "engine-cut",
+   "endings": {
+    "finish_reason abort, then [DONE]": 8
+   },
+   "expected": {
+    "exact": 8
+   },
+   "final": true,
+   "lost": 0,
+   "pairs": {
+    "exact->exact": 8
+   },
+   "problems": [],
+   "run": "cuts-06",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-07",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-07",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-08",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-08",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-09",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-09",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-10",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-10",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-11",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-11",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-12",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, then [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-12",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-13",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-13",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-14",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-14",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-15",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-15",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-16",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-16",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-17",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-17",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-18",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-18",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-19",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-19",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "client-cancel",
+   "endings": {
+    "cut with no closing event": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-20",
+   "verdict": "AGREES"
+  },
+  {
+   "amount_billed": null,
+   "amount_proven": "0",
+   "cell": "engine-cut",
+   "endings": {
+    "error event, no [DONE]": 8
+   },
+   "expected": {
+    "unknown": 8
+   },
+   "final": false,
+   "lost": 0,
+   "pairs": {
+    "unknown->unknown": 8
+   },
+   "problems": [],
+   "run": "cuts-20",
+   "verdict": "AGREES"
+  }
+ ],
+ "requests": {
+  "exact->exact": 1278,
+  "exact->missing": 20,
+  "unknown->unknown": 328
+ }
+}

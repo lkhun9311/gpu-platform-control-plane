@@ -15,6 +15,8 @@ Assertions:
       token counts equal to the usage the client read from the stream.
   T3  at least one billing trace crosses the gRPC boundary: a client span of service billing with rpc.system grpc, a
       server span of service control-api that is its child, and a PostgreSQL span of control-api under that server span.
+      The answer must also hold fewer traces than the limit it was asked with (settings.json, billing_trace_limit),
+      because at the limit Jaeger drops the older ones without saying so.
   T4  every row the control API stored for the run's requests carries the trace id the client chose for that request,
       and that trace resolved in Jaeger under T1.
 On kind the engine is a CPU stub that emits no spans, so T2 is reported as not run and the breakdown has no engine
@@ -236,7 +238,13 @@ def judge(d):
                 if db is not None:
                     t3.append({"trace_id": trace["traceID"], "client": s["operationName"], "server": c["operationName"],
                                "db": db["operationName"]})
-    checks["T3"] = {"billing_traces": len(billing), "crossings": t3[:5]}
+    limit = settings.get("billing_trace_limit")
+    checks["T3"] = {"billing_traces": len(billing), "limit": limit, "crossings": t3[:5]}
+    if not isinstance(limit, int):
+        reasons.append("T3: settings.json does not say what limit the billing traces were asked with")
+    elif len(billing) >= limit:
+        reasons.append("T3: Jaeger returned %d billing traces at a limit of %d, so older ones may be left out"
+                       % (len(billing), limit))
     if not t3:
         reasons.append("T3: no billing trace shows billing's gRPC client span, the control API's server span under it "
                        "and a PostgreSQL span under that (%d billing traces read)" % len(billing))
