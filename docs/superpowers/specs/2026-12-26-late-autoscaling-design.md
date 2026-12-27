@@ -124,6 +124,8 @@ A stream that outlasts both, 85 s after the removal, is still cut.
 The last cell counts them: twelve streams of three lengths run on two engines when one is removed.
 A stream that reached its end with the wrong tokens is a miss and not a stream the scale-down ended.
 A stream its client gave up on, with tokens coming at the removal, does not say who ended it, so prediction 4 then has no result unless another stream was cut.
+The same holds for a request sent while the engine was leaving and then refused or cut, because either engine can have held it.
+One sent after the engine was gone, or answered 429 by the gateway, is not the scale-down's doing.
 
 ## Repetitions
 

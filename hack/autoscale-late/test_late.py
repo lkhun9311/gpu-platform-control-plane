@@ -364,7 +364,7 @@ class Study(unittest.TestCase):
         self.assertIn("r1-short-fixed-2: missed 0 of 1200 (0.0%), 600 GPU seconds", out)
 
     def test_a_refuted_prediction_ends_the_study_with_1_and_a_stream_the_scale_down_cut_is_one(self):
-        code, out = self.study(self.make(r2_long_queue={"missed": 0.58, "cut_at": 30 + 440}))
+        code, out = self.study(self.make(r2_long_queue={"missed": 0.58, "cut_at": 30 + 434.5}))
         self.assertEqual(code, 1, out)
         self.assertIn("prediction 4: REFUTED: scale-down ended 1 streams", out)
         self.assertEqual(out.count("REFUTED"), 1, out)
@@ -388,16 +388,16 @@ class Study(unittest.TestCase):
 
     def test_each_part_of_each_prediction_can_be_refuted_alone(self):
         plan = cells.make_plan({"kv_usage": [0.031]}, starts_rows())
-        drained = {"running": 9, "on_removed": 6, "cut": 1, "cut_after_s": [85.2], "bound_s": 85}
+        drained = {"running": 9, "on_removed": 6, "cut": 1, "given_up": 0, "cut_after_s": [85.2], "bound_s": 85}
 
-        def judged(change=lambda c: None, starts=None, cut_after=(85.2,), as_=False):
+        def judged(change=lambda c: None, starts=None, cut_after=(85.2,), as_=False, given_up=0):
             got = []
             for c in plan["cells"]:
                 r = {"rep": c["rep"], "length": c["length"], "arm": c["arm"], "missed_share": MISSED[c["length"]][c["arm"]], "broken_after_removal": 0,
                      "undecided_after_removal": 0, "gpu_s": {"fixed-1": 300, "fixed-2": 600}.get(c["arm"], 560), "start": {"phases": {"trigger": [0, 8]}}}
                 change(r)
                 got.append(r)
-            return [n for n, holds, _ in score.predictions(got, starts or starts_rows(), plan, {**drained, "cut_after_s": list(cut_after)}) if holds is as_]
+            return [n for n, holds, _ in score.predictions(got, starts or starts_rows(), plan, {**drained, "cut_after_s": list(cut_after), "given_up": given_up}) if holds is as_]
 
         def when(length, arm, **values):
             return lambda r: r.update(values) if (r["length"], r["arm"]) == (length, arm) else None
@@ -416,6 +416,7 @@ class Study(unittest.TestCase):
         # One nobody can place leaves "none" unknown and refutes nothing, and it hides no stream that was cut.
         self.assertEqual((judged(when("long", "queue-kv", undecided_after_removal=1)), judged(when("long", "queue-kv", undecided_after_removal=1), as_=None)), ([], [4]))
         self.assertEqual(judged(when("long", "queue-kv", undecided_after_removal=1, broken_after_removal=1)), [4])
+        self.assertEqual((judged(given_up=1), judged(given_up=1, as_=None)), ([], [4]))
         quick = [{**s, "phases": {**s["phases"], "image": [100, 150]}} if s["kind"] == "node" else s for s in starts_rows()]
         self.assertEqual(judged(starts=quick), [5])
         # An image that was on the new node already takes nothing from the time its node took.
@@ -427,6 +428,24 @@ class Study(unittest.TestCase):
         code, out = self.study(self.make(drain=((20, True), (60.5, False), (85.4, False), (150, True))))
         self.assertEqual(code, 1)
         self.assertIn("prediction 4: REFUTED", out)
+
+    def test_only_a_stream_without_its_end_was_cut_by_the_drain(self):
+        def drained(**row):
+            with tempfile.TemporaryDirectory() as t:
+                d = os.path.join(t, "drain")
+                make_drain(d, ((20, True), (60, True), (150, True)))
+                p = os.path.join(d, "long.json")
+                with open(p, encoding="utf-8") as f:
+                    rows = json.load(f)
+                rows[0].update(row)
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(rows, f)
+                got = score.drain(d)
+                return got["cut"], got["given_up"], got["cut_after_s"]
+        self.assertEqual(drained(finish="stop"), (0, 0, []))
+        self.assertEqual(drained(done=False, finish="length"), (1, 0, [20.0]))
+        self.assertEqual(drained(error="engine died"), (1, 0, [20.0]))
+        self.assertEqual(drained(done=False, finish=None, error="TimeoutError: timed out"), (0, 1, []))
 
     def test_a_burst_that_one_engine_holds_or_two_do_not_is_no_result(self):
         code, out = self.study(self.make(r2_equal_fixed_1={"missed": 0.1}))
@@ -572,7 +591,14 @@ class OneCell(unittest.TestCase):
         s = self.cell("r1-short-queue", lose(100))
         self.assertEqual((s["refused"], s["broken_after_removal"]), (1, 0))
         s = self.cell("r2-short-queue", lose(210))
-        self.assertEqual((s["refused"], s["broken_after_removal"], s["broken_once_gone"]), (1, 1, 0))
+        # Sent while the engine was leaving, so either one can have refused it.
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["broken_while_leaving"], s["undecided_after_removal"], s["broken_once_gone"]), (1, 0, 1, 1, 0))
+        # Sent before the removal and refused after it: it was on its way when the engine was told to leave.
+        s = self.cell("r1-equal-queue", self.end(30 + 204, disposition="http-error", httpStatus=502, streamTerminated=False, endUnixNanos=int((ORIGIN + 30 + 207) * 1e9)))
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 1, 0))
+        # The gateway's own limit is no engine's doing.
+        s = self.cell("r1-long-queue", self.end(30 + 204, disposition="http-error", httpStatus=429, streamTerminated=False, endUnixNanos=int((ORIGIN + 30 + 207) * 1e9)))
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 0, 0))
         # Sent when the removed engine had been gone for eight seconds, so nothing of it was left to refuse.
         s = self.cell("r3-short-queue", lose(210), removed_s=140)
         self.assertEqual((s["refused"], s["broken_after_removal"], s["broken_once_gone"]), (1, 0, 1))
@@ -603,8 +629,10 @@ class OneCell(unittest.TestCase):
         self.assertAlmostEqual(old["gpu_s"], added["gpu_s"], delta=1)
 
     def test_a_stream_cut_after_the_removal_is_counted_and_one_before_is_not_blamed_on_it(self):
-        s = self.cell("r1-short-queue", cut_at=30 + 210)
+        s = self.cell("r1-short-queue", self.end(30 + 204, disposition="unterminated", streamTerminated=False, finishReason="", endUnixNanos=int((ORIGIN + 30 + 207) * 1e9)))
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 1))
+        s = self.cell("r3-short-queue", cut_at=30 + 210)
+        self.assertEqual((s["cut"], s["broken_after_removal"], s["undecided_after_removal"]), (1, 0, 1))
         s = self.cell("r2-short-queue", cut_at=30 + 100)
         self.assertEqual((s["cut"], s["broken_after_removal"]), (1, 0))
 
