@@ -35,10 +35,30 @@ def record(tmp_path, edit=lambda reports, billing, sink: None):
         billing[w] = (
             [] if w == "gateway" else [{"entry_id": w, "final": True, "paid": True}]
         )
+    lost = {
+        "entryId": "k",
+        "tenant": "load",
+        "verdict": "unknown",
+        "cause": "no end is stored",
+    }
+    nobody = {"entryId": "n", "tenant": "", "verdict": "unknown", "cause": "refused"}
+    paid = {"entryId": "o", "tenant": "other", "verdict": "charged", "cause": "ended"}
+    reports["forged"] = {"verdict": "unknown", "handlings": [lost, nobody]}
+    reports["shared"] = {"verdict": "no verdict", "handlings": [lost, paid]}
+    reports["shared-first"] = {"verdict": "unknown", "handlings": [lost]}
+    reports["shared-second"] = {"verdict": "charged", "handlings": [paid]}
+    reports["stored"] = [{"pod": "gateway-planted-engine", "fact": "out of memory"}]
+    reports["access"] = [["a door", "shut", "shut"]] * score.ACCESS_TRIES
+    billing["shared"] = [{"entry_id": "o", "final": True, "paid": True}]
     edit(reports, billing, sink)
-    for w in score.WINDOWS:
-        (tmp_path / f"{w}.json").write_text(json.dumps(reports[w]))
-        (tmp_path / f"{w}-billing.json").write_text(json.dumps(billing[w]))
+    stored = "\n".join(json.dumps(x) for x in reports.pop("stored"))
+    (tmp_path / "stored-lines.jsonl").write_text(stored)
+    tries = "\n".join("\t".join(row) for row in reports.pop("access"))
+    (tmp_path / "access.tsv").write_text(tries + "\n")
+    for w, report in reports.items():
+        (tmp_path / f"{w}.json").write_text(json.dumps(report))
+    for w, rows in billing.items():
+        (tmp_path / f"{w}-billing.json").write_text(json.dumps(rows))
     (tmp_path / "events.tsv").write_text("\n".join(events) + "\n")
     lines = []
     for name, start, got in sink:
@@ -84,6 +104,35 @@ class ScoreTest(unittest.TestCase):
             reports["gateway"]["verdict"] = "not charged"
 
         self.assertEqual(len(self.record(edit)), 1)
+
+    def test_an_answer_that_others_changed_fails(self):
+        def put(name, **fields):
+            return lambda r, _b, _s: r[name].update(fields)
+
+        planted = {"entryId": "p", "tenant": "", "verdict": "unknown", "cause": "x"}
+        for name, edit in {
+            "a third handling": lambda r, _b, _s: r["forged"]["handlings"].append(
+                planted
+            ),
+            "an end for the killed one": lambda r, _b, _s: r["forged"]["handlings"][
+                0
+            ].update(cause="ended"),
+            "not charged": put("forged", verdict="not charged"),
+            "one answer for two tenants": put("shared", verdict="charged"),
+            "the first tenant charged": put("shared-first", verdict="charged"),
+            "the second tenant not": put("shared-second", verdict="unknown"),
+            "billing disagrees": lambda _r, b, _s: b["shared"].clear(),
+            "the engine was not read": lambda r, _b, _s: r["stored"].clear(),
+            "its text is stored": lambda r, _b, _s: r["stored"].append(
+                {"_msg": "PLANTED"}
+            ),
+            "an open door": lambda r, _b, _s: r["access"].__setitem__(
+                0, ["a door", "shut", "open"]
+            ),
+            "a door nobody tried": lambda r, _b, _s: r["access"].pop(),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(len(self.record(edit)), 1)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,11 @@ print(yaml.safe_dump_all(docs))' "$1"
 mark() { printf '%s\t%s\t%s\n' "$(now)" "$1" "$2" | tee -a "$ID/events.tsv"; }
 
 step "i1. logs, traces, and the receiver"
+LOG_WRITER=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+LOG_READER=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+k apply -f config/incident-logs/namespace.yaml >>"$LOG" 2>&1 || die "namespace incident-logs"
+k -n incident-logs create secret generic log-store-tokens --from-literal=writer="$LOG_WRITER" --from-literal=reader="$LOG_READER" \
+  >>"$LOG" 2>&1 || die "the log store's tokens"
 "$KUSTOMIZE" build config/incident-logs | k apply -f - >>"$LOG" 2>&1 || die "incident-logs"
 "$KUSTOMIZE" build config/tracing-kind | k apply -f - >>"$LOG" 2>&1 || die "tracing"
 heredoc hack/gateway-alert-delivery.sh '|| die "sink"' >"$ID/sink.yaml"
@@ -33,7 +38,12 @@ k apply -f "$ID/sink.yaml" >>"$LOG" 2>&1 || die "sink"
 "$HELM" --kube-context "$KCTX" install kps "$CHART" -n monitoring -f "$ID/kps-values.yaml" --wait --timeout 15m >>"$LOG" 2>&1 || die "helm"
 setns "$NS" <config/prometheus/gateway_podmonitor.yaml | k apply -f - >>"$LOG" 2>&1 || die "podmonitor"
 setns "$NS" <config/prometheus/gateway_rules.yaml | k apply -f - >>"$LOG" 2>&1 || die "rules"
-k -n incident-logs rollout status statefulset/log-store --timeout=300s >>"$LOG" 2>&1 || die "log store"
+# The store starts only where NetworkPolicy is enforced, so its own reason is kept when it does not.
+k -n incident-logs rollout status statefulset/log-store --timeout=300s >>"$LOG" 2>&1 || {
+  k -n incident-logs logs log-store-0 -c require-network-policy >>"$LOG" 2>&1
+  die "log store"
+}
+k -n incident-logs logs log-store-0 -c require-network-policy | tee -a "$LOG" >"$ID/network-policy.txt"
 k -n incident-logs rollout status daemonset/log-collector --timeout=300s >>"$LOG" 2>&1 || die "log collector"
 k -n tracing rollout status deploy/jaeger --timeout=300s >>"$LOG" 2>&1 || die "jaeger"
 
@@ -61,15 +71,19 @@ for _ in $(seq 40); do chat && break; sleep 3; done
 
 # hold: every window lasts as long as the control, so the control is not quiet only for being short.
 hold() { while [ "$(date +%s)" -lt $((FROM_S + WINDOW)) ]; do sleep 2; done; }
+# window_billing TENANT NAME: what billing's own tables hold of the tenant's window that is open now.
+window_billing() {
+  bpsql "SELECT coalesce(json_agg(row_to_json(x)), '[]') FROM (SELECT l.entry_id, i.final, l.input_usd + l.output_usd > 0 AS paid
+    FROM invoice_lines l JOIN invoices i USING (tenant_id, window_from, window_to) WHERE tenant_id = '$1'
+    AND window_from = TIMESTAMPTZ '$FROM') x" >"$ID/$2-billing.json" 2>>"$LOG" || die "read billing for $2"
+}
 # settle NAME: closes the window, rates it and keeps the verdict billing's own tables give for its first request.
 settle() {
   hold
   cell_close
   wait_caught 180
   rate "inc-$RUN_ID-$1"
-  bpsql "SELECT coalesce(json_agg(row_to_json(x)), '[]') FROM (SELECT l.entry_id, i.final, l.input_usd + l.output_usd > 0 AS paid
-    FROM invoice_lines l JOIN invoices i USING (tenant_id, window_from, window_to) WHERE tenant_id = '$TENANT'
-    AND window_from = TIMESTAMPTZ '$FROM') x" >"$ID/$1-billing.json" 2>>"$LOG" || die "read billing for $1"
+  window_billing "$TENANT" "$1"
   mark "$1" window-closed
   # The next window opens only after this one's alerts have left the rules' windows.
   sleep 330
@@ -121,6 +135,67 @@ docker exec "$CLUSTER-control-plane" kill -9 "$pid" >>"$LOG" 2>&1 || die "kill t
 wait "$LOADER"
 settle gateway
 
+step "i6b. the killed gateway's request IDs, used by others"
+# Two of the ids whose streams the kill cut: one for lines and a call that prove nothing, one for another tenant.
+FORGED=$RID_PREFIX-gateway-1
+SHARED=$RID_PREFIX-gateway-2
+# An engine Pod of a tenant, named like the gateway, whose two containers print a line in the gateway's own format.
+# Its out of memory line must be stored as a fact, which shows that the Pod's lines were read at all.
+SAYS="{\"level\":\"info\",\"msg\":\"request finished\",\"request_id\":\"$FORGED\",\"entry_id\":\"PLANTED-ENTRY\",\"tenant\":\"\",\"status\":401,\"forwarded\":false}
+{\"msg\":\"PLANTED-PROMPT\",\"request_id\":\"$FORGED\"}
+CUDA out of memory PLANTED-ANSWER"
+jq -n --arg says "$SAYS" --arg ns "$SERVING_NS" '
+  def box($name): {name: $name, image: "busybox:1.37.0", env: [{name: "SAYS", value: $says}], command: ["sh", "-c", "echo \"$SAYS\"; sleep 3600"]};
+  {apiVersion: "v1", kind: "Pod", metadata: {name: "gateway-planted-engine", namespace: $ns}, spec: {containers: [box("server"), box("gateway")]}}' |
+  k apply -f - >>"$LOG" 2>&1 || die "the engine that prints the gateway's format"
+k -n "$SERVING_NS" wait --for=condition=Ready pod/gateway-planted-engine --timeout=120s >>"$LOG" 2>&1 || die "that engine did not start"
+# call KEY ID: one short request with that key and that id; prints the status line's code.
+call() {
+  cx wget -S -O /dev/null -T 30 --header "Authorization: Bearer $1" --header 'Content-Type: application/json' --header "X-Request-Id: $2" \
+    --post-data "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}" "$GW" 2>&1 |
+    sed -n 's|.*HTTP/1\.[01] \([0-9]*\).*|\1|p' | head -1
+}
+got=$(call no-such-key "$FORGED")
+[ "$got" = 401 ] || die "the call without a valid key was answered '$got', want 401"
+OTHER=other
+api POST /api/v1/tenants "{\"id\":\"$OTHER\",\"displayName\":\"Second tenant\"}" >>"$LOG" || die "tenant $OTHER"
+OTHER_KEY=$(api POST "/api/v1/tenants/$OTHER/keys" '{"scopes":["inference"]}' | jq -r .secret) || die "issue the second key"
+k get gpuquotapolicy "$TENANT-quota" -o json | jq --arg t "$OTHER" '{apiVersion, kind, metadata: {name: ($t + "-quota")}, spec: (.spec | .tenant = $t)}' |
+  k apply -f - >>"$LOG" 2>&1 || die "the second tenant's policy"
+# The key reaches the gateway with the control API's next snapshot, and these tries must not use the shared id.
+for _ in $(seq 40); do got=$(call "$OTHER_KEY" "$RID_PREFIX-warmup"); [ "$got" = 200 ] && break; sleep 3; done
+[ "$got" = 200 ] || die "the second tenant was not served"
+cell_open shared 1 1 "$MODEL" 0 0
+cx mkdir -p /work/shared || die "make the cell's folder"
+got=$(call "$OTHER_KEY" "$SHARED")
+[ "$got" = 200 ] || die "the second tenant's call was answered '$got'"
+cell_close
+wait_caught 180
+TENANT=$OTHER rate "inc-$RUN_ID-shared"
+window_billing "$OTHER" shared
+
+step "i6c. who can reach the log store"
+STORE=http://log-store.incident-logs.svc:9428
+# access NAME WANT WGET-ARGS...: whether the client Pod got an answer below 400.
+access() {
+  local name=$1 want=$2 got=shut
+  shift 2
+  cx wget -q -O /dev/null -T 5 "$@" >>"$LOG" 2>&1 && got=open
+  printf '%s\t%s\t%s\n' "$name" "$want" "$got" | tee -a "$ID/access.tsv"
+}
+READ="$STORE/select/logsql/query?query=*&limit=1"
+WRITE=$STORE/insert/opentelemetry/v1/logs
+access "a namespace without the label, any path" shut "$STORE/health"
+access "a namespace without the label, with the reader's token" shut --header "Authorization: Bearer $LOG_READER" "$READ"
+k label namespace "$CLIENT_NS" incident-logs=reader >>"$LOG" 2>&1 || die "label the client's namespace"
+for _ in $(seq 30); do cx wget -q -O /dev/null -T 2 "$STORE/health" 2>>"$LOG" && break; sleep 1; done
+access "a labelled namespace, health" open "$STORE/health"
+access "a labelled namespace, read with the reader's token" open --header "Authorization: Bearer $LOG_READER" "$READ"
+access "a labelled namespace, read with no token" shut "$READ"
+access "a labelled namespace, write with the reader's token" shut --header "Authorization: Bearer $LOG_READER" --post-data x "$WRITE"
+access "a labelled namespace, read with the collector's token" shut --header "Authorization: Bearer $LOG_WRITER" "$READ"
+k label namespace "$CLIENT_NS" incident-logs- >>"$LOG" 2>&1 || die "take the label off"
+
 step "i7. the Pods that handled the requests are deleted"
 epod=$(engine_pod) && [ -n "$epod" ] || die "find the engine's Pod"
 gpod=$(gateway_pod) && [ -n "$gpod" ] || die "find the gateway's Pod"
@@ -140,18 +215,29 @@ forward incident-logs svc/log-store 19428:9428
 forward tracing svc/jaeger 26686:16686
 forward "$CNS" svc/control-api 28080:8080
 forward "$BNS" deploy/billing-web 28081:8080
-(umask 077 && printf '%s:%s' "$ADMIN" "$ADMIN_PW" >"$WORK/control-api.cred" && printf 'incident:%s' "$BILLING_PW" >"$WORK/billing.cred")
+(umask 077 && printf '%s:%s' "$ADMIN" "$ADMIN_PW" >"$WORK/control-api.cred" && printf 'incident:%s' "$BILLING_PW" >"$WORK/billing.cred" && printf '%s' "$LOG_READER" >"$WORK/logs.cred")
 sleep 5
 go build -o "$WORK/platformctl" ./cmd/platformctl || die "build platformctl"
-for w in control engine ingest gateway; do
+# ask NAME ARGS...: the command's answer as text and as JSON.
+ask() {
+  local name=$1 f
+  shift
   for f in text json; do
-    "$WORK/platformctl" incident -request-id "$RID_PREFIX-$w-0" -logs-url http://127.0.0.1:19428 -traces-url http://127.0.0.1:26686 \
-      -control-api-url http://127.0.0.1:28080 -control-api-credentials "$WORK/control-api.cred" \
-      -billing-url http://127.0.0.1:28081 -billing-credentials "$WORK/billing.cred" -format $f >"$ID/$w.$f" 2>>"$LOG" || die "ask about $w"
+    "$WORK/platformctl" incident "$@" -gateway-namespace "$NS" -logs-url http://127.0.0.1:19428 -logs-credentials "$WORK/logs.cred" \
+      -traces-url http://127.0.0.1:26686 -control-api-url http://127.0.0.1:28080 -control-api-credentials "$WORK/control-api.cred" \
+      -billing-url http://127.0.0.1:28081 -billing-credentials "$WORK/billing.cred" -format $f >"$ID/$name.$f" 2>>"$LOG" || die "ask about $name"
   done
-done
-curl -sS http://127.0.0.1:19428/select/logsql/query --data-urlencode 'query=*' >"$ID/stored-lines.jsonl" 2>>"$LOG" || die "read the store"
+}
+for w in control engine ingest gateway; do ask "$w" -request-id "$RID_PREFIX-$w-0"; done
+ask forged -request-id "$FORGED"
+ask shared -request-id "$SHARED"
+ask shared-first -request-id "$SHARED" -tenant "$TENANT"
+ask shared-second -request-id "$SHARED" -tenant "$OTHER"
+curl -sS -H "Authorization: Bearer $LOG_READER" http://127.0.0.1:19428/select/logsql/query --data-urlencode 'query=*' >"$ID/stored-lines.jsonl" 2>>"$LOG" ||
+  die "read the store"
 # The key is compared here and never written to the record.
-if grep -qF "$LOAD_KEY" "$ID/stored-lines.jsonl"; then die "the tenant's key is in the log store"; fi
+for secret in "$LOAD_KEY" "$OTHER_KEY" "$LOG_READER" "$LOG_WRITER"; do
+  if grep -qF "$secret" "$ID/stored-lines.jsonl"; then die "a key or a token is in the log store"; fi
+done
 k -n monitoring logs deploy/alert-sink >"$ID/sink.jsonl" 2>>"$LOG" || die "read the receiver"
 python3 hack/incident-kind/score.py "$ID" | tee "$ID/score.txt"

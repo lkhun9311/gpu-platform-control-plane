@@ -106,7 +106,69 @@ def score(directory):
     gone = json.loads((d / "gateway.json").read_text())
     checks.append(("gateway: unknown, never not charged", gone["verdict"] == "unknown"))
     checks.append(("gateway: a ledger gap is named", bool(gone["ledgerGaps"])))
-    return checks
+    return checks + reused(d) + access(d)
+
+
+def reused(d):
+    """The first tenant's request keeps its answer whoever else sends or prints its ID."""
+    forged, shared, first, second = (
+        json.loads((d / f"{name}.json").read_text())
+        for name in ("forged", "shared", "shared-first", "shared-second")
+    )
+    stored = (d / "stored-lines.jsonl").read_text()
+    facts = [json.loads(line) for line in stored.splitlines()]
+    tenants = sorted(h["tenant"] for h in forged["handlings"])
+    owners = [h for h in forged["handlings"] if h["tenant"]]
+    billing = json.loads((d / "shared-billing.json").read_text())
+    return [
+        (
+            "forged: the engine's lines were read, as a fact",
+            any(
+                f.get("pod") == "gateway-planted-engine"
+                and f.get("fact") == "out of memory"
+                for f in facts
+            ),
+        ),
+        ("forged: nothing the engine wrote is stored", "PLANTED" not in stored),
+        (
+            f"forged: the killed handling and the refused call, got tenants {tenants}",
+            len(tenants) == 2 and tenants[0] == "" and tenants[1] != "",
+        ),
+        (
+            "forged: the killed handling still has no end",
+            bool(owners) and all("no end is stored" in h["cause"] for h in owners),
+        ),
+        (
+            f"forged: unknown, got {forged['verdict']}",
+            forged["verdict"] == "unknown"
+            and all(h["verdict"] == "unknown" for h in forged["handlings"]),
+        ),
+        (
+            f"shared: no verdict without a tenant, got {shared['verdict']}",
+            shared["verdict"] == "no verdict",
+        ),
+        (
+            f"shared: the first tenant's is unknown, got {first['verdict']}",
+            first["verdict"] == "unknown" and len(first["handlings"]) == 1,
+        ),
+        (
+            f"shared: the second tenant's is charged, got {second['verdict']}",
+            second["verdict"] == "charged"
+            and [expected(h["entryId"], billing) for h in second["handlings"]]
+            == ["charged"],
+        ),
+    ]
+
+
+# Fewer rows than this means that a try was not made, which must not read as a door that is shut.
+ACCESS_TRIES = 7
+
+
+def access(d):
+    rows = [line.split("\t") for line in (d / "access.tsv").read_text().splitlines()]
+    return [(f"access: {len(rows)} tries were made", len(rows) == ACCESS_TRIES)] + [
+        (f"access: {name}: {got}", got == want) for name, want, got in rows
+    ]
 
 
 def main():

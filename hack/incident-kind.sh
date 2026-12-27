@@ -8,11 +8,15 @@
 #   engine    the engine Pod of long streams is force-deleted
 #   ingest    the control API loses its path to the gateway's usage ledger, and gets it back
 #   gateway   the gateway's process is SIGKILLed with streams in flight
+# Then others use two of the killed gateway's request IDs: an engine that prints lines in the gateway's format, a call
+# without a valid key, and a second tenant that is billed for its own call.
+# None of them may change what is said of the first tenant's request.
+# It also tries the log store from a namespace without the readers' label, and each token on the other's path.
 # Then it deletes the gateway and engine Pods and asks platformctl incident for one request of each window.
 # hack/incident-kind/score.py compares every verdict with billing's own tables, and every alert with the receiver.
 #
 # It refuses to start where hack/billing-e2e-kind.sh does: under 8 GiB of available memory, or beside another kind cluster.
-# Expected: about 45 minutes and 6 GiB, estimated from the parts and not measured.
+# Expected: about 50 minutes and 6 GiB; the run before the steps above took 45, and they are estimated.
 #
 # Usage: hack/incident-kind.sh   (KEEP=1 leaves the cluster up; KUSTOMIZE, HELM, CHART override tools)
 set -uo pipefail
