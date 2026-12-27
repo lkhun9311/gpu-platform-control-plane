@@ -341,7 +341,8 @@ def predictions(got, starts, plan, drained):
     signals = ("queue", "queue-kv")
     pairs = [(n, a) for n in ("short", "equal") for a in signals]
     saved, cost = {p: med(*p, less) for p in pairs}, {p: med(*p, dearer) for p in pairs}
-    yield (1, all(s <= ALIKE for s in saved.values()) and all(c >= COSTS for c in cost.values()),
+    # On both sides, since a scaled arm that misses more than the fixed one is not alike it either.
+    yield (1, all(abs(s) <= ALIKE for s in saved.values()) and all(c >= COSTS for c in cost.values()),
            "a burst no longer than an engine's start: " + "; ".join(f"{n} {a}: misses {-100 * saved[n, a]:+.1f} points, GPU time x{cost[n, a]:.2f}" for n, a in pairs))
     long = {a: (med("long", a, less), statistics.median(by["long", a, r]["missed_share"] for r in reps)) for a in signals}
     yield (2, all(s >= HELPS and m >= STILL for s, m in long.values()),

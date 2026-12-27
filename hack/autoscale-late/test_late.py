@@ -404,6 +404,8 @@ class Study(unittest.TestCase):
 
         self.assertEqual(judged(), [])
         self.assertEqual(judged(when("equal", "queue", missed_share=0.72)), [1])
+        self.assertEqual(judged(when("short", "queue-kv", missed_share=0.76)), [1, 3])
+        self.assertEqual(judged(lambda r: r.update(missed_share=0.76) if r["length"] == "short" and r["arm"].startswith("queue") else None), [1])
         self.assertEqual(judged(when("short", "queue-kv", gpu_s=350)), [1])
         self.assertEqual(judged(lambda r: r.update(missed_share=0.80) if r["length"] == "long" and r["arm"].startswith("queue") else None), [2])
         self.assertEqual(judged(lambda r: r.update(missed_share=0.29) if r["length"] == "long" and r["arm"].startswith("queue") else None), [2])
