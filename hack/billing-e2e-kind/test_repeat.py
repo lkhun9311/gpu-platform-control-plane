@@ -33,7 +33,7 @@ class RepeatTest(unittest.TestCase):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
         os.makedirs(os.path.join(root, "hack", "billing-e2e-kind"))
-        for f in ("repeat.sh", "summarize_reps.py"):
+        for f in ("repeat.sh", "summarize_reps.py", "decide.py"):
             shutil.copy(os.path.join(HERE, f), os.path.join(root, "hack", "billing-e2e-kind", f))
         with open(os.path.join(root, "hack", "billing-e2e-kind.sh"), "w") as fh:
             fh.write(STUB)

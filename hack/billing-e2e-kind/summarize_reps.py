@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Summarizes the runs repeat.sh writes under one directory: the full fault set once and REPS repetitions of the cut cells.
 
-The set is PASS only when the full run and every repetition exist, each scored PASS, and each repetition scored both cut
-cells; a run that is absent counts against the set, because a missing directory is not a run that passed.
+The set's verdict is decide.py's over the full run, every repetition and the cells' own records.
+A run or a cut cell that is absent makes it NO_RESULT, because a missing directory is neither a run that passed nor one that
+refuted the chain.
 Per cell it counts the runs, their verdicts and the streams the cut cells actually cut (checks.cut.targets).
 Writes summary.json and summary.md into the directory.
 
-    python3 hack/billing-e2e-kind/summarize_reps.py <directory> <reps>     exit 0 on PASS, 1 otherwise
+    python3 hack/billing-e2e-kind/summarize_reps.py <directory> <reps>     exit 0 PASS, 1 FAIL, 3 NO_RESULT
 """
 import collections
 import json
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import decide  # noqa: E402  the one rule for a verdict and its exit code
 
 CUTS = ("engine-cut", "client-cancel")
 
@@ -26,7 +30,7 @@ def load(path):
 
 def main(base, reps):
     expected = ["full"] + ["cuts-%02d" % i for i in range(1, reps + 1)]
-    problems = []
+    problems, found = [], []
     cells = collections.defaultdict(collections.Counter)
     runs = {}
     for name in expected:
@@ -35,8 +39,10 @@ def main(base, reps):
         if not isinstance(v, dict):
             problems.append("%s: no verdict.json, so the run did not finish or did not run" % name)
             runs[name] = "ABSENT"
+            found.append(runs[name])
             continue
         runs[name] = v.get("verdict")
+        found.append(runs[name])
         if v.get("verdict") != "PASS":
             problems.append("%s: verdict %s" % (name, v.get("verdict")))
         scored = v.get("cells") or {}
@@ -44,9 +50,11 @@ def main(base, reps):
         for cell in CUTS:
             if cell not in scored:
                 problems.append("%s: %s was not scored" % (name, cell))
+                found.append("ABSENT")
         for cell in scored:
             cv = load(os.path.join(d, "cells", cell, "cell-verdict.json")) or {}
             verdict = cv.get("verdict", "ABSENT")
+            found.append(verdict)
             # The cell's own record is what the claim rests on, so a missing or disagreeing one fails the set.
             if verdict != "PASS":
                 problems.append("%s: %s cell verdict %s" % (name, cell, verdict))
@@ -54,7 +62,7 @@ def main(base, reps):
             cells[cell][verdict] += 1
             if cell in CUTS:
                 cells[cell]["cut_streams"] += ((cv.get("checks") or {}).get("cut") or {}).get("targets", 0)
-    verdict = "FAIL" if problems else "PASS"
+    verdict = decide.verdict(found)
     doc = {"verdict": verdict, "reps": reps, "runs": runs, "cells": {c: dict(n) for c, n in sorted(cells.items())},
            "problems": problems}
     with open(os.path.join(base, "summary.json"), "w") as fh:
@@ -72,7 +80,7 @@ def main(base, reps):
     print("set: %s" % verdict)
     for p in problems:
         print("  - " + p)
-    return 0 if verdict == "PASS" else 1
+    return decide.EXIT[verdict]
 
 
 if __name__ == "__main__":

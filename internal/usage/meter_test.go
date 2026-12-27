@@ -142,6 +142,33 @@ func TestMeterEngineErrorIsRead(t *testing.T) {
 	}
 }
 
+// vLLM told to stop ends its streams with finish_reason "abort", its usage object and [DONE].
+// The frames are those of an EKS run of 2026-12-13, where eight such streams were recorded as completed.
+// The count is the engine's own and stays final, and only the answer is not whole.
+// Mutations that turn this red: read abort as any other finish_reason, or lower the accuracy of an aborted stream.
+func TestMeterAbortedStreamKeepsItsCountAndIsNotWhole(t *testing.T) {
+	abort := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"logprobs\":null,\"finish_reason\":\"abort\",\"stop_reason\":null}]}\n\n"
+	counted := "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"total_tokens\":210,\"completion_tokens\":180}}\n\n"
+	done := "data: [DONE]\n\n"
+	got := feed(contentFrame, abort, counted, done)
+	want := Reading{InputTokens: 30, OutputTokens: 180, Accuracy: AccuracyEngineFinal, EngineAborted: true}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	// Without the usage object the abort proves no count, so the content stays an estimate.
+	if got := feed(contentFrame, abort, done); got.Accuracy != AccuracyEstimated || !got.EngineAborted {
+		t.Fatalf("an abort without usage: got %+v", got)
+	}
+	// A whole JSON body says it the same way.
+	body := `{"choices":[{"index":0,"finish_reason":"%s"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`
+	if got := feed(fmt.Sprintf(body, "abort")); !got.EngineAborted || got.Accuracy != AccuracyEngineFinal {
+		t.Fatalf("an aborted body: got %+v", got)
+	}
+	if got := feed(fmt.Sprintf(body, "stop")); got.EngineAborted {
+		t.Fatalf("a finished body: got %+v", got)
+	}
+}
+
 // An error body that also carries the engine's usage keeps the counts, as a failed stream does.
 // Mutation that turns this red: return at the error before reading usage.
 func TestMeterJSONErrorKeepsUsage(t *testing.T) {

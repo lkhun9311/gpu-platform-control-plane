@@ -92,12 +92,13 @@ class Judge(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.d)
 
-    def build(self, engine="vllm", traces=None, billing=None, rows=None):
+    def build(self, engine="vllm", traces=None, billing=None, rows=None, limit=2):
         raw = os.path.join(self.d, "client-raw", "out")
         os.makedirs(raw)
         os.makedirs(os.path.join(self.d, "jaeger"))
         with open(os.path.join(self.d, "settings.json"), "w") as f:
-            json.dump({"n": N, "request_id_prefix": PREFIX, "trace_prefix": TRACE, "engine": engine}, f)
+            json.dump({"n": N, "request_id_prefix": PREFIX, "trace_prefix": TRACE, "engine": engine,
+                       "billing_trace_limit": limit}, f)
         with open(os.path.join(raw, "trace.0"), "w") as f:
             for i in range(N):
                 f.write("%d %s\n" % (i, tid(i)))
@@ -180,6 +181,15 @@ class Judge(unittest.TestCase):
     def test_no_billing_trace_fails_t3(self):
         r = self.build(billing={"traceID": "e" * 32, "processes": {}, "spans": []})
         self.assertIn("T3:", " ".join(r["reasons"]))
+
+    def test_billing_traces_that_reach_the_limit_fail_t3(self):
+        r = self.build(limit=1)
+        self.assertEqual(len(r["checks"]["T3"]["crossings"]), 1)
+        self.assertIn("at a limit of 1", " ".join(r["reasons"]))
+
+    def test_billing_traces_asked_with_an_unknown_limit_fail_t3(self):
+        r = self.build(limit=None)
+        self.assertIn("does not say what limit", " ".join(r["reasons"]))
 
     def test_a_stored_row_without_its_trace_id_fails_t4(self):
         def blank(rows):

@@ -32,7 +32,7 @@ SCRIPTS=(
   hack/tracing-kind.sh hack/kserve-backend-kind.sh hack/test/rehearse-four-gpu.sh hack/eks-serve/gpu-case/rehearse-triton-kind.sh
   hack/e2e-kind/run.sh hack/control-api-tracing-kind.sh hack/engine-weight-cache-kind.sh hack/argo-revert-drill.sh
   hack/billing-e2e-kind.sh hack/serving-failover/rehearse-kind.sh hack/model-release/grpc-rehearse-kind.sh hack/m1-m4-kind-e2e.sh hack/m6-kind-e2e.sh "hack/slo-autoscaling.sh up"
-  hack/tenant-artifact-kind.sh hack/engine-mtls-kind.sh
+  hack/tenant-artifact-kind.sh hack/engine-mtls-kind.sh hack/billing-e2e-kind/rehearse-eks-path.sh
   "hack/ray-elastic/run.sh OUTDIR" hack/triton-rollout-kind.sh hack/autoscale-late/rehearse-kind.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
@@ -42,6 +42,7 @@ SCRIPTS=(
 declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engine-weight-cache-kind.sh]=CLUSTER=weight-cache
   [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/billing-e2e-kind.sh]=MIN_AVAIL_GIB=0
+  [hack/billing-e2e-kind/rehearse-eks-path.sh]="MIN_AVAIL_GIB=0 ALLOW_OTHER_KIND=1"
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work"
