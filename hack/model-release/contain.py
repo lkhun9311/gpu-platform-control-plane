@@ -9,6 +9,7 @@ With --act it takes app.kubernetes.io/instance off the Pod, which the Service se
 The Pod keeps running for a diagnosis, and its GPU stays taken until somebody deletes it.
 
 Only a replica with `differs` is ever touched: one that matches, or that nobody could judge, is left alone.
+The deployment must still be the object and the generation the check is about, and is read again before each removal.
 Nothing is taken out while no replica of the release answers, because clients would then get no answer in place of a wrong one.
 At least one of them must also be Ready and among the Service's endpoints at the moment of the removal, and not only in the message.
 It stops after MOST replicas for each generation of the release, because more wrong ones than that are for a person to judge.
@@ -90,6 +91,11 @@ class Kubectl:
     def get(self, pod):
         return json.loads(self._run("get", "pod", pod, "-o", "json", "--ignore-not-found") or "{}")
 
+    def release(self, name):
+        """The deployment as an object and a generation, so one that was made again under the name is another."""
+        meta = json.loads(self._run("get", "inferencedeployments.platform.lkhun9311.github.io", name, "-o", "json"))["metadata"]
+        return meta["uid"], meta["generation"]
+
     def behind(self, service):
         """The UIDs of the Pods the Service sends new connections to; an endpoint without a word on Ready is ready, as the API defines it."""
         slices = json.loads(self._run("get", "endpointslices.discovery.k8s.io", "-l", f"kubernetes.io/service-name={service}", "-o", "json"))["items"]
@@ -140,6 +146,7 @@ def check(kube, name_of_pod, name):
         if why:
             return why
         kube.behind(name)
+        kube.release(name)
         kube.patch(name_of_pod, patch(kube.get(name_of_pod), name), dry_run=True)
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         return f"{type(e).__name__}: {e}"
@@ -151,7 +158,7 @@ def serves(pod, uid, name):
     return ready and refusal(pod, uid, name) is None
 
 
-def contain(kube, replica, right, name, act, ledger):
+def contain(kube, replica, right, name, release, act, ledger):
     """What was done about one wrong replica: removed, would-remove, leaving, gone, stopped or failed."""
     uid = replica["podUid"]
     try:
@@ -165,6 +172,9 @@ def contain(kube, replica, right, name, act, ledger):
                 return no
             if not act:
                 return "would-remove", replica.get("reason", "")
+            # The message is from before, and after a rollback the replica it calls wrong can be the right one.
+            if kube.release(name) != release:
+                return "stopped", "the deployment has moved on since the check began, so what was wrong for it may be right now"
             # The Pod can still say Ready when the Service has already dropped it, so both are asked.
             behind = kube.behind(name)
             if not any(r["podUid"] in behind and serves(kube.get(r["pod"]), r["podUid"], name) for r in right):
@@ -189,6 +199,11 @@ def contain(kube, replica, right, name, act, ledger):
 def follow(lines, kube, name, generation, act, say, ledger):
     """Acts on each message as it arrives; what is still wrong at the end is what the last word on each replica says."""
     last = {"nothing": "failed"}
+    try:
+        release = (kube.release(name)[0] if act else None, generation)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        say({"action": "unreadable", "reason": f"the deployment could not be read: {e}"})
+        return 1
     for line in lines:
         if not line.strip():
             continue
@@ -210,7 +225,7 @@ def follow(lines, kube, name, generation, act, say, ledger):
             uid = r["podUid"]
             if last.get(uid) in ("removed", "would-remove"):
                 continue
-            action, reason = ("left", why) if why else contain(kube, r, right, name, act, ledger)
+            action, reason = ("left", why) if why else contain(kube, r, right, name, release, act, ledger)
             # The stream repeats itself while nothing changes, and one line for each change is enough.
             if last.get(uid) != action:
                 say({"action": action, "pod": r["pod"], "podUid": uid, "reason": reason})

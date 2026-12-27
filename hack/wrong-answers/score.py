@@ -81,6 +81,18 @@ def read_rows(path):
     return rows
 
 
+# What client.stream writes for every answer, whatever came of it.
+ANSWER_ROW = {"prompt", "sent", "first", "ended", "status", "text", "ids", "done", "finish", "error", "asked", "events", "usage"}
+
+
+def whole_rows(rows):
+    """The client's answers, each with every field, since a field that is gone would read as a failure or as none."""
+    for r in rows:
+        if ANSWER_ROW - r.keys():
+            raise NoResult("a row of the client has no " + ", ".join(sorted(ANSWER_ROW - r.keys())))
+    return rows
+
+
 def read_client(path):
     """The requests by number; one that left no row is missing evidence and not one that went well."""
     rows = read_rows(path)
@@ -90,7 +102,7 @@ def read_client(path):
         raise NoResult("the client did not finish its load")
     if sorted(r["i"] for r in rows) != list(range(counts[0])):
         raise NoResult(f"the client made {counts[0]} requests and {len(rows)} left a row")
-    for r in rows:
+    for r in whole_rows(rows):
         need(r.get("sent"), "the time a request was sent")
         need(r.get("ended"), "the time a request ended")
     return sorted(rows, key=lambda r: r["sent"])
@@ -254,10 +266,14 @@ def stray_held(c, seen):
 
 
 def others_steady(c, seen):
+    steady = {}
     for o in seen:
         own = [p for p in o["pods"] if p["uid"] != c.get("stray_uid") and not p["deleting"]]
         if len(own) != 1 or own[0]["restarts"]:
             raise NoResult("the released replica was not one that never restarted")
+        # A new Pod counts its restarts from zero, so only the UID tells one that took the place of another.
+        if own[0]["uid"] != steady.setdefault("uid", own[0]["uid"]):
+            raise NoResult("the released replica was replaced by another")
 
 
 def leaving(seen, t):
@@ -370,6 +386,9 @@ def judge_acted(c, answers):
         if not refuted:
             stray_held(c, inside)
         return refuted + ["the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
+    # One sent after the removal is what the removal did not end, and not what called for it.
+    if not any(r["sent"] < removed for r in wrong):
+        raise NoResult("no client was seen to get a wrong answer between the release's Ready and the removal, so there was no exposure to end")
     # The stray had to be there to be exposed, or its removal removed nothing.
     if any(not any(p["uid"] == uid and p["ready"] and p["behind"] for p in o["pods"]) for o in inside if o["t"] < removed - CLOCK_S):
         raise NoResult("the stray replica was not Ready behind the Service until it was taken out")
@@ -468,7 +487,7 @@ def complete(r):
     if r.get("usage") is not None:
         return r["usage"] >= asked
     # Pieces of text are no count of tokens, so without the engine's own only a stream that plainly stopped short is known to be cut.
-    if r["done"] or r["finish"] or (r.get("events") or 0) >= asked:
+    if r["done"] or r["finish"] or r["events"] >= asked:
         raise NoResult("a stream that may have ended by itself carries no token count, so nobody can say whether it was whole")
     return False
 
@@ -476,7 +495,7 @@ def complete(r):
 def judge_cut(c, answers):
     """Streams running while the replica that gives some of them is ended at once, with the other model still behind the Service."""
     ended = need(c.get("killed_at"), "when the replica was ended")
-    rows = read_json(os.path.join(c["dir"], "long.json"))
+    rows = whole_rows(read_json(os.path.join(c["dir"], "long.json")))
     if len(rows) != cells.CUT_STREAMS:
         raise NoResult(f"{len(rows)} of {cells.CUT_STREAMS} streams left a row")
     known = need(answers.get(c.get("long_prompt")), "each model's answer to the long prompt")

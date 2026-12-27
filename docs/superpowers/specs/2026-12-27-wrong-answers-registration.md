@@ -152,9 +152,10 @@ With it, a replica the check found to serve something else is taken out: the lab
 - It never touches a replica of the release, one nobody could judge, one that is being deleted, or another Pod under the same name.
 - It takes nothing out while no replica of the release answers, because clients would then get no answer in place of a wrong one.
   At least one has to be Ready and among the Service's endpoints at that moment, and not only in the check's message.
+- It reads the deployment again before each removal, and does nothing once that is another object or generation than the check is about.
 - It stops after two replicas for each generation of a release, says why, and goes on counting when it is started again.
 - Before each removal it asks for a forbidden change as a dry run, and does nothing unless the admission policy refuses it.
-- Its identity may read and patch Pods and list EndpointSlices in one namespace, and the policy holds the patch to that one label and its record, on engine Pods that the operator rendered.
+- Its identity may read and patch Pods, list EndpointSlices and read InferenceDeployments in one namespace, and the policy holds the patch to that one label and its record, on engine Pods that the operator rendered.
   It works only with a token of at most 15 minutes, and the runner gives it one of ten for each stream.
 - `hack/model-release/install-containment.sh` installs the policy first and gives the right only after the API server was seen to refuse by it; nothing else installs either (`config/release-containment`).
 - An alert, `EngineTakenOutOfService`, is raised for as long as a Pod carries the record of a removal; the study's cluster has no Prometheus, so it is not exercised there.
@@ -196,12 +197,12 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 
 - The controller never called the release Ready, so no arm had anything to accept.
 - The stale replica was not the same Pod, Ready and behind the Service, at every reading of the window, or in an acted cell until it was taken out.
-- In an acted cell, no client got a wrong answer, or the check named the replica and the release step left no word.
+- In an acted cell, no client got a wrong answer between Ready and the removal, or the check named the replica and the release step left no word.
 - The two GPU nodes are not the two that were qualified, asked by UID before and after every cell.
 - Under 20 golden prompts were answered.
-- The released replica restarted, or there was not exactly one.
+- The released replica restarted, was replaced by another, or there was not exactly one.
 - Nobody read the cluster for over 5 s, or the client's clock may be over 2 s from the runner's.
-- A request left no row, or under 95% of the requests due were sent.
+- A request left no row or a row without one of its fields, or under 95% of the requests due were sent.
 - The control API said nothing about the release; that is silence and not a missed detection.
 - In `nostart`, no candidate was seen to fail, or one became Ready.
 - In `cut`, no stream was cut, a stream had no first token before the end of its replica, or it carries no completion ID.

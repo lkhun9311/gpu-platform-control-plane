@@ -388,6 +388,30 @@ class Acted(CellCase):
             c.contain = left
             self.says(c, "no result", "left no word")
 
+    def test_a_wrong_answer_sent_only_after_the_removal_is_no_exposure(self):
+        c = Cell("stale-acted")
+        for q in c.client:
+            if T0 <= q.get("sent", 0) < T0 + 3:
+                q["text"] = ANSWERS[q["prompt"]]["new"]
+        self.says(c, "no result", "between the release's Ready and the removal")
+
+    def test_a_released_replica_that_another_took_the_place_of_is_no_result(self):
+        for kind in ("stale", "stale-acted"):
+            c = Cell(kind)
+            for o in c.looks:
+                if o["t"] >= T0 + 20:
+                    o["pods"] = [{**p, "uid": "o2"} if p["uid"] == "o" else p for p in o["pods"]]
+            self.says(c, "no result", "replaced by another")
+
+    def test_a_row_without_one_of_its_fields_is_no_result(self):
+        for field in score.ANSWER_ROW - {"sent"}:
+            c = Cell("stale")
+            del next(q for q in c.client if q.get("sent", 0) >= T0)[field]
+            self.says(c, "no result", "has no " + field)
+        c = Cell("cut")
+        del c.long[0]["events"]
+        self.says(c, "no result", "has no events")
+
     def test_a_replica_that_was_not_taken_out_refutes(self):
         c = stays(Cell("stale-acted"))
         c.contain[0]["action"] = "failed"
@@ -562,7 +586,7 @@ class Cut(CellCase):
         c.long[0].update(done=True, finish="length", error=None, usage=None)
         self.says(c, "no result", "no token count")
         del c.long[0]["asked"]
-        self.says(c, "no result", "asked for")
+        self.says(c, "no result", "has no asked")
 
     def test_only_the_engines_own_count_says_a_stream_is_whole(self):
         c = Cell("cut")

@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -142,6 +143,19 @@ var _ = Describe("the right to take a replica out of its Service", Ordered, func
 		slice := &discoveryv1.EndpointSlice{AddressType: discoveryv1.AddressTypeIPv4}
 		slice.Name, slice.Namespace = "chat-x", ns
 		Expect(containment.Create(ctx, slice)).To(Satisfy(apierrors.IsForbidden))
+	})
+	It("reads the deployments of its own namespace alone and changes none", func() {
+		get := func(verb, ns string) bool {
+			asked := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{User: user, ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Namespace: ns, Verb: verb, Group: platformv1.GroupVersion.Group, Resource: "inferencedeployments", Name: "chat"}}}
+			Expect(admin.Create(ctx, asked)).To(Succeed())
+			return asked.Status.Allowed
+		}
+		Expect(get("get", ns)).To(BeTrue())
+		Expect(get("get", "other")).To(BeFalse())
+		for _, verb := range []string{"patch", "update", "delete", "create"} {
+			Expect(get(verb, ns)).To(BeFalse(), verb)
+		}
 	})
 	It("reaches no other namespace and no other verb", func() {
 		Expect(patch("other", labels(out()))).To(Satisfy(apierrors.IsForbidden))

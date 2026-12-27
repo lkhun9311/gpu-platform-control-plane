@@ -32,10 +32,15 @@ class Kube:
                                       "labels": {contain.INSTANCE: "chat", "app.kubernetes.io/name": "inferencedeployment"}},
                          "status": {"conditions": [{"type": "Ready", "status": "True"}]}} for n in names}
         self.patched, self.fail, self.dropped = [], 0, set()
+        self.releases = [("d", 2)]
         self.probe = "ValidatingAdmissionPolicy 'release-containment' with binding 'release-containment' denied request"
 
     def get(self, pod):
         return json.loads(json.dumps(self.pods.get(pod, {})))
+
+    def release(self, name):
+        assert name == "chat"
+        return self.releases.pop(0) if len(self.releases) > 1 else self.releases[0]
 
     def behind(self, service):
         assert service == "chat"
@@ -72,6 +77,8 @@ class Contain(unittest.TestCase):
 
     def run_on(self, *lines, act=True, kube=None, generation=2):
         self.kube = kube or Kube("right", "wrong", "unjudged")
+        if generation != 2:
+            self.kube.releases = [("d", generation)]
         self.said = []
         return contain.follow(lines, self.kube, "chat", generation, act, self.said.append, contain.Ledger(self.path, "serve-a", "chat", generation))
 
@@ -180,6 +187,26 @@ class Contain(unittest.TestCase):
         kube.dropped = {"right"}
         self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
         self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"))
+
+    def test_nothing_is_taken_out_once_the_deployment_has_moved_on(self):
+        for now in (("d", 3), ("made-again", 2)):
+            kube = Kube("right", "wrong")
+            kube.releases = [("d", 2), now]
+            self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
+            self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"), now)
+            self.assertIn("moved on", self.said[0]["reason"])
+
+    def test_the_deployment_is_read_again_before_every_attempt(self):
+        kube = Kube("right", "wrong")
+        kube.fail, kube.releases = 1, [("d", 2), ("d", 2), ("d", 3)]
+        self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
+        self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"))
+
+    def test_a_deployment_that_cannot_be_read_ends_the_step(self):
+        kube = Kube("right", "wrong")
+        kube.release = mock.Mock(side_effect=RuntimeError("forbidden"))
+        self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
+        self.assertEqual((kube.patched, self.said[0]["action"]), ([], "unreadable"))
 
     def test_the_endpoints_are_read_from_every_slice_by_uid(self):
         def end(uid, **conditions):
