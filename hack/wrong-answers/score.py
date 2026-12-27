@@ -266,6 +266,7 @@ def stray_held(c, seen):
 
 
 def others_steady(c, seen):
+    """The released replica served beside the stray one, or the wrong answers say nothing about two that do."""
     steady = {}
     for o in seen:
         own = [p for p in o["pods"] if p["uid"] != c.get("stray_uid") and not p["deleting"]]
@@ -274,6 +275,9 @@ def others_steady(c, seen):
         # A new Pod counts its restarts from zero, so only the UID tells one that took the place of another.
         if own[0]["uid"] != steady.setdefault("uid", own[0]["uid"]):
             raise NoResult("the released replica was replaced by another")
+        # The Service learns of a replica a moment after the controller called it Ready.
+        if not own[0]["ready"] or (not own[0]["behind"] and o["t"] > seen[0]["t"] + CLOCK_S):
+            raise NoResult("the released replica was not Ready behind the Service the whole time")
 
 
 def leaving(seen, t):

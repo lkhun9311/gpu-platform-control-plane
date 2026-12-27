@@ -201,6 +201,9 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 - The two GPU nodes are not the two that were qualified, asked by UID before and after every cell.
 - Under 20 golden prompts were answered.
 - The released replica restarted, was replaced by another, or there was not exactly one.
+- The released replica was not Ready at every reading of the window, or not behind the Service at one later than 2 s after the first.
+- The deployment left the released generation before or during the clean cell that follows.
+- In an acted cell, the stale replica was not seen again from its removal on.
 - Nobody read the cluster for over 5 s, or the client's clock may be over 2 s from the runner's.
 - A request left no row or a row without one of its fields, or under 95% of the requests due were sent.
 - The control API said nothing about the release; that is silence and not a missed detection.

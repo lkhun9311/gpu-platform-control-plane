@@ -561,6 +561,7 @@ wrong_cell() { # KIND REP RELEASED STRAY VERB...
   release "$revision" "$@" >"$d/answer.json" || no_result "r$rep-$kind: the control API refused: $(cat "$d/answer.json")"
   gen=$(changed "$d/answer.json") || no_result "r$rep-$kind: the control API gave no generation"
   stray_let_go "r$rep-$kind"
+  RELEASED_GEN=$gen
   follow "$d" "$gen" $act
   wait_until "$(bound ENGINE_WAIT_S)" ready_at "$NAME" "$gen" || no_result "r$rep-$kind: the controller did not call generation $gen Ready"
   sleep $(($(bound "$window") + 5))
@@ -573,13 +574,16 @@ wrong_cell() { # KIND REP RELEASED STRAY VERB...
 clean_cell() { # KIND REP RELEASED
   local d=$OUT/cells/r$2-$1 gen from
   log "r$2-$1"
-  gen=$(generation "$NAME") || die "the deployment's generation"
+  # The cell is about the release before it, and a later one would clear itself and not that fault.
+  gen=$RELEASED_GEN
+  [ "$(generation "$NAME")" = "$gen" ] || no_result "r$2-$1: the deployment left generation $gen before the cell"
   begin "$d"
   sleep 3
   from=$(date +%s.%N)
   follow "$d" "$gen"
   sleep $(($(bound CONTROL_S) + 5))
   end "$d"
+  [ "$(generation "$NAME")" = "$gen" ] || no_result "r$2-$1: the deployment left generation $gen during the cell"
   record "$d" kind="$1" rep="$2" generation="$gen" released="$3" stray_uid="$STRAY_UID" stray_gone="$from"
   score "$d"
 }

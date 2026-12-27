@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -119,6 +120,25 @@ class CellCase(unittest.TestCase):
         self.assertEqual(got["verdict"], want, got)
         self.assertIn(why, "; ".join(got["problems"] + got["refuted"]), got)
         return got
+
+
+class Beside(CellCase):
+    def test_a_released_replica_that_does_not_serve_gives_no_result(self):
+        for kind in ("stale", "rollback", "stale-acted", "rollback-acted", "clean-release"):
+            for lost in ({"ready": False, "behind": False}, {"ready": False}, {"behind": False}):
+                with self.subTest(kind=kind, lost=lost):
+                    c = Cell(kind)
+                    for o in c.looks:
+                        if o["t"] >= T0 + 10:
+                            o["pods"] = [{**p, **lost} if p["uid"] == "o" else p for p in o["pods"]]
+                    self.says(c, "no result", "not Ready behind the Service")
+
+    def test_the_service_may_learn_of_the_replica_a_moment_after_the_controller(self):
+        c = Cell("stale")
+        for o in c.looks:
+            if T0 <= o["t"] <= T0 + 1:
+                o["pods"] = [{**p, "behind": False} if p["uid"] == "o" else p for p in o["pods"]]
+        self.says(c, "holds")
 
 
 class Verdict(unittest.TestCase):
@@ -804,6 +824,41 @@ class Observer(unittest.TestCase):
         p = {"metadata": {"name": "a", "uid": "u"}, "status": {"containerStatuses": [
             {"restartCount": 1, "state": {"running": {}}, "lastState": {"terminated": {"exitCode": 1}}}]}}
         self.assertEqual(observe.pod_row(p, {"u"}), pod("u", name="a", ready=False, restarts=1, failed=True))
+
+
+class CleanCell(unittest.TestCase):
+    """The runner's clean_cell with everything it calls replaced, so only what it decides is left."""
+
+    def run_cell(self, *generations):
+        with open(os.path.join(HERE, "run.sh"), encoding="utf-8") as f:
+            body = re.search(r"(?ms)^clean_cell\(\) \{.*?^\}$", f.read()).group(0)
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "says"), "w", encoding="utf-8") as f:
+                f.writelines(g + "\n" for g in generations)
+            script = f"""set -euo pipefail
+OUT=$1 STRAY_UID=s NAME=n RELEASED_GEN=4
+generation() {{ head -n 1 "$OUT/says"; sed -i 1d "$OUT/says"; }}
+no_result() {{ echo "no result: $1"; exit 1; }}
+die() {{ no_result "$@"; }}
+log() {{ :; }}; begin() {{ :; }}; end() {{ :; }}; sleep() {{ :; }}; score() {{ :; }}; bound() {{ echo 1; }}
+follow() {{ echo "follow $2"; }}
+record() {{ shift; echo "$@"; }}
+{body}
+clean_cell clean-release 1 new"""
+            return subprocess.run(["bash", "-c", script, "_", root], capture_output=True, text=True, check=False)
+
+    def test_it_follows_and_records_the_generation_of_the_release_before_it(self):
+        got = self.run_cell("4", "4")
+        self.assertEqual(got.returncode, 0, got)
+        self.assertIn("follow 4\n", got.stdout)
+        self.assertIn("generation=4 ", got.stdout)
+
+    def test_a_deployment_that_moved_on_gives_no_result(self):
+        for generations, when in ((("5", "5"), "before"), (("4", "5"), "during")):
+            got = self.run_cell(*generations)
+            self.assertEqual(got.returncode, 1, got)
+            self.assertIn(when + " the cell", got.stdout)
+            self.assertNotIn("generation=", got.stdout)
 
 
 class Prompts(unittest.TestCase):
