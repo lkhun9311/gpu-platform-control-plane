@@ -42,9 +42,10 @@ case "$TARGET" in
   kind)
     [[ "$CONTEXT" == kind-* && "${WRONG_REHEARSAL:-}" == 1 ]] || { echo "run.sh: TARGET=kind needs a kind context and WRONG_REHEARSAL=1" >&2; exit 2; }
     : "${WRONG_STUB_IMAGE:?}" "${WRONG_CLIENT_IMAGE:?}"
-    # Twenty seconds to start, because the replica to leave behind has to be let go while the release is still starting.
-    OLD_URI="stub://profile/old?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=20000&say=old&usage=request" OLD_REV=""
-    NEW_URI="stub://profile/new?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=20000&say=new&usage=request" NEW_REV=""
+    # Twelve seconds to start, because the replica to leave behind has to be let go while the release is still starting.
+    # Not twenty, because the third failed liveness probe would then restart the stub before it is ready.
+    OLD_URI="stub://profile/old?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=12000&say=old&usage=request" OLD_REV=""
+    NEW_URI="stub://profile/new?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=12000&say=new&usage=request" NEW_REV=""
     # The stub refuses a parameter it does not know and ends, as an engine does that cannot find its model.
     BAD_URI="stub://profile/none?no-such-parameter=1" BAD_REV=""
     CLIENT_IMAGE=$WRONG_CLIENT_IMAGE
