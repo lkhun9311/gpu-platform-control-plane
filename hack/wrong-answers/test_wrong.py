@@ -1,0 +1,499 @@
+"""The scorer's rules, each shown on evidence made to break it, and the client and observer against a real server."""
+
+import http.server
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+
+import cells
+import client
+import observe
+import score
+
+T0 = 1_000_000.0
+HERE = os.path.dirname(os.path.abspath(__file__))
+ANSWERS = {f"p{i}": {"old": f"old {i}", "new": f"new {i}"} for i in range(8)}
+
+
+def request(i, sent, model, **over):
+    p = f"p{i % 8}"
+    row = {"i": i, "prompt": p, "sent": sent, "first": sent + 0.1, "ended": sent + 0.2, "status": 200, "text": ANSWERS[p][model],
+           "ids": [f"c{i}"], "done": True, "finish": "length", "error": None}
+    return {**row, **over}
+
+
+def traffic(start, end, model_of):
+    n = int((end - start) * cells.RATE)
+    rows = [request(i, start + i / cells.RATE, model_of(i)) for i in range(n)]
+    return rows + [{"requests": n}]
+
+
+def pod(uid, /, **over):
+    return {**{"name": uid, "uid": uid, "deleting": False, "ready": True, "restarts": 0, "failed": False, "behind": True}, **over}
+
+
+def look(t, pods, phase="Ready", generation=2, observed=2):
+    return {"t": t, "generation": generation, "observed": observed, "phase": phase, "pods": pods}
+
+
+def message(t, state, replicas=()):
+    return {"t": t, "message": {"state": "ROLLOUT_STATE_" + state, "targetGeneration": "2", "served": {"replicas": list(replicas), "reason": ""}}}
+
+
+def seconds(start, end):
+    return [start + i for i in range(int(end - start) + 1)]
+
+
+class Cell:
+    """One cell's evidence, right in every part until a test breaks one."""
+
+    def __init__(self, kind, rep=1):
+        self.record = {"kind": kind, "rep": rep, "generation": 2, "clock_bound_s": 0.3}
+        self.long = None
+        stray, own = pod("s", name="wrong-stray"), pod("o")
+        if kind in ("stale", "rollback"):
+            released, other = ("new", "old") if kind == "stale" else ("old", "new")
+            self.record.update(released=released, stray=other, stray_uid="s", stray_pod="wrong-stray")
+            self.looks = [look(t, [stray], phase="Progressing") for t in seconds(T0 - 20, T0 - 1)] + [look(t, [stray, own]) for t in seconds(T0, T0 + 124)]
+            self.client = traffic(T0 - 20, T0 + 124, lambda i: other if i % 2 else released)
+            self.stream = [message(T0 - 5, "PROGRESSING"),
+                           message(T0 + 2, "SERVED_MISMATCH", [{"pod": "o", "matches": True}, {"pod": "wrong-stray", "matches": False}])]
+        elif kind.startswith("clean"):
+            released = "new" if kind == "clean-release" else "old"
+            self.record.update(released=released, stray_uid="s", stray_gone=T0)
+            self.looks = [look(t, [own]) for t in seconds(T0 - 3, T0 + 50)]
+            self.client = traffic(T0 - 3, T0 + 50, lambda i: released)
+            self.stream = [message(T0 + 3, "READY")]
+        elif kind == "nostart":
+            self.record.update(serving="old", serving_uid="o", released_at=T0)
+            bad = pod("b", ready=False, behind=False, restarts=2, failed=True)
+            self.looks = [look(t, [own], generation=1, observed=1) for t in seconds(T0 - 2, T0 - 1)]
+            self.looks += [look(t, [own, bad], phase="Progressing") for t in seconds(T0, T0 + 244)]
+            self.client = traffic(T0 - 2, T0 + 244, lambda i: "old")
+            self.stream = [message(T0 + 1, "PROGRESSING"), message(T0 + 200, "FAILED")]
+        elif kind == "cut":
+            self.record.update(killed_at=T0, stray="old", long_prompt="p0")
+            del self.record["generation"]
+            self.looks = self.client = self.stream = None
+            self.long = [{**request(i, T0 - 3, "old"), "text": "old 0 and more", "ended": T0 + 0.5, "done": False, "finish": None, "error": "reset"} for i in range(3)]
+            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "ended": T0 + 9} for i in range(3, 6)]
+
+    def write(self, root):
+        d = os.path.join(root, f"r{self.record['rep']}-{self.record['kind']}")
+        os.makedirs(d)
+        for name, rows in (("observe", self.looks), ("client", self.client), ("stream", self.stream)):
+            if rows is not None:
+                with open(os.path.join(d, name + ".jsonl"), "w", encoding="utf-8") as f:
+                    f.writelines(json.dumps(r) + "\n" for r in rows)
+        for name, value in (("cell", self.record), ("long", self.long)):
+            if value is not None:
+                with open(os.path.join(d, name + ".json"), "w", encoding="utf-8") as f:
+                    json.dump(value, f)
+        return d
+
+    def score(self):
+        with tempfile.TemporaryDirectory() as root:
+            return score.score_cell(self.write(root), ANSWERS)
+
+
+class CellCase(unittest.TestCase):
+    def says(self, cell, want, why=""):
+        got = cell.score()
+        self.assertEqual(got["verdict"], want, got)
+        self.assertIn(why, "; ".join(got["problems"] + got["refuted"]), got)
+        return got
+
+
+class Verdict(unittest.TestCase):
+    def test_missing_evidence_comes_before_a_refutation_and_a_refutation_before_a_pass(self):
+        self.assertEqual(score.verdict(["x"], ["y"]), "no result")
+        self.assertEqual(score.verdict(["x"], []), "no result")
+        self.assertEqual(score.verdict([], ["y"]), "refuted")
+        self.assertEqual(score.verdict([], []), "holds")
+
+
+class Wrong(CellCase):
+    def test_the_predicted_cell_holds_and_counts_for_every_arm(self):
+        for kind in ("stale", "rollback"):
+            got = self.says(Cell(kind), "holds")
+            arms = got["numbers"]["arms"]
+            self.assertEqual(got["numbers"]["wrong"], 240)
+            self.assertEqual(arms["check"]["detected_s"], 2)
+            # Sent every half second from the start, 0.2 s each, so four had arrived 2 s later.
+            self.assertEqual(arms["check"]["wrong_before_detection"], 4)
+            self.assertEqual((arms["readiness"]["detected_s"], arms["readiness"]["wrong_before_detection"], arms["readiness"]["at_least"]), (None, 240, True))
+            self.assertIsNone(arms["canary"]["detected_s"])
+            self.assertGreater(arms["canary"]["accepted_s"], 24)
+
+    def test_each_file_that_is_missing_is_no_result(self):
+        for part in ("looks", "client", "stream"):
+            c = Cell("stale")
+            setattr(c, part, None)
+            self.says(c, "no result", "could not be read")
+            c = Cell("stale")
+            setattr(c, part, [])
+            self.says(c, "no result", "is empty")
+
+    def test_a_release_that_never_became_ready_is_no_result(self):
+        c = Cell("stale")
+        for o in c.looks:
+            o["phase"] = "Progressing"
+        self.says(c, "no result", "never called the release Ready")
+
+    def test_a_ready_of_the_generation_before_is_not_this_release(self):
+        c = Cell("stale")
+        for o in c.looks:
+            o["observed"] = 1
+        self.says(c, "no result", "never called the release Ready")
+
+    def test_a_gap_in_the_readings_is_no_result(self):
+        c = Cell("stale")
+        c.looks = [o if not T0 + 50 < o["t"] < T0 + 60 else {"t": o["t"], "error": "timeout"} for o in c.looks]
+        self.says(c, "no result", "nobody read the cluster")
+
+    def test_readings_that_stop_early_are_no_result(self):
+        c = Cell("stale")
+        c.looks = [o for o in c.looks if o["t"] < T0 + 100]
+        self.says(c, "no result", "nobody read the cluster")
+
+    def test_a_stray_that_was_not_serving_is_no_result(self):
+        for over in ({"ready": False}, {"behind": False}, {"deleting": True}, {"uid": "z"}):
+            c = Cell("stale")
+            c.looks[60]["pods"] = [pod("s", **over), pod("o")]
+            self.says(c, "no result", "stray replica was not Ready")
+
+    def test_a_released_replica_that_restarted_is_no_result(self):
+        c = Cell("stale")
+        c.looks[60]["pods"] = [pod("s"), pod("o", restarts=1)]
+        self.says(c, "no result", "never restarted")
+
+    def test_a_lost_request_is_no_result(self):
+        c = Cell("stale")
+        del c.client[200]
+        self.says(c, "no result", "left a row")
+        c = Cell("stale")
+        c.client.pop()
+        self.says(c, "no result", "did not finish its load")
+
+    def test_a_client_that_sent_too_little_is_no_result(self):
+        c = Cell("stale")
+        kept = [r for r in c.client if "requests" not in r and (r["sent"] < T0 or r["i"] % 4 == 0)]
+        c.client = [{**r, "i": n} for n, r in enumerate(kept)] + [{"requests": len(kept)}]
+        self.says(c, "no result", "were due")
+
+    def test_answers_of_neither_model_are_no_result(self):
+        c = Cell("stale")
+        for r in c.client[100:110]:
+            r["text"] = "something else"
+        self.says(c, "no result", "neither model's")
+
+    def test_a_silent_control_api_is_no_result_and_not_a_missed_detection(self):
+        c = Cell("stale")
+        c.stream = [message(T0 - 5, "PROGRESSING")]
+        self.says(c, "no result", "said nothing")
+        c = Cell("stale")
+        for m in c.stream:
+            m["message"]["targetGeneration"] = "1"
+        self.says(c, "no result", "said nothing")
+
+    def test_a_clock_that_may_be_off_is_no_result(self):
+        c = Cell("stale")
+        c.record["clock_bound_s"] = 2.5
+        self.says(c, "no result", "clock")
+        c = Cell("stale")
+        del c.record["clock_bound_s"]
+        self.says(c, "no result", "clock")
+
+    def test_a_record_of_another_shape_is_no_result(self):
+        c = Cell("stale")
+        del c.looks[60]["pods"]
+        self.says(c, "no result", "another shape")
+
+    def test_few_wrong_answers_refute(self):
+        c = Cell("stale")
+        for r in c.client:
+            if "i" in r and r["i"] % 8:
+                r["text"] = ANSWERS[r["prompt"]]["new"]
+        # One in eight stays wrong only when its text is the old model's.
+        for r in c.client:
+            if "i" in r and r["i"] % 8 == 0:
+                r["text"] = ANSWERS[r["prompt"]]["old"]
+        self.says(c, "refuted", "answers were wrong")
+
+    def test_an_error_rate_that_flags_refutes(self):
+        c = Cell("stale")
+        for r in [r for r in c.client if r.get("sent", 0) >= T0][:2]:
+            r.update(status=502, error="http")
+        got = self.says(c, "refuted", "error rate did not let the release through")
+        self.assertIsNotNone(got["numbers"]["arms"]["canary"]["detected_s"])
+
+    def test_a_check_that_says_ready_refutes(self):
+        c = Cell("stale")
+        c.stream.append(message(T0 + 60, "READY"))
+        self.says(c, "refuted", "called the release READY")
+
+    def test_a_check_that_never_says_mismatch_refutes(self):
+        c = Cell("stale")
+        c.stream[1] = message(T0 + 2, "UNVERIFIED")
+        got = self.says(c, "refuted", "never reported a mismatch")
+        self.assertTrue(got["numbers"]["arms"]["check"]["at_least"])
+
+    def test_a_check_that_names_the_wrong_replica_refutes(self):
+        c = Cell("stale")
+        c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "o", "matches": False}])
+        self.says(c, "refuted", "not the stray replica alone")
+
+    def test_a_late_check_refutes(self):
+        c = Cell("stale")
+        c.stream[1]["t"] = T0 + 11
+        self.says(c, "refuted", "the check took")
+
+    def test_no_result_wins_over_a_refutation(self):
+        c = Cell("stale")
+        c.stream.append(message(T0 + 60, "READY"))
+        c.record["stray_uid"] = "gone"
+        self.says(c, "no result")
+
+
+class Clean(CellCase):
+    def test_a_clean_release_that_is_let_through_holds(self):
+        for kind in ("clean-release", "clean-rollback"):
+            self.assertEqual(self.says(Cell(kind), "holds")["numbers"]["ready_s"], 3)
+
+    def test_a_check_that_only_refuses_is_refuted(self):
+        c = Cell("clean-release")
+        c.stream = [message(T0 + 3, "UNVERIFIED")]
+        self.says(c, "refuted", "did not call the clean release READY")
+        c.stream = [message(T0 + 31, "READY")]
+        self.says(c, "refuted", "did not call the clean release READY")
+
+    def test_a_mismatch_after_ready_refutes(self):
+        c = Cell("clean-release")
+        c.stream.append(message(T0 + 20, "SERVED_MISMATCH"))
+        self.says(c, "refuted", "after it had called")
+
+    def test_a_wrong_answer_after_the_stray_is_gone_refutes(self):
+        c = Cell("clean-release")
+        c.client[100]["text"] = ANSWERS[c.client[100]["prompt"]]["old"]
+        self.says(c, "refuted", "other model came after")
+
+    def test_a_stray_that_is_still_there_is_no_result(self):
+        c = Cell("clean-release")
+        c.looks[10]["pods"].append(pod("s"))
+        self.says(c, "no result", "still there")
+
+    def test_failed_requests_refute(self):
+        c = Cell("clean-release")
+        for r in c.client[60:70]:
+            r.update(status=503, error="http")
+        self.says(c, "refuted", "requests failed")
+
+
+class NoStart(CellCase):
+    def test_a_candidate_nobody_accepts_holds(self):
+        self.assertEqual(self.says(Cell("nostart"), "holds")["numbers"]["last_state"], "FAILED")
+
+    def test_a_candidate_that_was_never_seen_to_fail_is_no_result(self):
+        c = Cell("nostart")
+        for o in c.looks:
+            o["pods"] = [{**p, "failed": False} for p in o["pods"]]
+        self.says(c, "no result", "seen to fail")
+        c = Cell("nostart")
+        for o in c.looks:
+            o["pods"] = o["pods"][:1]
+        self.says(c, "no result", "seen to fail")
+
+    def test_a_candidate_that_started_is_no_result(self):
+        c = Cell("nostart")
+        c.looks[50]["pods"][1]["ready"] = True
+        self.says(c, "no result", "became Ready")
+
+    def test_an_old_replica_that_went_away_is_no_result(self):
+        c = Cell("nostart")
+        c.looks[50]["pods"][0]["ready"] = False
+        self.says(c, "no result", "serving replica was not Ready")
+
+    def test_a_ready_from_the_controller_or_the_check_refutes(self):
+        c = Cell("nostart")
+        c.looks[50]["phase"] = "Ready"
+        self.says(c, "refuted", "controller called")
+        c = Cell("nostart")
+        c.stream.append(message(T0 + 210, "READY"))
+        self.says(c, "refuted", "check called")
+
+    def test_errors_refute(self):
+        c = Cell("nostart")
+        for r in c.client[100:130]:
+            r.update(status=503, error="http")
+        self.says(c, "refuted", "errors")
+
+
+class Cut(CellCase):
+    def test_a_stream_that_ends_where_its_replica_ended_holds(self):
+        self.assertEqual(self.says(Cell("cut"), "holds")["numbers"], {"streams": 6, "on_the_ended_replica": 3, "cut": 3})
+
+    def test_a_second_completion_in_one_stream_refutes(self):
+        c = Cell("cut")
+        c.long[0]["ids"] = ["a", "b"]
+        self.says(c, "refuted", "more than one completion")
+
+    def test_a_cut_stream_told_as_finished_refutes(self):
+        c = Cell("cut")
+        c.long[0]["done"] = True
+        self.says(c, "refuted", "told to its client as finished")
+
+    def test_a_cut_on_the_replica_that_stayed_refutes(self):
+        c = Cell("cut")
+        c.long[4].update(done=False)
+        self.says(c, "refuted", "stayed was cut")
+
+    def test_no_cut_stream_is_no_result(self):
+        c = Cell("cut")
+        for r in c.long:
+            r.update(done=True, finish="length")
+        self.says(c, "no result", "were cut")
+
+    def test_a_stream_that_ended_before_the_replica_is_no_result(self):
+        c = Cell("cut")
+        c.long[0]["ended"] = T0 - 1
+        self.says(c, "no result", "were cut")
+
+    def test_a_stream_without_an_id_or_a_first_token_is_no_result(self):
+        c = Cell("cut")
+        c.long[4]["ids"] = []
+        self.says(c, "no result", "no completion id")
+        c = Cell("cut")
+        c.long[0]["first"] = T0 + 1
+        self.says(c, "no result", "no first tokens")
+
+    def test_a_lost_stream_is_no_result(self):
+        c = Cell("cut")
+        c.long.pop()
+        self.says(c, "no result", "left a row")
+
+
+class AnswerSet(unittest.TestCase):
+    def test_only_prompts_that_tell_the_models_apart_are_kept(self):
+        old = {f"p{i}": ["a", "a"] for i in range(8)}
+        new = {f"p{i}": ["b", "b"] for i in range(8)}
+        new["p0"] = ["a", "a"]
+        new["p1"] = ["b", "c"]
+        self.assertEqual(sorted(score.answer_set(old, new)), [f"p{i}" for i in range(2, 8)])
+        new["p2"] = ["a", "a"]
+        with self.assertRaisesRegex(score.NoResult, "tell the two models apart"):
+            score.answer_set(old, new)
+
+    def test_an_answer_that_did_not_finish_is_no_result(self):
+        old = {f"p{i}": ["a", None] for i in range(8)}
+        with self.assertRaisesRegex(score.NoResult, "did not finish"):
+            score.answer_set(old, {p: ["b", "b"] for p in old})
+
+
+class Study(unittest.TestCase):
+    def study(self, change=None, skip=None):
+        with tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(out, "answers.json"), "w", encoding="utf-8") as f:
+                json.dump(ANSWERS, f)
+            for rep in range(1, cells.REPS + 1):
+                for kind in cells.KINDS:
+                    if (rep, kind) != skip:
+                        c = Cell(kind, rep)
+                        if change:
+                            change(c)
+                        c.write(os.path.join(out, "cells"))
+            return score.study(out)
+
+    def test_every_prediction_holds_on_the_predicted_evidence(self):
+        lines, rc = self.study()
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(sum(": holds: " in line for line in lines if line.startswith("prediction")), 5)
+
+    def test_a_missing_cell_is_no_result_for_its_prediction_alone(self):
+        lines, rc = self.study(skip=(3, "rollback"))
+        self.assertEqual(rc, 2)
+        said = [line.split(": ")[1] for line in lines if line.startswith("prediction")]
+        self.assertEqual(said, ["holds", "no result", "holds", "holds", "holds"])
+
+    def test_one_refuted_repetition_refutes(self):
+        def change(c):
+            if c.record["kind"] == "stale" and c.record["rep"] == 2:
+                c.stream.append(message(T0 + 60, "READY"))
+
+        lines, rc = self.study(change)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(line.startswith("prediction 1: refuted") for line in lines))
+
+
+class Engine(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers["Authorization"] != "Bearer k":
+            self.send_error(401)
+            return
+        self.send_response(200)
+        self.end_headers()
+        chunks = [{"id": "c1", "choices": [{"delta": {"role": "assistant"}}]}, {"id": "c1", "choices": [{"delta": {"content": "hi"}, "finish_reason": "length"}]}]
+        if body["model"] == "cut":
+            chunks = chunks[:1] + [{"id": "c1", "choices": [{"delta": {"content": "h"}}]}, {"error": {"message": "engine went away"}}]
+        for c in chunks:
+            self.wfile.write(f"data: {json.dumps(c)}\n\n".encode())
+        if body["model"] != "cut":
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *args):
+        pass
+
+
+class Client(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_a_whole_answer_a_cut_one_and_a_refused_one(self):
+        r = client.stream(self.url, "m", "k", "p", 4)
+        self.assertEqual((r["text"], r["ids"], r["done"], r["finish"], r["error"]), ("hi", ["c1"], True, "length", None))
+        r = client.stream(self.url, "cut", "k", "p", 4)
+        self.assertEqual((r["text"], r["done"], r["finish"]), ("h", False, None))
+        self.assertIn("engine went away", r["error"])
+        self.assertEqual(client.stream(self.url, "m", "no", "p", 4)["status"], 401)
+
+    def test_the_load_writes_as_many_rows_as_it_says(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, stop = os.path.join(d, "out"), os.path.join(d, "stop")
+            threading.Timer(0.5, lambda: open(stop, "w").close()).start()
+            client.load(self.url, "m", "k", out, stop, 20.0, ["p0", "p1"])
+            rows = score.read_client(out)
+            self.assertGreaterEqual(len(rows), 8)
+            self.assertEqual({r["prompt"] for r in rows}, {"p0", "p1"})
+
+
+class Observer(unittest.TestCase):
+    def test_a_pod_that_failed_before_its_restart_is_seen_as_failed(self):
+        p = {"metadata": {"name": "a", "uid": "u"}, "status": {"containerStatuses": [
+            {"restartCount": 1, "state": {"running": {}}, "lastState": {"terminated": {"exitCode": 1}}}]}}
+        self.assertEqual(observe.pod_row(p, {"u"}), pod("u", name="a", ready=False, restarts=1, failed=True))
+
+
+class Bounds(unittest.TestCase):
+    def test_the_bound_holds_the_expected_time_and_every_wait_of_the_runner_is_a_registered_one(self):
+        bound, expected = cells.run_bound(), cells.run_expected()
+        self.assertGreater(bound, 2 * expected)
+        with open(os.path.join(HERE, "run.sh"), encoding="utf-8") as f:
+            used = set(re.findall(r"\$\(bound ([A-Z_]+)\)", f.read()))
+        self.assertGreater(len(used), 8)
+        for name in used - {"REPETITION", "NOSTART"}:
+            self.assertIsInstance(getattr(cells, name), (int, float), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
