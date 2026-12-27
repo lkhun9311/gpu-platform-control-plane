@@ -40,15 +40,17 @@ yaml.safe_dump(c, open(out, "w", encoding="utf-8"))
 PY
   k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/replicated.yaml" \
     --from-file=jwks.json="$WORK/jwks.json" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1 || return 1
-  run k -n "$CNS" rollout restart deploy/control-api && run k -n "$CNS" rollout status deploy/control-api --timeout=300s
+  run k -n "$CNS" rollout restart deploy/control-api && run k -n "$CNS" rollout status deploy/control-api --timeout=300s || return 1
+  # The rollout is over while the old Pod still stops, and a request sent to it then is refused.
+  until_true "the old control API to go" 120 control_api_pods 1
 }
-control_api_gone() { [ "$(k -n "$CNS" get pods -l app=control-api -o json 2>>"$LOG" | jq '.items | length')" = 0 ]; }
+control_api_pods() { [ "$(k -n "$CNS" get pods -l app=control-api -o json 2>>"$LOG" | jq '.items | length')" = "$1" ]; }
 control_api_answers() { sources >/dev/null 2>>"$LOG"; }
 marks() { cpsql "SELECT coalesce(json_object_agg(source, caught_up_at), '{}') FROM ingest_cursors" 2>>"$LOG"; }
 # control_api_down and control_api_up record the marks at both ends, which shows that nothing was read in between.
 control_api_down() {
   run k -n "$CNS" scale deploy/control-api --replicas=0 || return 1
-  until_true "the control API to stop" 120 control_api_gone || return 1
+  until_true "the control API to stop" 120 control_api_pods 0 || return 1
   fact down_at "$(clock)"
   fact marks_down "$(marks)"
 }
