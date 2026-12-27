@@ -271,7 +271,7 @@ def make_cell(d, c, kv, missed, start_s=125.0, removed_s=205, cut_at=None, trigg
     os.makedirs(d)
     with open(os.path.join(REPO, "experiments/gateway-sustained-capacity/contract.json"), encoding="utf-8") as f:
         put(d, "contract.json", f.read())
-    put(d, "cell.json", {**c, "spec": cells.spec(c["arm"], kv), "forced": False, "rehearsal": False})
+    put(d, "cell.json", {**c, "spec": cells.spec(c["arm"], kv), "rehearsal": False})
     end = make_load(d, c["segments"], c["seed"], missed, cut_at)
     burst, scaled = 30, not c["arm"].startswith("fixed")
     old = {"node": "n1", "ip": "a", "created": utc(ORIGIN - 900), "deleted": None, "grace": None, "scheduled": utc(ORIGIN - 900), "ready": utc(ORIGIN - 700),
@@ -301,6 +301,8 @@ def make_cell(d, c, kv, missed, start_s=125.0, removed_s=205, cut_at=None, trigg
             # An added engine counts from zero, and the client's question is the first request it counts.
             count = round(100 * t * served[i]) if n != "late-new" else 1 + round(100 * (now - ready) * served[i])
             seen.append({"t": now, "pod": n, "running": 5, "waiting": 0, "kv": 0.031, "served": count})
+    for n in ("late-old", "late-two")[:2 if c["arm"] == "fixed-2" else 1]:
+        seen.append({"t": ORIGIN + 1, "pod": n, "asked": ORIGIN + 0.9, "answer": "Paris", "right": True})
     if scaled:
         seen.append({"t": serving + 1, "pod": "late-new", "asked": serving + 0.9, "answer": "Paris", "right": True})
     jsonl(d, "watch.jsonl", watch + [{"t": ORIGIN + end + 9, "end": True}])
@@ -624,6 +626,10 @@ class OneCell(unittest.TestCase):
         clock = {"intendedNanos": sent * 10**9, "sendNanos": sent * 10**9, "firstContentNanos": (sent + 50) * 10**9}
         s = self.cell("r1-short-queue", self.end(sent, disposition="unterminated", streamTerminated=False, errorKind="timeout", clock=clock))
         self.assertEqual(s["undecided_after_removal"], 0)
+
+    def test_an_engine_that_never_answered_is_no_result_in_any_arm(self):
+        for name, pod in (("r1-short-fixed-1", "late-old"), ("r1-short-fixed-2", "late-two"), ("r1-short-queue", "late-new")):
+            self.refused("never gave the right answer", name, lambda d, pod=pod: self.rows(d, "client.jsonl", lambda r: None if r.get("pod") == pod and "answer" in r else r))
 
     def test_the_wait_counts_from_when_a_request_was_due(self):
         def slip(d):

@@ -290,11 +290,11 @@ load() { # DIR ID SEGMENTS SEED
   in_client rm -rf "/work/load-$2" >>"$LOG" 2>&1 || true
   return "$rc"
 }
-head_json() { # DIR ARM FORCED EXTRA_JSON
+head_json() { # DIR ARM EXTRA_JSON
   python3 -I -c '
 import json, sys
-d, spec, forced, extra, rehearsal = sys.argv[1:]
-json.dump({**json.loads(extra), "spec": json.loads(spec), "forced": forced == "1", "rehearsal": rehearsal == "1"}, open(d + "/cell.json", "w"))' "$1" "$(spec "$2")" "$3" "$4" "$REHEARSAL"
+d, spec, extra, rehearsal = sys.argv[1:]
+json.dump({**json.loads(extra), "spec": json.loads(spec), "rehearsal": rehearsal == "1"}, open(d + "/cell.json", "w"))' "$1" "$(spec "$2")" "$3" "$REHEARSAL"
 }
 no_result() { die "$1; the study stops at the first no result, see $OUT"; }
 time_left() { (($(date +%s) + $1 < DEADLINE)); }
@@ -320,7 +320,7 @@ calibrate() {
   start_watch "$d" "$id"
   load "$d" "$id" "$segs" 11249 || no_result "the calibration's load failed"
   stop_watch "$d" "$id"
-  head_json "$d" fixed-1 0 "{\"id\": \"$id\", \"arm\": \"fixed-1\", \"segments\": \"$segs\", \"seed\": 11249}"
+  head_json "$d" fixed-1 "{\"id\": \"$id\", \"arm\": \"fixed-1\", \"segments\": \"$segs\", \"seed\": 11249}"
   python3 -B "$HERE/score.py" calibration "$d" "$OUT/calibration.json" | tee -a "$LOG" || no_result "$(tail -n 1 "$LOG")"
 }
 
@@ -329,7 +329,8 @@ free_node() {
   busy=$(engines | awk '{print $4}')
   gpu_nodes | awk '{print $1}' | grep -vxF "$busy"
 }
-node_gone() { [ -z "$(k get node "$1" --ignore-not-found -o name)" ]; }
+# A request that failed prints nothing either, so it is no answer.
+node_gone() { local left; left=$(k get node "$1" --ignore-not-found -o name) && [ -z "$left" ]; }
 unschedulable() { k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o json | grep -q '"reason": "Unschedulable"'; }
 
 # make_start KIND: leaves the second node as that kind of start needs it.
@@ -379,7 +380,7 @@ starts() {
     [ ! -e "$OUT/node-up-failed" ] || die "$id: no node could be added"
     if [ -n "$scaler" ]; then wait "$scaler" || die "$id: no node could be added"; fi
     scaler=""
-    head_json "$d" queue 0 "{\"id\": \"$id\", \"rep\": $rep, \"kind\": \"$kind\", \"arm\": \"queue\", \"segments\": \"$segs\", \"seed\": $seed}"
+    head_json "$d" queue "{\"id\": \"$id\", \"rep\": $rep, \"kind\": \"$kind\", \"arm\": \"queue\", \"segments\": \"$segs\", \"seed\": $seed}"
     python3 -B "$HERE/score.py" start "$d" >"$d/score.json" || no_result "$(cat "$d/score.json")"
     cat "$d/score.json" >>"$OUT/starts.jsonl"
     log "$id: able to serve after $(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["start_s"])' "$d/score.json") s"
@@ -387,7 +388,7 @@ starts() {
 }
 
 run_cell() { # CELL_JSON
-  local id arm segs seed burst d forced=0 lo
+  local id arm segs seed burst d lo
   read -r id arm segs seed burst < <(python3 -I -c 'import json, sys; c = json.loads(sys.argv[1]); print(c["id"], c["arm"], c["segments"], c["seed"], c["burst_s"])' "$1")
   d=$OUT/cells/$id
   time_left $((burst + 900)) || no_result "the time ran out before $id"
@@ -400,11 +401,12 @@ run_cell() { # CELL_JSON
   load "$d" "$id" "$segs" "$seed" || no_result "$id: the load failed"
   if [ "$lo" = 1 ] && [ "$arm" != fixed-1 ]; then
     # The added engine's time is charged until it is gone, so its end is waited for and watched.
-    wait_until 240 settled 1 || { forced=1 && scale "$(spec fixed-1)" && wait_until 240 settled 1; } || die "$id: the added engine did not go away"
+    # The runner does not remove it instead: the time it is held and what its removal does are the autoscaler's here, and a removal of the runner's would stand in for both.
+    wait_until 240 settled 1 || no_result "$id: the autoscaler did not go back to one engine within 240 s"
     sleep 3
   fi
   stop_watch "$d" "$id"
-  head_json "$d" "$arm" "$forced" "$1"
+  head_json "$d" "$arm" "$1"
   python3 -B "$HERE/score.py" cell "$d" "$OUT/plan.json" | tee -a "$LOG" || no_result "$(tail -n 1 "$LOG")"
 }
 

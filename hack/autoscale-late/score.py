@@ -79,6 +79,10 @@ class Cell:
         wrong = [(x["pod"], x["answer"]) for x in self.client if x.get("right") is False]
         if wrong:
             raise NoResult(f"{self.id}: engine {wrong[0][0]} answered {wrong[0][1]!r}, which is not the right answer")
+        # The client asks again after a probe that failed, so an engine that never answered one leaves no line and not a wrong one.
+        silent = set(self.first) - {x["pod"] for x in self.client if x.get("right")}
+        if silent:
+            raise NoResult(f"{self.id}: engine {min(silent)} never gave the right answer")
 
     def covered(self, times, what):
         at = [self.burst] + [t for t in times if self.burst < t < self.end] + [self.end]
@@ -261,7 +265,6 @@ def score_cell(d, plan):
     # Without them "no stream ended after the removal" and the GPU time would be about a scale-down nobody saw.
     if not removed or any(q["deleted"] and q["gone"] is None for q in c.pods.values()):
         raise NoResult(f"{c.id}: nobody saw an engine being removed and gone")
-    out["forced"] = c.head.get("forced", False)
     out["ready_after_burst"] = c.burst + s["start_s"] > c.burst_end
     out["removed_s"] = round(min(removed) - c.burst, 1)
     out["removed_in_burst"] = min(removed) < c.burst_end
@@ -385,7 +388,7 @@ def study(run):
         got.append(r)
         extra = "" if "start" not in r else (
             f", engine after {r['start']['start_s']:.0f} s ({'after' if r['ready_after_burst'] else 'in'} the burst), {100 * r['served_by_added']:.0f}% of the burst on it, "
-            f"removed at {r['removed_s']} s{' in the burst' if r['removed_in_burst'] else ''}{' by the runner' if r['forced'] else ''}, "
+            f"removed at {r['removed_s']} s{' in the burst' if r['removed_in_burst'] else ''}, "
             f"signals unread {100 * r['unread_share']:.0f}% of the time")
         print(f"{r['id']}: missed {r['missed']} of {r['requests']} ({100 * r['missed_share']:.1f}%), {r['gpu_s']:.0f} GPU seconds, {r['cut']} cut, {r['refused']} refused{extra}")
     if bad:
