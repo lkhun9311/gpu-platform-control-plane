@@ -17,12 +17,18 @@ package incident
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
 const trace = "0af7651916cd43dd8448eb211c80319c"
@@ -31,10 +37,13 @@ const trace = "0af7651916cd43dd8448eb211c80319c"
 type fixture struct {
 	lines, usage string
 	invoices     map[string]string
+	// notices are the gateway's lines about withheld ones, and around how many lines name no request.
+	notices string
+	around  int
 }
 
 const (
-	usageE1 = `{"entryId":"e1","tenant":"team-a","outcome":"cut_short","cutShort":"upstream","startedAt":"2026-12-27T00:00:00Z","endedAt":"2026-12-27T00:00:02Z"}`
+	usageE1 = `{"entryId":"e1","source":"gw","tenant":"team-a","outcome":"cut_short","cutShort":"upstream","startedAt":"2026-12-27T00:00:00Z","endedAt":"2026-12-27T00:00:02Z"}`
 	caught  = `"source":"gw","caughtUpAt":"2026-12-27T01:00:00Z"`
 	oldGap  = `{"from":"2020-01-01T00:00:00Z","to":"2020-01-02T00:00:00Z","reason":"old"}`
 	newGap  = `{"from":"2026-12-27T00:00:01Z","to":null,"reason":"killed"}`
@@ -65,8 +74,35 @@ const (
 // oneCut is one cut request whose engine counted nothing.
 func oneCut() fixture {
 	first := line("0", gw, "e1", "team-a", accepted)
-	return fixture{first + first + line("2", gw, "e1", "team-a", cut), ledger(usageE1, oldGap),
-		map[string]string{"team-a/entries/e1": invoice("0.000000000000")}}
+	return fixture{lines: first + first + line("2", gw, "e1", "team-a", cut), usage: ledger(usageE1, oldGap),
+		invoices: map[string]string{"team-a/entries/e1": invoice("0.000000000000")}, around: 1}
+}
+
+// asked says whether a line holds what a clause of the query names, for the few clauses the command writes.
+// hack/incident-logs-store-check.sh asks the real store the same questions.
+func asked(query, line string) bool {
+	holds := func(clause string) bool {
+		name, value, _ := strings.Cut(clause, ":=")
+		return strings.Contains(line, `"`+name+`":`+value)
+	}
+	query, any, some := strings.Cut(strings.TrimSuffix(query, ")"), " (")
+	for _, c := range strings.Fields(query) {
+		if strings.Contains(c, ":=") && !holds(c) {
+			return false
+		}
+	}
+	return !some || slices.ContainsFunc(strings.Split(any, " or "), holds)
+}
+
+// send answers with the lines the query asks for, as many as the limit allows.
+func send(w http.ResponseWriter, r *http.Request, lines string) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	for l := range strings.Lines(lines) {
+		if limit > 0 && asked(r.URL.Query().Get("query"), l) {
+			limit--
+			_, _ = io.WriteString(w, l)
+		}
+	}
 }
 
 func (f fixture) serve(t *testing.T) Sources {
@@ -75,11 +111,24 @@ func (f fixture) serve(t *testing.T) Sources {
 		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
 	}
 	mux.HandleFunc("/select/logsql/query", func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Query().Get("query"), "request_id:") {
-			_, _ = w.Write([]byte(`{"_time":"2026-12-27T00:00:01Z","_msg":"engine stopped","service":"engine"}` + "\n"))
-			return
+		q := r.URL.Query().Get("query")
+		switch {
+		case strings.HasPrefix(q, "request_id:"):
+			send(w, r, f.lines)
+		case strings.Contains(q, gateway.LogWithheld):
+			// The message is two words, which asked does not split.
+			r.URL.RawQuery = url.Values{"limit": {"1000"}, "query": {strings.Replace(q, `_msg:="`+gateway.LogWithheld+`"`, "", 1)}}.Encode()
+			send(w, r, f.notices)
+		case strings.Contains(q, "stats count()"):
+			_, _ = fmt.Fprintf(w, "{\"n\":\"%d\"}\n", f.around)
+		default:
+			var all strings.Builder
+			for i := range f.around {
+				_, _ = fmt.Fprintf(&all, `{"_time":"2026-12-27T00:00:01.%03dZ","_msg":"engine stopped","service":"engine"}`+"\n", i)
+			}
+			r.URL.RawQuery = "limit=" + r.URL.Query().Get("limit")
+			send(w, r, all.String())
 		}
-		_, _ = w.Write([]byte(f.lines))
 	})
 	answer("/api/traces/", `{"data":[{"spans":[{"operationName":"gateway.request","startTime":1798329600000000,"duration":2000000}]}]}`)
 	answer("/api/v1/usage/requests", f.usage)
@@ -106,18 +155,25 @@ func ask(s Sources, a Ask) Report {
 // when the row names another; keep the ledger's gaps out of the evidence; drop either narrowing; keep a tenant's
 // question open for a refusal that named nobody, or close it for a handling with no end.
 func TestInvestigateCountsOnlyWhatProvesAHandling(t *testing.T) {
-	killed := fixture{line("0", gw, "e1", "team-a", accepted), ledger("", newGap), nil}
+	killed := fixture{lines: line("0", gw, "e1", "team-a", accepted), usage: ledger("", newGap)}
 	with := func(f fixture, more string) fixture { f.lines += more; return f }
 	two := with(oneCut(), line("3", gw, "e2", "team-b", accepted)+line("4", gw, "e2", "team-b", cut))
 	two.usage = ledger(usageE1+","+strings.NewReplacer("e1", "e2", "team-a", "team-b").Replace(usageE1), "")
 	two.invoices["team-b/entries/e2"] = invoice("0.5")
 	gap := oneCut()
 	gap.usage = ledger(usageE1, newGap)
+	// The ledger's answer names another source than the row's, as one that left out a removed gateway did.
+	unlisted := oneCut()
+	unlisted.usage = strings.Replace(unlisted.usage, `"source":"gw","caught`, `"source":"gw2","caught`, 1)
+	removed := oneCut()
+	removed.usage = strings.Replace(removed.usage, `"sources":[`, `"sources":[{"source":"gone","caughtUpAt":"2026-12-26T00:00:00Z","gaps":[]},`, 1)
+	flooded := oneCut()
+	flooded.lines = strings.Repeat(line("0", gw, "e8", "team-b", accepted), mostLines) + flooded.lines
 	unlogged := oneCut()
 	unlogged.lines = line("1", "billing@platform", "e1", "team-a", accepted)
 	disputed := oneCut()
 	disputed.usage = strings.Replace(disputed.usage, "team-a", "team-b", 1)
-	disputed.invoices["team-b/entries/e1"] = invoice("0")
+	disputed.invoices["team-b/entries/e1"] = invoice("0.5")
 
 	for _, c := range []struct {
 		name  string
@@ -129,9 +185,9 @@ func TestInvestigateCountsOnlyWhatProvesAHandling(t *testing.T) {
 		{"a finish line of an engine", with(killed, line("1", "engine@tenant", "e9", "", refused)), Ask{}, Unknown, 1},
 		{"a finish line of the gateway's name in another namespace", with(killed, line("1", "gateway@tenant", "e9", "", refused)), Ask{}, Unknown, 1},
 		{"a finish line of another service beside the gateway", with(killed, line("1", "billing@platform", "e9", "", refused)), Ask{}, Unknown, 1},
-		{"only lines of other services", fixture{line("1", "engine@tenant", "e9", "team-a", cut), ledger("", ""), nil}, Ask{}, Unknown, 0},
+		{"only lines of other services", fixture{lines: line("1", "engine@tenant", "e9", "team-a", cut), usage: ledger("", "")}, Ask{}, Unknown, 0},
 		{"a refused call with the same id", with(killed, line("1", gw, "e9", "", refused)), Ask{}, Unknown, 2},
-		{"only a refused call", fixture{line("1", gw, "e9", "", refused), ledger("", ""), nil}, Ask{}, Unknown, 1},
+		{"only a refused call", fixture{lines: line("1", gw, "e9", "", refused), usage: ledger("", "")}, Ask{}, Unknown, 1},
 		{"settled at zero beside a refused call", with(oneCut(), line("1", gw, "e9", "", refused)), Ask{}, Unknown, 2},
 		{"the same, asked for the tenant", with(oneCut(), line("1", gw, "e9", "", refused)), Ask{Tenant: "team-a"}, NotCharged, 1},
 		{"the same with no end stored, asked for the tenant", with(oneCut(), line("1", gw, "e9", "", `"_msg":"x"`)), Ask{Tenant: "team-a"}, Unknown, 2},
@@ -142,7 +198,12 @@ func TestInvestigateCountsOnlyWhatProvesAHandling(t *testing.T) {
 		{"asked for a tenant it does not hold", two, Ask{Tenant: "team-c"}, Unknown, 0},
 		{"settled at zero with no line of the gateway", unlogged, Ask{}, Unknown, 1},
 		{"a gap over the request", gap, Ask{}, Unknown, 1},
+		{"a row of a source the ledger does not list", unlisted, Ask{}, Unknown, 1},
+		{"a source last read before the request", removed, Ask{}, Unknown, 1},
+		{"another tenant's lines up to the limit, asked for the tenant", flooded, Ask{Tenant: "team-a"}, NotCharged, 1},
+		{"the same, asked for the entry", flooded, Ask{EntryID: "e1"}, NotCharged, 1},
 		{"a row of another tenant than the line", disputed, Ask{}, Unknown, 1},
+		{"the same, asked for the row's tenant", disputed, Ask{Tenant: "team-b"}, Unknown, 1},
 		{"the same, asked for the line's tenant", disputed, Ask{Tenant: "team-a"}, Unknown, 1},
 	} {
 		r := ask(c.f.serve(t), c.ask)
@@ -161,6 +222,131 @@ func TestInvestigateCountsOnlyWhatProvesAHandling(t *testing.T) {
 	for _, e := range r.Timeline {
 		if e.EntryID == "e1" {
 			t.Errorf("one tenant's answer holds an event of another: %+v", e)
+		}
+	}
+}
+
+// withheldLine is the gateway's word that lines were left out, one second into the request unless at says otherwise.
+func withheldLine(at, from, tenant, n string) string {
+	service, namespace, _ := strings.Cut(from, "@")
+	return `{"_time":"` + at + `","_msg":"` + gateway.LogWithheld + `","service":"` + service + `","namespace":"` + namespace +
+		`","tenant":"` + tenant + `","lines_left_out":"` + n + "\"}\n"
+}
+
+// TestInvestigateNamesWhatWasLeftOut holds that each thing that was cut or withheld is in the report and in the verdict.
+//
+// Mutations that turn a case red: do not ask for the notices; ask for every tenant's; take a notice from any service;
+// ask with no time; leave any one of them out of the evidence.
+func TestInvestigateNamesWhatWasLeftOut(t *testing.T) {
+	const at = "2026-12-27T00:00:01Z"
+	notice := func(from, tenant string) fixture {
+		f := oneCut()
+		f.notices = withheldLine(at, from, tenant, "7") + withheldLine("2026-12-27T00:00:02Z", from, tenant, "4")
+		return f
+	}
+	cutRows := oneCut()
+	cutRows.usage = strings.Replace(cutRows.usage, `"sources"`, `"truncated":true,"sources"`, 1)
+	cutLines := oneCut()
+	cutLines.lines += strings.Repeat(line("0", gw, "e1", "team-a", accepted), mostLines)
+	for _, c := range []struct {
+		name string
+		f    fixture
+		ask  Ask
+		want Verdict
+		says string
+	}{
+		{"nothing", oneCut(), Ask{}, NotCharged, ""},
+		{"the tenant's lines", notice(gw, "team-a"), Ask{}, Unknown, `withheld 11 lines of refused requests of tenant "team-a"`},
+		{"the tenant's lines, asked for it", notice(gw, "team-a"), Ask{Tenant: "team-a"}, Unknown, `withheld 11 lines`},
+		{"the tenant's lines, asked for the entry", notice(gw, "team-a"), Ask{EntryID: "e1"}, Unknown, `withheld 11 lines`},
+		{"lines without a tenant", notice(gw, ""), Ask{}, Unknown, `withheld 11 lines of requests without a tenant`},
+		{"lines without a tenant, asked for one", notice(gw, ""), Ask{Tenant: "team-a"}, NotCharged, ""},
+		{"another tenant's lines, asked for one", notice(gw, "team-b"), Ask{Tenant: "team-a"}, NotCharged, ""},
+		{"another tenant's lines, asked for the entry", notice(gw, "team-b"), Ask{EntryID: "e1"}, NotCharged, ""},
+		{"a notice of another service", notice("engine@tenant", "team-a"), Ask{}, NotCharged, ""},
+		{"rows past the ledger's limit", cutRows, Ask{}, Unknown, "more than the 1 rows it sent"},
+		{"lines past the store's limit", cutLines, Ask{}, Unknown, "its limit of 1000 lines"},
+	} {
+		r := ask(c.f.serve(t), c.ask)
+		out := string(r.Text())
+		if r.Verdict != c.want || (c.says == "") != (len(r.LeftOut) == 0) || !strings.Contains(out, "left out  ") == (c.says != "") {
+			t.Errorf("%s: %q, left out %q\n%s", c.name, r.Verdict, r.LeftOut, out)
+		}
+		if !strings.Contains(r.Why, c.says) || !strings.Contains(strings.Join(r.LeftOut, "\n"), c.says) {
+			t.Errorf("%s: want %q in the reason and in the list:\n%s", c.name, c.says, out)
+		}
+	}
+	// With no handling found there is no time to ask for, so every notice is named.
+	none := fixture{usage: ledger("", ""), notices: withheldLine("2026-12-20T00:00:00Z", gw, "team-a", "3")}
+	if r := ask(none.serve(t), Ask{}); r.Verdict != Unknown || len(r.LeftOut) != 1 {
+		t.Errorf("nothing found: %s", r.Text())
+	}
+}
+
+// Mutations that turn this red: do not count the lines, or count what is shown.
+func TestInvestigateSaysHowManyNeighboursAreNotShown(t *testing.T) {
+	for around, says := range map[int]string{mostAround - 1: "", mostAround: "", mostAround + 17: "40 of 57 lines are shown and 17 were left out"} {
+		f := oneCut()
+		f.around = around
+		r := ask(f.serve(t), Ask{})
+		if got := r.Sources[aroundIt].Reason; got != says || !strings.Contains(string(r.Text()), says) || r.Verdict != NotCharged {
+			t.Errorf("%d lines: %q, want %q\n%s", around, got, says, r.Text())
+		}
+	}
+}
+
+// TestInvestigateAsksForTheTimeOfTheRequest keeps a notice of another day out of the answer.
+func TestInvestigateAsksForTheTimeOfTheRequest(t *testing.T) {
+	var queries []string
+	s := stores(t)
+	s.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		queries = append(queries, r.URL.Query().Get("query"))
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	ask(s, Ask{})
+	const want = "_time:[2026-12-26T23:59:00Z, 2026-12-27T00:01:02Z] "
+	n := 0
+	for _, q := range queries {
+		if strings.HasPrefix(q, want) {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d queries name the time, want the withheld lines' and the neighbours': %q", n, queries)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestInvestigateNeedsTheGatewaysLineForALongID holds the ids whose ledger row can be another request's.
+//
+// Mutations that turn a case red: trust the row alone; put the bound a character higher.
+func TestInvestigateNeedsTheGatewaysLineForALongID(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		id   string
+		want Verdict
+	}{
+		{"shorter than any cut id", strings.Repeat("r", usage.MaxIDBytes-4), Charged},
+		{"as long as a cut id can be", strings.Repeat("r", usage.MaxIDBytes-3), Unknown},
+		{"kept as a hash", strings.Repeat("r", usage.MaxIDBytes+1), Unknown},
+		{"of the form of a hash", "sha256:x", Unknown},
+	} {
+		for _, logged := range []bool{false, true} {
+			f := oneCut()
+			f.invoices["team-a/entries/e1"] = invoice("0.5")
+			if f.lines = ""; logged {
+				f.lines = strings.Replace(line("2", gw, "e1", "team-a", cut), `"r1"`, strconv.Quote(gateway.StoredRequestID(c.id)), 1)
+			}
+			want := c.want
+			if logged {
+				want = Charged
+			}
+			if r := Investigate(context.Background(), f.serve(t), Ask{RequestID: c.id}); r.Verdict != want {
+				t.Errorf("%s, logged %t: %q, want %q\n%s", c.name, logged, r.Verdict, want, r.Text())
+			}
 		}
 	}
 }
@@ -207,12 +393,18 @@ func TestTextQuotesStoredValues(t *testing.T) {
 	}
 }
 
-// Mutation that turns this red: ask the log store for the id as it was given.
+// Mutations that turn this red: ask the log store for the id as it was given; cut a long id for the ledger; keep the entry
+// out of the ledger's question.
 func TestInvestigateAsksEachStoreForTheIDItHolds(t *testing.T) {
 	const id = "an id/with a space"
+	long := strings.Repeat("r", usage.MaxIDBytes+1)
 	asked := map[string]string{}
+	entry := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		asked[r.URL.Path] = r.URL.Query().Get("query") + r.URL.Query().Get("requestId")
+		if q := r.URL.Query(); strings.HasPrefix(q.Get("query"), "request_id:") || q.Has("requestId") {
+			asked[r.URL.Path] = q.Get("query") + q.Get("requestId")
+			entry = q.Get("entryId")
+		}
 	}))
 	defer srv.Close()
 	e := Endpoint{URL: srv.URL}
@@ -222,6 +414,10 @@ func TestInvestigateAsksEachStoreForTheIDItHolds(t *testing.T) {
 	}
 	if got := asked["/api/v1/usage/requests"]; got != id {
 		t.Errorf("the ledger was asked %q", got)
+	}
+	Investigate(context.Background(), Sources{Usage: e}, Ask{RequestID: long, EntryID: "e1"})
+	if got := asked["/api/v1/usage/requests"]; got != gateway.StoredRequestID(long) || entry != "e1" {
+		t.Errorf("the ledger was asked %q for entry %q", got, entry)
 	}
 }
 

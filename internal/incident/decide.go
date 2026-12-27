@@ -23,6 +23,7 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -92,6 +93,8 @@ type Handling struct {
 	Tenant string
 	// Disputed says that the gateway's lines and the ledger name different tenants for this entry ID.
 	Disputed bool
+	// Unsure says that the ledger's row may belong to another request ID than the one asked for.
+	Unsure bool
 	// Finish is nil when no finish line is stored.
 	Finish *Finish
 	Row    *Row
@@ -105,8 +108,10 @@ type Handling struct {
 type Evidence struct {
 	Logs, Usage Source
 	Handlings   []Handling
-	// Truncated says that a source held more than it sent, so there can be handlings that are not listed.
-	Truncated bool
+	// LeftOut names what a source held and did not send, or never stored, so there can be handlings that are not listed.
+	LeftOut []string
+	// Vouched names the ledger's sources that said how far they were read and where they have gaps.
+	Vouched []string
 	// Gaps are the spans over the request that the ledger cannot vouch for.
 	Gaps []string
 }
@@ -132,7 +137,8 @@ type Judged struct {
 //
 // It is the only place that makes the verdict.
 // "Not charged" needs every source that could contradict it to have answered, so taking any one away gives Unknown.
-// So does a ledger with a gap over the request, and so does a handling with no authenticated tenant.
+// So does a ledger with a gap over the request, a source of it that does not say whether it has one, anything a source
+// left out, and a handling with no authenticated tenant.
 func Decide(ev Evidence) (Judged, []Judged) {
 	each := make([]Judged, len(ev.Handlings))
 	charged, clear := 0, 0
@@ -159,10 +165,10 @@ func Decide(ev Evidence) (Judged, []Judged) {
 	case ev.Logs.State != Answered:
 		// A handling whose gateway was killed leaves a log line and no row, so only the logs can show there was no other.
 		return Judged{Unknown, "every known handling is free, but without the gateway's lines another one could go unseen"}, each
-	case ev.Truncated:
-		return Judged{Unknown, "every listed handling is free, but a source held more than it sent"}, each
+	case len(ev.LeftOut) > 0:
+		return Judged{Unknown, "every listed handling is free, but not everything was seen: " + strings.Join(ev.LeftOut, "; ")}, each
 	default:
-		return Judged{NotCharged, fmt.Sprintf("every handling of tenant %q is settled at zero", names[0])}, each
+		return Judged{NotCharged, fmt.Sprintf("every handling asked for is of tenant %q and settled at zero", names[0])}, each
 	}
 }
 
@@ -182,6 +188,8 @@ func decideOne(ev Evidence, h Handling) Judged {
 	switch {
 	case h.Disputed:
 		return Judged{Unknown, "the gateway's lines and the usage ledger name different tenants for it"}
+	case h.Unsure:
+		return Judged{Unknown, "the ledger may hold it for another request ID, and no line of the gateway says that it is this one"}
 	case h.Tenant == "":
 		// A handling that names nobody says nothing about anybody's charge.
 		return Judged{Unknown, "no tenant was authenticated for it, so it is evidence of nobody's charge"}
@@ -217,6 +225,8 @@ func decideLine(ev Evidence, h Handling) Judged {
 		return Judged{Unknown, "its final invoice line is zero, and the usage ledger holds no row for it"}
 	case h.Row.InputTokens != h.Line.InputTokens || h.Row.OutputTokens != h.Line.OutputTokens:
 		return Judged{Unknown, "its final invoice line is zero, and the ledger counts other tokens than the line"}
+	case !slices.Contains(ev.Vouched, h.Row.Source):
+		return Judged{Unknown, "its final invoice line is zero, and the ledger does not say whether " + strconv.Quote(h.Row.Source) + ", which it was read from, has gaps"}
 	case len(ev.Gaps) > 0:
 		return Judged{Unknown, "its final invoice line is zero, and the usage ledger cannot vouch for the time it ran in"}
 	default:

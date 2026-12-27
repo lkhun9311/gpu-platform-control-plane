@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,8 +33,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
 // Endpoint is one source's address and the Authorization header it wants; an empty URL is a source nobody configured.
@@ -73,8 +76,10 @@ type Report struct {
 	EntryID   string            `json:"entryId,omitempty"`
 	Sources   map[string]Source `json:"sources"`
 	Gaps      []string          `json:"ledgerGaps"`
-	Timeline  []Event           `json:"timeline"`
-	Handlings []HandlingReport  `json:"handlings"`
+	// LeftOut names what the answer does not rest on because a limit was reached or a line was never written.
+	LeftOut   []string         `json:"leftOut"`
+	Timeline  []Event          `json:"timeline"`
+	Handlings []HandlingReport `json:"handlings"`
 	Judged
 }
 
@@ -84,6 +89,8 @@ const (
 	// around is how far before and after the request its neighbours' lines are read, to show an engine or a pull that
 	// failed then.
 	around = time.Minute
+	// aroundIt names those lines among the sources.
+	aroundIt = "logs around it"
 )
 
 // ReadAuthorization turns a credential file into a header: "user:password" is Basic, and anything else a bearer token.
@@ -137,11 +144,12 @@ func (l logLine) at() time.Time {
 	return t
 }
 
-// lines returns the stored lines in time order, and whether the answer was as long as it may be, so there can be more.
-func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine, bool, error) {
+// lines returns the stored lines in time order, each once, and how many the store sent.
+// As many as the limit means that there can be more.
+func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine, int, error) {
 	b, err := s.get(ctx, s.Logs, "/select/logsql/query", url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}})
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	var out []logLine
 	sent := 0
@@ -150,7 +158,7 @@ func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine,
 	for sc.Scan() {
 		l := logLine{}
 		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
-			return nil, false, fmt.Errorf("its answer is not JSON lines: %w", err)
+			return nil, 0, fmt.Errorf("its answer is not JSON lines: %w", err)
 		}
 		sent++
 		// A collector that restarted reads a file again, so the same line can be stored twice.
@@ -161,7 +169,7 @@ func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine,
 		}
 	}
 	slices.SortStableFunc(out, func(a, b logLine) int { return a.at().Compare(b.at()) })
-	return out, sent >= limit, sc.Err()
+	return out, sent, sc.Err()
 }
 
 type usageAnswer struct {
@@ -209,7 +217,9 @@ func (f *found) handling(id string) *Handling {
 	return f.byID[id]
 }
 
-func (s Sources) find(lines []logLine, rows []Row) *found {
+// find joins the lines and the rows.
+// unsure says that a row alone does not show that it is of the request ID asked for.
+func (s Sources) find(lines []logLine, rows []Row, unsure bool) *found {
 	f := &found{byID: map[string]*Handling{}}
 	for _, l := range lines {
 		if l[gateway.LogEntryID] == "" || !s.gatewayWrote(l) {
@@ -223,7 +233,9 @@ func (s Sources) find(lines []logLine, rows []Row) *found {
 		}
 	}
 	for _, e := range rows {
+		_, logged := f.byID[e.EntryID]
 		h := f.handling(e.EntryID)
+		h.Unsure = unsure && !logged
 		h.Disputed = h.Tenant != "" && h.Tenant != e.Tenant
 		h.Row, h.Tenant = &e, e.Tenant
 	}
@@ -239,28 +251,101 @@ func (a Ask) about(h *Handling) bool {
 		(a.Tenant == "" || h.Tenant == a.Tenant || h.Disputed || h.Tenant == "" && h.Finish == nil)
 }
 
+// lineQuery asks for the lines of the request, narrowed in the store and not here, so the limit is spent on what was asked.
+//
+// A line without a tenant stays in a tenant's question, as Ask.about says why.
+// So does any line of an entry the ledger has for that tenant, because one that names another tenant is a dispute.
+func (a Ask) lineQuery(rows []Row) string {
+	q := gateway.LogRequestID + ":=" + strconv.Quote(gateway.StoredRequestID(a.RequestID))
+	if a.EntryID != "" {
+		q += " " + gateway.LogEntryID + ":=" + strconv.Quote(a.EntryID)
+	}
+	if a.Tenant == "" {
+		return q
+	}
+	q += " (" + gateway.LogTenant + ":=" + strconv.Quote(a.Tenant) + " or " + gateway.LogTenant + `:=""`
+	for _, e := range rows {
+		if e.Tenant == a.Tenant {
+			q += " or " + gateway.LogEntryID + ":=" + strconv.Quote(e.EntryID)
+		}
+	}
+	return q + ")"
+}
+
+// unsureInLedger says that a ledger row under this request ID can be another ID's.
+//
+// Gateways before LedgerRequestID cut an ID to the bound, less the up to three bytes of a character the cut split, and
+// kept an ID that looks like a hash as it was.
+// Their rows stay in the ledger, so for an ID of such a length or form only the gateway's line settles whose row it is.
+func unsureInLedger(id string) bool {
+	return len(id) > usage.MaxIDBytes-utf8.UTFMax || gateway.LedgerRequestID(id) != id
+}
+
+// withheld names the lines the gateway says it did not write while the request ran.
+//
+// The gateway withholds only lines of requests that asked no backend, so outside that time nothing it left out can have
+// been charged.
+// With no time known every such notice is named.
+func (s Sources) withheld(ctx context.Context, tenant string, from, to time.Time, r *Report) {
+	q := fmt.Sprintf("_msg:=%q service:=%q namespace:=%q", gateway.LogWithheld, "gateway", s.GatewayNamespace)
+	if tenant != "" {
+		q += " " + gateway.LogTenant + ":=" + strconv.Quote(tenant)
+	}
+	if !from.IsZero() {
+		q = window(from, to) + " " + q
+	}
+	lines, sent, err := s.lines(ctx, q, mostLines)
+	if err != nil {
+		r.LeftOut = append(r.LeftOut, "whether the gateway withheld lines could not be read: "+err.Error())
+		return
+	}
+	count := map[string]int{}
+	for _, l := range lines {
+		n, _ := strconv.Atoi(l[gateway.LogLeftOut])
+		count[l[gateway.LogTenant]] += n
+	}
+	more := ""
+	if sent >= mostLines {
+		more = " or more"
+	}
+	for _, t := range slices.Sorted(maps.Keys(count)) {
+		who := "requests without a tenant"
+		if t != "" {
+			who = "refused requests of tenant " + strconv.Quote(t)
+		}
+		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the gateway withheld %d%s lines of %s", count[t], more, who))
+	}
+}
+
+// window is the query's part for the time of the request and what is around it.
+func window(from, to time.Time) string {
+	return fmt.Sprintf("_time:[%s, %s]", from.Add(-around).UTC().Format(time.RFC3339Nano), to.Add(around).UTC().Format(time.RFC3339Nano))
+}
+
 // Investigate reads every source and judges what was asked.
 // A source that fails is reported and never stops the others, because an incident often takes one of them with it.
 func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	r := Report{RequestID: a.RequestID, Tenant: a.Tenant, EntryID: a.EntryID, Sources: map[string]Source{}}
-	query := gateway.LogRequestID + ":=" + strconv.Quote(gateway.StoredRequestID(a.RequestID))
-	if a.EntryID != "" {
-		query += " " + gateway.LogEntryID + ":=" + strconv.Quote(a.EntryID)
-	}
-	lines, more, logsErr := s.lines(ctx, query, mostLines)
 
-	// The ledger keeps the id as it was sent, up to its bound, because it holds only authenticated requests.
-	inLedger := a.RequestID
-	if len(inLedger) > maxRequestID {
-		inLedger = strings.ToValidUTF8(inLedger[:maxRequestID], "")
+	// The ledger is read first, because its rows say which other lines the question needs.
+	q := url.Values{"requestId": {gateway.LedgerRequestID(a.RequestID)}}
+	if a.EntryID != "" {
+		q.Set("entryId", a.EntryID)
 	}
 	var u usageAnswer
-	b, usageErr := s.get(ctx, s.Usage, "/api/v1/usage/requests", url.Values{"requestId": {inLedger}})
+	b, usageErr := s.get(ctx, s.Usage, "/api/v1/usage/requests", q)
 	if usageErr == nil {
 		usageErr = json.Unmarshal(b, &u)
 	}
+	if u.Truncated {
+		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the ledger holds more than the %d rows it sent; -entry-id asks for one", len(u.Entries)))
+	}
+	lines, sent, logsErr := s.lines(ctx, a.lineQuery(u.Entries), mostLines)
+	if sent >= mostLines {
+		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the log store sent its limit of %d lines, so it can hold more", mostLines))
+	}
 
-	f := s.find(lines, u.Entries)
+	f := s.find(lines, u.Entries, unsureInLedger(a.RequestID))
 	f.order = slices.DeleteFunc(f.order, func(id string) bool { return !a.about(f.byID[id]) })
 	narrowed := a.Tenant != "" || a.EntryID != ""
 
@@ -301,7 +386,7 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	}
 	for _, src := range u.Sources {
 		if src.CaughtUpAt == nil || src.CaughtUpAt.Before(to) {
-			r.Gaps = append(r.Gaps, fmt.Sprintf("%q: not read past the request's end yet, so a row can still arrive", src.Source))
+			r.Gaps = append(r.Gaps, fmt.Sprintf("%q: not read past the request's end, so a row can still arrive or, if it is read no longer, be missing", src.Source))
 		}
 		for _, g := range src.Gaps {
 			if !to.IsZero() && g.From.Before(to.Add(around)) && (g.To == nil || g.To.After(from)) {
@@ -314,12 +399,22 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	r.Sources["usage"] = state(usageErr, recorded, "the ledger answered and holds no row of it")
 	r.Sources["trace"] = s.trace(ctx, traces, &r)
 	r.Sources["invoice"] = s.invoices(ctx, f.order, f.byID, &r)
-	if !from.IsZero() && r.Sources["logs"].State != Missing {
-		s.neighbours(ctx, from, to, &r)
+	if logsErr == nil {
+		of := a.Tenant
+		if of == "" && a.EntryID != "" && len(f.order) == 1 {
+			of = f.byID[f.order[0]].Tenant
+		}
+		s.withheld(ctx, of, from, to, &r)
+		if !from.IsZero() {
+			s.neighbours(ctx, from, to, &r)
+		}
 	}
 	slices.SortStableFunc(r.Timeline, func(a, b Event) int { return a.At.Compare(b.At) })
 
-	ev := Evidence{Logs: r.Sources["logs"], Usage: r.Sources["usage"], Truncated: more || u.Truncated, Gaps: r.Gaps}
+	ev := Evidence{Logs: r.Sources["logs"], Usage: r.Sources["usage"], LeftOut: r.LeftOut, Gaps: r.Gaps}
+	for _, src := range u.Sources {
+		ev.Vouched = append(ev.Vouched, src.Source)
+	}
 	for _, id := range f.order {
 		ev.Handlings = append(ev.Handlings, *f.byID[id])
 	}
@@ -330,9 +425,6 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	}
 	return r
 }
-
-// maxRequestID is the ledger's own bound on a request id.
-const maxRequestID = 256
 
 // cause says why the handling ended as it did, from the gateway's finish line or, without one, the usage row.
 func cause(h Handling, logs Source) string {
@@ -363,7 +455,7 @@ func cause(h Handling, logs Source) string {
 func describe(l logLine) string {
 	var out strings.Builder
 	out.WriteString(strconv.Quote(l["_msg"]))
-	for _, k := range []string{"status", "cut_short", "reason", "model", "backend", "duration_ms", "error", "pod"} {
+	for _, k := range []string{"status", "cut_short", "reason", "model", "backend", "duration_ms", "error", "pod", "log_count"} {
 		if l[k] != "" {
 			out.WriteString(" " + k + "=" + strconv.Quote(l[k]))
 		}
@@ -462,12 +554,25 @@ func (s Sources) invoices(ctx context.Context, order []string, byID map[string]*
 // neighbours adds the lines that name no request but were written while this one ran, where an engine that stopped or a
 // ledger that could not be read shows.
 func (s Sources) neighbours(ctx context.Context, from, to time.Time, r *Report) {
-	q := fmt.Sprintf(`_time:[%s, %s] -%s:* level:in("warn","error","WARN","ERROR","lifecycle") | sort by (_time)`,
-		from.Add(-around).UTC().Format(time.RFC3339Nano), to.Add(around).UTC().Format(time.RFC3339Nano), gateway.LogRequestID)
-	lines, _, err := s.lines(ctx, q, mostAround)
+	q := fmt.Sprintf(`%s -%s:* level:in("warn","error","WARN","ERROR","lifecycle")`, window(from, to), gateway.LogRequestID)
+	lines, sent, err := s.lines(ctx, q+" | sort by (_time)", mostAround)
 	if err != nil {
-		r.Sources["logs around it"] = Source{Missing, err.Error()}
+		r.Sources[aroundIt] = Source{Missing, err.Error()}
 		return
+	}
+	// These lines prove nothing about a charge, so a missing one is named and changes no verdict.
+	if sent >= mostAround {
+		all, _, err := s.lines(ctx, q+" | stats count() as n", 1)
+		n := 0
+		if err == nil && len(all) == 1 {
+			n, err = strconv.Atoi(all[0]["n"])
+		}
+		switch {
+		case err != nil || n < sent:
+			r.Sources[aroundIt] = Source{Answered, fmt.Sprintf("%d lines are shown, and how many were left out could not be read", sent)}
+		case n > sent:
+			r.Sources[aroundIt] = Source{Answered, fmt.Sprintf("%d of %d lines are shown and %d were left out", sent, n, n-sent)}
+		}
 	}
 	for _, l := range lines {
 		r.Timeline = append(r.Timeline, Event{l.at(), "around " + strconv.Quote(l["service"]), "", describe(l)})
@@ -485,13 +590,16 @@ func (r Report) Text() []byte {
 		_, _ = fmt.Fprintf(&b, " entry %q", r.EntryID)
 	}
 	_, _ = fmt.Fprintf(&b, "\ncharged: %s\n  %s\n\nsources\n", r.Verdict, r.Why)
-	for _, n := range []string{"logs", "trace", "usage", "invoice", "logs around it"} {
+	for _, n := range []string{"logs", "trace", "usage", "invoice", aroundIt} {
 		if s, ok := r.Sources[n]; ok {
 			_, _ = fmt.Fprintf(&b, "  %-8s %-8s %s\n", n, strings.ToUpper(string(s.State)), s.Reason)
 		}
 	}
 	for _, g := range r.Gaps {
 		_, _ = fmt.Fprintf(&b, "  ledger   GAP      %s\n", g)
+	}
+	for _, l := range r.LeftOut {
+		_, _ = fmt.Fprintf(&b, "  left out          %s\n", l)
 	}
 	for _, h := range r.Handlings {
 		_, _ = fmt.Fprintf(&b, "\nhandling %q tenant %q\n  why it ended: %s\n  charged: %s\n    %s\n", h.EntryID, h.Tenant, h.Cause, h.Verdict, h.Why)

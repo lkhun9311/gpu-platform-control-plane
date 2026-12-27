@@ -26,9 +26,9 @@ func down(r string) Source { return Source{State: Missing, Reason: r} }
 
 // free is a cut request the engine never counted, settled at zero: the one verdict every missing source must undo.
 func free() Evidence {
-	return Evidence{Logs: up, Usage: up, Handlings: []Handling{{
+	return Evidence{Logs: up, Usage: up, Vouched: []string{"gw"}, Handlings: []Handling{{
 		EntryID: "e1", Tenant: "team-a", Finish: &Finish{Status: 502, Forwarded: true},
-		Row: &Row{EntryID: "e1", Outcome: "failed"}, Billing: up,
+		Row: &Row{EntryID: "e1", Source: "gw", Outcome: "failed"}, Billing: up,
 		Invoice: &Invoice{Status: "RECONCILED", Final: true}, Line: &Line{Outcome: "failed", AmountUSDExact: "0.000000000000"},
 	}}}
 }
@@ -72,7 +72,12 @@ func TestDecide(t *testing.T) {
 		{"free, input tokens disagree", free, func(e *Evidence) { e.Handlings[0].Row.InputTokens = 9 }, Unknown},
 		{"free, amount unreadable", free, func(e *Evidence) { e.Handlings[0].Line.AmountUSDExact = "" }, Unknown},
 		{"free, amount negative", free, func(e *Evidence) { e.Handlings[0].Line.AmountUSDExact = "-1" }, Unknown},
-		{"free, more handlings than sent", free, func(e *Evidence) { e.Truncated = true }, Unknown},
+		{"free, more handlings than sent", free, func(e *Evidence) { e.LeftOut = []string{"x"} }, Unknown},
+		{"paid, more handlings than sent", paid, func(e *Evidence) { e.LeftOut = []string{"x"} }, Charged},
+		{"free, its source not listed", free, func(e *Evidence) { e.Vouched = []string{"another"} }, Unknown},
+		{"paid, its source not listed", paid, func(e *Evidence) { e.Vouched = nil }, Charged},
+		{"free, a row that may be another request's", free, func(e *Evidence) { e.Handlings[0].Unsure = true }, Unknown},
+		{"paid, a row that may be another request's", paid, func(e *Evidence) { e.Handlings[0].Unsure = true }, Unknown},
 		{"free beside a killed handling", free, func(e *Evidence) {
 			e.Handlings = append(e.Handlings, Handling{EntryID: "e2", Tenant: "team-a"})
 		}, Unknown},
@@ -119,11 +124,18 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// A ledger that did not answer must not be reported as one that holds no row.
-func TestDecideNamesTheLedgerThatDidNotAnswer(t *testing.T) {
-	ev := free()
-	ev.Usage, ev.Handlings[0].Row, ev.Handlings[0].Line = down("refused"), nil, nil
-	if _, each := Decide(ev); !strings.Contains(each[0].Why, "did not answer: refused") {
-		t.Errorf("the reason is %q", each[0].Why)
+// TestDecideNamesWhatWasMissing holds the reasons of cases that share a verdict, because each sends a reader elsewhere.
+func TestDecideNamesWhatWasMissing(t *testing.T) {
+	for want, edit := range map[string]func(*Evidence, *Handling){
+		"ledger did not answer: refused": func(e *Evidence, h *Handling) { e.Usage, h.Row, h.Line = down("refused"), nil, nil },
+		"holds no row for it":            func(_ *Evidence, h *Handling) { h.Row, h.Line = nil, nil },
+		"billing did not answer: closed": func(_ *Evidence, h *Handling) { h.Billing, h.Invoice, h.Line = down("closed"), nil, nil },
+		"final invoice over its end":     func(_ *Evidence, h *Handling) { h.Line = nil },
+	} {
+		ev := free()
+		edit(&ev, &ev.Handlings[0])
+		if _, each := Decide(ev); !strings.Contains(each[0].Why, want) {
+			t.Errorf("the reason is %q, want %q in it", each[0].Why, want)
+		}
 	}
 }
