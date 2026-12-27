@@ -288,3 +288,54 @@ spec:
               More spans ended in ten minutes than the export queue and the batch in flight can hold beyond those
               exported or failed, so the queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped
+
+    # The three faults a failed request is reconstructed from (issue #1132).
+    - name: gateway.incidents
+      rules:
+        # A stream cut after its 200 is a success in requests_total, so the 5xx rule never sees it.
+        # A client that left is not counted, because that is the client's choice.
+        # The second half is for a series younger than the window: its first sample already holds the cut, and increase of it is 0.
+        - alert: GatewayResponsesCutShort
+          expr: |
+            sum by (model) (increase(gpuaas_gateway_responses_cut_short_total{cause!="client_gone"}[2m])) > 0
+              or
+            sum by (model) (
+              gpuaas_gateway_responses_cut_short_total{cause!="client_gone"}
+                unless gpuaas_gateway_responses_cut_short_total{cause!="client_gone"} offset 2m
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Responses of model {{ $labels.model }} are cut short after they started"
+            description: >-
+              Clients got a 200 and an answer with no end. Ask platformctl incident for one of the request IDs.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayresponsescutshort
+
+        # A container restarted in its Pod keeps its series, and a rolled Pod starts a new one, so this counts the first alone.
+        # Usage of what was in flight is lost then, and the ledger holds a gap over it.
+        - alert: GatewayRestartedInPlace
+          expr: |
+            changes(process_start_time_seconds{container="gateway"}[5m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gateway {{ $labels.pod }} restarted in place"
+            description: >-
+              Its process ended without the Pod being replaced, so requests in flight were cut and may have no usage row.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayrestartedinplace
+
+        # Counted at the gateway, because the control API serves no metrics.
+        # The control API reads every few seconds, so two minutes without a read is not a slow one.
+        # The offset keeps a gateway that has just started, and was never read, quiet until it was up for the whole window.
+        - alert: GatewayUsageNotCollected
+          expr: |
+            increase(gpuaas_gateway_usage_export_reads_total[2m]) == 0
+              and gpuaas_gateway_usage_export_reads_total offset 2m >= 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Nobody reads the usage ledger of gateway {{ $labels.pod }}"
+            description: >-
+              The control API has not read this gateway's usage, so invoices wait. Rows are kept in the gateway's ledger until read.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayusagenotcollected

@@ -350,9 +350,13 @@ type stubProfile struct {
 	// modelPath and revision are what the engine was started with, which /v1/models reports.
 	modelPath string
 	revision  string
-	tokens    int
-	ttft      time.Duration
-	itl       time.Duration
+	// say is the word every content chunk carries in place of "x", so an answer itself tells which model gave it.
+	// It also gives each response an id, as vLLM does, so two answers joined into one stream can be told apart.
+	say    string
+	sayID  string
+	tokens int
+	ttft   time.Duration
+	itl    time.Duration
 	// readyAfter is how long after start /health reports healthy.
 	//
 	// A real engine loads weights and profiles memory before it serves; this stub is ready the instant it
@@ -638,9 +642,15 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 				return fmt.Errorf("model path %q: length is %q; the only value is request", modelPath, v)
 			}
 			p.tokensFromRequest = true
+		case "say":
+			v := q.Get(key)
+			if v == "" || strings.Trim(v, "abcdefghijklmnopqrstuvwxyz") != "" {
+				return fmt.Errorf("model path %q: say is %q; it must be one lowercase word", modelPath, v)
+			}
+			p.say = v
 		default:
 			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
-				"max-running, finish-reasons, metrics, usage and length", modelPath, key)
+				"max-running, finish-reasons, metrics, usage, length and say", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
@@ -931,10 +941,45 @@ func stubHealth(readyAfter time.Duration, startedAt time.Time) http.HandlerFunc 
 
 // stubContentChunk is the i-th of tokens content chunks; with finish reasons on, the last one carries vLLM's reason.
 func stubContentChunk(profile stubProfile, raw []byte, i, tokens int) string {
+	if profile.say != "" {
+		return stubSayChunk(profile, raw, i, tokens)
+	}
 	if profile.finishReasons && i == tokens-1 {
 		return stubChunk(profile.model, fmt.Sprintf("{\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":%q}]}", stubFinishReason(raw, tokens)))
 	}
 	return stubChunk(profile.model, "{\"choices\":[{\"delta\":{\"content\":\"x\"}}]}")
+}
+
+// stubSayIDs numbers the responses of a stub that says its model.
+var stubSayIDs atomic.Int64
+
+// forRequest is the profile one request is answered by: a stub that says its model gives each response an id of its own.
+func (p stubProfile) forRequest() stubProfile {
+	if p.say != "" {
+		p.sayID = fmt.Sprintf("stub-%s-%d", p.say, stubSayIDs.Add(1))
+	}
+	return p
+}
+
+// saysTokens caps the response at the request's max_tokens, so one stub gives short answers and long streams.
+func (p stubProfile) saysTokens(raw []byte, tokens int) int {
+	var body struct {
+		MaxTokens int `json:"max_tokens"`
+	}
+	if p.say == "" || json.Unmarshal(raw, &body) != nil || body.MaxTokens < 1 {
+		return tokens
+	}
+	return min(tokens, body.MaxTokens)
+}
+
+// stubSayChunk is the i-th content chunk of a stub that says its model, with vLLM's finish reason on the last one.
+func stubSayChunk(profile stubProfile, raw []byte, i, tokens int) string {
+	finish := "null"
+	if i == tokens-1 {
+		finish = strconv.Quote(stubFinishReason(raw, tokens))
+	}
+	return stubChunk(profile.model, fmt.Sprintf("{\"id\":%q,\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":%s}]}",
+		profile.sayID, profile.say+" ", finish))
 }
 
 // stubChunk frames one SSE data line from a JSON object, naming model first when there is one.
@@ -1069,6 +1114,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		arrived := time.Now()
+		profile := profile.forRequest()
 		profile.requestLog.note(r)
 		stats.begin(r.Context())
 		defer stats.end()
@@ -1127,7 +1173,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 		}
 		tokens := stubResponseTokens(profile, raw)
 		tokens = profile.notePilotPrefill(r, raw, promptTokens, tokens)
-		tokens = stubEOSTokens(profile, raw, tokens)
+		tokens = profile.saysTokens(raw, stubEOSTokens(profile, raw, tokens))
 		release, admitted := profile.capacity.admit(r.Context())
 		if !admitted {
 			return

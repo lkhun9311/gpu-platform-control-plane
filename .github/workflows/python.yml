@@ -40,6 +40,7 @@ on:
       - hack/autoscale-late/**
       - internal/gateway/proxy.go
       - experiments/gateway-sustained-capacity/**
+      - hack/wrong-answers/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -84,6 +85,7 @@ on:
       - hack/autoscale-late/**
       - internal/gateway/proxy.go
       - experiments/gateway-sustained-capacity/**
+      - hack/wrong-answers/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf

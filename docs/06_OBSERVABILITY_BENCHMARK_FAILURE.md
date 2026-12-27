@@ -70,9 +70,10 @@ The eBPF and Nsight layers require a real GPU node and are **not implemented at 
 
 ## GPU alerts and what to do when they fire
 
-`config/prometheus/gpu_rules.yaml` holds six alerts and `config/prometheus/gpu_dashboard.json` the panels they are read beside; four of the six have been delivered to a test webhook, on kind with simulated GPUs and a fake exporter, and the other two and the utilisation and memory panels have not been exercised end to end (below).
+`config/prometheus/gpu_rules.yaml` holds seven alerts and `config/prometheus/gpu_dashboard.json` the panels they are read beside; four of the seven have been delivered to a test webhook, on kind with simulated GPUs and a fake exporter, and the other three and the utilisation and memory panels have not been exercised end to end (below).
 Three alerts describe the fleet: a card reporting a fault, a ClusterQueue out of GPU quota, and a queue that has stopped admitting.
-The other three describe the instruments, because each of the first three is silent when its input is missing, and silence reads as health.
+`EngineTakenOutOfService` says that a release took a wrong engine out of its Service.
+The other three describe the instruments, because each of the fleet's three is silent when its input is missing, and silence reads as health.
 
 What they need deployed:
 
@@ -82,6 +83,7 @@ What they need deployed:
 | `kueue_*` | `config/prometheus/kueue_monitor.yaml` | nothing in this repository scraped Kueue before it |
 | `kueue_cluster_queue_nominal_quota` and the other quota series | Kueue's `metrics.enableClusterQueueResources: true`, set by `config/kueue-controller/controller_manager_config.yaml` | the release file applied alone, as the kind harnesses do, leaves it off; `KueueGPUQuotaMetricsNotReported` fires |
 | `kube_node_status_capacity` | kube-state-metrics, from kube-prometheus-stack; not deployed by this repository | `GPUExporterNotReporting` has no node list and is silent, and nothing says so |
+| `kube_pod_labels` | kube-state-metrics with `--metric-labels-allowlist=pods=[platform.lkhun9311.github.io/taken-out-of]`; not deployed by this repository | `EngineTakenOutOfService` is silent, and nothing says so |
 
 The operator acts only on nodes a `NodeHealth` names: the fault path scrapes those and the readiness quarantine taints those.
 Until 2026-11-07 nothing created them, so a GPU node joining a cluster was watched by nothing until someone wrote one by hand (review r3, finding 8).
@@ -201,6 +203,17 @@ Kueue publishes a pending count and no per-workload age, so this is a statement 
 1. `kubectl get workloads -A` and the pending ones' `QuotaReserved` condition message say why Kueue is not admitting them.
 2. If the queue is also out of quota, `KueueClusterQueueGPUQuotaExhausted` is the cause and its runbook applies.
 3. If the workloads are `inadmissible`, Kueue has stopped retrying them; the condition message names the flavour or resource that cannot fit, often a request larger than the queue's whole quota.
+
+### EngineTakenOutOfService
+
+An engine Pod carries `platform.lkhun9311.github.io/taken-out-of`: a release step found that it serves something else than the release and took it out of its Service.
+It answers no client, still runs, and holds its GPU and its place in the tenant's quota.
+
+1. The release step's own log says when and why, one line for each replica, and `StreamRollout` says whether the release is `READY` now.
+   A line `stopped` there means that more replicas were wrong than it may take out, or that no right one was serving; the release then needs a rollback.
+2. If no release step ran at that time, the mark has another author: ask the API server's audit log who patched the Pod.
+3. `kubectl -n <namespace> get pod <pod> -o yaml` shows what it was started with; compare it with the InferenceDeployment.
+4. Delete the Pod once it is understood, which resolves the alert and frees its GPU.
 
 ## Failure reports (5)
 

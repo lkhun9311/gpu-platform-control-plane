@@ -296,3 +296,30 @@ tests:
                 3 workload(s) pending at the lowest point of the last 30 minutes, and no admission on this queue in
                 that time.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/06_OBSERVABILITY_BENCHMARK_FAILURE.md#kueueworkloadspendingtoolong
+
+  # An engine taken out of its Service is told about at once and for as long as it is kept, and no other Pod is.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_labels{namespace="serve-a",pod="chat-1",label_platform_lkhun9311_github_io_taken_out_of="chat"}'
+        values: '_x4 1x10 _x20'
+      - series: 'kube_pod_labels{namespace="serve-a",pod="chat-2"}'
+        values: '1x40'
+      - series: 'kube_pod_labels{namespace="serve-a",pod="chat-3",label_platform_lkhun9311_github_io_taken_out_of=""}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EngineTakenOutOfService
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: EngineTakenOutOfService
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: serve-a, pod: chat-1, taken_out_of: chat}
+            exp_annotations:
+              summary: "serve-a/chat-1 was taken out of the Service of chat"
+              description: >-
+                The Pod carries platform.lkhun9311.github.io/taken-out-of, so it answers no client and still holds its GPU.
+                It is kept for a diagnosis until somebody deletes it.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/06_OBSERVABILITY_BENCHMARK_FAILURE.md#enginetakenoutofservice
+      - eval_time: 35m
+        alertname: EngineTakenOutOfService
+        exp_alerts: []

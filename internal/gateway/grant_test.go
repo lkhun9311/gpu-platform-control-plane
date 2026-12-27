@@ -57,10 +57,12 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 		"engineTLSUnpooled": {"unpooledTransport", "UseEngineTLS"},
 		"Unpooled":          {"UseEngineTLS"},
 		"engineTransport":   {"transportFor", "probe"},
-		"newTransport":      {"plainTransport", "engineTransport", "OpenEngineTLS"},
+		"newTransport":      {"plainTransport", "RetireLeftEndpoints", "engineTransport", "OpenEngineTLS"},
 		"engineTLS":         {"sharedTransport", "UseEngineTLS", "newBackendScraper", "probe"},
-		"transport":         {"plainTransport"},
-		"picked":            {"engineTransport"},
+		// RetireLeftEndpoints puts in place what plainTransport and sharedTransport hand out, and sends nothing itself.
+		"transport": {"plainTransport", "RetireLeftEndpoints"},
+		"retiring":  {"sharedTransport", "RetireLeftEndpoints"},
+		"picked":    {"engineTransport"},
 		// The scraper asks for metrics and carries no request.
 		"DefaultTransport": {"newTransport", "newBackendScraper"},
 		"DefaultClient":    nil,

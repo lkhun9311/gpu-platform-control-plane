@@ -52,7 +52,7 @@ const (
 	testGatewayNS = "gw"               // namespace holding the api-keys Secret
 	testSecret    = "gateway-api-keys" // api-keys Secret name
 	testTenant    = "team-vision"      // tenant the key below resolves to
-	testKey       = "k1"               // a working API key
+	testKey       = "TEST-KEY-4c1e"    // a working API key, long enough that no path or id holds it by chance
 	testTenantNS  = "team-vision-ns"   // the policy's TargetNamespace
 	testModel     = "llama-3"          // model the InferenceDeployment serves
 )

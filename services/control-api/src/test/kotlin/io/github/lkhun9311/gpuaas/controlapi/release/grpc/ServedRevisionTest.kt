@@ -225,6 +225,7 @@ class ServedRevisionTest : PostgresTest() {
         assertKeptOut(e, RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves $OLD, not $R1")
         assertThat(e.last.served.reason).doesNotContain("chat-a")
         assertThat(e.last.served.replicasList.filter { !it.matches }.map { it.pod }).containsExactly("chat-b")
+        assertThat(e.last.served.replicasList.filter { it.differs }.map { it.pod }).containsExactly("chat-b")
         assertThat(e.last.phase).isEqualTo("Ready")
     }
 

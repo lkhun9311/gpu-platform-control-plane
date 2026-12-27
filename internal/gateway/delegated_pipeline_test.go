@@ -37,6 +37,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
@@ -552,6 +554,29 @@ var _ = Describe("delegated traffic", func() {
 		start(p)
 		Expect(errorCodeOf(send())).To(Equal("endpoint_pick_invalid"))
 		nobodyServed()
+	})
+
+	// Mutation that turns this red: log the cause as the error, which the incident store keeps.
+	It("logs a picker's own words only under a key the store drops", func() {
+		p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {
+			return sheds(typev3.StatusCode_TooManyRequests, "secret reason")
+		})
+		start(p)
+		buf := &lineBuffer{}
+		send(func(r *http.Request) {
+			*r = *r.WithContext(log.IntoContext(r.Context(), zap.New(zap.WriteTo(buf), zap.JSONEncoder(), zap.UseDevMode(false))))
+		})
+		_, lines := buf.lines()
+		said := 0
+		for _, l := range lines {
+			if l["msg"] == "no engine was chosen; refusing" {
+				said++
+				Expect(l).To(HaveKeyWithValue("picker_cause", And(ContainSubstring("secret detail"), ContainSubstring("secret reason"))))
+			}
+			delete(l, "picker_cause")
+			Expect(fmt.Sprint(l)).NotTo(ContainSubstring("secret"))
+		}
+		Expect(said).To(Equal(1))
 	})
 
 	DescribeTable("a picker that answers without a pick", func(resp *extprocv3.ProcessingResponse, status int, code string, atOnce bool) {

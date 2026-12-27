@@ -128,6 +128,18 @@ func newMetricsServer(addr string, h http.Handler, readHeader, read time.Duratio
 	return newAPIServer(addr, h, readHeader, read)
 }
 
+// newScheme registers the core and platform types the gateway reads.
+func newScheme() (*runtime.Scheme, error) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("client-go scheme: %w", err)
+	}
+	if err := platformv1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("platform scheme: %w", err)
+	}
+	return scheme, nil
+}
+
 func main() {
 	// Development mode stays the default, as it is for the operator, and --zap-devel=false selects JSON at info level.
 	// The logger is set after the flags are parsed; ctrl.Log hands what is logged before then to it once it is.
@@ -157,6 +169,8 @@ func main() {
 		trustClientTraceContext bool
 		// requestRecordPath is empty by default, and an empty path records nothing.
 		requestRecordPath string
+		// requestLog writes three lines a request, so it is off unless something collects them.
+		requestLog bool
 		// diagnosticsRequests is 0 by default, and 0 keeps nothing to read back.
 		diagnosticsRequests int
 		// usageLedgerPath is empty by default, and an empty path keeps no usage ledger.
@@ -184,7 +198,8 @@ func main() {
 		// endpointPickerCAFile is empty by default, because the pickers rendered today sign their own certificates.
 		endpointPickerCAFile string
 		// engineTLSDir is empty by default, and empty refuses every request to an engine that requires mutual TLS.
-		engineTLSDir string
+		engineTLSDir        string
+		retireLeftEndpoints bool
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -266,6 +281,9 @@ func main() {
 		"make a caller's W3C traceparent the parent of the gateway's request span and pass it to the engine. Off by default: "+
 			"the header arrives before authentication, so an untrusted caller's request starts a new trace linked to its own, "+
 			"and its traceparent, tracestate and baggage are dropped before the engine. Turn it on only behind a proxy or mesh that sets the header itself.")
+	flag.BoolVar(&requestLog, "request-log", false,
+		"write one JSON line to stderr when a request is accepted, handed to a backend and finished, with its request, entry and trace IDs "+
+			"and tenant and none of its content; config/incident-logs collects them.")
 	flag.StringVar(&requestRecordPath, "request-record-path", "",
 		"append the gateway's per-request record (arrival, decision, forward, release, first content) to this file "+
 			"as JSON lines. For the benchmark only: each arrival is synced to disk before admission, which costs "+
@@ -340,6 +358,9 @@ func main() {
 	flag.StringVar(&engineTLSDir, "engine-tls-dir", "",
 		"directory with tls.crt, tls.key and ca.crt, the client certificate for engines whose InferenceDeployment sets engineTransport MTLS "+
 			"(config/gateway-engine-mtls mounts it). Read again as it is renewed. Empty answers requests to such engines 503 engine_tls_not_configured.")
+	flag.BoolVar(&retireLeftEndpoints, "retire-left-endpoints", false,
+		"open new connections once an engine has left its Service, because an open one stays with it and steady traffic never lets it end. "+
+			"It covers engines without mutual TLS. Off keeps every pooled connection until it has been idle for 4s.")
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
@@ -364,14 +385,9 @@ func main() {
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
-	// Register the core and platform types the gateway reads.
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		log.Error(err, "register client-go scheme")
-		os.Exit(1)
-	}
-	if err := platformv1.AddToScheme(scheme); err != nil {
-		log.Error(err, "register platform scheme")
+	scheme, err := newScheme()
+	if err != nil {
+		log.Error(err, "register the types the gateway reads")
 		os.Exit(1)
 	}
 
@@ -453,6 +469,12 @@ func main() {
 		TrustClientTraceContext: trustClientTraceContext,
 	}
 	s.UseEngineTLS(engineTLS)
+	if retireLeftEndpoints {
+		if err := s.RetireLeftEndpoints(ctx, ca); err != nil {
+			log.Error(err, "retire connections to engines that left")
+			os.Exit(1)
+		}
+	}
 	if err := s.SetRoutingConfig(routing); err != nil {
 		log.Error(err, "configure routing")
 		os.Exit(1)
@@ -518,6 +540,9 @@ func main() {
 	s.ReportBackendState(admissionReportBackendState)
 	s.EnforceBenchmarkProfile(enforceBenchmarkProfile)
 	s.BindPriority(bindPriority)
+	if requestLog {
+		s.LogRequests(os.Stderr)
+	}
 	if requestRecordPath != "" {
 		rec, err := gateway.OpenRequestRecorder(requestRecordPath)
 		if err != nil {
