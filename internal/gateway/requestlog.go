@@ -17,11 +17,18 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	"golang.org/x/time/rate"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
 // The names every service writes these identifiers under, so one query finds a request in all of them
@@ -40,16 +47,34 @@ const (
 	LogFinished  = "request finished"
 )
 
+// plainRequestID is long enough for a UUID, a trace ID and a prefix with a counter, and too short for a text or a JWT.
+var plainRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// StoredRequestID is the form of a caller's X-Request-Id that goes on log lines.
+//
+// The id arrives before the caller is authenticated, so only a short plain one is kept as it is.
+// Any other is replaced by its SHA-256, which still finds the request for whoever knows the id and stores none of it.
+// A colon is not a plain character, so a kept id never looks like a hash.
+// The header itself is not changed: the caller and the engine see what was sent.
+func StoredRequestID(id string) string {
+	if plainRequestID.MatchString(id) {
+		return id
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(id)))
+}
+
 // requestLog writes one request's lines and gives every other line of the request the same identifiers.
 //
 // The identifiers go on every line whether or not the request lines are on.
 // No method takes the request, its headers or its body, so a credential or a prompt has no way into a line.
 type requestLog struct {
-	out     *slog.Logger
-	rs      *requestSpan
-	began   time.Time
-	entryID string
-	tenant  string
+	out *slog.Logger
+	// nameless bounds the lines written before a tenant is known.
+	nameless *rate.Limiter
+	rs       *requestSpan
+	began    time.Time
+	entryID  string
+	tenant   string
 	// model stays empty until a deployment serving it was found, because until then it is any text the caller sent.
 	model, backend, reason, cut string
 	status                      *codeWriter
@@ -57,11 +82,27 @@ type requestLog struct {
 	requestID, traceID          string
 }
 
+// A request without a tenant writes one line, and these bound how many of them a replica writes.
+// Five a second are three million in the store's seven days, which leaves 700 bytes of its 2 GiB for each.
+// A stored line takes less than that once compressed, so callers nobody knows do not push a tenant's lines out of it.
+const (
+	namelessPerSecond = 5
+	namelessBurst     = 50
+)
+
+var requestLinesWithheld = promauto.With(metrics.Registry).NewCounter(prometheus.CounterOpts{
+	Name: metricPrefix + "request_lines_withheld_total",
+	Help: "Request lines not written because too many requests without a tenant came at once; a tenant's are always written.",
+})
+
 // LogRequests writes three lines per request to w: accepted, handed to a backend, finished.
 //
 // They do not go through the process logger, because that one samples repeated messages above a hundred a second, and
 // a dropped line would read as a request that never came.
+//
+// Lines of requests without a tenant are the exception: they are bounded, and what is left out is counted.
 func (s *Server) LogRequests(w io.Writer) {
+	s.namelessLines = rate.NewLimiter(namelessPerSecond, namelessBurst)
 	s.requestLines = slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 		// The names and the lower-case level the process logger's JSON encoder uses, so the store holds one shape.
 		if len(groups) == 0 && a.Key == slog.TimeKey {
@@ -76,7 +117,7 @@ func (s *Server) LogRequests(w io.Writer) {
 
 // startRequestLog begins the request's lines and puts the identifiers on its context's logger.
 func (s *Server) startRequestLog(rs *requestSpan, ut *usageTrace, status *codeWriter, rid string) *requestLog {
-	l := &requestLog{out: s.requestLines, rs: rs, began: time.Now(), status: status, requestID: boundID(rid)}
+	l := &requestLog{out: s.requestLines, nameless: s.namelessLines, rs: rs, began: time.Now(), status: status, requestID: StoredRequestID(rid)}
 	// The ledger's own entry id when there is one, because a request id can name several handlings and only the entry
 	// id joins a line to a usage row and an invoice line.
 	if ut != nil {
@@ -140,6 +181,10 @@ func (l *requestLog) finish() {
 
 func (l *requestLog) write(msg string, attrs ...slog.Attr) {
 	if l.out == nil {
+		return
+	}
+	if l.tenant == "" && !l.nameless.Allow() {
+		requestLinesWithheld.Inc()
 		return
 	}
 	all := make([]slog.Attr, 0, 4+len(attrs))

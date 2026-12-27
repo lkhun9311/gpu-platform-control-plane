@@ -105,7 +105,7 @@ func (s *Server) servedRevisionHandler(w http.ResponseWriter, r *http.Request) {
 	if rid == "" {
 		rid = newRequestID()
 	}
-	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("request_id", boundID(rid)))
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("request_id", StoredRequestID(rid)))
 	tenant, ok, err := s.resolveTenant(ctx, r)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot read the api-keys secret")

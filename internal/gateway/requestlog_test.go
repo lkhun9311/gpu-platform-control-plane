@@ -33,6 +33,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -149,6 +150,31 @@ var _ = Describe("the lines of one request", func() {
 		Expect(p.Records[0].TraceID).To(Equal(lines[0][LogTraceID]))
 	})
 
+	// Mutation that turns this red: put the id on the lines, or the hash in the header, or the id as sent nowhere.
+	It("gives the caller and the engine the id as sent, and stores its hash when it is not a plain one", func() {
+		const id = "PLANTED TEXT in an id"
+		got := make(chan string, 1)
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got <- r.Header.Get("X-Request-Id")
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		DeferCleanup(up.Close)
+		gw := serve(up.URL)
+		req, _ := http.NewRequest(http.MethodPost, gw.URL+"/v1/chat/completions", strings.NewReader(`{"model":"`+testModel+`","messages":[]}`))
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		req.Header.Set("X-Request-Id", id)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp.Body.Close()
+		Expect(resp.Header.Get("X-Request-Id")).To(Equal(id))
+		Expect(<-got).To(Equal(id))
+		raw, lines := finished()
+		Expect(raw).NotTo(ContainSubstring("PLANTED TEXT"))
+		for _, l := range lines {
+			Expect(l).To(HaveKeyWithValue(LogRequestID, StoredRequestID(id)))
+		}
+	})
+
 	It("says why a stream was cut, and an engine's error text stays out", func() {
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -188,6 +214,46 @@ var _ = Describe("the lines of one request", func() {
 		clean(raw, lines, "PLANTED-KEY-55d0")
 		Expect(lines).To(HaveLen(1))
 		Expect(lines[0]).To(And(HaveKeyWithValue("status", 401.0), HaveKeyWithValue(LogTenant, "")))
+	})
+})
+
+var _ = Describe("what an unauthenticated request can store", func() {
+	// Mutation that turns this red: keep an id for being short enough, or for its characters alone.
+	It("keeps a short plain id and hashes any other", func() {
+		for _, id := range []string{"req-1", "4bf92f3577b34da6a3ce929d0e0e4736", "3f2b8c1e-7d7e-4c56-9a1b-0c2d3e4f5a6b", strings.Repeat("a", 64)} {
+			Expect(StoredRequestID(id)).To(Equal(id))
+		}
+		for _, id := range []string{"", "two words", "a\nb", "a/b", "sha256:ab", "한글", strings.Repeat("a", 65), "a\xff"} {
+			Expect(StoredRequestID(id)).To(MatchRegexp("^sha256:[0-9a-f]{64}$"), id)
+		}
+		Expect(StoredRequestID("two words")).NotTo(Equal(StoredRequestID("two  words")))
+	})
+
+	// Mutation that turns this red: write the finish line of a request without a tenant whatever the limiter says.
+	It("writes a bounded number of lines without a tenant, counts the rest, and always writes a tenant's", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		s.LogRequests(buf)
+		one := func(tenant string) {
+			rec := httptest.NewRecorder()
+			rs := &requestSpan{ctx: context.Background(), span: trace.SpanFromContext(context.Background())}
+			l := s.startRequestLog(rs, nil, &codeWriter{ResponseWriter: rec, code: http.StatusOK}, "req-1")
+			if tenant != "" {
+				l.accepted(tenant)
+			}
+			l.finish()
+		}
+		before := testutil.ToFloat64(requestLinesWithheld)
+		const sent = 10 * namelessBurst
+		for range sent {
+			one("")
+		}
+		_, lines := buf.lines()
+		Expect(len(lines)).To(And(BeNumerically(">=", namelessBurst), BeNumerically("<", 2*namelessBurst)))
+		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(sent - len(lines))))
+		one(testTenant)
+		_, after := buf.lines()
+		Expect(after).To(HaveLen(len(lines) + 2))
 	})
 })
 
