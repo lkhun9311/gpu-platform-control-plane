@@ -41,6 +41,7 @@ MUTANTS = [
     (SCORE, PY, "a line of another class than its row", 'if (l.get("outcome"), l.get("accuracy")) != (r.get("outcome"), r.get("accuracy")):', "if False:"),
     (SCORE, PY, "an error without [DONE] recorded as anything", 'if r["outcome"] != "failed" and not (', "if False and not ("),
     (COMPARE, PY, "an unknown request without a record in any cell", '(("unknown", "missing") if name in PROBED else ("unknown",))', '("unknown", "missing")'),
+    (EXPECT, PY, "a running total taken for the final one", 'if not obj.get("choices") and isinstance(u, dict)', "if isinstance(u, dict)"),
     (SCORE, PY, "a second delivery not required", "delivered_twice(d, settings, at, fault) and again >= end", "True"),
     (SCORE, PY, "a rewind inside the cell's records", "back < min(seqs) and ", ""),
     (SCORE, PY, "records the cursor had not passed before the rewind", "max(seqs) <= min(had, again)", "max(seqs) <= again"),
