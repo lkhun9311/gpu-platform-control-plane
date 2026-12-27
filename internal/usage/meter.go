@@ -50,7 +50,15 @@ type Reading struct {
 	Incomplete bool
 	// EngineError is set when the engine sent an error object, as the whole body or as an event of a stream.
 	EngineError bool
+	// EngineAborted is set when the engine ended a choice with finish_reason "abort", which vLLM sends for a request it
+	// gave up, as when its server is told to stop.
+	// The answer is not whole although the stream ends as a finished one does.
+	// The usage object the engine sends after it still counts every token it generated, so Accuracy is not lowered.
+	EngineAborted bool
 }
+
+// finishAbort is the finish_reason vLLM gives a request it aborted.
+const finishAbort = "abort"
 
 // engineUsage is the OpenAI usage object as vLLM and SGLang send it.
 type engineUsage struct {
@@ -172,6 +180,8 @@ type Meter struct {
 	wantSet bool
 	// errored is set by an event that carried an error object.
 	errored bool
+	// aborted is set by a choice the engine ended with finishAbort.
+	aborted bool
 }
 
 // ExpectChoices tells the meter how many choices the request asked for (n), so a stream that finished only some of
@@ -394,6 +404,9 @@ func (m *Meter) dispatch() {
 		if !nonEmpty(ch.FinishReason) {
 			continue
 		}
+		if *ch.FinishReason == finishAbort {
+			m.aborted = true
+		}
 		if idx, ok := m.choiceIndex(ch.Index); ok {
 			if m.finished == nil {
 				m.finished = map[int]bool{}
@@ -407,6 +420,23 @@ func (m *Meter) dispatch() {
 		// whole request, so adding them would bill the same tokens many times over.
 		m.usage = u
 	}
+}
+
+// anyAborted reports whether the engine aborted any choice of a whole JSON body.
+// Choices that do not decode carry no finish reason to read, so they are not an abort.
+func anyAborted(raw json.RawMessage) bool {
+	var choices []struct {
+		FinishReason *string `json:"finish_reason"`
+	}
+	if json.Unmarshal(raw, &choices) != nil {
+		return false
+	}
+	for _, c := range choices {
+		if c.FinishReason != nil && *c.FinishReason == finishAbort {
+			return true
+		}
+	}
+	return false
 }
 
 func nonEmpty(s *string) bool { return s != nil && *s != "" }
@@ -428,7 +458,7 @@ func (m *Meter) streamEnded() bool {
 func (m *Meter) Reading() Reading {
 	if m.sse {
 		ended := m.streamEnded()
-		r := Reading{Incomplete: !ended, EngineError: m.errored, Accuracy: AccuracyUnknown}
+		r := Reading{Incomplete: !ended, EngineError: m.errored, EngineAborted: m.aborted, Accuracy: AccuracyUnknown}
 		switch {
 		case m.usage != nil:
 			r.InputTokens, r.OutputTokens = *m.usage.PromptTokens, *m.usage.CompletionTokens
@@ -450,15 +480,16 @@ func (m *Meter) Reading() Reading {
 		return Reading{Accuracy: AccuracyUnknown, Incomplete: !m.shape.closed()}
 	}
 	// A body that is not valid JSON was cut before its object closed.
-	// Both members are raw, so decoding fails only on JSON that is not whole, never on a field of the wrong type.
+	// The members are raw, so decoding fails only on JSON that is not whole, never on a field of the wrong type.
 	var body struct {
-		Usage json.RawMessage `json:"usage"`
-		Error json.RawMessage `json:"error"`
+		Usage   json.RawMessage `json:"usage"`
+		Error   json.RawMessage `json:"error"`
+		Choices json.RawMessage `json:"choices"`
 	}
 	if json.Unmarshal(m.body, &body) != nil {
 		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
 	}
-	r := Reading{Accuracy: AccuracyUnknown, EngineError: isError(body.Error)}
+	r := Reading{Accuracy: AccuracyUnknown, EngineError: isError(body.Error), EngineAborted: anyAborted(body.Choices)}
 	// The engine's counts are kept beside an error, as the stream path keeps them, so the cost of a failed request
 	// that consumed tokens is not lost.
 	if u := parseUsage(body.Usage); u != nil {
