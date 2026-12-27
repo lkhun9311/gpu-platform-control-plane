@@ -130,6 +130,12 @@ func (s Sources) getAt(ctx context.Context, e Endpoint, path string, q url.Value
 	if e.URL == "" {
 		return nil, time.Time{}, errors.New("no address was given for it")
 	}
+	// One question takes at most half of the time that is left, so a source that hangs leaves time for those after it.
+	if end, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(end)/2)
+		defer cancel()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(e.URL, "/")+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -350,11 +356,15 @@ func (s Sources) ledger(ctx context.Context, a Ask, r *Report) (usageAnswer, err
 	if err == nil {
 		err = json.Unmarshal(b, &u)
 	}
+	if err != nil {
+		// A failed decode leaves the fields before the failure filled, and half an answer must not name an entry to charge.
+		return usageAnswer{}, err
+	}
 	u.answeredAt = at
 	if u.Truncated {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the ledger holds more than the %d rows it sent; -entry-id asks for one", len(u.Entries)))
 	}
-	return u, err
+	return u, nil
 }
 
 // unseen names what the ledger cannot vouch for after the handlings that are known, which began at from.
@@ -469,7 +479,6 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 
 	r.Sources["logs"] = state(logsErr, logged, "the store answered and holds no line the gateway wrote about it")
 	r.Sources["usage"] = state(usageErr, recorded, "the ledger answered and holds no row of it")
-	r.Sources["trace"] = s.trace(ctx, traces, &r)
 	r.Sources["invoice"] = s.invoices(ctx, f.order, f.byID, &r)
 	if logsErr == nil {
 		of := a.Tenant
@@ -481,6 +490,8 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 			s.neighbours(ctx, from, to, &r)
 		}
 	}
+	// Asked last, because no verdict rests on it.
+	r.Sources["trace"] = s.trace(ctx, traces, &r)
 	slices.SortStableFunc(r.Timeline, func(a, b Event) int { return a.At.Compare(b.At) })
 
 	ev := Evidence{Logs: r.Sources["logs"], Usage: r.Sources["usage"], LeftOut: r.LeftOut, Gaps: r.Gaps}

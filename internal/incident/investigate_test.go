@@ -300,6 +300,39 @@ func TestInvestigateNamesWhatWasLeftOut(t *testing.T) {
 	}
 }
 
+// Mutation that turns this red: keep what was decoded before the failure.
+func TestInvestigateTakesNothingFromALedgerAnswerItCannotRead(t *testing.T) {
+	bad := strings.Replace(usageE1, `"endedAt":"2026-12-27T00:00:02Z"`, `"endedAt":"yesterday"`, 1)
+	f := fixture{usage: ledger(bad, ""), invoices: map[string]string{"team-a/entries/e1": invoice("0.002000000000")}}
+	r := ask(f.serve(t), Ask{})
+	if r.Verdict != Unknown || len(r.Handlings) != 0 || r.Sources["usage"].State != Missing {
+		t.Errorf("%q with %d handlings and the ledger %q\n%s", r.Verdict, len(r.Handlings), r.Sources["usage"].State, r.Text())
+	}
+}
+
+// Mutations that turn a case red: let one question use all the time that is left; or ask the trace store before billing
+// with no share of its own.
+func TestInvestigateReachesBillingWhenAnotherSourceHangs(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer hang.Close()
+	for name, set := range map[string]func(*Sources){
+		"trace": func(s *Sources) { s.Traces.URL = hang.URL },
+		"logs":  func(s *Sources) { s.Logs.URL = hang.URL },
+	} {
+		s := oneCut().serve(t)
+		set(&s)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		r := Investigate(ctx, s, Ask{RequestID: "r1"})
+		cancel()
+		if r.Sources[name].State != Missing || r.Sources["invoice"].State != Answered {
+			t.Errorf("%s hangs: it is %q and billing is %q\n%s", name, r.Sources[name].State, r.Sources["invoice"].State, r.Text())
+		}
+		if name == "trace" && r.Verdict != NotCharged {
+			t.Errorf("the verdict is %q without a trace, and no verdict rests on one\n%s", r.Verdict, r.Text())
+		}
+	}
+}
+
 // Mutation that turns this red: print an event without the handling it belongs to.
 func TestInvestigateNamesTheHandlingOfEachEvent(t *testing.T) {
 	r := ask(oneCut().serve(t), Ask{})
