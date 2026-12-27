@@ -1,0 +1,77 @@
+diff --git a/pkg/scheduler/preemption/preemption_test.go b/pkg/scheduler/preemption/preemption_test.go
+index 463916c31..44ce387eb 100644
+--- a/pkg/scheduler/preemption/preemption_test.go
++++ b/pkg/scheduler/preemption/preemption_test.go
+@@ -5382,6 +5382,72 @@ func TestClassicalReclaimAfterQuotaShrink(t *testing.T) {
+ 	}
+ }
+ 
++func TestClassicalReclaimSparesResourcesWithinNominal(t *testing.T) {
++	now := time.Now().Truncate(time.Second)
++	const gpu = corev1.ResourceName("example.com/gpu")
++	clusterQueue := func(name, gpus, cpus string) *utiltestingapi.ClusterQueueWrapper {
++		return utiltestingapi.MakeClusterQueue(name).Cohort("cohort").
++			ResourceGroup(*utiltestingapi.MakeFlavorQuotas("default").
++				Resource(gpu, gpus).
++				Resource(corev1.ResourceCPU, cpus).
++				Obj())
++	}
++	// B uses its own GPU and borrows a CPU. C borrows a GPU.
++	// The incoming workload needs the borrowed CPU and the borrowed GPU, both within the nominal quota of A.
++	cases := map[string]struct {
++		bGPUReservedAt time.Time
++		wantTargets    []string
++	}{
++		"the GPU workload of B is the oldest candidate": {
++			bGPUReservedAt: now.Add(-3 * time.Minute),
++			wantTargets:    []string{"b-cpu", "c-gpu"},
++		},
++		"the GPU workload of B is the newest candidate": {
++			bGPUReservedAt: now,
++			wantTargets:    []string{"b-cpu", "c-gpu"},
++		},
++	}
++	for name, tc := range cases {
++		t.Run(name, func(t *testing.T) {
++			ctx, log := utiltesting.ContextWithLog(t)
++			fixture := newStrategyFixture(ctx, t, log, strategyFixtureCfg{
++				now:     now,
++				flavors: []*kueue.ResourceFlavor{utiltestingapi.MakeResourceFlavor("default").Obj()},
++				clusterQueues: []*kueue.ClusterQueue{
++					clusterQueue("a", "1", "1").
++						Preemption(kueue.ClusterQueuePreemption{ReclaimWithinCohort: kueue.PreemptionPolicyAny}).Obj(),
++					clusterQueue("b", "1", "0").Obj(),
++					clusterQueue("c", "0", "0").Obj(),
++				},
++				admitted: []kueue.Workload{
++					*utiltestingapi.MakeWorkload("b-gpu", "").Request(gpu, "1").
++						SimpleReserveQuota("b", "default", tc.bGPUReservedAt).Obj(),
++					*utiltestingapi.MakeWorkload("b-cpu", "").Request(corev1.ResourceCPU, "1").
++						SimpleReserveQuota("b", "default", now.Add(-time.Minute)).Obj(),
++					*utiltestingapi.MakeWorkload("c-gpu", "").Request(gpu, "1").
++						SimpleReserveQuota("c", "default", now.Add(-2*time.Minute)).Obj(),
++				},
++				incoming: utiltestingapi.MakeWorkload("incoming", "").
++					Request(gpu, "1").Request(corev1.ResourceCPU, "1").Obj(),
++				targetCQ: "a",
++				assignment: flavorassigner.ResourceAssignment{
++					gpu:                &flavorassigner.FlavorAssignment{Name: "default", Mode: flavorassigner.Preempt},
++					corev1.ResourceCPU: &flavorassigner.FlavorAssignment{Name: "default", Mode: flavorassigner.Preempt},
++				},
++			})
++			strategies := classicalPreemptionStrategy(ctx, fixture.preemptor, fixture.pCtx)
++			var got []string
++			for _, target := range fixture.preemptor.GetTargetsWithStrategy(ctx, strategies) {
++				got = append(got, target.WorkloadInfo.Obj.Name)
++			}
++			slices.Sort(got)
++			if diff := cmp.Diff(tc.wantTargets, got); diff != "" {
++				t.Errorf("Unexpected targets (-want,+got):\n%s", diff)
++			}
++		})
++	}
++}
++
+ // TestPreemptionWithPodsQuota pins that target selection counts Pods when the
+ // ClusterQueue has quota for them: a 7-Pod workload needs both lower-priority
+ // workloads, and one victim alone is not enough.

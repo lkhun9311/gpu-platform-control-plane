@@ -1,0 +1,47 @@
+name: Reclaim oracle
+
+# This compiles Kueue's scheduler, so it runs only when the oracle or the deployed Kueue release changes.
+# The oracle's own fixtures and mutations run with every other Go test.
+on:
+  push:
+    paths:
+      - .github/workflows/reclaim-oracle.yml
+      - cmd/reclaimoracle/**
+      - internal/reclaimoracle/**
+      - hack/reclaim-oracle/**
+      - config/kueue-controller/RELEASE
+  pull_request:
+    paths:
+      - .github/workflows/reclaim-oracle.yml
+      - cmd/reclaimoracle/**
+      - internal/reclaimoracle/**
+      - hack/reclaim-oracle/**
+      - config/kueue-controller/RELEASE
+
+permissions: {}
+
+# A newer push to the same ref makes the older run's result moot, so it stops and frees the runner.
+concurrency:
+  group: reclaim-oracle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    permissions:
+      contents: read
+    name: Deployed Kueue against the oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Compare
+        run: make reclaim-oracle

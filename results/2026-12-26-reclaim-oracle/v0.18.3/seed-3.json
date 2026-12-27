@@ -1,0 +1,46 @@
+{
+  "kueue": "v0.18.3",
+  "seed": 3,
+  "clusters": 10000,
+  "solvable": 7387,
+  "evicting": 6891,
+  "classes": {
+    "agree": 8588,
+    "broken-rule": 9,
+    "costlier": 748,
+    "missed": 497,
+    "quota-blind": 158
+  },
+  "missedAboveNominal": 426,
+  "missedOnQuota": 456,
+  "rules": {
+    "nominal": 9
+  },
+  "groups": {
+    "nodes": {
+      "agree": 3249,
+      "broken-rule": 4,
+      "costlier": 250,
+      "missed": 252
+    },
+    "nodes, fair sharing": {
+      "agree": 1132,
+      "broken-rule": 2,
+      "costlier": 131,
+      "missed": 10
+    },
+    "quota": {
+      "agree": 3131,
+      "broken-rule": 2,
+      "costlier": 251,
+      "missed": 235,
+      "quota-blind": 122
+    },
+    "quota, fair sharing": {
+      "agree": 1076,
+      "broken-rule": 1,
+      "costlier": 116,
+      "quota-blind": 36
+    }
+  }
+}
