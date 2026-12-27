@@ -82,7 +82,7 @@ MUTANTS = [
     (EVID, PY, "a line cut short", '                    out.append("client-raw/out/%s: a line that is not whole" % os.path.basename(f))\n', ""),
     (EVID, PY, "no headers file", '            lacks.setdefault("<i>.hdr", []).append(i)\n            continue\n', "            continue\n"),
     (EVID, PY, "headers lost from a whole answer", 'if ended.get(i) == ["0"] and not codes:', "if False:"),
-    (EVID, PY, "no body of a served answer", 'if codes and codes[-1] == "200" and not', "if False and not"),
+    (EVID, PY, "no body of a served answer", '(size is None or size == 0 and ended.get(i) == ["0"])', '(size == 0 and ended.get(i) == ["0"])'),
     (EVID, PY, "no client files at all", '        out.append("client-raw/out: missing")\n', ""),
     (EVID, PY, "one snapshot of two", 'if cell in FIRST else None', "if False else None"),
     (EVID, PY, "the batch tables", 'if cell == "batch-kill" else {}', "if False else {}"),
