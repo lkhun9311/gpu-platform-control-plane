@@ -445,6 +445,14 @@ class Acted(CellCase):
         c.looks[40]["out"] = []
         self.says(c, "refuted", "not kept running")
 
+    def test_a_right_replica_that_was_taken_out_refutes_although_it_is_missing_from_every_look_after(self):
+        c = Cell("stale-acted")
+        c.contain[0].update(podUid="o", pod="right")
+        for o in c.looks:
+            if o["t"] > T0 + 3:
+                o["pods"] = [p for p in o["pods"] if p["uid"] != "o"]
+        self.says(c, "refuted", "other than the stray")
+
     def test_a_slow_removal_and_a_late_ready_refute(self):
         c = Cell("stale-acted")
         c.contain[0]["t"] = T0 + 8

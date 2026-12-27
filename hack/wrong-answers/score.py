@@ -349,6 +349,15 @@ def judge_wrong(c, answers):
     return refuted, {"requests": len(got), "answers": answered, "wrong": len(wrong), "unknown": len(unknown), "arms": arms, "marks": marks, "golden": probes}
 
 
+def took_another(c, uid):
+    """Whether the release step took out a replica that is not the stray one; without its record nothing is known, and that is said later."""
+    try:
+        did = read_rows(os.path.join(c["dir"], "contain.jsonl"))
+    except NoResult:
+        return False
+    return any(r["action"] == "removed" and r["podUid"] != uid for r in did)
+
+
 def judge_acted(c, answers):
     """The same fault with the release step acting on the check: from the first exposure to a service that is right again."""
     seen = observations(c)
@@ -357,8 +366,11 @@ def judge_acted(c, answers):
         raise NoResult("the controller never called the release Ready, so the check had nothing to say")
     end = t0 + cells.ACTED_S
     inside = between(seen, t0, end)
-    others_steady(c, inside)
     uid = need(c.get("stray_uid"), "the stray replica's UID")
+    # Read first, because a right replica that was taken out is missing from every look after it, which would pass for a cell gone wrong.
+    if took_another(c, uid):
+        return ["a replica other than the stray one was taken out"], {}
+    others_steady(c, inside)
     got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), t0, end), answers)
     wrong, unknown, answered = split(got, other_than(c))
     errors = len(got) - answered
@@ -379,13 +391,9 @@ def judge_acted(c, answers):
     removed = next((r["t"] for r in did if r["action"] == "removed" and r["podUid"] == uid), None)
     numbers["detected_s"] = round(max(mismatch["t"] - t0, 0), 1)
     refuted = []
-    if any(r["action"] == "removed" and r["podUid"] != uid for r in did):
-        refuted.append("a replica other than the stray one was taken out")
     if removed is None:
-        # A replica that was taken out in its place stays a refutation, whatever became of the stray.
-        if not refuted:
-            stray_held(c, inside)
-        return refuted + ["the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
+        stray_held(c, inside)
+        return ["the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
     # One sent after the removal is what the removal did not end, and not what called for it.
     if not any(r["sent"] < removed for r in wrong):
         raise NoResult("no client was seen to get a wrong answer between the release's Ready and the removal, so there was no exposure to end")
