@@ -141,6 +141,28 @@ window and reconcile again.
 `settle-after` is now only a scheduling delay, so the daily run seldom finds the mark short; it is no longer what stands
 in for a gateway's queue.
 
+### Settlement
+
+Added for issue #1149.
+A gap in the ledger never closes by itself, so without a decision its invoices would stay OPEN for good.
+The control API owns the decision, because it owns the gap and the audit log; billing owns what the decision does to an
+invoice.
+
+- `ingested_through` still stops at a settled gap.
+  `settled_through` and `settlements` are fields of their own, so a billing build that predates them keeps the invoice
+  OPEN and cannot take a decision for a proof.
+- Billing uses a gap decision only when `ingested_through` is short of the window's end and `settled_through` is not.
+- A decision on lines without an engine count names how many it covers.
+  Billing alone counts them, so the rule for which lines those are is not repeated in the control API, and the ledger is
+  append-only, so the same number means the same requests.
+- The adjustment is in USD.
+  Tokens would need a model to be priced by, which a gap does not name, and a decision that cannot be changed must not
+  depend on a price table listing one.
+- The decisions are written in the transaction that finalizes the invoice.
+  A run killed before that commit leaves an OPEN invoice with none of them, and the next run reads them again.
+- Triggers tie the states to the evidence: a final invoice is SETTLED exactly when it holds a settlement, and a final one
+  takes no more.
+
 ### Accuracy
 
 The gateway records how its meter knew each row's tokens (`engine_final`, `engine_partial`, `estimated`, `unknown`), and
@@ -155,7 +177,7 @@ The rule follows `docs/superpowers/specs/2026-12-10-usage-invoice-reconciliation
 | `engine_partial` | at the price, a lower bound of what was served | yes, and `byAccuracy` shows how much of it is a lower bound |
 | refused, any accuracy | zero | yes |
 | `unknown` on a failed request | zero: the response carried nothing the meter could read | yes, and `byAccuracy` counts it |
-| `estimated`, `unknown` on any other outcome, or none sent | zero | **no**: the invoice stays OPEN, recorded INCOMPLETE with the count |
+| `estimated`, `unknown` on any other outcome, or none sent | zero | **no**, unless settled: the invoice stays OPEN, recorded INCOMPLETE with the count |
 
 A zero for a request that was served with no count is a plausible wrong number, and once final it could not be
 corrected, so those rows keep the invoice provisional rather than being finalized as free.
@@ -452,15 +474,19 @@ Each break was applied to the committed code, the whole suite run, and the file 
 - A replaced ledger file (a new volume) starts with no floor, and its process may stamp records with a clock behind the
   old mark, so the control API drops the source's mark when it meets the new file and waits for that file's own.
   A file replaced again before it gave a mark leaves a gap from the beginning of time, so every window rated after that
-  needs an operator.
+  needs an administrator's settlement.
+- A settlement cannot be corrected, so a wrong amount is final with its invoice, and one that takes the total below zero
+  leaves the invoice OPEN for good.
+- The control API does not know which invoices are final, so it stores a decision for a finalized window, which billing
+  then never applies.
 - A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process
   restarts, and records a previous process left hold back any watermark until they are written, so a damaged or
   backlogged spool keeps every invoice after it OPEN.
   That is the intended failure, but nothing alerts on a watermark that stopped moving yet.
 - A gateway older than the watermark sends none, so its control API mark never moves and every invoice stays OPEN until
   the gateway is upgraded; the control API and gateway must be rolled out together.
-- An invoice holding a line with no engine count stays OPEN for good: the ledger row will not change, so re-rating
-  writes the same line, and there is no operator path yet to resolve one (write the line off, or bill an estimate).
+- An invoice holding a line with no engine count stays OPEN until an administrator settles it ("Settlement" above): the
+  ledger row will not change, so re-rating writes the same line.
   A line written before billing stored accuracy has none and keeps its open invoice OPEN the same way; deleting the
   open invoice's lines lets the next run rate them again with their accuracy.
 - A failed request with `unknown` accuracy is finalized as a zero line.

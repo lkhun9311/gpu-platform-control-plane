@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.billing.web
 
 import io.github.lkhun9311.gpuaas.billing.fx.FxRates
 import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
+import io.github.lkhun9311.gpuaas.billing.rating.GapRef
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import java.time.Instant
 import java.time.format.DateTimeParseException
@@ -31,6 +32,20 @@ data class InvoiceView(
     val vatIncluded: Boolean = false,
     val byModel: List<ModelView>,
     val byAccuracy: List<AccuracyView>,
+    val settlements: List<SettlementView>,
+)
+
+/**
+ * A decision a SETTLED invoice relies on, on a gap in the ledger or on requests without an engine count.
+ * Its adjustment is part of amountUsdExact and of no line, so amountUsdExact is the sum of byModel and of these.
+ */
+data class SettlementView(
+    val id: Long,
+    val gap: GapRef?,
+    val uncountedRequests: Long?,
+    val adjustmentUsd: String,
+    val reason: String,
+    val settledAt: String,
 )
 
 data class FxView(val rateDate: String, val version: Int, val krwPerUsd: String, val source: String, val sourceDate: String)
@@ -84,6 +99,9 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             },
             byAccuracy = store.accuracySubtotals(key).map {
                 AccuracyView(it.accuracy, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
+            },
+            settlements = store.settlements(key).map {
+                SettlementView(it.id, it.gap, it.uncountedRequests, it.adjustmentUsd.toPlainString(), it.reason, it.settledAt.toString())
             },
         )
     }

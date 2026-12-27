@@ -2,14 +2,17 @@ package io.github.lkhun9311.gpuaas.billing.controlapi
 
 import com.google.protobuf.Timestamp
 import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
+import io.github.lkhun9311.gpuaas.billing.rating.GapRef
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
+import io.github.lkhun9311.gpuaas.billing.rating.Settlement
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.GetTenantUsageRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamPosition
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamUsageRecordsRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageSettlement
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Window
 import io.grpc.Channel
 import io.grpc.ClientInterceptors
@@ -21,6 +24,7 @@ import io.grpc.Metadata
 import io.grpc.TlsChannelCredentials
 import io.grpc.stub.MetadataUtils
 import java.io.File
+import java.math.BigDecimal
 import java.security.cert.CertificateFactory
 import java.time.Instant
 import java.util.Base64
@@ -77,8 +81,14 @@ data class RowPosition(val endedAt: Instant, val entryId: String)
  * The ledger's totals for a window and the control API's completeness mark.
  *
  * @param ingestedThrough rows that ended before this are all in the ledger; null when the control API cannot say
+ * @param settledThrough the same time if the gaps that [settlements] name are accepted, which proves nothing about them
  */
-data class MeteredTotals(val totals: UsageTotals, val ingestedThrough: Instant?)
+data class MeteredTotals(
+    val totals: UsageTotals,
+    val ingestedThrough: Instant?,
+    val settledThrough: Instant? = null,
+    val settlements: List<Settlement> = emptyList(),
+)
 
 /** An open StreamUsageRecords call; closing it cancels the call, so an abandoned read stops the server's paging. */
 class RowStream internal constructor(private val context: Context.CancellableContext, private val rows: Iterator<UsageRecord>) :
@@ -125,6 +135,8 @@ class ControlApiUsage(private val channel: ManagedChannel, private val props: Bi
         return MeteredTotals(
             UsageTotals(u.requests, u.inputTokens, u.outputTokens),
             if (u.hasIngestedThrough()) u.ingestedThrough.toInstant() else null,
+            if (u.hasSettledThrough()) u.settledThrough.toInstant() else null,
+            u.settlementsList.map { it.toSettlement() },
         )
     }
 
@@ -158,6 +170,20 @@ class ControlApiUsage(private val channel: ManagedChannel, private val props: Bi
 private fun Instant.toTimestamp(): Timestamp = Timestamp.newBuilder().setSeconds(epochSecond).setNanos(nano).build()
 
 private fun Timestamp.toInstant(): Instant = Instant.ofEpochSecond(seconds, nanos.toLong())
+
+private fun UsageSettlement.toSettlement(): Settlement {
+    // A unit or a subject this build does not know would be read as dollars, or as nothing at all.
+    check(unit == "USD") { "settlement $id is in $unit, which billing cannot apply" }
+    check(hasGap() || hasUncountedRequests()) { "settlement $id is about something this build of billing does not know" }
+    return Settlement(
+        id = id,
+        gap = if (hasGap()) GapRef(gap.source, gap.key) else null,
+        uncountedRequests = if (hasUncountedRequests()) uncountedRequests else null,
+        adjustmentUsd = BigDecimal(adjustment),
+        reason = reason,
+        settledAt = settledAt.toInstant(),
+    )
+}
 
 private fun UsageRecord.toRow() = MeteredRow(
     entryId = entryId,

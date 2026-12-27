@@ -14,7 +14,7 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | Restartable gRPC reader over `StreamUsageRecords`, cursor in the step ExecutionContext and sent back as the stream's `after` | `batch/UsageRowReader.kt` |
 | Exact money: BigDecimal only, one rounding rule | `rating/Money.kt` |
 | Idempotent invoice lines keyed by (tenant, window, entry id) | `persistence/BillingJdbc.kt`, `V1__billing.sql` |
-| Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count | `RateUsageJobConfig.reconcileInvoice` |
+| Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count; SETTLED when an administrator's decision covers both | `RateUsageJobConfig.reconcileInvoice` |
 | Read-only REST `GET /invoices/{tenant}?window=<from>/<to>`, HTTP Basic | `web/` |
 | Instance-time cost of paid GPU sessions from recorded Spot price history | `infracost/InstanceTime.kt`, `infracost/aws/SessionEvidence.kt` |
 | Allocation of a shared GPU's cost by reserved GPU-seconds | `infracost/Allocation.kt` |
@@ -49,7 +49,7 @@ API that accepts passwords; a password beside a token file is refused.
   After a MISMATCH or an INCOMPLETE ledger they re-rate the whole window, and the upsert writes each line once.
   After a runner died between finalizing and recording COMPLETED, the released execution's restart finds the invoice
   final at the same price version and completes without touching it.
-- **Finality.** An invoice is final only when RECONCILED and every figure is pinned; Postgres triggers then refuse any
+- **Finality.** An invoice is final only when RECONCILED or SETTLED and every figure is pinned; Postgres triggers then refuse any
   change to it or its lines.
   A line cannot move from one invoice to another.
   Two invoices of one tenant may not overlap in time (an exclusion constraint).
@@ -58,10 +58,19 @@ API that accepts passwords; a password beside a token file is refused.
   show it was whole.
   `ingested_through` is the gateways' own watermark, so a record still queued in a gateway when the control API read it
   holds it below that record's end.
+- **Settlement.** A window the ledger cannot prove is finalized only by decisions an administrator made at the control API
+  (`services/control-api/README.md`, "Settling usage the ledger cannot establish").
+  Its state is SETTLED and never RECONCILED, and a window that needed no decision is never SETTLED; Postgres refuses either.
+  `settlements` in the invoice response names each decision, its reason and its adjustment, which is a line of its own:
+  `amountUsdExact` is the rated lines plus the adjustments, and no rated line changes.
+  A decision on lines without an engine count is used only while billing counts exactly that many.
+  Decisions that take the total below zero are refused and the invoice stays OPEN, because billing makes no refund.
+  A decision made after the invoice is final is never applied.
+  The daily run picks a decision up within `BILLING_RUN_RETRY_OPEN_FOR`; an older window needs `--from` and `--to`.
 - **Accuracy.** Every line keeps the gateway's accuracy for its row.
   An `engine_partial` line is priced as the lower bound it is, and a failed request the meter could not read is a zero
   line; both may be finalized, and `byAccuracy` in the invoice response shows them.
-  A line with no engine count on a served request (`estimated`, `unknown`, or no accuracy sent) keeps the invoice OPEN.
+  A line with no engine count on a served request (`estimated`, `unknown`, or no accuracy sent) keeps the invoice OPEN until it is settled.
 - **Account.** Billing's token is bound to `USAGE_READER` at the control API, which reads every tenant's usage and
   nothing else.
 - **No live calls.** Rating fetches no exchange rate and calls no AWS API; both are read from stored records.
@@ -87,7 +96,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-72 tests: `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+79 tests: `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (7), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

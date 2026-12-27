@@ -82,6 +82,9 @@ class LedgerIncompleteException(message: String) : RuntimeException(message)
 /** Some lines carry a zero the ledger does not establish, so the invoice stays open. */
 class UncountedUsageException(message: String) : RuntimeException(message)
 
+/** The decisions made for the window cannot be applied to it, so the invoice stays open. */
+class SettlementRefusedException(message: String) : RuntimeException(message)
+
 /**
  * rateUsageJob: open the invoice, rate the window's rows into lines, reconcile the lines with the ledger's totals.
  *
@@ -90,8 +93,8 @@ class UncountedUsageException(message: String) : RuntimeException(message)
  * - after FAILED in the rate step, it restarts that step from the cursor of its last committed chunk;
  * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, lines with no engine count, or no exchange
  *   rate), it re-rates the whole window, because a late row is the likeliest cause and only a fresh read can add it;
- *   the upsert makes the re-rating write each line once, so lines with no engine count keep the invoice open until an
- *   operator resolves them;
+ *   the upsert makes the re-rating write each line once, so lines with no engine count, and a gap in the ledger, keep
+ *   the invoice open until an administrator settles them at the control API;
  * - after a runner died between finalizing the invoice and recording COMPLETED, the released execution's restart finds
  *   the invoice final at the same price version and ends COMPLETED without touching it.
  */
@@ -213,7 +216,13 @@ class RateUsageJobConfig(
             val billed = store.billedTotals(key)
             val answer = usage.totals(key)
             val metered = answer.totals
-            val incomplete = when (val through = answer.ingestedThrough) {
+            // A gap decision counts only for a window the ledger does not prove, so a proven one is never SETTLED by it.
+            val gapDecisions = if (reaches(answer.ingestedThrough, key) || !reaches(answer.settledThrough, key)) {
+                emptyList()
+            } else {
+                answer.settlements.filter { it.gap != null }
+            }
+            val incomplete = if (gapDecisions.isNotEmpty()) null else when (val through = answer.ingestedThrough) {
                 null -> "the control API reports no ingested-through time, so its ledger may lack rows of any age"
                 else -> if (through.isBefore(key.to)) "the control API's ledger is complete only through $through, before the window's end ${key.to}" else null
             }
@@ -228,7 +237,9 @@ class RateUsageJobConfig(
                 throw LedgerIncompleteException("invoice $key left open: $incomplete")
             }
             val uncounted = store.linesNeedingAnEngineCount(key)
-            if (uncounted > 0) {
+            // Only a decision on exactly this many lines: the ledger is append-only, so the same number is the same requests.
+            val lineDecision = answer.settlements.firstOrNull { uncounted > 0 && it.uncountedRequests == uncounted }
+            if (uncounted > 0 && lineDecision == null) {
                 // Rated at zero, these lines would make a final invoice that reads as exact while it bills nothing for
                 // requests that were served; it stays OPEN, recorded as INCOMPLETE, until the rows are resolved.
                 val reason = "$uncounted lines carry no engine token count (estimated, unknown on a served request, or no " +
@@ -239,28 +250,42 @@ class RateUsageJobConfig(
                 }
                 throw UncountedUsageException("invoice $key left open: $reason")
             }
-            val outcome = reconcile(billed, metered)
+            val decisions = gapDecisions + listOfNotNull(lineDecision)
+            val adjustment = decisions.sumOf { it.adjustmentUsd }
+            val matched = reconcile(billed, metered)
+            if (matched == ReconcileStatus.RECONCILED && (store.exactAmount(key) + adjustment).signum() < 0) {
+                val reason = "settlements ${decisions.map { it.id }} add $adjustment USD, which takes the rated lines below zero, and billing makes no refund"
+                TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.lockReconciled(key, params.priceVersion, billed)
+                    store.recordIncomplete(key, billed, metered, reason)
+                    store.setStatus(key, ReconcileStatus.OPEN)
+                }
+                throw SettlementRefusedException("invoice $key left open: $reason")
+            }
+            val outcome = if (matched == ReconcileStatus.RECONCILED && decisions.isNotEmpty()) ReconcileStatus.SETTLED else matched
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.
             TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
                 // A comparison another run has overtaken says nothing about the invoice as it is now, so it is not recorded.
                 store.lockReconciled(key, params.priceVersion, billed)
-                store.recordReconciliation(key, outcome, billed, metered)
-                store.setStatus(key, outcome)
+                val relied = if (outcome == ReconcileStatus.SETTLED) "settled by decisions ${decisions.map { it.id }}" else null
+                store.recordReconciliation(key, outcome, billed, metered, relied)
+                // SETTLED is written only with the decisions themselves, when the invoice becomes final below.
+                store.setStatus(key, if (outcome == ReconcileStatus.SETTLED) ReconcileStatus.OPEN else outcome)
             }
             if (outcome == ReconcileStatus.MISMATCH) {
                 throw InvoiceMismatchException(key, billed, metered)
             }
             // Checked again, because the lock above ended with its own transaction.
             store.lockReconciled(key, params.priceVersion, billed)
-            val exact = store.exactAmount(key)
+            val exact = store.exactAmount(key) + adjustment
             val payable = Money.payable(exact)
             val date = Krw.rateDateFor(key.to)
             val rate = fx.latestOnOrBefore(date) ?: throw NoFxRateException("no USD/KRW rate stored on or before $date")
             if (Duration.between(rate.rateDate.atStartOfDay(), date.atStartOfDay()) > props.fx.maxRateAge) {
                 throw NoFxRateException("the latest USD/KRW rate on or before $date is from ${rate.rateDate}, older than ${props.fx.maxRateAge}")
             }
-            store.finalize(key, billed, exact, payable, rate.id, Krw.display(payable, rate))
+            store.finalize(key, billed, exact, payable, rate.id, Krw.display(payable, rate), decisions)
             RepeatStatus.FINISHED
         }, tx)
         .build()
@@ -269,5 +294,7 @@ class RateUsageJobConfig(
         const val JOB = "rateUsageJob"
         const val ALREADY_FINAL = "ALREADY_FINAL"
         val MAX_WINDOW: Duration = Duration.ofDays(31)
+
+        private fun reaches(through: Instant?, key: InvoiceKey) = through != null && !through.isBefore(key.to)
     }
 }
