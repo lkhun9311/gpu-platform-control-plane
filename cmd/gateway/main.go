@@ -184,7 +184,8 @@ func main() {
 		// endpointPickerCAFile is empty by default, because the pickers rendered today sign their own certificates.
 		endpointPickerCAFile string
 		// engineTLSDir is empty by default, and empty refuses every request to an engine that requires mutual TLS.
-		engineTLSDir string
+		engineTLSDir        string
+		retireLeftEndpoints bool
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -340,6 +341,9 @@ func main() {
 	flag.StringVar(&engineTLSDir, "engine-tls-dir", "",
 		"directory with tls.crt, tls.key and ca.crt, the client certificate for engines whose InferenceDeployment sets engineTransport MTLS "+
 			"(config/gateway-engine-mtls mounts it). Read again as it is renewed. Empty answers requests to such engines 503 engine_tls_not_configured.")
+	flag.BoolVar(&retireLeftEndpoints, "retire-left-endpoints", false,
+		"open new connections once an engine has left its Service, because an open one stays with it and steady traffic never lets it end. "+
+			"It covers engines without mutual TLS. Off keeps every pooled connection until it has been idle for 4s.")
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
@@ -453,6 +457,12 @@ func main() {
 		TrustClientTraceContext: trustClientTraceContext,
 	}
 	s.UseEngineTLS(engineTLS)
+	if retireLeftEndpoints {
+		if err := s.RetireLeftEndpoints(ctx, ca); err != nil {
+			log.Error(err, "retire connections to engines that left")
+			os.Exit(1)
+		}
+	}
 	if err := s.SetRoutingConfig(routing); err != nil {
 		log.Error(err, "configure routing")
 		os.Exit(1)
