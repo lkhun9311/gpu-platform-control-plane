@@ -499,6 +499,26 @@ class Acted(CellCase):
             c.contain = left
             self.says(c, "no result", "left no word")
 
+    def test_a_right_replica_named_beside_the_stray_refutes(self):
+        both = [{"pod": "o", "matches": False}, {"pod": "wrong-stray", "matches": False}]
+        for at in (0, 1):
+            with self.subTest(at=at):
+                c = Cell("stale-acted")
+                c.stream.insert(at, message(T0 + 2 + at, "SERVED_MISMATCH", both if at else both[:1]))
+                self.says(c, "refuted", "also named a replica")
+        c = stays(Cell("stale-acted"))
+        c.stream = [message(T0 + 2, "SERVED_MISMATCH", both)]
+        c.contain = [{**r, "action": "moved"} for r in c.contain]
+        self.says(c, "refuted", "also named a replica")
+
+    def test_a_replica_that_was_leaving_may_be_named_beside_the_stray_before_its_removal(self):
+        c = Cell("stale-acted")
+        c.stream[0] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "e", "matches": False}, {"pod": "wrong-stray", "matches": False}])
+        for o in c.looks:
+            if T0 <= o["t"] <= T0 + 4:
+                o["pods"].append(pod("e", deleting=True, deleted_at=T0 - 1, ready=False, behind=False))
+        self.says(c, "holds")
+
     def test_a_wrong_answer_sent_only_after_the_removal_is_no_exposure(self):
         c = Cell("stale-acted")
         for q in c.client:
@@ -785,9 +805,17 @@ class Cut(CellCase):
         c = Cell("cut")
         c.long[0].update(done=True, finish="length", usage=3000, ended=T0 + 9)
         self.says(c, "refuted", "told to its client as finished")
-        c = Cell("cut")
-        c.long[0].update(done=True, finish="length", usage=3000, ended=T0 + 0.1)
-        self.assertEqual(self.says(c, "holds")["numbers"]["cut"], 2)
+
+    def test_a_whole_stream_from_between_the_removal_and_the_first_cut_is_no_result(self):
+        # The client's clock may be 0.3 s off, so one that ended just before the removal may have ended after it.
+        for ended, want in ((T0 + 0.1, "no result"), (T0 - 0.2, "no result"), (T0 - 1, "holds")):
+            with self.subTest(ended=ended):
+                c = Cell("cut")
+                c.long[0].update(done=True, finish="length", usage=3000, ended=ended)
+                self.assertEqual(self.says(c, want)["numbers"].get("cut"), 2 if want == "holds" else None)
+        c.long[0]["ended"] = T0 + 0.1
+        c.long[1]["done"] = True
+        self.says(c, "refuted", "told to its client as finished")
 
     def test_only_the_text_before_the_end_tells_which_replica_gave_it(self):
         for over in ({"headed": T0 + 1}, {"head": "o"}):
