@@ -1,0 +1,10 @@
+# The collector mounts the node's log directory, which only the privileged level allows; audit and warn stay strict, so
+# anything else added here that asks for more is seen.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: incident-logs
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

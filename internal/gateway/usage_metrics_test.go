@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
@@ -40,4 +41,18 @@ func TestUsageRecordsLostSeriesName(t *testing.T) {
 		return
 	}
 	t.Fatalf("%s is not served by the metrics registry", name)
+}
+
+// GatewayUsageNotCollected fires on a series that stays at zero, so a gateway that keeps no ledger must have no series.
+func TestUsageExportReadsIsAbsentWithoutALedger(t *testing.T) {
+	prev := activeUsage.Load()
+	defer activeUsage.Store(prev)
+	usageExportReads.Reset()
+	if n := testutil.CollectAndCount(usageExportReads); n != 0 {
+		t.Fatalf("%d series before the ledger is on, want none", n)
+	}
+	(&Server{}).RecordUsage(nil)
+	if n := testutil.CollectAndCount(usageExportReads); n != 1 {
+		t.Fatalf("%d series once the ledger is on, want 1 at zero so that a missing reader alerts", n)
+	}
 }
