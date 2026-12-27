@@ -148,8 +148,8 @@ class Cell:
                 continue
             # A request that was refused or lost its connection has no end of a stream, and the sender then writes only when it returned.
             at = r.get("endUnixNanos") or r.get("returnedUnixNanos")
-            ended = at / 1e9 if at else None
-            (cut if http == "200" else refused).append(ended)
+            sent = analysis.nanos(r, "sendNanos")
+            (cut if http == "200" else refused).append((None if sent is None else (r["replayOriginUnixNanos"] + sent) / 1e9, at / 1e9 if at else None))
         return n, missed, cut, refused, given_up
 
     def added_start(self):
@@ -274,8 +274,11 @@ def score_cell(d, plan):
     out["removed_s"] = round(min(removed) - c.burst, 1)
     out["removed_in_burst"] = min(removed) < c.burst_end
     # One whose end nobody recorded is counted, since it cannot be shown to have come before.
-    after = [t for t in cut + refused if t is None or t >= min(removed) - phases.STAMP_S]
-    out["broken_after_removal"] = len(after)
+    # One sent when the removed engine was already gone could not reach it, so what broke it was something else.
+    gone = next(q["gone"] for q in c.pods.values() if q["deleted"])
+    after = [sent for sent, ended in cut + refused if ended is None or ended >= min(removed) - phases.STAMP_S]
+    late = sum(sent is not None and sent > gone + phases.STAMP_S for sent in after)
+    out["broken_after_removal"], out["broken_once_gone"] = len(after) - late, late
     out["undecided_after_removal"] = sum(first <= min(removed) <= until for first, until in given_up)
     out["served_by_added"] = round(sum(v for p, v in c.shares().items() if p in c.added), 3)
     # An engine under overload that does not answer the controller in time holds the replicas, which would be a cause of lateness of its own.

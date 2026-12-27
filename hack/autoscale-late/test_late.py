@@ -572,7 +572,10 @@ class OneCell(unittest.TestCase):
         s = self.cell("r1-short-queue", lose(100))
         self.assertEqual((s["refused"], s["broken_after_removal"]), (1, 0))
         s = self.cell("r2-short-queue", lose(210))
-        self.assertEqual((s["refused"], s["broken_after_removal"]), (1, 1))
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["broken_once_gone"]), (1, 1, 0))
+        # Sent when the removed engine had been gone for eight seconds, so nothing of it was left to refuse.
+        s = self.cell("r3-short-queue", lose(210), removed_s=140)
+        self.assertEqual((s["refused"], s["broken_after_removal"], s["broken_once_gone"]), (1, 0, 1))
 
     def test_an_engine_taken_away_during_the_burst_is_named(self):
         self.assertTrue(self.cell("r1-long-queue", removed_s=300)["removed_in_burst"])
