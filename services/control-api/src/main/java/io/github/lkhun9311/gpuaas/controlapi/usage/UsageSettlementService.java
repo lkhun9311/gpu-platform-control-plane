@@ -1,7 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
-import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
@@ -33,15 +32,15 @@ public class UsageSettlementService implements SettleUsageUseCase {
     private final IngestMarks marks;
     private final Settlements settlements;
     private final AuditLog audit;
-    private final List<String> sources;
+    private final UsageSources sources;
 
     public UsageSettlementService(TenantService tenants, IngestMarks marks, Settlements settlements, AuditLog audit,
-            ControlApiProperties props) {
+            UsageSources sources) {
         this.tenants = tenants;
         this.marks = marks;
         this.settlements = settlements;
         this.audit = audit;
-        this.sources = props.usage().sourceNames();
+        this.sources = sources;
     }
 
     @Override
@@ -73,13 +72,13 @@ public class UsageSettlementService implements SettleUsageUseCase {
     public List<UsageGap> gaps(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
         UsageWindow w = UsageWindow.of(from, to);
-        return marks.gaps(sources, w.from(), w.to());
+        return marks.gaps(sources.known(), w.from(), w.to());
     }
 
     private void requireSettleable(Decision d, UsageWindow window) {
-        // A gap of a source no longer configured holds no window, so a decision on it would never be used.
-        UsageGap gap = marks.gap(d.source(), d.gapKey()).filter(g -> sources.contains(g.source()))
-                .orElseThrow(() -> new NotFoundException("no configured source has this gap"));
+        // A gap of a source this service was never told to read holds no window, so a decision on it would never be used.
+        UsageGap gap = marks.gap(d.source(), d.gapKey()).filter(g -> sources.known().contains(g.source()))
+                .orElseThrow(() -> new NotFoundException("no usage source has this gap"));
         if (gap.to() == null) {
             throw new SettlementConflictException("the gap has no end yet, so what it covers is not known");
         }

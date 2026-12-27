@@ -65,6 +65,8 @@ class UsageSettlementTest : PostgresTest() {
 
     @BeforeEach
     fun seed() {
+        // The suite shares one database, and a source another test met would hold every window here.
+        jdbc.sql("DELETE FROM usage_sources WHERE source <> ?").param(SOURCE).update()
         for (t in listOf("team-a", "team-b")) {
             if (tenants.find(t).isEmpty) {
                 tx.executeWithoutResult { tenants.create(Caller("root", null, Role.ADMIN, null), t, t) }
@@ -260,9 +262,9 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(settle(body("gapKey" to next)).status).isEqualTo(400)
         assertThat(settle(body("gapKey" to "no-such-gap")).status).isEqualTo(404)
         assertThat(settle(body("gapKey" to open), tenant = "no-such-tenant").status).isEqualTo(404)
-        // A gap of a gateway that is not configured holds no window, so a decision on it would never be used.
-        marks.recordGap("retired-gw", "gap:retired-$from", from, to, null, "old")
-        assertThat(settle(body("source" to "retired-gw", "gapKey" to "gap:retired-$from")).status).isEqualTo(404)
+        // A gap of a gateway nobody told this service to read holds no window, so a decision on it would never be used.
+        marks.recordGap("unknown-gw", "gap:unknown-$from", from, to, null, "old")
+        assertThat(settle(body("source" to "unknown-gw", "gapKey" to "gap:unknown-$from")).status).isEqualTo(404)
         assertThat(marked().settlementsList).isEmpty()
     }
 

@@ -38,10 +38,12 @@ public class UsagePuller {
 
     private final UsagePageAppender appender;
     private final IngestMarks marks;
+    private final UsageSources sources;
 
-    public UsagePuller(ControlApiProperties props, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks,
+    public UsagePuller(ControlApiProperties props, UsageSources sources, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks,
             UsagePageAppender appender) {
         this.props = props;
+        this.sources = sources;
         this.gateway = gateway;
         this.ledger = ledger;
         this.marks = marks;
@@ -50,7 +52,7 @@ public class UsagePuller {
 
     @Scheduled(fixedDelayString = "${control-api.usage.pull-interval}")
     public void pullAll() {
-        for (ControlApiProperties.Source s : props.usage().sources()) {
+        for (ControlApiProperties.Source s : sources.toPull()) {
             try {
                 pull(s);
             } catch (RuntimeException e) {

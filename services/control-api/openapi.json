@@ -315,6 +315,18 @@
         },
         "type" : "object"
       },
+      "Retirement" : {
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          },
+          "stoppedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Settlement" : {
         "properties" : {
           "adjustment" : {
@@ -476,6 +488,28 @@
             "type" : "string"
           },
           "to" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "UsageSource" : {
+        "properties" : {
+          "caughtUp" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "configured" : {
+            "type" : "boolean"
+          },
+          "holdsInvoices" : {
+            "type" : "boolean"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "stoppedAt" : {
             "format" : "date-time",
             "type" : "string"
           }
@@ -1001,6 +1035,27 @@
         "tags" : [ "usage-controller" ]
       }
     },
+    "/api/v1/usage/sources" : {
+      "get" : {
+        "operationId" : "sources",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/UsageSource"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "usage-controller" ]
+      }
+    },
     "/api/v1/usage/sources/{source}/pull" : {
       "post" : {
         "operationId" : "pull",
@@ -1018,6 +1073,42 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/Pass"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "usage-controller" ]
+      }
+    },
+    "/api/v1/usage/sources/{source}/retire" : {
+      "post" : {
+        "operationId" : "retire",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "source",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Retirement"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UsageSource"
                 }
               }
             },

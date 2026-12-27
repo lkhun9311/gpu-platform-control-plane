@@ -766,8 +766,8 @@ class UsageLedgerTest extends PostgresTest {
         gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
-                new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, client, ledger, marks, appender);
+                new ControlApiProperties.Usage(List.of(), List.of(), Duration.ofHours(1), pageSize));
+        return new UsagePuller(props, null, client, ledger, marks, appender);
     }
 
     /**

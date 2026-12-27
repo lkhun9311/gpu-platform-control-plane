@@ -59,7 +59,7 @@ public class JdbcRequestUsage implements RequestUsageQuery {
     private Set<String> known() {
         Set<String> names = new LinkedHashSet<>();
         props.usage().sources().forEach(s -> names.add(s.name()));
-        names.addAll(jdbc.sql("SELECT source FROM ingest_cursors UNION SELECT source FROM ingest_gaps ORDER BY source")
+        names.addAll(jdbc.sql("SELECT source FROM ingest_cursors UNION SELECT source FROM ingest_gaps UNION SELECT source FROM usage_sources ORDER BY source")
                 .query(String.class).list());
         return names;
     }
