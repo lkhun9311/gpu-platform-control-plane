@@ -59,7 +59,7 @@ class SummarizeRepsTest(unittest.TestCase):
             run(base, "full", full())
             run(base, "cuts-01", {c: "PASS" for c in CUTS})
         rc, s = self.summarize(build, 2)
-        self.assertEqual((rc, s["verdict"]), (1, "FAIL"))
+        self.assertEqual((rc, s["verdict"]), (3, "NO_RESULT"))
         self.assertIn("cuts-02", " ".join(s["problems"]))
 
     def test_a_missing_full_run_is_not_a_pass(self):
@@ -67,15 +67,15 @@ class SummarizeRepsTest(unittest.TestCase):
             for i in (1, 2):
                 run(base, "cuts-%02d" % i, {c: "PASS" for c in CUTS})
         rc, s = self.summarize(build, 2)
-        self.assertEqual((rc, s["verdict"]), (1, "FAIL"))
+        self.assertEqual((rc, s["verdict"]), (3, "NO_RESULT"))
 
-    def test_one_harness_error_among_passes_fails_the_set(self):
+    def test_one_harness_error_among_passes_makes_the_set_no_result(self):
         def build(base):
             run(base, "full", full())
             run(base, "cuts-01", {"engine-cut": "PASS", "client-cancel": "HARNESS_ERROR"})
             run(base, "cuts-02", {c: "PASS" for c in CUTS})
         rc, s = self.summarize(build, 2)
-        self.assertEqual((rc, s["verdict"]), (1, "FAIL"))
+        self.assertEqual((rc, s["verdict"]), (3, "NO_RESULT"))
         self.assertEqual(s["cells"]["client-cancel"], {"runs": 3, "PASS": 2, "HARNESS_ERROR": 1, "cut_streams": 16})
 
     def test_a_repetition_missing_a_cut_cell_is_not_a_pass(self):
@@ -83,12 +83,12 @@ class SummarizeRepsTest(unittest.TestCase):
             run(base, "full", full())
             run(base, "cuts-01", {"engine-cut": "PASS"})
         rc, s = self.summarize(build, 1)
-        self.assertEqual((rc, s["verdict"]), (1, "FAIL"))
+        self.assertEqual((rc, s["verdict"]), (3, "NO_RESULT"))
         self.assertIn("client-cancel", " ".join(s["problems"]))
 
-    def test_a_run_whose_cell_verdict_is_missing_or_not_pass_fails_the_set(self):
+    def test_a_run_whose_cell_verdict_is_missing_or_not_pass_is_not_a_pass(self):
         # verdict.json alone says PASS; the cell's own record is what the claim rests on.
-        for damage in ("missing", "FAIL"):
+        for damage, want in (("missing", (3, "NO_RESULT")), ("FAIL", (1, "FAIL"))):
             def build(base, damage=damage):
                 run(base, "full", full())
                 run(base, "cuts-01", {c: "PASS" for c in CUTS})
@@ -98,7 +98,7 @@ class SummarizeRepsTest(unittest.TestCase):
                 else:
                     json.dump({"verdict": "FAIL", "checks": {}}, open(f, "w"))
             rc, s = self.summarize(build, 1)
-            self.assertEqual((rc, s["verdict"]), (1, "FAIL"), damage)
+            self.assertEqual((rc, s["verdict"]), want, damage)
             self.assertIn("cuts-01: engine-cut", " ".join(s["problems"]), damage)
 
 

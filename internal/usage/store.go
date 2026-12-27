@@ -37,6 +37,7 @@ const (
 	// OutcomeCutShort is a response that started and ended before its upstream finished it.
 	OutcomeCutShort = "cut_short"
 	// OutcomeIncomplete is a stream that ended with a success status but without [DONE] or a finish_reason.
+	// It is also a response the engine aborted: it ends as a finished one does, with finish_reason "abort", and is not whole.
 	// The HTTP status went out before the first token, so it cannot say whether the engine finished.
 	OutcomeIncomplete = "incomplete"
 	// OutcomeRefused is a request the gateway answered itself without handing it to a backend.

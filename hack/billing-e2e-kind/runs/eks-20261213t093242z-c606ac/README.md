@@ -28,7 +28,8 @@ The set is `FAIL`.
 Every other cell passed once.
 
 Issue #933 reads the saved client responses of those four as streams the fault did cut, which vLLM closed with an error frame or `finish_reason: "abort"` and then `[DONE]`, and asks for the scorer to classify a stream by those frames.
-This archive is committed as the run scored it, and is not rescored here.
+This archive is committed as the run scored it.
+[rescored-2026-12-26](rescored-2026-12-26/README.md) scores the same files again: the fault cut all four, and all 21 repetitions pass.
 
 ## Provenance
 

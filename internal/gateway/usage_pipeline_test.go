@@ -266,6 +266,21 @@ var _ = Describe("the usage ledger", func() {
 		Expect(got.Completed).To(BeNumerically("==", 0))
 	})
 
+	// An engine told to stop closes its streams with finish_reason "abort", a usage object and [DONE].
+	// Mutation that turns this red: drop EngineAborted from the call of recordOutcome.
+	It("records a stream the engine aborted as incomplete, with the engine's own count", func() {
+		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(frame + "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"abort\"}]}\n\n" +
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":180}}\n\ndata: [DONE]\n\n"))
+		}))
+		Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
+		got := rows(1)
+		Expect(got.Incomplete).To(BeNumerically("==", 1))
+		Expect(got.Completed).To(BeNumerically("==", 0))
+		Expect(got.OutputTokens).To(BeNumerically("==", 180))
+	})
+
 	// A request for two choices whose stream finished one and closed did not complete.
 	// Mutation that turns this red: drop the ExpectChoices call from requestUsage.
 	It("records an n=2 stream that finished only one choice before closing as incomplete", func() {
