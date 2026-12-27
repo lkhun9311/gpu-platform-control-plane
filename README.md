@@ -2,9 +2,9 @@
 
 **A Kubernetes control plane that lets several teams share GPUs for serving LLMs and training models, with per-team quotas, rate limits and fault handling.**
 
-[![Platform overview: the AWS account, the EKS namespaces, the managed services and the cost guards](docs/architecture/A-platform-overview.png)](docs/architecture/README.md)
+[![Platform overview: the AWS account, the EKS namespaces, the managed services and the cost guards](docs/architecture/A-clean.png)](docs/architecture/README.md)
 
-Five architecture drawings, each path badged with where it has run: [docs/architecture/](docs/architecture/README.md).
+Eleven architecture drawings and a short walkthrough video, with where each path has run: [docs/architecture/](docs/architecture/README.md).
 
 | Key result | Where it ran | Details |
 |---|---|---|
