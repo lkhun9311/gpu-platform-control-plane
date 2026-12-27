@@ -292,9 +292,10 @@ func (a Ask) lineQuery(rows []Row) string {
 //
 // Gateways before LedgerRequestID cut an ID to the bound, less the up to three bytes of a character the cut split, and
 // kept an ID that looks like a hash as it was.
+// They also kept bytes that are no UTF-8, and the export writes each of them as U+FFFD, so many IDs read as one.
 // Their rows stay in the ledger, so for an ID of such a length or form only the gateway's line settles whose row it is.
 func unsureInLedger(id string) bool {
-	return len(id) > usage.MaxIDBytes-utf8.UTFMax || gateway.LedgerRequestID(id) != id
+	return len(id) > usage.MaxIDBytes-utf8.UTFMax || gateway.LedgerRequestID(id) != id || strings.ContainsRune(id, utf8.RuneError)
 }
 
 // withheld names the lines the gateway says it did not write while the request ran.

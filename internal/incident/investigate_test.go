@@ -349,6 +349,7 @@ func TestInvestigateNeedsTheGatewaysLineForALongID(t *testing.T) {
 		{"shorter than any cut id", strings.Repeat("r", usage.MaxIDBytes-4), Charged},
 		{"as long as a cut id can be", strings.Repeat("r", usage.MaxIDBytes-3), Unknown},
 		{"kept as a hash", strings.Repeat("r", usage.MaxIDBytes+1), Unknown},
+		{"with a byte an export replaced", "req-\uFFFD", Unknown},
 		{"of the form of a hash", "sha256:x", Unknown},
 	} {
 		for _, logged := range []bool{false, true} {
