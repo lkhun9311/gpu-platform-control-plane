@@ -38,6 +38,7 @@ on:
       - hack/ray-elastic/**
       - hack/serving-failover/**
       - hack/wrong-answers/**
+      - hack/triton-rollout/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -80,6 +81,7 @@ on:
       - hack/ray-elastic/**
       - hack/serving-failover/**
       - hack/wrong-answers/**
+      - hack/triton-rollout/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf

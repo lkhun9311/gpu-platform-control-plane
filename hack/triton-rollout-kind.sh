@@ -15,18 +15,32 @@
 #   quota     a ResourceQuota of one GPU beside two free ones: the reason is QuotaExceeded
 #   deadline  only with DEADLINE=1, eleven minutes: a blocked release is still not Degraded after the Deployment gave up
 #
+# Then the control API and the gateway join the cluster, and hack/triton-rollout/release-phase.sh makes a release and a rollback through them:
+#   release_ready       the release's stream ends READY, and each of two replicas proves the released revision
+#   release_mismatch    a replica that was given another revision keeps it at SERVED_MISMATCH and is named alone
+#   release_unverified  a replica whose annotation was edited after it started keeps it UNVERIFIED, with that reason
+#   rollback            the rollback is held out by a replica on the released revision, and is READY without it
+# Those four are decided by hack/triton-rollout/judge.py from the recorded streams, and one whose evidence is missing is "no result".
+#
 # What it does not show: anything about Triton, a model, a real device or how long a real engine takes.
 #
 #   OUT=dir        where logs and objects go
 #   KEEP=1         leaves the cluster up
 #   CLUSTER=name   the kind cluster to create; it must not exist yet, and only a cluster this run created is deleted
 #   KIND_CPUSET    CPUs to hold the kind node to
-#   MIN_AVAIL_GIB  refuses to start with less memory available (default 8)
+#   MIN_AVAIL_GIB  refuses to start with less memory available (default 10)
+#   GRPC_PORT      the port on this host for the control API (default 39191)
 #
-# Exit 0 is every check passing, 1 a check that failed, 2 a setup failure.
+# Exit 0 is every check passing, 1 a check that failed, 2 a setup failure, 3 no check that failed and one without a result.
 set -uo pipefail
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/lib/grpc-tls.sh
+. "$(dirname "$0")/lib/grpc-tls.sh" || exit 2
+# shellcheck source=hack/lib/kube-token-issuer.sh
+. "$(dirname "$0")/lib/kube-token-issuer.sh" || exit 2
+# shellcheck source=hack/triton-rollout/release-phase.sh
+. "$(dirname "$0")/triton-rollout/release-phase.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 2
 
 CLUSTER=${CLUSTER:-triton-rollout-$(date -u +%H%M%S)-$$}
@@ -48,6 +62,7 @@ export KUBECONFIG
 OWN_CLUSTER=0
 CHECKS=(spare blocked freed last replace quota)
 [ "${DEADLINE:-0}" = 1 ] && CHECKS+=(deadline)
+CHECKS+=(release_ready release_mismatch release_unverified rollback)
 declare -A RESULT
 
 log() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$LOG"; }
@@ -55,6 +70,7 @@ run() { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k() { kubectl --context "$KCTX" --request-timeout=30s "$@"; }
 # shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 teardown() {
+  release_phase_end
   if [ "$OWN_CLUSTER" = 1 ] && [ "${KEEP:-0}" != 1 ]; then
     ko_delete "$CLUSTER" "$KO_MARK" "$KUBECONFIG" >>"$LOG" 2>&1 || log "teardown: could not delete $CLUSTER"
   fi
@@ -74,11 +90,12 @@ check() {
 }
 
 export PATH="$PWD/bin:$PATH"
-for tool in docker kind kubectl jq go; do
+for tool in docker kind kubectl jq go python3 openssl ss; do
   command -v "$tool" >/dev/null || die "missing tool $tool"
 done
 avail_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
-((avail_kib >= ${MIN_AVAIL_GIB:-8} * 1024 * 1024)) || die "MemAvailable is $((avail_kib / 1024)) MiB, under ${MIN_AVAIL_GIB:-8} GiB"
+((avail_kib >= ${MIN_AVAIL_GIB:-10} * 1024 * 1024)) || die "MemAvailable is $((avail_kib / 1024)) MiB, under ${MIN_AVAIL_GIB:-10} GiB"
+if ss -ltn | awk '{print $4}' | grep -qE "[:.]$API_PORT\$"; then die "port $API_PORT is in use; set GRPC_PORT"; fi
 git rev-parse HEAD >"$OUT/commit.txt"
 log "commit $(cat "$OUT/commit.txt"), dirty files: $(git status --porcelain | wc -l), cluster $CLUSTER"
 
@@ -90,7 +107,9 @@ cat >"$OUT/stub/main.py" <<'PY'
 import argparse
 import http.server
 import json
+import os
 import pathlib
+import signal
 
 p = argparse.ArgumentParser()
 p.add_argument("--model-repository", required=True)
@@ -108,27 +127,35 @@ print("serving", model["model"], model["revision"], flush=True)
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200 if self.path == "/health/ready" else 404)
+        # The model list has the fields of Triton's own frontend and no other: neither an address nor a revision.
+        body = json.dumps({"object": "list", "data": [
+            {"id": models[0], "created": 0, "object": "model", "owned_by": "Triton Inference Server"}]}).encode()
+        self.send_response(200 if self.path in ("/health/ready", "/v1/models") else 404)
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, *args):
         pass
 
 
+# The first process of a container ignores a signal it does not handle, and would hold every rollout for the grace period.
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 http.server.ThreadingHTTPServer(("", a.openai_port), Handler).serve_forever()
 PY
 printf 'FROM %s\nCOPY main.py /opt/tritonserver/python/openai/openai_frontend/main.py\n' "$STUB_BASE" >"$OUT/stub/Dockerfile"
 run docker build -t "tritonstub:$TAG" "$OUT/stub" || die "stub image"
+release_images
 
 log "== cluster"
 run ko_create "$CLUSTER" "$KO_MARK" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --wait 120s || die "kind create"
 OWN_CLUSTER=1
 # Other sessions share this machine, so the node is capped rather than left to grow.
-run docker update --memory 4g --memory-swap 4g "$NODE" || die "cap the node's memory"
+run docker update --memory 6g --memory-swap 6g "$NODE" || die "cap the node's memory"
 if [ -n "${KIND_CPUSET:-}" ]; then
   run docker update --cpuset-cpus "$KIND_CPUSET" "$NODE" || die "pin the node to CPUs $KIND_CPUSET"
 fi
-for img in controller tritonstub; do
+for img in controller tritonstub control-api gateway; do
   run kind load docker-image "$img:$TAG" --name "$CLUSTER" || die "load $img"
 done
 # The CRD pins the image by digest, so the stub answers under that name and nothing is pulled.
@@ -293,6 +320,10 @@ engine quota 1 Wait
 wait_for "quota to serve" ready quota || die "the engine under quota to serve"
 release quota 1
 if wait_for "the quota's refusal" blocked_for quota QuotaExceeded; then check quota pass "$(capacity quota)"; else check quota fail "$(capacity quota)"; fi
+remove quota
+k -n "$NS" get events --sort-by=.lastTimestamp >"$OUT/capacity-events.txt" 2>&1
+
+release_phase
 
 k -n "$NS" get events --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1
 k -n "$SYS" logs "$OP" >"$OUT/operator.log" 2>&1
@@ -301,6 +332,9 @@ summary='{}'
 for c in "${CHECKS[@]}"; do
   summary=$(jq --arg c "$c" --arg r "${RESULT[$c]:-missing}" '.[$c] = $r' <<<"$summary")
 done
-jq '. + {verdict: (if [.[]] | all(. == "pass") then "pass" else "fail" end)}' <<<"$summary" >"$OUT/summary.json"
+# A check that never ran is "missing", which is no result either.
+jq '. + {verdict: ([.[]] | if any(. == "fail") then "fail" elif all(. == "pass") then "pass" else "no result" end)}' <<<"$summary" >"$OUT/summary.json"
 log "summary: $(jq -c . "$OUT/summary.json")"
-[ "$(jq -r .verdict "$OUT/summary.json")" = pass ] || exit 1
+verdict=$(jq -r .verdict "$OUT/summary.json")
+[ "$verdict" != "no result" ] || exit 3
+[ "$verdict" = pass ] || exit 1
