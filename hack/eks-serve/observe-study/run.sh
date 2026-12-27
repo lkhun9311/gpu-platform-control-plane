@@ -239,7 +239,8 @@ pod_now() { in_client python3 -c 'import time; print(f"{time.time():.3f}")'; }
 # engine_idle waits until the engine holds no request.
 # It fails when the engine is still busy at the timeout, because the next stage would then measure the last one's queue.
 engine_idle() {
-  local end=$(($(date +%s) + $(cj 'c["ladder"]["drain_gauge_timeout_s"]'))) busy
+  # Named before the first look, so a timeout that is over by then ends as undrained and not as an unset variable.
+  local end=$(($(date +%s) + $(cj 'c["ladder"]["drain_gauge_timeout_s"]'))) busy=unread
   while (($(date +%s) < end)); do
     busy="$(in_client python3 -c '
 import re, sys, urllib.request
