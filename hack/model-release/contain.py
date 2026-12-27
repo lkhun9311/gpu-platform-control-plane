@@ -41,7 +41,7 @@ MOST = 2
 CALL_S = 10
 
 
-def targets(message, generation):
+def targets(message, generation, uid=None):
     """The replicas this message found to serve something else, and why nothing is done when that is not enough to act on."""
     if message.get("state") != "ROLLOUT_STATE_SERVED_MISMATCH":
         return [], None
@@ -50,6 +50,9 @@ def targets(message, generation):
         return [], "the check is not about this generation"
     replicas = (message.get("served") or {}).get("replicas") or []
     wrong = [r for r in replicas if r.get("differs") is True and r.get("matches") is not True and r.get("pod") and r.get("podUid")]
+    # One that was deleted and made again counts its generations from one, so the number alone can name either.
+    if uid is not None and message.get("uid") != uid:
+        return wrong, "the check does not say that it is about this deployment and not an earlier one of the name"
     if wrong and not any(r.get("matches") is True for r in replicas):
         return wrong, "no replica of the release answers"
     return wrong, None
@@ -219,7 +222,7 @@ def follow(lines, kube, name, generation, act, say, ledger):
         if "error" in message:
             say({"action": "unreadable", "reason": f"the control API ended the stream: {message['error']}"})
             last["unreadable"] = "failed"
-        wrong, why = targets(message, generation)
+        wrong, why = targets(message, generation, release[0])
         right = [r for r in (message.get("served") or {}).get("replicas") or [] if r.get("matches") is True and r.get("pod") and r.get("podUid")]
         for r in wrong:
             uid = r["podUid"]

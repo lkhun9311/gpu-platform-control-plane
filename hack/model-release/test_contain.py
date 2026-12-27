@@ -17,7 +17,7 @@ def replica(pod, matches=False, differs=False):
 
 
 def message(*replicas, state="SERVED_MISMATCH", **over):
-    return json.dumps({"state": "ROLLOUT_STATE_" + state, "targetGeneration": "2", "generation": "2", "observedGeneration": "2",
+    return json.dumps({"state": "ROLLOUT_STATE_" + state, "targetGeneration": "2", "generation": "2", "observedGeneration": "2", "uid": "d",
                        "served": {"replicas": list(replicas)}, **over})
 
 
@@ -107,6 +107,12 @@ class Contain(unittest.TestCase):
                      message(RIGHT, WRONG, generation="3"), message(RIGHT, WRONG, observedGeneration="1")):
             self.run_on(line)
             self.assertEqual(self.kube.patched, [], line)
+
+    def test_a_check_of_an_earlier_deployment_of_the_name_is_not_acted_on(self):
+        for uid in ("earlier", None):
+            self.assertEqual(self.run_on(message(RIGHT, WRONG, uid=uid)), 1)
+            self.assertEqual((self.kube.patched, self.said[0]["action"]), ([], "left"))
+            self.assertIn("this deployment", self.said[0]["reason"])
 
     def test_nothing_is_taken_out_while_no_replica_of_the_release_answers(self):
         self.assertEqual(self.run_on(message(WRONG, UNJUDGED)), 1)
