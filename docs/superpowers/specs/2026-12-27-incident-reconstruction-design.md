@@ -87,7 +87,7 @@ The store listens on the Pod's loopback only.
 
 Both tokens are made in the cluster by hand, and the Pods wait until the Secret exists.
 A reader sees every tenant's lines, so the reader's token is an administrator's.
-The tokens cross the Pod network without TLS, so whoever can read that traffic can read them.
+The tokens cross the Pod network without TLS.
 
 The NetworkPolicy opens the port to the collector and to namespaces labelled for it, and is worth nothing where the cluster does
 not enforce it.

@@ -36,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
@@ -251,6 +252,8 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		_, lines := buf.lines()
 		Expect(len(lines)).To(And(BeNumerically(">=", namelessBurst), BeNumerically("<", 2*namelessBurst)))
 		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(sent - len(lines))))
+		// By the name the design gives, so a rename does not leave the document behind.
+		Expect(testutil.GatherAndCount(metrics.Registry, "gpuaas_gateway_request_lines_withheld_total")).To(Equal(1))
 		one(testTenant)
 		_, after := buf.lines()
 		Expect(after).To(HaveLen(len(lines) + 2))
