@@ -111,7 +111,7 @@ A case whose evidence is missing, cut short, or does not show its situation is `
 
 One run on 2026-12-28 at ae29ca2cc, on Kubernetes v1.35.8 in kind: all eight cases passed.
 
-| Case | Engines moved | Longest time without an answer | Time without a Ready engine | Failed of all requests |
+| Case | Engines moved | Longest stretch in which every request sent failed | Time without a Ready engine | Failed of the requests sent after the freeze |
 |---|---:|---:|---:|---:|
 | `short-1` | 0 | 26.2 s | 0 s | 52 of 222 |
 | `short-2` | 0 | 3.0 s | 0 s | 33 of 222 |
@@ -122,11 +122,13 @@ One run on 2026-12-28 at ae29ca2cc, on Kubernetes v1.35.8 in kind: all eight cas
 | `most-3` | 1 of 3 | 133.7 s | 85.4 s | 270 of 563 |
 | `default-1` | 1 | 375.2 s | 330.5 s | 754 of 1022 |
 
+- One client sent a request every 0.5 s and gave each up to 5 s.
+  Its answer can end that much after the stretch does.
 - Both waits ended when they should: 60.0 s and 300.0 s after the mark.
   The replacement was Ready about 30 s later, with a stub that takes 20 s to start.
-- With one engine, a wait of 60 s instead of 300 s cut the longest time without an answer from 375.2 s to 135.7 s.
+- With one engine, a wait of 60 s instead of 300 s cut that stretch from 375.2 s to 135.7 s.
   The two silences had different lengths, 200 s and 430 s, and both outlasted the move.
-- A second engine cut it to 4.0 s, which is more than any wait does.
+- A second engine cut it to 4.0 s, which no wait can do.
   It does not prevent failures: until the silent node reads as not Ready, its engine still gets a share of the requests.
 - When three of five nodes went silent, one node was marked and one engine moved, and Kubernetes held the other two back.
 
