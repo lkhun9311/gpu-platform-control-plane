@@ -82,9 +82,6 @@ class LedgerIncompleteException(message: String) : RuntimeException(message)
 /** Some lines carry a zero the ledger does not establish, so the invoice stays open. */
 class UncountedUsageException(message: String) : RuntimeException(message)
 
-/** The decisions made for the window cannot be applied to it, so the invoice stays open. */
-class SettlementRefusedException(message: String) : RuntimeException(message)
-
 /**
  * rateUsageJob: open the invoice, rate the window's rows into lines, reconcile the lines with the ledger's totals.
  *
@@ -253,15 +250,6 @@ class RateUsageJobConfig(
             val decisions = gapDecisions + listOfNotNull(lineDecision)
             val adjustment = decisions.sumOf { it.adjustmentUsd }
             val matched = reconcile(billed, metered)
-            if (matched == ReconcileStatus.RECONCILED && (store.exactAmount(key) + adjustment).signum() < 0) {
-                val reason = "settlements ${decisions.map { it.id }} add $adjustment USD, which takes the rated lines below zero, and billing makes no refund"
-                TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
-                    store.lockReconciled(key, params.priceVersion, billed)
-                    store.recordIncomplete(key, billed, metered, reason)
-                    store.setStatus(key, ReconcileStatus.OPEN)
-                }
-                throw SettlementRefusedException("invoice $key left open: $reason")
-            }
             val outcome = if (matched == ReconcileStatus.RECONCILED && decisions.isNotEmpty()) ReconcileStatus.SETTLED else matched
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.

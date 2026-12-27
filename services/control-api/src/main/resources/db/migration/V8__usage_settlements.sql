@@ -9,8 +9,9 @@ CREATE TABLE usage_settlements (
     source             TEXT,
     gap_key            TEXT,
     uncounted_requests BIGINT CHECK (uncounted_requests > 0),
-    -- Signed; the scale is that of an invoice line, so billing adds it without rounding.
-    adjustment         NUMERIC NOT NULL CHECK (abs(adjustment) <= 1000000 AND scale(adjustment) <= 12),
+    -- Never negative: a gap or a missing count can only hide usage, and an amount to take off could leave an invoice no run can close.
+    -- The scale is that of an invoice line, so billing adds it without rounding.
+    adjustment         NUMERIC NOT NULL CHECK (adjustment BETWEEN 0 AND 1000000 AND scale(adjustment) <= 12),
     unit               TEXT NOT NULL CHECK (unit = 'USD'),
     reason             TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),
     settled_by         TEXT NOT NULL,

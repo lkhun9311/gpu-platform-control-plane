@@ -98,13 +98,13 @@ public class UsageSettlementService implements SettleUsageUseCase {
             throw new InvalidRequestException("from and to are required, and are the invoice's own window");
         }
         if (d.adjustment() == null || !"USD".equals(d.unit())) {
-            throw new InvalidRequestException("adjustment is a signed amount and unit must say USD; to write the usage off, state 0");
+            throw new InvalidRequestException("adjustment is the amount to add and unit must say USD; to write the usage off, state 0");
         }
         // The order matters: the scale of a huge exponent is compared here before anything expands its digits.
         BigDecimal amount = d.adjustment().stripTrailingZeros();
-        if (amount.scale() > MAX_SCALE || amount.abs().compareTo(MAX_ADJUSTMENT) > 0) {
+        if (amount.scale() > MAX_SCALE || amount.signum() < 0 || amount.compareTo(MAX_ADJUSTMENT) > 0) {
             throw new InvalidRequestException(
-                    "adjustment has at most " + MAX_SCALE + " decimal places and is at most " + MAX_ADJUSTMENT + " either way");
+                    "adjustment has at most " + MAX_SCALE + " decimal places and is between 0 and " + MAX_ADJUSTMENT);
         }
         String reason = d.reason() == null ? "" : d.reason().strip();
         if (reason.isEmpty() || reason.length() > MAX_REASON || reason.chars().anyMatch(Character::isISOControl)) {

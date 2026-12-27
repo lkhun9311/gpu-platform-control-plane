@@ -475,8 +475,8 @@ Each break was applied to the committed code, the whole suite run, and the file 
   old mark, so the control API drops the source's mark when it meets the new file and waits for that file's own.
   A file replaced again before it gave a mark leaves a gap from the beginning of time, so every window rated after that
   needs an administrator's settlement.
-- A settlement cannot be corrected, so a wrong amount is final with its invoice, and one that takes the total below zero
-  leaves the invoice OPEN for good.
+- A settlement cannot be corrected, so a wrong amount is final with its invoice.
+  It never takes anything off, because a total below zero could not be closed by any later run.
 - The control API does not know which invoices are final, so it stores a decision for a finalized window, which billing
   then never applies.
 - A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process

@@ -64,7 +64,7 @@ API that accepts passwords; a password beside a token file is refused.
   `settlements` in the invoice response names each decision, its reason and its adjustment, which is a line of its own:
   `amountUsdExact` is the rated lines plus the adjustments, and no rated line changes.
   A decision on lines without an engine count is used only while billing counts exactly that many.
-  Decisions that take the total below zero are refused and the invoice stays OPEN, because billing makes no refund.
+  A decision never takes anything off, because billing makes no refund.
   A decision made after the invoice is final is never applied.
   The daily run picks a decision up within `BILLING_RUN_RETRY_OPEN_FOR`; an older window needs `--from` and `--to`.
 - **Accuracy.** Every line keeps the gateway's accuracy for its row.

@@ -175,11 +175,13 @@ private fun UsageSettlement.toSettlement(): Settlement {
     // A unit or a subject this build does not know would be read as dollars, or as nothing at all.
     check(unit == "USD") { "settlement $id is in $unit, which billing cannot apply" }
     check(hasGap() || hasUncountedRequests()) { "settlement $id is about something this build of billing does not know" }
+    val amount = BigDecimal(adjustment)
+    check(amount.signum() >= 0) { "settlement $id takes $adjustment off, and billing makes no refund" }
     return Settlement(
         id = id,
         gap = if (hasGap()) GapRef(gap.source, gap.key) else null,
         uncountedRequests = if (hasUncountedRequests()) uncountedRequests else null,
-        adjustmentUsd = BigDecimal(adjustment),
+        adjustmentUsd = amount,
         reason = reason,
         settledAt = settledAt.toInstant(),
     )

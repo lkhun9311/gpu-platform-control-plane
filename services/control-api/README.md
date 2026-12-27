@@ -71,7 +71,7 @@ An administrator can decide to close it as it is:
 ```
 
 - `from` and `to` are the invoice's own window; a decision for another window is not used for it.
-- `adjustment` is what the invoice adds, or takes off when negative; `0` accepts the usage as it was recorded.
+- `adjustment` is what the invoice adds and is never negative; `0` accepts the usage as it was recorded.
   It is money and not tokens, because a gap does not say which model was used, and billing prices by model.
 - A decision is never changed or taken back, by the database's own rule, so of two callers the second gets a 409.
 - A gap with no end yet is refused with 409, and one outside the window with 400.

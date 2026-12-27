@@ -98,7 +98,7 @@ message UsageSettlement {
     // It covers that many and no other number, so a request that arrives later is not covered unseen.
     int64 uncounted_requests = 3;
   }
-  // A signed decimal string: what to add to the tenant's bill, or to take off it.
+  // A decimal string, never negative: what to add to the tenant's bill.
   string adjustment = 4;
   // The adjustment's unit; USD is the only one today.
   string unit = 5;

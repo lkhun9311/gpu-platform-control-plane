@@ -136,7 +136,7 @@ class SettledWindowTest : PostgresTest() {
 
     @Test
     fun `a decision that does not reach the window's end or that billing cannot apply leaves the invoice open`() {
-        val (key, rs) = scenario("short", 4)
+        val (key, _) = scenario("short", 4)
         // A second gap, not settled, still holds the last hour.
         settle(key, gapDecision(74, "1"))
         fake.settledThrough = key.to.minusSeconds(3600)
@@ -147,20 +147,14 @@ class SettledWindowTest : PostgresTest() {
         // An amount in a unit billing does not know is never read as dollars.
         settle(key, gapDecision(75, "1").toBuilder().setUnit("tokens").build())
         assertThat(run(key).status).isEqualTo(BatchStatus.FAILED)
-        // A total below zero is a refund, which billing does not make.
-        settle(key, gapDecision(76, (expectedUsd(rs) + BigDecimal("0.01")).negate().toPlainString()))
-        assertThat(failure(run(key))).isInstanceOf(SettlementRefusedException::class.java)
-        assertThat(reconciliations(key).last().first).isEqualTo("INCOMPLETE")
+        // An amount to take off is a refund, which billing does not make.
+        settle(key, gapDecision(76, "-0.01"))
+        assertThat(run(key).status).isEqualTo(BatchStatus.FAILED)
 
         val inv = store.find(key)!!
         assertThat(inv.status.name).isEqualTo("OPEN")
         assertThat(inv.final).isFalse()
         assertThat(store.settlements(key)).isEmpty()
-
-        // Taking off exactly what was billed is a write-off and not a refund.
-        settle(key, gapDecision(77, expectedUsd(rs).negate().toPlainString()))
-        assertThat(run(key).status).isEqualTo(BatchStatus.COMPLETED)
-        assertThat(store.find(key)!!.totalUsd).isEqualByComparingTo("0")
     }
 
     @Test

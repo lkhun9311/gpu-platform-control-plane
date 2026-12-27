@@ -79,7 +79,7 @@ class UsageSettlementTest : PostgresTest() {
 
     private fun body(vararg fields: Pair<String, Any?>): String = json.writeValueAsString(
         mapOf(
-            "source" to SOURCE, "from" to from.toString(), "to" to to.toString(), "adjustment" to "-1.25", "unit" to "USD",
+            "source" to SOURCE, "from" to from.toString(), "to" to to.toString(), "adjustment" to "1.25", "unit" to "USD",
             "reason" to "the volume was lost in the move",
         ) + fields,
     )
@@ -135,7 +135,7 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(s.id).isEqualTo(id)
         assertThat(s.gap.source).isEqualTo(SOURCE)
         assertThat(s.gap.key).isEqualTo(key)
-        assertThat(s.adjustment).isEqualTo("-1.25")
+        assertThat(s.adjustment).isEqualTo("1.25")
         assertThat(s.unit).isEqualTo("USD")
         assertThat(s.reason).isEqualTo("the volume was lost in the move")
         assertThat(s.hasSettledAt()).isTrue()
@@ -215,7 +215,7 @@ class UsageSettlementTest : PostgresTest() {
             .param(key).query { r, _ -> (1..4).map(r::getString) to json.readTree(r.getString(5)) }.single()
         assertThat(row).containsExactly("root", "ADMIN", "team-a", "usage_settlement")
         assertThat(detail["source"].asText()).isEqualTo(SOURCE)
-        assertThat(detail["adjustment"].asText()).isEqualTo("-1.25")
+        assertThat(detail["adjustment"].asText()).isEqualTo("1.25")
         assertThat(detail["unit"].asText()).isEqualTo("USD")
         assertThat(detail["reason"].asText()).isEqualTo("the volume was lost in the move")
         assertThat(OffsetDateTime.parse(detail["from"].asText())).isEqualTo(from)
@@ -271,6 +271,7 @@ class UsageSettlementTest : PostgresTest() {
         val key = gap()
         val refused = listOf(
             "reason" to " ", "reason" to null, "reason" to "x".repeat(501), "reason" to "a\nb", "adjustment" to null, "adjustment" to "1000000.01",
+            "adjustment" to "-0.01",
             "adjustment" to "0.0000000000001", "adjustment" to "1e999999999", "unit" to null, "unit" to "tokens", "from" to null, "to" to null, "source" to null,
             "uncountedRequests" to 2,
         )

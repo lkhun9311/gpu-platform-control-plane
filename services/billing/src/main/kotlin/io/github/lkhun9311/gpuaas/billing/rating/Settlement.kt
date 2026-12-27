@@ -10,7 +10,7 @@ data class GapRef(val source: String, val key: String)
  * An administrator's decision, made at the control API, to accept usage its ledger cannot establish.
  * It is about [gap] or about [uncountedRequests], never both.
  *
- * @param adjustmentUsd what the invoice adds, or takes off when negative, on a line of its own
+ * @param adjustmentUsd what the invoice adds on a line of its own, never negative
  */
 data class Settlement(
     val id: Long,
