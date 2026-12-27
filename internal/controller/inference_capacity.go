@@ -465,6 +465,27 @@ func waitsOnSilentNode(infd *platformv1.InferenceDeployment) bool {
 	return meta.IsStatusConditionTrue(infd.Status.Conditions, platformv1.ConditionEngineOnSilentNode)
 }
 
+// namedAsWaiting reports whether that status names this engine, because another replica's wait says nothing about it.
+func namedAsWaiting(infd *platformv1.InferenceDeployment, engine string) bool {
+	c := meta.FindStatusCondition(infd.Status.Conditions, platformv1.ConditionEngineOnSilentNode)
+	return c != nil && c.Status == metav1.ConditionTrue && strings.Contains(c.Message, "engine "+engine+" ")
+}
+
+// otherEviction reports whether the node carries a taint, other than the two for a silent node, that evicts this Pod as well.
+// Which of them the Pod was deleted for is then unknown.
+func otherEviction(ctx context.Context, p *corev1.Pod, node *corev1.Node) bool {
+	for i := range node.Spec.Taints {
+		t := &node.Spec.Taints[i]
+		if t.Effect != corev1.TaintEffectNoExecute || t.Key == corev1.TaintNodeUnreachable || t.Key == corev1.TaintNodeNotReady {
+			continue
+		}
+		if _, ends := taintWait(ctx, p, t); ends {
+			return true
+		}
+	}
+	return false
+}
+
 // findSilentEngines looks up the node of each engine.
 // An engine counts as moved only when Kubernetes itself recorded that it deleted the Pod for a taint, because a terminating Pod may also have been deleted by a rollout or a person.
 func (r *InferenceDeploymentReconciler) findSilentEngines(ctx context.Context, infd *platformv1.InferenceDeployment, engines []corev1.Pod) (silentEngines, error) {
@@ -485,8 +506,9 @@ func (r *InferenceDeploymentReconciler) findSilentEngines(ctx context.Context, i
 		evicted := podCondition(p, corev1.DisruptionTarget)
 		switch {
 		case p.DeletionTimestamp != nil && evicted != nil && evicted.Status == corev1.ConditionTrue && evicted.Reason == deletionByTaintManager:
-			// A node that is Ready again no longer shows what the taint was, so only an engine last seen waiting is called moved from one.
-			if silent || waitsOnSilentNode(infd) {
+			// The Pod does not record which taint it was deleted for.
+			// A node that is Ready again no longer shows it either, so there only an engine that the last status named is called moved.
+			if (silent || namedAsWaiting(infd, p.Name)) && !otherEviction(ctx, p, &node) {
 				found.moved = append(found.moved, movedSentence(ctx, p, &node, taint, evicted.LastTransitionTime))
 			}
 		case p.DeletionTimestamp != nil || !silent:

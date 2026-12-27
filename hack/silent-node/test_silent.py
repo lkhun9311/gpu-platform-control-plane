@@ -190,9 +190,15 @@ class Scorer(unittest.TestCase):
         def stays_away(ev):
             ev["nodes"] = [r for r in ev["nodes"] if not (r.get("name") == "w0" and r["t"] > ev["rep"]["return_end"])]
 
+        # The node is taken out of the cluster after its return, so nothing says that it recovered.
+        def deleted(ev):
+            seen = [r for r in ev["nodes"] if r.get("name") == "w0"]
+            ev["nodes"].insert(-1, {**seen[-1], "type": "DELETED", "t": ev["rep"]["window_end"] - 1})
+
         for name, why, edit in (
             ("over-1", "never marked", unmark), ("under-2", "never marked", unmark), ("most-3", "never noticed", unnoticed),
             ("over-1", "did not come back", stays_away),
+            ("over-1", "did not come back", deleted),
             ("over-1", "nobody froze", lambda ev: ev["nodes"].insert(-1, node(1100.0, "w3", "Unknown"))),
             ("over-1", "not the ones recorded", lambda ev: ev["pods"].insert(2, pod(T0 - 1, "third", "w2"))),
         ):

@@ -63,7 +63,7 @@ The condition `EngineOnSilentNode` appears once an engine has been on a node tha
 |---|---|---|
 | True | `WaitingForNode` | the node is marked; the message gives the wait the Pod itself carries and when it ends |
 | True | `EvictionNotStarted` | the node is not Ready and not marked, so no wait has begun; the message counts the nodes that are not Ready |
-| False | `EngineMoved` | Kubernetes recorded on the Pod that it deleted it for a taint; the message says when, and what the engine had waited for |
+| False | `EngineMoved` | Kubernetes recorded on the Pod that it deleted it for a taint; the message says when, and what the engine had waited for; it is not claimed for an engine that was never seen on a silent node, nor while the node carries another taint that evicts it |
 | False | `NothingWaiting` | an engine was waiting, and none is now |
 
 It says what the cluster shows and not why.
@@ -110,6 +110,8 @@ A case whose evidence is missing, cut short, or does not show its situation is `
 ### Result
 
 One run on 2026-12-28 at ae29ca2cc, on Kubernetes v1.35.8 in kind: all eight cases passed.
+The rule that ties a reported move to its own engine came after that run and is covered by the envtest specs only.
+The recorded evidence was scored again with the scorer of this branch, with the same result.
 
 | Case | Engines moved | Longest stretch in which every request sent failed | Time without a Ready engine | Failed of the requests sent after the freeze |
 |---|---:|---:|---:|---:|

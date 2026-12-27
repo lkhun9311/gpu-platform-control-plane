@@ -175,7 +175,9 @@ def score_case(path, name):
             marked.setdefault(r["name"], r["t"])
     if case["marked"]:
         need(set(marked) == frozen, "Kubernetes never marked a frozen node for eviction, so no wait was measured")
-    need(all(n["ready"] == "True" and not n["marked"] for n in latest(nodes, end).values() if n["name"] in frozen), "a frozen node did not come back")
+    # A node that was deleted is not among the last ones seen, and it did not come back either.
+    well = {n["name"] for n in latest(nodes, end).values() if n["ready"] == "True" and not n["marked"]}
+    need(frozen <= well, "a frozen node did not come back")
 
     before = {e["uid"]: e for e in rep["engines"]}
     need(set(latest(pods, froze)) == set(before) and serving(pods, froze) == case["replicas"], "the engines at the freeze are not the ones recorded")

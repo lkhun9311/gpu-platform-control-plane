@@ -208,6 +208,34 @@ var _ = Describe("an engine on a node that stopped answering", func() {
 		Expect(silent().Reason).To(Equal("EngineMoved"))
 	})
 
+	// Mutation that turns this red: ask only whether some engine of the deployment was waiting.
+	It("claims no move for an engine evicted from a healthy node while another one waits", func() {
+		running(object(func(s map[string]any) { s["replicas"] = int64(2) }))
+		nodeIs("silent-0", corev1.ConditionUnknown, unreachable, at)
+		observed(1)
+		look()
+		evict(engines[1], at.Add(30*time.Second))
+		look()
+		Expect(silent().Reason).To(Equal("WaitingForNode"))
+		Expect(silent().Message).To(ContainSubstring("engine chat-one-0 waits"))
+		Expect(silent().Message).NotTo(ContainSubstring("chat-one-1"))
+	})
+
+	// Mutation that turns this red: do not look at the node's other taints.
+	It("claims no move while the silent node carries another taint that evicts the engine", func() {
+		running(object(nil))
+		nodeIs("silent-0", corev1.ConditionUnknown, unreachable, at)
+		var node corev1.Node
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: "silent-0"}, &node)).To(Succeed())
+		node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: "example.com/drained", Effect: corev1.TaintEffectNoExecute})
+		Expect(k8sClient.Update(ctx, &node)).To(Succeed())
+		observed(0)
+		look()
+		evict(engines[0], at.Add(5*time.Second))
+		look()
+		Expect(silent().Reason).To(Equal("NothingWaiting"))
+	})
+
 	It("claims no move for an engine that somebody else deleted", func() {
 		running(object(nil))
 		nodeIs("silent-0", corev1.ConditionUnknown, unreachable, at)
