@@ -532,16 +532,23 @@ class OneCell(unittest.TestCase):
         # Ready at 125 s and gone at 262 s, at the first engine's pace, against 375 s of that one.
         self.assertAlmostEqual(s["served_by_added"], 137 / (137 + 375), delta=0.005)
 
-        def silent(idle):
+        def silent(idle, stop):
             def f(r):
                 at = r["t"] - ORIGIN - 30
                 if r.get("pod") != "late-new" or "served" not in r or at < 240:
                     return r
-                return {**r, "running": 0 if idle else 5} if at < 250 else None
+                return {**r, "running": 0 if idle else 5} if at < stop else None
             return lambda d: self.rows(d, "client.jsonl", f)
-        # Its counter was not read for its last 12 s, which matters only when it still had something to finish.
-        self.assertGreater(self.cell("r2-long-queue", silent(True), removed_s=200)["served_by_added"], 0.2)
-        self.refused("nobody read the counter of engine late-new", "r3-long-queue", silent(False), removed_s=200)
+        # Its counter was not read for its last 6 s, which matters only when it still had something to finish.
+        self.assertGreater(self.cell("r2-long-queue", silent(True, 256), removed_s=200)["served_by_added"], 0.2)
+        self.refused("nobody read the counter of engine late-new", "r3-long-queue", silent(False, 256), removed_s=200)
+
+    def test_an_engine_not_read_to_the_end_of_its_drain_has_no_final_count(self):
+        # Idle in the middle of its drain, when requests could still reach it, and not read from then on.
+        def stops(d):
+            self.rows(d, "client.jsonl", lambda r: r if r.get("pod") != "late-new" or "served" not in r or r["t"] < ORIGIN + 30 + 240
+                      else {**r, "running": 0} if r["t"] < ORIGIN + 30 + 250 else None)
+        self.refused("nobody read the counter of engine late-new", "r1-long-queue", stops, removed_s=200)
 
     def test_a_wrong_answer_of_any_engine_is_no_result(self):
         def lie(pod):

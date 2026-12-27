@@ -212,10 +212,11 @@ class Cell:
         # One that left during the burst has no counter at the burst's end.
         at = self.burst_end if q["gone"] is None else min(self.burst_end, q["gone"])
         if q["deleted"]:
-            # Its count is final when the last reading before it went shows it idle, however long it then takes to go.
+            # Its count is final when it was read to the end of its drain and was idle then, however long it then takes to go.
             # An earlier idle reading is not enough, because requests still arrive until every node has dropped its endpoint.
+            # So readings that stop during the drain leave the count open.
             last = max((c for c in self.client if c.get("pod") == name and "served" in c and q["deleted"] <= c["t"] <= at), key=lambda c: c["t"], default=None)
-            if last and last.get("running") == 0 and last.get("waiting") == 0:
+            if last and last["t"] >= q["deleted"] + cells.DRAIN_S - GAP_S and last.get("running") == 0 and last.get("waiting") == 0:
                 at = last["t"]
         until, after = self.counted(name, at, max(since, ready))
         if after < before:
