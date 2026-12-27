@@ -1,5 +1,6 @@
 # As config/network-policy does for metrics: a reader is let in by a label on its namespace.
-# Only the collector may write, and the store reaches nothing.
+# The label opens the port and nothing more: reading needs the reader's token and writing the collector's (store-access.yaml).
+# The store reaches nothing, which its init container also uses to test that policies are enforced at all.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

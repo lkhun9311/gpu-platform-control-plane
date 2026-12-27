@@ -20,10 +20,16 @@ spec:
     spec:
       serviceAccountName: log-collector
       automountServiceAccountToken: false
+      # The engines run on tainted GPU nodes, and a node without a collector stores nothing of them.
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
       containers:
         - name: collector
           image: otel/opentelemetry-collector-k8s
           args: ["--config=/conf/config.yaml"]
+          env:
+            - name: LOG_STORE_TOKEN
+              valueFrom: {secretKeyRef: {name: log-store-tokens, key: writer}}
           securityContext:
             # The log files belong to root and are readable by nobody else, so root is needed, with no capability.
             runAsUser: 0

@@ -3,6 +3,12 @@
 # Off by default: nothing includes this directory, and it is applied by hand with `kubectl apply -k config/incident-logs`.
 # The gateway writes its request lines only with --request-log and --zap-devel=false, and the JVM services write JSON only
 # with LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash; hack/incident-kind.sh sets all three.
+#
+# The two tokens are made in the cluster and are not in this repository; the Pods wait until they exist:
+#   kubectl create namespace incident-logs
+#   kubectl -n incident-logs create secret generic log-store-tokens \
+#     --from-file=writer=<(openssl rand -hex 24 | tr -d '\n') --from-file=reader=<(openssl rand -hex 24 | tr -d '\n')
+# Where NetworkPolicy is not enforced the store does not start, and its init container's log says so.
 # Design of record: docs/superpowers/specs/2026-12-27-incident-reconstruction-design.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -15,6 +21,8 @@ resources:
 configMapGenerator:
   - name: log-collector
     files: [config.yaml=collector-config.yaml]
+  - name: log-store
+    files: [store-access.yaml, require-network-policy.sh]
 images:
   - name: otel/opentelemetry-collector-k8s
     # 0.140.0, the version config/tracing-kind runs; this distribution has the file receiver and the core one does not.
@@ -22,3 +30,6 @@ images:
   - name: victoriametrics/victoria-logs
     # v1.56.0
     digest: sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+  - name: victoriametrics/vmauth
+    # v1.159.0; the image without a shell cannot run the init container.
+    digest: sha256:67f64c6321c1703cb9c0f80e65c5ba337ff620c2b995c9feb3ccf75281ae3666

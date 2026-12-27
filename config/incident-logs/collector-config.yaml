@@ -2,31 +2,44 @@
 #
 # The rule for content is to keep what is known safe, not to delete what is known bad: a field or a line nobody listed is
 # dropped, so a new log statement cannot start storing prompts.
+#
+# Whose lines may name a request is decided by the log file's path, which the kubelet builds from the Pod's namespace, its
+# name and its container, and never by what a line says.
+# The platform's own Pods are listed in full; tenants cannot create Pods in those namespaces.
+# Every other container named server is an engine, whose image and output are a tenant's.
 extensions:
   file_storage:
     directory: /state
+  bearertokenauth:
+    token: ${env:LOG_STORE_TOKEN}
 receivers:
-  filelog:
+  filelog/platform:
+    # An install under other namespaces changes these four, or its lines are not collected.
     include:
-      - /var/log/pods/*_gateway-*/gateway/*.log
-      - /var/log/pods/*_*controller-manager-*/manager/*.log
-      - /var/log/pods/*_control-api-*/*/*.log
-      - /var/log/pods/*_billing-*/*/*.log
-      # The operator names the engine container server.
-      - /var/log/pods/*/server/*.log
-    exclude:
-      - /var/log/pods/*postgres*/*/*.log
+      - /var/log/pods/gpu-platform-control-plane-system_gateway-*_*/gateway/*.log
+      - /var/log/pods/gpu-platform-control-plane-system_*controller-manager-*_*/manager/*.log
+      - /var/log/pods/control-api_control-api-*_*/control-api/*.log
+      - /var/log/pods/billing_billing-*_*/billing/*.log
     # From the beginning, because a Pod may have written its last line before its file was found.
     start_at: beginning
     include_file_path: true
     # Short, because a deleted Pod's file goes with it: a file that was opened is read to its end, one never seen is lost.
     poll_interval: 200ms
     storage: file_storage
-    operators:
+    operators: &container
       - type: container
+  filelog/engine:
+    include:
+      # The operator names the engine container server.
+      - /var/log/pods/*/server/*.log
+    start_at: beginning
+    include_file_path: true
+    poll_interval: 200ms
+    storage: file_storage
+    operators: *container
 processors:
   memory_limiter: {check_interval: 1s, limit_mib: 200, spike_limit_mib: 50}
-  transform:
+  transform/platform:
     # A line that cannot be transformed must not pass as it is; the filter below drops what was not marked.
     error_mode: ignore
     log_statements:
@@ -40,32 +53,77 @@ processors:
           - set(attributes["pod"], resource.attributes["k8s.pod.name"])
           - set(attributes["namespace"], resource.attributes["k8s.namespace.name"])
           - set(body, attributes["msg"]) where attributes["msg"] != nil
-          # An engine writes plain text and may print a prompt, so only its lifecycle is kept, in this file's own words.
-          - set(attributes["level"], "lifecycle") where attributes["msg"] == nil and IsMatch(attributes["raw"], "(?i)(shutting down|application startup complete|started server process|out of memory|EngineDeadError)")
-          - set(body, "the process started, stopped or died") where attributes["msg"] == nil and attributes["level"] == "lifecycle"
           - keep_keys(attributes, ["service", "pod", "namespace", "level", "request_id", "trace_id", "tenant", "entry_id", "status", "forwarded", "cut_short", "reason", "model", "backend", "duration_ms", "error", "code"])
+          # The control API writes one line for each call it refuses, and anybody can make those.
+          # So the line loses what differs between two of them, and the repeats of ten seconds are stored as one.
+          - set(attributes["repeats"], "true") where attributes["service"] == "control-api" and IsMatch(body, "^(a REST request|a call to \\S+) (was refused|could not be authenticated)")
+          - set(body, "a call was refused or could not be authenticated") where attributes["repeats"] == "true"
+          - keep_keys(attributes, ["service", "pod", "namespace", "level", "repeats"]) where attributes["repeats"] == "true"
+          - set(attributes["at"], FormatTime(TruncateTime(time, Duration("10s")), "%Y-%m-%dT%H:%M:%SZ")) where attributes["repeats"] == "true"
           - set(attributes["withheld"], "false")
           - replace_pattern(body, "(?i)bearer\\s+\\S+|gpk_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "[masked]")
           - replace_all_patterns(attributes, "value", "(?i)bearer\\s+\\S+|gpk_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "[masked]")
-  # Fails closed: a record that did not reach the end of the statements above still has its raw line.
-  filter:
+  # An engine's line is reduced to one of four facts in this file's own words, or dropped.
+  # It is never parsed, so nothing it says can become a request, a tenant, an entry or a service.
+  transform/engine:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - keep_keys(attributes, [])
+          - set(attributes["fact"], "start") where IsMatch(body, "(?i)(application startup complete|started server process)")
+          - set(attributes["fact"], "stop") where IsMatch(body, "(?i)shutting down")
+          - set(attributes["fact"], "exit") where IsMatch(body, "EngineDeadError")
+          - set(attributes["fact"], "out of memory") where IsMatch(body, "(?i)out of memory")
+          - 'set(body, Concat(["the engine''s own output says", attributes["fact"]], ": ")) where attributes["fact"] != nil'
+          - set(attributes["service"], "engine")
+          - set(attributes["pod"], resource.attributes["k8s.pod.name"])
+          - set(attributes["namespace"], resource.attributes["k8s.namespace.name"])
+          - set(attributes["level"], "lifecycle")
+          - set(attributes["at"], FormatTime(TruncateTime(time, Duration("10s")), "%Y-%m-%dT%H:%M:%SZ"))
+  # Both filters fail closed: a record that did not reach the end of its statements still has its raw line.
+  filter/platform:
     error_mode: propagate
     logs:
       log_record:
         - attributes["raw"] != nil or attributes["withheld"] == nil
+  filter/engine:
+    error_mode: propagate
+    logs:
+      log_record:
+        - 'attributes["at"] == nil or not IsMatch(body, "^the engine''s own output says: (start|stop|exit|out of memory)$")'
+  # The same fact of the same Pod within ten seconds is stored once, so a Pod that repeats itself cannot fill the store.
+  logdedup:
+    interval: 10s
+    conditions: ['attributes["at"] != nil']
+  # The time of a collapsed record is the start of its ten seconds and not the moment it was collapsed.
+  transform/time:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        conditions: ['attributes["at"] != nil']
+        statements:
+          - set(time, Time(attributes["at"], "%Y-%m-%dT%H:%M:%SZ"))
+          - set(attributes["window"], "10s")
+          - keep_keys(attributes, ["service", "pod", "namespace", "level", "fact", "window", "withheld"])
   batch: {timeout: 500ms}
 exporters:
   otlphttp:
     logs_endpoint: http://log-store:9428/insert/opentelemetry/v1/logs
+    auth: {authenticator: bearertokenauth}
     headers:
       VL-Stream-Fields: service,namespace
     retry_on_failure: {max_elapsed_time: 0s}
 service:
-  extensions: [file_storage]
+  extensions: [file_storage, bearertokenauth]
   telemetry:
     metrics: {level: none}
   pipelines:
-    logs:
-      receivers: [filelog]
-      processors: [memory_limiter, transform, filter, batch]
+    logs/platform:
+      receivers: [filelog/platform]
+      processors: [memory_limiter, transform/platform, filter/platform, logdedup, transform/time, batch]
+      exporters: [otlphttp]
+    logs/engine:
+      receivers: [filelog/engine]
+      processors: [memory_limiter, transform/engine, filter/engine, logdedup, transform/time, batch]
       exporters: [otlphttp]
