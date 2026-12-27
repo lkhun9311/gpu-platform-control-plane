@@ -176,6 +176,8 @@ change no verdict.
 - **charged**: a final invoice holds a line for the handling with an amount above zero.
 - **not charged**: the ledger holds the row, a final invoice holds its line, the amount is zero, both agree on the tokens, and
   the ledger has no gap over the request, and nothing was left out.
+  Unless one handling is asked for by its entry ID, the ledger was also read up to its answer and has no gap after the request began.
+  Both are held against the ledger's own clock, and the report says how far the ledger was read.
 - **unknown**: everything else, always with the reason.
   A handling without an authenticated tenant is unknown, and so is one for which two sources name different tenants.
 - **no verdict**: handlings of more than one tenant share the request ID.

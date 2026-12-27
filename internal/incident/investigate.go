@@ -48,15 +48,6 @@ type Sources struct {
 	Client                       *http.Client
 	// GatewayNamespace is where the gateway runs; a line from anywhere else is no evidence of a handling.
 	GatewayNamespace string
-	// Now is the clock the sources' marks are held against, and nil is the wall clock.
-	Now func() time.Time
-}
-
-func (s Sources) now() time.Time {
-	if s.Now == nil {
-		return time.Now()
-	}
-	return s.Now()
 }
 
 // Ask is the question: a request ID, which only finds candidates, and what narrows them to one tenant or one handling.
@@ -85,6 +76,8 @@ type Report struct {
 	EntryID   string            `json:"entryId,omitempty"`
 	Sources   map[string]Source `json:"sources"`
 	Gaps      []string          `json:"ledgerGaps"`
+	// ReadTo is how far the ledger was read, and nothing in the answer speaks of what ended after it.
+	ReadTo time.Time `json:"ledgerReadTo,omitzero"`
 	// LeftOut names what the answer does not rest on because a limit was reached or a line was never written.
 	LeftOut   []string         `json:"leftOut"`
 	Timeline  []Event          `json:"timeline"`
@@ -99,7 +92,7 @@ const (
 	// failed then.
 	around = time.Minute
 
-	// behind is how long before the question a source of the ledger may have been read last.
+	// behind is how far a source's mark may be from the time of the ledger's answer.
 	// It is several times the control API's pull interval, so a source that is still read is never behind.
 	behind = time.Minute
 	// aroundIt names those lines among the sources.
@@ -128,25 +121,33 @@ func ReadAuthorization(path string) (string, error) {
 }
 
 func (s Sources) get(ctx context.Context, e Endpoint, path string, q url.Values) ([]byte, error) {
+	b, _, err := s.getAt(ctx, e, path, q)
+	return b, err
+}
+
+// getAt also returns when the source answered by its own clock, and zero if it did not say.
+func (s Sources) getAt(ctx context.Context, e Endpoint, path string, q url.Values) ([]byte, time.Time, error) {
 	if e.URL == "" {
-		return nil, errors.New("no address was given for it")
+		return nil, time.Time{}, errors.New("no address was given for it")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(e.URL, "/")+path+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if e.Authorization != "" {
 		req.Header.Set("Authorization", e.Authorization)
 	}
 	resp, err := cmp.Or(s.Client, http.DefaultClient).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("it answered %d", resp.StatusCode)
+		return nil, time.Time{}, fmt.Errorf("it answered %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	at, _ := http.ParseTime(resp.Header.Get("Date"))
+	b, err := io.ReadAll(resp.Body)
+	return b, at, err
 }
 
 // logLine is a stored line; the store returns every field as a string.
@@ -186,9 +187,11 @@ func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine,
 }
 
 type usageAnswer struct {
-	Entries   []Row `json:"entries"`
-	Truncated bool  `json:"truncated"`
-	Sources   []struct {
+	// answeredAt is the ledger's own clock, so the marks are never held against the clock of whoever asks.
+	answeredAt time.Time
+	Entries    []Row `json:"entries"`
+	Truncated  bool  `json:"truncated"`
+	Sources    []struct {
 		Source     string     `json:"source"`
 		CaughtUpAt *time.Time `json:"caughtUpAt"`
 		Gaps       []struct {
@@ -342,28 +345,50 @@ func (s Sources) ledger(ctx context.Context, a Ask, r *Report) (usageAnswer, err
 		q.Set("entryId", a.EntryID)
 	}
 	var u usageAnswer
-	b, err := s.get(ctx, s.Usage, "/api/v1/usage/requests", q)
+	b, at, err := s.getAt(ctx, s.Usage, "/api/v1/usage/requests", q)
 	if err == nil {
 		err = json.Unmarshal(b, &u)
 	}
+	u.answeredAt = at
 	if u.Truncated {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the ledger holds more than the %d rows it sent; -entry-id asks for one", len(u.Entries)))
 	}
 	return u, err
 }
 
-// unread names the sources that were last read well before the question was asked.
+// unseen names what the ledger cannot vouch for after the handlings that are known, which began at from.
 //
-// A retry can carry the same request ID to another gateway long after the handlings that are known, and its lines can be
-// lost, so then only a ledger that is read up to now shows that there was none.
-func (u usageAnswer) unread(asked time.Time) []string {
+// A retry can carry the same request ID to another gateway long after them, and its lines can be lost, so then only a
+// ledger that was read up to its answer and has no gap since shows that there was none.
+func (u usageAnswer) unseen(from time.Time) []string {
 	var out []string
+	const rest = "so a later handling of the same request ID can be missing; -entry-id asks for one"
 	for _, src := range u.Sources {
-		if src.CaughtUpAt == nil || src.CaughtUpAt.Before(asked.Add(-behind)) {
-			out = append(out, fmt.Sprintf("the ledger's source %q was not read up to now, so a later handling of the same request ID can be missing; -entry-id asks for one", src.Source))
+		// A mark ahead of the ledger's clock is no more to be trusted than one that is behind it.
+		if src.CaughtUpAt == nil || u.answeredAt.IsZero() || u.answeredAt.Sub(*src.CaughtUpAt).Abs() > behind {
+			out = append(out, fmt.Sprintf("the ledger's source %q is not known to be read up to its answer, %s", src.Source, rest))
+		}
+		for _, g := range src.Gaps {
+			if g.To == nil || g.To.After(from) {
+				out = append(out, fmt.Sprintf("the ledger's source %q may miss rows from %s, %s", src.Source, g.From.UTC().Format(time.RFC3339), rest))
+			}
 		}
 	}
 	return out
+}
+
+// readTo is the time up to which every source of the ledger was read, and zero if one did not say.
+func (u usageAnswer) readTo() time.Time {
+	var to time.Time
+	for _, src := range u.Sources {
+		if src.CaughtUpAt == nil {
+			return time.Time{}
+		}
+		if to.IsZero() || src.CaughtUpAt.Before(to) {
+			to = *src.CaughtUpAt
+		}
+	}
+	return to
 }
 
 // gaps names the spans over the request that a source of the ledger cannot vouch for.
@@ -387,12 +412,8 @@ func (u usageAnswer) gaps(from, to time.Time) []string {
 func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	r := Report{RequestID: a.RequestID, Tenant: a.Tenant, EntryID: a.EntryID, Sources: map[string]Source{}}
 
-	asked := s.now()
 	// The ledger is read first, because its rows say which other lines the question needs.
 	u, usageErr := s.ledger(ctx, a, &r)
-	if a.EntryID == "" {
-		r.LeftOut = append(r.LeftOut, u.unread(asked)...)
-	}
 	if gateway.LedgerRequestID(a.RequestID) != a.RequestID {
 		r.LeftOut = append(r.LeftOut, "a gateway before IDs were hashed stored such a request ID in another form, and those rows were not asked for")
 	}
@@ -440,7 +461,10 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 		r.Timeline = append(r.Timeline, Event{e.EndedAt, "usage", e.EntryID, fmt.Sprintf("%q, status %d, cut short by %q, %d tokens in and %d out (%q)",
 			e.Outcome, e.Status, e.CutShort, e.InputTokens, e.OutputTokens, e.Accuracy)})
 	}
-	r.Gaps = u.gaps(from, to)
+	r.Gaps, r.ReadTo = u.gaps(from, to), u.readTo()
+	if a.EntryID == "" {
+		r.LeftOut = append(r.LeftOut, u.unseen(from)...)
+	}
 
 	r.Sources["logs"] = state(logsErr, logged, "the store answered and holds no line the gateway wrote about it")
 	r.Sources["usage"] = state(usageErr, recorded, "the ledger answered and holds no row of it")
@@ -641,6 +665,9 @@ func (r Report) Text() []byte {
 		if s, ok := r.Sources[n]; ok {
 			_, _ = fmt.Fprintf(&b, "  %-8s %-8s %s\n", n, strings.ToUpper(string(s.State)), s.Reason)
 		}
+	}
+	if !r.ReadTo.IsZero() {
+		_, _ = fmt.Fprintf(&b, "  ledger   READ TO  %s, so a handling that ended later is not in this answer\n", r.ReadTo.UTC().Format(time.RFC3339))
 	}
 	for _, g := range r.Gaps {
 		_, _ = fmt.Fprintf(&b, "  ledger   GAP      %s\n", g)

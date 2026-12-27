@@ -16,6 +16,7 @@ limitations under the License.
 package incident
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -36,6 +37,8 @@ const trace = "0af7651916cd43dd8448eb211c80319c"
 
 // fixture is what the four stores hold; a test changes one part of it.
 type fixture struct {
+	// answeredAt is the time on the ledger\'s answer, and zero for the usual one.
+	answeredAt   time.Time
 	lines, usage string
 	invoices     map[string]string
 	// notices are the gateway's lines about withheld ones, and around how many lines name no request.
@@ -132,7 +135,13 @@ func (f fixture) serve(t *testing.T) Sources {
 		}
 	})
 	answer("/api/traces/", `{"data":[{"spans":[{"operationName":"gateway.request","startTime":1798329600000000,"duration":2000000}]}]}`)
-	answer("/api/v1/usage/requests", f.usage)
+	mux.HandleFunc("/api/v1/usage/requests", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header()["Date"] = nil
+		if at := cmp.Or(f.answeredAt, answeredAt); !at.Equal(noDate) {
+			w.Header().Set("Date", at.Format(http.TimeFormat))
+		}
+		_, _ = w.Write([]byte(f.usage))
+	})
 	for path, body := range f.invoices {
 		answer("/invoices/"+path, body)
 	}
@@ -140,11 +149,15 @@ func (f fixture) serve(t *testing.T) Sources {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	e := Endpoint{URL: srv.URL}
-	return Sources{Logs: e, Traces: e, Usage: e, Billing: e, GatewayNamespace: "platform", Now: func() time.Time { return askedAt }}
+	return Sources{Logs: e, Traces: e, Usage: e, Billing: e, GatewayNamespace: "platform"}
 }
 
-// askedAt is when the question is asked, one pull after the ledger's source was read last.
-var askedAt = time.Date(2026, 12, 27, 1, 0, 5, 0, time.UTC)
+var (
+	// answeredAt is the ledger's clock when it answers, one pull after its source was read last.
+	answeredAt = time.Date(2026, 12, 27, 1, 0, 5, 0, time.UTC)
+	// noDate stands for a ledger that does not say when it answered.
+	noDate = time.Unix(1, 0)
+)
 
 func stores(t *testing.T) Sources { return oneCut().serve(t) }
 
@@ -358,23 +371,37 @@ func TestInvestigateNeedsTheGatewaysLineForALongID(t *testing.T) {
 // TestInvestigateCannotRuleOutALaterRetry holds a retry of the same ID that another gateway served and whose lines were
 // lost: only a ledger read up to the question shows there was none.
 //
-// Mutations that turn a case red: hold the mark against the known handling's end alone; ask it of one entry too.
+// Mutations that turn a case red: hold the mark against the known handling's end alone; accept a mark ahead of the
+// ledger's clock; accept a ledger without a clock; leave out a later gap, or only one that is still open; ask it of one
+// entry too.
 func TestInvestigateCannotRuleOutALaterRetry(t *testing.T) {
+	const later, open = `{"from":"2026-12-27T00:30:00Z","to":"2026-12-27T00:40:00Z","reason":"late"}`, `{"from":"2026-12-27T00:30:00Z","to":null,"reason":"late"}`
 	for _, c := range []struct {
-		name  string
-		asked time.Time
-		ask   Ask
-		want  Verdict
+		name     string
+		answered time.Time
+		gap      string
+		ask      Ask
+		want     Verdict
 	}{
-		{"read up to now", askedAt, Ask{}, NotCharged},
-		{"read last an hour ago", askedAt.Add(time.Hour), Ask{}, Unknown},
-		{"the same, asked for the tenant", askedAt.Add(time.Hour), Ask{Tenant: "team-a"}, Unknown},
-		{"the same, asked for one entry", askedAt.Add(time.Hour), Ask{EntryID: "e1"}, NotCharged},
+		{"read up to the answer", answeredAt, "", Ask{}, NotCharged},
+		{"a gap that ended long before", answeredAt, oldGap, Ask{}, NotCharged},
+		{"read last an hour before", answeredAt.Add(time.Hour), "", Ask{}, Unknown},
+		{"read last an hour before, for the tenant", answeredAt.Add(time.Hour), "", Ask{Tenant: "team-a"}, Unknown},
+		{"read last an hour before, for one entry", answeredAt.Add(time.Hour), "", Ask{EntryID: "e1"}, NotCharged},
+		{"a mark an hour ahead", answeredAt.Add(-time.Hour), "", Ask{}, Unknown},
+		{"no time on the answer", noDate, "", Ask{}, Unknown},
+		{"a later gap that ended", answeredAt, later, Ask{}, Unknown},
+		{"a later gap that is open", answeredAt, open, Ask{Tenant: "team-a"}, Unknown},
+		{"a later gap, for one entry", answeredAt, open, Ask{EntryID: "e1"}, NotCharged},
 	} {
-		s := oneCut().serve(t)
-		s.Now = func() time.Time { return c.asked }
-		if r := ask(s, c.ask); r.Verdict != c.want {
+		f := oneCut()
+		f.answeredAt, f.usage = c.answered, ledger(usageE1, c.gap)
+		r := ask(f.serve(t), c.ask)
+		if r.Verdict != c.want {
 			t.Errorf("%s: %q, want %q\n%s", c.name, r.Verdict, c.want, r.Text())
+		}
+		if !strings.Contains(string(r.Text()), "READ TO  2026-12-27T01:00:00Z") {
+			t.Errorf("%s: the answer does not say how far the ledger was read\n%s", c.name, r.Text())
 		}
 	}
 }
