@@ -225,13 +225,14 @@ func rampMeta(t *testing.T, srvURL string, extra ...string) Meta {
 // The SLO stop rules end the ramp after the first step that breaks one, and only then.
 // Mutations that turn this red: compare the TTFT or the error rate the wrong way, or never stop on them.
 func TestSLOStopsTheRamp(t *testing.T) {
-	slo := []string{"-stop-error-rate", "0.001", "-stop-ttft-p99-ms", "30", "-stop-lag-p99-ms", "20"}
+	// Far above what a busy host adds, so that only the target's own delay stops the ramp.
+	slo := []string{"-stop-error-rate", "0.001", "-stop-ttft-p99-ms", "1000", "-stop-lag-p99-ms", "1000"}
 	healthy := sseServer(0, nil)
 	defer healthy.Close()
 	if m := rampMeta(t, healthy.URL, slo...); m.StepsRun != 3 || m.StoppedWhy != "" {
 		t.Fatalf("a healthy target stopped: %+v", m)
 	}
-	slow := sseServer(60*time.Millisecond, nil)
+	slow := sseServer(1500*time.Millisecond, nil)
 	defer slow.Close()
 	if m := rampMeta(t, slow.URL, slo...); m.StepsRun != 1 || !strings.Contains(m.StoppedWhy, "TTFT p99") {
 		t.Fatalf("a slow first frame did not stop the ramp: %+v", m)

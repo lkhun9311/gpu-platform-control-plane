@@ -134,7 +134,7 @@ public class ServedRevisionService implements ServedRevisionUseCase {
         String revision = !r.revision().isEmpty() ? r.revision() : started.revision();
         Finding f = finding(state, r, pod, started);
         return new Judged(f.verdict(), new ServedReplica(r.pod(), r.podUid(), f.verdict() == Verdict.MATCHES, f.reason(),
-                r.artifact(), revision, serving.image(), serving.imageId()));
+                r.artifact(), revision, serving.image(), serving.imageId(), f.verdict() == Verdict.MISMATCH));
     }
 
     /** What the serving container was started with, by the grammar the controller rendered this deployment's engine in. */

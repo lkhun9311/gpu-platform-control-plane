@@ -1,0 +1,85 @@
+# What the patch right in ../rights may be used for: taking an engine the operator rendered out of its Service, and nothing else.
+# RBAC names no field and no kind of Pod, so both are held here.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: release-containment
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: the-containment-identity
+      expression: "request.userInfo.username == 'system:serviceaccount:control-api:release-containment'"
+  variables:
+    - name: instance
+      expression: "'app.kubernetes.io/instance'"
+    - name: mark
+      expression: "'platform.lkhun9311.github.io/taken-out-of'"
+    - name: before
+      expression: "oldObject.metadata.?labels.orValue({})"
+    - name: after
+      expression: "object.metadata.?labels.orValue({})"
+    # The labels every engine carries (infdLabels in internal/controller/inferencedeployment_controller.go).
+    # pod-template-hash is not among them, because a replica its ReplicaSet no longer holds has lost it and is the one to take out.
+    - name: engine
+      expression: "variables.before[?'app.kubernetes.io/name'].orValue('') == 'inferencedeployment' && variables.before[?'app.kubernetes.io/managed-by'].orValue('') == 'gpu-platform-control-plane' && variables.before[?'platform.lkhun9311.github.io/tenant'].orValue('') == request.namespace"
+  validations:
+    # A token the API server issued for a limited time carries this and one kept in a Secret does not.
+    - expression: "request.userInfo.?extra[?'authentication.kubernetes.io/credential-id'].hasValue()"
+      message: "this identity works only with a token issued for it for a limited time"
+      reason: Forbidden
+    - expression: "variables.engine"
+      message: "this identity may only touch an engine Pod that the operator rendered for this namespace"
+      reason: Forbidden
+    - expression: "variables.instance in variables.before && !(variables.instance in variables.after) && variables.mark in variables.after && variables.after[variables.mark] == variables.before[variables.instance]"
+      message: "this identity may only take app.kubernetes.io/instance off a Pod and record its value in platform.lkhun9311.github.io/taken-out-of"
+      reason: Forbidden
+    - expression: "variables.before.all(k, k == variables.instance || (k in variables.after && variables.after[k] == variables.before[k])) && variables.after.all(k, k == variables.mark || k in variables.before)"
+      message: "this identity may change no other label of a Pod"
+      reason: Forbidden
+    - expression: "object.spec == oldObject.spec && object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && object.metadata.?finalizers == oldObject.metadata.?finalizers"
+      message: "this identity may change nothing of a Pod but its labels"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: release-containment
+spec:
+  policyName: release-containment
+  validationActions: ["Deny"]
+---
+# How long a token of that identity lasts, which the token itself cannot be asked at the patch above.
+# A quarter of an hour holds one stream of the check, and the release step is given a new one for the next.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: release-containment-tokens
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["serviceaccounts/token"]
+  matchConditions:
+    - name: the-containment-identity
+      expression: "request.namespace == 'control-api' && request.name == 'release-containment'"
+  validations:
+    - expression: "object.spec.?expirationSeconds.orValue(3600) <= 900"
+      message: "a token for this identity lasts 900 seconds at most"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: release-containment-tokens
+spec:
+  policyName: release-containment-tokens
+  validationActions: ["Deny"]

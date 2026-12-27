@@ -1,0 +1,7 @@
+# The first half of config/release-containment, and it is installed before the second:
+#   hack/model-release/install-containment.sh applies this, waits until the API server refuses by it, and only then applies ../rights.
+# There is no kustomization over both, because one apply would let the right exist before the policy is in force.
+# The account is here because it can do nothing without ../rights, and the rule on its tokens is tried on it.
+resources:
+- account.yaml
+- policy.yaml

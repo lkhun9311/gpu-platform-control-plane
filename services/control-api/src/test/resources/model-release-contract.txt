@@ -58,5 +58,6 @@ field ServedReplica.storage_uri = 5 string
 field ServedReplica.model_revision = 6 string
 field ServedReplica.image = 7 string
 field ServedReplica.image_id = 8 string
+field ServedReplica.differs = 9 bool
 enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_SERVED_MISMATCH = 6
 enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_UNVERIFIED = 7

@@ -1,0 +1,8 @@
+# The identity is in the control API's namespace and not the tenant's, so only the platform runs as it or asks for its token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: release-containment
+  namespace: control-api
+# No Pod is meant to run as it: the release step asks for a token of its own.
+automountServiceAccountToken: false

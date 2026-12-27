@@ -1,12 +1,13 @@
-# Alerts for GPU operations: a card reporting a fault, a ClusterQueue out of GPU quota, and work that is not being admitted.
+# Alerts for GPU operations: a card reporting a fault, a ClusterQueue out of GPU quota, work that is not being admitted, and an engine a release took out.
 #
 # Every series named here is one this repository's deployed components emit, and a test holds them to that
 # (test/monitoring/monitoring_test.go): the DCGM fields against config/dcgm-exporter-ops, the Kueue series against the
 # Kueue Go module, and nothing is named that only a plausible guess would produce.
-# The one exception is kube_node_status_capacity, from kube-state-metrics, which the test lists by name as an external input.
+# The two exceptions are kube_node_status_capacity and kube_pod_labels, from kube-state-metrics, which the test lists by name as external inputs.
 #
 # Each alert below is silent when its input is absent, so each is paired with a rule that speaks when the input is
 # missing while the thing it describes is present.
+# EngineTakenOutOfService has no such pair, because nothing else reports that an engine was taken out.
 # Without the pair, "no alert" would mean both "healthy" and "not observed", and only one of those is good news.
 #
 # The runbook_url of every alert is a heading in docs/06_OBSERVABILITY_BENCHMARK_FAILURE.md.
@@ -202,3 +203,27 @@ spec:
               {{ $value }} workload(s) pending at the lowest point of the last 30 minutes, and no admission on this queue in
               that time.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/06_OBSERVABILITY_BENCHMARK_FAILURE.md#kueueworkloadspendingtoolong
+
+    - name: release.containment
+      rules:
+        # The release step marks an engine it takes out of its Service (hack/model-release/contain.py), and nothing else writes the mark.
+        # So each mark is worth a look: a release served the wrong model, and its Pod holds a GPU until somebody deletes it.
+        #
+        # No "for": the mark does not flicker, and it says that something has already been done.
+        #
+        # PRECONDITION: kube-state-metrics with --metric-labels-allowlist=pods=[platform.lkhun9311.github.io/taken-out-of].
+        # Without that setting it exports no label of a Pod, and this rule is silent.
+        - alert: EngineTakenOutOfService
+          expr: |
+            max by (namespace, pod, taken_out_of) (
+              label_replace(kube_pod_labels{label_platform_lkhun9311_github_io_taken_out_of!=""}, "taken_out_of", "$1",
+                "label_platform_lkhun9311_github_io_taken_out_of", "(.*)")
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} was taken out of the Service of {{ $labels.taken_out_of }}"
+            description: >-
+              The Pod carries platform.lkhun9311.github.io/taken-out-of, so it answers no client and still holds its GPU.
+              It is kept for a diagnosis until somebody deletes it.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/06_OBSERVABILITY_BENCHMARK_FAILURE.md#enginetakenoutofservice
