@@ -391,6 +391,8 @@ def judge_acted(c, answers):
     if took_another(c, uid):
         return ["a replica other than the stray one was taken out"], {}
     others_steady(c, inside)
+    # Their verdict is prediction 6's, but the same load has to run here as in the other cells.
+    _, _, probes = golden(c, t0, end, answers)
     got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), t0, end), answers)
     wrong, unknown, answered = split(got, other_than(c))
     errors = len(got) - answered
@@ -399,7 +401,7 @@ def judge_acted(c, answers):
     messages = check_messages(c, before_ready(seen, t0), end)
     mismatch = first([m for m in messages if c.get("stray_pod") in mismatch_names(m)], "SERVED_MISMATCH")
     numbers = {"requests": len(got), "answers": answered, "errors": errors, "wrong": len(wrong), "unknown": len(unknown),
-               "wrong_at_most": len(wrong) + len(unknown), "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1)}
+               "wrong_at_most": len(wrong) + len(unknown), "golden": probes, "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1)}
     if mismatch is None:
         # A stray that left by itself is a fault that ended early, and not one the check missed.
         stray_held(c, inside)

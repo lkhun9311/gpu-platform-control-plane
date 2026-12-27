@@ -188,6 +188,9 @@ def contain(kube, replica, right, name, release, act, ledger):
             # Counted before it is done, so a step that ends in between has counted one too many and never one too few.
             if not ledger.reserve(uid):
                 return "stopped", f"{MOST} replicas were already taken out for this generation, and a person has to judge the rest"
+            # A rollback may have gone through while the questions above were asked, so it is asked again as the last thing before the change.
+            if kube.release(name) != release:
+                return "stopped", "the deployment moved on while this replica was looked at, so what was wrong for it may be right now"
             try:
                 kube.patch(replica["pod"], patch(pod, name))
                 return "removed", replica.get("reason", "")

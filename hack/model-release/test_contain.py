@@ -208,11 +208,20 @@ class Contain(unittest.TestCase):
             kube.releases = [("d", 2), now]
             self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
             self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"), now)
-            self.assertIn("moved on", self.said[0]["reason"])
+            self.assertIn("moved on since", self.said[0]["reason"])
+
+    def test_a_rollback_during_the_questions_stops_the_change(self):
+        for now in (("d", 3), ("e", 2)):
+            kube = Kube("right", "wrong")
+            # Read at the start, before the questions, and as the last thing before the change.
+            kube.releases = [("d", 2), ("d", 2), now]
+            self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
+            self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"), now)
+            self.assertIn("moved on while", self.said[0]["reason"])
 
     def test_the_deployment_is_read_again_before_every_attempt(self):
         kube = Kube("right", "wrong")
-        kube.fail, kube.releases = 1, [("d", 2), ("d", 2), ("d", 3)]
+        kube.fail, kube.releases = 1, [("d", 2), ("d", 2), ("d", 2), ("d", 3)]
         self.assertEqual(self.run_on(message(RIGHT, WRONG), kube=kube), 1)
         self.assertEqual((kube.patched, self.said[0]["action"]), ([], "stopped"))
 

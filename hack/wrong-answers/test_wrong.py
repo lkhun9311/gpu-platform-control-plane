@@ -73,6 +73,7 @@ class Cell:
             self.looks += [{**look(t, [own]), "out": [{**stray, "behind": False}]} for t in seconds(T0 + 3, T0 + 64)]
             # Removed at 3 s, and a connection that was open went on to give wrong answers until 5 s.
             self.client = traffic(T0 - 20, T0 + 64, lambda i: other if i < 100 else released)
+            self.golden = traffic(T0 - 20, T0 + 64, lambda i: other if i < 24 else released, cells.GOLDEN_RATE)
             self.stream = [message(T0 + 2, "SERVED_MISMATCH", [{"pod": "o", "matches": True}, {"pod": "wrong-stray", "matches": False}]), message(T0 + 8, "READY")]
             self.contain = [{"t": T0 + 3, "action": "removed", "pod": "wrong-stray", "podUid": "s", "reason": ""}]
         elif kind.startswith("clean"):
@@ -454,6 +455,14 @@ class Unplaced(CellCase):
 
 
 class Acted(CellCase):
+    def test_golden_prompts_that_did_not_run_are_no_result(self):
+        c = Cell("stale-acted")
+        for r in c.golden[:-1]:
+            r.update(status=503, error="http", text="", done=False)
+        self.says(c, "no result", "golden prompts were answered")
+        c.golden = None
+        self.says(c, "no result")
+
     def test_an_unplaced_answer_in_the_last_seconds_leaves_the_quiet_open(self):
         with mock.patch.object(score, "LAST_WRONG_S", 60):
             for at, want in ((T0 + 40, "holds"), (T0 + 50, "no result")):
