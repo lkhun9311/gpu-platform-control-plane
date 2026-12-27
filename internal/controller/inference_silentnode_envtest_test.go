@@ -130,8 +130,7 @@ var _ = Describe("an engine on a node that stopped answering", func() {
 	// The times are whole seconds, because that is what the API server keeps.
 	at := time.Date(2026, 12, 28, 1, 0, 0, 0, time.UTC)
 
-	// Mutations that turn this red: read the wait from the spec instead of the Pod, drop the poll while an engine waits,
-	// or stop looking at a deployment that is Ready while its condition is still True.
+	// Mutation that turns this red: leave the unreachable toleration out of the rendering.
 	It("says until when the engine stays, and drops that when the node answers again", func() {
 		running(object(nil))
 		nodeIs("silent-0", corev1.ConditionUnknown, unreachable, at)
@@ -192,6 +191,20 @@ var _ = Describe("an engine on a node that stopped answering", func() {
 			ContainSubstring("60 s"), ContainSubstring("2026-12-28T01:01:01Z")))
 		observed(1)
 		look()
+		Expect(silent().Reason).To(Equal("EngineMoved"))
+	})
+
+	// The replacement can be Ready before the operator looks again, and the old Pod is then all that shows the move.
+	// Mutation that turns this red: do not look into a deployment that is Ready while its condition is still True.
+	It("still says that an engine was moved when its replacement is already Ready", func() {
+		running(object(nil))
+		nodeIs("silent-0", corev1.ConditionUnknown, unreachable, at)
+		observed(0)
+		look()
+		evict(engines[0], at.Add(61*time.Second))
+		observed(1)
+		look()
+		Expect(mustGet(ctx, key).Status.Phase).To(Equal("Ready"))
 		Expect(silent().Reason).To(Equal("EngineMoved"))
 	})
 
