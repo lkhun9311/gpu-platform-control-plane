@@ -179,6 +179,9 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(m.settlementsList.map { it.uncountedRequests }).containsExactly(3, 4)
         assertThat(m.settlementsList.none { it.hasGap() }).isTrue()
         assertThat(settle(body("source" to null, "uncountedRequests" to 0)).status).isEqualTo(400)
+        // Mutation that turns this red: let the JSON reader cut a fraction off a whole number.
+        assertThat(settle(body("source" to null, "uncountedRequests" to 5.9)).status).isEqualTo(400)
+        assertThat(marked().settlementsList).hasSize(2)
     }
 
     /** Mutation that turns this red: drop the UNIQUE constraint on the gap from usage_settlements. */
