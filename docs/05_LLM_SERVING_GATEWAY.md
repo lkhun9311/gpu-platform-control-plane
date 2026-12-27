@@ -147,10 +147,13 @@ Known gaps *(corrected 2026-11-07: this line said none of them holds requests fo
 - A plain deployment ahead of a HoldCap one for the same model no longer falls back into it, so if the plain one is down, its requests fail.
 - serial-prefill state lives in one gateway process. Until 2026-11-21 a gateway rollout under the default RollingUpdate briefly ran two, each admitting on its own; the manifest now uses `strategy: Recreate`, which trades that overlap for a gap with no gateway during a rollout. Nothing stops a hand-scaled second replica (see "Running more than one replica").
 
-### Triton engine (accepted, not yet rendered)
+### Triton engine
 
 `engine.triton` names a pinned Triton Inference Server instead of `engine.vllm`, and exactly one of the two is set.
-The controller does not render it yet: the deployment reports `Degraded` with the `Available` reason `EngineNotRendered`, and an engine rendered for an earlier spec is left as it was, except that lower `replicas` still apply.
+The controller renders it as a Deployment and rolls a new model out by Pod rollout, with the settings of the measured sessions.
+No engine it rendered has run on a GPU yet.
+With `engine.rollout: Surge` and no spare GPU the `CapacityBlocked` condition says why the release waits, and `engine.capacityPolicy: ReplaceOne` chooses in advance to replace one engine at a time without an extra GPU, at the price of one engine fewer while it does.
+vLLM engines get the same; `docs/superpowers/specs/2026-12-26-capacity-aware-rollout-design.md` says how it is decided.
 
 ```yaml
 model:

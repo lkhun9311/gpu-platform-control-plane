@@ -70,7 +70,13 @@ Like an admin it names no tenant; an account list that gives it one is refused a
 
 A 401 carries no `WWW-Authenticate: Basic` challenge, so a browser never caches the credential and a forged
 cross-site POST has nothing to ride on; that is why CSRF tokens are off on this stateless API.
-REST authentication is HTTP Basic over a configured account list, and gRPC callers send signed tokens.
+REST takes a person's sign-in token as `Authorization: Bearer ...` (the `PERSON` issuer under "Callers" below) or HTTP
+Basic over a configured account list, and gRPC callers send signed tokens.
+A REST token that proves nobody is a 401, a proven person whom nobody has bound is a 403, and issuer keys that cannot be
+read are a 503.
+A `PIPELINE` or `WORKLOAD` token is a 401 on REST, because REST issues keys and gRPC does not.
+`GET /api/v1/me` tells a caller whether it is an admin and which tenant it is bound to; the console asks it
+(`docs/superpowers/specs/2026-12-26-console-oidc-sign-in-design.md`).
 Every decision is made in `security/Access.java` on the resolved caller, whichever way it was authenticated.
 
 ## API
@@ -137,6 +143,19 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, whose
   `platform.lkhun9311.github.io/tenant` label names the same tenant, and may write only where no other tenant's policy
   targets it.
+  The stream reports `READY` only after every serving replica, asked through the gateway with the tenant's own key,
+  answered with the release; a replica that serves something else keeps it at `SERVED_MISMATCH` and is named, and a
+  check that could not run is `UNVERIFIED`.
+  It is `UNVERIFIED` as well, with the gateway's reason, while the gateway refuses the deployment's requests because its
+  endpoint picker has no ready Pod or is held by something else, although every replica serves the release.
+  So it is while the Service can send a request to an endpoint nobody could ask, such as one that names no Pod.
+  Gateway and control API are upgraded together, because the answer between them is read whole.
+  The check needs `CONTROL_API_GRPC_RELEASE_GATEWAY_URL` (the gateway's tenant-facing URL) on the server and `tenant_api_key` in
+  the request, and without either the stream ends `UNVERIFIED`; set both before upgrading a pipeline that waits for
+  `READY`.
+  Use an `https` URL where others can read the network to the gateway, because the key crosses it; the server warns at
+  start about an `http` one.
+  `docs/superpowers/specs/2026-12-26-served-revision-check-design.md` has what is compared and its limits.
   Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
   and the API never does; label the objects the API already releases before upgrading to this version, because an
   unlabelled one is refused, its rollback included.
@@ -153,6 +172,9 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments`, cluster-wide `list` on
   `gpuquotapolicies` and `get` on namespaces; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
+  It also needs `get` on Pods in each tenant's namespace, for the served revision.
+  The tenant bundle (`config/tenant/bundle.yaml.tmpl`) grants that to `control-api/control-api`, namespace by namespace, so
+  re-apply the bundles before upgrading; in a namespace without it a rollout stays `UNVERIFIED`.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
   `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
@@ -220,6 +242,8 @@ Pin `repository_id` for a pipeline too, because a repository made anew under an 
 
 - The signature (RS256 or ES256), issuer, audience and expiry are checked; a token that fails any of them, or carries no
   expiry, ends the call `UNAUTHENTICATED`, and the log says which check failed.
+- A `PERSON` token must also be made for the configured client alone: an `azp`, when there is one, is that client ID, and
+  without one the token has a single audience.
 - A valid token whose subject is bound to no caller ends `PERMISSION_DENIED`.
   The log names its issuer, and its subject only for a `WORKLOAD`; no token, person or email address is logged.
 - `UNAVAILABLE` means the issuer's keys could not be read, or were read too recently to be read again for a key ID they
@@ -231,11 +255,11 @@ Pin `repository_id` for a pipeline too, because a repository made anew under an 
   public key set.
 
 **What is left of the password accounts.**
-`control-api.users` is the REST port's only way in until the console signs people in (#903).
+`control-api.users` is a second way into the REST port, beside a person's token, for a cluster with no console sign-in.
 The gRPC port reads that list only with `CONTROL_API_GRPC_BASIC_AUTH=true`, which the control API refuses to start with
 unless `CONTROL_API_GRPC_PLAINTEXT=true` also confines the port to the loopback address.
-To switch the accounts off, leave `control-api.users` empty: every REST call is then refused, and gRPC callers with a token
-are not affected.
+To switch the accounts off, leave `control-api.users` empty: REST then takes a person's token only, and gRPC callers with a
+token are not affected.
 
 **Upgrading a deployment whose callers send a password:** bind each caller's token first, and finish or drop retries that
 carry an operation ID, because an ID is remembered with the caller's name.
@@ -295,7 +319,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-345 tests: `PermissionTest` (36), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+466 tests: `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
@@ -306,8 +330,11 @@ CRUD mock apiserver), `ReleaseIntentTest` (48, the expected
 release, operation IDs over restarts and two replicas, and how long they are remembered), `ReleaseOwnershipTest` (6, the release owner
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
-`KubernetesAdaptersTest` (8, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
-the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (9, the rehearsal client's own
+`EngineCommandLineTest` (38, which model, revision and served name a container was started with, and the lines nobody can
+read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (32, a
+rollout that is `READY` only once every replica serves the release),
+`KubernetesAdaptersTest` (10, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
+the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (9, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 

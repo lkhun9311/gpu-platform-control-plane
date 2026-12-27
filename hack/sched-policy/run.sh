@@ -5,6 +5,7 @@
 # Usage: OUT=ex/sched-policy-<time> hack/sched-policy/run.sh [POLICY ...]     (default: every policy, then the strict controls)
 # Each policy gets a restarted Kueue with fair sharing on or off, its own queues, and every segment of the arrivals.
 # KEEP=1 leaves the cluster up, and SEGMENTS="name ..." replays only those.
+# KUEUE_IMAGE=<local image> replaces the release's controller image, for defect.sh alone: the study's results are the release's.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=hack/lib/kind-owned.sh
@@ -32,6 +33,7 @@ if [ $# = 0 ]; then set -- quota fair topology both quota-strict topology-strict
   echo "commit=$(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
   echo "node_image=$NODE_IMAGE"
   echo "kueue=$(grep -om1 'registry.k8s.io/kueue/kueue:[^ ]*' config/kueue-controller/manifests.yaml)"
+  [ -z "${KUEUE_IMAGE:-}" ] || echo "kueue_replaced_by=$KUEUE_IMAGE $(docker image inspect -f '{{.Id}}' "$KUEUE_IMAGE")"
   echo "policies=$*"
 } >"$OUT/provenance.txt"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=$SIM >>"$LOG" 2>&1 || die "simulator image"
@@ -44,6 +46,12 @@ k create namespace gpu-sim >>"$LOG" 2>&1
 sed -e 's/namespace: system/namespace: gpu-sim/' -e "s#image: gpu-simulator:latest#image: $SIM\n        imagePullPolicy: Never#" \
   -e 's/value: "1"/value: "4"/' config/device-plugin/daemonset.yaml | k apply -f - >>"$LOG" 2>&1 || die "device plugin"
 k apply --server-side -f config/kueue-controller/manifests.yaml >>"$LOG" 2>&1 || die "kueue"
+if [ -n "${KUEUE_IMAGE:-}" ]; then
+  kind load docker-image "$KUEUE_IMAGE" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load the replaced kueue"
+  # IfNotPresent, or the kubelet would ask a registry for an image that only this machine has.
+  k -n kueue-system patch deploy kueue-controller-manager --type=strategic -p \
+    "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"manager\",\"image\":\"$KUEUE_IMAGE\",\"imagePullPolicy\":\"IfNotPresent\"}]}}}}" >>"$LOG" 2>&1 || die "replace kueue"
+fi
 k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=300s >>"$LOG" 2>&1 || die "kueue rollout"
 for t in x y; do k create namespace "tenant-$t" >>"$LOG" 2>&1 || die "namespace"; done
 gpus=

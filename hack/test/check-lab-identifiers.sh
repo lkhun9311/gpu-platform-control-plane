@@ -39,6 +39,7 @@ the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169
 the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
 a token count of $acct in a benchmark row
 go_gc_heap_allocs_by_size_bytes_bucket{le="6528.$acct"} 47131
+{"vllm:kv_cache_usage_perc": 0.$acct, "ttft_buckets": {}}
 EOF
 commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm "$1" --allow-empty; }
 commit base
@@ -70,6 +71,9 @@ refused "an account that is a bucket label's whole value" "x_bucket{le=\"$acct\"
 refused "an account after a point outside a bound" "x_bucket{le=\"1.5\"} 1 account 1.$acct" "aws account" "$acct"
 refused "an account shaped like a bound outside a bucket sample" "bucket policy {le=\"1.$acct\"}" "aws account" "$acct"
 refused "an account that only begins a bucket label" "x_bucket{le=\"1.$acct-logs\"} 1" "aws account" "$acct"
+refused "an account in another field beside the sampler's gauge" "{\"x\": 0.$acct, \"ttft_buckets\": {}}" "aws account" "$acct"
+refused "an account that only begins a sampler gauge" "{\"vllm:kv_cache_usage_perc\": 0.$acct-logs, \"ttft_buckets\": {}}" "aws account" "$acct"
+refused "an account that is a sampler gauge's whole value" "{\"vllm:kv_cache_usage_perc\": $acct, \"ttft_buckets\": {}}" "aws account" "$acct"
 refused "an instance id" "launched $inst" "aws resource id" "$inst"
 refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
 # A hyphen or an underscore joins a resource id to a name, as in node-<instance-id>.log, so it is a boundary like a space.

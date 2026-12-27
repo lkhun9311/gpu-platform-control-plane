@@ -1,0 +1,14 @@
+application.argoproj.io/cert-manager
+application.argoproj.io/gpu-platform-crds
+application.argoproj.io/gpu-platform-device-plugin
+application.argoproj.io/gpu-platform-gateway
+application.argoproj.io/gpu-platform-kueue
+application.argoproj.io/gpu-platform-nvidia-device-plugin
+application.argoproj.io/gpu-platform-observability
+application.argoproj.io/gpu-platform-operator
+application.argoproj.io/gpu-platform-policy
+application.argoproj.io/gpu-platform-root
+application.argoproj.io/gpu-platform-samples
+application.argoproj.io/gpu-platform-serving
+application.argoproj.io/gpu-platform-storage
+application.argoproj.io/gpu-platform-training

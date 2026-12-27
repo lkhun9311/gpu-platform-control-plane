@@ -3,8 +3,8 @@
 Registered before any run.
 The session is `STUDY=observe hack/eks-gitops-session.sh`, unattended, on one g5.xlarge Spot card in the `gpu_single`
 group.
-Nothing here has run on EKS yet; the kind rehearsal (`rehearse-kind.sh`) is the only run so far, and it is a rehearsal
-of the mechanics, not evidence.
+It ran on EKS on 2026-12-26: cells B and C have a result and cell A did not start ([results](../../../results/2026-12-26-observe-eks/README.md)).
+Everything below except this status and the device plugin's namespace in step 3 is as registered before that run.
 
 ## What runs, in order
 
@@ -26,7 +26,7 @@ of the mechanics, not evidence.
      1.5 times the holding rate for 90 s, the baseline again for 240 s.
      Between steps the runner waits until the engine holds no request, then 30 s.
 3. Still on the card, `observe_fault_cell` in the session: the observe engine is deleted, Argo CD's applications are
-   cleared as `STUDY=e2e` clears them, the NVIDIA device plugin is applied again from this commit, images of this commit
+   cleared as `STUDY=e2e` clears them, the NVIDIA device plugin is applied again from this commit in `kube-system`, images of this commit
    are pushed to the `gpu-platform-e2e/*` repositories, and `hack/otel-load-kind.sh TARGET=existing ENGINE=vllm` runs
    **cell A, the collector fault cell** (`experiments/otel-collector-fault/CONTRACT.md`): nine blocks, control,
    graceful and abrupt three times each, tenant `otel-a` on the pinned vLLM engine with `max_tokens` 16 and `otel-b` on

@@ -1,0 +1,271 @@
+Creating cluster "ray-elastic" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 3m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 3m0s for control-plane = Ready ⏳
+ • Ready after 16s 💚
+Set kubectl context to "kind-ray-elastic"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-ray-elastic --kubeconfig ~/workspace/temp/tmp/ray-elastic/work/kubeconfig-ray-elastic
+
+Have a nice day! 👋
+07:59:22 building Kueue 48134195f, as is and without the change of e6f337220
+namespace/kuberay serverside-applied
+customresourcedefinition.apiextensions.k8s.io/rayclusters.ray.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/raycronjobs.ray.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/rayjobs.ray.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/rayservices.ray.io serverside-applied
+serviceaccount/kuberay-operator serverside-applied
+role.rbac.authorization.k8s.io/kuberay-operator-leader-election serverside-applied
+clusterrole.rbac.authorization.k8s.io/kuberay-operator serverside-applied
+rolebinding.rbac.authorization.k8s.io/kuberay-operator-leader-election serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kuberay-operator serverside-applied
+service/kuberay-operator serverside-applied
+deployment.apps/kuberay-operator serverside-applied
+Waiting for deployment spec update to be observed...
+Waiting for deployment "kuberay-operator" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "kuberay-operator" rollout to finish: 0 of 1 updated replicas are available...
+deployment "kuberay-operator" successfully rolled out
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-admissioncheck-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-admissioncheck-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-appwrapper-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-appwrapper-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-capacitybufferconfig-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-capacitybufferconfig-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-disaggregatedset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-disaggregatedset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-multikueuecluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-multikueuecluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-multikueueconfig-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-multikueueconfig-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-preemptionconfig-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-preemptionconfig-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-preemptionlimit-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-preemptionlimit-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-provisioningrequestconfig-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-provisioningrequestconfig-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workloadpriorityclass-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workloadpriorityclass-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-visibility-server-cert serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+Waiting for deployment "kueue-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "kueue-controller-manager" successfully rolled out
+08:00:16 fix-1
+08:00:33   rayjob-created
+08:01:12   wide-a-done
+08:02:20   scaled-down
+08:02:21   keep-admitted
+08:02:21   preemptor-created
+08:02:22   evicted
+08:02:22   raycluster-gone
+08:02:55   preemptor-finished
+08:02:56   readmitted
+08:07:56   hold-over
+08:07:56   quota-freed
+08:10:39   rayjob-ended
+08:11:51 revert-1
+08:12:07   rayjob-created
+08:12:41   wide-a-done
+08:13:48   scaled-down
+08:13:49   keep-admitted
+08:13:49   preemptor-created
+08:13:49   evicted
+08:13:49   raycluster-gone
+08:14:22   preemptor-finished
+08:14:23   readmitted
+08:19:23   hold-over
+08:19:23   quota-freed
+08:24:17   rayjob-ended
+08:25:29 revert-2
+08:25:45   rayjob-created
+08:26:18   wide-a-done
+08:27:26   scaled-down
+08:27:26   keep-admitted
+08:27:26   preemptor-created
+08:27:26   evicted
+08:27:27   raycluster-gone
+08:27:59   preemptor-finished
+08:28:00   readmitted
+08:33:00   hold-over
+08:33:00   quota-freed
+08:37:59   rayjob-ended
+08:39:10 fix-2
+08:39:27   rayjob-created
+08:40:02   wide-a-done
+08:41:08   scaled-down
+08:41:10   keep-admitted
+08:41:10   preemptor-created
+08:41:10   evicted
+08:41:11   raycluster-gone
+08:41:43   preemptor-finished
+08:41:44   readmitted
+08:46:44   hold-over
+08:46:44   quota-freed
+08:49:14   rayjob-ended
+08:50:25 fix-3
+08:50:44   rayjob-created
+08:51:19   wide-a-done
+08:52:30   scaled-down
+08:52:31   keep-admitted
+08:52:31   preemptor-created
+08:52:31   evicted
+08:52:31   raycluster-gone
+08:53:05   preemptor-finished
+08:53:06   readmitted
+08:58:06   hold-over
+08:58:06   quota-freed
+09:00:30   rayjob-ended
+09:01:41 revert-3
+09:01:57   rayjob-created
+09:02:33   wide-a-done
+09:03:44   scaled-down
+09:03:45   keep-admitted
+09:03:45   preemptor-created
+09:03:45   evicted
+09:03:45   raycluster-gone
+09:04:19   preemptor-finished
+09:04:20   readmitted
+09:09:20   hold-over
+09:09:20   quota-freed
+09:14:35   rayjob-ended
+09:15:46 revert-4
+09:16:02   rayjob-created
+09:16:39   wide-a-done
+09:17:49   scaled-down
+09:17:50   keep-admitted
+09:17:50   preemptor-created
+09:17:50   evicted
+09:17:51   raycluster-gone
+09:18:24   preemptor-finished
+09:18:25   readmitted
+09:23:25   hold-over
+09:23:25   quota-freed
+09:28:48   rayjob-ended
+09:30:00 fix-4
+09:30:16   rayjob-created
+09:30:50   wide-a-done
+09:32:03   scaled-down
+09:32:04   keep-admitted
+09:32:04   preemptor-created
+09:32:04   evicted
+09:32:04   raycluster-gone
+09:32:38   preemptor-finished
+09:32:39   readmitted
+09:37:39   hold-over
+09:37:39   quota-freed
+09:40:07   rayjob-ended
+09:41:18 fix-5
+09:41:34   rayjob-created
+09:42:08   wide-a-done
+09:43:20   scaled-down
+09:43:21   keep-admitted
+09:43:21   preemptor-created
+09:43:21   evicted
+09:43:22   raycluster-gone
+09:43:55   preemptor-finished
+09:43:56   readmitted
+09:48:56   hold-over
+09:48:56   quota-freed
+09:51:23   rayjob-ended
+09:52:34 revert-5
+09:52:50   rayjob-created
+09:53:25   wide-a-done
+09:54:36   scaled-down
+09:54:37   keep-admitted
+09:54:37   preemptor-created
+09:54:37   evicted
+09:54:37   raycluster-gone
+09:55:11   preemptor-finished
+09:55:12   readmitted
+10:00:12   hold-over
+10:00:12   quota-freed
+10:05:10   rayjob-ended
+10:06:22 done

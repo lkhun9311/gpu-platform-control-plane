@@ -141,6 +141,11 @@ service ModelReleaseService {
   rpc CreateRelease(CreateReleaseRequest) returns (Release);
 
   // Sends the rollout status of one generation each time it changes, and ends after READY or FAILED for it.
+  // READY needs more than the controller's Ready: every serving replica, asked through the gateway with the tenant's own
+  // key, must answer with this release, and the gateway must be sending the deployment's requests on.
+  // Until then a Ready rollout is SERVED_MISMATCH or UNVERIFIED, and `served` says which replica and why.
+  // Without tenant_api_key, or on a server with no gateway configured, the check can never run, so the stream ends after
+  // UNVERIFIED.
   // It ends ABORTED when a newer generation supersedes it, and DEADLINE_EXCEEDED at the server's stream limit.
   rpc StreamRollout(StreamRolloutRequest) returns (stream RolloutStatus);
 
@@ -228,6 +233,10 @@ message StreamRolloutRequest {
   // Generations restart when an object is created again, so a generation alone can name a different deployment.
   // A UID that differs, when given or once pinned, ends the stream FAILED_PRECONDITION.
   string uid = 3;
+  // A gateway API key of the tenant the deployment belongs to, with which the server asks the gateway what is served.
+  // It is used for this stream and never stored or logged, because the server keeps only the hashes of keys.
+  // Each check takes one request from the tenant's rate limit.
+  string tenant_api_key = 4 [debug_redact = true];
 }
 
 enum RolloutState {
@@ -238,10 +247,17 @@ enum RolloutState {
   ROLLOUT_STATE_PENDING = 2;
   // Phase Progressing.
   ROLLOUT_STATE_PROGRESSING = 3;
-  // Phase Ready at this generation; the stream ends after it.
+  // Phase Ready at this generation, and every serving replica answered with this release; the stream ends after it.
   ROLLOUT_STATE_READY = 4;
   // Phase Degraded at this generation; the stream ends after it.
   ROLLOUT_STATE_FAILED = 5;
+  // Phase Ready, and a replica that answers requests serves something else; RolloutStatus.served names it.
+  // The stream goes on, because an old replica can still be on its way out.
+  ROLLOUT_STATE_SERVED_MISMATCH = 6;
+  // Phase Ready, and what is served could not be established, or the gateway refuses the deployment's requests because its
+  // endpoint picker cannot be asked; this is neither READY nor a mismatch.
+  // The stream goes on while a later check could succeed, and ends after it when none can.
+  ROLLOUT_STATE_UNVERIFIED = 7;
 }
 
 // The controller's Available condition, copied as it stands on the object.
@@ -264,4 +280,32 @@ message RolloutStatus {
   RolloutCondition available = 6;
   RolloutState state = 7;
   string uid = 8;
+  // What the last check found; set only when state is READY, SERVED_MISMATCH or UNVERIFIED.
+  ServedRevision served = 9;
+}
+
+// What the replicas behind the gateway serve, compared with the release.
+message ServedRevision {
+  // Why the state is not READY, naming each replica at fault and why the gateway refuses requests, if it does; empty when it is READY.
+  string reason = 1;
+  // Every replica that was asked; empty when none was.
+  repeated ServedReplica replicas = 2;
+}
+
+// One serving replica.
+// The engine says the first two evidence fields itself, and the Pod's own object says the last two.
+message ServedReplica {
+  string pod = 1;
+  string pod_uid = 2;
+  // True only when everything the engine and its Pod say agrees with the release.
+  bool matches = 3;
+  // Why matches is false.
+  string reason = 4;
+  // The address the engine says it loaded; empty when it does not say.
+  string storage_uri = 5;
+  // The revision the engine says it loaded, or the one its command line pins when the engine reports none, as vLLM does.
+  string model_revision = 6;
+  string image = 7;
+  // The image ID the kubelet reports, which is recorded and not compared: a release names an image and not its ID.
+  string image_id = 8;
 }

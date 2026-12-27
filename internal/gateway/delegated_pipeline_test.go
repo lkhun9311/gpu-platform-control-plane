@@ -463,7 +463,7 @@ var _ = Describe("delegated traffic", func() {
 			return nil, &net.OpError{Op: "dial", Err: fmt.Errorf("refused")}
 		}
 		rr := send()
-		Expect(rr.Code).To(Equal(http.StatusBadGateway), rr.Body.String())
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
 		nobodyServed()
 	})
 
@@ -884,6 +884,93 @@ var _ = Describe("delegated traffic", func() {
 			Expect(send().Body.String()).To(Equal("engine-a"))
 			Expect(service.hits()).To(BeEmpty())
 		})
+	})
+
+	// The pick is an engine of the deployment that was charged, and that deployment is no longer the one allowed.
+	// Mutation that turns this red: put the next candidate in the first one's place.
+	It("sends nothing when another deployment asks for mutual TLS while the picker answers", func() {
+		p := startPicker(func(context.Context, int, pickAsk) *extprocv3.ProcessingResponse {
+			later := newInfD("later", testTenantNS, testModel, 8090, time.Now())
+			later.Spec.EngineTransport = platformv1.EngineTransportMTLS
+			_ = s.Client.Create(ctx, later)
+			return names(a.addr)
+		})
+		start(p)
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
+		Expect(errorCodeOf(rr)).To(Equal(codeGrantEnded))
+		nobodyServed()
+	})
+
+	// The way to the picker takes time, and the deployment that was charged can change in it.
+	// Mutation that turns this red: ask the grant only before the connection to the picker is looked for.
+	It("sends no prompt to a picker when mutual TLS is asked for while it is being reached", func() {
+		p := startPicker(always(a.addr))
+		front, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(front.Close)
+		behind := p.addr
+		p.addr = front.Addr().String()
+		start(p)
+		go func() {
+			for {
+				in, err := front.Accept()
+				if err != nil {
+					return
+				}
+				later := newInfD("later", testTenantNS, testModel, 8090, time.Now())
+				later.Spec.EngineTransport = platformv1.EngineTransportMTLS
+				_ = s.Client.Create(ctx, later)
+				out, err := net.Dial("tcp", behind)
+				if err != nil {
+					return
+				}
+				go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+				go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
+			}
+		}()
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
+		Expect(errorCodeOf(rr)).To(Equal(codeGrantEnded))
+		Consistently(p.asked, "200ms").Should(BeEmpty())
+		nobodyServed()
+	})
+
+	// The picked address was confirmed behind one Service, and by the time the engine is reached the operator has recorded another.
+	// Mutation that turns this red: leave the recorded Service out of the snapshot.
+	It("sends nothing to a picked engine once its deployment's Service was made again while it was dialled", func() {
+		start(startPicker(always(a.addr)))
+		s.pickedOnce.Do(func() {
+			t := newTransport(0)
+			t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				edit(s, name, func(d *platformv1.InferenceDeployment) { d.Status.EngineServiceUID = "uid-made-again" })
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}
+			s.picked = t
+		})
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable), rr.Body.String())
+		Expect(errorCodeOf(rr)).To(Equal(codeGrantEnded))
+		for _, h := range a.hits() {
+			Expect(h.body).To(BeEmpty(), "the prompt went out")
+		}
+		Expect(service.hits()).To(BeEmpty())
+	})
+
+	// The operator records its Services while the first picker starts, and requests are served by the Service meanwhile.
+	// Mutation that turns this red: put the recorded Services into the snapshot of a deployment whose picker is not in force.
+	It("goes on by the Service while the operator prepares the first picker", func() {
+		infd.Status.EndpointSelection, infd.Status.EndpointPickerServiceUID, infd.Status.EngineServiceUID = "", "", ""
+		start(nil)
+		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			edit(s, name, func(d *platformv1.InferenceDeployment) {
+				d.Status.EndpointPickerServiceUID, d.Status.EngineServiceUID = pickerServiceUID, engineServiceUID
+			})
+			return (&net.Dialer{}).DialContext(ctx, network, service.addr)
+		}
+		rr := send()
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		Expect(rr.Body.String()).To(Equal("the-service"))
 	})
 
 	It("gives the in-flight slot back before it asks a second time", func() {

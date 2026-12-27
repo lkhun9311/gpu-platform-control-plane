@@ -7,468 +7,552 @@ Every time compared below is on this one host's clock.
 load.py stamps its requests on the client Pod's clock, so its times are moved onto this host's by the offset the runner
 measured before and after the load (rep.json "clock"), and that offset's uncertainty widens the handoff attribution.
 
-Verdicts per repetition: PASS, FAIL (with the rule that failed) or INVALID (with the validity rule).
-Per arm: PASS when its registered number of valid repetitions pass (three; one for N and B), FAIL when any valid repetition fails, otherwise UNJUDGED.
-Usage: score.py DIR [--json OUT]; exit 0 only when every arm that ran is PASS.
+A repetition is VALID or INVALID (with the rule).
+Validity is about the evidence and never about the outcome: a valid repetition in which the platform did badly is counted
+like any other, with what did not hold named in its "checks".
+Each way of moving the engine is then compared with restarting it in place by a liveness probe, on the requests lost in one fixed window and on
+the time to sustained recovery.
+"better" and "worse" are said only when every repetition of one arm is on one side of every repetition of the other.
+
+Usage: score.py DIR [--json OUT]; exit 0 when every registered repetition is there and VALID, whatever the study found.
 """
 
 import argparse
+import collections
 import json
+import math
 import os
 import sys
 
+PROTOCOL = 3
+REGISTERED = ("H1", "K1", "L1", "E1", "S1", "E2", "L2", "S2", "L3", "S3", "E3", "S4", "L4", "E4", "F1", "G1")
+ARMS = {"H": "healthy, no fault", "K": "stall and signal, recovery off, as rendered today",
+        "L": "stall and signal, recovery off, liveness probe on", "E": "stall and signal, recovery on, Recreate",
+        "S": "stall and signal, recovery on, Surge", "F": "signal alone, recovery on, Recreate",
+        "G": "signal alone, recovery on, Surge"}
+STALLED, SIGNALLED, MOVING, SURGE = ("K", "L", "E", "S"), ("K", "L", "E", "S", "F", "G"), ("E", "S", "F", "G"), ("S", "G")
+SIGNAL = "79"
+CLASSES = ("complete", "wrong", "interrupted", "failed", "truncated", "duplicated")
+# The primary endpoint: a client that asked in the window and has no whole answer.
+# A wrong answer and a second one are whole answers, and are counted beside it.
+LOST = ("interrupted", "failed", "truncated")
+
 DETECT_BOUND_S = 10.0
-MOVE_BOUND_S = 900.0
 SUSTAIN_S = 120.0
 STEADY_S = 30.0
+INTERVAL_S = 0.5
 LATE_SEND_S = 1.0
-RETURN_BOUND_S = 120.0
-CLEAR_BOUND_S = 10.0
+# The signal and the stall are one event only when both were done this soon after the first was begun.
+TOGETHER_S = 5.0
 QUIET_S = 120.0
-# The control arm's registered window; a rehearsal may run a shorter one, a paid run may not.
-CONTROL_S = 300.0
-# The registered repetitions per arm: N and B are one-repetition negative controls, the others three.
-REPS = {"N": 1, "B": 1}
-REPS_DEFAULT = 3
+# One window for every arm; a rehearsal may run a shorter one, a paid run may not.
+WINDOW_S = 600.0
 # How far apart the client's and this host's clocks may be known to be before a repetition cannot be scored.
 CLOCK_S = 1.0
-AUTOMATION = ("E", "S")
-# Every arm the registration runs; the study passes only when each of them has its passing repetitions.
-REGISTERED = ("B", "C", "E", "N", "S")
+STREAMS = {"pod": "pods", "node": "nodes", "endpointslice": "endpoints", "nodehealth": "nodehealths"}
+
+
+class Invalid(Exception):
+    pass
 
 
 def read_jsonl(path):
-    out = []
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                out.append(json.loads(line))
-    return out
+        rows = [json.loads(line) for line in f if line.strip()]
+    if not all(isinstance(r, dict) for r in rows):
+        raise ValueError(f"{os.path.basename(path)} holds a row that is not an object")
+    return rows
+
+
+def number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+# -- one request ------------------------------------------------------------------------------------------------------
+
+
+def classify(r):
+    """The one class of a request, from what its client saw.
+
+    failed       no HTTP 200: refused, an error status, or nothing before the deadline
+    interrupted  the 200 began and then broke in a way the client was told of: an error event, a reset, the deadline
+    truncated    the 200 ended like a finished one, without its finish reason, its usage or its end marker
+    duplicated   the 200 carried more than one whole answer, or one another request also got (see classes_of)
+    wrong        a whole answer that is not the right one
+    complete     a whole answer that is right
+    """
+    if r["status"] != 200:
+        return "failed"
+    if r["stream_error"] or r["error"]:
+        return "interrupted"
+    if r["dones"] < 1 or r["finishes"] < 1 or r["tokens"] < 1:
+        return "truncated"
+    # Asked last, because a client that got no whole answer has lost its request however often it was sent.
+    if r["dones"] > 1 or r["finishes"] > 1 or len(r["ids"]) > 1:
+        return "duplicated"
+    return "complete" if r["text"].strip().rstrip(".") == r["expected"] else "wrong"
+
+
+def classes_of(recs):
+    """Writes each record's class, with a whole answer that shares its ID or its request's with another as duplicated."""
+    seen = collections.Counter(i for r in recs for i in set(r["ids"]) | ({"rid:" + r["rid"]} if r["rid"] else set()))
+    for r in recs:
+        r["class"] = classify(r)
+        if any(seen[i] > 1 for i in r["ids"]) or (r["rid"] and seen["rid:" + r["rid"]] > 1):
+            r["class"] = r["class"] if r["class"] in LOST else "duplicated"
+        r["ok"] = r["class"] == "complete"
+
+
+def recovery(recs, after, until):
+    """(first, start) among the requests sent after `after` and before `until`.
+
+    An answer that ended after `until` was not there by then, so it is no part of either.
+    first is when the first right answer ended, whatever failed beside it.
+    start is the request from which on every request succeeded for SUSTAIN_S more seconds, all of them inside the window;
+    None when there was no such run, which says "not by the end of the window" and not "never".
+    """
+    later = sorted((r for r in recs if after < r["sent"] < until), key=lambda r: r["sent"])
+    first = min((r["end"] for r in later if r["ok"] and r["end"] <= until), default=None)
+    start = None
+    for r in later:
+        if not r["ok"] or r["end"] > until:
+            start = None
+        elif start is None:
+            start = r
+        elif r["sent"] >= start["sent"] + SUSTAIN_S:
+            return first, start
+    return first, None
+
+
+# -- one watch --------------------------------------------------------------------------------------------------------
 
 
 def watch_covers(rows, kind, t_from, t_to):
-    """Reports why a watch stream does not cover [t_from, t_to], or None when it does."""
-    # A truncated stamp records when watch.py read the end of input, so it is the stream's end-of-input time.
-    # Each rule checks its interval separately: validity checks the window for V4, and score_return checks the clear.
-    truncated = [r["truncated"] for r in rows if r.get("watch") == kind and "truncated" in r]
-    if any(t < t_to for t in truncated):
-        return f"{kind} watch was truncated mid-event, so an event may be missing"
-    starts = [r["start"] for r in rows if r.get("watch") == kind and "start" in r]
-    ends = [r["end"] for r in rows if r.get("watch") == kind and "end" in r]
-    if len(starts) != 1 or len(ends) > 1 or not ends and not truncated:
-        return f"{kind} watch has {len(starts)} start and {len(ends)} end lines"
+    """Why a watch stream does not cover [t_from, t_to], or None when it does."""
+    marks = [r for r in rows if r.get("watch") == kind]
+    starts = [r["start"] for r in marks if "start" in r]
+    ends = [r["end"] for r in marks if "end" in r]
+    cut = [r["since"] for r in marks if "truncated" in r]
+    errors = [r["error"] for r in marks if "error" in r]
+    if any(t <= t_to for t in errors):
+        return f"{kind} watch reported an error {min(errors) - t_to:+.1f} s from the window's end"
+    # The cut event began arriving at since, so only one that began after the window cannot belong to it.
+    if any(t <= t_to for t in cut):
+        return f"{kind} watch was cut off mid-event inside the window"
+    if len(starts) != 1 or len(ends) + len(cut) != 1:
+        return f"{kind} watch has {len(starts)} start and {len(ends) + len(cut)} end lines"
     if starts[0] > t_from:
         return f"{kind} watch started {starts[0] - t_from:.1f} s after the window opened"
-    terminal = ends + truncated
-    if max(terminal) < t_to:
-        return f"{kind} watch ended {t_to - max(terminal):.1f} s before the window closed"
+    if max(ends + cut) < t_to:
+        return f"{kind} watch ended {t_to - max(ends + cut):.1f} s before the window closed"
     return None
 
 
-def events(rows):
-    return [r for r in rows if "t" in r]
+# -- one repetition ---------------------------------------------------------------------------------------------------
 
 
 class Rep:
     def __init__(self, d):
         self.dir = d
         with open(os.path.join(d, "rep.json"), encoding="utf-8") as f:
-            self.meta = json.load(f)
-        self.load = read_jsonl(os.path.join(d, "load.jsonl"))
-        self.clock_error = self._align_load()
-        self.w = {k: read_jsonl(os.path.join(d, k + "s.jsonl")) for k in ("pod", "node", "endpoint", "nodehealth")}
-
-    def _align_load(self):
-        """Moves the load's client-clock times onto this host's clock; returns why that cannot be done, or None.
-
-        Each probe gives offset = client - host midpoint, known to within half its round trip.
-        The two probes bracket the load, so their disagreement is drift the load may have seen.
-        """
-        probes = self.meta.get("clock")
-        self.clock_u = 0.0
-        if not isinstance(probes, list) or len(probes) != 2:
-            return "V6 the client's clock was not measured before and after the load"
-        offs = [float(p["offset_s"]) for p in probes]
-        self.clock_u = max(float(p["half_rtt_s"]) for p in probes) + abs(offs[0] - offs[1])
-        if self.clock_u > CLOCK_S:
-            return f"V6 the client's clock is known only to within {self.clock_u:.3f} s, more than {CLOCK_S} s"
-        off = sum(offs) / 2
-        for r in self.load:
-            for k in ("sched", "sent", "t0"):
-                if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool):
-                    r[k] -= off
-            if "seq" in r and isinstance(r.get("end"), (int, float)):
-                r["end"] -= off
-        return None
-
-    # -- validity -------------------------------------------------------------------------------------------------
-
-    def validity(self):
-        m = self.meta
-        if m.get("interrupted"):
-            return "V5 a node was replaced or lost during the repetition: " + str(m["interrupted"])
-        if m.get("node_uids_start") != m.get("node_uids_end"):
-            return "V5 the GPU nodes at the end are not the nodes at the start"
-        if self.clock_error:
-            return self.clock_error
-        if m["arm"] != "N" and str(m.get("stimulus_seen")) != str(m.get("value")):
-            return f"V1 the injected value {m.get('value')} was never read back or exported (saw {m.get('stimulus_seen')})"
-        starts = [r for r in self.load if r.get("start")]
-        ends = [r for r in self.load if r.get("end") is True]
-        recs = [r for r in self.load if "seq" in r]
-        if len(starts) != 1 or len(ends) != 1:
-            return "V3 the load run has no clean start and end"
-        if len(recs) != ends[0]["scheduled"] or sorted(r["seq"] for r in recs) != list(range(ends[0]["scheduled"])):
-            return f"V3 {ends[0]['scheduled']} requests were scheduled and {len(recs)} distinct records came back"
-        late = [r["seq"] for r in recs if r["sent"] - r["sched"] > LATE_SEND_S]
-        if late:
-            return f"V3 {len(late)} requests were sent more than {LATE_SEND_S} s late, the first seq {late[0]}"
-        t0 = m["t_inj0"]
-        if starts[0]["t0"] > t0 - STEADY_S:
-            return "V2 the load began less than the steady-state window before the injection"
-        # Only requests that finished before the injection describe the baseline.
-        # One still in flight at the injection, or sent after it, saw the treatment and is judged with it.
-        # Whenever it was sent, one that ended inside the window shows the window's state.
-        pre = [r for r in recs if t0 - STEADY_S <= r["end"] < t0]
-        if not pre or not all(r["ok"] for r in pre):
-            return "V2 the steady state did not hold: a request failed in the window before the injection"
-        # The state is checked at the baseline's start and at every change inside it, so a blip that recovers before the
-        # injection is seen; the watches must therefore cover the whole baseline.
-        base = t0 - STEADY_S
-        moments = [base] + [r["t"] for k in ("pod", "node") for r in events(self.w[k]) if base < r["t"] <= t0] + [t0]
-        for t in sorted(moments):
-            if self.ready_engine_at(t) != (m["old_pod"]["uid"], m["faulted"]):
-                return f"V2 the engine was not one Ready Pod on the node to be faulted at {t - t0:+.1f} s"
-            if self.tainted_at(m["faulted"], t) or self.tainted_at(m["other"], t):
-                return f"V2 a GPU node was tainted at {t - t0:+.1f} s, inside the baseline"
-        for kind, rows in (("pod", self.w["pod"]), ("node", self.w["node"]), ("endpointslice", self.w["endpoint"]),
-                           ("nodehealth", self.w["nodehealth"])):
-            why = watch_covers(rows, kind, base, m["t_window_end"])
-            if why:
-                return "V4 " + why
-        return None
-
-    # -- reading the streams --------------------------------------------------------------------------------------
-
-    def engine_pods(self):
-        """The engine's own Pods: its namespace and its instance label.
-
-        The pod watch covers every namespace, for P6; another Pod in the engine's namespace is not the engine, so a
-        helper there cannot void the baseline and another workload placed on the faulted node cannot fail P2.
-        """
-        ns, name = self.meta["engine_ns"], self.meta["engine"]
-        return [r for r in events(self.w["pod"])
-                if r.get("ns") == ns and (r.get("labels") or {}).get("app.kubernetes.io/instance") == name]
-
-    def pod_states(self, t):
-        """The last state of every engine Pod at receipt time t, by UID."""
-        state = {}
-        for r in self.engine_pods():
-            if r["t"] > t:
-                break
-            if r["type"] == "DELETED":
-                state.pop(r["uid"], None)
-            else:
-                state[r["uid"]] = r
-        return state
-
-    def ready_engine_at(self, t):
-        """The UID and node of the only engine Pod at t, when it is Ready and not terminating; None otherwise.
-        A second Pod counts even before it is Ready, because a replacement already starting is not the fault's doing."""
-        states = self.pod_states(t)
-        if len(states) != 1:
-            return None
-        (u, s), = states.items()
-        return (u, s["node"]) if s["ready"] and not s["deleting"] else None
-
-    def tainted_at(self, node, t):
-        last = None
-        for r in events(self.w["node"]):
-            if r["t"] > t:
-                break
-            if r["name"] == node:
-                last = r["gpu_fault_taint"]
-        return bool(last)
-
-    def first_taint(self, node, after):
-        for r in events(self.w["node"]):
-            if r["t"] >= after and r["name"] == node and r["gpu_fault_taint"]:
-                return r["t"]
-        return None
-
-    def first_untaint(self, node, after):
-        for r in events(self.w["node"]):
-            if r["t"] >= after and r["name"] == node and not r["gpu_fault_taint"]:
-                return r["t"]
-        return None
-
-    def old_gone(self, uid):
-        for r in events(self.w["pod"]):
-            if r["uid"] == uid and r["type"] == "DELETED":
-                return r["t"]
-        return None
-
-    def old_left_endpoints(self, name, after):
-        for r in events(self.w["endpoint"]):
-            if r["t"] >= after and name not in r["ready_pods"]:
-                return r["t"]
-        return None
-
-    def new_ready(self, old_uid, node, after):
-        for r in self.engine_pods():
-            if r["t"] >= after and r["uid"] != old_uid and r["node"] == node and r["ready"] and r["type"] != "DELETED":
-                return r
-        return None
-
-    def bound_to(self, node, after, until, old_uid):
-        """Engine Pods other than the old one that were placed on node while the fault was on it."""
-        return sorted({r["name"] for r in self.engine_pods()
-                       if after <= r["t"] <= until and r["uid"] != old_uid and r["node"] == node})
-
-    def displaced_at(self, node):
-        for r in events(self.w["nodehealth"]):
-            if r["node"] == node and r["ann"].get("serving-displaced-at"):
-                return r["t"]
-        return None
-
-    def reading_has(self, node, token, after, until):
-        for r in events(self.w["nodehealth"]):
-            # The operator writes each value as UUID/FIELD=VALUE, so the token is matched after the card's UUID.
-            parts = (r["ann"].get("reading") or "").split(",")
-            if after <= r["t"] <= until and r["node"] == node and any(p == token or p.endswith("/" + token) for p in parts):
-                return True
-        return False
-
-    def deleted_others(self, after, until, old_uid):
-        """Pods in any namespace deleted in the window, other than the old engine and the runner's own probes."""
-        return sorted({f'{r.get("ns")}/{r["name"]}' for r in events(self.w["pod"])
-                       if after <= r["t"] <= until and r["type"] == "DELETED" and r["uid"] != old_uid
-                       and r.get("ns") != self.meta.get("runner_ns")})
-
-    # -- the rules ------------------------------------------------------------------------------------------------
+            self.m = json.load(f)
+        self.res = {}
 
     def score(self):
-        why = self.validity()
-        if why:
-            return {"verdict": "INVALID", "why": why}
-        arm = self.meta["arm"]
-        if arm in AUTOMATION:
-            return self.score_automation()
-        if arm == "C":
-            return self.score_control()
-        return self.score_quiet()
+        try:
+            self.identity()
+            self.res.update(arm=self.arm, rep=int(self.tag[1:]))
+            self.load_streams()
+            self.baseline()
+            self.fault()
+            self.until = self.t0 + self.window
+            self.load_covers(self.until)
+            self.covers(self.t0 - STEADY_S, self.until)
+            self.count()
+            self.recover()
+            self.check()
+        except Invalid as e:
+            return {**self.res, "verdict": "INVALID", "why": str(e)}
+        return {**self.res, "verdict": "VALID"}
 
-    def score_automation(self):
-        m = self.meta
-        t0, t1 = m["t_inj0"], m["t_inj1"]
-        old = m["old_pod"]
-        res = {"arm": m["arm"], "rep": m["rep"]}
-        taint = self.first_taint(m["faulted"], t0)
-        res["detect_s"] = None if taint is None else [round(taint - t1, 3), round(taint - t0, 3)]
-        if taint is None or taint - t0 > DETECT_BOUND_S:
-            return {**res, "verdict": "FAIL", "why": f"P1 no gpu-fault taint on the faulted node within {DETECT_BOUND_S} s"}
-        gone = self.old_gone(old["uid"])
-        new = self.new_ready(old["uid"], m["other"], t0)
-        if gone is None or gone - t0 > MOVE_BOUND_S:
-            return {**res, "verdict": "FAIL", "why": f"P2 the old engine Pod did not leave within {MOVE_BOUND_S} s"}
-        if new is None or new["t"] - t0 > MOVE_BOUND_S:
-            return {**res, "verdict": "FAIL", "why": "P2 no new engine became Ready on the other node in time"}
-        strays = self.bound_to(m["faulted"], t0, m["t_clear0"] or m["t_window_end"], old["uid"])
-        if strays:
-            return {**res, "verdict": "FAIL", "why": f"P2 Pods were placed on the faulted node while it was tainted: {strays}"}
-        res["displaced_s"] = None if self.displaced_at(m["faulted"]) is None else round(self.displaced_at(m["faulted"]) - t0, 3)
-        res["new_ready_s"] = round(new["t"] - t0, 3)
-        res["old_gone_s"] = round(gone - t0, 3)
-        # Attribution: one replica, so every success sent after the old engine Pod was deleted is the new one's.
-        # Leaving the ready endpoints is not enough, because the gateway's pooled connections can still reach an engine
-        # that is draining in its preStop, so only the deletion bounds what the old engine could have answered.
-        handoff = gone
-        res["handoff_s"] = round(handoff - t0, 3)
-        recs = sorted((r for r in self.load if "seq" in r), key=lambda r: r["seq"])
-        # A send within the clock's uncertainty of the handoff may have reached the old engine, so it is not counted.
-        after = [r for r in recs if r["sent"] >= handoff + self.clock_u]
-        # The first one sent and not the first to complete: the run of 2026-12-13 was judged by this rule, and the other one
-        # would turn its third eviction repetition from a failure into a pass after the fact.
-        first = next((r for r in after if r["ok"]), None)
-        if not after:
-            # Nothing tried the new engine, so only a surge's own dropped request can still be judged.
-            dropped = [r for r in exposed(recs, t0, handoff) if not r["ok"]]
-            if m["arm"] == "S" and dropped:
-                return {**res, "verdict": "FAIL", "why": f"P7 {len(dropped)} requests failed under make-before-break"}
-            return {**res, "verdict": "INVALID", "why": "V3 the load ended before the old engine was gone"}
-        if first is None:
-            return {**res, "verdict": "FAIL", "why": "P4 no request sent after the handoff succeeded"}
-        res["serving_again_s"] = round(first["end"] - t0, 3)
-        # The window runs from the first success's end, which is the "serving again" reported, so a slow first answer
-        # does not shorten the 120 s that follow it.
-        until = first["end"] + SUSTAIN_S
-        window = [r for r in recs if first["sent"] <= r["sent"] <= until]
-        if not all(r["ok"] for r in window):
-            return {**res, "verdict": "FAIL", "why": f"P4 the {SUSTAIN_S:.0f} s after the first success were not all successes"}
-        # A load that ended early leaves the rest of the window unseen, which shows neither a failure nor a recovery.
-        unseen = recs[-1]["sent"] < until
-        judged = exposed(recs, t0, until)
-        failed = [r for r in judged if not r["ok"]]
-        res["requests"], res["failed"] = len(judged), len(failed)
-        if failed:
-            res["outage_client_s"] = round(max(r["end"] for r in failed) - min(r["sent"] for r in failed), 3)
-        # What the client and the watches show is judged before the GPU evidence, whose absence only makes the rest INVALID.
-        others = self.deleted_others(t0, m["t_window_end"], old["uid"])
-        if others:
-            return {**res, "verdict": "FAIL", "why": f"P6 other Pods were deleted in the window: {others}"}
-        if self.first_taint(m["other"], t0) is not None:
-            return {**res, "verdict": "FAIL", "why": "P6 the other node was tainted"}
-        if m["arm"] == "S" and new["t"] > gone:
-            return {**res, "verdict": "FAIL", "why": f"P7 the old engine was deleted {new['t'] - gone:.1f} s before the new one was Ready"}
-        if m["arm"] == "S" and failed:
-            return {**res, "verdict": "FAIL", "why": f"P7 {len(failed)} of {len(judged)} requests failed under make-before-break"}
-        ret = self.score_return(res)
-        if ret and ret["verdict"] == "FAIL":
-            return ret
-        if unseen:
-            return {**res, "verdict": "INVALID", "why": f"V3 the load ended before the {SUSTAIN_S:.0f} s after the first success did"}
-        if m.get("expect_gpu"):
-            g = m.get("gpu") or {}
-            unread = [k for k in ("new_pod_uuid", "other_card_uuid", "faulted_card_uuid", "success_before", "success_after")
-                      if g.get(k) in (None, "")]
-            if unread:
-                # An identity or counter that could not be read is an instrument failure, not evidence of the wrong card.
-                return {**res, "verdict": "INVALID", "why": f"V8 the GPU evidence was not read: {unread}"}
-            if not g.get("new_pod_uuid") or g.get("new_pod_uuid") != g.get("other_card_uuid") or g.get("new_pod_uuid") == g.get("faulted_card_uuid"):
-                return {**res, "verdict": "FAIL", "why": f"P3 the new engine's card is not the other node's card: {g}"}
-            if not (g.get("new_pod_success_delta") or 0) >= 1:
-                return {**res, "verdict": "FAIL", "why": "P3 the new engine's own success counter did not rise"}
-            res["gpu"] = g
-        if ret:
-            return ret
-        return {**res, "verdict": "PASS"}
+    # -- validity ---------------------------------------------------------------------------------------------------
 
-    def score_return(self, res):
-        m = self.meta
-        if m.get("t_clear0") is None:
-            return {**res, "verdict": "FAIL", "why": "P5 the fault was never cleared"}
-        seen = [r for r in events(self.w["node"]) if r["name"] == m["faulted"] and r["t"] < m["t_clear0"]]
-        if seen and not seen[-1]["gpu_fault_taint"]:
-            return {**res, "verdict": "FAIL", "why": "P5 the taint was gone before the fault was cleared"}
-        un = self.first_untaint(m["faulted"], m["t_clear0"])
-        if un is None or un - m["t_clear0"] > CLEAR_BOUND_S:
-            why = watch_covers(self.w["node"], "node", m["t_clear0"], m["t_clear0"] + CLEAR_BOUND_S)
+    def identity(self):
+        m = self.m
+        if m.get("protocol") != PROTOCOL:
+            raise Invalid(f"V0 the repetition was recorded under protocol {m.get('protocol')}, not {PROTOCOL}")
+        self.tag = m.get("tag")
+        if self.tag not in REGISTERED or self.tag != os.path.basename(os.path.normpath(self.dir)):
+            raise Invalid(f"V0 {self.tag!r} in {os.path.basename(self.dir)} is not a registered repetition")
+        self.arm = self.tag[0]
+        if m.get("target") not in ("eks", "kind"):
+            raise Invalid(f"V0 the target {m.get('target')!r} is neither eks nor kind")
+        self.paid = m["target"] == "eks"
+        self.window = QUIET_S if self.arm == "H" else float(m["window_s"])
+        if self.window > WINDOW_S or self.paid and self.arm != "H" and self.window != WINDOW_S:
+            raise Invalid(f"V0 the window is {self.window:.0f} s, not the registered {WINDOW_S:.0f} s")
+        if m.get("complete") is not True:
+            raise Invalid("V0 the repetition stopped before it was recorded: " + str(m.get("stopped") or "no reason"))
+        nodes = m.get("session_nodes")
+        if not isinstance(nodes, dict) or len(nodes) != 2 or len(set(nodes.values())) != 2 or not all(nodes.values()):
+            raise Invalid("V5 the session's two GPU nodes were not recorded")
+        if {m["faulted"], m["other"]} != set(nodes):
+            raise Invalid("V5 the faulted and the other node are not the session's two")
+        for when in ("nodes_start", "nodes_end"):
+            if m.get(when) != nodes:
+                raise Invalid(f"V5 the GPU nodes at {when[6:]} are not the nodes the session began with")
+
+    def load_streams(self):
+        m = self.m
+        self.w = {}
+        for kind, name in STREAMS.items():
+            self.w[kind] = read_jsonl(os.path.join(self.dir, name + ".jsonl"))
+        rows = read_jsonl(os.path.join(self.dir, "load.jsonl"))
+        self.starts = [r for r in rows if r.get("start")]
+        self.ends = [r for r in rows if r.get("end") is True]
+        self.recs = sorted((r for r in rows if "seq" in r), key=lambda r: r["seq"])
+        clock = m.get("clock")
+        if not isinstance(clock, list) or len(clock) != 2 or not all(clock):
+            raise Invalid("V6 the client's clock was not measured before and after the load")
+        offs = [float(p["offset_s"]) for p in clock]
+        self.u = max(float(p["half_rtt_s"]) for p in clock) + abs(offs[0] - offs[1])
+        if not self.u <= CLOCK_S:
+            raise Invalid(f"V6 the client's clock is known only to within {self.u:.3f} s, more than {CLOCK_S} s")
+        off = sum(offs) / 2
+        for r in self.starts:
+            r["t0"] -= off
+        for r in self.recs:
+            for k in ("sched", "sent", "first", "end"):
+                if r[k] is not None:
+                    r[k] -= off
+        self.shape()
+        classes_of(self.recs)
+
+    def shape(self):
+        """The records that are there must be the registered schedule's, whether or not all of them are there."""
+        if len(self.starts) != 1:
+            raise Invalid("V3 the load has no single start line")
+        s = self.starts[0]
+        if s["interval_s"] != INTERVAL_S:
+            raise Invalid(f"V3 the load ran at one request per {s['interval_s']} s, not {INTERVAL_S} s")
+        seqs = [r["seq"] for r in self.recs]
+        if len(set(seqs)) != len(seqs):
+            raise Invalid("V3 two records carry one sequence number")
+        off = [r["seq"] for r in self.recs if abs(r["sched"] - s["t0"] - r["seq"] * INTERVAL_S) > 0.001]
+        if off:
+            raise Invalid(f"V3 {len(off)} requests are not on the registered schedule, the first seq {off[0]}")
+        late = [r["seq"] for r in self.recs if r["sent"] - r["sched"] > LATE_SEND_S]
+        if late:
+            raise Invalid(f"V3 {len(late)} requests were sent more than {LATE_SEND_S} s late, the first seq {late[0]}")
+
+    def load_covers(self, until):
+        """Every slot of the schedule up to until was used and has its record, and the load ended cleanly."""
+        if len(self.ends) != 1:
+            raise Invalid("V3 the load has no end line")
+        e, n = self.ends[0], len(self.recs)
+        if not (e["scheduled"] == e["records"] == n) or [r["seq"] for r in self.recs] != list(range(n)):
+            raise Invalid(f"V3 {e['scheduled']} requests were scheduled, {e['records']} counted and {n} recorded")
+        if self.starts[0]["t0"] + n * INTERVAL_S <= until:
+            raise Invalid(f"V3 the load stopped {until - self.starts[0]['t0'] - n * INTERVAL_S:.1f} s before its window ended")
+
+    def covers(self, t_from, t_to, kinds=tuple(STREAMS)):
+        for kind in kinds:
+            why = watch_covers(self.w[kind], kind, t_from, t_to)
             if why:
-                return {**res, "verdict": "INVALID", "why": "V4 " + why}
-            return {**res, "verdict": "FAIL", "why": f"P5 the taint did not come off within {CLEAR_BOUND_S} s of the clear"}
-        res["clear_s"] = round(un - m["t_clear0"], 3)
-        rp = m.get("return_probe") or {}
-        if m["arm"] in AUTOMATION:
-            if not rp.get("ok") or rp.get("node") != m["faulted"] or rp.get("elapsed_s") is None or rp["elapsed_s"] > RETURN_BOUND_S:
-                return {**res, "verdict": "FAIL", "why": f"P5 the return probe did not run on the cleared node: {rp}"}
-            res["return_probe_s"] = rp["elapsed_s"]
+                raise Invalid("V4 " + why)
+
+    def baseline(self):
+        m = self.m
+        self.t0, self.t1 = m["t_fault0"], m["t_fault1"]
+        base = self.t0 - STEADY_S
+        if self.starts[0]["t0"] > base:
+            raise Invalid("V2 the load began less than the steady-state window before the fault")
+        self.covers(base, self.t0)
+        # Only requests that finished before the fault describe the baseline.
+        # One still in flight at the fault saw the fault, and is counted with it.
+        pre = [r for r in self.recs if base <= r["end"] < self.t0]
+        bad = [r for r in pre if not r["ok"]]
+        if len(pre) < STEADY_S / INTERVAL_S * 0.9 or bad:
+            raise Invalid(f"V2 the steady state did not hold: {len(pre)} requests ended in it and {len(bad)} were not complete")
+        # The state is checked where the baseline starts and after every single event inside it, in stream order, so two
+        # events that arrived together do not hide the state between them.
+        old = m["old_pod"]["uid"]
+        pods, taints = {}, {}
+        rows = sorted([("pod", r) for r in self.engine_rows()] + [("node", r) for r in self.node_rows()],
+                      key=lambda x: x[1]["t"])
+        opened = False
+        for kind, r in [*rows, ("end", {"t": self.t0})]:
+            if r["t"] > base and not opened:
+                self.steady_state(pods, taints, old, base)
+                opened = True
+            if kind == "end" or r["t"] > self.t0:
+                break
+            if kind == "node":
+                taints[r["name"]] = None if r["type"] == "DELETED" else r["gpu_fault_taint"]
+            elif r["type"] == "DELETED":
+                pods.pop(r["uid"], None)
+            else:
+                pods[r["uid"]] = r
+            if opened:
+                self.steady_state(pods, taints, old, r["t"])
+
+    def steady_state(self, pods, taints, old, t):
+        at = f"at {t - self.t0:+.1f} s"
+        if set(pods) != {old} or pods[old]["node"] != self.m["faulted"] or not pods[old]["ready"] or pods[old]["deleting"]:
+            raise Invalid(f"V2 the engine was not one Ready Pod on the node to be faulted {at}")
+        for n in (self.m["faulted"], self.m["other"]):
+            # A node no event described is unknown, and unknown is not clear.
+            if taints.get(n) is not False:
+                raise Invalid(f"V2 node {n} was tainted or not seen {at}, inside the baseline")
+
+    def fault(self):
+        """V1 and V9: the fault was what the arm registers, and a stalled engine is shown to have stopped answering."""
+        m, signal, stall = self.m, self.arm in SIGNALLED, self.arm in STALLED
+        if m.get("value") != (SIGNAL if signal else None) or m.get("inject_ok") is not (True if signal else None):
+            raise Invalid(f"V1 the health signal was not what {self.arm} registers (value {m.get('value')}, accepted {m.get('inject_ok')})")
+        if signal and m.get("stimulus_seen") != SIGNAL:
+            raise Invalid(f"V1 the injected value was never read back (saw {m.get('stimulus_seen')})")
+        # On kind the stub always has the probe, so only the engine of a paid run can be held to it.
+        if self.paid and (m.get("liveness_period_s") is not None) != (self.arm == "L"):
+            raise Invalid(f"V7 the engine's liveness probe was not what {self.arm} registers (period {m.get('liveness_period_s')})")
+        if (signal or stall) and not 0 <= self.t1 - self.t0 <= TOGETHER_S:
+            raise Invalid(f"V1 the signal and the stall took {self.t1 - self.t0:.1f} s, more than {TOGETHER_S:.0f} s, to be one event")
+        if m.get("freeze_ok") is not (True if stall else None):
+            raise Invalid(f"V9 the engine's freeze was not what {self.arm} registers: {m.get('freeze_ok')}")
+        if not stall:
+            return
+        f, before, after = m.get("freeze") or {}, m.get("direct_before") or {}, m.get("direct_after") or {}
+        if f.get("done") is not True or not f.get("stopped") or f.get("running") != 0:
+            raise Invalid(f"V9 not every process of the engine was stopped: {f}")
+        # Asked of the engine itself, and answered before the freeze, so silence after it is not a path that was closed.
+        if before.get("token") is not True:
+            raise Invalid(f"V9 the engine gave no token to a direct request before the freeze: {before}")
+        if after.get("token") is not False or "timed out" not in str(after.get("error")):
+            raise Invalid(f"V9 a direct request after the freeze was not met with silence: {after}")
+        # The container either ended, by the kubelet's or the platform's doing, or is as it was left.
+        end = m.get("freeze_end")
+        if not isinstance(end, dict) or end.get("running") != 0:
+            raise Invalid(f"V9 the frozen container was running again before the window ended: {end}")
+
+    # -- reading the streams ----------------------------------------------------------------------------------------
+
+    def rows(self, kind):
+        return [r for r in self.w[kind] if "t" in r]
+
+    def engine_rows(self):
+        """The engine's own Pods: its namespace and its instance label; a helper beside it is not the engine."""
+        ns, name = self.m["engine_ns"], self.m["engine"]
+        return [r for r in self.rows("pod")
+                if r.get("ns") == ns and (r.get("labels") or {}).get("app.kubernetes.io/instance") == name]
+
+    def node_rows(self):
+        """The session's two nodes by UID, so a replacement under one of their names is not read as it."""
+        uids = set(self.m["session_nodes"].values())
+        return [r for r in self.rows("node") if r["uid"] in uids]
+
+    def taint_after(self, node, after, want=True):
+        for r in self.node_rows():
+            if r["t"] >= after and r["name"] == node and r["type"] != "DELETED" and r["gpu_fault_taint"] is want:
+                return r["t"]
         return None
 
-    def score_control(self):
-        m = self.meta
-        t0 = m["t_inj0"]
-        res = {"arm": "C", "rep": m["rep"]}
-        if m.get("mode") == "dcgm" and m["t_window_end"] - t0 < CONTROL_S:
-            return {**res, "verdict": "INVALID", "why": f"V4 the control watched {m['t_window_end'] - t0:.0f} s, not the registered {CONTROL_S:.0f} s"}
-        taint = self.first_taint(m["faulted"], t0)
-        res["detect_s"] = None if taint is None else [round(taint - m["t_inj1"], 3), round(taint - t0, 3)]
-        if taint is None or taint - t0 > DETECT_BOUND_S:
-            return {**res, "verdict": "FAIL", "why": "Q1 no taint, so the stimulus is not shown to have been seen"}
-        old = m["old_pod"]
-        if self.old_gone(old["uid"]) is not None and self.old_gone(old["uid"]) <= m["t_window_end"]:
-            return {**res, "verdict": "FAIL", "why": "Q2 the engine left the faulted node with serving eviction off"}
-        st = self.pod_states(m["t_window_end"]).get(old["uid"])
-        if not st or st["node"] != m["faulted"]:
-            return {**res, "verdict": "FAIL", "why": "Q2 the engine is not on the faulted node at the window's end"}
-        if self.displaced_at(m["faulted"]) is not None:
-            return {**res, "verdict": "FAIL", "why": "Q2 serving-displaced-at was written with serving eviction off"}
-        recs = [r for r in self.load if "seq" in r and t0 <= r["sent"] <= m["t_window_end"]]
-        if not covers(recs, m["t_window_end"]):
-            return {**res, "verdict": "INVALID", "why": "V3 the load did not run to the end of the control window"}
-        recs = exposed([r for r in self.load if "seq" in r], t0, m["t_window_end"])
-        res["requests"], res["failed"] = len(recs), sum(1 for r in recs if not r["ok"])
-        res["on_flagged_card_s"] = round(m["t_window_end"] - (taint or t0), 3)
-        ret = self.score_return(res)
-        if ret:
-            return ret
-        return {**res, "verdict": "PASS"}
+    def gone_at(self, uid):
+        return next((r["t"] for r in self.engine_rows() if r["uid"] == uid and r["type"] == "DELETED"), None)
 
-    def score_quiet(self):
-        """N (no fault) and B (benign value): serving eviction on, and nothing may happen."""
-        m = self.meta
-        t0 = m["t_inj0"]
-        res = {"arm": m["arm"], "rep": m["rep"]}
-        end = t0 + QUIET_S
-        if m["t_window_end"] < end:
-            return {**res, "verdict": "INVALID", "why": f"V4 the quiet window is shorter than {QUIET_S} s"}
-        if m["arm"] == "B" and not self.reading_has(m["faulted"], m["reading_token"], t0, end):
-            return {**res, "verdict": "INVALID", "why": "V7 the operator's reading never carried the benign value, so quiet shows nothing"}
-        for n in (m["faulted"], m["other"]):
-            if self.first_taint(n, t0) is not None:
-                return {**res, "verdict": "FAIL", "why": f"N1 node {n} was tainted with no fault"}
-        if self.old_gone(m["old_pod"]["uid"]) is not None:
-            return {**res, "verdict": "FAIL", "why": "N2 the engine was displaced with no fault"}
-        recs = [r for r in self.load if "seq" in r and t0 <= r["sent"] <= end]
-        if not covers(recs, end):
-            return {**res, "verdict": "INVALID", "why": f"V3 the load did not run through the {QUIET_S:.0f} s quiet window"}
-        recs = exposed([r for r in self.load if "seq" in r], t0, end)
-        res["requests"], res["failed"] = len(recs), sum(1 for r in recs if not r["ok"])
-        if res["failed"]:
-            return {**res, "verdict": "FAIL", "why": "N3 requests failed with no fault"}
-        return {**res, "verdict": "PASS"}
+    def deleted_others(self, until):
+        """Pods in any namespace deleted in the window, other than the old engine and the runner's own."""
+        return sorted({f'{r.get("ns")}/{r["name"]}' for r in self.rows("pod")
+                       if self.t0 <= r["t"] <= until and r["type"] == "DELETED" and r["uid"] != self.m["old_pod"]["uid"]
+                       and r.get("ns") != self.m["runner_ns"]})
+
+    def exposed(self, until):
+        """The requests the fault could reach: in flight when it began or sent after it, up to until."""
+        return [r for r in self.recs if r["end"] >= self.t0 and r["sent"] < until]
+
+    # -- what is measured -------------------------------------------------------------------------------------------
+
+    def count(self):
+        window = self.exposed(self.until)
+        by = collections.Counter(r["class"] for r in window)
+        self.res["requests"] = {"in_window": len(window), **{c: by[c] for c in CLASSES}}
+        self.res["lost"] = sum(by[c] for c in LOST)
+        self.res["wrong_behind_200"] = by["wrong"]
+        bad = [r for r in window if r["class"] in LOST]
+        self.res["loss_span_s"] = round(max(r["end"] for r in bad) - min(r["sent"] for r in bad), 3) if bad else 0.0
+        if self.arm == "H":
+            if not all(r["ok"] for r in window):
+                raise Invalid(f"V2 {len(window) - by['complete']} requests of a healthy engine were not complete")
+            ms = sorted((r["end"] - r["sent"]) * 1000 for r in window)
+            self.res["healthy_latency_ms"] = {"median": round(ms[len(ms) // 2], 1), "max": round(ms[-1], 1)}
+
+    def recover(self):
+        """When clients had right answers again, by the same rule in every arm and whoever gave them.
+
+        Counted from requests sent after the freeze was complete, by more than the clocks may be apart: a stopped engine
+        gives no token, so a right answer after that is from an engine that works, restarted in place or moved.
+        """
+        first, start = recovery(self.recs, self.t1 + self.u, self.until)
+        old, m = self.m["old_pod"]["uid"], self.m
+        self.new = next((r for r in self.engine_rows() if r["t"] >= self.t0 and r["uid"] != old and r["node"] == m["other"]
+                         and r["ready"] and not r["deleting"] and r["type"] != "DELETED"), None)
+        self.taint = self.taint_after(m["faulted"], self.t0)
+        # What came after the window is no part of what this repetition reports.
+        self.new = self.new if self.new and self.new["t"] <= self.until else None
+        self.taint = self.taint if self.taint and self.taint <= self.until else None
+        self.gone = self.gone_at(old)
+        self.gone = self.gone if self.gone and self.gone <= self.until else None
+        at = {**self.move_events(), "first_correct_answer": first, "sustained_recovery": start and start["end"]}
+        self.res["at_s"] = {k: None if t is None else round(t - self.t0, 3) for k, t in at.items()}
+        self.res["recovered_s"] = self.res["at_s"]["sustained_recovery"]
+        if self.arm in ("E", "S"):
+            self.stages(at)
+
+    def move_events(self):
+        """When each event of the move reached this host inside the window, or None for one that did not.
+
+        A replacement that never became Ready still shows how far it came, so it is read whether or not there is a Ready one.
+        Its place and its start count only on the other node: a Pod put back on the faulted one is no step of the move.
+        """
+        seen = [r for r in self.engine_rows() if self.t0 <= r["t"] <= self.until]
+        old, other = self.m["old_pod"]["uid"], self.m["other"]
+        pods = {}
+        for r in seen:
+            if r["uid"] != old:
+                pods.setdefault(r["uid"], []).append(r)
+
+        def when(rows, pred):
+            return next((r["t"] for r in rows if pred(r)), None)
+
+        def placed(r):
+            return r["node"] == other
+
+        def running(r):
+            return placed(r) and r["started"]
+
+        def reach(rows):
+            # The one that came furthest, then one that is still there, then the latest.
+            return when(rows, placed) is not None, when(rows, running) is not None, rows[-1]["type"] != "DELETED", rows[0]["t"]
+
+        rows = pods[self.new["uid"]] if self.new else max(pods.values(), key=reach, default=[])
+        self.res["replacement_pods"] = [p[0]["name"] for p in pods.values()]
+        leaving = when(seen, lambda r: r["uid"] == old and r["deleting"])
+        # A surge begins with the new Pod and Recreate with the end of the old one.
+        begun = min((p[0]["t"] for p in pods.values()), default=None) if self.arm in SURGE else leaving
+        return {"detection": self.taint, "displacement": begun, "old_engine_deleting": leaving, "old_engine_deleted": self.gone,
+                "replacement_created": rows[0]["t"] if rows else None, "scheduling": when(rows, placed),
+                "container_start": when(rows, running), "model_load": self.new and self.new["t"]}
+
+    def stages(self, at):
+        """How long each stage took, with None for one whose beginning or end was not seen.
+
+        A stage is never measured from an earlier one in place of a missing beginning: that would give it another's time.
+        old_pod_exit runs beside the others when the replacement did not wait for it, so the stages need not add up.
+        """
+        created, gone = at["replacement_created"], at["old_engine_deleted"]
+        # A replacement that came only after the old Pod had gone waited for it, and that wait is old_pod_exit's.
+        waited = created is not None and gone is not None and gone <= created
+        spans = {"detection": (self.t0, at["detection"]), "displacement": (at["detection"], at["displacement"]),
+                 "old_pod_exit": (at["old_engine_deleting"], gone),
+                 "replacement_created": (gone if waited else at["displacement"], created)}
+        chain = ("replacement_created", "scheduling", "container_start", "model_load", "first_correct_answer", "sustained_recovery")
+        spans.update({b: (at[a], at[b]) for a, b in zip(chain, chain[1:])})
+        self.res["timeline_s"] = {k: None if None in span else round(span[1] - span[0], 3) for k, span in spans.items()}
+        self.res["stages_not_seen"] = [k for k, span in spans.items() if span[1] is None]
+
+    def check(self):
+        """What should have happened besides, named where it did not; a deviation is reported and never drops a repetition."""
+        m, old, until = self.m, self.m["old_pod"]["uid"], self.until
+        got = {"no other Pod was deleted": not self.deleted_others(until),
+               "the other node was never tainted": not self.tainted_by(m["other"], until)}
+        if self.arm in SIGNALLED:
+            got[f"the taint came within {DETECT_BOUND_S:.0f} s"] = self.taint is not None and self.taint - self.t0 <= DETECT_BOUND_S
+        else:
+            got["the node was never tainted"] = not self.tainted_by(m["faulted"], until)
+        gone = self.gone is not None and self.gone <= until
+        if self.arm in MOVING:
+            got["the engine left the faulted node"] = gone
+            got["a new engine was Ready on the other node"] = self.new is not None and self.new["t"] <= until
+            got["no other engine Pod was put on the faulted node"] = not [
+                r for r in self.engine_rows() if r["uid"] != old and r["node"] == m["faulted"] and self.t0 <= r["t"] <= until]
+            e = m.get("engine_end") or {}
+            got["the engine at the end is the new one"] = bool(self.new) and e.get("uid") == self.new["uid"]
+            if self.paid:
+                got["it runs on the other node's card"] = (len(e.get("engine_uuids") or []) == 1 and e["engine_uuids"] == e["other_uuids"]
+                                                           and e["engine_uuids"] != e["faulted_uuids"])
+        else:
+            got["the platform did not move the engine"] = not gone
+        if self.arm in SURGE:
+            got["the new engine was Ready before the old one went"] = self.new is not None and (self.gone is None or self.new["t"] <= self.gone)
+        if self.arm in ("K", "L"):
+            rows = [r for r in self.engine_rows() if r["uid"] == old and r["t"] <= until]
+            # A restart before the fault is no answer to it, so the count begins where the fault does.
+            self.res["restarted_in_place"] = rows[-1]["restarts"] - [r["restarts"] for r in rows if r["t"] <= self.t0][-1]
+            if self.arm == "L":
+                got["the kubelet restarted the engine once"] = self.res["restarted_in_place"] == 1
+        self.res["checks_not_held"] = [k for k, v in got.items() if not v]
+
+    def tainted_by(self, node, until):
+        t = self.taint_after(node, self.t0)
+        return t is not None and t <= until
 
 
-def exposed(recs, t0, until):
-    """The requests the treatment could reach: still in flight at the injection or sent after it, up to until."""
-    return [r for r in recs if r["end"] >= t0 and r["sent"] <= until]
+# -- the study --------------------------------------------------------------------------------------------------------
 
 
-def covers(recs, until):
-    """Whether requests were scheduled up to the window's end, so a quiet window was watched and not merely waited out."""
-    return bool(recs) and max(r["sched"] for r in recs) >= until - 2 * LATE_SEND_S
+def side(on, off):
+    """better or worse only when the two arms do not overlap at all; anything else is not told apart."""
+    if max(on) < min(off):
+        return "better"
+    return "worse" if min(on) > max(off) else "not told apart"
 
 
-def arm_verdict(arm, results):
-    valid = [r for r in results if r["verdict"] != "INVALID"]
-    if any(r["verdict"] == "FAIL" for r in valid):
-        return "FAIL"
-    if len(valid) >= REPS.get(arm, REPS_DEFAULT):
-        return "PASS"
-    return "UNJUDGED"
+def compare(rows, arm):
+    """One way of moving the engine against L, the restart in place, on the primary endpoint and on the time to sustained recovery."""
+    on, off = ([r for r in rows.values() if r.get("arm") == a and r["verdict"] == "VALID"] for a in (arm, "L"))
+    want = sum(t[0] == "L" for t in REGISTERED)
+    out = {"arm": arm, "against": "L", "lost": sorted(r["lost"] for r in on), "lost_L": sorted(r["lost"] for r in off),
+           "recovered_s": [r["recovered_s"] for r in on], "recovered_s_L": [r["recovered_s"] for r in off],
+           "wrong_behind_200": sum(r["wrong_behind_200"] for r in on), "wrong_behind_200_L": sum(r["wrong_behind_200"] for r in off)}
+    if len(on) != want or len(off) != want:
+        return {**out, "primary": "not judged", "recovery": "not judged"}
+    # No sustained recovery inside the window is later than any that was.
+    times = [[math.inf if r["recovered_s"] is None else r["recovered_s"] for r in rs] for rs in (on, off)]
+    return {**out, "primary": side(out["lost"], out["lost_L"]), "recovery": side(*times)}
 
 
 def score_dir(root):
     if not os.path.isdir(root):
-        return {"verdict": "REFUSED", "why": f"no repetitions directory {root}", "arms": {}}
-    reps = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
-    if not any(os.path.isfile(os.path.join(root, d, "rep.json")) for d in reps):
-        return {"verdict": "REFUSED", "why": "no repetition directory with a rep.json", "arms": {}}
-    by_arm, rows, mode = {}, [], set()
-    for d in reps:
-        if not os.path.isfile(os.path.join(root, d, "rep.json")):
-            # A repetition that began and stopped before writing rep.json is counted, not dropped.
-            r, arm = {"verdict": "INVALID", "why": "the repetition stopped before it was recorded"}, d[:1]
-            r["dir"] = d
-            rows.append(r)
-            by_arm.setdefault(arm, []).append(r)
-            continue
+        return {"verdict": "REFUSED", "why": f"no repetitions directory {root}"}
+    found = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
+    extra = [d for d in found if d not in REGISTERED]
+    if extra:
+        return {"verdict": "REFUSED", "why": f"directories that are not registered repetitions: {extra}"}
+    rows, targets, began, pair = {}, set(), [], None
+    for tag in (t for t in REGISTERED if t in found):
         try:
-            rep = Rep(os.path.join(root, d))
+            rep = Rep(os.path.join(root, tag))
             r = rep.score()
-            mode.add(rep.meta.get("mode"))
-            arm = rep.meta["arm"]
-        except (OSError, KeyError, ValueError, TypeError) as e:
-            r, arm = {"verdict": "INVALID", "why": f"unreadable evidence: {type(e).__name__}: {e}"}, d.split("-")[0]
-        r["dir"] = d
-        rows.append(r)
-        by_arm.setdefault(arm, []).append(r)
-    arms = {a: arm_verdict(a, rs) for a, rs in sorted(by_arm.items())}
-    label = "REHEARSAL" if mode != {"dcgm"} else "RESULT"
-    for a in REGISTERED:
-        arms.setdefault(a, "UNJUDGED")
-    overall = "PASS" if all(v == "PASS" for v in arms.values()) else "NOT PASS"
-    return {"verdict": overall, "label": label, "arms": arms, "reps": rows}
+            targets.add(rep.m.get("target"))
+            # Each repetition names its own two nodes, so only here can one from another session be told.
+            if r["verdict"] == "VALID" and rep.m["session_nodes"] != (pair := pair or rep.m["session_nodes"]):
+                r = {**r, "verdict": "INVALID", "why": "V5 its two GPU nodes are not those of the study's first valid repetition"}
+            if r["verdict"] == "VALID":
+                began.append(rep.m["t_fault0"])
+        except FileNotFoundError as e:
+            r = {"verdict": "INVALID", "why": f"V0 the repetition stopped before it was recorded: no {os.path.basename(e.filename)}"}
+        except Exception as e:  # noqa: BLE001 - evidence of any broken shape is a repetition without a verdict, not a crash
+            r = {"verdict": "INVALID", "why": f"V0 unreadable evidence: {type(e).__name__}: {e}"}
+        rows[tag] = {**r, "dir": tag}
+    ordered = began == sorted(began)
+    whole = ordered and all(rows.get(t, {}).get("verdict") == "VALID" for t in REGISTERED)
+    out = {"protocol": PROTOCOL, "verdict": "COMPLETE" if whole else "INCOMPLETE",
+           "label": "RESULT" if targets == {"eks"} else "REHEARSAL",
+           "missing": [t for t in REGISTERED if t not in rows], "comparisons": [compare(rows, a) for a in ("E", "S")],
+           "checks_not_held": {t: r["checks_not_held"] for t, r in rows.items() if r.get("checks_not_held")},
+           "reps": list(rows.values())}
+    if not ordered:
+        out["why"] = "the repetitions did not run in the registered order"
+    return out
 
 
 def main():
@@ -478,14 +562,20 @@ def main():
     a = ap.parse_args()
     out = score_dir(a.dir)
     print(f"SERVING FAILOVER: {out['verdict']} ({out.get('label', '-')})" + (f" -- {out['why']}" if "why" in out else ""))
-    for arm, v in out["arms"].items():
-        print(f"  arm {arm}: {v}")
+    for c in out.get("comparisons", []):
+        print(f"  {ARMS[c['arm']]}, against {ARMS['L']}: requests lost {c['primary']}, recovery {c['recovery']}")
+        print("    " + json.dumps(c, sort_keys=True))
+    if "checks_not_held" in out:
+        print("  checks: " + (json.dumps(out["checks_not_held"], sort_keys=True) if out["checks_not_held"] else "all held"))
+    if out.get("missing"):
+        print("  not run: " + " ".join(out["missing"]))
     for r in out.get("reps", []):
         print("  " + json.dumps(r, sort_keys=True))
     if a.json:
-        with open(a.json, "w", encoding="utf-8") as f:
+        with open(a.json + ".tmp", "w", encoding="utf-8") as f:
             json.dump(out, f, indent=1, sort_keys=True)
-    return 0 if out["verdict"] == "PASS" else 1
+        os.replace(a.json + ".tmp", a.json)
+    return 0 if out["verdict"] == "COMPLETE" else 1
 
 
 if __name__ == "__main__":

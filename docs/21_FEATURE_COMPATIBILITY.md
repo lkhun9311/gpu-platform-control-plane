@@ -18,7 +18,7 @@ What was tested together is listed in `internal/featurematrix/evidence.json`, an
 Each pair is judged on an `InferenceDeployment` with the measured engine on one card, and on nothing else set.
 A pair without a refusal says nothing about three features at once.
 The Triton engine takes the vLLM engine's place in its pairs.
-The CRD accepts it and the controller does not render it yet, which the deployment's status says with the reason `EngineNotRendered`, so a pair of it that is not refused has never run.
+The controller renders it, and no rendered Triton engine has run on a GPU, so a pair of it that is not refused is untested.
 
 What the gateway does with HoldCap holds while HoldCap is in force, which is when the controller's status reports it for the current generation.
 Until then the gateway treats the deployment as one without HoldCap: its own admission mode and the routing policy apply, and the shared store refuses nothing because of HoldCap.

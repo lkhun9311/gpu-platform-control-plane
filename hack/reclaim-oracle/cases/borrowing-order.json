@@ -1,0 +1,93 @@
+{
+  "cluster": {
+    "seed": 1,
+    "index": 587,
+    "topology": false,
+    "fairSharing": false,
+    "nodes": [
+      [
+        3,
+        0
+      ]
+    ],
+    "queues": [
+      {
+        "name": "a",
+        "nominal": [
+          1,
+          0
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "name": "c",
+        "nominal": [
+          2,
+          0
+        ],
+        "borrowLimit": [
+          -1,
+          -1
+        ]
+      }
+    ],
+    "running": [
+      {
+        "name": "c2",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          2,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 0
+      },
+      {
+        "name": "c3",
+        "queue": 1,
+        "priority": 0,
+        "perPod": [
+          1,
+          0
+        ],
+        "pods": 1,
+        "nodes": [
+          0
+        ],
+        "at": 1
+      }
+    ],
+    "owner": {
+      "name": "owner",
+      "queue": 0,
+      "priority": 1,
+      "perPod": [
+        2,
+        0
+      ],
+      "pods": 1,
+      "at": 2
+    },
+    "oneNode": false,
+    "withinClusterQueue": "Never",
+    "reclaimWithinCohort": "Any",
+    "borrowWithinCohort": "LowerPriority"
+  },
+  "decision": {
+    "mode": "Preempt",
+    "targets": []
+  },
+  "judgement": {
+    "class": "missed",
+    "better": [
+      "c2"
+    ]
+  }
+}

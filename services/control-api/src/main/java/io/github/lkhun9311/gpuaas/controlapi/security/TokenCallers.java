@@ -21,7 +21,9 @@ import java.net.URL;
 import java.nio.file.Path;
 import java.text.ParseException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,6 +39,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
@@ -79,6 +84,8 @@ public class TokenCallers {
     private static final Duration FETCH_LIMIT = Duration.ofSeconds(3);
 
     private static final Duration WAIT_LIMIT = Duration.ofSeconds(4);
+
+    private static final int REASON_LIMIT = 300;
 
     private final Map<String, Issuer> byName = new HashMap<>();
 
@@ -124,11 +131,23 @@ public class TokenCallers {
      * @throws AuthenticationServiceException when the issuer's keys cannot be read, so nothing can be said of the token
      */
     public Caller authenticate(String token) {
+        return authenticate(token, null);
+    }
+
+    /**
+     * {@link #authenticate(String)} for a port that serves one kind of caller.
+     *
+     * @param only the kind whose issuers are accepted, or null for every kind
+     */
+    Caller authenticate(String token, CallerKind only) {
         // Read before the signature is checked and used only to choose whose keys to check it with; the decoder then
         // compares the issuer again, on the verified claims.
         Issuer issuer = byName.get(claimedIssuer(token));
         if (issuer == null) {
             throw new BadCredentialsException("the token names no configured issuer");
+        }
+        if (only != null && issuer.kind() != only) {
+            throw new BadCredentialsException("the token's issuer names no caller of this port");
         }
         Jwt jwt = verified(issuer, token);
         Bound bound = issuer.bySubject().get(jwt.getSubject());
@@ -143,6 +162,23 @@ public class TokenCallers {
             throw new AccessDeniedException("this identity is bound to no caller");
         }
         return bound.caller();
+    }
+
+    /**
+     * Why a token was refused, on one line of bounded length.
+     * The JWT library quotes the token's header, which is read before the signature is checked, so this text can be
+     * anything the sender chose.
+     */
+    public static String reason(Throwable refusal) {
+        Set<String> messages = new LinkedHashSet<>();
+        for (Throwable t = refusal; t != null; t = t.getCause()) {
+            if (t.getMessage() != null) {
+                messages.add(t.getMessage());
+            }
+        }
+        // Everything but plain ASCII goes, because a log viewer may break a line at more than a line feed.
+        String line = String.join(": ", messages).replaceAll("[^\\x20-\\x7e]", "?");
+        return line.substring(0, Math.min(line.length(), REASON_LIMIT));
     }
 
     private static String claimedIssuer(String token) {
@@ -171,13 +207,28 @@ public class TokenCallers {
         // Nimbus checks times with a tolerance of its own; the validators below are the one place that decides.
         processor.setJWTClaimsSetVerifier((claims, context) -> {});
         NimbusJwtDecoder decoder = new NimbusJwtDecoder(processor);
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+        List<OAuth2TokenValidator<Jwt>> checks = new ArrayList<>(List.of(
                 new JwtTimestampValidator(CLOCK_SKEW),
                 // The timestamp validator accepts a token that carries no expiry, which would be good for ever.
                 new JwtClaimValidator<>("exp", Objects::nonNull),
                 new JwtIssuerValidator(i.issuer()),
                 new JwtAudienceValidator(i.audience())));
+        if (i.kind() == CallerKind.PERSON) {
+            checks.add(jwt -> madeFor(i.audience(), jwt) ? OAuth2TokenValidatorResult.success()
+                    : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "the token was not made for this client alone", null)));
+        }
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(checks));
         return decoder;
+    }
+
+    /**
+     * Whether a sign-in token was made for this client and no other, as OpenID Connect asks (Core, "ID Token Validation").
+     * A token of several audiences can be presented here by each of them, and {@code azp} says which client asked for it.
+     * It is asked of people's tokens only, because an apiserver or a CI platform has no client and writes no {@code azp}.
+     */
+    private static boolean madeFor(String client, Jwt jwt) {
+        Object party = jwt.getClaims().get("azp");
+        return party == null ? jwt.getAudience().size() == 1 : client.equals(party);
     }
 
     private static JWKSource<SecurityContext> keys(TokenProperties.Issuer i, ResourceRetriever fetch) {

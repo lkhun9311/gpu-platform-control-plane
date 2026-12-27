@@ -69,7 +69,10 @@
 #                     needs TTL_MINUTES of at least 252
 #                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
 #                     It runs the pinned serving failover study with the controller image built from HEAD.
-#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 638.
+#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 665
+#                     and FAILOVER_STUDY_CONFIRM=yes (hack/serving-failover/README.md).
+#                     STUDY=sched buys two g4dn.xlarge on Spot in the `gpu` group and runs the GPU half of the scheduling policy
+#                     study; it needs SCHED_CONFIRM, and hack/lib/sched-session.sh documents its settings and its other shape.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -156,7 +159,7 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 # shellcheck source=hack/lib/phase-supervisor.sh
 . hack/lib/phase-supervisor.sh || exit 1
 # The two-card studies end through train_down so their scale-down is a supervised paid phase.
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover ]]; then
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover || "${STUDY:-}" == sched ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -221,8 +224,8 @@ done
 # parse with python3 on this host, so a missing tool refuses here and not after the cluster or the cards are billing.
 if [[ "${STUDY:-}" == failover ]]; then
   # Refused here and not only by its runner, which starts after two cards are bought.
-  [[ "${FAILOVER_STUDY_REOPENED:-}" == yes ]] ||
-    die "STUDY=failover is closed on EKS (hack/serving-failover/README.md, Status)"
+  [[ "${FAILOVER_STUDY_CONFIRM:-}" == yes ]] ||
+    die "STUDY=failover buys two cards for hours; it needs FAILOVER_STUDY_CONFIRM=yes beside SESSION_CONFIRM (hack/serving-failover/README.md)"
   for t in jq timeout python3; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=failover needs $t"
   done
@@ -524,34 +527,23 @@ case "$STUDY" in
       die "STUDY=failover fixes a Spot ceiling of \$$FAILOVER_MAX_SPOT_PRICE an hour; MAX_SPOT_PRICE=$MAX_SPOT_PRICE is above it or not a price"
     # shellcheck source=hack/lib/train-session.sh
     . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
-    # run.sh prepare_eks caps exporter rollout at 600, two field reads at 120 each, deletion at 300, quota at 300, and two prepulls at 1200 each.
-    # run.sh prepare caps the client at 300, operator rollout and lease at 300 and 120, engine creation and convergence at 60 and 1500, two clear reads at 60 each, and four preflight reads at 60 each.
-    # run.sh rep_budget contributes 2*285 + 3*535 + 6*1385 seconds for N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3.
-    # Each repetition reserves 600 seconds for convergence because a slower setup is recorded as not run.
-    # Every run.sh repetition caps four initial watch reads at 30 each and stop_load at LOAD_TIMEOUT_S+30, which is 60.
-    # The ten faulted run.sh repetitions cap their clear wait at 60, and the six E/S repetitions cap return_probe at 180.
-    # run.sh TEARDOWN_RESERVE is 600 seconds.
+    # The runner's own library adds up every wait run.sh makes, its preparation, each repetition's setup and measurement
+    # and the cleanup's reserve, so the TTL cannot fall behind the runner.
+    # In a shell of its own, because the library's names are the runner's and not this session's.
+    FAILOVER_RUNNER_BUDGET=$(bash -c '. hack/serving-failover/lib.sh && study_budget_s') && [[ "$FAILOVER_RUNNER_BUDGET" =~ ^[1-9][0-9]*$ ]] ||
+      die "STUDY=failover could not add up the runner's budget"
+    # The runner that is paid for is the committed one, so its budget and what it does must not be another's.
+    [[ -z "$(git status --porcelain -- hack/serving-failover 2>&1)" ]] || die "STUDY=failover needs hack/serving-failover as it is committed"
     # gpu_up caps node arrival at WAIT_GPU_NODE and plugin readiness at WAIT_GPU_PLUGIN.
-    # failover_handoff leaves 600 seconds before GPU_DEADLINE so the runner can use its teardown reserve.
+    # failover_handoff ends the runner's own deadline 600 seconds before GPU_DEADLINE, beyond the reserve its cleanup keeps.
     # The TTL must preserve the supervised scale-down after GPU_DEADLINE because the failover paid phase may use all earlier time.
     # Rounding the scale-down interval to whole minutes keeps GPU_DEADLINE far enough ahead of KILL_AT for every request allowance.
-    FAILOVER_PREPARE_EKS_BUDGET=$((600 + 2 * 120 + 300 + 300 + 2 * 1200))
-    FAILOVER_PREPARE_COMMON_BUDGET=$((300 + 300 + 120 + 60 + 1500 + 2 * 60 + 4 * 60))
-    FAILOVER_REP_BUDGET=$((2 * 285 + 3 * 535 + 6 * 1385))
-    FAILOVER_OPERATOR_SETUP_BUDGET=$((11 * (300 + 120)))
-    FAILOVER_ROLLOUT_SETUP_BUDGET=$((11 * 600))
-    FAILOVER_WATCH_SETUP_BUDGET=$((11 * 4 * 30))
-    FAILOVER_STOP_LOAD_BUDGET=$((11 * (30 + 30)))
-    FAILOVER_CLEAR_BUDGET=$((10 * 60))
-    FAILOVER_RETURN_PROBE_BUDGET=$((6 * 180))
-    FAILOVER_TEARDOWN_RESERVE=600
     FAILOVER_HANDOFF_MARGIN=600
-    # The CPU preflight's 1,560 s bound shares the 3,000 s pre-card allowance, because four past sessions took 14 to 16 minutes from terraform apply to the scale call.
+    # The CPU preflight's 1,680 s bound shares the 3,000 s pre-card allowance, because four past sessions took 14 to 16 minutes from terraform apply to the scale call.
     # If those steps overrun the allowance, gpu_up's remaining-time gate refuses before buying, so the TTL and worst case stay as derived.
     FAILOVER_PRE_CARD_ALLOWANCE=3000
     FAILOVER_SCALE_DOWN_BUDGET=$((WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))
     FAILOVER_POST_CARD_ALLOWANCE=$FAILOVER_SCALE_DOWN_BUDGET
-    FAILOVER_RUNNER_BUDGET=$((FAILOVER_PREPARE_EKS_BUDGET + FAILOVER_PREPARE_COMMON_BUDGET + FAILOVER_REP_BUDGET + FAILOVER_OPERATOR_SETUP_BUDGET + FAILOVER_ROLLOUT_SETUP_BUDGET + FAILOVER_WATCH_SETUP_BUDGET + FAILOVER_STOP_LOAD_BUDGET + FAILOVER_CLEAR_BUDGET + FAILOVER_RETURN_PROBE_BUDGET + FAILOVER_TEARDOWN_RESERVE))
     SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + FAILOVER_RUNNER_BUDGET + FAILOVER_HANDOFF_MARGIN))
     FAILOVER_MIN_TTL=$(((SERVE_BUDGET + FAILOVER_PRE_CARD_ALLOWANCE + FAILOVER_POST_CARD_ALLOWANCE + 59) / 60))
     ((TTL_MINUTES >= FAILOVER_MIN_TTL)) ||
@@ -561,6 +553,8 @@ case "$STUDY" in
     [[ "$NODEGROUP" == gpu_single ]] ||
       die "STUDY=failover buys from the gpu group it prices; NODEGROUP=$NODEGROUP would scale a group the price gate did not price"
     [[ -z "$RELEASE_CARDS" ]] || die "STUDY=failover fixes two cards and does not read RELEASE_CARDS"
+    # The runner refuses any other type, and by then two of them would be billing.
+    [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] || die "STUDY=failover is registered on g5.xlarge, not SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE"
     RELEASE_CARDS=2
     SERVE_CARDS=2
     NODEGROUP=gpu
@@ -584,7 +578,9 @@ case "$STUDY" in
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e)" ;;
+  # Its settings and gates are in hack/lib/sched-session.sh and run below, once the variables they fill exist.
+  sched) ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
@@ -1291,7 +1287,7 @@ if [[ "$STUDY" == e2e ]]; then
   done
 fi
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == e2e ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == e2e ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1333,6 +1329,13 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
     why="$(restart_corpus_refusal)" || die "$why"
     log "$why"
   fi
+fi
+
+# --- STUDY=sched: what must hold before anything is built (hack/lib/sched-session.sh) ------------------
+if [[ "$STUDY" == sched ]]; then
+  # shellcheck source=hack/lib/sched-session.sh
+  . hack/lib/sched-session.sh || die "could not source hack/lib/sched-session.sh"
+  sched_gates
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -1701,9 +1704,10 @@ failover_handoff() {
   local runner="$EXDIR/serving-failover/source/hack/serving-failover/run.sh"
   local out="$EXDIR/serving-failover/run" deadline=$((GPU_DEADLINE - 600)) pinned
   pinned=$(cat "$EXDIR/serving-failover/tooling-commit.txt") || return 1
+  # Empty takes the registered repetitions and window from the runner, whatever the launching shell exported.
   TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" \
-    DEADLINE="$deadline" CTRL_WINDOW=300 PINNED_COMMIT="$pinned" ARMS="N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3" \
-    TEARDOWN_RESERVE=600 KEEP=0 CLIENT_IMAGE="" bash "$runner" "$out"
+    FAILOVER_STUDY_CONFIRM="${FAILOVER_STUDY_CONFIRM:-}" DEADLINE="$deadline" PINNED_COMMIT="$pinned" \
+    WINDOW="" ARMS="" KEEP=0 CLIENT_IMAGE="" bash "$runner" "$out"
 }
 
 # failover_step supervises the paid runner and reports the first verdict or stop reason it left.
@@ -1725,9 +1729,9 @@ failover_step() {
 }
 
 # failover_preflight runs the pinned CPU-only checks, so a cluster that would refuse the study refuses it before a card bills.
-# Its bound is the script's seven check bounds (30+30+60+300+60+300+600), its 120 s namespace cleanup and 60 s of slack,
+# Its bound is the script's eight check bounds, its 150 s namespace cleanup and 60 s of slack,
 # so the outer timeout never cuts the cleanup that keeps the probe namespace from outliving the check.
-FAILOVER_PREFLIGHT_BOUND=$((30 + 30 + 60 + 300 + 60 + 300 + 600 + 120 + 60))
+FAILOVER_PREFLIGHT_BOUND=$((60 + 30 + 60 + 60 + 300 + 60 + 300 + 600 + 150 + 60))
 failover_preflight() {
   local runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"
   local out="$EXDIR/serving-failover/preflight" reason="" rc=0
@@ -1805,7 +1809,9 @@ observe_fault_cell() {
   done
   log "otel fault: clearing what Argo CD deployed"
   E2E_DIR="$dir" e2e_clear_gitops || { bad "otel fault: Argo CD's applications did not clear (see $dir/clear.log)"; return 1; }
-  kustomize build config/nvidia-device-plugin | kc apply -f - >>"$dir/clear.log" 2>&1 ||
+  # The plugin goes to kube-system: the clearing deleted the namespace its manifest names, and the harness below refuses
+  # a cluster that already holds that namespace, so creating it again here would only move the failure.
+  kustomize build config/nvidia-device-plugin | sed 's/^  namespace: .*/  namespace: kube-system/' | kc apply -f - >>"$dir/clear.log" 2>&1 ||
     { bad "otel fault: the NVIDIA device plugin could not be applied again"; return 1; }
   gpus=0
   for i in $(seq 1 60); do
@@ -2688,6 +2694,23 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
   else
     prefix_run || true
+  fi
+  train_down
+fi
+
+# --- STUDY=sched: the scheduling policy study on two GPU nodes (hack/lib/sched-session.sh) ---------------------
+if [[ "$STUDY" == sched ]]; then
+  # train_down iterates the training collectors, which this mode never starts.
+  DDP_COLLECTORS=()
+  AR_COLLECTORS=()
+  trap 'train_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
+  else
+    sched_run || true
   fi
   train_down
 fi

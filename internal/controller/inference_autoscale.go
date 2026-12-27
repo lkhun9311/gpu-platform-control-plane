@@ -303,7 +303,7 @@ func (r *InferenceDeploymentReconciler) readEngines(ctx context.Context, infd *p
 		}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			s, err := signals.Read(ctx, pod, servingPort(infd))
+			s, err := signals.Read(ctx, pod, engineMetricsPort(infd, pod))
 			if err != nil {
 				failed.Do(func() {
 					readErr = fmt.Errorf("read engine %s: %w", pod.Name, err)
