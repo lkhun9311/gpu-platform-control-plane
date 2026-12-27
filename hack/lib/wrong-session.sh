@@ -16,12 +16,12 @@ WRONG_NAT_GB=54
 # The control plane, two t3.large and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
 WRONG_CLUSTER_HOUR=0.367
 # The preparation's own waits: the objects 300 s, the engine's removal 330, the quota 300, the client's build 600, the control API 60,
-# its two rollouts and the client Pod 330 each, the engine and its rendering 180, the stream 120, the route 180, and five minutes for single calls.
-WRONG_PREPARE_BOUND=3360
+# its two rollouts, the client Pod and the gateway 330 each, the release step's rights 90, the engine and its rendering 180, the stream 120, the route 180, and five minutes for single calls.
+WRONG_PREPARE_BOUND=3780
 # The build of the control API's image and its push.
 WRONG_IMAGE_BOUND=1200
-# What the runner needs from the commit: itself, the two libraries it sources and the control API with its client.
-WRONG_SOURCE=(hack/wrong-answers hack/lib/grpc-tls.sh hack/lib/kube-token-issuer.sh services/control-api)
+# What the runner needs from the commit: itself, the two libraries it sources, the release step with its rights and the control API with its client.
+WRONG_SOURCE=(hack/wrong-answers hack/model-release/contain.py config/release-containment hack/lib/grpc-tls.sh hack/lib/kube-token-issuer.sh services/control-api)
 
 # wrong_below VALUE CEILING: a plain positive number no greater than CEILING.
 wrong_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 > 0 && p + 0 <= c + 0) }'; }
@@ -148,7 +148,16 @@ wrong_image() {
 # wrong_runner STEP DEADLINE SECONDS: the pinned runner's step, ended after SECONDS.
 wrong_runner() {
   timeout -k 10 "$3" env TARGET=eks CONTEXT="$CLUSTER" OUT="$EXDIR/wrong" PINNED_COMMIT="$WRONG_COMMIT" DEADLINE="$2" \
-    CONTROL_API_IMAGE="$WRONG_API_IMAGE" bash "$EXDIR/wrong-source/hack/wrong-answers/run.sh" "$1"
+    CONTROL_API_IMAGE="$WRONG_API_IMAGE" GPU_NODES="${WRONG_NODES:-}" bash "$EXDIR/wrong-source/hack/wrong-answers/run.sh" "$1"
+}
+
+# wrong_node_uids NODE NODE: their UIDs, sorted and joined by a comma, or a reason.
+wrong_node_uids() {
+  local got
+  got="$(timeout -k 5 25 kubectl --context "$CLUSTER" --request-timeout=20s get nodes "$@" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' 2>&1)" || { echo "the qualified nodes could not be read: ${got:0:200}"; return 1; }
+  got="$(sort -u <<<"$got" | paste -sd,)"
+  [[ "$got" =~ ^[0-9a-f-]+,[0-9a-f-]+$ ]] || { echo "the two qualified nodes gave '${got:0:200}' and not two UIDs"; return 1; }
+  echo "$got"
 }
 
 # wrong_run: buys the two nodes and runs the study on them; the caller releases them through train_down whatever this returns.
@@ -207,6 +216,12 @@ wrong_run() {
     return 1
   }
   awk '{print $2}' <<<"$ids" >>"$GPU_INSTANCES_FILE"
+  # A Spot node can be taken back and replaced within minutes, so the runner holds every cell to these two machines.
+  # shellcheck disable=SC2046 # one argument per node
+  WRONG_NODES="$(paid_phase node-uids $(($(phase_mono) + SESSION_CALL)) wrong_node_uids $(awk '{print $1}' <<<"$ids"))" || {
+    bad "S0: $WRONG_NODES; nothing is measured and the nodes are released now"
+    return 1
+  }
   ok "S0: two nodes, each with one GPU and a Ready plugin"
   # The run ends a scale-down before GPU_DEADLINE, so this session releases the nodes and the deadline does not have to.
   run_dl=$(($(phase_mono) + WRONG_RUN_BUDGET))

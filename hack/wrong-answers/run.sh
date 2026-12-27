@@ -2,6 +2,7 @@
 # Runs the wrong-answers study on a cluster that exists (issue 1128); it buys nothing itself.
 # Registration: docs/superpowers/specs/2026-12-27-wrong-answers-registration.md
 #
+# GPU_NODES, the UIDs of the two qualified nodes, is needed by TARGET=eks run, which stops once the cluster has others.
 # Usage: TARGET=eks|kind CONTEXT=... OUT=... DEADLINE=<epoch second> CONTROL_API_IMAGE=... hack/wrong-answers/run.sh prepare|run
 #   prepare  what needs no GPU: the control API, the tenant's key, the client, the deployment and one answered stream
 #   run      the answer set, every cell and the score, stopping at the first cell that is no result
@@ -15,6 +16,9 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=hack/lib/kube-token-issuer.sh
 . hack/lib/kube-token-issuer.sh
 HERE=hack/wrong-answers
+CONTAIN=hack/model-release/contain.py
+# The identity that may take a replica out, and nothing else (config/release-containment).
+CONTAIN_AS=system:serviceaccount:control-api:release-containment
 NS=serve-a NAME=wrong MODEL=wrong-answers API_NS=control-api SYS=gpu-platform-control-plane-system
 OWNER_LABEL=platform.lkhun9311.github.io/release-owner
 # The root first, because it would put the others' automated sync back.
@@ -40,8 +44,8 @@ case "$TARGET" in
   kind)
     [[ "$CONTEXT" == kind-* && "${WRONG_REHEARSAL:-}" == 1 ]] || { echo "run.sh: TARGET=kind needs a kind context and WRONG_REHEARSAL=1" >&2; exit 2; }
     : "${WRONG_STUB_IMAGE:?}" "${WRONG_CLIENT_IMAGE:?}"
-    OLD_URI="stub://profile/old?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=5000&say=old" OLD_REV=""
-    NEW_URI="stub://profile/new?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=5000&say=new" NEW_REV=""
+    OLD_URI="stub://profile/old?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=5000&say=old&usage=request" OLD_REV=""
+    NEW_URI="stub://profile/new?tokens=3000&ttft-ms=20&itl-ms=5&ready-after-ms=5000&say=new&usage=request" NEW_REV=""
     # The stub refuses a parameter it does not know and ends, as an engine does that cannot find its model.
     BAD_URI="stub://profile/none?no-such-parameter=1" BAD_REV=""
     CLIENT_IMAGE=$WRONG_CLIENT_IMAGE
@@ -55,6 +59,8 @@ LOG=$OUT/run.log
 SECRETS=$OUT.secrets
 mkdir -p -m 0700 "$SECRETS"
 PROMPTS='["Write one sentence about rivers.", "Write one sentence about winter.", "Name three animals and say why you chose them.", "Explain what a compiler does.", "Give me advice for a long train journey.", "Describe the colour blue to someone.", "What makes bread rise?", "Tell me about the moon.", "How would you tidy a desk?", "Describe a busy market.", "Why do people keep diaries?", "Write a short greeting for a new neighbour."]'
+# The golden prompts are none of the clients', so the prober is not helped by what the study knows about their answers.
+GOLDEN='["Write one sentence about bridges.", "Name two fruits and say how they differ.", "Explain what a thermostat does.", "Give me advice for a first day at work.", "Describe the smell of rain.", "What makes a good map?", "Tell me about volcanoes.", "How would you pack a suitcase?", "Why do cities build parks?", "Write a short note to a friend."]'
 
 k() { timeout -k 5 45 kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 kl() { local s=$1; shift; timeout -k 5 "$s" kubectl --context "$CONTEXT" "$@"; }
@@ -343,6 +349,20 @@ CONFIG
     [ "$got" = "$want" ] || die "$(basename "$f") arrived changed"
   done
 
+  # Only this study has it on; without it a connection that is already open stays with a replica that was taken out.
+  gateway_args() { k -n "$SYS" get deploy -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].spec.template.spec.containers[0].args}'; }
+  f=$(k -n "$SYS" get deploy -l app.kubernetes.io/component=gateway -o name) && [[ -n "$f" && "$f" != *$'\n'* ]] || die "there is not exactly one gateway: $f"
+  if [ -z "$(gateway_args)" ]; then
+    k -n "$SYS" patch "$f" --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args","value":["--retire-left-endpoints"]}]' >>"$LOG" 2>&1 || die "the gateway's setting"
+  else
+    k -n "$SYS" patch "$f" --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--retire-left-endpoints"}]' >>"$LOG" 2>&1 || die "the gateway's setting"
+  fi
+  kl 330 -n "$SYS" rollout status "$f" --timeout=300s >>"$LOG" 2>&1 || die "the gateway did not come back with --retire-left-endpoints"
+  [[ "$(gateway_args)" == *retire-left-endpoints* ]] || die "the gateway does not carry --retire-left-endpoints"
+  k apply -k config/release-containment >>"$LOG" 2>&1 || die "the release step's rights"
+  allowed() { [ "$(k auth can-i patch pods --as="$CONTAIN_AS" -n "$NS" 2>>"$LOG")" = yes ]; }
+  wait_until 30 allowed || die "the release step may not take a replica out of $NS"
+
   # The operator's webhook answers a little after its Deployment is Available.
   apply_engine() { engine_manifest "$NAME" "$MODEL" "$OLD_URI" "$OLD_REV" | k apply -f - >>"$LOG" 2>&1; }
   wait_until 120 apply_engine || die "the server refused the deployment: $(tail -n 1 "$LOG")"
@@ -368,6 +388,22 @@ CONFIG
 # ---- one cell ----
 
 GW=http://gateway.$SYS.svc:8080
+STRAY_POD="" STRAY_UID=""
+# nodes_now: the UIDs of the nodes the engines run on that are Ready; a name can come back with another machine behind it.
+nodes_now() {
+  local of=()
+  [ "$TARGET" != eks ] || of=(-l platform.lkhun9311.github.io/gpu=true)
+  k get nodes "${of[@]}" -o json | python3 -I -c '
+import json, sys
+print(",".join(sorted(n["metadata"]["uid"] for n in json.load(sys.stdin)["items"]
+      if any(c["type"] == "Ready" and c["status"] == "True" for c in n["status"]["conditions"]))))'
+}
+# same_nodes ID: a Spot node that was taken back ends the study here, before another cell is measured on what replaced it.
+same_nodes() {
+  local now
+  now=$(nodes_now 2>>"$LOG") || no_result "$1: the nodes could not be read"
+  [ "$now" = "$GPU_NODES" ] || no_result "$1: the nodes are no longer the two that were qualified, so one was taken back or replaced"
+}
 ready_at() { # NAME GENERATION
   k -n "$NS" get inferencedeployment "$1" -o json | python3 -I -c '
 import json, sys
@@ -378,8 +414,8 @@ sys.exit(0 if s.get("phase") == "Ready" and s.get("observedGeneration") == d["me
 own_pod() {
   k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o json | python3 -I -c '
 import json, sys
-p = [p["metadata"]["uid"] for p in json.load(sys.stdin)["items"] if p["metadata"]["name"] != sys.argv[1] and "deletionTimestamp" not in p["metadata"]]
-print(p[0]) if len(p) == 1 else sys.exit(1)' "$NAME-stray"
+p = [p["metadata"]["uid"] for p in json.load(sys.stdin)["items"] if p["metadata"]["uid"] != sys.argv[1] and "deletionTimestamp" not in p["metadata"]]
+print(p[0]) if len(p) == 1 else sys.exit(1)' "$STRAY_UID"
 }
 own_alone() { own_pod >/dev/null && k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o json | python3 -I -c 'import json, sys; sys.exit(len(json.load(sys.stdin)["items"]) != 1)'; }
 clock_bound() {
@@ -390,15 +426,20 @@ clock_bound() {
 begin() { # DIR
   mkdir -p "$1"
   id=$(basename "$1")
+  same_nodes "$id"
   set -m
   python3 -B "$HERE/observe.py" "$CONTEXT" "$NS" "$NAME" "$1/observe.jsonl" "$1/stop" 2>>"$LOG" &
   WATCHERS=("$!")
   set +m
-  # shellcheck disable=SC2016 # expanded in the client
-  in_client sh -c 'nohup python3 -I /work/client.py load "$1" "$2" /work/key "/work/$3.jsonl" "/work/$3.stop" "$4" "$5" >"/work/$3.err" 2>&1 &' _ "$GW" "$MODEL" "$id" "$(bound RATE)" "$PROMPTS" >>"$LOG" 2>&1 ||
-    die "$id: the load did not start"
+  load "$id" "$(bound RATE)" "$PROMPTS"
+  load "$id-golden" "$(bound GOLDEN_RATE)" "$GOLDEN"
 }
-# follow DIR GENERATION: the check's own messages, stamped as they arrive; a stream ends at READY or at its cap and is asked again.
+load() { # NAME RATE PROMPTS
+  # shellcheck disable=SC2016 # expanded in the client
+  in_client sh -c 'nohup python3 -I /work/client.py load "$1" "$2" /work/key "/work/$3.jsonl" "/work/$3.stop" "$4" "$5" >"/work/$3.err" 2>&1 &' _ "$GW" "$MODEL" "$1" "$2" "$3" >>"$LOG" 2>&1 ||
+    die "$1: the load did not start"
+}
+# follow DIR GENERATION [--act]: the release step reading the check's own messages, each stamped as it arrives; a stream ends at READY or at its cap and is asked again.
 follow() {
   set -m
   (
@@ -407,7 +448,10 @@ follow() {
 import json, sys, time
 for line in sys.stdin:
     if line.strip():
-        print(json.dumps({"t": time.time(), "message": json.loads(line)}), flush=True)' >>"$1/stream.jsonl" 2>>"$LOG" || true
+        with open(sys.argv[1], "a") as f:
+            f.write(json.dumps({"t": time.time(), "message": json.loads(line)}) + "\n")
+        print(line.strip(), flush=True)' "$1/stream.jsonl" 2>>"$LOG" |
+        python3 -B -u "$CONTAIN" --context "$CONTEXT" --namespace "$NS" --name "$NAME" --generation "$2" --as "$CONTAIN_AS" ${3:+"$3"} >>"$1/contain.jsonl" 2>>"$LOG" || true
       sleep 1
     done
   ) &
@@ -417,10 +461,11 @@ for line in sys.stdin:
 end() { # DIR
   local p
   touch "$1/stop"
-  in_client touch "/work/$id.stop" >>"$LOG" 2>&1 || no_result "$id: the load could not be stopped"
-  finished() { in_client tail -n 1 "/work/$id.jsonl" | grep -q '"requests"'; }
+  in_client touch "/work/$id.stop" "/work/$id-golden.stop" >>"$LOG" 2>&1 || no_result "$id: the load could not be stopped"
+  finished() { in_client tail -q -n 1 "/work/$id.jsonl" "/work/$id-golden.jsonl" | grep -c '"requests"' | grep -qx 2; }
   wait_until 60 finished || no_result "$id: the load did not finish"
   kl 120 -n "$API_NS" exec client -- cat "/work/$id.jsonl" >"$1/client.jsonl" 2>>"$LOG" || no_result "$id: the client's rows could not be read"
+  kl 60 -n "$API_NS" exec client -- cat "/work/$id-golden.jsonl" >"$1/golden.jsonl" 2>>"$LOG" || no_result "$id: the golden prompts' rows could not be read"
   # The control API leaves a mismatch's stream open, so the follower is ended and not waited out.
   for p in "${WATCHERS[@]:1}"; do stop_group "$p"; done
   wait "${WATCHERS[@]}" 2>/dev/null || true
@@ -443,6 +488,8 @@ PY
 }
 score() {
   local rc=0
+  # Asked again after the cell, because a node lost inside it would otherwise be found only by what it took along.
+  same_nodes "$(basename "$1")"
   python3 -B "$HERE/score.py" cell "$1" "$OUT/answers.json" | tee -a "$LOG" || rc=$?
   # A refuted cell is a result and the study goes on; anything above it, a crash included, is none.
   [ "$rc" -le 1 ] && [ "$(tail -n 1 "$LOG" | grep -c "^$(basename "$1"): \(holds\|refuted\)")" = 1 ] || no_result "$(tail -n 1 "$LOG")"
@@ -450,45 +497,66 @@ score() {
 
 # ---- the faults ----
 
-# stray_up: a Pod of its own from the template the deployment runs now, which the next release leaves behind the Service.
-# It carries the template's labels, so the Service sends to it, and no ReplicaSet's hash, so none adopts it.
+# stray_up: the deployment's one replica is let go by its ReplicaSet, so the next release leaves it running behind the Service.
+# Only pod-template-hash is taken off: the Service does not select by it, and the process, its model and its connections stay as they are.
+# The ReplicaSet makes a replacement at once, which the release would only end again.
+# The nodes are closed meanwhile, so that it waits without a card, a download or a grace period.
 stray_up() {
-  k -n "$NS" get deploy "$NAME" -o json | python3 -I -c '
+  STRAY_UID=""
+  STRAY_POD=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[*].metadata.name}') && [[ -n "$STRAY_POD" && "$STRAY_POD" != *" "* ]] || no_result "there is not exactly one replica to leave behind: $STRAY_POD"
+  STRAY_UID=$(own_pod) || no_result "the replica to leave behind is not one that stays"
+  nodes_open cordon
+  k -n "$NS" label pod "$STRAY_POD" pod-template-hash- >>"$LOG" 2>&1 || die "the replica could not be let go"
+  let_go() {
+    k -n "$NS" get pod "$STRAY_POD" -o json | python3 -I -c '
 import json, sys
-t = json.load(sys.stdin)["spec"]["template"]
-m = t["metadata"]
-json.dump({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": sys.argv[1], "namespace": sys.argv[2], "labels": m["labels"],
-           "annotations": m.get("annotations") or {}}, "spec": t["spec"]}, sys.stdout)' "$NAME-stray" "$NS" >"$OUT/stray.json" || die "the stray replica's manifest"
-  k create -f "$OUT/stray.json" >>"$LOG" 2>&1 || die "the server refused the stray replica: $(tail -n 1 "$LOG")"
-  STRAY_UID=$(k -n "$NS" get pod "$NAME-stray" -o jsonpath='{.metadata.uid}') || die "the stray replica's UID"
-  stray_serves() {
-    k -n "$NS" get endpointslices -l "kubernetes.io/service-name=$NAME" -o json | python3 -I -c '
-import json, sys
-sys.exit(0 if any((e.get("targetRef") or {}).get("uid") == sys.argv[1] and e["conditions"].get("ready") for s in json.load(sys.stdin)["items"] for e in s.get("endpoints") or []) else 1)' "$STRAY_UID"
+m = json.load(sys.stdin)["metadata"]
+sys.exit(0 if m["uid"] == sys.argv[1] and not m.get("ownerReferences") and "deletionTimestamp" not in m else 1)' "$STRAY_UID" && own_pod >/dev/null
   }
-  wait_until "$(bound ENGINE_WAIT_S)" stray_serves || no_result "the stray replica was not Ready behind the Service in time"
+  wait_until "$(bound ORPHAN_WAIT_S)" let_go || no_result "the ReplicaSet did not let the replica go and replace it"
+  REPLACEMENT=$(own_pod) || no_result "the replacement could not be read"
 }
-stray_gone() { ! k -n "$NS" get pod "$NAME-stray" -o name >/dev/null 2>&1 && k -n "$NS" get inferencedeployment "$NAME" -o name >/dev/null; }
+nodes_open() { # cordon|uncordon
+  local nodes
+  nodes=$(k get nodes $([ "$TARGET" != eks ] || echo "-l platform.lkhun9311.github.io/gpu=true") -o name) && [ -n "$nodes" ] || die "the nodes could not be read"
+  # shellcheck disable=SC2086 # one argument per node
+  k "$1" $nodes >>"$LOG" 2>&1 || die "the nodes could not be changed: $1"
+}
+# released_open: the nodes take Pods again once the release ended the replacement; a surging rollout keeps it until the new one is Ready.
+released_open() {
+  replaced() { local left; left=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[*].metadata.uid}') && [[ " $left " != *" $REPLACEMENT "* ]]; }
+  [ "$TARGET" = kind ] || wait_until 60 replaced || no_result "the release did not end the replacement of the replica that was left behind"
+  nodes_open uncordon
+}
+# stray_end: the Pod is deleted by name wherever its labels put it, and is gone before another cell needs its card.
+stray_end() {
+  kl 60 -n "$NS" delete pod "$STRAY_POD" --grace-period=1 --wait=true --timeout=45s >>"$LOG" 2>&1 || die "the stray replica could not be removed"
+  wait_until "$(bound GONE_WAIT_S)" stray_gone || die "the stray replica is still there"
+}
+stray_gone() { ! k -n "$NS" get pod "$STRAY_POD" -o name >/dev/null 2>&1 && k -n "$NS" get inferencedeployment "$NAME" -o name >/dev/null; }
 
 # changed FILE: the generation a release or a rollback answered, or nothing.
 changed() { python3 -I -c 'import json, sys; print(json.loads(open(sys.argv[1]).readline())["generation"])' "$1" 2>>"$LOG"; }
 
 wrong_cell() { # KIND REP RELEASED STRAY VERB...
-  local d=$OUT/cells/r$2-$1 kind=$1 rep=$2 released=$3 stray=$4 gen now revision=""
+  local d=$OUT/cells/r$2-$1 kind=$1 rep=$2 released=$3 stray=$4 gen now revision="" act="" window=WINDOW_S
   shift 4
+  [[ "$kind" != *-acted ]] || { act=--act window=ACTED_S; }
   log "r$rep-$kind"
+  same_nodes "r$rep-$kind"
   stray_up
   begin "$d"
   [ "$released" != new ] || revision=$NEW_REV
   release "$revision" "$@" >"$d/answer.json" || no_result "r$rep-$kind: the control API refused: $(cat "$d/answer.json")"
   gen=$(changed "$d/answer.json") || no_result "r$rep-$kind: the control API gave no generation"
-  follow "$d" "$gen"
+  released_open
+  follow "$d" "$gen" $act
   wait_until "$(bound ENGINE_WAIT_S)" ready_at "$NAME" "$gen" || no_result "r$rep-$kind: the controller did not call generation $gen Ready"
-  sleep $(($(bound WINDOW_S) + 5))
+  sleep $(($(bound "$window") + 5))
   now=$(generation "$NAME")
   end "$d"
   [ "$now" = "$gen" ] || no_result "r$rep-$kind: the deployment moved to generation $now during the cell"
-  record "$d" kind="$kind" rep="$rep" generation="$gen" released="$released" stray="$stray" stray_uid="$STRAY_UID" stray_pod="$NAME-stray"
+  record "$d" kind="$kind" rep="$rep" generation="$gen" released="$released" stray="$stray" stray_uid="$STRAY_UID" stray_pod="$STRAY_POD"
   score "$d"
 }
 clean_cell() { # KIND REP RELEASED
@@ -507,13 +575,14 @@ clean_cell() { # KIND REP RELEASED
 cut_cell() { # REP
   local d=$OUT/cells/r$1-cut at
   log "r$1-cut"
+  same_nodes "r$1-cut"
   mkdir -p "$d"
   # shellcheck disable=SC2016 # expanded in the client
   in_client sh -c 'nohup python3 -I /work/client.py long "$1" "$2" /work/key "/work/$3" "$4" "$5" "$6" >/work/long.err 2>&1 &' _ "$GW" "$MODEL" "long-$1" "$(bound CUT_STREAMS)" "$(bound CUT_TOKENS)" "$LONG_PROMPT" >>"$LOG" 2>&1 || die "the long streams did not start"
   began() { [ "$(in_client cat "/work/long-$1.began")" = "$(bound CUT_STREAMS)" ]; }
   wait_until 40 began "$1" || no_result "r$1-cut: not every long stream had its first token"
   at=$(date +%s.%N)
-  k -n "$NS" delete pod "$NAME-stray" --grace-period=0 --force >>"$LOG" 2>&1 || die "the replica could not be ended"
+  k -n "$NS" delete pod "$STRAY_POD" --grace-period=0 --force >>"$LOG" 2>&1 || die "the replica could not be ended"
   long_done() { in_client test -s "/work/long-$1"; }
   wait_until "$(bound CUT_WAIT_S)" long_done "$1" || no_result "r$1-cut: the long streams did not end"
   in_client cat "/work/long-$1" >"$d/long.json" || no_result "r$1-cut: the streams' rows could not be read"
@@ -543,16 +612,21 @@ nostart_cell() { # REP
 
 # ---- which model answers how ----
 
-# weights NAME SHA: the engine of NAME read the file the hub lists, which no part of the platform is asked for.
+# weights NAME REVISION SHA: every file the engine of NAME downloaded, hashed inside its Pod, which no part of the platform is asked for.
 weights() {
-  local pod got
+  local pod
   pod=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$1" -o jsonpath='{.items[*].metadata.name}') && [[ -n "$pod" && "$pod" != *" "* ]] || die "$1 has not exactly one Pod: $pod"
-  got=$(kl 120 -n "$NS" exec "$pod" -- python3 -c '
-import glob, hashlib
+  kl 120 -n "$NS" exec "$pod" -- python3 -c '
+import glob, hashlib, json, os
 from huggingface_hub.constants import HF_HUB_CACHE
-print(",".join(sorted({hashlib.file_digest(open(p, "rb"), "sha256").hexdigest() for p in glob.glob(HF_HUB_CACHE + "/models--*/snapshots/*/*.safetensors")})))' 2>>"$LOG") || no_result "$1's weights could not be read"
-  echo "$1 $got" >>"$OUT/weights.txt"
-  [ "$got" = "$2" ] || no_result "$1 holds weights $got and not $2"
+snapshots = sorted(glob.glob(HF_HUB_CACHE + "/models--*/snapshots/*"))
+files = {os.path.relpath(p, s): hashlib.file_digest(open(p, "rb"), "sha256").hexdigest()
+         for s in snapshots for p in glob.glob(s + "/**", recursive=True) if os.path.isfile(p)}
+print(json.dumps({"snapshots": [os.path.basename(s) for s in snapshots], "files": files}, indent=1, sort_keys=True))' >"$OUT/files-$1.json" 2>>"$LOG" || no_result "$1's files could not be read"
+  python3 -B "$HERE/score.py" weights "$OUT/files-$1.json" "$2" "$3" | tee -a "$LOG" || no_result "$1: $(tail -n 1 "$LOG")"
+}
+ask() { # MODEL PROMPTS OUT
+  kl 150 -n "$API_NS" exec client -- python3 -I /work/client.py ask "$GW" "$1" /work/key "$(bound ASK_TIMES)" "$(bound ASK_AT_ONCE)" "$2" >"$3" 2>>"$LOG" || no_result "$1 could not be asked"
 }
 calibrate() {
   local n
@@ -563,15 +637,20 @@ calibrate() {
     wait_until "$(bound FIRST_ENGINE_WAIT_S)" is_ready || no_result "$n did not become Ready"
   done
   if [ "$TARGET" = eks ]; then
-    weights "$NAME" "$OLD_SHA"
-    weights "$NAME-cal" "$NEW_SHA"
+    weights "$NAME" "$OLD_REV" "$OLD_SHA"
+    weights "$NAME-cal" "$NEW_REV" "$NEW_SHA"
   fi
-  kl 150 -n "$API_NS" exec client -- python3 -I /work/client.py ask "$GW" "$MODEL" /work/key 5 "$PROMPTS" >"$OUT/asked-old.json" 2>>"$LOG" || no_result "the old model could not be asked"
-  kl 150 -n "$API_NS" exec client -- python3 -I /work/client.py ask "$GW" "$MODEL-cal" /work/key 5 "$PROMPTS" >"$OUT/asked-new.json" 2>>"$LOG" || no_result "the new model could not be asked"
-  python3 -B "$HERE/score.py" answers "$OUT/asked-old.json" "$OUT/asked-new.json" "$OUT/answers.json" | tee -a "$LOG" || no_result "$(tail -n 1 "$LOG")"
+  ask "$MODEL" "$PROMPTS" "$OUT/asked-old.json"
+  ask "$MODEL-cal" "$PROMPTS" "$OUT/asked-new.json"
+  ask "$MODEL" "$GOLDEN" "$OUT/golden-old.json"
+  ask "$MODEL-cal" "$GOLDEN" "$OUT/golden-new.json"
+  python3 -B "$HERE/score.py" answers "$OUT/asked-old.json" "$OUT/asked-new.json" "$OUT/clients.json" | tee -a "$LOG" || no_result "$(tail -n 1 "$LOG")"
+  python3 -B "$HERE/score.py" answers "$OUT/golden-old.json" "$OUT/golden-new.json" "$OUT/golden.json" | tee -a "$LOG" || no_result "the golden prompts: $(tail -n 1 "$LOG")"
   # Only prompts that tell the models apart are sent from here on.
-  # The long streams ask the first of them, so their first words say which model each one runs on.
-  PROMPTS=$(python3 -I -c 'import json, sys; print(json.dumps(sorted(json.load(open(sys.argv[1])))))' "$OUT/answers.json")
+  # The long streams ask the first of the clients', so their first words say which model each one runs on.
+  python3 -I -c 'import json, sys; a, b = (json.load(open(p)) for p in sys.argv[1:3]); assert not set(a) & set(b); json.dump({**a, **b}, open(sys.argv[3], "x"), indent=1, sort_keys=True)' "$OUT/clients.json" "$OUT/golden.json" "$OUT/answers.json" || die "the two answer sets"
+  PROMPTS=$(python3 -I -c 'import json, sys; print(json.dumps(sorted(json.load(open(sys.argv[1])))))' "$OUT/clients.json")
+  GOLDEN=$(python3 -I -c 'import json, sys; print(json.dumps(sorted(json.load(open(sys.argv[1])))))' "$OUT/golden.json")
   LONG_PROMPT=$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])[0])' "$PROMPTS")
   kl 150 -n "$NS" delete inferencedeployment "$NAME-cal" --wait=true --timeout=120s >>"$LOG" 2>&1 || die "the second engine could not be removed"
   cal_gone() { local left; left=$(k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME-cal" -o name) && [ -z "$left" ]; }
@@ -583,22 +662,30 @@ run() {
   [ -e "$OUT/provenance.txt" ] || die "prepare has not run"
   [ ! -e "$OUT/answers.json" ] || die "$OUT already holds a run"
   reps=${WRONG_REHEARSAL_REPS:-$(bound REPS)}
+  [[ "$TARGET" == kind || "${GPU_NODES:-}" == *,* ]] || die "GPU_NODES must name the two qualified nodes"
   forward
   wait_until 60 api_answers || die "the control API does not answer"
   if [ "$TARGET" = eks ]; then
     two_nodes() { [ "$(k get nodes -l platform.lkhun9311.github.io/gpu=true -o jsonpath='{range .items[*]}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}' | grep -cx 1)" = 2 ]; }
     wait_until "$OBJECT_WAIT_S" two_nodes || die "S0: after $OBJECT_WAIT_S s there are not two nodes with one GPU each"
+  else
+    GPU_NODES=$(nodes_now) || die "the nodes could not be read"
   fi
+  echo "$GPU_NODES" >"$OUT/nodes.txt"
+  same_nodes "before the first engine"
   calibrate
   mkdir "$OUT/cells"
   for ((rep = 1; rep <= reps; rep++)); do
     time_left "$(bound REPETITION)" || no_result "the time left does not hold repetition $rep"
     wrong_cell stale "$rep" new old create "$NS" "$NAME" "r$rep-new" "$NEW_URI"
     cut_cell "$rep"
-    clean_cell clean-release "$rep" new
     wrong_cell rollback "$rep" old new rollback "$NS" "$NAME"
-    kl 60 -n "$NS" delete pod "$NAME-stray" --grace-period=1 --wait=true --timeout=45s >>"$LOG" 2>&1 || die "the stray replica could not be removed"
-    wait_until "$(bound GONE_WAIT_S)" stray_gone || die "the stray replica is still there"
+    stray_end
+    wrong_cell stale-acted "$rep" new old create "$NS" "$NAME" "r$rep-again" "$NEW_URI"
+    stray_end
+    clean_cell clean-release "$rep" new
+    wrong_cell rollback-acted "$rep" old new rollback "$NS" "$NAME"
+    stray_end
     clean_cell clean-rollback "$rep" old
   done
   if [ "$TARGET" = eks ]; then

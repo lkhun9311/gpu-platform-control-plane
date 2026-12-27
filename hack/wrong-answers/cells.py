@@ -10,36 +10,45 @@ import sys
 
 REPS = 3
 # One repetition in the only order its states allow: each cell starts from what the one before it left.
-LOOP = ("stale", "cut", "clean-release", "rollback", "clean-rollback")
+LOOP = ("stale", "cut", "rollback", "stale-acted", "clean-release", "rollback-acted", "clean-rollback")
 # After the repetitions, because it needs the other rollout strategy, and each change of that restarts the engine.
 LAST = ("nostart",)
 KINDS = LOOP + LAST
 
 RATE = 4.0
+# The golden prompts are extra traffic: a quarter of the clients' own.
+GOLDEN_RATE = 1.0
 # The time each arm is watched over, from the first moment the controller calls the release Ready.
 WINDOW_S = 120
+# Ten seconds to detect, five to remove, thirty until the check says READY and fifteen in which nothing may go wrong.
+ACTED_S = 60
 CONTROL_S = 45
 # A candidate that cannot start is watched from the release on, long enough for the kubelet to restart it.
 NOSTART_S = 240
 CUT_STREAMS = 6
 CUT_TOKENS = 3000
+# As many answers at once as the most the cells ever have open, the six long streams.
+ASK_AT_ONCE = 6
+ASK_TIMES = 5
 
 # A start took 136 and 140 s in the pool study with a larger model, 39 s of it the download.
 ENGINE_WAIT_S = 600
 # The first two starts pull the 9.11 GB image as well.
 FIRST_ENGINE_WAIT_S = 1200
+ORPHAN_WAIT_S = 30
 CUT_WAIT_S = 90
 GONE_WAIT_S = 120
 SETTLE_WAIT_S = 120
-CALIBRATE_WAIT_S = 300
+# Four rounds of questions of at most 150 s each, and the second engine's end.
+CALIBRATE_WAIT_S = 720
 SCORE_WAIT_S = 120
 # Room for the single calls of one repetition, each of which normally answers in under a second.
-CALLS_S = 300
+CALLS_S = 460
 
 
 def repetition_bound():
-    # Four engine starts: the stray of the old release, the release, the stray of the new one and the rollback.
-    return 4 * ENGINE_WAIT_S + 2 * WINDOW_S + 2 * CONTROL_S + CUT_WAIT_S + 2 * GONE_WAIT_S + SETTLE_WAIT_S + CALLS_S
+    # Four engine starts, one for each release or rollback that leaves a replica behind.
+    return (4 * (ENGINE_WAIT_S + ORPHAN_WAIT_S + GONE_WAIT_S) + 2 * WINDOW_S + 2 * ACTED_S + 2 * CONTROL_S + CUT_WAIT_S + CALLS_S)
 
 
 def nostart_bound():
@@ -52,7 +61,7 @@ def run_bound():
 
 def run_expected():
     # 140 s for a start, 300 s for the first two with their image, and what the windows themselves last.
-    return 300 + 60 + REPS * (4 * 140 + 2 * WINDOW_S + 2 * CONTROL_S + 30 + 60) + 140 + REPS * (NOSTART_S + 20) + 10
+    return 300 + 120 + REPS * (4 * 140 + 2 * WINDOW_S + 2 * ACTED_S + 2 * CONTROL_S + 30 + 100) + 140 + REPS * (NOSTART_S + 20) + 10
 
 
 def main(argv):

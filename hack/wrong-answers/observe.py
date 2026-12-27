@@ -38,10 +38,12 @@ def look(context, namespace, name):
     slices = get(context, namespace, "endpointslices", "-l", "kubernetes.io/service-name=" + name)["items"]
     behind = {(e.get("targetRef") or {}).get("uid") for s in slices for e in s.get("endpoints") or []
               if (e.get("conditions") or {}).get("ready")}
+    # A replica the release step took out is no longer the deployment's, and that it still runs is what this shows.
+    out = get(context, namespace, "pods", "-l", "platform.lkhun9311.github.io/taken-out-of=" + name)["items"]
     st = d.get("status", {})
     # The time after the reads, because only then is what they say known.
     return {"generation": d["metadata"]["generation"], "observed": st.get("observedGeneration", 0), "phase": st.get("phase"),
-            "pods": [pod_row(p, behind) for p in pods], "t": time.time()}
+            "pods": [pod_row(p, behind) for p in pods], "out": [pod_row(p, behind) for p in out], "t": time.time()}
 
 
 def main(argv):

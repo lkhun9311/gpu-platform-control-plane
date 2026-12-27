@@ -1,13 +1,14 @@
 """The study's client, run inside the cluster with nothing but the standard library.
 
   client.py load URL MODEL KEYFILE OUT STOP RATE PROMPTS   one request each 1/RATE s until STOP exists, one row each
-  client.py ask URL MODEL KEYFILE TIMES PROMPTS            every prompt TIMES times, as one JSON object of answers
+  client.py ask URL MODEL KEYFILE TIMES ATONCE PROMPTS     every prompt TIMES times alone and TIMES times with ATONCE open, as one JSON object
   client.py long URL MODEL KEYFILE OUT COUNT TOKENS PROMPT COUNT streams at once, one row each
   client.py route URL MODEL KEYFILE                        the status one request gets while no engine runs
 
 It says what arrived and judges nothing: which model gave an answer is the scorer's to decide.
 """
 
+import concurrent.futures
 import json
 import os
 import sys
@@ -23,12 +24,14 @@ ANSWER_TOKENS = 16
 def stream(url, model, key, prompt, tokens, timeout=TIMEOUT_S, note=None):
     """One streamed answer as a row; a stream that ends without its end mark keeps what arrived and says so."""
     row = {"prompt": prompt, "sent": time.time(), "first": None, "ended": None, "status": None, "text": "", "ids": [],
-           "done": False, "finish": None, "error": None}
+           "done": False, "finish": None, "error": None, "asked": tokens, "events": 0, "usage": None}
     body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": tokens, "temperature": 0,
             "stream": True}
     if tokens > ANSWER_TOKENS:
         # vLLM's own field: a long stream must still be running when its engine is ended.
         body["ignore_eos"] = True
+        # The engine's own count in every chunk, so a stream that was cut says how far it came whatever its end marks say.
+        body["stream_options"] = {"include_usage": True, "continuous_usage_stats": True}
     try:
         req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
@@ -47,6 +50,7 @@ def stream(url, model, key, prompt, tokens, timeout=TIMEOUT_S, note=None):
                     continue
                 if chunk.get("id") and chunk["id"] not in row["ids"]:
                     row["ids"].append(chunk["id"])
+                row["usage"] = (chunk.get("usage") or {}).get("completion_tokens", row["usage"])
                 for c in chunk.get("choices") or []:
                     text = (c.get("delta") or {}).get("content")
                     if text:
@@ -55,6 +59,7 @@ def stream(url, model, key, prompt, tokens, timeout=TIMEOUT_S, note=None):
                             if note:
                                 note()
                         row["text"] += text
+                        row["events"] += 1
                     row["finish"] = c.get("finish_reason") or row["finish"]
     except urllib.error.HTTPError as e:
         row["status"] = e.code
@@ -92,16 +97,23 @@ def load(url, model, key, out, stop, rate, prompts):
         f.write(json.dumps({"requests": i}) + "\n")
 
 
+def ask(url, model, key, times, at_once, prompts):
+    """Every answer to every prompt, alone and beside others, because a batch can change what an engine says."""
+    turns = [p for _ in range(times) for p in prompts]
+    answers = {p: [] for p in prompts}
+    for workers in (1, at_once):
+        with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+            for r in pool.map(lambda p: stream(url, model, key, p, ANSWER_TOKENS), turns):
+                answers[r["prompt"]].append(r["text"] if r["done"] and not r["error"] else None)
+    return answers
+
+
 def main(argv):
     verb, url, model, key = argv[0], argv[1], argv[2], open(argv[3], encoding="utf-8").read().strip()
     if verb == "load":
         load(url, model, key, argv[4], argv[5], float(argv[6]), json.loads(argv[7]))
     elif verb == "ask":
-        answers = {}
-        for p in json.loads(argv[5]):
-            rows = [stream(url, model, key, p, ANSWER_TOKENS) for _ in range(int(argv[4]))]
-            answers[p] = [r["text"] if r["done"] else None for r in rows]
-        print(json.dumps(answers))
+        print(json.dumps(ask(url, model, key, int(argv[4]), int(argv[5]), json.loads(argv[6]))))
     elif verb == "long":
         rows, first = [], threading.Semaphore(0)
         count = int(argv[5])

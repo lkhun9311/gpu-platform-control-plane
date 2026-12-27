@@ -21,13 +21,13 @@ ANSWERS = {f"p{i}": {"old": f"old {i}", "new": f"new {i}"} for i in range(8)}
 def request(i, sent, model, **over):
     p = f"p{i % 8}"
     row = {"i": i, "prompt": p, "sent": sent, "first": sent + 0.1, "ended": sent + 0.2, "status": 200, "text": ANSWERS[p][model],
-           "ids": [f"c{i}"], "done": True, "finish": "length", "error": None}
+           "ids": [f"c{i}"], "done": True, "finish": "length", "error": None, "asked": 16, "events": 16, "usage": None}
     return {**row, **over}
 
 
-def traffic(start, end, model_of):
-    n = int((end - start) * cells.RATE)
-    rows = [request(i, start + i / cells.RATE, model_of(i)) for i in range(n)]
+def traffic(start, end, model_of, rate=cells.RATE):
+    n = int((end - start) * rate)
+    rows = [request(i, start + i / rate, model_of(i)) for i in range(n)]
     return rows + [{"requests": n}]
 
 
@@ -36,11 +36,11 @@ def pod(uid, /, **over):
 
 
 def look(t, pods, phase="Ready", generation=2, observed=2):
-    return {"t": t, "generation": generation, "observed": observed, "phase": phase, "pods": pods}
+    return {"t": t, "generation": generation, "observed": observed, "phase": phase, "pods": pods, "out": []}
 
 
 def message(t, state, replicas=()):
-    return {"t": t, "message": {"state": "ROLLOUT_STATE_" + state, "targetGeneration": "2", "served": {"replicas": list(replicas), "reason": ""}}}
+    return {"t": t, "message": {"state": "ROLLOUT_STATE_" + state, "targetGeneration": "2", "served": {"replicas": [{"differs": not r["matches"], **r} for r in replicas], "reason": ""}}}
 
 
 def seconds(start, end):
@@ -52,7 +52,8 @@ class Cell:
 
     def __init__(self, kind, rep=1):
         self.record = {"kind": kind, "rep": rep, "generation": 2, "clock_bound_s": 0.3}
-        self.long = None
+        self.long = self.contain = None
+        self.golden = None
         stray, own = pod("s", name="wrong-stray"), pod("o")
         if kind in ("stale", "rollback"):
             released, other = ("new", "old") if kind == "stale" else ("old", "new")
@@ -61,11 +62,22 @@ class Cell:
             self.client = traffic(T0 - 20, T0 + 124, lambda i: other if i % 2 else released)
             self.stream = [message(T0 - 5, "PROGRESSING"),
                            message(T0 + 2, "SERVED_MISMATCH", [{"pod": "o", "matches": True}, {"pod": "wrong-stray", "matches": False}])]
+            self.golden = traffic(T0 - 20, T0 + 124, lambda i: other, cells.GOLDEN_RATE)
+        elif kind.endswith("-acted"):
+            released, other = ("new", "old") if kind == "stale-acted" else ("old", "new")
+            self.record.update(released=released, stray=other, stray_uid="s", stray_pod="wrong-stray")
+            self.looks = [look(t, [stray], phase="Progressing") for t in seconds(T0 - 20, T0 - 1)] + [look(t, [stray, own]) for t in seconds(T0, T0 + 2)]
+            self.looks += [{**look(t, [own]), "out": [{**stray, "behind": False}]} for t in seconds(T0 + 3, T0 + 64)]
+            # Removed at 3 s, and a connection that was open went on to give wrong answers until 5 s.
+            self.client = traffic(T0 - 20, T0 + 64, lambda i: other if i < 100 else released)
+            self.stream = [message(T0 + 2, "SERVED_MISMATCH", [{"pod": "o", "matches": True}, {"pod": "wrong-stray", "matches": False}]), message(T0 + 8, "READY")]
+            self.contain = [{"t": T0 + 3, "action": "removed", "pod": "wrong-stray", "podUid": "s", "reason": ""}]
         elif kind.startswith("clean"):
             released = "new" if kind == "clean-release" else "old"
             self.record.update(released=released, stray_uid="s", stray_gone=T0)
             self.looks = [look(t, [own]) for t in seconds(T0 - 3, T0 + 50)]
             self.client = traffic(T0 - 3, T0 + 50, lambda i: released)
+            self.golden = traffic(T0 - 3, T0 + 50, lambda i: released, cells.GOLDEN_RATE)
             self.stream = [message(T0 + 3, "READY")]
         elif kind == "nostart":
             self.record.update(serving="old", serving_uid="o", released_at=T0)
@@ -73,18 +85,20 @@ class Cell:
             self.looks = [look(t, [own], generation=1, observed=1) for t in seconds(T0 - 2, T0 - 1)]
             self.looks += [look(t, [own, bad], phase="Progressing") for t in seconds(T0, T0 + 244)]
             self.client = traffic(T0 - 2, T0 + 244, lambda i: "old")
+            self.golden = traffic(T0 - 2, T0 + 244, lambda i: "old", cells.GOLDEN_RATE)
             self.stream = [message(T0 + 1, "PROGRESSING"), message(T0 + 200, "FAILED")]
         elif kind == "cut":
             self.record.update(killed_at=T0, stray="old", long_prompt="p0")
             del self.record["generation"]
             self.looks = self.client = self.stream = None
-            self.long = [{**request(i, T0 - 3, "old"), "text": "old 0 and more", "ended": T0 + 0.5, "done": False, "finish": None, "error": "reset"} for i in range(3)]
-            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "ended": T0 + 9} for i in range(3, 6)]
+            self.long = [{**request(i, T0 - 3, "old"), "text": "old 0 and more", "ended": T0 + 0.5, "done": False, "finish": None, "error": "reset",
+                          "asked": 3000, "events": 900, "usage": 901} for i in range(3)]
+            self.long += [{**request(i, T0 - 3, "new"), "text": "new 0 and more", "ended": T0 + 9, "asked": 3000, "events": 2990, "usage": 3000} for i in range(3, 6)]
 
     def write(self, root):
         d = os.path.join(root, f"r{self.record['rep']}-{self.record['kind']}")
         os.makedirs(d)
-        for name, rows in (("observe", self.looks), ("client", self.client), ("stream", self.stream)):
+        for name, rows in (("observe", self.looks), ("client", self.client), ("stream", self.stream), ("golden", self.golden), ("contain", self.contain)):
             if rows is not None:
                 with open(os.path.join(d, name + ".jsonl"), "w", encoding="utf-8") as f:
                     f.writelines(json.dumps(r) + "\n" for r in rows)
@@ -126,10 +140,66 @@ class Wrong(CellCase):
             self.assertEqual(arms["check"]["wrong_before_detection"], 4)
             self.assertEqual((arms["readiness"]["detected_s"], arms["readiness"]["wrong_before_detection"], arms["readiness"]["at_least"]), (None, 240, True))
             self.assertIsNone(arms["canary"]["detected_s"])
+            # The second golden prompt sent after Ready comes back 1.2 s later.
+            self.assertEqual((arms["golden"]["detected_s"], arms["golden"]["wrong_before_detection"]), (1.2, 2))
+            self.assertEqual(got["numbers"]["golden"], {"probes": 121, "failed": 0, "wrong": 121})
             self.assertGreater(arms["canary"]["accepted_s"], 24)
 
+    def test_the_arms_are_also_read_at_equal_times(self):
+        marks = self.says(Cell("stale"), "holds")["numbers"]["marks"]
+        self.assertEqual({m: (v["readiness"], v["canary"], v["golden"], v["check"]) for m, v in marks.items()}, {
+            5: ("accepted", "undecided", "rejected", "rejected"), 10: ("accepted", "undecided", "rejected", "rejected"),
+            **{m: ("accepted", "accepted", "rejected", "rejected") for m in (30, 60, 120)}})
+        self.assertEqual([marks[m]["wrong"] for m in score.MARKS], [10, 20, 60, 120, 240])
+
+    def test_the_share_is_of_answers_and_not_of_requests(self):
+        # One failure in each block of a hundred is what the canary still lets through.
+        def cell(wrong_of):
+            c = Cell("stale")
+            for q in c.client:
+                if q.get("sent", 0) >= T0:
+                    q["text"] = ANSWERS[q["prompt"]]["old" if q["i"] % wrong_of == 0 else "new"]
+            return c
+        c = cell(4)
+        for q in [q for q in c.client if q.get("sent", 0) >= T0 and q["i"] % 4 == 1][::30]:
+            q.update(status=502, error="http")
+        self.says(c, "holds")
+        first = [q for q in c.client if q.get("sent", 0) >= T0 and q["i"] % 4 == 0][5]
+        first["text"] = ANSWERS[first["prompt"]]["new"]
+        # 119 is a quarter of the 476 answers and under a quarter of the 480 requests.
+        got = self.says(c, "holds")["numbers"]
+        self.assertLess(got["wrong"], 0.25 * got["requests"])
+
+    def test_an_answer_nobody_can_place_counts_against_the_check_as_well(self):
+        c = Cell("stale")
+        q = next(q for q in c.client if q.get("sent", 0) >= T0 and q["i"] % 2 == 0)
+        q["text"] = "something else"
+        check = self.says(c, "holds")["numbers"]["arms"]["check"]
+        self.assertEqual((check["wrong_before_detection"], check["wrong_at_most"]), (4, 5))
+
+    def test_golden_prompts_that_let_the_wrong_model_through_refute_their_own_prediction(self):
+        c = Cell("stale")
+        for q in c.golden:
+            if "i" in q and q["i"] % 5:
+                q["text"] = ANSWERS[q["prompt"]]["new"]
+        got = self.says(c, "refuted", "golden prompts did not reject")
+        self.assertTrue(got["numbers"]["arms"]["golden"]["at_least"])
+        self.assertIsNotNone(got["numbers"]["arms"]["golden"]["accepted_s"])
+
+    def test_golden_prompts_that_mostly_failed_are_no_result(self):
+        c = Cell("stale")
+        for q in c.golden:
+            if q.get("sent", 0) > T0 + 10:
+                q.update(status=503, error="http")
+        self.says(c, "no result", "golden prompts were answered")
+
+    def test_a_replica_nobody_could_judge_is_not_one_the_check_named(self):
+        c = Cell("stale")
+        c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "wrong-stray", "matches": False, "differs": False}])
+        self.says(c, "refuted", "not the stray replica")
+
     def test_each_file_that_is_missing_is_no_result(self):
-        for part in ("looks", "client", "stream"):
+        for part in ("looks", "client", "stream", "golden"):
             c = Cell("stale")
             setattr(c, part, None)
             self.says(c, "no result", "could not be read")
@@ -270,7 +340,94 @@ class Wrong(CellCase):
         self.says(c, "no result")
 
 
+class Acted(CellCase):
+    def test_the_way_from_exposure_to_a_right_service_is_measured(self):
+        for kind in ("stale-acted", "rollback-acted"):
+            n = self.says(Cell(kind), "holds")["numbers"]
+            self.assertEqual((n["exposed_s"], n["detected_s"], n["removed_s"], n["last_wrong_s"], n["ready_s"], n["correct_s"], n["wrong"]), (0, 2, 3, 4.9, 8, 8, 20))
+
+    def test_no_wrong_answer_is_no_result(self):
+        c = Cell("stale-acted")
+        for q in c.client:
+            if q.get("sent", 0) >= T0:
+                q["text"] = ANSWERS[q["prompt"]]["new"]
+        self.says(c, "no result", "no exposure")
+
+    def test_a_check_that_never_named_it_refutes_and_a_silent_release_step_is_no_result(self):
+        c = Cell("stale-acted")
+        c.stream = [message(T0 + 2, "UNVERIFIED")]
+        self.says(c, "refuted", "nothing was done")
+        for left in (None, []):
+            c = Cell("stale-acted")
+            c.contain = left
+            self.says(c, "no result", "left no word")
+
+    def test_a_replica_that_was_not_taken_out_refutes(self):
+        c = Cell("stale-acted")
+        c.contain[0]["action"] = "failed"
+        self.says(c, "refuted", "not taken out: failed")
+
+    def test_another_replica_taken_out_refutes(self):
+        c = Cell("stale-acted")
+        c.contain.append({"t": T0 + 4, "action": "removed", "pod": "o", "podUid": "o", "reason": ""})
+        self.says(c, "refuted", "other than the stray one")
+
+    def test_a_stray_that_was_gone_before_it_was_taken_out_is_no_result(self):
+        c = Cell("stale-acted")
+        c.looks[20]["pods"] = [pod("o")]
+        self.says(c, "no result", "until it was taken out")
+
+    def test_a_stray_that_stays_behind_or_is_not_kept_refutes(self):
+        c = Cell("stale-acted")
+        c.looks[40]["pods"].append(pod("s"))
+        self.says(c, "refuted", "still the deployment's")
+        c = Cell("stale-acted")
+        c.looks[40]["out"] = []
+        self.says(c, "refuted", "not kept running")
+
+    def test_a_slow_removal_and_a_late_ready_refute(self):
+        c = Cell("stale-acted")
+        c.contain[0]["t"] = T0 + 8
+        c.stream[1]["t"] = T0 + 9
+        c.looks[23:29] = [look(t, [pod("s", name="wrong-stray"), pod("o")]) for t in seconds(T0 + 3, T0 + 8)]
+        self.says(c, "refuted", "more to remove")
+        c = Cell("stale-acted")
+        c.stream[1]["t"] = T0 + 34
+        self.says(c, "refuted", "did not call the release READY")
+
+    def test_wrong_answers_that_go_on_refute(self):
+        c = Cell("stale-acted")
+        q = next(q for q in c.client if q.get("sent", 0) >= T0 + 30)
+        q["text"] = ANSWERS[q["prompt"]]["old"]
+        self.says(c, "refuted", "after the removal")
+        q = next(q for q in c.client if q.get("sent", 0) >= T0 + 50)
+        q["text"] = ANSWERS[q["prompt"]]["old"]
+        self.says(c, "refuted", "not seen to be right")
+
+    def test_a_removal_that_fails_requests_refutes(self):
+        c = Cell("stale-acted")
+        for q in [q for q in c.client if q.get("sent", 0) >= T0 + 3][:4]:
+            q.update(status=502, error="http")
+        self.says(c, "refuted", "requests failed")
+
+
 class Clean(CellCase):
+    def test_golden_prompts_that_reject_the_right_model_refute_their_own_prediction(self):
+        for kind in ("clean-release", "nostart"):
+            c = Cell(kind)
+            for q in c.golden[20:22]:
+                q["text"] = "another way to say it"
+            self.says(c, "refuted", "the golden prompts rejected")
+            c = Cell(kind)
+            for q in (c.golden[20], c.golden[26]):
+                q["text"] = "another way to say it"
+            self.says(c, "holds")
+
+    def test_a_kept_stray_counts_as_there(self):
+        c = Cell("clean-release")
+        c.looks[10]["out"].append(pod("s", behind=False))
+        self.says(c, "no result", "still there")
+
     def test_a_clean_release_that_is_let_through_holds(self):
         for kind in ("clean-release", "clean-rollback"):
             self.assertEqual(self.says(Cell(kind), "holds")["numbers"]["ready_s"], 3)
@@ -357,6 +514,25 @@ class Cut(CellCase):
         c.long[0]["done"] = True
         self.says(c, "refuted", "told to its client as finished")
 
+    def test_a_truncated_stream_with_both_end_marks_refutes_beside_one_that_was_cut(self):
+        # Told apart from a whole one by the engine's count alone.
+        c = Cell("cut")
+        c.long[0].update(done=True, finish="length", error=None)
+        got = self.says(c, "refuted", "told to its client as finished")
+        self.assertEqual(got["numbers"]["cut"], 3)
+
+    def test_both_end_marks_without_a_count_are_no_result(self):
+        c = Cell("cut")
+        c.long[0].update(done=True, finish="length", error=None, usage=None)
+        self.says(c, "no result", "no token count")
+        del c.long[0]["asked"]
+        self.says(c, "no result", "asked for")
+
+    def test_a_truncated_stream_on_the_replica_that_stayed_refutes(self):
+        c = Cell("cut")
+        c.long[4].update(usage=2000, events=2000)
+        self.says(c, "refuted", "stayed was cut")
+
     def test_a_cut_on_the_replica_that_stayed_refutes(self):
         c = Cell("cut")
         c.long[4].update(done=False)
@@ -365,7 +541,7 @@ class Cut(CellCase):
     def test_no_cut_stream_is_no_result(self):
         c = Cell("cut")
         for r in c.long:
-            r.update(done=True, finish="length")
+            r.update(done=True, finish="length", usage=3000)
         self.says(c, "no result", "were cut")
 
     def test_a_stream_that_ended_before_the_replica_is_no_result(self):
@@ -404,6 +580,19 @@ class AnswerSet(unittest.TestCase):
             score.answer_set(old, {p: ["b", "b"] for p in old})
 
 
+class Weights(unittest.TestCase):
+    def test_only_the_registered_file_of_one_commit_with_its_settings_passes(self):
+        def got(**over):
+            files = {"model.safetensors": "aa", "config.json": "b", "tokenizer.json": "c", "tokenizer_config.json": "d"}
+            return {"snapshots": ["r1"], "files": {**files, **over}}
+        self.assertIsNone(score.weights(got(), "r1", "aa"))
+        self.assertIn("weight files", score.weights(got(), "r1", "zz"))
+        self.assertIn("weight files", score.weights(got(**{"extra.safetensors": "e"}), "r1", "aa"))
+        self.assertIn("tokenizer.json", score.weights(got(**{"tokenizer.json": None}), "r1", "aa"))
+        self.assertIn("alone", score.weights(got(), "r2", "aa"))
+        self.assertIn("alone", score.weights({**got(), "snapshots": ["r1", "r2"]}, "r1", "aa"))
+
+
 class Study(unittest.TestCase):
     def study(self, change=None, skip=None):
         with tempfile.TemporaryDirectory() as out:
@@ -421,13 +610,23 @@ class Study(unittest.TestCase):
     def test_every_prediction_holds_on_the_predicted_evidence(self):
         lines, rc = self.study()
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(sum(": holds: " in line for line in lines if line.startswith("prediction")), 5)
+        self.assertEqual(sum(": holds: " in line for line in lines if line.startswith("prediction")), 7)
 
     def test_a_missing_cell_is_no_result_for_its_prediction_alone(self):
         lines, rc = self.study(skip=(3, "rollback"))
         self.assertEqual(rc, 2)
         said = [line.split(": ")[1] for line in lines if line.startswith("prediction")]
-        self.assertEqual(said, ["holds", "no result", "holds", "holds", "holds"])
+        self.assertEqual(said, ["holds", "no result", "holds", "holds", "holds", "no result", "holds"])
+
+    def test_the_golden_prompts_refute_their_own_prediction_alone(self):
+        def change(c):
+            if c.record["kind"] == "clean-release":
+                for q in c.golden[20:22]:
+                    q["text"] = "another way to say it"
+
+        lines, rc = self.study(change)
+        said = [line.split(": ")[1] for line in lines if line.startswith("prediction")]
+        self.assertEqual((said, rc), (["holds", "holds", "holds", "holds", "holds", "refuted", "holds"], 1))
 
     def test_one_refuted_repetition_refutes(self):
         def change(c):
@@ -449,7 +648,7 @@ class Engine(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         chunks = [{"id": "c1", "choices": [{"delta": {"role": "assistant"}}]}, {"id": "c1", "choices": [{"delta": {"content": "hi"}, "finish_reason": "length"}]}]
         if body["model"] == "cut":
-            chunks = chunks[:1] + [{"id": "c1", "choices": [{"delta": {"content": "h"}}]}, {"error": {"message": "engine went away"}}]
+            chunks = chunks[:1] + [{"id": "c1", "choices": [{"delta": {"content": "h"}}], **({"usage": {"completion_tokens": 7}} if "stream_options" in body else {})}, {"error": {"message": "engine went away"}}]
         for c in chunks:
             self.wfile.write(f"data: {json.dumps(c)}\n\n".encode())
         if body["model"] != "cut":
@@ -479,6 +678,15 @@ class Client(unittest.TestCase):
         self.assertIn("engine went away", r["error"])
         self.assertEqual(client.stream(self.url, "m", "no", "p", 4)["status"], 401)
 
+    def test_a_long_stream_says_how_far_it_came(self):
+        r = client.stream(self.url, "cut", "k", "p", 3000)
+        self.assertEqual((r["asked"], r["events"], r["usage"]), (3000, 1, 7))
+        self.assertEqual(client.stream(self.url, "cut", "k", "p", 16)["usage"], None)
+
+    def test_each_prompt_is_asked_alone_and_beside_others(self):
+        self.assertEqual(client.ask(self.url, "m", "k", 2, 3, ["p0", "p1"]), {"p0": ["hi"] * 4, "p1": ["hi"] * 4})
+        self.assertEqual(client.ask(self.url, "cut", "k", 1, 2, ["p0"]), {"p0": [None, None]})
+
     def test_the_load_writes_as_many_rows_as_it_says(self):
         with tempfile.TemporaryDirectory() as d:
             out, stop = os.path.join(d, "out"), os.path.join(d, "stop")
@@ -494,6 +702,15 @@ class Observer(unittest.TestCase):
         p = {"metadata": {"name": "a", "uid": "u"}, "status": {"containerStatuses": [
             {"restartCount": 1, "state": {"running": {}}, "lastState": {"terminated": {"exitCode": 1}}}]}}
         self.assertEqual(observe.pod_row(p, {"u"}), pod("u", name="a", ready=False, restarts=1, failed=True))
+
+
+class Prompts(unittest.TestCase):
+    def test_the_golden_prompts_are_none_of_the_clients(self):
+        with open(os.path.join(HERE, "run.sh"), encoding="utf-8") as f:
+            text = f.read()
+        clients, golden = (json.loads(re.search(rf"(?m)^{name}='(\[.*\])'$", text).group(1)) for name in ("PROMPTS", "GOLDEN"))
+        self.assertGreaterEqual(min(len(clients), len(golden)), score.MIN_PROMPTS)
+        self.assertEqual(set(clients) & set(golden), set())
 
 
 class Bounds(unittest.TestCase):

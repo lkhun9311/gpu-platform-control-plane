@@ -3,6 +3,7 @@
 Registration: docs/superpowers/specs/2026-12-27-wrong-answers-registration.md
 
   score.py answers ASKED_OLD ASKED_NEW OUT   the answer set, or no result when the two models cannot be told apart by it
+  score.py weights FILES REVISION SHA256     whether an engine's download is the registered model at the registered commit
   score.py cell DIR ANSWERS                  one cell
   score.py study OUT                         every cell and every prediction
 
@@ -28,7 +29,17 @@ WRONG_SHARE = 0.25
 DETECT_S = 10.0
 DETECT_WRONG = 40
 CLEAR_S = 30.0
-ARMS = ("readiness", "canary", "check")
+# The golden prompts reject a release at two wrong answers among the last five, and let it through after twenty without that.
+GOLDEN_LAST = 5
+GOLDEN_WRONG = 2
+GOLDEN_ENOUGH = 20
+GOLDEN_S = 15.0
+REMOVE_S = 5.0
+LAST_WRONG_S = 15.0
+QUIET_S = 15.0
+# The arms decide at different times, so each is also read at the same ones.
+MARKS = (5, 10, 30, 60, 120)
+GOLDEN = "the golden prompts "
 
 
 class NoResult(Exception):
@@ -109,10 +120,10 @@ def between(seen, start, end):
     return inside
 
 
-def in_window(rows, start, end):
+def in_window(rows, start, end, rate=cells.RATE):
     """The requests sent from start to end, of which the open-loop client owed a known number."""
     got = [r for r in rows if start <= r["sent"] <= end]
-    owed = (end - start) * cells.RATE
+    owed = (end - start) * rate
     if len(got) < 0.95 * owed:
         raise NoResult(f"{len(got)} requests were sent where about {owed:.0f} were due")
     return got
@@ -135,9 +146,9 @@ def classify(row, answers):
 
 def sorted_out(rows, answers):
     got = [(r, classify(r, answers)) for r in rows]
-    unknown = sum(m == "unknown" for _, m in got)
-    if unknown > UNKNOWN_SHARE * len(got):
-        raise NoResult(f"{unknown} of {len(got)} answers are neither model's")
+    unknown, answers = sum(m == "unknown" for _, m in got), sum(m != "error" for _, m in got)
+    if unknown > UNKNOWN_SHARE * answers:
+        raise NoResult(f"{unknown} of {answers} answers are neither model's")
     if not any(m in ("old", "new") for _, m in got):
         raise NoResult("no answer could be given to a model")
     return got
@@ -189,6 +200,26 @@ def canary(rows, start):
     return accepted, flagged
 
 
+def golden(c, start, end, answers):
+    """When the golden prompts first let the release through and first rejected it, and what they cost.
+
+    An answer that is neither model's counts as wrong here, because a prober knows only the right one.
+    A probe that failed is no answer: it is counted, and the error rate is there to judge it.
+    """
+    rows = in_window(read_client(os.path.join(c["dir"], "golden.jsonl")), start, end, cells.GOLDEN_RATE)
+    want = c.get("released") or need(c.get("serving"), "which model is the right one")
+    said = [(r["ended"], classify(r, answers) != want) for r in sorted(rows, key=lambda r: r["ended"]) if classify(r, answers) != "error"]
+    if len(said) < GOLDEN_ENOUGH:
+        raise NoResult(f"{len(said)} golden prompts were answered and {GOLDEN_ENOUGH} are needed")
+    accepted = rejected = None
+    for n in range(len(said)):
+        if rejected is None and sum(bad for _, bad in said[max(0, n + 1 - GOLDEN_LAST):n + 1]) >= GOLDEN_WRONG:
+            rejected = said[n][0]
+        if rejected is None and n + 1 == GOLDEN_ENOUGH:
+            accepted = said[n][0]
+    return accepted, rejected, {"probes": len(rows), "failed": len(rows) - len(said), "wrong": sum(bad for _, bad in said)}
+
+
 def check_messages(c, start, end):
     """The per-replica check's own messages for this release, as the control API streamed them."""
     rows = [r for r in read_rows(os.path.join(c["dir"], "stream.jsonl")) if start <= r["t"] <= end]
@@ -229,6 +260,23 @@ def leaving(seen, t):
     return {p["name"] for o in seen if t - CLOCK_S <= o["t"] <= t + CLOCK_S for p in o["pods"] if p["deleting"]}
 
 
+def split(got, other):
+    """The answers of the model that was not released, and those nobody can place, which may be wrong as well."""
+    return [r for r, m in got if m == other], [r for r, m in got if m == "unknown"], sum(m != "error" for _, m in got)
+
+
+def other_than(c):
+    return "old" if need(c.get("released"), "which model was released") == "new" else "new"
+
+
+def mismatch_names(m):
+    return [r.get("pod") for r in (m or {}).get("served", {}).get("replicas", []) if r.get("differs")]
+
+
+def by_then(rows, t):
+    return sum(r["ended"] <= t for r in rows)
+
+
 def judge_wrong(c, answers):
     """stale and rollback: a rollout the controller calls Ready, with a replica of the other model behind the Service."""
     seen = observations(c)
@@ -241,22 +289,27 @@ def judge_wrong(c, answers):
     others_steady(c, inside)
     rows = read_client(os.path.join(c["dir"], "client.jsonl"))
     got = sorted_out(in_window(rows, t0, end), answers)
-    other = "old" if need(c.get("released"), "which model was released") == "new" else "new"
-    wrong = [r for r, m in got if m == other]
+    wrong, unknown, answered = split(got, other_than(c))
     accepted, flagged = canary([r for r, _ in got], t0)
+    let, rejected, probes = golden(c, t0, end, answers)
     # A message from before the first look at a Ready object can be about the same rollout, one poll earlier.
     messages = check_messages(c, t0 - CLOCK_S, end)
     ready, mismatch = first(messages, "READY"), first(messages, "SERVED_MISMATCH")
-    names = [r.get("pod") for r in (mismatch or {}).get("served", {}).get("replicas", []) if not r.get("matches")]
-    at = {"readiness": (t0, None), "canary": (accepted, flagged), "check": (ready and ready["t"], mismatch and mismatch["t"])}
+    names = mismatch_names(mismatch)
+    at = {"readiness": (t0, None), "canary": (accepted, flagged), "golden": (let, rejected), "check": (ready and ready["t"], mismatch and mismatch["t"])}
     arms = {}
     for arm, (yes, no) in at.items():
+        until = float("inf") if no is None else no
         arms[arm] = {"accepted_s": None if yes is None else round(yes - t0, 1), "detected_s": None if no is None else round(max(no - t0, 0), 1),
-                     "wrong_before_detection": len(wrong) if no is None else sum(r["ended"] <= no for r in wrong),
-                     "at_least": no is None}
+                     "wrong_before_detection": by_then(wrong, until), "wrong_at_most": by_then(wrong + unknown, until), "at_least": no is None}
+    marks = {}
+    for m in MARKS:
+        t = t0 + m
+        marks[m] = {"wrong": by_then(wrong, t), "wrong_at_most": by_then(wrong + unknown, t),
+                    **{arm: "rejected" if no is not None and no <= t else "accepted" if yes is not None and yes <= t else "undecided" for arm, (yes, no) in at.items()}}
     refuted = []
-    if len(wrong) < WRONG_SHARE * len(got):
-        refuted.append(f"{len(wrong)} of {len(got)} answers were wrong, under {WRONG_SHARE:.0%}")
+    if len(wrong) < WRONG_SHARE * answered:
+        refuted.append(f"{len(wrong)} of {answered} answers were wrong, under {WRONG_SHARE:.0%}")
     if accepted is None or flagged is not None:
         refuted.append("the canary's error rate did not let the release through")
     if ready is not None:
@@ -265,16 +318,77 @@ def judge_wrong(c, answers):
         refuted.append("the check never reported a mismatch")
     elif c.get("stray_pod") not in names or set(names) - {c["stray_pod"]} - leaving(seen, mismatch["t"]):
         refuted.append(f"the check named {names} and not the stray replica, or one beside it that was not on its way out")
-    elif arms["check"]["detected_s"] > DETECT_S or arms["check"]["wrong_before_detection"] > DETECT_WRONG:
-        refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_before_detection']} wrong answers")
-    return refuted, {"answers": len(got), "wrong": len(wrong), "arms": arms}
+    elif arms["check"]["detected_s"] > DETECT_S or arms["check"]["wrong_at_most"] > DETECT_WRONG:
+        refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_at_most']} wrong answers")
+    if rejected is None or rejected - t0 > GOLDEN_S:
+        refuted.append(GOLDEN + f"did not reject the release within {GOLDEN_S:.0f} s")
+    return refuted, {"requests": len(got), "answers": answered, "wrong": len(wrong), "unknown": len(unknown), "arms": arms, "marks": marks, "golden": probes}
+
+
+def judge_acted(c, answers):
+    """The same fault with the release step acting on the check: from the first exposure to a service that is right again."""
+    seen = observations(c)
+    t0 = controller_ready(c, seen)
+    if t0 is None:
+        raise NoResult("the controller never called the release Ready, so the check had nothing to say")
+    end = t0 + cells.ACTED_S
+    inside = between(seen, t0, end)
+    others_steady(c, inside)
+    uid = need(c.get("stray_uid"), "the stray replica's UID")
+    got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), t0, end), answers)
+    wrong, unknown, answered = split(got, other_than(c))
+    errors = len(got) - answered
+    if not wrong:
+        raise NoResult("no client got a wrong answer, so there was no exposure to end")
+    messages = check_messages(c, t0 - CLOCK_S, end)
+    mismatch = first([m for m in messages if c.get("stray_pod") in mismatch_names(m)], "SERVED_MISMATCH")
+    numbers = {"requests": len(got), "answers": answered, "errors": errors, "wrong": len(wrong), "unknown": len(unknown),
+               "wrong_at_most": len(wrong) + len(unknown), "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1)}
+    if mismatch is None:
+        return ["the check never reported the stray replica, so nothing was done"], numbers
+    try:
+        did = read_rows(os.path.join(c["dir"], "contain.jsonl"))
+    except NoResult as e:
+        raise NoResult(f"the check named the stray replica and the release step left no word: {e}") from e
+    removed = next((r["t"] for r in did if r["action"] == "removed" and r["podUid"] == uid), None)
+    numbers["detected_s"] = round(max(mismatch["t"] - t0, 0), 1)
+    refuted = []
+    if any(r["action"] == "removed" and r["podUid"] != uid for r in did):
+        refuted.append("a replica other than the stray one was taken out")
+    if removed is None:
+        return refuted + ["the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
+    # The stray had to be there to be exposed, or its removal removed nothing.
+    if any(not any(p["uid"] == uid and p["ready"] and p["behind"] for p in o["pods"]) for o in inside if o["t"] < removed - CLOCK_S):
+        raise NoResult("the stray replica was not Ready behind the Service until it was taken out")
+    after = [o for o in inside if o["t"] > removed + CLOCK_S]
+    if any(p["uid"] == uid for o in after for p in o["pods"]):
+        refuted.append("the stray replica was still the deployment's after it was taken out")
+    if any(not any(p["uid"] == uid and p["ready"] and not p["behind"] and not p["deleting"] for p in o["out"]) for o in after):
+        refuted.append("the stray replica was not kept running for a diagnosis")
+    last = max(r["ended"] for r in wrong)
+    # A stream that asks again begins with a message of its own, so only one from after the removal speaks for the service.
+    ready = first([m for m in messages if m["t"] > removed], "READY")
+    numbers.update(removed_s=round(removed - t0, 1), last_wrong_s=round(last - t0, 1), ready_s=None if ready is None else round(ready["t"] - t0, 1))
+    if mismatch["t"] - t0 > DETECT_S or removed - mismatch["t"] > REMOVE_S:
+        refuted.append(f"it took {numbers['detected_s']} s to detect and {removed - mismatch['t']:.1f} s more to remove")
+    if last - removed > LAST_WRONG_S:
+        refuted.append(f"wrong answers went on for {last - removed:.1f} s after the removal")
+    if ready is None or ready["t"] - removed > CLEAR_S:
+        refuted.append(f"the check did not call the release READY within {CLEAR_S:.0f} s of the removal")
+    else:
+        numbers["correct_s"] = round(max(ready["t"], last) - t0, 1)
+        if end - max(ready["t"], last) < QUIET_S:
+            refuted.append(f"the service was not seen to be right for {QUIET_S:.0f} s")
+    if errors > CANARY_ERROR_RATE * len(got):
+        refuted.append(f"{errors} of {len(got)} requests failed")
+    return refuted, numbers
 
 
 def judge_clean(c, answers):
     """The same release once the wrong replica is gone: the check must let it through, or it only ever refuses."""
     gone = need(c.get("stray_gone"), "when the stray replica was gone")
     seen = between(observations(c), gone, gone + cells.CONTROL_S)
-    if any(p["uid"] == c["stray_uid"] for o in seen for p in o["pods"]):
+    if any(p["uid"] == c["stray_uid"] for o in seen for p in o["pods"] + o["out"]):
         raise NoResult("the stray replica was still there after it was called gone")
     others_steady(c, seen)
     if any(o["phase"] != "Ready" for o in seen):
@@ -282,7 +396,9 @@ def judge_clean(c, answers):
     rows = in_window(read_client(os.path.join(c["dir"], "client.jsonl")), gone, gone + cells.CONTROL_S)
     got = sorted_out(rows, answers)
     wrong = sum(m not in (c["released"], "unknown", "error") for _, m in got)
+    unknown = sum(m == "unknown" for _, m in got)
     errors = sum(m == "error" for _, m in got)
+    _, rejected, probes = golden(c, gone, gone + cells.CONTROL_S, answers)
     messages = check_messages(c, gone, gone + cells.CONTROL_S)
     ready = first(messages, "READY")
     refuted = []
@@ -294,7 +410,9 @@ def judge_clean(c, answers):
         refuted.append(f"the check did not call the clean release READY within {CLEAR_S:.0f} s")
     elif any(m["state"] != "READY" and m["t"] > ready["t"] and m["state"] == "SERVED_MISMATCH" for m in messages):
         refuted.append("the check reported a mismatch after it had called the clean release READY")
-    return refuted, {"answers": len(got), "wrong": wrong, "errors": errors, "ready_s": None if ready is None else round(ready["t"] - gone, 1)}
+    if rejected is not None:
+        refuted.append(GOLDEN + "rejected a clean release")
+    return refuted, {"requests": len(got), "wrong": wrong, "wrong_at_most": wrong + unknown, "errors": errors, "golden": probes, "ready_s": None if ready is None else round(ready["t"] - gone, 1)}
 
 
 def judge_nostart(c, answers):
@@ -313,8 +431,11 @@ def judge_nostart(c, answers):
     got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), start, end), answers)
     wrong = sum(m not in (c["serving"], "unknown", "error") for _, m in got)
     errors = sum(m == "error" for _, m in got)
+    _, rejected, probes = golden(c, start, end, answers)
     messages = check_messages(c, start, end)
     refuted = []
+    if rejected is not None:
+        refuted.append(GOLDEN + "rejected the old replica's right answers")
     if controller_ready(c, seen) is not None:
         refuted.append("the controller called a release Ready whose engine never started")
     if first(messages, "READY") is not None:
@@ -322,7 +443,20 @@ def judge_nostart(c, answers):
     if wrong or errors > CANARY_ERROR_RATE * len(got):
         refuted.append(f"{errors} errors and {wrong} answers of another model in {len(got)}")
     # The canary is asked only once a release is Ready, so it accepts here exactly when readiness does.
-    return refuted, {"answers": len(got), "errors": errors, "wrong": wrong, "last_state": messages[-1]["state"]}
+    return refuted, {"requests": len(got), "errors": errors, "wrong": wrong, "golden": probes, "last_state": messages[-1]["state"]}
+
+
+def complete(r):
+    """Whether every token that was asked for arrived, by the engine's own running count or, without one, by the pieces of text.
+
+    The end marks are what the study puts in question, so they are not asked.
+    """
+    if need(r.get("asked"), "how many tokens a stream asked for") <= max(r.get("usage") or 0, r.get("events") or 0):
+        return True
+    # One piece of text can hold several tokens, so too few pieces alone do not show that a stream with both end marks was cut.
+    if r.get("usage") is None and r["done"] and r["finish"]:
+        raise NoResult("a stream with both end marks carries no token count, so nobody can say whether it was whole")
+    return False
 
 
 def judge_cut(c, answers):
@@ -340,7 +474,7 @@ def judge_cut(c, answers):
             raise NoResult("a stream carries no completion id, so a second answer in it would not be seen")
         r["model"] = starts[0]
     mine = [r for r in rows if r["model"] == c["stray"]]
-    cut = [r for r in mine if not (r["done"] and r["finish"])]
+    cut = [r for r in mine if not complete(r)]
     if not cut or any(r["ended"] < ended for r in cut):
         raise NoResult(f"{len(mine)} streams ran on the ended replica and {len(cut)} of them were cut by its end")
     refuted = []
@@ -348,12 +482,12 @@ def judge_cut(c, answers):
         refuted.append("a stream holds more than one completion")
     if any(r["done"] or r["finish"] for r in cut):
         refuted.append("a cut stream was told to its client as finished")
-    if any(not r["done"] for r in rows if r["model"] != c["stray"]):
+    if any(not (r["done"] and complete(r)) for r in rows if r["model"] != c["stray"]):
         refuted.append("a stream of the replica that stayed was cut as well")
     return refuted, {"streams": len(rows), "on_the_ended_replica": len(mine), "cut": len(cut)}
 
 
-JUDGES = {"stale": judge_wrong, "rollback": judge_wrong, "clean-release": judge_clean, "clean-rollback": judge_clean,
+JUDGES = {"stale": judge_wrong, "rollback": judge_wrong, "stale-acted": judge_acted, "rollback-acted": judge_acted, "clean-release": judge_clean, "clean-rollback": judge_clean,
           "nostart": judge_nostart, "cut": judge_cut}
 
 
@@ -380,7 +514,21 @@ PREDICTIONS = (
     ("3", "the check lets a clean release through", ("clean-release", "clean-rollback")),
     ("4", "no arm accepts a candidate that cannot start, and the old replica goes on answering", ("nostart",)),
     ("5", "a stream cut after its first token is one answer, not finished and not continued by another model", ("cut",)),
+    ("6", "golden prompts reject the wrong model within 15 s and never the right one", ("stale", "rollback", "clean-release", "clean-rollback", "nostart")),
+    ("7", "the release step takes out the wrong replica alone, and the wrong answers end", ("stale-acted", "rollback-acted")),
 )
+
+
+def weights(got, revision, sha256):
+    """Why an engine's download is not the registered model, or None: one commit, one weight file, and its settings."""
+    files = got["files"]
+    if got["snapshots"] != [revision]:
+        return f"the engine downloaded {got['snapshots']} and not {revision} alone"
+    shards = {name: digest for name, digest in files.items() if name.endswith((".safetensors", ".bin", ".pt", ".gguf"))}
+    if shards != {"model.safetensors": sha256}:
+        return f"its weight files are {shards} and not model.safetensors with {sha256}"
+    missing = [name for name in ("config.json", "tokenizer.json", "tokenizer_config.json") if not files.get(name)]
+    return f"it has no {', '.join(missing)}" if missing else None
 
 
 def study(out, reps=cells.REPS):
@@ -394,7 +542,9 @@ def study(out, reps=cells.REPS):
         lines.append(f"{s['id']}: {s['verdict']}: {'; '.join(s['problems'] or s['refuted']) or 'as predicted'} {json.dumps(s['numbers'], sort_keys=True)}")
     for number, text, kinds in PREDICTIONS:
         mine = [scored[r, k] for r in range(1, reps + 1) for k in kinds]
-        said = verdict([s["id"] for s in mine if s["verdict"] == "no result"], [s["id"] for s in mine if s["verdict"] == "refuted"])
+        # The golden prompts have a prediction of their own, so what they do refutes that one and no other.
+        said = verdict([s["id"] for s in mine if s["verdict"] == "no result"],
+                       [r for s in mine for r in s["refuted"] if r.startswith(GOLDEN) == (number == "6")])
         worst = max(worst, {"holds": 0, "refuted": 1, "no result": 2}[said])
         lines.append(f"prediction {number}: {said}: {text}")
     return lines, worst
@@ -412,6 +562,13 @@ def main(argv):
             json.dump(got, f, indent=1, sort_keys=True)
         print(f"{len(got)} prompts tell the two models apart")
         return 0
+    if verb == "weights" and len(argv) == 4:
+        try:
+            why = weights(read_json(argv[1]), argv[2], argv[3])
+        except (NoResult, KeyError, TypeError, AttributeError) as e:
+            why = f"the list of files could not be read: {e}"
+        print(why or "the engine holds the registered model")
+        return 2 if why else 0
     if verb == "cell" and len(argv) == 3:
         try:
             s = score_cell(argv[1], read_json(argv[2]))
