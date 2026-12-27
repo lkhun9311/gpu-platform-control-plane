@@ -43,6 +43,9 @@ class ExpectTest(unittest.TestCase):
         self.assertEqual(cls(cells.CHUNK + DONE), "unknown")
         self.assertEqual(cls(cells.CHUNK + DONE + USAGE), "unknown", "the count came after the end")
         self.assertEqual(cls(RUNNING + cells.CHUNK + DONE), "unknown", "content came after the last count")
+        self.assertEqual(cls(cells.CHUNK + USAGE + cells.CHUNK + DONE), "unknown", "content came after the total")
+        finish = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+        self.assertEqual(cls(cells.CHUNK + RUNNING + finish + DONE), "unknown", "a count beside a choice is a running one, also in the last chunk")
         self.assertEqual(cls(cells.CHUNK + 'data: {"choices":[],"usage":{"prompt_tokens":3}}\n\n' + DONE), "unknown")
         self.assertEqual(cls(cells.CHUNK + 'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":true}}\n\n' + DONE), "unknown")
         self.assertEqual(cls(cells.CHUNK + USAGE + 'data: {"error":{"message":"x"}}\n\n' + DONE), "unknown")
