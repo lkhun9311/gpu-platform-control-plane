@@ -64,9 +64,11 @@ go:cmd/modelfetch	the main package of the drawn init container
 go:cmd/platformctl	a command line reader of the ledgers
 go:cmd/queuelabrun	drives the queue studies
 go:cmd/queueload	a load generator of the queue studies
+go:cmd/reclaimoracle	searches small clusters for reclaims that break the rules of Kueue
 go:cmd/strandedrun	drives the stranded GPU study
 go:cmd/workloadrunctl	runs the drawn WorkloadRun controller alone, for one evidence run
 go:internal/bench	scores the studies
+go:internal/reclaimoracle	the search of cmd/reclaimoracle, which runs in no cluster
 go:internal/controller/admit_to_running.go	a time derived for the MLTrainingJob status
 go:internal/controller/inference_kserve.go	the KServe backend, off by default and named in the README
 go:internal/controller/metrics.go	the operator's metric names
