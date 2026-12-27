@@ -50,6 +50,8 @@ k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-device-plugi
 k8s:config/nvidia-device-plugin-timeslicing/daemonset.yaml#DaemonSet/nvidia-device-plugin-timeslicing	a card sharing study, not the platform's profile
 k8s:config/nvidia-device-plugin-whole-card/daemonset.yaml#DaemonSet/nvidia-device-plugin-whole-card	the control arm of the card sharing study
 k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-mps-control-daemon	a card sharing study, not the platform's profile
+k8s:config/incident-logs/collector.yaml#DaemonSet/log-collector	an add-on that keeps logs after a Pod is gone, applied by hand
+k8s:config/incident-logs/store.yaml#StatefulSet/log-store	the store of the same add-on
 k8s:config/vllm-shared/mps-shm-patch.yaml#Deployment/any	a patch target of the card sharing study
 k8s:config/model-store/kind/store.yaml#Deployment/store	stands in for Amazon S3 on kind
 k8s:config/vllm/deployment.yaml#Deployment/vllm-qwen25-3b	an engine of the early studies, before the operator rendered engines
@@ -83,7 +85,9 @@ go:internal/gateway/fixedspacing.go	an admission arm of a study
 go:internal/gateway/metrics.go	the gateway's metric names
 go:internal/gateway/metricsauth.go	the token check of the metrics port
 go:internal/gateway/prospective.go	an admission arm of a study
+go:internal/gateway/requestlog.go	the lines the gateway logs of each request, which take no path of their own
 go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
+go:internal/incident	a command line reader of the logs, the usage ledger and the invoices, run by hand after an incident
 go:internal/ledger	the operations ledger, projected once by hand
 go:internal/queuelab	scores the queue studies
 k8s:config/webhook-component/manager_webhook_volume_patch.yaml#Deployment/controller-manager	a patch of the drawn operator
