@@ -446,6 +446,18 @@ class Study(unittest.TestCase):
             got = score.drain(d)
             self.assertEqual((got["blamed"], got["undecided"]), (1, 0))
 
+    def test_a_stream_this_engine_dropped_right_after_the_removal_is_not_blamed_on_the_other(self):
+        at = T0 + 10
+        with tempfile.TemporaryDirectory() as t:
+            d = os.path.join(t, "drain")
+            make_drain(d, ((0.05, False), (60, True), (60, True)))
+            old = {at - 1: (2, 0), at + 0.1: (1, 0), at + 1: (1, 0), at + 190: (0, 1)}
+            self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": old[c["t"]][0], "finished": old[c["t"]][1]} if c.get("pod") == "late-old" else c)
+            with open(os.path.join(d, "client.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": at + 0.1, "pod": "late-old", "running": 1, "waiting": 0, "finished": 0}) + "\n")
+            got = score.drain(d)
+            self.assertEqual((got["blamed"], got["undecided"]), (0, 1))
+
     def test_a_cut_is_placed_only_with_the_finished_streams_read_from_the_removal_to_it(self):
         at = T0 + 10
         for kept in (lambda c: c["t"] < at, lambda c: c["t"] < at + 2):

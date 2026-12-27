@@ -338,10 +338,11 @@ def drain(d):
         raise NoResult(f"drain: {sorted(set(stays))} stayed and one engine was expected to")
     seen = [c for c in lines(d, "client.jsonl") if c.get("pod") == stays[0]]
     # Both numbers from one reading, or a stream that finished between two of them would still be held against this engine.
-    base = [c for c in seen if {"running", "waiting", "finished"} <= c.keys() and at - 3 <= c["t"] <= at + 1]
+    # A reading after the removal would miss a stream this engine had already dropped by then.
+    base = [c for c in seen if {"running", "waiting", "finished"} <= c.keys() and at - 3 <= c["t"] <= at]
     if not base:
         raise NoResult("drain: nobody read what the engine that stays held at the removal")
-    base = min(base, key=lambda c: abs(c["t"] - at))
+    base = max(base, key=lambda c: c["t"])
     count = [(c["t"], c["finished"]) for c in seen if "finished" in c and c["t"] > base["t"]]
     elsewhere = max(0, base["running"] + base["waiting"] - (count[-1][1] - base["finished"] if count else 0))
     # One that reached its end was not cut, however many tokens it had, and one its client stopped waiting for does not say who ended it.
