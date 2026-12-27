@@ -278,90 +278,55 @@ func TestTheEmbeddedPTXWasCompiled(t *testing.T) {
 // GPU-second from an observed device-second.
 // A CPU-path check cannot show that: the fallback loop is Python arithmetic and touches no driver.
 // This runs the DEVICE branch against the shim, where every iteration is a real cuLaunchKernel followed by
-// cuCtxSynchronize, and checks that halving the declared duty roughly halves the launches while the context
-// and the allocation stay open throughout -- which is what "holding the card" means.
+// cuCtxSynchronize, and compares the share of its window the workload reports sleeping with the share the declared
+// duty leaves idle.
 //
-// WHAT THIS CHECK IS, AND IS NOT.
+// It used to compare launch counts across three runs, and that was a flake rather than a guard.
+// Launches per second differ between a run that never rests and one that rests half the time, and differ again with
+// what else the host is running, so half duty read 0.80, 0.90 and 0.98 of full on CI with nothing wrong.
+// The sleep is measured in wall time around the call, so contention moves it by scheduling latency and not by a ratio.
+// TestTheDeclaredDutyIsRecoverableFromTheWorkloadItself was changed for the same reason.
 //
-// It is an operational regression guard on the iteration counts the workload REPORTS.
-// It does not measure the fraction of time spent sleeping, and it cannot: the counts come from three separate
-// runs, and iterations per second is not constant between them.
-// A shared runner throttles and deschedules the run that never rests more than the one that rests half the
-// time, so the ratio drifts upward for reasons the duty knob has nothing to do with.
-// On 2026-09-28 it drifted to 0.8049 against this ceiling and the run went red with nothing wrong.
-//
-// Observed discrimination, which is the honest form of the claim: with the workload's `time.sleep` replaced by
-// `pass` -- a workload that reads the duty and discards it -- the half/full ratio came out at or above 1.0 and
-// this check failed, in each of two runs on this host.
-// The counts themselves are not reproducible (the two runs gave 0.996 and 1.009), and the ordering check
-// happened to fail in one run and pass in the other, so what is recorded here is that the margin fired, not a
-// figure to compare against.
+// Mutation that turns this red: replace the workload's time.sleep with pass, a workload that reads the duty and discards it.
 func TestDutyReachesTheDevicePathAndNotJustTheFallback(t *testing.T) {
 	lib := buildFakeCUDA(t)
 
-	// The window is a whole number of the workload's OWN periods, read from the script rather than assumed.
-	//
-	// It used to be a flat four seconds, which was fine while the period was one second and wrong the moment
-	// it became 2.6: four seconds holds one and a half periods, the last one is truncated mid-work, and half
-	// duty measured 0.81 of full on CI instead of 0.5.
-	// The threshold was not too tight -- the window was not a multiple of the thing being measured.
-	// Two whole periods remove the deliberate truncation; they do not remove overshoot, descheduling or sleep
-	// overrun, because the loop takes each segment deadline from the current time rather than from a fixed
-	// schedule.
-	//
-	// Passed as a DECIMAL, not rounded up to a whole second.
-	// Rounding 5.2 to 6 put a third of a period on the end and half duty measured 0.58 instead of 0.5 -- a
-	// smaller version of the same defect, in the line written to fix it.
-	// The workload parses its duration as a float.
+	// Two whole periods of the workload's own, read from the script rather than assumed.
+	// A window that is not a multiple of the period cuts its last segment, and the share then measures the cut.
+	// It is passed as a decimal, because rounding it up to a whole second puts part of a period on the end.
 	seconds := strconv.FormatFloat(2*workloadPeriod(t), 'f', -1, 64)
 
-	launches := func(duty string) int {
-		t.Helper()
-		out, code := runWorkloadAtDuty(t, lib, nil, seconds, "ignore", duty)
+	for _, c := range []struct {
+		duty string
+		idle float64
+	}{{"1", 0}, {"0.5", 0.5}, {"0.25", 0.75}} {
+		out, code := runWorkloadAtDuty(t, lib, nil, seconds, "ignore", c.duty)
 		if code != 0 {
-			t.Fatalf("duty %s: the device path exited %d:\n%s", duty, code, out)
+			t.Fatalf("duty %s: the device path exited %d:\n%s", c.duty, code, out)
 		}
 		final := lastLine(out)
 		rep := ReportFromMessage(strings.TrimSpace(strings.TrimPrefix(final, "finished ")))
-		iters, kind, device := rep.Iterations, rep.Kind, rep.Device
-		if iters == nil {
-			t.Fatalf("duty %s: no readable report: %q", duty, final)
+		if rep.Iterations == nil || rep.SleptNs == nil || rep.WindowNs == nil {
+			t.Fatalf("duty %s: no readable report of launches, sleep and window: %q", c.duty, final)
 		}
-		if kind != KindCUDAFMA || device != DeviceOK {
+		if rep.Kind != KindCUDAFMA || rep.Device != DeviceOK {
 			t.Fatalf("duty %s: ran kind=%q device=%q, so this measured the fallback rather than the device",
-				duty, kind, device)
+				c.duty, rep.Kind, rep.Device)
 		}
-		return *iters
-	}
-
-	// Judged by ORDER rather than by a ratio against a target.
-	//
-	// The first version required half duty to land within [0.35, 0.65] of full, from one local measurement.
-	// CI returned 0.68 and the run went red.
-	// The tolerance was not merely too tight: iterations per second is not constant between the two runs.
-	// Full duty hammers a shared runner for the whole interval and gets throttled and descheduled; half duty
-	// rests for half of it and goes faster while it is awake, so the ratio drifts upward for a reason that
-	// has nothing to do with the knob.
-	//
-	// What the knob has to do is order the three, and clear a margin.
-	// Neither is a measurement of idling: a workload that read the duty and discarded it returns three counts
-	// close together, which this ordering and margin have been observed to reject -- not which they are
-	// guaranteed to reject.
-	full := launches("1")
-	half := launches("0.5")
-	quarter := launches("0.25")
-	if full == 0 {
-		t.Fatal("the device path launched nothing at full duty")
-	}
-	// full*4/5 truncates, so the effective cutoff is an integer rather than exactly 0.8 of full.
-	// The message reports that integer, because "0.800" would be a boundary the code does not use.
-	if cutoff := full * 4 / 5; half >= cutoff {
-		t.Errorf("half/full reported-launch ratio = %.4f (half=%d, full=%d); this guard requires half < %d",
-			float64(half)/float64(full), half, full, cutoff)
-	}
-	if quarter >= half {
-		t.Errorf("reported launches are not ordered by declared duty: quarter=%d, half=%d, full=%d",
-			quarter, half, full)
+		if *rep.Iterations == 0 || *rep.WindowNs == 0 {
+			t.Fatalf("duty %s: the device path launched %d times in %d ns, so its idle means nothing", c.duty, *rep.Iterations, *rep.WindowNs)
+		}
+		if c.duty == "1" {
+			if *rep.SleptNs != 0 {
+				t.Errorf("full duty slept %d ns; a workload that never rests must report none", *rep.SleptNs)
+			}
+			continue
+		}
+		// Oversleeping costs milliseconds; startup and the last launch's overrun are what pull the share low.
+		if got := float64(*rep.SleptNs) / float64(*rep.WindowNs); got < c.idle-0.15 || got > c.idle+0.05 {
+			t.Errorf("duty %s reported idle %.3f of its window (slept %d ns of %d), want within [%.2f, %.2f] of the declared %.2f",
+				c.duty, got, *rep.SleptNs, *rep.WindowNs, c.idle-0.15, c.idle+0.05, c.idle)
+		}
 	}
 }
 
