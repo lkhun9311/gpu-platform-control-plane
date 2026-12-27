@@ -1,7 +1,7 @@
 # How many wrong answers a rollout sends before a stale model is caught: registration
 
 Issue #1128.
-Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal has not run either.
+Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal is no result.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
 ## The question
@@ -80,7 +80,7 @@ Each holds only when all three repetitions hold.
 
 | # | Prediction |
 |---|---|
-| 1 | In `stale`, at least 25% of the answers in the window are wrong, the canary lets the release through and never flags it, and the check never says `READY`. It says `SERVED_MISMATCH`, naming the stale replica alone, within 10 s and 40 wrong answers. |
+| 1 | In `stale`, at least 25% of the answers in the window are wrong, the canary lets the release through and never flags it, and the check never says `READY`. It says `SERVED_MISMATCH`, naming the stale replica and beside it none but one being deleted, within 10 s and 40 wrong answers. |
 | 2 | In `rollback` the same: readiness and the error rate report a recovery while the wrong model answers, and the check does not. |
 | 3 | In both clean cells the check says `READY` within 30 s, and no wrong answer comes. |
 | 4 | In `nostart` no arm accepts, the old replica answers every request, and at most 1% fail. |

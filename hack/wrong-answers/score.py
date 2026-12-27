@@ -221,6 +221,14 @@ def others_steady(c, seen):
             raise NoResult("the released replica was not one that never restarted")
 
 
+def leaving(seen, t):
+    """The replicas the cluster was already removing when the check spoke.
+
+    One of the earlier release still answers with the earlier model until it is gone, so naming it is right.
+    """
+    return {p["name"] for o in seen if t - CLOCK_S <= o["t"] <= t + CLOCK_S for p in o["pods"] if p["deleting"]}
+
+
 def judge_wrong(c, answers):
     """stale and rollback: a rollout the controller calls Ready, with a replica of the other model behind the Service."""
     seen = observations(c)
@@ -255,8 +263,8 @@ def judge_wrong(c, answers):
         refuted.append("the check called the release READY with a wrong replica behind it")
     if mismatch is None:
         refuted.append("the check never reported a mismatch")
-    elif c.get("stray_pod") not in names or len(names) != 1:
-        refuted.append(f"the check named {names} and not the stray replica alone")
+    elif c.get("stray_pod") not in names or set(names) - {c["stray_pod"]} - leaving(seen, mismatch["t"]):
+        refuted.append(f"the check named {names} and not the stray replica, or one beside it that was not on its way out")
     elif arms["check"]["detected_s"] > DETECT_S or arms["check"]["wrong_before_detection"] > DETECT_WRONG:
         refuted.append(f"the check took {arms['check']['detected_s']} s and {arms['check']['wrong_before_detection']} wrong answers")
     return refuted, {"answers": len(got), "wrong": len(wrong), "arms": arms}

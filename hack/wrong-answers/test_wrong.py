@@ -244,7 +244,19 @@ class Wrong(CellCase):
     def test_a_check_that_names_the_wrong_replica_refutes(self):
         c = Cell("stale")
         c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "o", "matches": False}])
-        self.says(c, "refuted", "not the stray replica alone")
+        self.says(c, "refuted", "not the stray replica")
+        both = [{"pod": "o", "matches": False}, {"pod": "wrong-stray", "matches": False}]
+        c = Cell("stale")
+        c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", both)
+        self.says(c, "refuted", "not on its way out")
+
+    def test_a_replica_on_its_way_out_may_be_named_beside_it(self):
+        # On a surging rollout the earlier replica answers with its own model until it is gone.
+        c = Cell("stale")
+        c.stream[1] = message(T0 + 2, "SERVED_MISMATCH", [{"pod": "e", "matches": False}, {"pod": "wrong-stray", "matches": False}])
+        for o in c.looks[20:26]:
+            o["pods"].append(pod("e", deleting=True, ready=False, behind=False))
+        self.says(c, "holds")
 
     def test_a_late_check_refutes(self):
         c = Cell("stale")
