@@ -42,8 +42,9 @@ public class UsageController {
     /** The id is a parameter and not a path segment, because a caller may have put any character in it. */
     @GetMapping("/api/v1/usage/requests")
     @PreAuthorize("@access.isAdmin(authentication)")
-    public RequestUsageQuery.RequestUsage request(@RequestParam String requestId) {
-        return byRequest.byRequest(requestId);
+    public RequestUsageQuery.RequestUsage request(@RequestParam String requestId,
+            @RequestParam(required = false) String entryId) {
+        return byRequest.byRequest(requestId, entryId);
     }
 
     @PostMapping("/api/v1/usage/sources/{source}/pull")

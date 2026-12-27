@@ -11,6 +11,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -40,6 +43,7 @@ class RequestEvidenceTest extends PostgresTest {
 
     @Autowired MockMvc mvc;
     @Autowired UsageLedger ledger;
+    @Autowired IngestMarks marks;
     private final ObjectMapper json = new ObjectMapper();
 
     /** An earlier context of the same JVM already set the log format up, and the logging system does that only once. */
@@ -69,6 +73,63 @@ class RequestEvidenceTest extends PostgresTest {
                 .andExpect(jsonPath("$.entries[0].traceId").value(TRACE))
                 .andExpect(jsonPath("$.truncated").value(false))
                 .andExpect(jsonPath("$.sources").isArray());
+    }
+
+    /**
+     * A gateway taken out of the configuration can have left a gap, and only the ledger still knows of it.
+     *
+     * <p>Mutations that turn this red: list the configured sources only; leave out the sources that have only a gap, or
+     * only a row.
+     */
+    @Test
+    void everySourceTheLedgerEverReadAnswersForItsGaps() throws Exception {
+        String rid = UUID.randomUUID().toString();
+        String read = "gw-removed-" + rid;
+        String gapOnly = "gw-gap-only-" + rid;
+        String rowOnly = "gw-row-only-" + rid;
+        OffsetDateTime from = OffsetDateTime.parse("2026-12-20T10:00:00Z");
+        marks.claimSource(read, "L");
+        marks.markCaughtUp(read, from);
+        marks.recordGap(read, "loss:L:1", from, null, null, "killed");
+        marks.recordGap(gapOnly, "loss:L:1", from, from.plusHours(1), null, "counted lost");
+        ledger.append(rowOnly, "L", List.of(row(UUID.randomUUID().toString(), rid, 1, 7)));
+        mvc.perform(get("/api/v1/usage/requests").param("requestId", rid).with(httpBasic("root", "root-pw")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sources[?(@.source=='" + read + "')].gaps[0].reason").value("killed"))
+                .andExpect(jsonPath("$.sources[?(@.source=='" + read + "')].caughtUpAt").value("2026-12-20T10:00:00Z"))
+                .andExpect(jsonPath("$.sources[?(@.source=='" + gapOnly + "')].gaps[0].reason").value("counted lost"))
+                .andExpect(jsonPath("$.sources[?(@.source=='" + rowOnly + "')].caughtUpAt").value((Object) null));
+    }
+
+    /** Mutation that turns this red: apply the entry after the limit, or not at all. */
+    @Test
+    void oneEntryIsFoundHoweverManyShareItsRequestId() throws Exception {
+        String rid = UUID.randomUUID().toString();
+        List<GatewayLedger.Row> rows = new ArrayList<>();
+        for (int i = 0; i <= 100; i++) {
+            rows.add(row(UUID.randomUUID().toString(), rid, 1, 7));
+        }
+        String last = "zz-" + rid;
+        rows.add(row(last, rid, 2, 9));
+        ledger.append("gw-evidence", "L", rows);
+        mvc.perform(get("/api/v1/usage/requests").param("requestId", rid).with(httpBasic("root", "root-pw")))
+                .andExpect(jsonPath("$.entries.length()").value(100))
+                .andExpect(jsonPath("$.truncated").value(true));
+        mvc.perform(get("/api/v1/usage/requests").param("requestId", rid).param("entryId", last)
+                .with(httpBasic("root", "root-pw")))
+                .andExpect(jsonPath("$.entries.length()").value(1))
+                .andExpect(jsonPath("$.entries[0].entryId").value(last))
+                .andExpect(jsonPath("$.truncated").value(false));
+    }
+
+    /** The gateway already replaced an id that fits no row by its hash, and hashing that again would lose the request. */
+    @Test
+    void aRowKeptUnderTheGatewaysHashIsLoggedUnderTheSameHash(CapturedOutput out) throws Exception {
+        String hash = "sha256:705d31db719ecb7cd6b2b61a9d916e02ef32836a6d4ccc6dfa31a5856c48b566";
+        String entry = UUID.randomUUID().toString();
+        ledger.append("gw-evidence", "L", List.of(row(entry, hash, 1, 7)));
+        ledger.append("gw-evidence", "L", List.of(row(entry, hash, 1, 8)));
+        assertThat(lineWith(out, entry).path("request_id").asText()).isEqualTo(hash);
     }
 
     @Test

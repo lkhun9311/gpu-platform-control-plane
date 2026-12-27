@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -14,8 +15,17 @@ import java.util.regex.Pattern;
 public final class LoggedRequestId {
 
     private static final Pattern PLAIN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    private static final Pattern HASH = Pattern.compile("sha256:[0-9a-f]{64}");
 
     private LoggedRequestId() {}
+
+    /**
+     * The form of an id read from the usage ledger.
+     * The gateway keeps an id that fits no row as this same hash (LedgerRequestID), and never a caller's text of that form.
+     */
+    public static String ofLedger(String id) {
+        return HASH.matcher(id).matches() ? id : of(id, StandardCharsets.UTF_8);
+    }
 
     /**
      * @param sent the charset that gives back the bytes the caller sent, because the gateway hashes those

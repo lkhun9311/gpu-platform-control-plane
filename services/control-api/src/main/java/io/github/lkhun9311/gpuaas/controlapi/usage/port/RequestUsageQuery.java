@@ -26,9 +26,14 @@ public interface RequestUsageQuery {
      * The rows and, beside them, how complete they are, so that no row is not read as nothing happened.
      *
      * @param truncated more entries share the id than one answer holds
+     * @param sources every source the ledger was ever told of, those no longer configured included
      */
     record RequestUsage(String requestId, List<Entry> entries, boolean truncated, List<SourceState> sources) {}
 
-    /** Every handling of a request id across tenants, so only an administrator may ask. */
-    RequestUsage byRequest(String requestId);
+    /**
+     * Every handling of a request id across tenants, so only an administrator may ask.
+     *
+     * @param entryId only this handling, or null for all; it is part of the search, so the answer's limit cannot hide it
+     */
+    RequestUsage byRequest(String requestId, String entryId);
 }
