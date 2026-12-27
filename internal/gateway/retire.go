@@ -1,9 +1,13 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,52 +24,88 @@ import (
 // The later two are margins and not measurements.
 var retireAfter = []time.Duration{0, 2 * time.Second, 10 * time.Second}
 
-// allBackends retires every pool, for a change whose Service nobody can name.
+// allBackends retires the connections to every backend, for a change whose Service nobody can name.
 const allBackends = ""
 
 // serviceSuffix ends the host of every backend the router names, and of no Pod's address.
 const serviceSuffix = ".svc"
 
-// retiringTransport sends the requests to each backend over a pool of connections of its own until it is told to leave that pool behind.
+// renewed parts the round of a backend's connections from its host in the name they are pooled under.
+// No host name holds one.
+const renewed = "~"
+
+// retiringTransport sends the requests to each backend over connections of the current round, and leaves those of earlier rounds behind.
 //
 // A connection to a Service's address stays with the Pod it was opened to, also after that Pod has left the Service.
 // Steady traffic never lets it idle out, so an engine taken out of its Service would go on answering.
-// A new pool is started rather than the idle connections closed, because one that is busy at that moment would return to the pool.
-// What is running finishes on the pool it began on.
-// Each backend has its own pool, so an engine that keeps leaving costs only its own backend new handshakes.
+// Closing the idle connections is not enough, because one that is busy at that moment would return to the pool.
+// So the round is a part of the name the transport pools by: what is running finishes on its connection, and no later request finds it.
+// Each backend has its own round, so an engine that keeps leaving costs only its own backend new handshakes.
+// All of them share one transport, because its cap on idle connections is what bounds the gateway's file descriptors.
 type retiringTransport struct {
-	fresh func() *http.Transport
-	mu    sync.Mutex
-	pools map[string]*http.Transport
-	due   map[string][]*time.Timer
+	shared *http.Transport
+	mu     sync.Mutex
+	round  uint64
+	rounds map[string]uint64
+	due    map[string][]*time.Timer
 }
 
-func newRetiringTransport(fresh func() *http.Transport) *retiringTransport {
-	return &retiringTransport{fresh: fresh, pools: map[string]*http.Transport{}, due: map[string][]*time.Timer{}}
+func newRetiringTransport(shared *http.Transport) *retiringTransport {
+	dial, proxy := shared.DialContext, shared.Proxy
+	shared.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		_, host, found := strings.Cut(addr, renewed)
+		if found {
+			addr = host
+		}
+		return dial(ctx, network, addr)
+	}
+	// A request is given a round only after the proxy was asked about its real host, so one that has a round needs none.
+	shared.Proxy = func(req *http.Request) (*url.URL, error) {
+		if proxy == nil || strings.Contains(req.URL.Host, renewed) {
+			return nil, nil
+		}
+		return proxy(req)
+	}
+	return &retiringTransport{shared: shared, rounds: map[string]uint64{}, due: map[string][]*time.Timer{}}
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t *retiringTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return t.pool(req.URL.Hostname()).RoundTrip(req)
+	name := t.pooledAs(req.URL.Host, req.URL.Hostname())
+	if name == req.URL.Host {
+		return t.shared.RoundTrip(req)
+	}
+	// A connection to a proxy is the proxy's to place, and it has to be told the real host.
+	if via, err := t.shared.Proxy(req); err != nil || via != nil {
+		return t.shared.RoundTrip(req)
+	}
+	out := req.WithContext(req.Context())
+	u := *req.URL
+	out.URL, out.Host = &u, cmp.Or(req.Host, req.URL.Host)
+	out.URL.Host = name
+	resp, err := t.shared.RoundTrip(out)
+	if resp != nil {
+		resp.Request = req
+	}
+	return resp, err
 }
 
-// pool is the one that requests to host go over now.
-// Addresses of Pods share one, because there is no end to them and a connection to one can reach no other engine.
-func (t *retiringTransport) pool(host string) *http.Transport {
-	if !strings.HasSuffix(host, serviceSuffix) {
-		host = allBackends
+// pooledAs is the name the connections to host are pooled under now.
+// A Pod's own address keeps its name, because a connection to it can reach no other engine.
+func (t *retiringTransport) pooledAs(host, name string) string {
+	if !strings.HasSuffix(name, serviceSuffix) {
+		return host
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	p := t.pools[host]
-	if p == nil {
-		p = t.fresh()
-		t.pools[host] = p
+	round := max(t.rounds[name], t.rounds[allBackends])
+	if round == 0 {
+		return host
 	}
-	return p
+	return strconv.FormatUint(round, 10) + renewed + host
 }
 
-// left retires the backend's pool at each of retireAfter.
+// left retires the backend's connections at each of retireAfter.
 // What an earlier departure still had due is dropped, because the later one's own renewals come after it and cover both.
 func (t *retiringTransport) left(backend string) {
 	t.mu.Lock()
@@ -89,14 +129,14 @@ func (t *retiringTransport) retire(backend string) {
 	t.retireLocked(backend)
 }
 
-// retireLocked forgets the pool, and the next request makes another, so a backend that is gone leaves nothing behind.
+// retireLocked begins a round.
+// The connections of the one before are never used again and close when they have been idle for idleConnTimeout.
 func (t *retiringTransport) retireLocked(backend string) {
-	for host, p := range t.pools {
-		if backend == allBackends || host == backend {
-			delete(t.pools, host)
-			p.CloseIdleConnections()
-		}
+	t.round++
+	if backend == allBackends {
+		clear(t.rounds)
 	}
+	t.rounds[backend] = t.round
 }
 
 // RetireLeftEndpoints makes the gateway open new connections to a backend once an engine has left its Service.
@@ -108,7 +148,7 @@ func (s *Server) RetireLeftEndpoints(ctx context.Context, ca cache.Cache) error 
 	if err != nil {
 		return fmt.Errorf("watch the engines' endpoints: %w", err)
 	}
-	t := newRetiringTransport(func() *http.Transport { return newTransport(s.responseHeaderTimeout) })
+	t := newRetiringTransport(newTransport(s.responseHeaderTimeout))
 	if _, err := informer.AddEventHandler(retireOnLeave(t.left)); err != nil {
 		return fmt.Errorf("watch the engines' endpoints: %w", err)
 	}

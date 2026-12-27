@@ -1,10 +1,14 @@
 package gateway
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -19,7 +23,7 @@ import (
 // The address stands for a Service: which engine a new connection reaches changes, and an open one keeps its engine.
 func TestAnEngineThatLeftItsServiceAnswersOnlyUntilTheConnectionsAreRetired(t *testing.T) {
 	engine := func(name string) *httptest.Server {
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, name) }))
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, name+" as "+r.Host) }))
 		t.Cleanup(s.Close)
 		return s
 	}
@@ -46,9 +50,23 @@ func TestAnEngineThatLeftItsServiceAnswersOnlyUntilTheConnectionsAreRetired(t *t
 			go func() { _, _ = io.Copy(c, up); _ = c.Close() }()
 		}
 	}()
-	tr := newRetiringTransport(func() *http.Transport { return newTransport(0) })
+	shared := newTransport(0)
+	// The proxy of the environment is asked about the real host only.
+	shared.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req.URL.Host != "m.t.svc:8000" {
+			t.Errorf("the proxy was asked about %q", req.URL.Host)
+		}
+		return nil, nil
+	}
+	shared.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != "m.t.svc:8000" {
+			t.Errorf("it dials %q", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, service.Addr().String())
+	}
+	tr := newRetiringTransport(shared)
 	ask := func() string {
-		req, err := http.NewRequest(http.MethodGet, "http://"+service.Addr().String(), nil)
+		req, err := http.NewRequest(http.MethodGet, "http://m.t.svc:8000", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,6 +75,9 @@ func TestAnEngineThatLeftItsServiceAnswersOnlyUntilTheConnectionsAreRetired(t *t
 			t.Fatal(err)
 		}
 		defer func() { _ = resp.Body.Close() }()
+		if resp.Request != req {
+			t.Error("the answer names another request")
+		}
 		b, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -64,15 +85,15 @@ func TestAnEngineThatLeftItsServiceAnswersOnlyUntilTheConnectionsAreRetired(t *t
 		return string(b)
 	}
 	point(stale)
-	if got := ask(); got != "stale" {
+	if got := ask(); got != "stale as m.t.svc:8000" {
 		t.Fatalf("the first answer came from %q", got)
 	}
 	point(right)
-	if got := ask(); got != "stale" {
+	if got := ask(); got != "stale as m.t.svc:8000" {
 		t.Fatalf("an open connection moved to %q, so this test shows nothing", got)
 	}
 	tr.retire(allBackends)
-	if got := ask(); got != "right" {
+	if got := ask(); got != "right as m.t.svc:8000" {
 		t.Fatalf("after the connections were retired %q answered", got)
 	}
 }
@@ -88,15 +109,15 @@ func TestTheServerSendsOverTheTransportItsEndpointsRetire(t *testing.T) {
 	if !ok {
 		t.Fatalf("the server sends over %T", s.transport)
 	}
-	first, other := sent.pool("m.t.svc"), sent.pool("other.t.svc")
+	first, other := now(sent, "m.t.svc"), now(sent, "other.t.svc")
 	informer, err := informers.FakeInformerFor(t.Context(), &discoveryv1.EndpointSlice{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	informer.Update(sliceOf("m", "a"), sliceOf("m"))
 	for range 200 {
-		if sent.pool("m.t.svc") != first {
-			if sent.pool("other.t.svc") != other {
+		if now(sent, "m.t.svc") != first {
+			if now(sent, "other.t.svc") != other {
 				t.Fatal("the connections to another backend were left behind too")
 			}
 			return
@@ -105,6 +126,9 @@ func TestTheServerSendsOverTheTransportItsEndpointsRetire(t *testing.T) {
 	}
 	t.Fatal("an engine left and its connections were kept")
 }
+
+// now is the name the connections to a backend are pooled under.
+func now(t *retiringTransport, host string) string { return t.pooledAs(host+":8000", host) }
 
 // sliceOf is what the Service named service holds in the namespace t.
 func sliceOf(service string, addresses ...string) *discoveryv1.EndpointSlice {
@@ -118,13 +142,12 @@ func sliceOf(service string, addresses ...string) *discoveryv1.EndpointSlice {
 
 func TestABackendWhoseEngineKeepsLeavingCostsNoOtherBackendItsConnections(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		made := 0
-		tr := newRetiringTransport(func() *http.Transport { made++; return newTransport(0) })
-		other := tr.pool("other.t.svc")
-		renewed, last := 0, tr.pool("m.t.svc")
+		tr := newRetiringTransport(newTransport(0))
+		other := now(tr, "other.t.svc")
+		renewed, last := 0, now(tr, "m.t.svc")
 		look := func() {
-			if now := tr.pool("m.t.svc"); now != last {
-				renewed, last = renewed+1, now
+			if name := now(tr, "m.t.svc"); name != last {
+				renewed, last = renewed+1, name
 			}
 		}
 		// Five times within ten seconds, so each time the later renewals of the one before are still due.
@@ -136,7 +159,7 @@ func TestABackendWhoseEngineKeepsLeavingCostsNoOtherBackendItsConnections(t *tes
 			look()
 		}
 		if renewed != 5 {
-			t.Errorf("five departures renewed the pool %d times before the last one settled, want 5", renewed)
+			t.Errorf("five departures renewed the connections %d times before the last one settled, want 5", renewed)
 		}
 		for range 20 {
 			time.Sleep(time.Second)
@@ -145,20 +168,75 @@ func TestABackendWhoseEngineKeepsLeavingCostsNoOtherBackendItsConnections(t *tes
 		}
 		// Each departure at once, and the two later renewals only after the last.
 		if renewed != 7 {
-			t.Errorf("five departures renewed the pool %d times, want 7", renewed)
+			t.Errorf("five departures renewed the connections %d times, want 7", renewed)
 		}
-		if tr.pool("other.t.svc") != other || made != 1+1+7 {
-			t.Errorf("another backend lost its pool, or %d pools were made where 9 were due", made)
+		if now(tr, "other.t.svc") != other {
+			t.Error("another backend lost its connections")
 		}
 	})
 }
 
-// A picked engine is dialled by its own address, so its connections cannot reach another one and one pool holds them all.
-func TestAddressesOfPodsShareOnePool(t *testing.T) {
-	tr := newRetiringTransport(func() *http.Transport { return newTransport(0) })
-	if tr.pool("192.0.2.1") != tr.pool("192.0.2.2") || tr.pool("192.0.2.1") == tr.pool("m.t.svc") {
-		t.Error("a pool is kept for each Pod, or a Service shares the Pods'")
+// A picked engine is dialled by its own address, so its connections cannot reach another one.
+func TestAPodsAddressIsNeverRenewedAndEveryServiceIs(t *testing.T) {
+	tr := newRetiringTransport(newTransport(0))
+	tr.retire("m.t.svc")
+	tr.retire(allBackends)
+	if got := now(tr, "192.0.2.1"); got != "192.0.2.1:8000" {
+		t.Errorf("the address of a Pod is pooled as %q", got)
 	}
+	if a, b := now(tr, "m.t.svc"), now(tr, "other.t.svc"); a != "2~m.t.svc:8000" || b != "2~other.t.svc:8000" {
+		t.Errorf("after all were retired they are pooled as %q and %q", a, b)
+	}
+}
+
+// Mutation that turns this red: give each backend a transport of its own.
+func TestTheCapOnIdleConnectionsHoldsAcrossBackendsAndRounds(t *testing.T) {
+	engine := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer engine.Close()
+	shared := newTransport(0)
+	shared.MaxIdleConns = 2
+	var open atomic.Int64
+	shared.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, engine.Listener.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		open.Add(1)
+		return &counted{Conn: c, open: &open}, nil
+	}
+	tr := newRetiringTransport(shared)
+	for i := range 9 {
+		host := fmt.Sprintf("m%d.t.svc", i%3)
+		req, err := http.NewRequest(http.MethodGet, "http://"+host+":8000", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		tr.retire(host)
+	}
+	for range 200 {
+		if open.Load() <= 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("%d connections are open, and the cap is 2", open.Load())
+}
+
+type counted struct {
+	net.Conn
+	open *atomic.Int64
+	once sync.Once
+}
+
+func (c *counted) Close() error {
+	c.once.Do(func() { c.open.Add(-1) })
+	return c.Conn.Close()
 }
 
 func TestOnlyAnEngineThatLeavesRetiresConnections(t *testing.T) {

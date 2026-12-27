@@ -453,6 +453,16 @@ class Acted(CellCase):
                 o["pods"] = [p for p in o["pods"] if p["uid"] != "o"]
         self.says(c, "refuted", "other than the stray")
 
+    def test_a_stray_that_is_gone_from_the_removal_on_gives_no_result(self):
+        c = Cell("stale-acted")
+        removed = c.contain[0]["t"]
+        for o in c.looks:
+            if o["t"] >= removed - 1:
+                o["pods"] = [p for p in o["pods"] if p["uid"] != "s"]
+                o["out"] = []
+        c.looks = [o for o in c.looks if not removed - 1 <= o["t"] < removed]
+        self.says(c, "no result", "not seen again")
+
     def test_a_slow_removal_and_a_late_ready_refute(self):
         c = Cell("stale-acted")
         c.contain[0]["t"] = T0 + 8
