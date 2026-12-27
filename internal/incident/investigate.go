@@ -322,24 +322,46 @@ func window(from, to time.Time) string {
 	return fmt.Sprintf("_time:[%s, %s]", from.Add(-around).UTC().Format(time.RFC3339Nano), to.Add(around).UTC().Format(time.RFC3339Nano))
 }
 
+// ledger asks the usage ledger for the request's rows, and names it when there are more than it sent.
+func (s Sources) ledger(ctx context.Context, a Ask, r *Report) (usageAnswer, error) {
+	q := url.Values{"requestId": {gateway.LedgerRequestID(a.RequestID)}}
+	if a.EntryID != "" {
+		q.Set("entryId", a.EntryID)
+	}
+	var u usageAnswer
+	b, err := s.get(ctx, s.Usage, "/api/v1/usage/requests", q)
+	if err == nil {
+		err = json.Unmarshal(b, &u)
+	}
+	if u.Truncated {
+		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the ledger holds more than the %d rows it sent; -entry-id asks for one", len(u.Entries)))
+	}
+	return u, err
+}
+
+// gaps names the spans over the request that a source of the ledger cannot vouch for.
+func (u usageAnswer) gaps(from, to time.Time) []string {
+	var out []string
+	for _, src := range u.Sources {
+		if src.CaughtUpAt == nil || src.CaughtUpAt.Before(to) {
+			out = append(out, fmt.Sprintf("%q: not read past the request's end, so a row can still arrive or, if it is read no longer, be missing", src.Source))
+		}
+		for _, g := range src.Gaps {
+			if !to.IsZero() && g.From.Before(to.Add(around)) && (g.To == nil || g.To.After(from)) {
+				out = append(out, fmt.Sprintf("%q: rows from %s may be missing: %q", src.Source, g.From.Format(time.RFC3339), g.Reason))
+			}
+		}
+	}
+	return out
+}
+
 // Investigate reads every source and judges what was asked.
 // A source that fails is reported and never stops the others, because an incident often takes one of them with it.
 func Investigate(ctx context.Context, s Sources, a Ask) Report {
 	r := Report{RequestID: a.RequestID, Tenant: a.Tenant, EntryID: a.EntryID, Sources: map[string]Source{}}
 
 	// The ledger is read first, because its rows say which other lines the question needs.
-	q := url.Values{"requestId": {gateway.LedgerRequestID(a.RequestID)}}
-	if a.EntryID != "" {
-		q.Set("entryId", a.EntryID)
-	}
-	var u usageAnswer
-	b, usageErr := s.get(ctx, s.Usage, "/api/v1/usage/requests", q)
-	if usageErr == nil {
-		usageErr = json.Unmarshal(b, &u)
-	}
-	if u.Truncated {
-		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the ledger holds more than the %d rows it sent; -entry-id asks for one", len(u.Entries)))
-	}
+	u, usageErr := s.ledger(ctx, a, &r)
 	lines, sent, logsErr := s.lines(ctx, a.lineQuery(u.Entries), mostLines)
 	if sent >= mostLines {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("the log store sent its limit of %d lines, so it can hold more", mostLines))
@@ -384,16 +406,7 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 		r.Timeline = append(r.Timeline, Event{e.EndedAt, "usage", e.EntryID, fmt.Sprintf("%q, status %d, cut short by %q, %d tokens in and %d out (%q)",
 			e.Outcome, e.Status, e.CutShort, e.InputTokens, e.OutputTokens, e.Accuracy)})
 	}
-	for _, src := range u.Sources {
-		if src.CaughtUpAt == nil || src.CaughtUpAt.Before(to) {
-			r.Gaps = append(r.Gaps, fmt.Sprintf("%q: not read past the request's end, so a row can still arrive or, if it is read no longer, be missing", src.Source))
-		}
-		for _, g := range src.Gaps {
-			if !to.IsZero() && g.From.Before(to.Add(around)) && (g.To == nil || g.To.After(from)) {
-				r.Gaps = append(r.Gaps, fmt.Sprintf("%q: rows from %s may be missing: %q", src.Source, g.From.Format(time.RFC3339), g.Reason))
-			}
-		}
-	}
+	r.Gaps = u.gaps(from, to)
 
 	r.Sources["logs"] = state(logsErr, logged, "the store answered and holds no line the gateway wrote about it")
 	r.Sources["usage"] = state(usageErr, recorded, "the ledger answered and holds no row of it")

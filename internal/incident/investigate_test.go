@@ -86,7 +86,7 @@ func asked(query, line string) bool {
 		return strings.Contains(line, `"`+name+`":`+value)
 	}
 	query, any, some := strings.Cut(strings.TrimSuffix(query, ")"), " (")
-	for _, c := range strings.Fields(query) {
+	for c := range strings.FieldsSeq(query) {
 		if strings.Contains(c, ":=") && !holds(c) {
 			return false
 		}

@@ -111,10 +111,10 @@ type requestLog struct {
 // evidence of what may have been charged.
 const (
 	namelessPerSecond = 5
-	namelessBurst     = 50
 	refusedPerSecond  = 0.5
-	refusedBurst      = 50
-	noticeEvery       = 10 * time.Second
+	// requestBurst is how many requests of either kind may come at once.
+	requestBurst = 50
+	noticeEvery  = 10 * time.Second
 )
 
 var requestLinesWithheld = promauto.With(metrics.Registry).NewCounter(prometheus.CounterOpts{
@@ -141,19 +141,18 @@ type tenantLines struct {
 	telling bool
 }
 
-func bounds(tenant string) (perSecond, burst float64) {
+func perSecond(tenant string) float64 {
 	if tenant == "" {
-		return namelessPerSecond, namelessBurst
+		return namelessPerSecond
 	}
-	return refusedPerSecond, refusedBurst
+	return refusedPerSecond
 }
 
 // of returns the tenant's bucket; the caller holds mu.
 func (b *lineBudget) of(tenant string) *tenantLines {
 	t := b.byTenant[tenant]
 	if t == nil {
-		_, burst := bounds(tenant)
-		t = &tenantLines{left: burst, at: time.Now()}
+		t = &tenantLines{left: requestBurst, at: time.Now()}
 		b.byTenant[tenant] = t
 	}
 	return t
@@ -164,8 +163,7 @@ func (b *lineBudget) take(tenant string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t, now := b.of(tenant), time.Now()
-	perSecond, burst := bounds(tenant)
-	t.left = min(burst, t.left+now.Sub(t.at).Seconds()*perSecond)
+	t.left = min(requestBurst, t.left+now.Sub(t.at).Seconds()*perSecond(tenant))
 	t.at = now
 	if t.left < 1 {
 		return false
@@ -178,9 +176,8 @@ func (b *lineBudget) take(tenant string) bool {
 func (b *lineBudget) giveBack(tenant string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, burst := bounds(tenant)
 	t := b.of(tenant)
-	t.left = min(burst, t.left+1)
+	t.left = min(requestBurst, t.left+1)
 }
 
 // withhold counts n lines that were not written, and has the lines say so, because a reader of the store sees no metric.

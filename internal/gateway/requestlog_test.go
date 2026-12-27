@@ -237,12 +237,12 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		s := &Server{}
 		s.LogRequests(buf)
 		before := testutil.ToFloat64(requestLinesWithheld)
-		const sent = 10 * namelessBurst
+		const sent = 10 * requestBurst
 		for range sent {
 			handleOnce(s, "", false)
 		}
 		finished, _, told := byMessage(buf)
-		Expect(finished).To(And(BeNumerically(">=", namelessBurst), BeNumerically("<", 2*namelessBurst)))
+		Expect(finished).To(And(BeNumerically(">=", requestBurst), BeNumerically("<", 2*requestBurst)))
 		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(sent - finished)))
 		// The first notice is written at once, because a killed process writes no later one.
 		Expect(told).To(HaveLen(1))
@@ -258,19 +258,19 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		s := &Server{}
 		s.LogRequests(buf)
 		before := testutil.ToFloat64(requestLinesWithheld)
-		for range 3 * refusedBurst {
+		for range 3 * requestBurst {
 			handleOnce(s, testTenant, true)
 		}
 		finished, accepted, told := byMessage(buf)
-		Expect([]int{finished, accepted, len(told)}).To(Equal([]int{3 * refusedBurst, 3 * refusedBurst, 0}))
+		Expect([]int{finished, accepted, len(told)}).To(Equal([]int{3 * requestBurst, 3 * requestBurst, 0}))
 
-		const refused = 10 * refusedBurst
+		const refused = 10 * requestBurst
 		for range refused {
 			handleOnce(s, testTenant, false)
 		}
 		kept, accepted, told := byMessage(buf)
 		kept -= finished
-		Expect(kept).To(And(BeNumerically(">=", refusedBurst), BeNumerically("<", 2*refusedBurst)))
+		Expect(kept).To(And(BeNumerically(">=", requestBurst), BeNumerically("<", 2*requestBurst)))
 		Expect(accepted).To(Equal(finished + kept))
 		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(2 * (refused - kept))))
 		Expect(told).To(HaveLen(1))
