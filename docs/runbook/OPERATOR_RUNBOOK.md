@@ -487,7 +487,7 @@ A drop smaller than the queue's own growth does not fire it, so its absence does
 #### GatewayResponsesCutShort
 
 A stream ended after its 200 for a reason other than the client leaving, so `requests_total` counts it as a success.
-Take a request ID from the client and run `platformctl incident -request-id ID`; its cause is `upstream_aborted`, `idle_timeout` or `inflight_lease_lost`.
+Take a request ID from the client and run `platformctl incident -request-id ID -tenant TENANT`, with the log store's reader token in `-logs-credentials`; its cause is `upstream_aborted`, `idle_timeout` or `inflight_lease_lost`.
 With `upstream_aborted`, look at the engine Pod's restarts first.
 
 #### GatewayRestartedInPlace

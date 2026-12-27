@@ -3,6 +3,11 @@
 After both Pods were gone, one command said why each request ended and whether it was charged, and it agreed with billing's own tables in all four windows.
 The engine was a stub, so this shows the chain and says nothing about what a real engine prints.
 
+**This run was made before later changes and has not been repeated.**
+Since then the collector treats engine output as untrusted, the store wants a token, the command judges only authenticated handlings,
+and the script has steps for request IDs that others reuse and for access to the store.
+The numbers and files here are of the earlier code, and none of them is evidence for those changes.
+
 Run on 2026-12-27 at `881d49cd7` with `hack/incident-kind.sh`, one node, about 45 minutes.
 
 ## What was asked
@@ -36,7 +41,7 @@ One run gives one reading of each time, so these are examples and no distributio
 ## What it does not show
 
 - A real engine, a GPU or EKS.
-- Whether the NetworkPolicies hold; this run did not try to break them.
+- Whether the NetworkPolicies hold; this run did not test them.
 - More than one node, or a node that is lost together with its logs before they were read.
 
 ## Files
