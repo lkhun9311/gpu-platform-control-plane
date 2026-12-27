@@ -192,8 +192,8 @@ func (s *Server) startUsage(w http.ResponseWriter) (*usageTrace, http.ResponseWr
 	return t, cw
 }
 
-// boundID keeps a caller-supplied string within what a record may hold.
-// The request id comes from a header and the model from the body, so either can be as long as the caller likes.
+// boundID keeps a model name within what a record may hold, because the body can make it as long as the caller likes.
+// A request id is not cut like this; LedgerRequestID says why.
 func boundID(s string) string {
 	if len(s) <= usage.MaxIDBytes {
 		return s
@@ -203,7 +203,7 @@ func boundID(s string) string {
 
 func (u *usageTrace) identify(rid string) {
 	if u != nil {
-		u.rec.RequestID = boundID(rid)
+		u.rec.RequestID = LedgerRequestID(rid)
 	}
 }
 

@@ -39,7 +39,6 @@ import (
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
-	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -84,8 +83,8 @@ type Server struct {
 	diagnostics *diagnosticsRing
 	// requestLines takes the three lines per request LogRequests turns on; nil, the default, writes none.
 	requestLines *slog.Logger
-	// namelessLines bounds the ones written for requests without a tenant.
-	namelessLines *rate.Limiter
+	// lineBudget bounds the ones of requests that ask no backend; it is set together with requestLines.
+	lineBudget *lineBudget
 	// metricsTokenDigest is the SHA-256 of the bearer token /metrics demands, or nil for no authentication.
 	//
 	// Nil is the default so an existing deployment that sets no flag keeps scraping exactly as before.

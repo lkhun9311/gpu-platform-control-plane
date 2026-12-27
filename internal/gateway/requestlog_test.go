@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -231,32 +232,121 @@ var _ = Describe("what an unauthenticated request can store", func() {
 	})
 
 	// Mutation that turns this red: write the finish line of a request without a tenant whatever the limiter says.
-	It("writes a bounded number of lines without a tenant, counts the rest, and always writes a tenant's", func() {
+	It("writes a bounded number of lines without a tenant, counts the rest, and says so in the lines", func() {
 		buf := &lineBuffer{}
 		s := &Server{}
 		s.LogRequests(buf)
-		one := func(tenant string) {
-			rec := httptest.NewRecorder()
-			rs := &requestSpan{ctx: context.Background(), span: trace.SpanFromContext(context.Background())}
-			l := s.startRequestLog(rs, nil, &codeWriter{ResponseWriter: rec, code: http.StatusOK}, "req-1")
-			if tenant != "" {
-				l.accepted(tenant)
-			}
-			l.finish()
-		}
 		before := testutil.ToFloat64(requestLinesWithheld)
 		const sent = 10 * namelessBurst
 		for range sent {
-			one("")
+			handleOnce(s, "", false)
 		}
-		_, lines := buf.lines()
-		Expect(len(lines)).To(And(BeNumerically(">=", namelessBurst), BeNumerically("<", 2*namelessBurst)))
-		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(sent - len(lines))))
+		finished, _, told := byMessage(buf)
+		Expect(finished).To(And(BeNumerically(">=", namelessBurst), BeNumerically("<", 2*namelessBurst)))
+		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(sent - finished)))
+		// The first notice is written at once, because a killed process writes no later one.
+		Expect(told).To(HaveLen(1))
+		Expect(told[0]).To(HaveKeyWithValue(LogTenant, ""))
 		// By the name the design gives, so a rename does not leave the document behind.
 		Expect(testutil.GatherAndCount(metrics.Registry, "gpuaas_gateway_request_lines_withheld_total")).To(Equal(1))
-		one(testTenant)
-		_, after := buf.lines()
-		Expect(after).To(HaveLen(len(lines) + 2))
+	})
+
+	// Mutations that turn this red: share one budget between tenants; charge a served request to it; leave the first
+	// line of a served request out when the budget was empty as it arrived; count one line of the two.
+	It("bounds what one tenant's refused requests write, and leaves its served ones and other tenants whole", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		s.LogRequests(buf)
+		before := testutil.ToFloat64(requestLinesWithheld)
+		for range 3 * refusedBurst {
+			handleOnce(s, testTenant, true)
+		}
+		finished, accepted, told := byMessage(buf)
+		Expect([]int{finished, accepted, len(told)}).To(Equal([]int{3 * refusedBurst, 3 * refusedBurst, 0}))
+
+		const refused = 10 * refusedBurst
+		for range refused {
+			handleOnce(s, testTenant, false)
+		}
+		kept, accepted, told := byMessage(buf)
+		kept -= finished
+		Expect(kept).To(And(BeNumerically(">=", refusedBurst), BeNumerically("<", 2*refusedBurst)))
+		Expect(accepted).To(Equal(finished + kept))
+		Expect(testutil.ToFloat64(requestLinesWithheld) - before).To(Equal(float64(2 * (refused - kept))))
+		Expect(told).To(HaveLen(1))
+		Expect(told[0]).To(HaveKeyWithValue(LogTenant, testTenant))
+
+		handleOnce(s, testTenant, true)
+		handleOnce(s, "another-tenant", false)
+		after, acceptedAfter, _ := byMessage(buf)
+		Expect([]int{after, acceptedAfter}).To(Equal([]int{finished + kept + 2, finished + kept + 2}))
+	})
+
+	// Mutation that turns this red: drop what was counted after the first notice.
+	It("tells of every withheld line in the end, once per interval", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		s.LogRequests(buf)
+		s.lineBudget.noticeEvery = 20 * time.Millisecond
+		for range 5 {
+			s.lineBudget.withhold(testTenant, 2)
+		}
+		Eventually(func() float64 {
+			sum := 0.0
+			_, _, told := byMessage(buf)
+			for _, l := range told {
+				sum += l[LogLeftOut].(float64)
+			}
+			return sum
+		}).Should(Equal(10.0))
+		_, _, told := byMessage(buf)
+		Expect(told).To(HaveLen(2))
+	})
+})
+
+// handleOnce runs one request's lines: served means that a backend was asked.
+func handleOnce(s *Server, tenant string, served bool) {
+	rs := &requestSpan{ctx: context.Background(), span: trace.SpanFromContext(context.Background())}
+	l := s.startRequestLog(rs, nil, &codeWriter{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}, "req-1")
+	if tenant != "" {
+		l.accepted(tenant)
+	}
+	if served {
+		l.forwarded("m", "b")
+	}
+	l.finish()
+}
+
+// byMessage counts the finish and the accept lines, and returns the notices of withheld ones.
+func byMessage(buf *lineBuffer) (finished, accepted int, told []map[string]any) {
+	_, lines := buf.lines()
+	for _, l := range lines {
+		switch l["msg"] {
+		case LogFinished:
+			finished++
+		case LogAccepted:
+			accepted++
+		case LogWithheld:
+			told = append(told, l)
+		}
+	}
+	return finished, accepted, told
+}
+
+var _ = Describe("the request id the usage ledger keeps", func() {
+	// Mutations that turn this red: cut a long id; keep an id that has the form of a hash, or one that is not UTF-8.
+	It("is the id itself or its hash, so two ids never share one", func() {
+		long := strings.Repeat("r", usage.MaxIDBytes)
+		for _, id := range []string{"req-1", "two words", long} {
+			Expect(LedgerRequestID(id)).To(Equal(id))
+		}
+		for _, id := range []string{long + "a", long + "b", StoredRequestID(long + "a"), "sha256:x", "a\xff", "a\xfe"} {
+			Expect(LedgerRequestID(id)).To(Equal(StoredRequestID(id)), id)
+			Expect(StoredRequestID(id)).To(HavePrefix("sha256:"))
+		}
+		u := &usageTrace{}
+		u.identify(long + "a")
+		Expect(u.rec.RequestID).To(Equal(StoredRequestID(long + "a")))
 	})
 })
 
