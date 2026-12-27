@@ -139,3 +139,26 @@ func TestDecideNamesWhatWasMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestCauseClaimsNoAnswerWithoutAStatus(t *testing.T) {
+	up := Source{State: Answered}
+	for _, h := range []Handling{
+		{Finish: &Finish{Forwarded: true}},
+		{Finish: &Finish{}},
+		{Row: &Row{}},
+	} {
+		if got := cause(h, up); !strings.Contains(got, "without an HTTP status") {
+			t.Errorf("cause(%+v) = %q, want it to say that no status is stored", h, got)
+		}
+	}
+	for want, h := range map[string]Handling{
+		"cut short by":              {Finish: &Finish{Forwarded: true, CutShort: "upstream_aborted"}},
+		"refused it with 401":       {Finish: &Finish{Status: 401}},
+		"status 502":                {Finish: &Finish{Status: 502, Forwarded: true}},
+		"200 and was not cut short": {Finish: &Finish{Status: 200, Forwarded: true}},
+	} {
+		if got := cause(h, up); !strings.Contains(got, want) {
+			t.Errorf("cause(%+v) = %q, want %q in it", h, got, want)
+		}
+	}
+}

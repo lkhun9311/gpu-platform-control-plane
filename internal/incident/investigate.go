@@ -513,6 +513,9 @@ func cause(h Handling, logs Source) string {
 	switch {
 	case cut != "":
 		return fmt.Sprintf("the response had started and was cut short by: %q", cut)
+	case status == 0:
+		// The gateway writes no status when its handler ended before any answer, as after a panic, so nothing says how the client's response went.
+		return "the gateway stored an end without an HTTP status, so no answer to the client is recorded"
 	case h.Finish != nil && !h.Finish.Forwarded:
 		return fmt.Sprintf("the gateway refused it with %d and asked no backend, for the reason %q", status, h.Finish.Reason)
 	case status >= 400:
