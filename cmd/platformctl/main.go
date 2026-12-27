@@ -64,7 +64,7 @@ func main() {
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "incident" {
-		if err := explainIncident(os.Stdout, os.Args[2:]); err != nil {
+		if err := explainIncident(os.Stdout, os.Stdin, os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "platformctl: %v\n", err)
 			os.Exit(1)
 		}

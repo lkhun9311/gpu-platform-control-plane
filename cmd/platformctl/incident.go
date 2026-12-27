@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
@@ -33,16 +34,33 @@ const incidentHelp = `platformctl incident explains one request from stored evid
         [-billing-credentials FILE] [-gateway-namespace NAMESPACE] [-format text|json]
         prints a timeline from the log store, the trace store, the usage ledger and the invoice, and whether the request
         was charged: charged, not charged or unknown.
+        A client chose the request ID, so do not put one you were sent on a command line: with "-request-id -" the command
+        reads it from standard input, to the end (Ctrl-D).
         A request ID is only a search key, because any caller may send any: when handlings of several tenants share one,
         the answer is "no verdict", and -tenant or -entry-id says which is meant.
+        What a source cut or never stored is printed as left out, and then the answer is never "not charged".
         A source with no URL, or one that does not answer, is printed as MISSING and is never read as nothing happened.
         A credential file holds user:password or a bearer token; the control API wants an administrator, and
         the log store the reader token of config/incident-logs.
 `
 
-func explainIncident(out io.Writer, args []string) error {
+// readRequestID reads one line, to the end of the input.
+// Text after the first line is refused and not left unread, because a terminal would hand it to the shell afterwards.
+func readRequestID(in io.Reader) (string, error) {
+	b, err := io.ReadAll(in)
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if strings.ContainsAny(id, "\r\n") {
+		return "", errors.New("standard input must hold one request ID on one line")
+	}
+	return id, nil
+}
+
+func explainIncident(out io.Writer, in io.Reader, args []string) error {
 	fs := flag.NewFlagSet("incident", flag.ContinueOnError)
-	id := fs.String("request-id", "", "the request's X-Request-Id (required)")
+	id := fs.String("request-id", "", "the request's X-Request-Id, or - to read it from standard input (required)")
 	tenant := fs.String("tenant", "", "judge only this tenant's handlings of the request ID")
 	entry := fs.String("entry-id", "", "judge only this handling, by the ID the gateway gave it")
 	var s incident.Sources
@@ -59,6 +77,12 @@ func explainIncident(out io.Writer, args []string) error {
 	format := fs.String("format", formatText, "text or json")
 	if err := parseAll(fs, args); err != nil {
 		return err
+	}
+	if *id == "-" {
+		var err error
+		if *id, err = readRequestID(in); err != nil {
+			return err
+		}
 	}
 	if *id == "" {
 		return errors.New("-request-id is required")
