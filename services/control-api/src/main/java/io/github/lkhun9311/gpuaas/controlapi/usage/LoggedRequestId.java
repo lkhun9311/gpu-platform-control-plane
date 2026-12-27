@@ -15,6 +15,10 @@ import java.util.regex.Pattern;
 public final class LoggedRequestId {
 
     private static final Pattern PLAIN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    /** What config/incident-logs/collector-config.yaml masks; a stored line could not be found by an id it masked. */
+    public static final String MASKED_IN_LOGS =
+            "(?i)bearer\\s+\\S+|gpk_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*";
+    private static final Pattern MASKED = Pattern.compile(MASKED_IN_LOGS);
     private static final Pattern HASH = Pattern.compile("sha256:[0-9a-f]{64}");
 
     private LoggedRequestId() {}
@@ -31,7 +35,7 @@ public final class LoggedRequestId {
      * @param sent the charset that gives back the bytes the caller sent, because the gateway hashes those
      */
     public static String of(String id, Charset sent) {
-        if (PLAIN.matcher(id).matches()) {
+        if (PLAIN.matcher(id).matches() && !MASKED.matcher(id).find()) {
             return id;
         }
         try {

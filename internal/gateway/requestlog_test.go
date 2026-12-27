@@ -77,7 +77,7 @@ var _ = Describe("the lines of one request", func() {
 	)
 	var buf *lineBuffer
 	var store *usage.Store
-	serve := func(backend string) *httptest.Server {
+	serve := func(backends ...string) *httptest.Server {
 		buf = &lineBuffer{}
 		var err error
 		store, err = usage.Open(filepath.Join(GinkgoT().TempDir(), "usage.db"))
@@ -85,10 +85,14 @@ var _ = Describe("the lines of one request", func() {
 		rec := usage.NewRecorder(store, 64, nil, nil)
 		s := newAdmissionServer("", tierStandard, AdmissionOff, nil)
 		// With no backend given the model is looked up as in the process, and nobody serves it.
-		if backend != "" {
-			u, err := url.Parse(backend)
-			Expect(err).NotTo(HaveOccurred())
-			s.backendsOverride = func(string) []*url.URL { return []*url.URL{u} }
+		if len(backends) > 0 {
+			var urls []*url.URL
+			for _, b := range backends {
+				u, err := url.Parse(b)
+				Expect(err).NotTo(HaveOccurred())
+				urls = append(urls, u)
+			}
+			s.backendsOverride = func(string) []*url.URL { return urls }
 		}
 		s.TracerProvider = sdktrace.NewTracerProvider()
 		s.RecordUsage(&UsageLedger{Store: store, Recorder: rec})
@@ -205,11 +209,21 @@ var _ = Describe("the lines of one request", func() {
 
 	// The model is the one body field a line may carry, so a prompt sent as a model name must not get there.
 	It("does not write a model name nobody serves", func() {
-		send(serve(""), testKey, prompt)
+		send(serve(), testKey, prompt)
 		raw, lines := finished()
 		clean(raw, lines, testKey)
 		Expect(raw).To(ContainSubstring("no backend for model"))
 		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("forwarded", false))
+	})
+
+	It("names the backend that answered when the first could not be reached", func() {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{}")) }))
+		DeferCleanup(up.Close)
+		send(serve("http://127.0.0.1:1", up.URL), testKey, testModel)
+		_, lines := finished()
+		Expect(lines[1]).To(HaveKeyWithValue("backend", "127.0.0.1:1"))
+		last := lines[len(lines)-1]
+		Expect(last).To(And(HaveKeyWithValue("msg", LogFinished), HaveKeyWithValue("status", 200.0), HaveKeyWithValue("backend", strings.TrimPrefix(up.URL, "http://"))))
 	})
 
 	It("records a refused credential without the credential or a tenant", func() {

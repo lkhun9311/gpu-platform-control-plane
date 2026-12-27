@@ -1059,7 +1059,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if final {
 				rec.code = code
 			}
-		}, func(i int) { routed.move(targets[i]) })
+		}, func(i int) {
+			routed.move(targets[i])
+			rl.movedTo(urls[i].Host)
+		})
 	}, clientCtx, &idleExpired, leaseLost)
 	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.

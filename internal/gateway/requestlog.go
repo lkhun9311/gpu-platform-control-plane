@@ -286,6 +286,9 @@ func (l *requestLog) forwarded(model, backend string) {
 	l.write(LogForwarded, slog.String("model", model), slog.String("backend", backend))
 }
 
+// movedTo keeps the backend the current attempt goes to, so the last line names the one that answered and not the first that was asked.
+func (l *requestLog) movedTo(backend string) { l.backend = backend }
+
 // decided keeps the admission reason, one of the admitters' fixed words.
 func (l *requestLog) decided(reason string) { l.reason = reason }
 

@@ -10,8 +10,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.LoggedRequestId;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -182,6 +186,17 @@ class RequestEvidenceTest extends PostgresTest {
         assertThat(lineWith(out, "a REST request was refused").path("request_id").asText()).isEqualTo(hash);
         assertThat(lineWith(out, entry).path("request_id").asText()).isEqualTo(hash);
         assertThat(out.getAll()).doesNotContain("PLANTED TEXT");
+    }
+
+    /** The collector masks these, so a stored line could be found by their hash alone. */
+    @Test
+    void anIdTheCollectorMasksIsLoggedAsTheGatewaysHash() throws Exception {
+        assertThat(LoggedRequestId.of("gpk_test", StandardCharsets.UTF_8))
+                .isEqualTo("sha256:72aa4bb55bdd2a28ac83ae50b476d0fd7a514c02a7a40356445a2e703f86cbd3");
+        assertThat(LoggedRequestId.of("eyJhbGci.eyJzdWIi.c2ln", StandardCharsets.UTF_8))
+                .isEqualTo("sha256:666bc1a52749d0bb44337d13b40522f68b7b684a18b7ae6037f4a210615cbc4a");
+        String config = Files.readString(Path.of("../../config/incident-logs/collector-config.yaml"));
+        assertThat(config).contains("\"" + LoggedRequestId.MASKED_IN_LOGS.replace("\\", "\\\\") + "\", \"[masked]\"");
     }
 
     private JsonNode lineWith(CapturedOutput out, String text) throws Exception {
