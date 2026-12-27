@@ -200,10 +200,11 @@ odd_pod() {
   local selector
   selector=$(k -n "$NS" get service "$RL" -o json | jq -c .spec.selector) || die "read the Service"
   # The operator's own template, without the resources, so that it needs no place of its own on the node.
+  # It has no drain either, because a drain has to be shorter than the Pod's one second of grace.
   k -n "$NS" get deploy "$RL" -o json | jq --arg n "$1" --arg r "$2" --arg key "$RL_MODEL_JSON" --argjson labels "$selector" '
     .spec.template as $t | {apiVersion: "v1", kind: "Pod",
       metadata: {name: $n, labels: $labels, annotations: ($t.metadata.annotations | .[$key] |= (fromjson | .revision = $r | tojson))},
-      spec: ($t.spec | del(.containers[0].resources) | .terminationGracePeriodSeconds = 1)}' >"$EVIDENCE/$1.json" || die "write the Pod $1"
+      spec: ($t.spec | del(.containers[0].resources, .containers[0].lifecycle) | .terminationGracePeriodSeconds = 1)}' >"$EVIDENCE/$1.json" || die "write the Pod $1"
   run k -n "$NS" create -f "$EVIDENCE/$1.json" || die "create the Pod $1"
   wait_for "$1 behind the Service" behind_service "$1" || die "$1 behind the Service"
 }
