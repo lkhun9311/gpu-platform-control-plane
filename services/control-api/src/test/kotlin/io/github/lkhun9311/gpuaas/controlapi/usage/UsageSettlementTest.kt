@@ -284,6 +284,22 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(marked().settlementsList.single().adjustment).isEqualTo("0.000000000001")
     }
 
+    /**
+     * Mutations that turn this red: drop the check in the service, or the one in the lookup.
+     */
+    @Test
+    fun `a window finer than the database keeps is not taken for the one it rounds to`() {
+        val key = gap()
+        assertThat(settle(body("gapKey" to key, "to" to to.plusNanos(100).toString())).status).isEqualTo(400)
+        assertThat(settle(body("gapKey" to key, "from" to from.plusNanos(100).toString())).status).isEqualTo(400)
+        assertThat(marked().settlementsList).isEmpty()
+
+        assertThat(settle(body("gapKey" to key)).status).isEqualTo(201)
+        assertThat(marked().settlementsList).hasSize(1)
+        assertThat(marked(end = to.plusNanos(100)).settlementsList).isEmpty()
+        assertThat(marked(start = from.plusNanos(100)).hasSettledThrough()).isFalse()
+    }
+
     @Test
     fun `a decision is append-only in the database`() {
         val key = gap()

@@ -42,6 +42,10 @@ public class JdbcSettlements implements Settlements {
 
     @Override
     public List<Settlement> of(String tenant, UsageWindow window) {
+        // Rounded in the query, a finer window would be answered with the decisions of another one.
+        if (!window.isKeptExactly()) {
+            return List.of();
+        }
         return jdbc.sql("SELECT " + COLUMNS + " FROM usage_settlements"
                         + " WHERE tenant_id = ? AND window_from = ? AND window_to = ? ORDER BY id")
                 .params(tenant, window.from(), window.to())

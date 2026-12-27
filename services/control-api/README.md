@@ -67,10 +67,11 @@ An administrator can decide to close it as it is:
 
 ```json
 {"source": "gateway", "gapKey": "before:4f1c", "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z",
- "adjustment": "-1.25", "unit": "USD", "reason": "the volume was lost in the move"}
+ "adjustment": "1.25", "unit": "USD", "reason": "the volume was lost in the move"}
 ```
 
 - `from` and `to` are the invoice's own window; a decision for another window is not used for it.
+  A bound finer than a microsecond is refused with 400, because the database would round it to another window.
 - `adjustment` is what the invoice adds and is never negative; `0` accepts the usage as it was recorded.
   It is money and not tokens, because a gap does not say which model was used, and billing prices by model.
 - A decision is never changed or taken back, by the database's own rule, so of two callers the second gets a 409.
@@ -353,7 +354,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-484 tests: `UsageSettlementTest` (9, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (9, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+485 tests: `UsageSettlementTest` (10, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (9, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
