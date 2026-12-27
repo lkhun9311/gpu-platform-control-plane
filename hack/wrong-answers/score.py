@@ -406,8 +406,10 @@ def judge_acted(c, answers):
         raise NoResult("the stray replica was not Ready behind the Service until it was taken out")
     after = [o for o in inside if o["t"] > removed + CLOCK_S]
     # Gone from the first look on, it may have left before the removal, and then the fault ended by itself.
-    if after and not any(p["uid"] == uid for p in after[0]["pods"]) and not any(
-            p["uid"] == uid for o in inside if removed - CLOCK_S <= o["t"] <= after[0]["t"] for p in o["out"]):
+    # Without a look after the removal, only one that saw it out of the Service says that the removal took it.
+    until = after[0]["t"] if after else end
+    if not any(p["uid"] == uid for o in after[:1] for p in o["pods"]) and not any(
+            p["uid"] == uid for o in inside if removed - CLOCK_S <= o["t"] <= until for p in o["out"]):
         raise NoResult("the stray replica was not seen again from its removal on, so what ended the fault is not known")
     if any(p["uid"] == uid for o in after for p in o["pods"]):
         refuted.append("the stray replica was still the deployment's after it was taken out")

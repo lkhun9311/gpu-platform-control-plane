@@ -483,6 +483,17 @@ class Acted(CellCase):
         c.looks = [o for o in c.looks if not removed - 1 <= o["t"] < removed]
         self.says(c, "no result", "not seen again")
 
+    def test_a_removal_at_the_end_that_no_look_follows_gives_no_result(self):
+        for seen, want in ((False, "no result"), (True, "refuted")):
+            with self.subTest(seen=seen):
+                c = Cell("stale-acted")
+                end = T0 + cells.ACTED_S
+                c.contain[0]["t"] = end - 1
+                stray, own = pod("s", name="wrong-stray"), pod("o")
+                c.looks = [o for o in c.looks if o["t"] < T0] + [look(t, [stray, own]) for t in seconds(T0, end - 2)]
+                c.looks += [{**look(t, [own]), "out": [{**stray, "behind": False}] if seen else []} for t in seconds(end - 1, end + 4)]
+                self.says(c, want, "not seen again" if not seen else "")
+
     def test_a_slow_removal_and_a_late_ready_refute(self):
         c = Cell("stale-acted")
         c.contain[0]["t"] = T0 + 8
