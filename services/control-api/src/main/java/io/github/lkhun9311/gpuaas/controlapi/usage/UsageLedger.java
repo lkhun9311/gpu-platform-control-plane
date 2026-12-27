@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -116,7 +117,7 @@ public class UsageLedger {
                 conflicts++;
                 // The ids and not the row, so the line joins the request's others and carries nothing else of it.
                 log.atWarn()
-                        .addKeyValue("request_id", r.requestId())
+                        .addKeyValue("request_id", LoggedRequestId.of(r.requestId(), StandardCharsets.UTF_8))
                         .addKeyValue("trace_id", r.traceId())
                         .addKeyValue("tenant", r.tenant())
                         .addKeyValue("entry_id", r.entryId())

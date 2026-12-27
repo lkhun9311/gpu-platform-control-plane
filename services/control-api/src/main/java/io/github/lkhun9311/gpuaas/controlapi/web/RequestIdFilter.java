@@ -1,10 +1,12 @@
 package io.github.lkhun9311.gpuaas.controlapi.web;
 
+import io.github.lkhun9311.gpuaas.controlapi.usage.LoggedRequestId;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
@@ -22,8 +24,6 @@ public class RequestIdFilter extends OncePerRequestFilter {
 
     static final String HEADER = "X-Request-Id";
     static final String FIELD = "request_id";
-    // The gateway's own bound, so one id is cut the same way in both services.
-    private static final int LONGEST = 256;
 
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
@@ -31,11 +31,12 @@ public class RequestIdFilter extends OncePerRequestFilter {
         String id = req.getHeader(HEADER);
         if (id == null || id.isEmpty()) {
             id = UUID.randomUUID().toString();
-        } else if (id.length() > LONGEST) {
-            id = id.substring(0, LONGEST);
         }
+        // The caller gets its own id back; only the lines hold the bounded form.
         res.setHeader(HEADER, id);
-        try (MDC.MDCCloseable ignored = MDC.putCloseable(FIELD, id)) {
+        // The container reads header bytes as ISO 8859-1.
+        String logged = LoggedRequestId.of(id, StandardCharsets.ISO_8859_1);
+        try (MDC.MDCCloseable ignored = MDC.putCloseable(FIELD, logged)) {
             chain.doFilter(req, res);
         }
     }

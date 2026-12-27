@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -99,6 +100,27 @@ class RequestEvidenceTest extends PostgresTest {
                 .header("Authorization", "Bearer PLANTED-CREDENTIAL-3c1d")).andExpect(status().isUnauthorized());
         assertThat(lineWith(out, rid).path("request_id").asText()).isEqualTo(rid);
         assertThat(out.getAll()).doesNotContain("PLANTED-CREDENTIAL-3c1d");
+    }
+
+    /**
+     * A call has not been authenticated when its id is logged, so only a short plain id is logged as it came.
+     * The expected hash is the gateway's own for the same id, so one search finds both services' lines.
+     *
+     * <p>Mutation that turns this red: log the header as it came, or answer with the hash.
+     */
+    @Test
+    void anIdThatIsNotPlainIsLoggedAsTheGatewaysHashAndAnsweredAsSent(CapturedOutput out) throws Exception {
+        String rid = "PLANTED TEXT in an id";
+        mvc.perform(get("/api/v1/usage/requests").param("requestId", "x").header("X-Request-Id", rid)
+                .header("Authorization", "Bearer PLANTED-CREDENTIAL-3c1d")).andExpect(status().isUnauthorized())
+                .andExpect(header().string("X-Request-Id", rid));
+        String entry = UUID.randomUUID().toString();
+        ledger.append("gw-evidence", "L", List.of(row(entry, rid, 1, 7)));
+        ledger.append("gw-evidence", "L", List.of(row(entry, rid, 1, 8)));
+        String hash = "sha256:705d31db719ecb7cd6b2b61a9d916e02ef32836a6d4ccc6dfa31a5856c48b566";
+        assertThat(lineWith(out, "a REST request was refused").path("request_id").asText()).isEqualTo(hash);
+        assertThat(lineWith(out, entry).path("request_id").asText()).isEqualTo(hash);
+        assertThat(out.getAll()).doesNotContain("PLANTED TEXT");
     }
 
     private JsonNode lineWith(CapturedOutput out, String text) throws Exception {
