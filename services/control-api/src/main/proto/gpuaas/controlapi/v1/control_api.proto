@@ -131,7 +131,7 @@ message UsageRecord {
 // Each of them is announced in the audit log before it is sent, so they are UNAVAILABLE while that cannot be written.
 // docs/superpowers/specs/2026-12-16-grpc-model-release-design.md gives the reasons and the rejected alternatives.
 service ModelReleaseService {
-  // Writes the release into spec.model.storageUri, and into spec.image and spec.engine.vllm.modelRevision when set.
+  // Writes the release into spec.model.storageUri, and into spec.image and the modelRevision of spec.engine's vllm or triton block when set.
   // The release it replaces is kept on the object as the rollback target.
   // FAILED_PRECONDITION while the deployment is not Ready at its current generation, so a release never stacks on an
   // unfinished one; ALREADY_EXISTS when the spec already serves it; ABORTED when the object changed while being written, or
@@ -303,7 +303,7 @@ message ServedReplica {
   string reason = 4;
   // The address the engine says it loaded; empty when it does not say.
   string storage_uri = 5;
-  // The revision the engine says it loaded, or the one its command line pins when the engine reports none, as vLLM does.
+  // The revision the engine says it loaded, or the one its command line (vLLM) or its model.json (Triton) pins when the engine reports none.
   string model_revision = 6;
   string image = 7;
   // The image ID the kubelet reports, which is recorded and not compared: a release names an image and not its ID.

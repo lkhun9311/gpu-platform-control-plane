@@ -84,13 +84,13 @@ final class EngineCommandLine {
                 line.words.getOrDefault("--dir", ""), line.unplaced);
     }
 
-    private record Line(Map<String, String> words, String unplaced) {
+    record Line(Map<String, String> words, String unplaced) {
         static Line unplaced(String why) {
             return new Line(Map.of(), why);
         }
     }
 
-    private static Line read(
+    static Line read(
             List<String> command, List<String> arguments, boolean positionalFirst, Set<String> values, Set<String> switches) {
         // The controller leaves the image's own entry point in place, so a command is somebody else's program.
         if (!command.isEmpty()) {

@@ -23,6 +23,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.CallDeadline
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState
+import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState.Engine
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseOperation
@@ -153,7 +154,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         spec.map("model")["storageUri"] = current.storageUri
         spec["image"] = current.image
         if (current.modelRevision.isNotEmpty()) {
-            spec.map("engine").map("vllm")["modelRevision"] = current.modelRevision
+            spec.map("engine").map(if (read.engine == Engine.TRITON) "triton" else "vllm")["modelRevision"] = current.modelRevision
         }
         val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
         // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
@@ -312,8 +313,16 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
 
     private fun toState(o: GenericKubernetesResource): DeploymentState {
         val spec: Map<*, *> = o.mapOrNull("spec") ?: emptyMap<String, Any?>()
-        val engine = (spec["engine"] as? Map<*, *>)
-        val revision = ((engine?.get("vllm") as? Map<*, *>)?.get("modelRevision") as? String).orEmpty()
+        val blocks = (spec["engine"] as? Map<*, *>)
+        val vllm = blocks?.get("vllm") as? Map<*, *>
+        val triton = blocks?.get("triton") as? Map<*, *>
+        val engine = when {
+            blocks == null -> Engine.NONE
+            vllm != null && triton == null -> Engine.VLLM
+            triton != null && vllm == null -> Engine.TRITON
+            else -> Engine.OTHER
+        }
+        val revision = ((vllm ?: triton)?.takeIf { engine != Engine.OTHER }?.get("modelRevision") as? String).orEmpty()
         val specRelease = ModelRelease(
             "",
             ((spec["model"] as? Map<*, *>)?.get("storageUri") as? String).orEmpty(),
@@ -327,7 +336,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val uid = o.metadata.uid.orEmpty()
         val annotations = if (uid.isNotEmpty() && recordedUid(all[RELEASE_ANNOTATION]) == uid) all else emptyMap()
         val generation = o.metadata.generation ?: 0
-        val previous = decode(annotations[PREVIOUS_RELEASE_ANNOTATION])
+        val unnamed = revisionInRuntime(annotations[RELEASE_ANNOTATION])
+        val previous = decode(annotations[PREVIOUS_RELEASE_ANNOTATION])?.onRevision(unnamed)
         val status: Map<*, *> = o.mapOrNull("status") ?: emptyMap<String, Any?>()
         val available = (status["conditions"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             .firstOrNull { it["type"] == "Available" }
@@ -344,9 +354,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             o.metadata.name,
             o.metadata.resourceVersion,
             specRelease,
-            decode(annotations[RELEASE_ANNOTATION]),
+            decode(annotations[RELEASE_ANNOTATION])?.onRevision(unnamed),
             previous,
-            engine != null,
+            engine,
             ((spec["model"] as? Map<*, *>)?.get("manifestSHA256") as? String).orEmpty(),
             argoMarker(o),
             o.metadata.labels?.get(ModelReleaseService.OWNER_LABEL),
@@ -356,7 +366,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtimeConfig(spec),
             recordedRuntime(annotations[RELEASE_ANNOTATION]),
             recordedGeneration(annotations[RELEASE_ANNOTATION]),
-            standingName(annotations[RELEASE_ANNOTATION], specRelease, previous, generation),
+            standingName(annotations[RELEASE_ANNOTATION], specRelease, previous, generation, unnamed),
             recordMark(all[RELEASE_ANNOTATION], generation),
             recordedAttempt(annotations[RELEASE_ANNOTATION]).orEmpty(),
             operations,
@@ -372,7 +382,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         )
         // The operations are read against the rest of the state, which says what serves now and under which name.
         // Their annotation carries the UID itself, so it is read also where admission took the release annotation away.
-        return state(decodeOperations(all[OPERATIONS_ANNOTATION], uid, Live(spec, state(emptyList()))))
+        return state(decodeOperations(all[OPERATIONS_ANNOTATION], uid, Live(spec, state(emptyList()), unnamed)))
     }
 
     /**
@@ -422,15 +432,19 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * It is used only when the digest shows that it is the name this very model had, so a name or a model that somebody
      * changed in an annotation gives no name rather than a wrong one.
      */
-    private fun standingName(record: String?, serves: ModelRelease, previous: ModelRelease?, now: Long): String = try {
+    private fun standingName(record: String?, serves: ModelRelease, previous: ModelRelease?, now: Long, unnamed: String): String = try {
         val note = (record?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("standing") as? Map<*, *>
         val name = note?.get("id") as? String ?: previous?.id
         name?.takeIf {
-            (note?.get("generation") as? Number)?.toLong() == now && note["digest"] == digest(fields(serves.named(it)))
+            (note?.get("generation") as? Number)?.toLong() == now && note["digest"] in digests(serves.named(it), unnamed)
         }.orEmpty()
     } catch (e: Exception) {
         ""
     }
+
+    /** The digests a standing release can have been noted under: a record from before Triton's revision was one left it out. */
+    private fun digests(r: ModelRelease, unnamed: String) =
+        listOfNotNull(r, ModelRelease(r.id, r.storageUri, r.image, "").takeIf { unnamed.isNotEmpty() }).map { digest(fields(it)) }
 
     /**
      * What a write leaves behind even where it had no room for its entry: a short digest of the release annotation,
@@ -563,8 +577,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
      * What one read of the object shows of the write that last changed it.
      *
      * @param spec the whole spec, of which the state holds only the release fields
+     * @param unnamed the revision the write's own record holds in its runtime, as [revisionInRuntime] reads it
      */
-    private class Live(val spec: Map<*, *>, val state: DeploymentState) {
+    private class Live(val spec: Map<*, *>, val state: DeploymentState, val unnamed: String) {
         val generation: Long = state.status.generation
     }
 
@@ -590,7 +605,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val from = (m["from"] as Number).toLong()
         return when {
             // The rollback target is part of the answer, and only this API writes it, so another one is not this write's.
-            previous(m) != live.state.previous -> UNKNOWN_GENERATION to sent
+            previous(m)?.onRevision(live.unnamed) != live.state.previous -> UNKNOWN_GENERATION to sent
             live.generation == from -> from to live.state.serving()
             live.generation == from + 1 && m["sent"] == digest(live.spec) && live.state.serving() == sent -> from + 1 to sent
             else -> UNKNOWN_GENERATION to sent
@@ -612,7 +627,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             val recorded = m["current"]?.let { c -> release(c as Map<*, *>) ?: error("a current release that is not whole") }
             // A later write by this API stored what it observed, and that generation's content cannot change any more.
             val (generation, current) = (m["generation"] as Number?)?.let { g -> g.toLong() to recorded }
-                ?: observed(m, recorded ?: error("a new operation without its release"), live)
+                ?: observed(m, recorded?.onRevision(live.unnamed) ?: error("a new operation without its release"), live)
             require(current != null || generation == UNKNOWN_GENERATION) { "a known generation without its release" }
             ReleaseOperation(
                 (m["id"] as String?)?.let { id -> ReleaseOperation.Key(id, m["request"] as String) },
@@ -621,7 +636,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 (m["from"] as Number).toLong(),
                 generation,
                 current,
-                previous(m),
+                previous(m).let { p -> if (m["generation"] == null) p?.onRevision(live.unnamed) else p },
             )
         }
     } catch (e: Exception) {
@@ -665,12 +680,29 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     }
 
     /**
-     * The spec fields besides the release's own that shape how the release runs: spec.engine without the model
+     * The Triton revision a record holds in its runtime, or empty.
+     * A record written before that revision was part of a release holds it there alone and gives the release none.
+     * No release could change it then, so the one there is also the revision of the kept release written beside it.
+     */
+    private fun revisionInRuntime(record: String?): String = try {
+        val runtime = (record?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("runtime") as? String
+        val engine = (runtime?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("engine") as? Map<*, *>
+        ((engine?.get("triton") as? Map<*, *>)?.get("modelRevision") as? String).orEmpty()
+    } catch (e: Exception) {
+        ""
+    }
+
+    private fun ModelRelease.onRevision(unnamed: String) =
+        if (modelRevision.isEmpty() && unnamed.isNotEmpty()) ModelRelease(id, storageUri, image, unnamed) else this
+
+    /**
+     * The spec fields besides the release's own that shape how the release runs: spec.engine without vLLM's model
      * revision, which the release fields compare on their own, and spec.admission, whose HoldCap mode adds the cap, as
      * vllmArgs in internal/controller/inference_engine.go reads them; and the serving port and GPU count, which set the
      * Pods' probes and devices.
      * A port the controller reads as 8080 and a GPU count of 0 are left out, so a record written before they were
      * recorded still matches a spec that kept them there.
+     * Triton's revision stays in it, although the release has it as well, because that is the form the stored records have.
      * They are written with sorted keys, so the same configuration always gives the same string.
      */
     private fun runtimeConfig(spec: Map<*, *>): String {
