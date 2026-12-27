@@ -72,7 +72,8 @@ def read_stream(text):
                 content, usage = content + 1, None
             finish = ch.get("finish_reason") or finish
         u = obj.get("usage")
-        if isinstance(u, dict) and is_count(u.get("prompt_tokens")) and is_count(u.get("completion_tokens")):
+        # Only the total include_usage adds comes in an event without choices; one beside a choice counts what was sent so far.
+        if not obj.get("choices") and isinstance(u, dict) and is_count(u.get("prompt_tokens")) and is_count(u.get("completion_tokens")):
             usage = (u["prompt_tokens"], u["completion_tokens"])
     return {"content": content, "usage": usage, "error": error, "done": done, "finish": finish}
 
