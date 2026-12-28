@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { GraphSeries, GraphUnit } from "../api/types";
+import type { GraphPart, GraphSeries, GraphUnit } from "../api/types";
 import { HOUR, fmtDay, fmtSecond, fmtWhen, type Range } from "../time";
 import { Plot, type Stop } from "./Plot";
 import { axisOf, fmtValue, timeTicks } from "./scale";
@@ -12,7 +12,35 @@ export interface Mark {
 
 type Point = { t: number; v: number | null };
 
-const COLOURS = ["line-1", "line-2", "line-3", "line-4"];
+type Known = { t: number; v: number };
+
+// The causes a server can name, from the bottom of the stack to its top, each with the one colour it has everywhere.
+const CAUSES: Record<string, { name: string; colour: number }> = {
+  cut_after_content: { name: "Cut after the first text", colour: 1 },
+  cut_before_content: { name: "Cut before the first text", colour: 2 },
+  engine_error: { name: "Engine error", colour: 3 },
+  failed: { name: "Failed with no answer", colour: 4 },
+};
+
+// layersOf lays each cause on the ones under it.
+// A cause without a value at a time is left out there and never laid as zero.
+export function layersOf(parts: GraphPart[]) {
+  const order = Object.keys(CAUSES);
+  const place = (p: GraphPart) => (order.includes(p.cause) ? order.indexOf(p.cause) : order.length);
+  const under = new Map<number, number>();
+  return [...parts]
+    .sort((a, b) => place(a) - place(b))
+    .map((p, i) => {
+      const { name, colour } = CAUSES[p.cause] ?? { name: p.cause.replaceAll("_", " "), colour: (i % 4) + 1 };
+      const points = p.points.map(([at, v]) => {
+        const t = Date.parse(at);
+        const floor = under.get(t) ?? 0;
+        if (v !== null) under.set(t, floor + v);
+        return { t, v, floor, top: v === null ? null : floor + v };
+      });
+      return { name, colour: `part-${colour}`, points };
+    });
+}
 
 // runs splits a series where a value is missing, because a line across a hole would show values nobody measured.
 export function runs(points: Point[]): { t: number; v: number }[][] {
@@ -57,17 +85,29 @@ export function limitsOf(series: GraphSeries[], shared: number | null): { value:
   return [...of].map(([value, names]) => ({ value, name: of.size === 1 ? "Limit" : `Limit of ${names.join(" and ")}` }));
 }
 
+// at is the value at one time, or null when it is not known.
+const at = (points: Point[], t: number) => points.find((p) => p.t === t)?.v ?? null;
+
+// LineGraph draws one value over time: as a stack of its causes where they are known, and as one filled line where they are not.
+// Only the causes are stacked, because the same share over two windows adds up to nothing.
 export function LineGraph({
   title,
   series,
+  parts,
+  partsMissing,
   unit,
   limit,
   range,
   marks = [],
-  height = 340,
+  height = 360,
 }: {
   title: string;
+  // The first is drawn, the second one of its rule is a thin line beside it, and the others are read by pointer and in the table.
   series: GraphSeries[];
+  // Undefined when the value has no causes that add up to it.
+  parts?: GraphPart[];
+  // Why no cause is known, when there should be some.
+  partsMissing?: string;
   unit: GraphUnit;
   limit: number | null;
   range: Range;
@@ -77,35 +117,67 @@ export function LineGraph({
   const id = useId();
   const from = range.from.getTime();
   const span = range.to.getTime() - from;
-  const lines = series.map((s) => ({ name: s.name, points: s.points.map(([at, v]) => ({ t: Date.parse(at), v })) }));
+  const lines = series.map((s) => ({ name: s.name, limit: s.limit ?? limit, points: s.points.map(([when, v]) => ({ t: Date.parse(when), v })) }));
+  const main = lines[0];
+  const beside = lines.slice(1).find((l) => l.limit === main?.limit);
+  const layers = layersOf(parts ?? []);
   const times = [...new Set(lines.flatMap((l) => l.points.map((p) => p.t)))].sort((a, b) => a - b);
-  const value = (l: (typeof lines)[number], t: number) => l.points.find((p) => p.t === t)?.v ?? null;
   const limits = limitsOf(series, limit);
-  // The first line is the one that is filled, against its own limit.
-  const own = series[0] ? (series[0].limit ?? limit) : null;
-  const known = lines.flatMap((l) => l.points.flatMap((p) => (p.v === null ? [] : [p.v])));
-  const axis = axisOf(unit, Math.max(...known, ...limits.map((l) => l.value), 0) * 1.04);
-  // Each line's own last value that is known, which can be older than the end of the graph.
-  const latest = lines.map((l) => l.points.filter((p) => p.v !== null).at(-1));
+  const drawn = [main, beside].flatMap((l) => l?.points.flatMap((p) => (p.v === null ? [] : [p.v])) ?? []);
+  const axis = axisOf(unit, Math.max(...drawn, ...limits.map((l) => l.value), 0) * 1.04);
+  const latest = (l: { points: Point[] } | undefined) => l?.points.filter((p) => p.v !== null).at(-1);
+  const total = latest(main);
+  const second = latest(beside);
   const share = (t: number) => (t - from) / span;
+  const mainName = main ? `${main.name}${layers.length > 0 ? ", all causes" : ""}` : "";
+  const split = parts !== undefined;
+  const mainColour = split ? "whole" : "part-1";
+  // Where the total is known and no cause is, the total is drawn alone, joined to the times beside it.
+  const explained = (t: number) => layers.some((l) => at(l.points, t) !== null);
+  const alone = (main?.points ?? []).map((p, i, all) => {
+    const near = [all[i - 1], p, all[i + 1]].some((q) => q && q.v !== null && !explained(q.t));
+    return near ? p : { t: p.t, v: null };
+  });
+  const unexplained = split && (main?.points ?? []).some((p) => p.v !== null && !explained(p.t));
   const stops: Stop[] = times.map((t) => ({
     x: share(t),
     when: `${span > 24 * HOUR ? `${fmtDay(t)}, ` : ""}${fmtSecond(t)} UTC`,
     rows: [
-      ...lines.map((l, i) => ({ name: l.name, value: fmtValue(value(l, t), unit), swatch: COLOURS[i] })),
+      ...[...layers].reverse().map((l) => ({ name: l.name, value: fmtValue(at(l.points, t), unit), swatch: l.colour })),
+      ...lines.map((l) => ({
+        name: l === main ? mainName : l.name,
+        value: fmtValue(at(l.points, t), unit),
+        swatch: l === main ? (layers.length > 0 ? "none" : mainColour) : l === beside ? "thin" : "none",
+      })),
       ...limits.map((l) => ({ name: l.name, value: fmtValue(l.value, unit), swatch: "line-limit" })),
     ],
   }));
-  const said = lines.map((l, i) => `${l.name} latest ${fmtValue(latest[i]?.v, unit)}`);
+  const said = [
+    ...lines.map((l) => `${l === main ? mainName : l.name} latest ${fmtValue(latest(l)?.v, unit)}`),
+    ...layers.map((l) => `${l.name.toLowerCase()} ${fmtValue(latest(l)?.v, unit)}`),
+  ];
+  const latestCause = (l: (typeof layers)[number]) => (total ? at(l.points, total.t) : null);
   return (
     <figure className="figure">
       <ul className="legend" aria-label="Legend">
-        {lines.map((l, i) => (
+        {layers.map((l) => (
           <li key={l.name}>
-            <span className={`swatch ${COLOURS[i] ?? ""}`} aria-hidden="true" />
-            {l.name} <b>{fmtValue(latest[i]?.v, unit)}</b>
+            <span className={`swatch ${l.colour}`} aria-hidden="true" />
+            {l.name} <b>{fmtValue(latestCause(l), unit)}</b>
           </li>
         ))}
+        {main && layers.length === 0 && (
+          <li>
+            <span className={`swatch ${mainColour}`} aria-hidden="true" />
+            {mainName} <b>{fmtValue(total?.v, unit)}</b>
+          </li>
+        )}
+        {beside && (
+          <li>
+            <span className="swatch thin" aria-hidden="true" />
+            {beside.name} <b>{fmtValue(second?.v, unit)}</b>
+          </li>
+        )}
         {limits.map((l) => (
           <li key={l.value}>
             <span className="swatch line-limit" aria-hidden="true" />
@@ -121,44 +193,49 @@ export function LineGraph({
         xName="Time in UTC"
         xTicks={(w) => timeTicks(range, Math.max(2, Math.floor(w / (span > 24 * HOUR ? 130 : 90)))).map((t) => ({ x: share(t.at.getTime()), text: t.text }))}
         stops={stops}
-        marginRight={72}
+        marginRight={86}
         marginTop={24 + marks.length * 22}
       >
         {(box) => {
-          const path = (run: { t: number; v: number }[]) => run.map((p, i) => `${i ? "L" : "M"}${box.x(share(p.t)).toFixed(1)} ${box.y(p.v).toFixed(1)}`).join("");
-          const closed = (run: { t: number; v: number }[], floor: number) =>
-            `${path(run)}L${box.x(share(run.at(-1)?.t ?? from))} ${floor}L${box.x(share(run[0]?.t ?? from))} ${floor}Z`;
-          const first = lines[0] ? runs(lines[0].points) : [];
-          const over = own === null ? undefined : box.y(own);
-          const ends = spread(latest.map((p) => (p ? box.y(p.v ?? 0) : box.bottom)), 20, box.bottom);
+          const spot = (t: number, v: number) => `${box.x(share(t)).toFixed(1)} ${box.y(v).toFixed(1)}`;
+          const path = (run: Known[]) => run.map((p, i) => `${i ? "L" : "M"}${spot(p.t, p.v)}`).join("");
+          const ends = spread([total, second].map((p) => (p ? box.y(p.v ?? 0) : box.bottom)), 38, box.bottom - 6);
+          const line = (points: Point[], cls: string) =>
+            runs(points).map((run) =>
+              run.length === 1 && run[0] ? (
+                <circle key={run[0].t} className={`dot ${cls}`} cx={box.x(share(run[0].t))} cy={box.y(run[0].v)} r="3" />
+              ) : (
+                <path key={run[0]?.t} className={`line ${cls}`} d={path(run)} />
+              ),
+            );
           return (
             <>
               <defs>
-                <linearGradient id={`${id}-under`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" className="stop-line" stopOpacity=".34" />
-                  <stop offset="1" className="stop-line" stopOpacity=".02" />
-                </linearGradient>
-                <linearGradient id={`${id}-over`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" className="stop-bad" stopOpacity=".38" />
-                  <stop offset="1" className="stop-bad" stopOpacity=".12" />
-                </linearGradient>
-                {over !== undefined && (
-                  <clipPath id={`${id}-clip`}>
-                    <rect x={box.left} y={0} width={Math.max(box.right - box.left, 0)} height={Math.max(over, 0)} />
-                  </clipPath>
-                )}
-                {over !== undefined && (
-                  <clipPath id={`${id}-calm`}>
-                    <rect x={box.left} y={over} width={Math.max(box.right - box.left, 0)} height={Math.max(box.bottom - over, 0)} />
-                  </clipPath>
-                )}
+                {[...layers.map((l) => l.colour), mainColour].map((c) => (
+                  <linearGradient key={c} id={`${id}-${c}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" className={`stop-${c}`} stopOpacity=".75" />
+                    <stop offset="1" className={`stop-${c}`} stopOpacity=".25" />
+                  </linearGradient>
+                ))}
               </defs>
-              {first.map((run) => (
-                <g key={run[0]?.t}>
-                  <path d={closed(run, box.bottom)} fill={`url(#${id}-under)`} clipPath={over === undefined ? undefined : `url(#${id}-calm)`} />
-                  {over !== undefined && <path d={closed(run, over)} fill={`url(#${id}-over)`} clipPath={`url(#${id}-clip)`} />}
+              {layers.map((l, i) => (
+                <g key={l.name}>
+                  {runs(l.points.map((p) => ({ t: p.t, v: p.top }))).map((run) => {
+                    const floors = run.map((p) => ({ t: p.t, v: l.points.find((q) => q.t === p.t)?.floor ?? 0 }));
+                    // The gap above the part below is a little of the panel itself, and never more than the part is thick.
+                    const low = floors.map((f, k) => Math.max(box.y(f.v) - (i > 0 ? 2.5 : 0), box.y(run[k]?.v ?? 0)));
+                    const back = floors.map((f, k) => `L${box.x(share(f.t)).toFixed(1)} ${(low[k] ?? 0).toFixed(1)}`).reverse().join("");
+                    return <path key={run[0]?.t} d={`${path(run)}${back}Z`} fill={`url(#${id}-${l.colour})`} />;
+                  })}
+                  {/* A cause that counted nothing has no thickness, and its line would hide the colour of the one under it. */}
+                  {line(l.points.map((p, k, all) => ({ t: p.t, v: i === 0 || [all[k - 1], p, all[k + 1]].some((q) => (q?.v ?? 0) > 0) ? p.top : null })), l.colour)}
                 </g>
               ))}
+              {runs(alone).map((run) => (
+                <path key={run[0]?.t} d={`${path(run)}L${spot(run.at(-1)?.t ?? from, 0)}L${spot(run[0]?.t ?? from, 0)}Z`} fill={`url(#${id}-${mainColour})`} />
+              ))}
+              {line(alone, mainColour)}
+              {beside && line(beside.points, "thin")}
               {limits.map((l) => (
                 <g key={l.value}>
                   <line className="limit" x1={box.left} x2={box.right} y1={box.y(l.value)} y2={box.y(l.value)} />
@@ -182,22 +259,19 @@ export function LineGraph({
                   </g>
                 );
               })}
-              {[...lines.entries()].reverse().map(([i, l]) =>
-                runs(l.points).map((run) =>
-                  run.length === 1 && run[0] ? (
-                    <circle key={run[0].t} className={`dot ${COLOURS[i] ?? ""}`} cx={box.x(share(run[0].t))} cy={box.y(run[0].v)} r="3" />
-                  ) : (
-                    <path key={run[0]?.t} className={`line ${COLOURS[i] ?? ""}`} d={path(run)} />
-                  ),
-                ),
-              )}
-              {latest.map(
-                (p, i) =>
+              {[
+                { p: total, name: layers.length > 0 ? "all causes" : (main?.name ?? "") },
+                { p: second, name: beside?.name ?? "" },
+              ].map(
+                ({ p, name }, i) =>
                   p && (
-                    <g key={lines[i]?.name}>
-                      <circle className={`dot end ${COLOURS[i] ?? ""}`} cx={box.x(share(p.t))} cy={box.y(p.v ?? 0)} r="5" />
-                      <text className="latest" x={box.right + 12} y={(ends[i] ?? 0) + 5}>
+                    <g key={name}>
+                      <circle className={`dot end ${i === 0 ? "whole" : "thin"}`} cx={box.x(share(p.t))} cy={box.y(p.v ?? 0)} r="5" />
+                      <text className="latest" x={box.right + 12} y={(ends[i] ?? 0) + 3}>
                         {fmtValue(p.v, unit)}
+                      </text>
+                      <text className="axis-name" x={box.right + 12} y={(ends[i] ?? 0) + 19}>
+                        {name}
                       </text>
                     </g>
                   ),
@@ -206,52 +280,54 @@ export function LineGraph({
           );
         }}
       </Plot>
+      {unexplained && (
+        <p className="footnote">
+          {layers.length > 0 ? "Where the area is grey the causes are not known, and only their total is drawn." : `The causes are not known, so only their total is drawn${partsMissing ? `: ${partsMissing}` : ""}.`}
+        </p>
+      )}
     </figure>
   );
 }
 
 // SeriesTable holds the same numbers as the graph, newest first.
-export function SeriesTable({ title, series, unit, limit }: { title: string; series: GraphSeries[]; unit: GraphUnit; limit: number | null }) {
-  const times = [...new Set(series.flatMap((s) => s.points.map(([at]) => at)))].sort((a, b) => Date.parse(b) - Date.parse(a));
+export function SeriesTable({ title, series, parts, unit, limit }: { title: string; series: GraphSeries[]; parts?: GraphPart[]; unit: GraphUnit; limit: number | null }) {
+  const layers = layersOf(parts ?? []);
+  const columns = [
+    ...layers.map((l) => ({ name: l.name, points: l.points as Point[] })),
+    ...series.map((s, i) => ({ name: i === 0 && layers.length > 0 ? `${s.name}, all causes` : s.name, points: s.points.map(([when, v]) => ({ t: Date.parse(when), v })) })),
+  ].map((c) => ({ name: c.name, at: new Map(c.points.map((p) => [p.t, p.v])) }));
+  const times = [...new Set(columns.flatMap((c) => [...c.at.keys()]))].sort((a, b) => b - a);
   const limits = limitsOf(series, limit);
-  const byTime = series.map((s) => new Map(s.points));
   return (
-    <div className="table-wrap table-tall" tabIndex={0} role="region" aria-label={`${title}, as a table`}>
-      <table>
-        <caption className="visually-hidden">{title}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Time</th>
-            {series.map((s) => (
-              <th key={s.name} scope="col" className="num">
-                {s.name}
-              </th>
-            ))}
-            {limits.map((l) => (
-              <th key={l.value} scope="col" className="num">
-                {l.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {times.map((at) => (
-            <tr key={at}>
-              <th scope="row">{fmtWhen(at)}</th>
-              {byTime.map((m, i) => (
-                <td key={series[i]?.name} className="num">
-                  {fmtValue(m.get(at), unit)}
-                </td>
-              ))}
-              {limits.map((l) => (
-                <td key={l.value} className="num">
-                  {fmtValue(l.value, unit)}
-                </td>
+    <>
+      {limits.length > 0 && <p className="footnote">{limits.map((l) => `${l.name}: ${fmtValue(l.value, unit)}`).join(". ")}.</p>}
+      <div className="table-wrap table-tall" tabIndex={0} role="region" aria-label={`${title}, as a table`}>
+        <table>
+          <caption className="visually-hidden">{title}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              {columns.map((c) => (
+                <th key={c.name} scope="col" className="num">
+                  {c.name}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {times.map((t) => (
+              <tr key={t}>
+                <th scope="row">{fmtWhen(t)}</th>
+                {columns.map((c) => (
+                  <td key={c.name} className="num">
+                    {fmtValue(c.at.get(t), unit)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

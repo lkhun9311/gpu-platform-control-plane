@@ -24,6 +24,9 @@ export function outcomeOf(outcome: string, cause?: string): { label: string; ton
 
 export const fmtMs = (ms: number | null | undefined): string => (ms === null || ms === undefined ? "—" : `${ms.toLocaleString("en-US")}ms`);
 
+// isHashed says that the gateway kept only the hash of an ID, and the server refuses a report for that.
+export const isHashed = (id: string): boolean => /^sha256:[0-9a-f]{64}$/.test(id);
+
 // ID_SHOWN is enough of an ID to tell rows apart; the link and its title carry the whole of it.
 const ID_SHOWN = 16;
 export const shortId = (id: string): string => (id.length > ID_SHOWN + 1 ? `${id.slice(0, ID_SHOWN)}…` : id);

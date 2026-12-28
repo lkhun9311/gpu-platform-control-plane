@@ -149,10 +149,10 @@ describe("AlarmDetail", () => {
     };
     open(PAGE, draw, { getAlarmGraph: (_, r) => live(both(r.from, r.to)) });
     const choice = await screen.findByLabelText("Shown for");
-    await waitFor(() => expect(choice).toHaveValue("model qwen-long, namespace load"));
-    await userEvent.selectOptions(choice, "model chat-8b, namespace load");
-    expect(choice).toHaveValue("model chat-8b, namespace load");
-    expect(within(screen.getByRole("list", { name: "Legend" })).getAllByRole("listitem")).toHaveLength(6);
+    await waitFor(() => expect(choice).toHaveValue("model qwen-long, namespace gpu-platform-control-plane-system"));
+    await userEvent.selectOptions(choice, "model chat-8b, namespace gpu-platform-control-plane-system");
+    expect(choice).toHaveValue("model chat-8b, namespace gpu-platform-control-plane-system");
+    expect(within(screen.getByRole("list", { name: "Legend" })).getAllByRole("listitem")).toHaveLength(4);
   });
 
   it("opens no address of a rule that is not a web page", async () => {
@@ -189,6 +189,17 @@ describe("Logs", () => {
     expect(within(line).getByRole("link", { name: "Open request" })).toHaveAttribute("href", "#/requests/446de20d27a7dbf7?tenant=load&entryId=e-446de2");
   });
 
+  it("offers no report for a request whose ID was kept as a hash only", async () => {
+    open("#/logs", draw, {
+      searchLogs: (f) => {
+        const a = sampleLogs(f, NOW);
+        return live({ ...a, lines: a.lines.slice(1, 2).map((l) => ({ ...l, requestId: `sha256:${"a".repeat(64)}` })) });
+      },
+    });
+    expect(await screen.findByText(/Only a hash of this request ID was kept/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open request" })).toBeNull();
+  });
+
   it("tells no match, no answer and a cut list apart", async () => {
     const empty = { bucketSeconds: 60, lines: [], buckets: [], truncated: false, source: { state: "answered" } };
     const { unmount } = render(<Page api={opsApi({ searchLogs: () => live(empty) })} draw={draw} />);
@@ -197,6 +208,7 @@ describe("Logs", () => {
     const second = render(<Page api={opsApi({ searchLogs: () => live({ ...empty, source: { state: "missing", detail: "store down" } }) })} draw={draw} />);
     expect(await screen.findByText(/store down/)).toBeInTheDocument();
     expect(screen.queryByText("No line matches")).toBeNull();
+    expect(screen.queryByText(/Live from/)).toBeNull();
     second.unmount();
     render(<Page api={opsApi({ searchLogs: (f) => live({ ...sampleLogs(f, NOW), truncated: true }) })} draw={draw} />);
     expect(await screen.findByText(/There are more lines than the/)).toBeInTheDocument();
@@ -222,8 +234,8 @@ describe("Requests", () => {
   it("links no request whose ID was kept as a hash only, and calls no client that left a fault", async () => {
     open("#/requests", draw);
     await screen.findByRole("table");
-    expect(screen.getByText("7be1f0c49a2d8836")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "7be1f0c49a2d8836" })).toBeNull();
+    expect(screen.getByText("sha256:7be1f0c49…")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^sha256/ })).toBeNull();
     const left = screen.getByRole("row", { name: /client left/ });
     expect(left.querySelector(".status-bad")).toBeNull();
     expect(screen.getByRole("row", { name: /446de20d27a7dbf7/ }).querySelector(".status-bad")).not.toBeNull();
@@ -267,6 +279,16 @@ describe("RequestDetail", () => {
 
 describe("Home", () => {
   const draw: Draw = ({ api, alarms }) => <Home api={api} alarms={alarms} tenant={undefined} />;
+
+  it("asks for no graph of an alarm the server has none for", async () => {
+    const getAlarmGraph = vi.fn(() => Promise.reject(new Error("asked")));
+    const alarms = sampleAlarms(NOW);
+    alarms.alarms = alarms.alarms.map((a) => ({ ...a, graph: false }));
+    open("#/home", draw, { getAlarmGraph, listAlarms: () => live(alarms) });
+    await screen.findByText(/losing streams fast enough/);
+    expect(getAlarmGraph).not.toHaveBeenCalled();
+    expect(screen.queryByText(/no graph/)).toBeNull();
+  });
 
   it("leads with the most urgent alarm and links to it", async () => {
     open("#/home", draw);

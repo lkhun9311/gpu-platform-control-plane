@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { GraphSeries } from "../api/types";
-import { subjectsOf } from "./AlarmFigure";
-import { LineGraph, SeriesTable, limitsOf, runs, spread } from "./LineGraph";
+import type { AlarmGraph, GraphPart, GraphSeries } from "../api/types";
+import { everyBucket } from "./StackBars";
+import { partsOf, subjectsOf } from "./AlarmFigure";
+import { LineGraph, SeriesTable, layersOf, limitsOf, runs, spread } from "./LineGraph";
 import { axisOf, fmtValue, niceTicks, timeTicks } from "./scale";
 
 const at = (m: number) => new Date(Date.UTC(2026, 11, 28, 6, m)).toISOString();
@@ -34,6 +35,18 @@ describe("scale", () => {
 
   it("puts the time ticks on round UTC times", () => {
     expect(timeTicks({ from: new Date(at(7)), to: new Date(at(127)) }, 5).map((t) => t.text)).toEqual(["06:30", "07:00", "07:30", "08:00"]);
+  });
+});
+
+describe("everyBucket", () => {
+  it("draws a time without a line as zero, and changes no bucket the server sent", () => {
+    const at = (m: number) => new Date(Date.parse("2026-12-28T10:00:00.000Z") + m * 60e3).toISOString();
+    const held = [
+      { at: at(5), lines: 7, cutShort: 1 },
+      { at: at(20), lines: 2, cutShort: 0 },
+    ];
+    const all = everyBucket(held, 300, { from: new Date(at(1)), to: new Date(at(22)) }, { lines: 0, cutShort: 0 });
+    expect(all.map((b) => [b.at, b.lines, b.cutShort])).toEqual([[at(0), 0, 0], [at(5), 7, 1], [at(10), 0, 0], [at(15), 0, 0], [at(20), 2, 0]]);
   });
 });
 
@@ -90,7 +103,46 @@ describe("LineGraph", () => {
   it("holds the same numbers in the table, newest first", () => {
     render(<SeriesTable title="Lost streams" series={SERIES} unit="ratio" limit={0.144} />);
     const rows = screen.getAllByRole("row").slice(1);
-    expect(rows[0]).toHaveTextContent("Dec 28, 2026, 08:00 UTC23.6%missing14.4%");
+    expect(rows[0]).toHaveTextContent("Dec 28, 2026, 08:00 UTC23.6%missing");
+    expect(screen.getByText("Limit: 14.4%.")).toBeInTheDocument();
     expect(rows).toHaveLength(4);
+  });
+
+  const cause = (name: string, points: GraphPart["points"]): GraphPart => ({ cause: name, labels: {}, points });
+  // Written in another order than the stack has.
+  const PARTS = [cause("engine_error", [[at(0), null], [at(60), 0.04], [at(120), 0.036]]), cause("cut_after_content", [[at(0), null], [at(60), 0.2], [at(120), 0.2]])];
+
+  it("lays each cause on the ones under it, in one order and with one colour for a cause", () => {
+    const layers = layersOf(PARTS);
+    expect(layers.map((l) => [l.name, l.colour])).toEqual([["Cut after the first text", "part-1"], ["Engine error", "part-3"]]);
+    expect(layers[1]?.points.map((p) => p.top)).toEqual([null, expect.closeTo(0.24), expect.closeTo(0.236)]);
+  });
+
+  it("names the causes and draws the other windows nowhere but in the reading and the table", () => {
+    const six: GraphSeries = { name: "6 hours", labels: {}, limit: 0.06, points: [[at(120), 0.031]] };
+    render(<LineGraph title="Lost streams" series={[...SERIES.map((s) => ({ ...s, limit: 0.144 })), six]} parts={PARTS} unit="ratio" limit={null} range={RANGE} />);
+    const legend = screen.getByRole("list", { name: "Legend" });
+    expect(legend).toHaveTextContent("Cut after the first text 20%");
+    expect(legend).toHaveTextContent("Engine error 3.6%");
+    expect(legend).not.toHaveTextContent("6 hours 3.1%");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("6 hours 3.1%"));
+    // Before the causes were known there is a total, and it is said to be one without causes.
+    expect(screen.getByText(/causes are not known/)).toBeInTheDocument();
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("5 minutes, all causes 23.6%"));
+  });
+
+  it("draws the total alone and says so when no cause is known, and says nothing when there are none to know", () => {
+    const { rerender } = render(<LineGraph title="Lost streams" series={SERIES} parts={[]} partsMissing="Prometheus did not answer" unit="ratio" limit={null} range={RANGE} />);
+    expect(screen.getByText(/The causes are not known, so only their total is drawn: Prometheus did not answer/)).toBeInTheDocument();
+    rerender(<LineGraph title="Lost streams" series={SERIES} unit="ratio" limit={null} range={RANGE} />);
+    expect(screen.queryByText(/causes/)).toBeNull();
+  });
+
+  it("gives a line only its own causes", () => {
+    const labels = { model: "a" };
+    const graph = { parts: { source: { state: "answered", detail: "" }, of: "5 minutes", series: [{ ...cause("failed", [[at(0), 0]]), labels }, { ...cause("failed", [[at(0), 0.1]]), labels: { model: "b" } }] } } as unknown as AlarmGraph;
+    const subject = { name: "model a", labels, series: SERIES };
+    expect(partsOf(graph, subject)).toHaveLength(1);
+    expect(partsOf(graph, { ...subject, series: SERIES.slice(1) })).toBeUndefined();
   });
 });

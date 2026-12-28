@@ -34,7 +34,7 @@ export function sampleAlarms(now: number): AlarmList {
         state: "firing",
         severity: "critical",
         since: back(now, FIRED),
-        labels: { namespace: "load", model: "qwen-long", slo: "stream-completion" },
+        labels: { namespace: "gpu-platform-control-plane-system", model: "qwen-long", slo: "stream-completion" },
         summary: "Model qwen-long is losing streams fast enough to spend its monthly budget in days",
         description: "Streams are being cut, ending in an engine error or failing outright. A cut stream has already sent its 200, so no status code shows it.",
         runbook: "https://example.com/runbook#gatewaystreamlossburnfast",
@@ -54,7 +54,7 @@ export function sampleAlarms(now: number): AlarmList {
         state: "pending",
         severity: "critical",
         since: back(now, 3),
-        labels: { namespace: "team-a", model: "chat-8b" },
+        labels: { namespace: "gpu-platform-control-plane-system", model: "chat-8b" },
         summary: "Model chat-8b is late with its first content on a large share of streams",
         description: "Streams get their first content after 1.5 s, or their clients give up after waiting that long.",
         expr: "gateway:stream_late:ratio_rate1h > (14.4 * 0.05)",
@@ -72,7 +72,11 @@ export function sampleAlarms(now: number): AlarmList {
   };
 }
 
-const LABELS = { model: "qwen-long", namespace: "load" };
+// The gateway is scraped in its own namespace, so its series carry that one and not the tenant's.
+const LABELS = { model: "qwen-long", namespace: "gpu-platform-control-plane-system" };
+
+// How a lost stream was lost, as a share of all that were.
+const CAUSES = { cut_after_content: 0.62, cut_before_content: 0.11, engine_error: 0.21, failed: 0.06 };
 
 export function sampleGraph(from: Date, to: Date, now: number): AlarmGraph {
   const step = 5 * MINUTE;
@@ -91,7 +95,7 @@ export function sampleGraph(from: Date, to: Date, now: number): AlarmGraph {
     stepSeconds: step / 1000,
     limit: null,
     condition:
-      "It fires when the 1 hour and the 5 minutes share are both above 0.144 and at least 5 streams missed the objective in 1 hour, or when the 6 hours and the 30 minutes share are both above 0.06 and at least 5 streams missed the objective in 6 hours.",
+      "It fires when the 1 hour and the 5 minutes share are both above 14.4% and at least 5 streams missed the objective in 1 hour, or when the 6 hours and the 30 minutes share are both above 6% and at least 5 streams missed the objective in 6 hours.",
     truncated: false,
     series: [
       { name: "5 minutes", labels: LABELS, limit: 0.144, points: points(lost) },
@@ -99,10 +103,15 @@ export function sampleGraph(from: Date, to: Date, now: number): AlarmGraph {
       { name: "30 minutes", labels: LABELS, limit: 0.06, points: points(over(6)) },
       { name: "6 hours", labels: LABELS, limit: 0.06, points: points(over(72)) },
     ],
+    parts: {
+      source: ANSWERED,
+      of: "5 minutes",
+      series: Object.entries(CAUSES).map(([cause, part]) => ({ cause, labels: LABELS, points: points((t) => lost(t) * part) })),
+    },
   };
 }
 
-const CUT = ["446de20d27a7dbf7", "91b07c1e55d04a3c", "c2f4a7d01b6e9f28", "0d9a63be7f1c4452", "7be1f0c49a2d8836"];
+const CUT = ["446de20d27a7dbf7", "91b07c1e55d04a3c", "c2f4a7d01b6e9f28", "0d9a63be7f1c4452", `sha256:7be1f0c49a2d8836${"0".repeat(48)}`];
 
 export function sampleRequests(filter: Pick<RequestFilter, "outcome" | "from" | "to">, now: number): RequestList {
   const times = (minutes: number, durationMs: number) => {
@@ -134,10 +143,21 @@ export function sampleRequests(filter: Pick<RequestFilter, "outcome" | "from" | 
   return {
     source: ANSWERED,
     truncated: false,
+    ...sampleEnds(filter.from, filter.to, now),
     requests: all
       .filter((r) => Date.parse(r.endedAt) >= filter.from.getTime() && Date.parse(r.endedAt) <= filter.to.getTime())
       .sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt)),
   };
+}
+
+function sampleEnds(from: Date, to: Date, now: number): Pick<RequestList, "bucketSeconds" | "buckets"> {
+  const bucketSeconds = to.getTime() - from.getTime() > 12 * 60 * MINUTE ? 3600 : 300;
+  const step = bucketSeconds * 1000;
+  const began = Date.parse(back(now, BEGAN));
+  const buckets: RequestList["buckets"] = [];
+  for (let t = Math.floor(from.getTime() / step) * step, i = 0; t < to.getTime(); t += step, i++)
+    buckets.push({ at: new Date(t).toISOString(), cut: t >= began ? 5 + (i % 4) : 0, refused: i % 5 === 0 ? 2 : 0, failed: t >= began && i % 2 === 0 ? 1 : 0, ended: 24 + ((i * 7) % 11) });
+  return { bucketSeconds, buckets };
 }
 
 export function sampleLogs({ from, to, component, requestId, tenant, q }: LogFilter, now: number): LogAnswer {
@@ -145,7 +165,7 @@ export function sampleLogs({ from, to, component, requestId, tenant, q }: LogFil
   const id = CUT[0];
   const at = (ms: number) => new Date(start + ms).toISOString();
   const lines: LogLine[] = [
-    { at: at(5310), component: "engine", message: "engine started", fields: { level: "info", pod: "qwen-long-0" } },
+    { at: at(5310), component: "engine", message: "the engine's own output says: start", fields: { level: "lifecycle", pod: "qwen-long-0", fact: "start", window: "10s", log_count: "1" } },
     {
       at: at(3626),
       component: "gateway",
@@ -155,7 +175,7 @@ export function sampleLogs({ from, to, component, requestId, tenant, q }: LogFil
       fields: { level: "info", status: "200", cut_short: "upstream_aborted", model: "qwen-long", duration_ms: "3625" },
       entryId: "e-446de2",
     },
-    { at: at(2837), component: "engine", message: "engine exited", fields: { level: "error", pod: "qwen-long-0", fact: "exit", code: "137" } },
+    { at: at(2837), component: "engine", message: "the engine's own output says: exit", fields: { level: "lifecycle", pod: "qwen-long-0", fact: "exit", window: "10s", log_count: "1" } },
     { at: at(8), component: "gateway", message: "request handed to backend", requestId: id, tenant: "load", fields: { level: "info", model: "qwen-long", backend: "qwen-long-0" }, entryId: "e-446de2" },
     { at: at(7), component: "gateway", message: "request accepted", requestId: id, tenant: "load", fields: { level: "info", model: "qwen-long" }, entryId: "e-446de2" },
   ];
@@ -208,7 +228,7 @@ export function sampleIncident(requestId: string, now: number): Incident {
       { at: at(7), source: 'log "gateway"', entryId, text: '"request accepted" model="qwen-long"' },
       { at: at(8), source: 'log "gateway"', entryId, text: '"request handed to backend" model="qwen-long" backend="qwen-long-0"' },
       { at: at(8), source: "trace", text: '"gateway.upstream" took 3618ms error="true"' },
-      { at: at(2837), source: 'around "engine"', text: '"engine exited" pod="qwen-long-0"' },
+      { at: at(2837), source: 'around "engine"', text: '"the engine\'s own output says: exit" pod="qwen-long-0"' },
       { at: at(3626), source: 'log "gateway"', entryId, text: '"request finished" status="200" cut_short="upstream_aborted" model="qwen-long" duration_ms="3625"' },
       { at: at(3626), source: "usage", entryId, text: '"cut_short", status 200, cut short by "upstream_aborted", 0 tokens in and 0 out ("unknown")' },
       { at: at(247000), source: "invoice", entryId, text: 'line of "0.000000" USD, "OPEN", final=false' },

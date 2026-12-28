@@ -1,4 +1,5 @@
 import { ApiError, getJson, type ConsoleApi, type Fetch } from "./client";
+import { forThePage } from "../report-words";
 import type { AlarmGraph, AlarmList, DataSource, Incident, LogAnswer, RequestList } from "./types";
 
 const BASE = "/api/v1/ops";
@@ -39,7 +40,7 @@ export function createOpsApi(fetchFn: Fetch): Ops {
       // A browser takes these two out of an address, so another route would be asked and its answer shown as this request's.
       if (/^\.{1,2}$/.test(requestId)) throw new ApiError(422, "a request ID of only dots cannot be asked for", { code: "request_id_not_kept" });
       const url = `${BASE}/requests/${encodeURIComponent(requestId)}${query({ tenant, entryId })}`;
-      return { data: await getJson<Incident>(fetchFn, url, { signal }), source: from("the logs, the trace, the usage ledger and the invoice") };
+      return { data: forThePage(await getJson<Incident>(fetchFn, url, { signal })), source: from("the sources marked as answering above") };
     },
   };
 }

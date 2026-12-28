@@ -6,7 +6,7 @@ import { useRoute } from "../route";
 import { useAlarms } from "../useAlarms";
 import { Menu } from "./Menu";
 import { PageBoundary } from "./PageBoundary";
-import { TopBar } from "./TopBar";
+import { BarFrame } from "./BarFrame";
 import { PAGES, mayOpen, whoLine, type PageId, type Viewer } from "./pages";
 
 // Each page is loaded when it is first opened, so nobody waits for the code of pages they may not even see.
@@ -23,6 +23,9 @@ const AlarmDetail = lazy(() => import("../screens/AlarmDetail").then((m) => ({ d
 const Logs = lazy(() => import("../screens/Logs").then((m) => ({ default: m.Logs })));
 const Requests = lazy(() => import("../screens/Requests").then((m) => ({ default: m.Requests })));
 const RequestDetail = lazy(() => import("../screens/RequestDetail").then((m) => ({ default: m.RequestDetail })));
+
+// The bar's search and menus are most of the design system, so the page is not held back until they are there.
+const TopBar = lazy(() => import("./TopBar").then((m) => ({ default: m.TopBar })));
 
 // Console is everything a signed-in person sees: the bar, the menu and one page.
 export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: ConsoleApi; onSignOut: () => void }) {
@@ -74,7 +77,11 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
         Skip to content
       </a>
       <header className="topbar">
-        <TopBar viewer={viewer} pages={pages} alarms={alarms.list?.alarms ?? []} firing={alarms.firing} onSignOut={onSignOut} />
+        <PageBoundary>
+          <Suspense fallback={<BarFrame />}>
+            <TopBar viewer={viewer} pages={pages} alarms={alarms.list?.alarms ?? []} firing={alarms.firing} onSignOut={onSignOut} />
+          </Suspense>
+        </PageBoundary>
       </header>
       <div className="body">
         <nav

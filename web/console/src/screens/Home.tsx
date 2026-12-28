@@ -108,10 +108,10 @@ function TopAlarm({ api, alarms }: { api: ConsoleApi; alarms: Alarms }) {
 }
 
 function AlarmCard({ api, name, summary, description, more, alarms }: { api: ConsoleApi; name: string; summary: string; description: string; more: number; alarms: Parameters<typeof startMarks>[0] }) {
-  const graph = useAlarmGraph(api, name, windowOf(new URLSearchParams()));
   const top = alarms[0];
   return (
-    <section className="panel incident" aria-labelledby="incident-h">
+    // An alarm the server has no graph for is not asked for one, and its text has the whole width.
+    <section className={`panel ${top?.graph ? "incident" : "incident incident-plain"}`} aria-labelledby="incident-h">
       <div>
         {top && <StatusPill tone={alarmState(top).tone}>{sinceWords(top)}</StatusPill>}
         <h2 id="incident-h">{summary}</h2>
@@ -123,10 +123,17 @@ function AlarmCard({ api, name, summary, description, more, alarms }: { api: Con
           {more > 0 && <Button href={link("alarms")}>{`${more} more in alarm`}</Button>}
         </div>
       </div>
-      <div className="incident-figure">
-        <AlarmFigure poll={graph} title={name} alarm={top} marks={startMarks(alarms)} height={290} />
-      </div>
+      {top?.graph && <AlarmCardFigure api={api} name={name} alarms={alarms} />}
     </section>
+  );
+}
+
+function AlarmCardFigure({ api, name, alarms }: { api: ConsoleApi; name: string; alarms: Parameters<typeof startMarks>[0] }) {
+  const graph = useAlarmGraph(api, name, windowOf(new URLSearchParams()));
+  return (
+    <div className="incident-figure">
+      <AlarmFigure poll={graph} title={name} alarm={alarms[0]} marks={startMarks(alarms)} height={290} />
+    </div>
   );
 }
 

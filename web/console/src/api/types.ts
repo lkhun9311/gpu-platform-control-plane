@@ -201,6 +201,13 @@ export interface GraphSeries {
   points: [string, number | null][];
 }
 
+// GraphPart is one cause's share of a value; all causes add up to it.
+export interface GraphPart {
+  cause: string;
+  labels: Record<string, string>;
+  points: [string, number | null][];
+}
+
 export interface AlarmGraph {
   source: SourceState;
   unit: GraphUnit;
@@ -211,6 +218,9 @@ export interface AlarmGraph {
   condition: string;
   truncated: boolean;
   series: GraphSeries[];
+  // Absent when the value has no causes that add up to it.
+  // It has a source of its own, because the total can be known while its causes are not.
+  parts?: { source: SourceState; of: string; series: GraphPart[] };
 }
 
 export interface LogFilter {
@@ -274,6 +284,9 @@ export interface RequestSummary {
 export interface RequestList {
   source: SourceState;
   truncated: boolean;
+  bucketSeconds: number;
+  // Counts of every outcome, whichever one is listed; a bucket nothing ended in is left out.
+  buckets: { at: string; cut: number; refused: number; failed: number; ended: number }[];
   requests: RequestSummary[];
 }
 

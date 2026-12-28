@@ -4,6 +4,7 @@ import type { ConsoleApi } from "../api/client";
 import type { LogLine } from "../api/types";
 import { Choice, EmptyState, ErrorState, LoadingState, NotKnown, PageHeader, SourceBadge, SourceLine, StatusPill, Updated, answered, type Tone } from "../components/common";
 import { LogBars } from "../components/LogBars";
+import { isHashed } from "../request-words";
 import { link, type Route } from "../route";
 import { fmtMillis, fmtRange, fmtWhen } from "../time";
 import { usePoll } from "../usePoll";
@@ -16,7 +17,8 @@ const ON_ASKING_MS = 24 * 3600e3;
 const FILTERS = ["q", "component", "tenant", "requestId"] as const;
 type Filters = Record<(typeof FILTERS)[number], string>;
 
-const COMPONENTS = ["gateway", "control-api", "operator", "engine"];
+// These are the names the collector stores, which are those of the containers; the operator's is manager.
+const COMPONENTS = ["gateway", "manager", "control-api", "billing", "engine"];
 
 function filtersOf(query: URLSearchParams): Filters {
   return { q: query.get("q") ?? "", component: query.get("component") ?? "", tenant: query.get("tenant") ?? "", requestId: query.get("requestId") ?? "" };
@@ -24,10 +26,10 @@ function filtersOf(query: URLSearchParams): Filters {
 
 const text = (v: unknown): string => (typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
 
-// Red needs a reason in the line itself: its own level, or that it tells of a response that was cut short.
+// Red needs a reason in the line itself: its own level, an engine that died, or a response that was cut short.
 function toneOf(l: LogLine): Tone {
   const level = text(l.fields.level ?? "").toLowerCase();
-  if (["error", "fatal", "panic"].includes(level) || (l.fields.cut_short !== undefined && l.fields.cut_short !== "")) return "bad";
+  if (["error", "fatal", "panic"].includes(level) || ["exit", "out of memory"].includes(text(l.fields.fact ?? "")) || (l.fields.cut_short !== undefined && l.fields.cut_short !== "")) return "bad";
   return level.startsWith("warn") ? "warn" : "neutral";
 }
 
@@ -43,6 +45,13 @@ const FIELD: Record<string, string> = {
   pod: "Pod",
   trace_id: "Trace",
   error: "Error",
+  namespace: "Namespace",
+  forwarded: "Sent to a model server",
+  code: "Code",
+  fact: "Engine event",
+  window: "Counted over",
+  log_count: "Lines it stands for",
+  lines_left_out: "Lines left out",
 };
 
 function Line({ l }: { l: LogLine }) {
@@ -67,7 +76,8 @@ function Line({ l }: { l: LogLine }) {
           </div>
         ))}
       </dl>
-      {l.requestId && (
+      {l.requestId && isHashed(l.requestId) && <p className="sub">Only a hash of this request ID was kept, so its report cannot be opened.</p>}
+      {l.requestId && !isHashed(l.requestId) && (
         <Button variant="primary" href={link("requests", l.requestId, { tenant: l.tenant, entryId: l.entryId })}>
           Open request
         </Button>
@@ -176,7 +186,7 @@ export function Logs({ api, route }: { api: ConsoleApi; route: Route }) {
       )}
       {found && found.lines.length > 0 && <Lines key={poll.updatedAt?.getTime()} lines={found.lines} />}
       {found?.truncated && <p className="footnote">There are more lines than the {found.lines.length} shown. Add a filter or choose a shorter time range to see the rest.</p>}
-      <SourceLine source={poll.data?.source} />
+      <SourceLine source={poll.data?.source} state={found?.source} />
     </section>
   );
 }

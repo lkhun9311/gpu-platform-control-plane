@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createOpsApi } from "./ops";
 
 const asked = () => {
-  const fetchFn = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() => Promise.resolve(new Response("{}", { headers: { "content-type": "application/json" } })));
+  const fetchFn = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() => Promise.resolve(new Response('{"why":""}', { headers: { "content-type": "application/json" } })));
   return { ops: createOpsApi(fetchFn as unknown as Parameters<typeof createOpsApi>[0]), url: () => String(fetchFn.mock.calls.at(-1)?.[0]) };
 };
 const range = { from: new Date("2026-12-28T06:00:00Z"), to: new Date("2026-12-28T08:00:00Z") };

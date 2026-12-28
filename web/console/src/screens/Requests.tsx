@@ -1,5 +1,6 @@
 import type { ConsoleApi } from "../api/client";
 import { Choice, EmptyState, ErrorState, Limit, LoadingState, NotKnown, PageHeader, SourceBadge, SourceLine, Updated, answered } from "../components/common";
+import { RequestBars } from "../components/RequestBars";
 import { RequestTable } from "../components/RequestTable";
 import type { Route } from "../route";
 import { fmtRange } from "../time";
@@ -53,6 +54,14 @@ export function Requests({ api, route }: { api: ConsoleApi; route: Route }) {
       {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {!list && poll.loading && <LoadingState label="Loading the requests" tiles={0} />}
       {list && !answered(list.source) && <NotKnown what="Requests are" source={list.source} />}
+      {list && answered(list.source) && list.buckets.length > 0 && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>How requests ended</h2>
+          </div>
+          <RequestBars buckets={list.buckets} bucketSeconds={list.bucketSeconds} range={range} />
+        </div>
+      )}
       {list && answered(list.source) && list.requests.length === 0 && (
         <EmptyState title="None in this window">The gateway&apos;s log answered and holds none for {fmtRange(range)}.</EmptyState>
       )}
@@ -63,7 +72,7 @@ export function Requests({ api, route }: { api: ConsoleApi; route: Route }) {
         </div>
       )}
       <Limit source={list?.source} />
-      <SourceLine source={poll.data?.source} />
+      <SourceLine source={poll.data?.source} state={list?.source} />
     </section>
   );
 }

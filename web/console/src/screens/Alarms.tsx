@@ -93,7 +93,7 @@ export function Alarms({ alarms: state }: { alarms: AlarmsState }) {
       {shown !== undefined && shown.length > 0 && <Table alarms={shown} />}
       {state.list?.truncated && <p className="footnote">There are more alarms than the {all?.length} listed here.</p>}
       <Limit source={state.list?.source} />
-      <SourceLine source={state.data?.source} />
+      <SourceLine source={state.data?.source} state={state.data?.data.source} />
     </section>
   );
 }

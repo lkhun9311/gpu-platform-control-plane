@@ -6,7 +6,7 @@ import { deedOf } from "../audit-words";
 import { ChangeList, LOOK_FIRST } from "../components/ChangeList";
 import { CopyButton, EmptyState, ErrorState, LoadingState, PageHeader, SourceBadge, SourceLine, StatusPill, Updated, answered, useViewToggle } from "../components/common";
 import { Waterfall } from "../components/Waterfall";
-import { asSentence, chargeOf, endOf, scaleOf, stepOf } from "../incident";
+import { asSentence, chargeOf, endOf, scaleOf, stepOf, type Step } from "../incident";
 import { fmtMs } from "../request-words";
 import { link, type Route } from "../route";
 import { fmtClock, fmtMillis, fmtSpan, fmtWhen } from "../time";
@@ -233,7 +233,8 @@ export function RequestDetail({ api, route }: { api: ConsoleApi; route: Route })
   const scale = scaleOf(steps);
   const only = report?.handlings?.length === 1 ? report.handlings[0] : undefined;
   const end = only && endOf(only.cause);
-  const whole = steps.find((s) => s.kind === "Trace" && s.ms !== null);
+  // The longest span is the whole request; two can begin in the same instant, so the first need not be it.
+  const whole = steps.reduce<Step | undefined>((a, s) => (s.ms !== null && s.ms > (a?.ms ?? -1) ? s : a), undefined);
   const of = only?.tenant || report?.tenant;
   return (
     <section aria-labelledby="request-h" data-state={report ? "ready" : "loading"}>

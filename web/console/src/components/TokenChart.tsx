@@ -5,23 +5,22 @@ import { useWidth } from "./Plot";
 import { niceTicks } from "./scale";
 
 const SERIES = [
-  { key: "inputTokens", label: "Input tokens", cls: "series-1" },
-  { key: "outputTokens", label: "Output tokens", cls: "series-2" },
+  { key: "inputTokens", label: "Input tokens", cls: "part-1" },
+  { key: "outputTokens", label: "Output tokens", cls: "part-2" },
 ] as const;
 
-const BAR = 18;
-const ROW = 62;
+const BAR = 30;
+const ROW = 74;
 
-// TokenChart draws input and output tokens per tenant as grouped horizontal bars on one shared axis.
-// One axis on purpose: both series are tokens, so their lengths can be compared directly.
-// Each bar carries its exact number, so there is nothing to look up by hovering.
+// TokenChart draws the tokens of each tenant as one horizontal bar, made of its input and its output tokens.
+// Each bar carries its exact numbers, so there is nothing to look up by hovering.
 export function TokenChart({ tenants }: { tenants: TenantUsage[] }) {
   const id = useId();
   const [ref, width] = useWidth(1100);
   const longest = Math.max(...tenants.map((t) => t.tenant.length));
   const left = Math.min(Math.max(longest * 9 + 14, 60), width * 0.32);
-  const right = 110;
-  const ticks = niceTicks(Math.max(...tenants.flatMap((t) => [t.inputTokens, t.outputTokens]), 1), width < 600 ? 2 : 5, true);
+  const right = 70;
+  const ticks = niceTicks(Math.max(...tenants.map((t) => t.inputTokens + t.outputTokens), 1), width < 600 ? 2 : 5, true);
   const top = ticks[ticks.length - 1] ?? 1;
   const bottom = tenants.length * ROW;
   const x = (v: number) => left + (v / top) * Math.max(width - left - right, 1);
@@ -49,8 +48,8 @@ export function TokenChart({ tenants }: { tenants: TenantUsage[] }) {
           <defs>
             {SERIES.map((s) => (
               <linearGradient key={s.key} id={`${id}-${s.key}`}>
-                <stop offset="0" className={`stop-${s.cls}`} stopOpacity=".55" />
-                <stop offset="1" className={`stop-${s.cls}`} />
+                <stop offset="0" className={`stop-${s.cls}`} stopOpacity=".25" />
+                <stop offset="1" className={`stop-${s.cls}`} stopOpacity=".75" />
               </linearGradient>
             ))}
           </defs>
@@ -64,20 +63,22 @@ export function TokenChart({ tenants }: { tenants: TenantUsage[] }) {
           ))}
           {tenants.map((t, i) => (
             <g key={t.tenant}>
-              <text className="row-name" x={left - 12} y={i * ROW + ROW / 2 + 5} textAnchor="end">
+              <text className="row-name" x={left - 12} y={i * ROW + BAR + 6} textAnchor="end">
                 {t.tenant.length > room ? `${t.tenant.slice(0, Math.max(room - 1, 1))}…` : t.tenant}
               </text>
               {SERIES.map((s, j) => {
-                const y = i * ROW + ROW / 2 - BAR - 2 + j * (BAR + 4);
+                const start = j === 0 ? left : x(t.inputTokens) + 1.5;
+                const end = Math.max(x(j === 0 ? t.inputTokens : t.inputTokens + t.outputTokens), start + 1);
                 return (
                   <g key={s.key}>
-                    <rect fill={`url(#${id}-${s.key})`} x={left} y={y} width={Math.max(x(t[s.key]) - left, 1)} height={BAR} rx={3} />
-                    <text className="latest" x={x(t[s.key]) + 8} y={y + BAR - 4}>
-                      {fmtInt(t[s.key])}
-                    </text>
+                    <rect fill={`url(#${id}-${s.key})`} x={start} y={i * ROW + 10} width={end - start} height={BAR} />
+                    <rect className={`cap ${s.cls}`} x={end - 2} y={i * ROW + 10} width={2} height={BAR} />
                   </g>
                 );
               })}
+              <text className="latest" x={left} y={i * ROW + BAR + 28}>
+                {fmtInt(t.inputTokens)} input + {fmtInt(t.outputTokens)} output
+              </text>
             </g>
           ))}
           <text className="axis-name" x={width - right} y={bottom + 46} textAnchor="end">

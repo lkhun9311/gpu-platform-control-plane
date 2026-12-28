@@ -165,9 +165,9 @@ export function SourceBadge({ source }: { source: DataSource | undefined }) {
   );
 }
 
-// SourceLine says at the end of a page where its live numbers came from.
-export function SourceLine({ source }: { source: DataSource | undefined }) {
-  if (source?.kind !== "live") return null;
+// SourceLine says at the end of a page where its live numbers came from, and nothing when that source did not answer.
+export function SourceLine({ source, state }: { source: DataSource | undefined; state?: SourceState }) {
+  if (source?.kind !== "live" || (state && !answered(state))) return null;
   return (
     <p className="footnote" aria-label="data source">
       Live from {source.via}.

@@ -25,11 +25,12 @@
   --bubble: #f0f4fa;
 
   /* Graph colours, checked together for the common kinds of colour blindness. */
-  --line-1: #006ce0;
-  --line-2: #7d8898;
-  --line-3: #d07a00;
-  --line-4: #0a7f55;
-  --bar: #a9c8ea;
+  --part-1: #006ce0;
+  --part-2: #d07a00;
+  --part-3: #0a7f55;
+  --part-4: #7a55d6;
+  --part-5: #b83a78;
+  --thin: #7d8898;
   --axis: #b4bcc8;
   --grid: #edf0f3;
 
@@ -62,11 +63,12 @@
   --field: #656f7d;
   --bubble: #1d2936;
 
-  --line-1: #5aa9f5;
-  --line-2: #aab4c2;
-  --line-3: #d08a2a;
-  --line-4: #1fa37a;
-  --bar: #345a82;
+  --part-1: #4c9be8;
+  --part-2: #d08a2a;
+  --part-3: #1fa37a;
+  --part-4: #8f7be0;
+  --part-5: #c9628f;
+  --thin: #aab4c2;
   --axis: #4a5666;
   --grid: #212a35;
 
@@ -229,6 +231,22 @@ code {
   position: sticky;
   top: 0;
   z-index: 20;
+}
+
+.bar-frame {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--bar-height);
+  padding: 0 28px;
+  border-bottom: 1px solid #424650;
+  background: #161d26;
+  color: #f9f9fa;
+  font: 700 18px/22px var(--sans);
+}
+
+.bar-frame img {
+  height: 28px;
 }
 
 .skip-link {
@@ -885,11 +903,11 @@ progress::-webkit-progress-bar {
 }
 
 progress::-webkit-progress-value {
-  background: var(--line-1);
+  background: var(--part-1);
 }
 
 progress::-moz-progress-bar {
-  background: var(--line-1);
+  background: var(--part-1);
 }
 
 /* Named figures */
@@ -1041,12 +1059,12 @@ progress::-moz-progress-bar {
 .plot .limit {
   stroke: var(--bad);
   stroke-width: 1.4;
-  stroke-dasharray: 2 5;
+  stroke-dasharray: 6 5;
   stroke-linecap: round;
 }
 
 .plot .mark line {
-  stroke: var(--line-2);
+  stroke: var(--thin);
   opacity: 0.7;
 }
 
@@ -1056,42 +1074,26 @@ progress::-moz-progress-bar {
 
 .line {
   fill: none;
-  stroke-width: 2.2;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-.line.line-1 {
-  stroke: var(--line-1);
-  stroke-width: 2.8;
+.line.thin {
+  stroke: var(--thin);
+  stroke-width: 1.4;
 }
 
-.line.line-2 {
-  stroke: var(--line-2);
+.line.whole {
+  stroke: var(--text-2);
 }
 
-.line.line-3 {
-  stroke: var(--line-3);
+.dot.thin {
+  fill: var(--thin);
 }
 
-.line.line-4 {
-  stroke: var(--line-4);
-}
-
-.dot.line-1 {
-  fill: var(--line-1);
-}
-
-.dot.line-2 {
-  fill: var(--line-2);
-}
-
-.dot.line-3 {
-  fill: var(--line-3);
-}
-
-.dot.line-4 {
-  fill: var(--line-4);
+.dot.whole {
+  fill: var(--text);
 }
 
 .dot.end {
@@ -1099,30 +1101,169 @@ progress::-moz-progress-bar {
   stroke-width: 2;
 }
 
-.swatch.line-1,
-.swatch.series-1 {
-  background: var(--line-1);
+.swatch.thin {
+  height: 2px;
+  margin-bottom: 4px;
+  border-radius: 0;
+  background: var(--thin);
 }
 
-.swatch.line-2 {
-  background: var(--line-2);
+.swatch.whole {
+  background: var(--thin);
 }
 
-.swatch.line-3,
-.swatch.series-2 {
-  background: var(--line-3);
+.swatch.none {
+  visibility: hidden;
 }
 
-.swatch.line-4 {
-  background: var(--line-4);
+.stop-whole {
+  stop-color: var(--thin);
 }
 
-.swatch.bar {
-  background: var(--bar);
+.line.part-1 {
+  stroke: var(--part-1);
 }
 
-.swatch.bad {
-  background: var(--bad);
+.dot.part-1 {
+  fill: var(--part-1);
+}
+
+.swatch.part-1 {
+  background: var(--part-1);
+}
+
+.stop-part-1 {
+  stop-color: var(--part-1);
+}
+
+.line.part-2 {
+  stroke: var(--part-2);
+}
+
+.dot.part-2 {
+  fill: var(--part-2);
+}
+
+.swatch.part-2 {
+  background: var(--part-2);
+}
+
+.stop-part-2 {
+  stop-color: var(--part-2);
+}
+
+.line.part-3 {
+  stroke: var(--part-3);
+}
+
+.dot.part-3 {
+  fill: var(--part-3);
+}
+
+.swatch.part-3 {
+  background: var(--part-3);
+}
+
+.stop-part-3 {
+  stop-color: var(--part-3);
+}
+
+.line.part-4 {
+  stroke: var(--part-4);
+}
+
+.dot.part-4 {
+  fill: var(--part-4);
+}
+
+.swatch.part-4 {
+  background: var(--part-4);
+}
+
+.stop-part-4 {
+  stop-color: var(--part-4);
+}
+
+.line.part-5 {
+  stroke: var(--part-5);
+}
+
+.dot.part-5 {
+  fill: var(--part-5);
+}
+
+.swatch.part-5 {
+  background: var(--part-5);
+}
+
+.stop-part-5 {
+  stop-color: var(--part-5);
+}
+
+.cap.whole {
+  fill: var(--thin);
+}
+
+.cap.part-1 {
+  fill: var(--part-1);
+}
+
+.cap.part-2 {
+  fill: var(--part-2);
+}
+
+.cap.part-3 {
+  fill: var(--part-3);
+}
+
+.cap.part-4 {
+  fill: var(--part-4);
+}
+
+.cap.part-5 {
+  fill: var(--part-5);
+}
+
+.legend .sub {
+  margin-left: 6px;
+}
+
+.share-bar {
+  display: flex;
+  gap: 2px;
+  height: 40px;
+  margin-bottom: 14px;
+}
+
+.share {
+  min-width: 3px;
+  flex-basis: 0;
+  border-top: 2px solid var(--share);
+  background: linear-gradient(color-mix(in srgb, var(--share) 75%, transparent), color-mix(in srgb, var(--share) 25%, transparent));
+}
+
+.share.whole {
+  --share: var(--thin);
+}
+
+.share.part-1 {
+  --share: var(--part-1);
+}
+
+.share.part-2 {
+  --share: var(--part-2);
+}
+
+.share.part-3 {
+  --share: var(--part-3);
+}
+
+.share.part-4 {
+  --share: var(--part-4);
+}
+
+.share.part-5 {
+  --share: var(--part-5);
 }
 
 .swatch.line-limit {
@@ -1132,25 +1273,8 @@ progress::-moz-progress-bar {
   border-radius: 0;
 }
 
-.stop-line,
-.stop-series-1 {
-  stop-color: var(--line-1);
-}
-
-.stop-series-2 {
-  stop-color: var(--line-3);
-}
-
 .stop-bar {
-  stop-color: var(--line-1);
-}
-
-.stop-lines {
-  stop-color: var(--bar);
-}
-
-.stop-bad {
-  stop-color: var(--bad);
+  stop-color: var(--part-1);
 }
 
 .plot-reader {
@@ -1386,6 +1510,10 @@ progress::-moz-progress-bar {
   align-items: center;
   gap: 24px 36px;
   padding: 32px;
+}
+
+.incident-plain {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .incident h2 {
@@ -1690,7 +1818,7 @@ pre {
   height: 22px;
   padding: 0 10px;
   border-radius: 5px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--line-1) 78%, transparent), var(--line-1));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--part-1) 78%, transparent), var(--part-1));
   color: var(--accent-text);
   font-size: 14px;
   line-height: 22px;
@@ -1718,7 +1846,7 @@ pre {
   height: 12px;
   margin-left: -6px;
   border-radius: 50%;
-  background: var(--line-1);
+  background: var(--part-1);
 }
 
 .track i.bad {

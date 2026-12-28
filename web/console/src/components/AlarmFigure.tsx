@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { ApiError, type ConsoleApi } from "../api/client";
-import type { Alarm, GraphSeries } from "../api/types";
+import type { Alarm, AlarmGraph, GraphPart, GraphSeries } from "../api/types";
 import { fmtClock, fmtRange, fmtSpan } from "../time";
 import { usePoll } from "../usePoll";
 import type { Window } from "../window";
@@ -54,6 +54,13 @@ export function subjectsOf(series: GraphSeries[]): Subject[] {
   return [...out.values()];
 }
 
+// partsOf is the causes of one subject's first line, and undefined when that line has none.
+export function partsOf(graph: AlarmGraph, subject: Subject): GraphPart[] | undefined {
+  if (!graph.parts || subject.series[0]?.name !== graph.parts.of) return undefined;
+  const same = (p: GraphPart) => JSON.stringify(labelled(p.labels)) === JSON.stringify(labelled(subject.labels));
+  return graph.parts.series.filter((p) => same(p) && p.points.some(([, v]) => v !== null));
+}
+
 // about is the subject an alarm is about: the one with the most of its labels.
 function about(subjects: Subject[], alarm: Alarm | undefined): Subject | undefined {
   const same = (s: Subject) => Object.entries(s.labels).filter(([k, v]) => alarm?.labels[k] === v).length;
@@ -97,9 +104,9 @@ export function AlarmFigure({ poll, title, alarm, marks, asTable, height }: { po
             </p>
           )}
           {asTable ? (
-            <SeriesTable title={title} series={subject.series} unit={graph.unit} limit={graph.limit} />
+            <SeriesTable title={title} series={subject.series} parts={partsOf(graph, subject)} unit={graph.unit} limit={graph.limit} />
           ) : (
-            <LineGraph title={title} series={subject.series} unit={graph.unit} limit={graph.limit} range={range} marks={marks.filter(inside)} height={height} />
+            <LineGraph title={title} series={subject.series} parts={partsOf(graph, subject)} partsMissing={graph.parts?.source.detail} unit={graph.unit} limit={graph.limit} range={range} marks={marks.filter(inside)} height={height} />
           )}
           {/* On Home the graph is only a glance, and its rule is one press away. */}
           {height === undefined && (

@@ -20,6 +20,7 @@ import {
   fmtSmallUsd,
   useViewToggle,
 } from "../components/common";
+import { ShareBar } from "../components/ShareBar";
 import { TokenChart } from "../components/TokenChart";
 import { fmtWhen } from "../time";
 import { usePoll } from "../usePoll";
@@ -99,6 +100,19 @@ function Table({ tenants }: { tenants: TenantUsage[] }) {
   );
 }
 
+// CostShares names the tenants whose cost is not known and gives them no share, because a share of nothing would read as free.
+function CostShares({ tenants, total }: { tenants: TenantUsage[]; total: string }) {
+  const unknown = tenants.filter((t) => t.costUSD === null).map((t) => t.tenant);
+  return (
+    <ShareBar
+      label="Cost per tenant"
+      shares={tenants.flatMap((t) => (t.costUSD === null ? [] : [{ name: t.tenant, value: t.costUSD, text: usd.format(t.costUSD) }]))}
+      total={total}
+      note={unknown.length > 0 && `Left out, because no price is set for them: ${unknown.join(", ")}.`}
+    />
+  );
+}
+
 function totals(r: UsageReport) {
   const sum = (f: (t: TenantUsage) => number) => r.tenants.reduce((a, t) => a + f(t), 0);
   const requests = sum((t) => t.requests);
@@ -171,6 +185,14 @@ export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string 
               <StatusPill tone="warn">Incomplete</StatusPill> {fmtInt(report.lostRecords)} records failed to write since the
               gateway started, so every total here is short by those requests.
             </p>
+          )}
+          {t.cost !== null && report.tenants.length > 1 && (
+            <div className="panel">
+              <div className="panel-head">
+                <h2>{missingPrices ? "Cost per tenant, partial" : "Cost per tenant"}</h2>
+              </div>
+              <CostShares tenants={report.tenants} total={usd.format(t.cost)} />
+            </div>
           )}
           {report.tenants.length === 0 ? (
             <EmptyState title="No requests in this window">

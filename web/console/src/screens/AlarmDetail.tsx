@@ -168,7 +168,7 @@ export function AlarmDetail({ api, alarms: state, route }: { api: ConsoleApi; al
       </div>
       <Rule alarms={mine} />
       {alarm?.runbook && !runbook && <p className="footnote">Runbook: {alarm.runbook}</p>}
-      <SourceLine source={graph.data?.source ?? state.data?.source} />
+      <SourceLine source={graph.data?.source ?? state.data?.source} state={(graph.data ?? state.data)?.data.source} />
     </section>
   );
 }
