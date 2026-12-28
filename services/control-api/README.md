@@ -139,10 +139,11 @@ applies it.
 
 | | admin | tenant-admin | viewer | usage-reader |
 |---|---|---|---|---|
-| Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
+| Create tenants, read the whole audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
 | Settle a usage gap, list and retire usage sources | yes | no | no | no |
 | Issue and revoke keys | any tenant | own tenant | no | no |
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
+| Read a tenant's deployments and its own part of the audit log, in the fields the design document lists | any tenant | own tenant | own tenant | no |
 | Chat in the console's playground, which the tenant pays for | no | own tenant | no | no |
 | Read usage totals and records (REST and gRPC), one request's records, gaps and settlements | any tenant | own tenant | own tenant | any tenant |
 
@@ -193,6 +194,9 @@ does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
 - `key/web`, `usage/web`: the REST controllers, which hold routing and authorisation only.
 - `key/grpc`, `usage/grpc`: the Kotlin gRPC services over the same ports; `grpc/` holds the server, auth and error
   mapping they share.
+- `audit/port`, `release/port`: also the two reads a tenant's people have of themselves, implemented by
+  `AuditPagesService` and `TenantDeploymentsService`, which build every answer field by field.
+  `docs/superpowers/specs/2026-12-28-tenant-screens-design.md` lists what is shown, what is left out and why.
 - `key/persistence`, `usage/persistence`: the JDBC adapters of the reads the gRPC work added and of the ingest
   completeness mark; the older SQL is still in the services, and the key adapter reads with `ApiKeyService`'s row
   mapping rather than a copy.
@@ -261,6 +265,9 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   It also needs `get` on Pods in each tenant's namespace, for the served revision.
   The tenant bundle (`config/tenant/bundle.yaml.tmpl`) grants that to `control-api/control-api`, namespace by namespace, so
   re-apply the bundles before upgrading; in a namespace without it a rollout stays `UNVERIFIED`.
+  `GET /api/v1/tenants/{tenant}/deployments` needs `list` on `inferencedeployments` there too, beside the cluster-wide
+  `list` on `gpuquotapolicies` and `get` on namespaces above, whether or not the release service is on.
+  The bundle grants the first; without any of them the answer is a 503 with the code `deployments_unreadable`.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
   `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
@@ -405,7 +412,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-545 tests: `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (11, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (43), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+603 tests: `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (11, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (54), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),

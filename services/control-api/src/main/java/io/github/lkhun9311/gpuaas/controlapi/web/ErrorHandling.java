@@ -1,11 +1,17 @@
 package io.github.lkhun9311.gpuaas.controlapi.web;
 
+import io.github.lkhun9311.gpuaas.controlapi.error.DomainException;
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimitException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException;
+import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException;
+import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentsUnreadableException;
+import io.github.lkhun9311.gpuaas.controlapi.release.NoTenantNamespaceException;
 import io.github.lkhun9311.gpuaas.controlapi.usage.SettlementConflictException;
 import io.github.lkhun9311.gpuaas.controlapi.usage.SourceConflictException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
@@ -17,6 +23,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 /** Answers refusals as RFC 9457 problem details. */
 @RestControllerAdvice
 public class ErrorHandling extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ErrorHandling.class);
 
     /** Kept to the statuses and bodies these refusals had as ApiException, so no REST client sees a change. */
     @ExceptionHandler(NotFoundException.class)
@@ -49,6 +57,34 @@ public class ErrorHandling extends ResponseEntityExceptionHandler {
     @ExceptionHandler(SourceConflictException.class)
     ProblemDetail source(SourceConflictException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    /**
+     * The code tells an outage of the cluster from one of this service, which the status alone cannot.
+     * The cause goes to the log only, because it names the apiserver's address.
+     */
+    @ExceptionHandler(ClusterUnavailableException.class)
+    ProblemDetail clusterUnavailable(ClusterUnavailableException e) {
+        return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "cluster_unreachable");
+    }
+
+    @ExceptionHandler(DeploymentsUnreadableException.class)
+    ProblemDetail deploymentsUnreadable(DeploymentsUnreadableException e) {
+        return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "deployments_unreadable");
+    }
+
+    @ExceptionHandler(NoTenantNamespaceException.class)
+    ProblemDetail noTenantNamespace(NoTenantNamespaceException e) {
+        return coded(HttpStatus.NOT_FOUND, e, "no_namespace");
+    }
+
+    private static ProblemDetail coded(HttpStatus status, DomainException e, String code) {
+        if (e.getCause() != null) {
+            log.warn("{}: {}", e.getMessage(), e.getCause().getMessage());
+        }
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(status, e.getMessage());
+        p.setProperty("code", code);
+        return p;
     }
 
     @ExceptionHandler(ApiException.class)

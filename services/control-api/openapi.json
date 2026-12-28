@@ -202,6 +202,21 @@
         },
         "type" : "object"
       },
+      "Page" : {
+        "properties" : {
+          "entries" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Entry"
+            },
+            "type" : "array"
+          },
+          "next" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "Pass" : {
         "properties" : {
           "conflicts" : {
@@ -223,6 +238,21 @@
           "resets" : {
             "format" : "int32",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "Reason" : {
+        "properties" : {
+          "action" : {
+            "type" : "string"
+          },
+          "code" : {
+            "enum" : [ "CHANGE_NOT_PICKED_UP", "STARTING", "ROLLING_OUT", "NO_FREE_GPU", "QUOTA_USED_UP", "DID_NOT_START", "MODEL_NOT_DOWNLOADED", "SCALED_TO_ZERO", "BEING_REMOVED", "PLATFORM_SETUP", "UNKNOWN" ],
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -432,6 +462,91 @@
         },
         "type" : "object"
       },
+      "TenantDeployment" : {
+        "properties" : {
+          "changedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "desiredReplicas" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "readyReplicas" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "reason" : {
+            "$ref" : "#/components/schemas/Reason"
+          },
+          "state" : {
+            "enum" : [ "READY", "STARTING", "UPDATING", "WAITING", "FAILED", "STOPPED", "REMOVING", "UNKNOWN" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TenantDeploymentList" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TenantDeployment"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "TenantEntry" : {
+        "properties" : {
+          "action" : {
+            "type" : "string"
+          },
+          "actor" : {
+            "type" : "string"
+          },
+          "actorKind" : {
+            "enum" : [ "YOU", "MEMBER", "ADMINISTRATOR" ],
+            "type" : "string"
+          },
+          "at" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "position" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "target" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TenantPage" : {
+        "properties" : {
+          "entries" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TenantEntry"
+            },
+            "type" : "array"
+          },
+          "next" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "TenantUsage" : {
         "properties" : {
           "from" : {
@@ -574,6 +689,42 @@
         "tags" : [ "audit-controller" ]
       }
     },
+    "/api/v1/audit/recent" : {
+      "get" : {
+        "operationId" : "ofEveryone",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "before",
+          "required" : false,
+          "schema" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 50,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Page"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "audit-pages-controller" ]
+      }
+    },
     "/api/v1/key-snapshot" : {
       "get" : {
         "operationId" : "snapshot",
@@ -699,6 +850,75 @@
           }
         },
         "tags" : [ "tenant-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/audit" : {
+      "get" : {
+        "operationId" : "ofTenant_1",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "before",
+          "required" : false,
+          "schema" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 50,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TenantPage"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "audit-pages-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/deployments" : {
+      "get" : {
+        "operationId" : "ofTenant",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TenantDeploymentList"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "tenant-deployments-controller" ]
       }
     },
     "/api/v1/tenants/{tenant}/keys" : {
