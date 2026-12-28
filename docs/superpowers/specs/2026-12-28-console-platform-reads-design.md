@@ -51,7 +51,9 @@ The repository has no manifest for the console's own account, so the second row 
 
 ## Limits
 
-- It has not run against a cluster; the tests use stand-ins for the apiserver, the control API and billing, and a real Postgres for the Java and Kotlin services.
+- The tests use stand-ins for the apiserver, the control API and billing, and a real Postgres for the Java and Kotlin services.
+- The routes also answered the console's pages from a real API server, control API and billing service, with states written by hand and no controller running.
+- It has not run against a cluster, so what the console's own account may read there is not proven.
 - At most 2000 objects of one kind are read for one answer, 500 rows are shown to an administrator and 200 to a tenant.
 - A tenant's list that was cut holds the first 200 by name and not the newest.
 - A tenant sees the one namespace that its oldest quota policy names.

@@ -85,9 +85,12 @@ GPUs, queues and API keys have [reads of their own](2026-12-28-console-platform-
 ## Limits
 
 - The operations pages were run with the real console server, Prometheus with our rules and VictoriaLogs.
-- The metrics and log lines in them were generated, and sign-in, the control API, the cluster, traces and billing were stand-ins.
-- They have not been run against a whole platform in a cluster.
-- The GPU, queue, training, quota, recovery, tenant, key, invoice and record pages were run with sample data only, and need the server routes they read.
+- In that run the metrics and log lines were generated, and sign-in, the control API, the cluster, traces and billing were stand-ins.
+- The GPU, queue, training, quota, recovery, deployment, tenant, key, invoice and record pages were run with the real console server, control API, billing service, Postgres and Kubernetes API server.
+- In that run sign-in was a stand-in, no controller was running, and the states of nodes, queues, jobs and tests were written by hand.
+- The usage records and the prices behind the invoices were made up, and billing's own job rated them.
+- Each of these pages was seen filled, with a source missing and with the control API down, and each page whose list has a limit was seen with a list that was cut.
+- No page has been run against a whole platform in a cluster, so the rights the console has there and the states real controllers write are not proven.
 - The audit log cannot be asked for a time, so the hour before an alarm is read back from the newest entry, at most five pages; the page says when that was not enough.
 - An alarm that began long ago can therefore show no changes.
 - A request's report quotes its sources in their own words, and only the parts needed to draw it are read from that text.
