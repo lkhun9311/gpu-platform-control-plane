@@ -223,9 +223,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+callbackPath, s.callback)
 	mux.HandleFunc("POST /auth/logout", s.logout)
 	// Each upstream path is written out, so no path a browser sends reaches an upstream as it came.
-	mux.HandleFunc("GET /api/v1/tenants", func(w http.ResponseWriter, r *http.Request) {
-		s.readControlAPI(w, r, "/api/v1/tenants")
-	})
 	mux.HandleFunc("GET /api/v1/tenants/{tenant}/usage", func(w http.ResponseWriter, r *http.Request) {
 		tenant := r.PathValue("tenant")
 		if !tenantName.MatchString(tenant) {
@@ -257,8 +254,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+auditPath, func(w http.ResponseWriter, r *http.Request) {
 		s.readControlAPI(w, r, auditPath)
 	})
-	for path, handler := range s.opsRoutes() {
-		mux.HandleFunc("GET "+path, handler)
+	for _, routes := range []map[string]http.HandlerFunc{s.opsRoutes(), s.clusterRoutes(), s.recordRoutes()} {
+		for path, handler := range routes {
+			mux.HandleFunc("GET "+path, handler)
+		}
 	}
 	mux.HandleFunc("GET /api/v1/playground/models", s.listModels)
 	mux.HandleFunc("POST /api/v1/playground/chat", s.chat)

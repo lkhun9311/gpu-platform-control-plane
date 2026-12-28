@@ -95,7 +95,7 @@ func setup(args []string) (string, http.Handler, error) {
 	fs.StringVar(&evidence.Logs.URL, "logs-url", "", "The log store of config/incident-logs; for administrators only.")
 	logsCred := fs.String("logs-credentials-file", "", "File with the log store's reader token.")
 	fs.StringVar(&evidence.Traces.URL, "traces-url", "", "The trace store, Jaeger's query address; for administrators only.")
-	fs.StringVar(&evidence.Billing.URL, "billing-url", "", "The billing service; for administrators only.")
+	fs.StringVar(&evidence.Billing.URL, "billing-url", "", "The billing service; a tenant's people get their own tenant's invoices through it.")
 	billingCred := fs.String("billing-credentials-file", "", "File with billing's user:password or a bearer token.")
 	fs.StringVar(&evidence.GatewayNamespace, "gateway-namespace", "gpu-platform-control-plane-system",
 		"Where the gateway runs; request lines from any other namespace are not evidence.")
