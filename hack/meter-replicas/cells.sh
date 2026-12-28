@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2153,SC2154,SC2034
-# The cells of hack/meter-replicas/rehearse-kind.sh.
+# The cells of hack/meter-replicas/rehearse-kind.sh, and on EKS those of hack/meter-replicas/run-eks.sh.
 # hack/billing-e2e-kind.sh sources it once its stack serves, so k, cx, api, cell_open, dump_ledger, rate, die and the
 # cleanup are that script's.
 # It judges nothing: hack/meter-replicas/score.py reads what it leaves.
@@ -8,8 +8,12 @@ HEADLESS=gateway-replicas
 METER_C=8
 BEFORE_S=15
 AFTER_S=15
-# How long the load may run at most, so a cell that hangs ends.
-MOST_S=600
+# How long a replica may take to come back on another node.
+# Kubernetes takes a volume from a node that did not unmount it only after six minutes, so a shorter wait could end before
+# the cluster has done all it does by itself.
+MOVE_WAIT_S=600
+WATCH_PID=""
+CELL_PID=""
 METER_LOAD=$(cat hack/meter-replicas/load.sh) || die "read hack/meter-replicas/load.sh"
 LOAD_PID=""
 
@@ -65,8 +69,8 @@ replicas() {
   local pods claims
   pods=$(k -n "$NS" get pods -l "$GW_SEL" -o json 2>>"$LOG") && claims=$(k -n "$NS" get pvc -o json 2>>"$LOG") || return 1
   jq -cn --argjson p "$pods" --argjson c "$claims" '
-    ($c.items | map({key: .metadata.name, value: .metadata.uid}) | from_entries) as $claim |
-    [$p.items[] | {name: .metadata.name, uid: .metadata.uid, claim: $claim["usage-" + .metadata.name],
+    ($c.items | map({key: .metadata.name, value: {claim: .metadata.uid, volume: .spec.volumeName}}) | from_entries) as $held |
+    [$p.items[] | {name: .metadata.name, uid: .metadata.uid, node: .spec.nodeName} + ($held["usage-" + .metadata.name] // {}) + {
       restarts: (.status.containerStatuses[0].restartCount // 0), ready: (.status.containerStatuses[0].ready // false)}] | sort_by(.name)'
 }
 # all_ready N: exactly N replicas run, and each answers its readiness probe.
@@ -79,7 +83,7 @@ load_lines() { cx sh -c "cat /work/$CELL/worker.* 2>/dev/null | wc -l"; }
 load_runs() { [ "$(load_lines 2>>"$LOG")" -ge $((METER_C * 2)) ]; }
 load_start() {
   kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "$METER_LOAD" load "/work/$CELL" "$METER_C" "$CPREFIX" "$LOAD_KEY" \
-    "$LONG_MODEL" "$GW" "$(($(date +%s) + MOST_S))" >>"$LOG" 2>&1 &
+    "$LONG_MODEL" "$GW" "$(($(date +%s) + CELL_LIMIT))" >>"$LOG" 2>&1 &
   LOAD_PID=$!
   until_true "the load" 60 load_runs
 }
@@ -125,6 +129,8 @@ fault_after() { fault_steady; }
 fault_kill() {
   local n
   fact target '"gateway-1"'
+  # Where the harness has no node of its own, the Pod that sends the signal is ready before the fault begins.
+  [ "$TARGET" = kind ] || killer_on "$(node_of gateway-1)" || return 1
   fault_begin
   n=$(jq '.before[] | select(.name == "gateway-1") | .restarts' "$CD/fault.json")
   kill_container gateway-1 "$NS" >>"$LOG" || return 1
@@ -137,6 +143,46 @@ fault_replace() {
   delete_with_a_second gateway-1 && until_true "three replicas" 240 all_ready 3 || return 1
   fault_end
 }
+node_of() { k -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}' 2>>"$LOG"; }
+# moved_from UID: three replicas are ready and gateway-1 is a new Pod.
+moved_from() { replicas | jq -e --arg u "$1" 'length == 3 and all(.[]; .ready) and any(.[]; .name == "gateway-1" and .uid != $u)' >/dev/null; }
+# other_node_ready NODE: a node that is not NODE is Ready and takes Pods.
+other_node_ready() {
+  k get nodes -o json 2>>"$LOG" | jq -e --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
+    any(.status.conditions[]; .type == "Ready" and .status == "True"))' >/dev/null
+}
+# The closed node is written down before it is closed, so whatever ends the cell the runner can open it again.
+reopen_node() {
+  [ -s "$OUT/closed-node" ] || return 0
+  run k uncordon "$(cat "$OUT/closed-node")" && rm -f "$OUT/closed-node"
+}
+# fault_move is `replace` with the replica's own node closed, so the new Pod and its volume have to go to the other one.
+fault_move() {
+  local node uid
+  fact target '"gateway-1"'
+  node=$(node_of gateway-1) && [ -n "$node" ] || return 1
+  printf '%s\n' "$node" >"$OUT/closed-node"
+  run k cordon "$node" || return 1
+  fact closed "\"$node\""
+  fault_begin
+  uid=$(jq -r '.before[] | select(.name == "gateway-1") | .uid' "$CD/fault.json")
+  # Not waited for here, because a Pod that does not go is one of the ways in which a replica does not come back.
+  run k -n "$NS" delete pod gateway-1 --grace-period=1 --wait=false || return 1
+  if ! until_true "gateway-1 on another node" "$MOVE_WAIT_S" moved_from "$uid"; then
+    fact waited_s "$MOVE_WAIT_S"
+    if other_node_ready "$node"; then fact other_ready true; else fact other_ready false; fi
+    fact returned false
+    k -n "$NS" describe pod gateway-1 >"$CD/not-back.txt" 2>&1
+    k get volumeattachments,pvc,events -A -o wide >>"$CD/not-back.txt" 2>&1
+    return 1
+  fi
+  fault_end
+  fact returned true
+  reopen_node
+}
+fault_move_1() { fault_move; }
+fault_move_2() { fault_move; }
+fault_move_3() { fault_move; }
 fault_volume_lost() {
   local claim
   fact target '"gateway-2"'
@@ -179,14 +225,41 @@ fault_scale_down() {
   control_api_up
 }
 
+# clocks END: how far the cluster's clock may be from this machine's, for the cell's open or close.
+clocks() {
+  local got
+  [ "$TARGET" = kind ] && return 0
+  got=$(python3 -I hack/meter-replicas/clock.py kubectl --context "$KCTX" -n "$CNS" exec -i deploy/postgres -- \
+    psql -U control_api -d control_api -tAX 2>>"$LOG") || return 1
+  [ -s "$CD/clock.json" ] || echo '{}' >"$CD/clock.json"
+  jq --arg k "$1" --argjson v "$got" '.[$k] = $v' "$CD/clock.json" >"$CD/clock.tmp" && mv "$CD/clock.tmp" "$CD/clock.json"
+}
+watch_open() { [ "$(jq -rs '[.[] | select(.kind != "gap") | .kind] | unique | length' "$CD/watch.ndjson" 2>>"$LOG")" = 2 ]; }
+watch_start() {
+  [ "$TARGET" = kind ] && return 0
+  python3 -I hack/meter-replicas/watch.py "$CD/watch.ndjson" "$NS" "$GW_SEL" kubectl --context "$KCTX" 2>>"$LOG" &
+  WATCH_PID=$!
+  # The cell goes on without its reader: its times are then no result, and its invoice is judged all the same.
+  until_true "the reader to see the Pods and the volumes" 30 watch_open || true
+}
+watch_stop() {
+  [ -n "$WATCH_PID" ] || return 0
+  kill "$WATCH_PID" 2>/dev/null
+  wait "$WATCH_PID" 2>/dev/null
+  WATCH_PID=""
+}
+
 one_cell() {
   local name=$1 n=3 i
   cell_open "$name" 0 "$METER_C" "$LONG_MODEL" 0 0
+  clocks open || { log "$name: the clocks could not be compared"; return 1; }
+  watch_start
   load_start || return 1
   sleep "$BEFORE_S"
   "fault_${name//-/_}" || { log "$name: the fault did not complete"; return 1; }
   sleep "$AFTER_S"
   load_stop
+  watch_stop
   case $name in scale-down | after) n=2 ;; esac
   # The rows of the last requests are written a moment after their answers.
   sleep 3
@@ -215,6 +288,59 @@ one_cell() {
     rate "mr-$RUN_ID-$name-2"
   fi
   keep last
+  clocks close || log "$name: the clocks could not be compared at the close"
+}
+
+# cell_kill: ends the cell that runs, with every process it started.
+cell_kill() {
+  [ -n "$CELL_PID" ] || return 0
+  kill -TERM -- "-$CELL_PID" 2>/dev/null
+  sleep 1
+  kill -KILL -- "-$CELL_PID" 2>/dev/null
+  CELL_PID=""
+}
+# note_volumes: the EBS volumes behind this stack's claims so far, so the session can show later that each is gone.
+note_volumes() {
+  k get pv -o json 2>>"$LOG" | jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | .spec.csi.volumeHandle' >>"$OUT/volumes.txt" ||
+    log "could not read the volumes"
+}
+# bounded_cell NAME: the cell in a process group of its own, ended at its registered limit, and its files kept either way.
+bounded_cell() {
+  local name=$1 rc=limit began sums
+  began=$(date +%s)
+  CELL_LIMIT=$(awk -v c="$name" '$1 == c { print $2 }' <<<"$METER_LIMITS")
+  [ -n "$CELL_LIMIT" ] || { log "$name has no registered limit"; return 1; }
+  if [ -n "${DEADLINE:-}" ] && [ $((began + CELL_LIMIT)) -gt "$DEADLINE" ]; then
+    log "$name is not started: it may take $CELL_LIMIT s and $((DEADLINE - began)) s are left"
+    return 1
+  fi
+  # Job control gives the cell its own group, so what it leaves running can be ended without knowing what that is.
+  set -m
+  (one_cell "$name") &
+  CELL_PID=$!
+  set +m
+  while [ $(($(date +%s) - began)) -lt "$CELL_LIMIT" ]; do
+    if ! kill -0 "$CELL_PID" 2>/dev/null; then
+      wait "$CELL_PID"
+      rc=$?
+      break
+    fi
+    sleep 1
+  done
+  cell_kill
+  if [ "$rc" != 0 ]; then
+    log "$name ended early ($rc)"
+    # What the client had written is still in its Pod, and nothing reads it once the cluster is gone.
+    timeout 30 kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "touch /work/$name/stop; cat /work/$name/worker.*" \
+      >"$OUT/cells/$name/client-partial.jsonl" 2>>"$LOG" || log "could not keep the client's partial record of $name"
+  fi
+  reopen_node || log "could not open $(cat "$OUT/closed-node") again"
+  [ "$TARGET" = kind ] || note_volumes
+  # Sealed at once, so a later cell or a stop cannot change what this one left without it showing.
+  sums=$(cd "$OUT/cells/$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) || log "could not seal $name"
+  printf '%s\n' "$sums" >"$OUT/cells/$name/SHA256SUMS"
+  printf '%s\t%s\t%s\t%s\n' "$name" "$began" "$(date +%s)" "$rc" >>"$OUT/cells.tsv"
+  [ "$rc" = 0 ]
 }
 
 step "m1. Redis, the metered replicas, and the control API pointed at each of them"
@@ -229,8 +355,8 @@ until_true "the single gateway to stop" 120 all_ready 0 || die "the single gatew
 SINGLE_STOPPED=$(date -u +%Y-%m-%dT%H:%M:%SZ -d '+1 second')
 run k -n "$NS" delete service gateway-usage "$READ_SVC" || die "delete the single gateway's usage Services"
 kubectl kustomize config/gateway-ha-metered >"$WORK/metered.yaml" 2>>"$LOG" || die "render the metered profile"
-sed -i "s#image: pinned-on-deploy-branch\\.invalid/gpu-platform-gateway@.*#image: gateway:$TAG#" "$WORK/metered.yaml"
-grep -q "image: gateway:$TAG\$" "$WORK/metered.yaml" || die "name the built gateway image"
+sed -i "s#image: pinned-on-deploy-branch\\.invalid/gpu-platform-gateway@.*#image: $GATEWAY_IMAGE#" "$WORK/metered.yaml"
+grep -qF "image: $GATEWAY_IMAGE" "$WORK/metered.yaml" || die "name the built gateway image"
 run k apply --server-side --force-conflicts -f "$WORK/metered.yaml" || die "metered profile"
 until_true "three replicas" 300 all_ready 3 || {
   # die records the single gateway's log, which is gone by now.
@@ -245,17 +371,27 @@ api POST /api/v1/usage/sources/gateway/retire "{\"stoppedAt\":\"$SINGLE_STOPPED\
 TO_S=$(date +%s)
 until_true "each replica to be read once" 120 caught_up || die "the control API did not read every replica"
 until_true "the metered gateway to serve" 60 chat || die "the metered gateway does not serve"
+if [ "$TARGET" != kind ]; then
+  note_volumes
+  # What the cells may say about a move depends on where the volumes can go, so it is part of the record.
+  { k get nodes -o json && k get pv -o json; } 2>>"$LOG" | jq -s '{
+    nodes: [.[0].items[] | {name: .metadata.name, zone: .metadata.labels["topology.kubernetes.io/zone"], type: .metadata.labels["node.kubernetes.io/instance-type"]}],
+    volumes: [.[1].items[] | {volume: .metadata.name, claim: .spec.claimRef.name,
+      zones: [.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]? | select(.key | endswith("zone")) | .values[]]}]}' >"$OUT/placement.json" ||
+    die "record where the volumes are"
+fi
+METER_LIMITS=$(python3 -B hack/meter-replicas/score.py --limits --target "$([ "$TARGET" = kind ] && echo kind || echo eks)") || die "read the cells' limits"
+trap 'cell_kill; reopen_node; cleanup' EXIT
 
 step "m2. the cells: $METER_CELLS"
 mkdir -p "$OUT/cells"
 for cell in $METER_CELLS; do
   # What a broken cell left is still scored, and the cells after it would run on a stack nobody vouches for.
-  one_cell "$cell" || { log "$cell ended early, so no further cell runs"; break; }
+  bounded_cell "$cell" || { log "no cell runs after $cell"; break; }
 done
-if [ -n "$LOAD_PID" ]; then
-  kill "$LOAD_PID" 2>/dev/null
-fi
 k -n "$NS" logs -l "$GW_SEL" --prefix --tail=200 >"$OUT/gateway.log" 2>&1
 k -n "$CNS" logs deploy/control-api --tail=400 >"$OUT/control-api.log" 2>&1
 k get pods,pvc -A -o wide >"$OUT/objects.txt" 2>&1
+k get pods -A -o json 2>>"$LOG" | jq -r '.items[] | .metadata as $m | .status.containerStatuses[]? | [$m.namespace, $m.name, .image, .imageID] | @tsv' >"$OUT/images.tsv" ||
+  log "could not record the images"
 log "record: $OUT"

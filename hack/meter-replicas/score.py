@@ -13,8 +13,14 @@ The rehearsal FAILs when a cell does, and PASSes only when every registered cell
 What the platform cannot account for is counted and explained beside each verdict, never folded into it: a request with
 no row anywhere, whose client got no answer or only a part of one.
 
-Usage: score.py DIR [--json OUT]   exit 0 PASS, 1 FAIL, 2 NO RESULT
-       score.py --cells            the registered cells for the runner, in order
+On EKS (--target eks) three more cells close the node of one replica, so its Pod has to come back on another one.
+Every cell there also needs each replica's node and volume and a bound on how far the runner's clock and the cluster's are
+apart, and four registered predictions are judged beside the cells.
+docs/superpowers/specs/2026-12-28-kind-studies-eks-registration.md says what would refute each of them.
+
+Usage: score.py DIR [--target kind|eks] [--json OUT]   exit 0 PASS, 1 FAIL, 2 NO RESULT
+       score.py --cells [--target kind|eks]            the registered cells for the runner, in order
+       score.py --limits [--target kind|eks]           each cell and the seconds it may take
 """
 
 import argparse
@@ -29,20 +35,40 @@ import sys
 # when the replica may or may not have closed its ledger in time, and the invoice only has to agree with what it did.
 # lost: rows that were recorded and never read are part of the cell.
 # last: the state the invoice must end in.
+# limit: the seconds after which the runner ends the cell.
+# On kind a cell took 74 to 138 s, and on EKS every call crosses a network and a volume has to be attached.
+MOVE = {"gap": "either", "lost": False, "last": "either", "api_down": False, "limit": 1020}
 CELLS = {
-    "steady": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": False},
-    "kill": {"gap": "needed", "lost": False, "last": "SETTLED", "api_down": False},
-    "replace": {"gap": "either", "lost": False, "last": "either", "api_down": False},
-    "volume-lost": {"gap": "needed", "lost": True, "last": "OPEN", "api_down": True},
-    "roll": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": True},
-    "scale-down": {"gap": "needed", "lost": True, "last": "SETTLED", "api_down": True},
-    "after": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": False},
+    "steady": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": False, "limit": 420},
+    "move-1": MOVE,
+    "move-2": MOVE,
+    "move-3": MOVE,
+    "kill": {"gap": "needed", "lost": False, "last": "SETTLED", "api_down": False, "limit": 660},
+    "replace": {"gap": "either", "lost": False, "last": "either", "api_down": False, "limit": 600},
+    "volume-lost": {"gap": "needed", "lost": True, "last": "OPEN", "api_down": True, "limit": 780},
+    "roll": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": True, "limit": 1200},
+    "scale-down": {"gap": "needed", "lost": True, "last": "SETTLED", "api_down": True, "limit": 780},
+    "after": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": False, "limit": 420},
 }
 GAP_KEY = {"volume-lost": "replaced:", "scale-down": "retired:"}
 MIN_COMPLETED = 100
 MIN_EACH_SIDE = 10
-# The client's clock is read in whole seconds, on the same host as every other clock here.
+# The client's clock is read in whole seconds.
+# On kind it is the same host's as every other clock here.
 CLOCK_S = 1.0
+# On EKS the runner's clock is not the cluster's, and a cell whose two clocks may be further apart than this is no result.
+MAX_OFFSET_S = 1.0
+# A guess made before any run on EKS: detaching and attaching a volume that was unmounted cleanly takes tens of seconds.
+MOVED_BACK_S = 120
+
+
+def moves(name):
+    return name.startswith("move-")
+
+
+def registered(target):
+    """The cells of one target, in order: kind has no volume that can follow a Pod to another node."""
+    return [name for name in CELLS if target == "eks" or not moves(name)]
 
 
 class NoResult(Exception):
@@ -115,16 +141,53 @@ def read_ledger(cell_dir, replica, begin, end):
     return head["ledgerId"], {r["entryId"]: r for r in rows if begin <= when(r["endedAt"]) < end}
 
 
-def by_name(state, what):
-    need(isinstance(state, list) and state and all(r.get("uid") and r.get("claim") for r in state), f"the replicas {what} the fault were not recorded")
+def by_name(state, what, target="kind"):
+    keys = ("uid", "claim", "node", "volume") if target == "eks" else ("uid", "claim")
+    need(isinstance(state, list) and state and all(r.get(k) for r in state for k in keys), f"the replicas {what} the fault were not recorded")
     return {r["name"]: r for r in state}
 
 
-def check_fault(name, fault, replicas):
+def check_clock(cell_dir):
+    """NO RESULT unless the runner's clock and the cluster's are shown to agree at both ends of the cell."""
+    clock = load(os.path.join(cell_dir, "clock.json"))
+    for end in ("open", "close"):
+        bounds = clock.get(end)
+        need(isinstance(bounds, list) and len(bounds) == 2 and all(number(b) for b in bounds) and bounds[0] <= bounds[1],
+             f"the clocks were not compared at the cell's {end}")
+        need(-MAX_OFFSET_S <= bounds[0] and bounds[1] <= MAX_OFFSET_S, f"the runner's clock may be {bounds} s from the cluster's")
+
+
+def move_times(cell_dir, before, after):
+    """How long a moved replica took, from the API server's and the kubelet's own times, which are in whole seconds.
+
+    The volume's steps have no such time, so they are the reader's, and the reader's delay is reported with them.
+    """
+    events = load_lines(os.path.join(cell_dir, "watch.ndjson"))
+    old = [e for e in events if e.get("kind") == "pod" and e.get("uid") == before["uid"]]
+    new = [e for e in events if e.get("kind") == "pod" and e.get("uid") == after["uid"]]
+    asked = next((when(e["deletion"]) - (e.get("grace") or 0) for e in old if e.get("deletion")), None)
+    need(asked is not None, "the reader did not see the old Pod's deletion")
+    ready = next((e for e in new if (e.get("ready") or [None])[0] == "True"), None)
+    need(ready is not None, "the reader did not see the new Pod ready")
+    need(ready.get("created") and ready.get("scheduled") and ready.get("started"), "the new Pod's own times are missing")
+    volumes = [e for e in events if e.get("kind") == "attachment" and e.get("volume") == after["volume"]]
+    gone = next((e["seen"] for e in volumes if e["type"] == "DELETED" and e["node"] == before["node"]), None)
+    there = next((e["seen"] for e in volumes if e.get("attached") and e["node"] == after["node"]), None)
+    need(gone is not None and there is not None, "the reader did not see the volume leave one node and reach the other")
+    times = {
+        "ready_s": when(ready["ready"][1]) - asked, "created_s": when(ready["created"]) - asked, "scheduled_s": when(ready["scheduled"]) - asked,
+        "started_s": when(ready["started"]) - asked, "detached_seen_s": round(gone - asked, 1), "attached_seen_s": round(there - asked, 1),
+        "reader_delay_s": round(ready["seen"] - when(ready["ready"][1]), 1),
+    }
+    need(times["ready_s"] >= times["started_s"] >= times["scheduled_s"] >= times["created_s"] >= 0, f"the new Pod's times are out of order: {times}")
+    return times
+
+
+def check_fault(name, fault, replicas, where="kind"):
     """NO RESULT unless the replicas before and after differ in the way the cell is about, and in no other."""
     begin, end = fault.get("begin"), fault.get("end")
     need(number(begin) and number(end) and begin < end, "the fault did not complete")
-    before, after = by_name(fault.get("before"), "before"), by_name(fault.get("after"), "after")
+    before, after = by_name(fault.get("before"), "before", where), by_name(fault.get("after"), "after", where)
     target = fault.get("target")
     need(set(after) == set(replicas), "the replicas after the fault are not the ones the window ended with")
     if name == "scale-down":
@@ -142,9 +205,12 @@ def check_fault(name, fault, replicas):
             need(same(r, "uid", "claim") and after[r]["restarts"] > before[r]["restarts"], f"{r} was not killed in place")
         elif name in ("replace", "roll"):
             need(not same(r, "uid") and same(r, "claim"), f"{r} is not a new Pod on its old volume")
+        elif moves(name):
+            need(not same(r, "uid") and same(r, "claim", "volume"), f"{r} is not a new Pod on its old volume")
+            need(before[r]["node"] == fault.get("closed") and not same(r, "node"), f"{r} did not leave the node that was closed")
         elif name == "volume-lost":
             need(not same(r, "uid") and not same(r, "claim"), f"{r} did not lose its volume")
-    if name in ("kill", "replace", "volume-lost", "scale-down"):
+    if name in ("kill", "replace", "volume-lost", "scale-down") or moves(name):
         need(target in before, "no replica was named as the target")
     if CELLS[name]["api_down"]:
         need(number(fault.get("down_at")) and number(fault.get("up_at")) and fault["down_at"] < begin and end <= fault["up_at"],
@@ -153,13 +219,22 @@ def check_fault(name, fault, replicas):
     return begin, end, target
 
 
-def score_cell(cell_dir, name):
+def score_cell(cell_dir, name, where="kind"):
     """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict."""
     want = CELLS[name]
-    rep, fault = load(os.path.join(cell_dir, "rep.json")), load(os.path.join(cell_dir, "fault.json"))
+    slack = CLOCK_S + (MAX_OFFSET_S if where == "eks" else 0)
+    fault = load(os.path.join(cell_dir, "fault.json"))
+    if moves(name) and fault.get("returned") is False:
+        # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
+        # It counts only when the other node was open and Ready to take the Pod.
+        need(fault.get("other_ready") is True and number(fault.get("waited_s")), "no other node was shown ready to take the replica")
+        return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
+    rep = load(os.path.join(cell_dir, "rep.json"))
     need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
+    if where == "eks":
+        check_clock(cell_dir)
     lo, hi = when(rep["from"]), when(rep["to"])
-    begin, end, target = check_fault(name, fault, rep["replicas"])
+    begin, end, target = check_fault(name, fault, rep["replicas"], where)
     client = read_client(os.path.join(cell_dir, "client.jsonl"), rep["prefix"], rep["workers"])
     done = {rid: r for rid, r in client.items() if whole(r)}
     need(len(done) >= MIN_COMPLETED, f"only {len(done)} requests completed")
@@ -201,12 +276,12 @@ def score_cell(cell_dir, name):
     check(all(g.get("to") for g in gaps), "a gap has no end although its replica was read or retired since")
     spans = [(when(g["from"]), when(g["to"]) if g.get("to") else math.inf) for g in gaps]
     if want["gap"] == "needed" and gaps:
-        check(any(a <= begin + CLOCK_S and b >= begin for a, b in spans), "no gap covers the time of the fault")
+        check(any(a <= begin + slack and b >= begin - (slack - CLOCK_S) for a, b in spans), "no gap covers the time of the fault")
         if name in GAP_KEY:
             check(any(g["key"].startswith(GAP_KEY[name]) for g in gaps), f"no gap says {GAP_KEY[name].rstrip(':')}")
 
     def in_a_gap(r):
-        return any(r["end"] >= a - CLOCK_S and r["start"] <= b + CLOCK_S for a, b in spans)
+        return any(r["end"] >= a - slack and r["start"] <= b + slack for a, b in spans)
 
     # Each request the client saw completed is one row and one line, with the client's own token counts.
     rows_of = collections.defaultdict(list)
@@ -286,36 +361,72 @@ def score_cell(cell_dir, name):
             "answered with an error and no row": refused,
         },
         "recorded_though_the_client_got_no_whole_answer": sum(1 for rid in client if rid not in done and rows_of.get(rid)),
+        "not_billed_once": len(wrong),
     }
+    if moves(name):
+        notes["came_back"] = True
+        by = {part: {r["name"]: r for r in fault[part]} for part in ("before", "after")}
+        # Apart from the verdict, because an invoice is right or wrong whether or not the reader saw the volume move.
+        try:
+            notes["times"] = move_times(cell_dir, by["before"][target], by["after"][target])
+        except (NoResult, KeyError, TypeError, IndexError) as e:
+            notes["times_no_result"] = f"{type(e).__name__}: {e}"
     return fails, notes
 
 
-def score(root):
+def predictions(cells):
+    """The four registered statements about EKS: each holds, is refuted, or has no result."""
+    def judge(what, parts):
+        # One counterexample refutes a statement about every cell, and a missing cell can only take away a "holds".
+        return {"says": what, "is": "refuted" if False in parts else "no result" if None in parts else "holds"}
+
+    moved = [c for name, c in cells.items() if moves(name)]
+    back = [False if c.get("came_back") is False else c["times"]["ready_s"] <= MOVED_BACK_S if "times" in c else None for c in moved]
+    billed = [c["not_billed_once"] == 0 if "not_billed_once" in c else None for c in cells.values()]
+    again = [{"PASS": True, "FAIL": False}.get(c["verdict"]) for name, c in cells.items() if not moves(name)]
+    return [
+        judge("a replaced replica gets its ledger volume back on another node", [c.get("came_back") for c in moved]),
+        judge(f"it is ready within {MOVED_BACK_S} s of the deletion each time", back),
+        judge("every completed request whose row was not lost on purpose is on exactly one invoice", billed),
+        judge("the seven cells of the kind run end as they did on kind", again),
+    ]
+
+
+def score(root, target="kind"):
     verdicts = {}
-    for name in CELLS:
+    for name in registered(target):
         try:
-            fails, notes = score_cell(os.path.join(root, "cells", name), name)
+            fails, notes = score_cell(os.path.join(root, "cells", name), name, target)
             verdicts[name] = {"verdict": "FAIL" if fails else "PASS", "why": fails, **notes}
         except NoResult as e:
             verdicts[name] = {"verdict": "NO RESULT", "why": [str(e)]}
         except (KeyError, TypeError, AttributeError, IndexError) as e:
             verdicts[name] = {"verdict": "NO RESULT", "why": [f"the evidence has another shape: {type(e).__name__} {e}"]}
     got = {v["verdict"] for v in verdicts.values()}
-    return {"verdict": "FAIL" if "FAIL" in got else "NO RESULT" if "NO RESULT" in got else "PASS", "cells": verdicts}
+    out = {"verdict": "FAIL" if "FAIL" in got else "NO RESULT" if "NO RESULT" in got else "PASS", "cells": verdicts}
+    if target == "eks":
+        out["predictions"] = predictions(verdicts)
+    return out
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("dir", nargs="?")
     p.add_argument("--json")
+    p.add_argument("--target", choices=("kind", "eks"), default="kind")
     p.add_argument("--cells", action="store_true")
+    p.add_argument("--limits", action="store_true")
     a = p.parse_args()
     if a.cells:
-        print(" ".join(CELLS))
+        print(" ".join(registered(a.target)))
+        return 0
+    if a.limits:
+        for name in registered(a.target):
+            print(name, CELLS[name]["limit"])
         return 0
     if not a.dir:
         p.error("name the run's directory")
-    out = score(a.dir)
+    out = score(a.dir, a.target)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=1, sort_keys=True)
@@ -327,6 +438,12 @@ def main():
             for what, n in v["unaccounted"].items():
                 if n:
                     print(f"            unaccounted: {n} {what}")
+        if "times" in v:
+            print("            " + ", ".join(f"{k} {t:g}" for k, t in v["times"].items()))
+        if "times_no_result" in v:
+            print(f"            its times are NO RESULT: {v['times_no_result']}")
+    for i, said in enumerate(out.get("predictions", []), 1):
+        print(f"prediction {i}: {said['is']}: {said['says']}")
     print(out["verdict"])
     return {"PASS": 0, "FAIL": 1, "NO RESULT": 2}[out["verdict"]]
 

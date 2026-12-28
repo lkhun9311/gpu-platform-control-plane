@@ -33,7 +33,8 @@ class Cell:
         want = score.CELLS[name]
         n = 2 if name in ("scale-down", "after") else 3
         self.name, self.replicas = name, [f"gateway-{i}" for i in range(n)]
-        self.target = {"kill": "gateway-1", "replace": "gateway-1", "volume-lost": "gateway-2", "scale-down": "gateway-2"}.get(name)
+        self.where = "kind"
+        self.target = "gateway-1" if score.moves(name) else {"kill": "gateway-1", "replace": "gateway-1", "volume-lost": "gateway-2", "scale-down": "gateway-2"}.get(name)
         self.rep = {"cell": name, "from": iso(T0), "to": iso(TO), "prefix": "p", "replicas": self.replicas, "workers": 2}
         names = sorted({*self.replicas, *([self.target] if self.target else [])})
         before = [{"name": r, "uid": f"u-{r}", "claim": f"c-{r}", "restarts": 0, "ready": True} for r in names]
@@ -41,7 +42,7 @@ class Cell:
         for r in after:
             if r["name"] == self.target and name == "kill":
                 r["restarts"] = 1
-            if name == "roll" or (r["name"] == self.target and name in ("replace", "volume-lost")):
+            if name == "roll" or (r["name"] == self.target and name in ("replace", "volume-lost")) or (r["name"] == self.target and score.moves(name)):
                 r["uid"] += "-new"
             if r["name"] == self.target and name == "volume-lost":
                 r["claim"] += "-new"
@@ -138,10 +139,10 @@ class Score(unittest.TestCase):
 
     def test_every_registered_cell_passes_on_whole_evidence(self):
         with tempfile.TemporaryDirectory() as root:
-            for name in score.CELLS:
+            for name in score.registered("kind"):
                 Cell(name).save(root)
             out = score.score(root)
-        self.assertEqual({n: v["why"] for n, v in out["cells"].items()}, {n: [] for n in score.CELLS})
+        self.assertEqual({n: v["why"] for n, v in out["cells"].items()}, {n: [] for n in score.registered("kind")})
         self.assertEqual(out["verdict"], "PASS")
         cut = "cut when the process died, before the gateway could record them"
         self.assertEqual(out["cells"]["kill"]["unaccounted"][cut], 1)
@@ -431,15 +432,179 @@ class Score(unittest.TestCase):
         run = [sys.executable, "-I", "-B", os.path.join(HERE, "score.py")]
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(subprocess.run([*run, root], capture_output=True).returncode, 2)
-            for name in score.CELLS:
+            for name in score.registered("kind"):
                 Cell(name).save(root)
             self.assertEqual(subprocess.run([*run, root], capture_output=True).returncode, 0)
         listed = subprocess.run([*run, "--cells"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(listed, ["steady", "kill", "replace", "volume-lost", "roll", "scale-down", "after"])
+        listed = subprocess.run([*run, "--cells", "--target", "eks"], capture_output=True, text=True).stdout.split()
         self.assertEqual(listed, list(score.CELLS))
         with open(os.path.join(HERE, "cells.sh"), encoding="utf-8") as f:
             runner = f.read()
         for name in listed:
             self.assertIn(f"fault_{name.replace('-', '_')}() {{", runner)
+
+
+def on_eks(name):
+    """The same cell as its EKS runner leaves it: nodes, volumes, the two clocks and, for a move, the reader's record."""
+    c = Cell(name)
+    c.where = "eks"
+    for part in ("before", "after"):
+        for r in c.fault[part]:
+            r |= {"node": "n1", "volume": "v-" + r["claim"]}
+    c.clock = {"open": [-0.2, 0.1], "close": [-0.1, 0.3]}
+    c.watch = []
+    if score.moves(name):
+        new = next(r for r in c.fault["after"] if r["name"] == "gateway-1")
+        new["node"] = "n2"
+        c.fault |= {"closed": "n1", "returned": True}
+        pod = {"kind": "pod", "type": "MODIFIED", "name": "gateway-1", "deletion": None, "grace": None}
+        volume = {"kind": "attachment", "volume": new["volume"]}
+        c.watch = [
+            {"seen": BEGIN + 0.4, **pod, "uid": "u-gateway-1", "deletion": iso(BEGIN + 1), "grace": 1},
+            {"seen": BEGIN + 6.5, **volume, "type": "DELETED", "node": "n1", "attached": True},
+            {"seen": BEGIN + 9.0, **volume, "type": "MODIFIED", "node": "n2", "attached": True},
+            {"seen": BEGIN + 18.9, **pod, "uid": "u-gateway-1-new", "created": iso(BEGIN + 2), "scheduled": iso(BEGIN + 3), "started": iso(BEGIN + 15),
+             "ready": ["True", iso(BEGIN + 18)]},
+        ]
+    return c
+
+
+class Eks(unittest.TestCase):
+    def judge(self, c):
+        with tempfile.TemporaryDirectory() as root:
+            c.save(root)
+            d = os.path.join(root, "cells", c.name)
+            if c.clock is not None:
+                Cell.write(d, "clock.json", json.dumps(c.clock))
+            Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
+            return score.score(root, "eks")["cells"][c.name]
+
+    def test_every_cell_passes_on_whole_evidence_and_a_move_says_how_long_it_took(self):
+        for name in score.CELLS:
+            with self.subTest(name):
+                got = self.judge(on_eks(name))
+                self.assertEqual((got["verdict"], got["why"]), ("PASS", []))
+        got = self.judge(on_eks("move-2"))
+        self.assertEqual(got["times"], {"ready_s": 18, "created_s": 2, "scheduled_s": 3, "started_s": 15, "detached_seen_s": 6.5, "attached_seen_s": 9.0, "reader_delay_s": 0.9})
+
+    def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
+        c = on_eks("move-1")
+        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "returned": False, "waited_s": 600, "other_ready": True}
+        got = self.judge(c)
+        self.assertEqual((got["verdict"], got["came_back"]), ("FAIL", False))
+        self.assertIn("within 600 s", got["why"][0])
+        c.fault["other_ready"] = False
+        self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
+
+    def test_a_replica_that_did_not_move_or_came_with_another_volume_is_no_result(self):
+        for change, want in (({"node": "n1"}, "did not leave the node"), ({"volume": "other"}, "not a new Pod on its old volume"),
+                             ({"node": None}, "not recorded")):
+            with self.subTest(want):
+                c = on_eks("move-1")
+                next(r for r in c.fault["after"] if r["name"] == "gateway-1").update(change)
+                got = self.judge(c)
+                self.assertEqual(got["verdict"], "NO RESULT")
+                self.assertIn(want, got["why"][0])
+
+    def test_clocks_that_may_be_apart_or_were_not_compared_are_no_result(self):
+        for clock, want in ((None, "clock.json"), ({"open": [0, 0.1]}, "at the cell's close"), ({"open": [-0.1, 1.2], "close": [0, 0]}, "s from the cluster's"),
+                            ({"open": [-1.2, 0.1], "close": [0, 0]}, "s from the cluster's")):
+            with self.subTest(want):
+                c = on_eks("steady")
+                c.clock = clock
+                got = self.judge(c)
+                self.assertEqual(got["verdict"], "NO RESULT")
+                self.assertIn(want, got["why"][0])
+
+    def test_a_reader_that_missed_a_step_takes_away_the_time_and_not_the_verdict(self):
+        for i in range(4):
+            with self.subTest(i):
+                c = on_eks("move-1")
+                del c.watch[i]
+                got = self.judge(c)
+                self.assertEqual(got["verdict"], "PASS")
+                self.assertNotIn("times", got)
+                self.assertIn("did not see", got["times_no_result"])
+        c = on_eks("move-1")
+        c.watch[3]["started"] = iso(BEGIN + 1)
+        self.assertIn("out of order", self.judge(c)["times_no_result"])
+
+    def test_the_predictions_hold_fall_or_have_no_result(self):
+        def said(change=None, without=()):
+            with tempfile.TemporaryDirectory() as root:
+                for name in score.CELLS:
+                    if name in without:
+                        continue
+                    c = on_eks(name)
+                    if change:
+                        change(c)
+                    c.save(root)
+                    d = os.path.join(root, "cells", name)
+                    Cell.write(d, "clock.json", json.dumps(c.clock))
+                    Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
+                return [p["is"] for p in score.score(root, "eks")["predictions"]]
+
+        def slow(c):
+            if c.name == "move-3":
+                c.watch[3]["ready"][1] = iso(BEGIN + 121)
+
+        def unbilled(c):
+            if c.name == "move-3":
+                c.last["lines"].pop()
+
+        def broken(c):
+            if c.name == "roll":
+                c.last["invoice"] |= {"status": "OPEN", "final": False}
+
+        self.assertEqual(said(), ["holds"] * 4)
+        self.assertEqual(said(slow), ["holds", "refuted", "holds", "holds"])
+        self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
+        self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])
+        self.assertEqual(said(without=("move-2",)), ["no result", "no result", "no result", "holds"])
+        self.assertEqual(said(slow, without=("move-2",))[1], "refuted")
+
+
+class Readers(unittest.TestCase):
+    def test_the_clock_bounds_hold_the_offset_however_slow_the_answer_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            Cell.write(d, "psql", "import sys, time\nfor line in sys.stdin:\n    if 'epoch' in line:\n        time.sleep(0.05)\n        print(time.time() + 5)\n        time.sleep(0.05)\n"
+                       "    else:\n        print(1)\n    sys.stdout.flush()\n")
+            run = [sys.executable, "-I", "-B", os.path.join(HERE, "clock.py"), sys.executable]
+            low, high = json.loads(subprocess.run([*run, os.path.join(d, "psql")], capture_output=True, text=True, timeout=30).stdout)
+            self.assertLessEqual(low, 5)
+            self.assertGreaterEqual(high, 5)
+            self.assertLess(high - low, 1)
+            # A database that does not answer gives no bounds rather than zero.
+            gone = subprocess.run([*run, "-c", "pass"], capture_output=True, text=True, timeout=30)
+            self.assertEqual((gone.returncode, gone.stdout), (1, ""))
+
+    def test_the_watch_keeps_each_change_with_both_times_and_says_when_it_was_cut(self):
+        pod = {"type": "MODIFIED", "object": {"metadata": {"name": "gateway-1", "uid": "u", "creationTimestamp": "t0", "deletionTimestamp": "t9", "deletionGracePeriodSeconds": 1},
+               "spec": {"nodeName": "n1"}, "status": {"conditions": [{"type": "PodScheduled", "status": "True", "lastTransitionTime": "t1"}, {"type": "Ready", "status": "True", "lastTransitionTime": "t3"}],
+                                                      "containerStatuses": [{"state": {"running": {"startedAt": "t2"}}}]}}}
+        held = {"type": "ADDED", "object": {"metadata": {"name": "a", "creationTimestamp": "t0"}, "spec": {"nodeName": "n1", "source": {"persistentVolumeName": "pv"}}, "status": {"attached": True}}}
+        with tempfile.TemporaryDirectory() as d:
+            # The Pods' watch ends after one line, and the volumes' stays open.
+            Cell.write(d, "kubectl", f"import json, sys, time\npath = sys.argv[-1]\nopen({os.path.join(d, 'asked')!r}, 'a').write(path + '\\n')\n"
+                       f"print(json.dumps({pod!r} if '/pods?' in path else {held!r}), flush=True)\ntime.sleep(0 if '/pods?' in path else 60)\n")
+            out = os.path.join(d, "watch.ndjson")
+            p = subprocess.Popen([sys.executable, "-I", "-B", os.path.join(HERE, "watch.py"), out, "ns", "a=b,c=d", sys.executable, os.path.join(d, "kubectl")])
+            time.sleep(1.5)
+            p.terminate()
+            self.assertEqual(p.wait(timeout=10), 0)
+            with open(out, encoding="utf-8") as f:
+                lines = [json.loads(line) for line in f]
+            with open(os.path.join(d, "asked"), encoding="utf-8") as f:
+                asked = f.read()
+        kinds = {line["kind"] for line in lines}
+        self.assertEqual(kinds, {"pod", "attachment", "gap"})
+        seen = next(line for line in lines if line["kind"] == "pod")
+        self.assertAlmostEqual(seen.pop("seen"), time.time(), delta=30)
+        self.assertEqual(seen, {"kind": "pod", "type": "MODIFIED", "name": "gateway-1", "uid": "u", "node": "n1", "created": "t0", "deletion": "t9", "grace": 1,
+                                "scheduled": "t1", "started": "t2", "ready": ["True", "t3"]})
+        self.assertEqual([line["volume"] for line in lines if line["kind"] == "attachment"], ["pv"])
+        self.assertIn("/api/v1/namespaces/ns/pods?watch=1&timeoutSeconds=3600&labelSelector=a%3Db%2Cc%3Dd", asked)
 
 
 class Engine(http.server.BaseHTTPRequestHandler):
