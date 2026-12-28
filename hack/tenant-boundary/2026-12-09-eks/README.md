@@ -1,7 +1,7 @@
 # Tenant boundary on EKS, registration, 2026-12-09
 
-**Status: registered, not run.**
-Nothing in this directory is a result.
+**Status: run once, on 2026-12-11, and judged FAIL with 88 of 92 records as expected.**
+The result is in [runs/20261211T035818Z](runs/20261211T035818Z/README.md); this page is the registration and is not changed by it.
 It says, before the session, what a run of the suite on EKS may claim, what it may not, and when it is void.
 The owner approved one CPU-only session at about $2–3; this page is not that approval and does not start it.
 

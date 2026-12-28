@@ -36,6 +36,7 @@ SUITES=(
   hack/model-release
   hack/ray-elastic
   hack/serving-failover
+  hack/silent-node
   hack/wrong-answers
   hack/meter-replicas
 )

@@ -74,11 +74,13 @@ type engineRollout struct {
 	block *capacityBlock
 	// createRefusal is why a new engine cannot be made, when that is not a quota, such as an admission webhook's words.
 	createRefusal string
+	// silent is what it shows of engines on nodes that are not Ready.
+	silent silentEngines
 }
 
 // observeRollout reads the engines of infd's Deployment before it is synced, or returns nil when infd renders no engine.
 // The Pods are read around the cache, because the operator keeps no Pod informer.
-// A Deployment that has converged is not looked into, so a steady engine costs no extra read.
+// A Deployment that has converged is not looked into, so a steady engine costs no extra read, unless its status still says that an engine waits for its node.
 func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd *platformv1.InferenceDeployment) (*engineRollout, error) {
 	if infd.Spec.Engine == nil {
 		return nil, nil
@@ -94,7 +96,7 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	if !metav1.IsControlledBy(&dep, infd) {
 		return ro, nil
 	}
-	if phase, _ := computeInfDPhase(infd, &dep); phase == infdPhaseReady {
+	if phase, _ := computeInfDPhase(infd, &dep); phase == infdPhaseReady && !waitsOnSilentNode(infd) {
 		ro.holding = dep.Status.Replicas > 0
 		return ro, nil
 	}
@@ -118,6 +120,7 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 	if err := r.apiReader().List(ctx, &pods, inUse...); err != nil {
 		return nil, fmt.Errorf("list the engine pods of %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
+	var engines []corev1.Pod
 	for i := range pods.Items {
 		p := pods.Items[i]
 		owner := metav1.GetControllerOf(&p)
@@ -125,6 +128,9 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 			continue
 		}
 		isFresh, ours := current[owner.UID]
+		if ours {
+			engines = append(engines, p)
+		}
 		switch {
 		case !ours:
 		case !isFresh:
@@ -132,6 +138,10 @@ func (r *InferenceDeploymentReconciler) observeRollout(ctx context.Context, infd
 		case p.DeletionTimestamp == nil:
 			ro.fresh = append(ro.fresh, p)
 		}
+	}
+	var err error
+	if ro.silent, err = r.findSilentEngines(ctx, infd, engines); err != nil {
+		return nil, err
 	}
 	ro.block = refusedPlace(making, ro.fresh, ro.at)
 	if c := createFailure(making); c != nil && !isQuotaRefusal(c) {
@@ -427,4 +437,206 @@ func setCapacityStatus(st *platformv1.InferenceDeploymentStatus, infd *platformv
 		return
 	}
 	meta.SetStatusCondition(&st.Conditions, c)
+}
+
+// docs/superpowers/specs/2026-12-28-silent-node-design.md says why Kubernetes moves the engine and this only sets the wait and reports it.
+
+const (
+	// Reasons of the EngineOnSilentNode condition.
+	silentReasonWaiting        = "WaitingForNode"
+	silentReasonNotStarted     = "EvictionNotStarted"
+	silentReasonMoved          = "EngineMoved"
+	silentReasonNothingWaiting = "NothingWaiting"
+
+	// deletionByTaintManager is the reason Kubernetes writes into a Pod's DisruptionTarget condition when it deletes the Pod for a NoExecute taint.
+	deletionByTaintManager = "DeletionByTaintManager"
+)
+
+// silentEngines is what the cluster shows of engines on nodes that are not Ready.
+type silentEngines struct {
+	// waiting and moved hold one sentence for each engine.
+	waiting, moved []string
+	// held is true while a waiting engine's node has no eviction taint, so that its wait has not begun.
+	held bool
+}
+
+// waitsOnSilentNode reports whether the last status says that an engine is waiting, which has to be looked at again even once every engine is Ready.
+func waitsOnSilentNode(infd *platformv1.InferenceDeployment) bool {
+	return meta.IsStatusConditionTrue(infd.Status.Conditions, platformv1.ConditionEngineOnSilentNode)
+}
+
+// namedAsWaiting reports whether that status names this engine, because another replica's wait says nothing about it.
+func namedAsWaiting(infd *platformv1.InferenceDeployment, engine string) bool {
+	c := meta.FindStatusCondition(infd.Status.Conditions, platformv1.ConditionEngineOnSilentNode)
+	return c != nil && c.Status == metav1.ConditionTrue && strings.Contains(c.Message, "engine "+engine+" ")
+}
+
+// otherEviction reports whether the node carries a taint, other than the two for a silent node, that evicts this Pod as well.
+// Which of them the Pod was deleted for is then unknown.
+func otherEviction(ctx context.Context, p *corev1.Pod, node *corev1.Node) bool {
+	for i := range node.Spec.Taints {
+		t := &node.Spec.Taints[i]
+		if t.Effect != corev1.TaintEffectNoExecute || t.Key == corev1.TaintNodeUnreachable || t.Key == corev1.TaintNodeNotReady {
+			continue
+		}
+		if _, ends := taintWait(ctx, p, t); ends {
+			return true
+		}
+	}
+	return false
+}
+
+// findSilentEngines looks up the node of each engine.
+// An engine counts as moved only when Kubernetes itself recorded that it deleted the Pod for a taint, because a terminating Pod may also have been deleted by a rollout or a person.
+func (r *InferenceDeploymentReconciler) findSilentEngines(ctx context.Context, infd *platformv1.InferenceDeployment, engines []corev1.Pod) (silentEngines, error) {
+	found := silentEngines{}
+	slices.SortFunc(engines, func(a, b corev1.Pod) int { return strings.Compare(a.Name, b.Name) })
+	for i := range engines {
+		p := &engines[i]
+		if p.Spec.NodeName == "" {
+			continue
+		}
+		var node corev1.Node
+		if err := r.Get(ctx, types.NamespacedName{Name: p.Spec.NodeName}, &node); apierrors.IsNotFound(err) {
+			continue
+		} else if err != nil {
+			return found, fmt.Errorf("get node %s of engine %s: %w", p.Spec.NodeName, p.Name, err)
+		}
+		silent, taint := !isNodeReady(&node), evictionTaint(&node)
+		evicted := podCondition(p, corev1.DisruptionTarget)
+		switch {
+		case p.DeletionTimestamp != nil && evicted != nil && evicted.Status == corev1.ConditionTrue && evicted.Reason == deletionByTaintManager:
+			// The Pod does not record which taint it was deleted for.
+			// A node that is Ready again no longer shows it either, so there only an engine that the last status named is called moved.
+			if (silent || namedAsWaiting(infd, p.Name)) && !otherEviction(ctx, p, &node) {
+				found.moved = append(found.moved, movedSentence(ctx, p, &node, taint, evicted.LastTransitionTime))
+			}
+		case p.DeletionTimestamp != nil || !silent:
+		case taint == nil:
+			found.held = true
+			found.waiting = append(found.waiting, fmt.Sprintf(
+				"engine %s stays: %s, and Kubernetes has not marked node %s for eviction, so the engine's wait has not begun", p.Name, nodeState(&node), node.Name))
+		default:
+			found.waiting = append(found.waiting, waitingSentence(ctx, p, &node, taint))
+		}
+	}
+	if found.held {
+		count, err := r.countNotReady(ctx)
+		if err != nil {
+			return found, err
+		}
+		found.waiting = append(found.waiting, count)
+	}
+	return found, nil
+}
+
+// evictionTaint is the taint that starts the engines' wait, or nil while the node has none.
+func evictionTaint(node *corev1.Node) *corev1.Taint {
+	for i := range node.Spec.Taints {
+		if t := &node.Spec.Taints[i]; t.Effect == corev1.TaintEffectNoExecute && (t.Key == corev1.TaintNodeUnreachable || t.Key == corev1.TaintNodeNotReady) {
+			return t
+		}
+	}
+	return nil
+}
+
+// nodeState says what the node's Ready condition says and no more: a node that is off, frozen or cut off looks the same from here.
+func nodeState(node *corev1.Node) string {
+	for i := range node.Status.Conditions {
+		if c := &node.Status.Conditions[i]; c.Type == corev1.NodeReady {
+			since := c.LastTransitionTime.UTC().Format(time.RFC3339)
+			if c.Status == corev1.ConditionFalse {
+				return fmt.Sprintf("node %s reports that it is not Ready, since %s", node.Name, since)
+			}
+			return fmt.Sprintf("node %s has not answered, which Kubernetes recorded at %s", node.Name, since)
+		}
+	}
+	return fmt.Sprintf("node %s has not reported whether it is Ready", node.Name)
+}
+
+// taintWait is the wait the Pod itself carries for the taint, whoever set it, and false when it has no end.
+func taintWait(ctx context.Context, p *corev1.Pod, taint *corev1.Taint) (time.Duration, bool) {
+	least, bounded, tolerated := int64(0), false, false
+	for i := range p.Spec.Tolerations {
+		t := &p.Spec.Tolerations[i]
+		if !t.ToleratesTaint(logf.FromContext(ctx), taint, false) {
+			continue
+		}
+		tolerated = true
+		if s := t.TolerationSeconds; s != nil && (!bounded || *s < least) {
+			least, bounded = *s, true
+		}
+	}
+	return time.Duration(max(least, 0)) * time.Second, bounded || !tolerated
+}
+
+func waitingSentence(ctx context.Context, p *corev1.Pod, node *corev1.Node, taint *corev1.Taint) string {
+	wait, ends := taintWait(ctx, p, taint)
+	switch {
+	case !ends:
+		return fmt.Sprintf("engine %s stays however long it takes: %s", p.Name, nodeState(node))
+	case taint.TimeAdded == nil:
+		return fmt.Sprintf("engine %s waits %.0f s for its node: %s", p.Name, wait.Seconds(), nodeState(node))
+	}
+	return fmt.Sprintf("engine %s waits %.0f s for its node, until %s: %s", p.Name, wait.Seconds(),
+		taint.TimeAdded.Add(wait).UTC().Format(time.RFC3339), nodeState(node))
+}
+
+func movedSentence(ctx context.Context, p *corev1.Pod, node *corev1.Node, taint *corev1.Taint, at metav1.Time) string {
+	s := fmt.Sprintf("Kubernetes deleted engine %s at %s, because node %s was marked for eviction", p.Name, at.UTC().Format(time.RFC3339), node.Name)
+	if taint == nil {
+		return s + " and the engine's wait was over; the node has no such mark now"
+	}
+	if wait, ends := taintWait(ctx, p, taint); ends {
+		s += fmt.Sprintf(" and the engine's wait of %.0f s was over", wait.Seconds())
+	}
+	return s + ": " + nodeState(node)
+}
+
+// countNotReady puts the number beside a wait that has not begun, because Kubernetes holds evictions back by the share of a zone's nodes that are not Ready.
+func (r *InferenceDeploymentReconciler) countNotReady(ctx context.Context) (string, error) {
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes); err != nil {
+		return "", fmt.Errorf("list nodes that are not Ready: %w", err)
+	}
+	down := 0
+	for i := range nodes.Items {
+		if !isNodeReady(&nodes.Items[i]) {
+			down++
+		}
+	}
+	return fmt.Sprintf("%d of %d nodes are not Ready, and Kubernetes holds evictions back while a large share of a zone is not", down, len(nodes.Items)), nil
+}
+
+// setSilentNodeStatus writes the EngineOnSilentNode condition.
+// An object whose engines were never on such a node gets none, and a move stays on record until an engine waits again.
+// It returns when to look again, because a node that answers may leave every count of the Deployment as it is and so wake nobody.
+func setSilentNodeStatus(st *platformv1.InferenceDeploymentStatus, infd *platformv1.InferenceDeployment, ro *engineRollout, requeue time.Duration) time.Duration {
+	// Only a deployment without an engine has no rollout.
+	if ro == nil {
+		meta.RemoveStatusCondition(&st.Conditions, platformv1.ConditionEngineOnSilentNode)
+		return requeue
+	}
+	found := ro.silent
+	c := metav1.Condition{Type: platformv1.ConditionEngineOnSilentNode, Status: metav1.ConditionFalse, ObservedGeneration: infd.Generation}
+	prev := meta.FindStatusCondition(st.Conditions, platformv1.ConditionEngineOnSilentNode)
+	switch {
+	case len(found.waiting) > 0:
+		c.Status, c.Reason = metav1.ConditionTrue, silentReasonWaiting
+		if found.held {
+			c.Reason = silentReasonNotStarted
+		}
+		c.Message = clipMessage(strings.Join(slices.Concat(found.waiting, found.moved), "; "))
+		requeue = sooner(requeue, capacityPoll)
+	case len(found.moved) > 0:
+		c.Reason, c.Message = silentReasonMoved, clipMessage(strings.Join(found.moved, "; "))
+	case prev == nil:
+		return requeue
+	case prev.Status == metav1.ConditionTrue:
+		c.Reason, c.Message = silentReasonNothingWaiting, "no engine is waiting for a node that is not Ready"
+	default:
+		c.Reason, c.Message = prev.Reason, prev.Message
+	}
+	meta.SetStatusCondition(&st.Conditions, c)
+	return requeue
 }
