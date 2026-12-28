@@ -325,6 +325,17 @@ class Refuses(unittest.TestCase):
             c = Cell(name)
             c.edit["watch.jsonl"] = answers
             self.no_result(c, word)
+            # Each hole is longer than the store may go unasked, at either end of the fault and within it.
+            for lo, hi in ((0, 40), (60, 90), (150, 181), (0, 181)):
+                c = Cell(name)
+                c.edit["watch.jsonl"] = lambda w, lo=lo, hi=hi: [x for x in w if not FAULT + lo <= x["t"] <= FAULT + hi]
+                self.no_result(c, "not asked often enough during the fault")
+            c = Cell(name)
+            c.meta["fault"] += 30
+            self.no_result(c, "lasted 150 s")
+        c = Cell("collector")
+        c.edit["watch.jsonl"] = lambda w: [{"t": x["t"], "error": "timeout"} if FAULT + 60 <= x["t"] <= FAULT + 90 else x for x in w]
+        self.no_result(c, "not asked often enough during the fault")
         c = Cell("collector-kill")
         c.meta["collector_restarts"] = 0
         self.no_result(c, "was not killed")

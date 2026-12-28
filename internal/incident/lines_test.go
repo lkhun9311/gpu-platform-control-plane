@@ -102,6 +102,11 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 			`3 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55Z and 2026-12-26T23:59:10Z are not in the log store`},
 		{"it lived long before, and nothing is stored from around the beginning", counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
 			`no line of gateway Pod "gw-0" is stored between 2026-12-26T23:59:00Z and 2026-12-26T23:59:10Z, although it ran then`},
+		{"lines are lost before the time by a replica that ended before it", whole +
+			counted("gw-1", "2026-12-26T23:58:35Z", "2026-12-26T23:58:45Z", 80, 90, 6, 1), lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:58:45Z", 1, 90, 9, 1), NotCharged, ""},
+		{"lines are lost after the time", whole + counted("gw-0", "00:01:20Z", "00:01:30Z", 121, 140, 10, 0), lived, NotCharged, ""},
+		{"lines are lost over the end of the time", counted("gw-0", before, "00:00:50Z", 100, 119, 20, 0) + counted("gw-0", "00:01:20Z", "00:01:30Z", 124, 140, 17, 0), lived, Unknown,
+			`4 lines that gateway Pod "gw-0" wrote between 2026-12-27T00:00:50Z and 2026-12-27T00:01:20Z are not in the log store`},
 		{"another replica is stored only from after the time, and not from its first line", whole,
 			lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 40, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-1" wrote before 2026-12-27T00:20:00Z are not in the log store`},
 		{"another replica started after the time", whole, lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},

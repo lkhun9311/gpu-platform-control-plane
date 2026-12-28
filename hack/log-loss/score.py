@@ -121,7 +121,14 @@ def happened(d, meta, cell, lines, watch):
     fault, restored = meta["fault"], meta["restored"]
     kind = cell["fault"]
     inside = [w for w in watch if fault + 10 <= w["t"] <= restored]
-    if kind == "store" and (not inside or any("held" in w for w in inside)):
+    if kind in ("store", "collector"):
+        if restored - fault < FAULT_S:
+            raise NoResult(f"the fault lasted {restored - fault:.0f} s and not {FAULT_S}")
+        # The store says nothing while it is down, so there a failed question is the observation, and elsewhere an answer is.
+        seen = [fault + 10, *(w["t"] for w in inside if kind == "store" or "held" in w), restored]
+        if any(b - a > WATCH_GAP_S for a, b in zip(seen, seen[1:])):
+            raise NoResult("the store was not asked often enough during the fault")
+    if kind == "store" and any("held" in w for w in inside):
         raise NoResult("the store answered while it was meant to be down")
     if kind == "collector":
         counts = {sum(w["held"].values()) for w in inside if "held" in w}

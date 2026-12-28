@@ -3,7 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
-Two predictions and three rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
+Two predictions and four rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -119,3 +119,9 @@ So two things are known now and are not what the study will show:
 - **A log path that is broken for under two minutes and loses nothing may raise no alert.**
 - **What a lost node costs in its last second is not measured.**
   Those requests are counted as unsettled.
+
+A later review found one rule of the scorer that took too little for proof, and it was changed before a registered run as well.
+
+| First written | What it could hide | Now |
+|---|---|---|
+| `store` and `collector` count as a fault when one question to the store within it failed, or found nothing new | The fault may have ended early, or nobody may have looked for the rest of it | The fault lasts its 180 s, and from its tenth second to its end no two observations are more than 15 s apart |

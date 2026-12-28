@@ -210,19 +210,28 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 		gaps = gapsIn(spans, asked.AddDate(0, 0, -7).Add(quiet), asked.Add(-settle-quiet))
 	} else {
 		start, end := from.Add(-around), to.Add(around)
+		about := func(g LineGap) bool { return !g.From.After(end) && !g.To.Before(start) }
 		// A process with no line in all that time shows only in what it wrote before and after.
 		lives, asked, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour)
 		if err != nil {
 			unread(err)
 			return
 		}
-		if latest := asked.Add(-settle - quiet); latest.Before(end) {
-			end = latest
+		judged := end
+		if latest := asked.Add(-settle - quiet); latest.Before(judged) {
+			judged = latest
 		}
-		if end.Before(to) {
-			r.LeftOut = append(r.LeftOut, fmt.Sprintf("whether the last lines a gateway wrote after %s were lost cannot be said yet", end.UTC().Format(time.RFC3339)))
+		if judged.Before(to) {
+			r.LeftOut = append(r.LeftOut, fmt.Sprintf("whether the last lines a gateway wrote after %s were lost cannot be said yet", judged.UTC().Format(time.RFC3339)))
 		}
-		gaps = slices.Concat(gapsIn(spans, start, end), silentOver(lives, spans, start, end))
+		// The spans reach beyond the time that was asked about, and a hole that is whole on either side of it is no loss from then.
+		// One without an end or a beginning may reach into it and stays.
+		for _, g := range gapsIn(spans, start, judged) {
+			if g.From.IsZero() || g.To.IsZero() || about(g) {
+				gaps = append(gaps, g)
+			}
+		}
+		gaps = append(gaps, silentOver(lives, spans, start, judged)...)
 		for i, g := range gaps {
 			for _, l := range lives {
 				if l.pod != g.Pod || l.writer != g.Writer {
@@ -232,8 +241,8 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 				if g.From.IsZero() && l.since.Before(start) {
 					gaps[i].From = start
 				}
-				if g.To.IsZero() && l.until.After(end) {
-					gaps[i].To = end
+				if g.To.IsZero() && l.until.After(judged) {
+					gaps[i].To = judged
 				}
 			}
 		}
