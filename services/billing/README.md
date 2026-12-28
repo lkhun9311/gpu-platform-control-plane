@@ -16,6 +16,7 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | Idempotent invoice lines keyed by (tenant, window, entry id) | `persistence/BillingJdbc.kt`, `V1__billing.sql` |
 | Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count; SETTLED when an administrator's decision covers both | `RateUsageJobConfig.reconcileInvoice` |
 | Read-only REST `GET /invoices/{tenant}?window=<from>/<to>`, HTTP Basic | `web/` |
+| Read-only REST `GET /invoices/{tenant}/windows`: which windows have an invoice, newest first and at most 200 | `web/` |
 | Instance-time cost of paid GPU sessions from recorded Spot price history | `infracost/InstanceTime.kt`, `infracost/aws/SessionEvidence.kt` |
 | Allocation of a shared GPU's cost by reserved GPU-seconds | `infracost/Allocation.kt` |
 | Estimate against the authoritative bill, with a JSON-file stub | `infracost/ActualCost.kt` |
