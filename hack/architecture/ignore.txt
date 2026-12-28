@@ -89,6 +89,7 @@ go:internal/gateway/metricsauth.go	the token check of the metrics port
 go:internal/gateway/prospective.go	an admission arm of a study
 go:internal/gateway/requestlog.go	the lines the gateway logs of each request, which take no path of their own
 go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
+go:internal/gateway/resend.go	a second attempt at the drawn forwarding when the first stays silent, off by default
 go:internal/gateway/retire.go	renews pooled connections when a backend leaves the Service, a part of the drawn forwarding
 go:internal/incident	a command line reader of the logs, the usage ledger and the invoices, run by hand after an incident
 go:internal/ledger	the operations ledger, projected once by hand
