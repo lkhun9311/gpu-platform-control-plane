@@ -4,6 +4,11 @@ Issue [#704](https://github.com/lkhun9311/gpu-platform-control-plane/issues/704)
 Scorer 2 (`kit/analysis.py`, `SCORER_VERSION = a10g-capacity-673-v1/scorer-2`) corrects how scorer 1 applied the v1 contract's rules.
 It adds no rule, so the contract id stays `a10g-capacity-673-v1` and `CONTRACT.md` and `kit/contract.json` are unchanged.
 
+Scorer 3 ([#1061](https://github.com/lkhun9311/gpu-platform-control-plane/issues/1061)) reports a restart window only when a probe before the first success got no answer, because otherwise nothing shows that the engine went away.
+It changes neither what is timed nor the bound, so the contract stays as it is.
+The committed `report.{json,txt}` come from scorer 3.
+They differ from scorer 2's only in the scorer's version and hash: each of the six restarts has between 85 and 100 probes without an answer before its first success, and every figure below is the same.
+
 | Correction | Scorer 1 | Scorer 2 |
 |---|---|---|
 | X5 | once per directory, so the cycle's four stages were pooled | per `meta.segments` stage, over the whole stage by intended arrival; rejected and failed sends count, unsent do not |
@@ -32,7 +37,7 @@ python3 -I kit/analysis.py rescore kit/contract.json runs/s3/run/results rescore
 ```
 
 The last argument is the scorer the session ran, so each directory holds both reports.
-`original-reproduced.{json,txt}` comes from scorer 1 applied again, and `report.{json,txt}` comes from scorer 2.
+`original-reproduced.{json,txt}` comes from scorer 1 applied again, and `report.{json,txt}` comes from scorer 3.
 `report.json` has a `provenance` block with the scorer's hash, the contract's hash, the sha256 of each of the 37 input files (meta, raw rows and trace of every stage, samples, `status.txt`, restarts, stored verdicts and plan), of `outcome.txt` and of the original reports.
 A hash of every file under `runs/s2` and `runs/s3`, taken before and after, was identical.
 

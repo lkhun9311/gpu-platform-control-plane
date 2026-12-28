@@ -642,6 +642,21 @@ class RoundThree(unittest.TestCase):
         self.assertEqual(rep["restarts"][0]["outcome"], "not serving within 240 s")
         self.assertNotEqual(rep["verdict"], "included")
 
+    def test_a_success_with_no_outage_before_it_is_not_a_window(self):
+        away = probe(False, completion=0, status=0, terminated=False, kind="transport")
+        refused = probe(False, completion=0, status=503, terminated=False, kind="http")
+        none = ("no outage before the first successful probe", None)
+        self.assertEqual(A.restart_from_probes([probe(True)], C), none)
+        # A refusal is an answer, so the engine was still there.
+        self.assertEqual(A.restart_from_probes([refused, probe(True)], C), none)
+        self.assertEqual(A.restart_from_probes([away, probe(True)], C), ("serving", 0.002))
+        # A record that kept a window over such probes is not scorable.
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, probes=[probe(True)])
+        rep = A.report(C, tmp)
+        self.assertIsNone(rep["restarts"][0]["window_s"])
+        self.assertTrue(any(m.startswith("restart-1.json") for m in rep["not_scorable"]), rep["not_scorable"])
+
     def test_partial_evidence_is_x1_not_x2(self):
         tmp = tempfile.mkdtemp()
         os.makedirs(f"{tmp}/run/results")

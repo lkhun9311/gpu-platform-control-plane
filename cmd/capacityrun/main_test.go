@@ -230,7 +230,15 @@ func shortRestart(c Contract) Contract {
 func TestRestartTimesTheFirstSuccessfulProbe(t *testing.T) {
 	var ready atomic.Bool
 	ready.Store(true)
-	srv := fakeEngine(t, &ready)
+	engine := fakeEngine(t, nil)
+	defer engine.Close()
+	// A killed engine answers nothing, so the connection is dropped rather than refused with a status.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ready.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		engine.Config.Handler.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	var calls []string
 	Shell = func(_ context.Context, line string) error {
@@ -240,7 +248,7 @@ func TestRestartTimesTheFirstSuccessfulProbe(t *testing.T) {
 			ready.Store(false)
 		case "start":
 			go func() {
-				// The engine comes back while probes are already being refused.
+				// The engine comes back while probes are already failing.
 				<-timeAfterMs(150)
 				ready.Store(true)
 			}()
@@ -255,8 +263,8 @@ func TestRestartTimesTheFirstSuccessfulProbe(t *testing.T) {
 	if !slices.Equal(calls, []string{"kill", "start"}) {
 		t.Fatalf("commands %v", calls)
 	}
-	if len(rec.Probes) < 2 || rec.Probes[0].OK || rec.Probes[0].HTTPStatus != http.StatusServiceUnavailable || !rec.Probes[len(rec.Probes)-1].OK {
-		t.Fatalf("probes %+v: the refused probes before the first success are part of the record", rec.Probes)
+	if len(rec.Probes) < 2 || rec.Probes[0].OK || rec.Probes[0].HTTPStatus != 0 || !rec.Probes[len(rec.Probes)-1].OK {
+		t.Fatalf("probes %+v: the failed probes before the first success are part of the record", rec.Probes)
 	}
 }
 
@@ -270,6 +278,34 @@ func TestRestartReportsAnEngineThatNeverServes(t *testing.T) {
 	rec := Restart(context.Background(), shortRestart(loadCommitted(t)), srv.URL, "kill", "start", 1)
 	if rec.WindowMs != nil || !strings.HasPrefix(rec.Outcome, "not serving within") || len(rec.Probes) == 0 {
 		t.Fatalf("record %+v", rec)
+	}
+}
+
+// TestRestartRecordsNoWindowWithoutAnOutage: commands that do nothing leave the engine serving, and its next answer is no restart.
+//
+// An engine that refuses with a status before it serves answered every probe, so it was never away either.
+// Mutation that turns this red: start with outage set to true in Restart.
+func TestRestartRecordsNoWindowWithoutAnOutage(t *testing.T) {
+	defer func() { Shell = shellDefault }()
+	for name, refusals := range map[string]int32{"serving": 0, "refusing": 2} {
+		t.Run(name, func(t *testing.T) {
+			engine := fakeEngine(t, nil)
+			defer engine.Close()
+			var seen atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if seen.Add(1) <= refusals {
+					http.Error(w, "busy", http.StatusServiceUnavailable)
+					return
+				}
+				engine.Config.Handler.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			Shell = func(context.Context, string) error { return nil }
+			rec := Restart(context.Background(), shortRestart(loadCommitted(t)), srv.URL, "kill", "start", 1)
+			if rec.WindowMs != nil || rec.Outcome != "no outage before the first successful probe" || len(rec.Probes) != int(refusals)+1 {
+				t.Fatalf("record %+v", rec)
+			}
+		})
 	}
 }
 

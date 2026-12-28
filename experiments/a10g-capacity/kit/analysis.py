@@ -25,7 +25,7 @@ EXIT_STABLE, EXIT_UNSTABLE, EXIT_REFUSED = 0, 10, 2
 
 # Scorer 1 is the analysis.py the v1 sessions ran.
 # Scorer 2 corrects how it applied v1's rules (X5 per stage, the contract's own lengths, the usage flag, missing clocks) and adds no rule, so the contract id stays v1.
-SCORER_VERSION = "a10g-capacity-673-v1/scorer-2"
+SCORER_VERSION = "a10g-capacity-673-v1/scorer-3"
 
 
 class Refused(Exception):
@@ -604,16 +604,24 @@ def probe_breaks(p, contract):
 
 
 def restart_from_probes(probes, contract):
-    """The restart's outcome and window from its probes: the end of the first successful probe that ended inside the bound."""
+    """The restart's outcome and window from its probes: the end of the first successful probe that ended inside the bound.
+
+    A probe before it must have got no answer, because otherwise nothing shows that the engine went away.
+    """
     bound_ms = contract["restart"]["bound_s"] * 1000
     timeout_ms = contract["restart"]["probe_timeout_s"] * 1000
+    outage = False
     for p in probes:
         end = p.get("endMs") or 0
         # Each probe has its own timeout, so one that ended later than that after its send was not a success.
         sent = p.get("sentMs")
         in_time = isinstance(sent, (int, float)) and 0 <= sent <= end and end - sent <= timeout_ms
         if p.get("ok") and not probe_breaks(p, contract) and 0 < end < bound_ms and in_time:
+            if not outage:
+                return "no outage before the first successful probe", None
             return "serving", end / 1000
+        # An HTTP status is an answer, so an engine that refuses is still there.
+        outage = outage or not p.get("httpStatus")
     return f"not serving within {contract['restart']['bound_s']} s", None
 
 
@@ -632,7 +640,7 @@ def rebuild_plan(contract, results_dir, rung_dirs):
         if os.path.exists(stored):
             with open(stored) as f:
                 s = json.load(f)
-            # Every field the stored verdict has is compared, numbers included; scorer 2 only adds keys.
+            # Every field the stored verdict has is compared, numbers included; later scorers only add keys.
             def differs(a, b):
                 if isinstance(a, dict) and isinstance(b, dict):
                     return any(k not in b or differs(a[k], b[k]) for k in a)
