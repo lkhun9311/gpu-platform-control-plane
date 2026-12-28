@@ -561,6 +561,8 @@ workload-tests: ## Run train.py's backend and device selection tests and experim
 	@# Kept here and not on the long harness line, which open pull requests also change.
 	@# Seven cluster probes acted on whatever kubectl context was current, and nothing ran them against a stub.
 	bash hack/test/check-probes-name-their-cluster.sh
+	@# The build stages that the legacy builder leaves filled a disk, because nothing removed them.
+	bash hack/test/check-build-stages.sh
 
 .PHONY: session-refusals
 session-refusals: ## Check what gpu-session.sh refuses before it spends anything.

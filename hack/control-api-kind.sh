@@ -125,6 +125,8 @@ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager
 
 step "4. build and load images (tag $TAG)"
 # The builds are confined to CPUSET because the host is shared; BuildKit cannot confine a build, the legacy builder can.
+. hack/lib/build-stages.sh || die "read hack/lib/build-stages.sh"
+drop_old_build_stages >>"$LOG" 2>&1
 build() { DOCKER_BUILDKIT=0 run docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 "$@"; }
 build -t controller:$TAG -f Dockerfile . || die "operator image"
 build -t gateway:$TAG -f Dockerfile.gateway . || die "gateway image"
