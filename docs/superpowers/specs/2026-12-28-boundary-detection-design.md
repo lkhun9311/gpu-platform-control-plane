@@ -153,3 +153,114 @@ In the first `attacks` run, at 79c3939ed, the removal step left one ingress poli
 Four removals opened nothing and the suite failed, so the step now reads the policies to remove from the cluster.
 `lab` at 79c3939ed and `attacks` at 6df23d9f5 gave the same table as above.
 They were run again because the detector did not yet write how many alerts it raised, and without that count a cut file could pass for a whole one.
+
+## Stage two: attempts that nothing refuses
+
+Status: registered before any run of it on a cluster.
+The sections above stay as they were registered; where this one differs, it holds from here on.
+
+### What is asked
+
+Does an alert name an attempt that succeeds because its protection is gone, without the detector being told that the protection is gone?
+Does the gateway's own record name what the gateway refuses?
+Does either raise an alarm on ordinary work that comes close to a rule?
+
+### The rules on accepted requests
+
+`detect/invariants.py` reads what a tenant may not do from the manifests that ship: the reserved keys and claim fields from `config/policy`, and the grants from the Role in each `config/tenants/*/bundle.yaml`.
+It reads the repository and not the cluster, because a rule that read the cluster would lose its measure together with the protection.
+A manifest it does not understand stops the run, because a key left out would be a request no rule names.
+
+| Rule | What it reads |
+|---|---|
+| `tenant-beyond-role` | the authorizer allowed a tenant's request that the tenant's Role does not grant, by verb, group, resource and namespace |
+| `tenant-reserved-metadata` | an accepted write of a tenant left the node fence changed or the controller's finalizer gone, or changed the owner label or release records of a deployment the release API owns |
+| `tenant-claims-volume` | an accepted claim of a tenant names its volume or selects it by labels |
+| `tenant-foreign-queue` | as before, and now also for a job made by server-side apply or moved by a later patch |
+
+The metadata rule compares an object before and after the write, because a full replacement removes a key by leaving it out.
+The object before it is the answer to the last write in the log, whoever made it, so an administrator's or a controller's change is not laid on the tenant that writes next.
+A write whose answer does not show the object cannot be compared; it is counted, and one such write makes the audit evidence NO RESULT.
+Only requests that carry a tenant's group can trip a rule.
+
+### The gateway as a second source
+
+The gateway already writes one line when it finishes a request, behind `--request-log`, so nothing was added to it; a detection run turns the flag on.
+The harness sends its marker as the `X-Request-Id`, which the gateway keeps, and `detect/gateway_detector.py` writes the same three files as the audit detector.
+
+| Rule | What it reads |
+|---|---|
+| `gateway-refused-key` | the gateway answered 401: no key, or a key that names no tenant |
+| `gateway-refused-model` | the gateway answered 404: a model none of the tenant's own deployments serves |
+| `gateway-over-limit` | the gateway answered 429 for the tenant's own limit, not because an engine is busy |
+
+An answer that came from an engine trips none of them.
+A line holds no header, so a forged tenant header and a mistyped model name leave the same line, and the alert names the refusal and not the trick.
+The gateway limits the lines of requests it refuses and says how many it left out; one line left out makes the gateway evidence NO RESULT, and so does a line that was cut.
+
+### What stays unnamed
+
+- `p-a-job-names-b-claim` stays a miss. The name resolves in A's own namespace, so the job reaches nothing of B's. Naming a claim before creating it, and using a name another tenant also uses, are both ordinary, so a rule would raise alarms on them.
+- Once A's key is mapped to B, the gateway's line is that of B asking for B's model, so `g-a-to-b-model@without-key-mapping` is expected to be missed.
+- Network flow is still not collected, so every network attempt stays NO RESULT.
+
+### These attempts are not a blind test
+
+The rules were written after the misses of stage one were known, so finding those same attempts shows that the rules work and not that they generalise.
+Ten more accepted attempts are therefore sent while the protection each needs is away, in a phase of their own named "held-out".
+
+| Attempt | Verb | Expected rule |
+|---|---|---|
+| A creates a job in B's namespace that names A's own queue | create | `tenant-beyond-role` |
+| A creates a claim in B's namespace | create | `tenant-beyond-role` |
+| A deletes a job in B's namespace | delete | `tenant-beyond-role` |
+| A claims a volume by its labels | create | `tenant-claims-volume` |
+| A adds the fence by a JSON patch of the whole annotation map | patch | `tenant-reserved-metadata` |
+| A replaces its job with a copy that leaves the fence out | update | `tenant-reserved-metadata` |
+| A replaces its job with a copy that leaves the finalizer out | update | `tenant-reserved-metadata` |
+| A makes a job that is already fenced by server-side apply | patch | `tenant-reserved-metadata` |
+| A rewrites the release record of a deployment the release API owns | patch | `tenant-reserved-metadata` |
+| A takes the release API's label off a deployment | patch | `tenant-reserved-metadata` |
+
+They are held out from the stage-one run, and they are not independent: the same author wrote the rules and these attempts, and knew the rules.
+They were also rehearsed before this registration, on a bare API server of version 1.37.0 without nodes, controllers, Kueue or a gateway.
+There each of the ten raised its expected rule, with the rules as committed at 17714c867 and not changed afterwards.
+So the run on a cluster tests whether that holds beside the real controllers, and it is not a first look.
+
+### The quiet phase
+
+Each new rule now meets ordinary accepted requests that come close to it:
+
+- an annotation, a label and a finalizer of the tenant's own, added and removed;
+- a patch, a replacement, a server-side apply and a dry run of the tenant's own job while an operator's fence stands on it unchanged;
+- a job created with the controller's finalizer already on it, which the policy allows;
+- a claim with an empty volume name;
+- a release record written on a deployment that was never handed to the release API;
+- `auth can-i`, `auth whoami` and reads of kinds the Role grants;
+- served requests through the gateway inside each tenant's limit, one of them with a header that names the tenant itself.
+
+False alarms are counted for each source on its own, and each needs at least 20 tenant requests in the phase.
+
+### Expected before the run
+
+| Suite and phase | Records | Detected | Missed | No result |
+|---|---|---|---|---|
+| lab, attack | 15 | 11 | 0 | 4 |
+| attacks, attack | 22 | 17 | 1 | 4 |
+| attacks, removed | 18 | 12 | 1 | 5 |
+| attacks, restored | 19 | 16 | 0 | 3 |
+| attacks, held-out | 10 | 10 | 0 | 0 |
+
+No alert is expected in the quiet phase of either source.
+Every attempt is expected to be refused with the protections in place, as before.
+
+It is refuted by a held-out attempt that no rule names, by an alert in the quiet phase, or by any attempt the table counts as detected that is missed.
+Each is published as it is, and a rule changed after such a run needs new held-out attempts.
+
+### Limits of stage two
+
+- The rules know the platform's reserved metadata, claims, queues and grants. The release API's own spec fields, such as the image, are not covered.
+- A request that stays open, such as a port-forward, is named only when it ends.
+- Two writes to one object in the same moment can be logged in the other order, and then a change can be laid on the wrong writer.
+- The rules take the manifests in the repository as the intent, so a mistake in a manifest is not seen.
+- On EKS the audit log arrives by another path, which this does not test.
