@@ -21,6 +21,8 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
 // Who may change what the release API owns on an InferenceDeployment, asked of a real apiserver that holds a shipped tenant bundle and everything in config/policy.
@@ -320,6 +322,29 @@ func TestReleaseOwnedFields(t *testing.T) {
 		}
 		if err := e.update(e.tenant, pinned, setField(int64(2), "spec", "replicas")); err != nil {
 			t.Errorf("the tenant changing the replicas beside a digest: %v", err)
+		}
+	})
+
+	// Triton's revision lives in a block of its own, and a release writes it there.
+	t.Run("the revision of a Triton engine is held as vLLM's is", func(t *testing.T) {
+		const field = "spec.engine.triton.modelRevision"
+		revision := func(c string) func(*unstructured.Unstructured) {
+			return setField(strings.Repeat(c, 40), "spec", "engine", "triton", "modelRevision")
+		}
+		u := markedForRelease(t, "on-triton")
+		setField(platformv1.TritonV2610Image, "spec", "image")(u)
+		setField(map[string]any{"triton": map[string]any{"profile": platformv1.TritonProfile2610VLLMA10G,
+			"modelRevision": strings.Repeat("a", 40), "defaultMaxTokens": int64(1024)}}, "spec", "engine")(u)
+		e.create(t, u)
+		for who, writer := range e.refusedWriters() {
+			wantReleaseRefusal(t, e.update(writer, u, revision("b")), who+" changing a Triton revision", field)
+			wantReleaseRefusal(t, e.update(writer, u, dropField("spec", "engine")), who+" taking the Triton engine off", field)
+		}
+		if err := e.update(e.api, u, revision("b")); err != nil {
+			t.Errorf("the release API changing a Triton revision: %v", err)
+		}
+		if err := e.update(e.tenant, u, setField(int64(512), "spec", "engine", "triton", "defaultMaxTokens")); err != nil {
+			t.Errorf("the tenant changing the default answer length beside a revision: %v", err)
 		}
 	})
 

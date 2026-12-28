@@ -6,7 +6,7 @@ import java.util.Objects;
  * The spec fields that decide which model a deployment serves, and the name its releaser gave them.
  *
  * @param id the caller's name for the release; empty when no release call wrote it
- * @param modelRevision empty when the deployment has no spec.engine, which is the only place the field exists
+ * @param modelRevision empty when the deployment has no spec.engine, whose vllm and triton blocks are the only places the field exists
  */
 public record ModelRelease(String id, String storageUri, String image, String modelRevision) {
 

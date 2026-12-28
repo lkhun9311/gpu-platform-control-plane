@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.lkhun9311.gpuaas.controlapi.release.ServedCheck.Verdict;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.Container;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.EnginePod;
+import io.github.lkhun9311.gpuaas.controlapi.release.port.EnginePods.GivenFile;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ServedModels;
@@ -14,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -29,7 +31,9 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class ServedEvidenceTest {
 
-    private static final Path DESIGN = Path.of("../../docs/superpowers/specs/2026-12-26-served-revision-check-design.md");
+    /** The first holds the rows of every engine, the second those of Triton alone. */
+    private static final List<Path> DESIGNS = Stream.of("2026-12-26-served-revision-check-design.md", "2026-12-28-triton-served-revision-design.md")
+            .map(Path.of("../../docs/superpowers/specs")::resolve).toList();
     private static final String COMMIT = "a".repeat(40);
     private static final String OTHER_COMMIT = "b".repeat(40);
     private static final String DIGEST = "c".repeat(64);
@@ -73,6 +77,11 @@ class ServedEvidenceTest {
             return new Case(row, want, reason, uri, revision, manifest, engine, answered, root, reported, serving, fetcher, podGone);
         }
 
+        /** The rows of the Triton design, whose engine names neither an address nor a revision. */
+        boolean triton() {
+            return row.startsWith("T");
+        }
+
         Case gone() {
             return new Case(row, want, reason, uri, revision, manifest, engine, answered, root, reported, serving, fetcher, true);
         }
@@ -104,7 +113,40 @@ class ServedEvidenceTest {
             container("engine:v1", "/model --served-model-name=chat"),
             container("fetch:v1", "--uri=s3://b/new --manifest-sha256=" + DIGEST + " --dir=/model"), false);
 
+    private static final Case TRITON = new Case("T1", MATCH, "", "hf://org/model", COMMIT, "", true, true, "", "",
+            TritonRepositoryTest.rendered(), Container.NONE, false);
+
     static Stream<Case> cases() {
+        return Stream.concat(everyEngine(), triton());
+    }
+
+    private static Stream<Case> triton() {
+        String model = "/models/chat/1/model.json";
+        Container c = TRITON.serving();
+        return Stream.of(
+                TRITON,
+                TRITON.serving(TritonRepositoryTest.model(COMMIT, OTHER_COMMIT)).expect("T2", MISMATCH, "started with revision b"),
+                TRITON.release("hf://org/other", COMMIT).expect("T3", MISMATCH, "started with model org/model, not org/other"),
+                TRITON.serving(new Container("engine:v0", "", c.command(), c.arguments(), c.files(), c.mounts()))
+                        .expect("T4", MISMATCH, "runs image engine:v0"),
+                TRITON.serving(new Container(c.image(), "", c.command(), c.arguments(), Map.of(
+                        "/models/other/1/model.json", c.files().get(model), "/models/other/config.pbtxt", c.files().get("/models/chat/config.pbtxt")),
+                        List.of("/models/other/1/model.json", "/models/other/config.pbtxt"))).expect("T5", MISMATCH, "started to serve other"),
+                TRITON.serving(TritonRepositoryTest.with(c, model, new GivenFile(c.files().get(model).content(), "written later")))
+                        .expect("T6", UNVERIFIED, "does not show what the engine read at " + model + ": written later"),
+                TRITON.serving(new Container(c.image(), "", c.command(), c.arguments(), Map.of(), c.mounts()))
+                        .expect("T7", UNVERIFIED, "does not show what " + model + " holds"),
+                TRITON.serving(TritonRepositoryTest.model("\"revision\":\"" + COMMIT + "\",", ""))
+                        .expect("T8", UNVERIFIED, "its model.json names no revision"),
+                TRITON.serving(TritonRepositoryTest.model("\"dtype\"", "\"load_format\"")).expect("T9", UNVERIFIED, "\"load_format\""),
+                TRITON.serving(TritonRepositoryTest.mounting("/models/chat/2")).expect("T10", UNVERIFIED, "also holds /models/chat/2"),
+                TRITON.serving(new Container(c.image(), "", List.of("sh"), c.arguments(), c.files(), c.mounts()))
+                        .expect("T11", UNVERIFIED, "command of its own"),
+                TRITON.silent().expect("T12", UNVERIFIED, "did not say what it serves"),
+                TRITON.gone().expect("T13", UNVERIFIED, "gone or was replaced"));
+    }
+
+    private static Stream<Case> everyEngine() {
         String unknown = "no commit or manifest says what";
         return Stream.of(
                 VLLM.expect("A1", MATCH, ""),
@@ -173,7 +215,8 @@ class ServedEvidenceTest {
     @Test
     void theDesignsTableAndTheseCasesAreTheSame() throws IOException {
         var stated = new TreeMap<String, String>();
-        var m = Pattern.compile("(?m)^\\| ([A-Z]\\d+) \\|.*\\| (match|mismatch|`UNVERIFIED`) \\|$").matcher(Files.readString(DESIGN));
+        String text = Files.readString(DESIGNS.get(0)) + "\n" + Files.readString(DESIGNS.get(1));
+        var m = Pattern.compile("(?m)^\\| ([A-Z]\\d+) \\|.*\\| (match|mismatch|`UNVERIFIED`) \\|$").matcher(text);
         while (m.find()) {
             assertThat(stated.put(m.group(1), m.group(2))).describedAs(m.group(1)).isNull();
         }
@@ -189,8 +232,8 @@ class ServedEvidenceTest {
 
     private static ServedCheck check(Case c) {
         RolloutStatus at = new RolloutStatus(7, 7, "Ready", 1, null, "uid");
-        DeploymentState state = new DeploymentState("ns", "chat", "1", new ModelRelease("", c.uri(), "engine:v1", c.revision()),
-                null, null, c.engine(), c.manifest(), null, null, false, "chat", null, "", "", 0, "", "", "", new ArrayList<>(),
+        DeploymentState state = new DeploymentState("ns", "chat", "1", new ModelRelease("", c.uri(), c.triton() ? TRITON.serving().image() : "engine:v1", c.revision()),
+                null, null, c.triton() ? DeploymentState.Engine.TRITON : c.engine() ? DeploymentState.Engine.VLLM : DeploymentState.Engine.NONE, c.manifest(), null, null, false, "chat", null, "", "", 0, "", "", "", new ArrayList<>(),
                 false, at);
         ServedModels gateway = new ServedModels() {
             @Override

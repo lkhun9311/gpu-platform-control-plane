@@ -86,8 +86,9 @@ The decision and its window live in `status.autoscaling`, so a controller restar
 
 When `autoscaling` is set, every serving container gets a `preStop` sleep of `drainSeconds`, and the Pod's `terminationGracePeriodSeconds` becomes `drainSeconds + 30`.
 A Pod chosen for removal leaves the Service's endpoints at once and goes on serving what it holds for the whole sleep; only then does the engine get SIGTERM.
-This asks nothing of the engine's own shutdown, which matters because a vLLM build's SIGTERM behaviour has not been measured here.
-The price is that a removed engine holds its GPU for `drainSeconds` even when idle, and a stream longer than `drainSeconds` can still be cut.
+vLLM aborts every running stream on SIGTERM unless it has `--shutdown-timeout`, so the operator gives 25 s to each vLLM engine that drains.
+On the CPU build of v0.27.1, three of three streams were cut without it and none with it ([record](../hack/autoscale-late/evidence/sigterm-2026-12-26/), `hack/autoscale-late/sigterm-cpu.sh`).
+The price is that a removed engine holds its GPU for `drainSeconds` even when idle, and a stream that outlasts `drainSeconds` and those 25 s is still cut.
 Removing `autoscaling` removes the drain and puts the grace period back to the default 30.
 
 ## Lab: registered pass criteria
@@ -150,7 +151,9 @@ Four replicas were ready 4 s after the step, yet violating requests start throug
 The run without keep-alive, added after A and not registered, cuts the rate to 0.180 with a p95 of 4.1 s.
 So about half the violations come from connections opened to the first engine during the overload and then reused, which keeps sending it more than its share, since kube-proxy balances connections, not requests.
 The other half remain at four engines with random spreading and about 71% of the slots in use, under a ceiling of `maxReplicas: 4`.
-The gateway also pools keep-alive connections to the Service (`maxIdleConnsPerHost` in `internal/gateway/proxy.go`), so the first effect applies to it too, and adding engines does not by itself spread a step onto them.
+The gateway pooled its connections to the Service too, so the first effect applied to it as well.
+Since 2026-12-26 it opens one for each request to a backend with several engines (`spreadingTransport` in `internal/gateway/delegated.go`), and keeps the pool for a backend with one.
+Those requests go through a transport of their own that keeps no connection, so an idle one from the time of one engine is not used either.
 
 ## Codex review
 
@@ -159,7 +162,7 @@ The gateway also pools keep-alive connections to the Service (`maxIdleConnsPerHo
 | Finding | What was done |
 |---|---|
 | P1: the tenant bundle's default-deny blocks the manager from engine Pods, so every read would time out and the replicas would never move | `allow-manager-to-engines` in `config/tenant/bundle.yaml.tmpl`, rendered to both bundles, held to the manager's Pods and the `http` port; `hack/test/check-tenant-boundary.sh` passes |
-| P1: a preStop sleep does not stop new requests on a pooled connection, so a request accepted late in the drain gets less than `drainSeconds` | Not fixable in the controller: closing those connections needs the engine to answer `Connection: close` or the gateway to route by endpoint. Stated under Limits, and left as follow-up work |
+| P1: a preStop sleep does not stop new requests on a pooled connection, so a request accepted late in the drain gets less than `drainSeconds` | Fixed on 2026-12-26 in the gateway, which gives each request to a backend with several engines its own connection. Not fixable in the controller: closing those connections needs the engine to answer `Connection: close` or the gateway to route by endpoint |
 | P2: a bounds clamp during a metrics outage reported `ScalingActive=True` | The clamp still applies, and the condition now stays `False/MetricsUnavailable`; the unit test asserts it |
 
 A second pass over the fixed diff returned two more, and both held up:
@@ -190,7 +193,8 @@ The gateway engine count and the WorkloadRun serving rule each carry a test that
 - The engines are stubs, so the lab shows the control loop's timing and safety, not how a real engine's queue or KV cache moves under load.
 - Load goes straight to the Service, not through the gateway; the gateway's own keep-alive pool and fallback were not in the path.
 - One node and CPU only: a real scale-up waits for a GPU node and minutes of weight loading, which the 15 s cooldown and the lab's seconds-long start say nothing about.
+  A [study on two GPUs](superpowers/specs/2026-12-26-late-autoscaling-design.md) is registered for that and has not run.
 - Scale-down picks Pods by the Deployment controller's own ranking; the controller does not steer it to the least busy engine.
-- The drain protects streams that start before the Pod leaves the endpoints. A request that arrives later on a pooled connection gets what is left of the sleep plus the 30 s shutdown margin, and only if the engine finishes in-flight requests on SIGTERM.
+- The drain protects streams that start before the Pod leaves the endpoints. A client that reaches the Service without the gateway can still send a late request on a pooled connection, which gets what is left of the sleep plus the engine's 25 s.
 - Keep-alive connections opened to one engine keep sending it more than its share after a scale-up (the lab measured 0.377 against 0.180 without keep-alive), so routing, not only replica count, decides how much a scale-up helps.
 - Engines are read one after another within a reconcile, so a hung engine costs up to 2 s of the single worker per Pod.

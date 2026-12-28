@@ -37,8 +37,12 @@ on:
       - hack/model-release/**
       - hack/ray-elastic/**
       - hack/serving-failover/**
+      - hack/autoscale-late/**
+      - internal/gateway/proxy.go
+      - experiments/gateway-sustained-capacity/**
       - hack/silent-node/**
       - hack/wrong-answers/**
+      - hack/triton-rollout/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -80,8 +84,12 @@ on:
       - hack/model-release/**
       - hack/ray-elastic/**
       - hack/serving-failover/**
+      - hack/autoscale-late/**
+      - internal/gateway/proxy.go
+      - experiments/gateway-sustained-capacity/**
       - hack/silent-node/**
       - hack/wrong-answers/**
+      - hack/triton-rollout/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf

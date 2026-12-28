@@ -155,6 +155,8 @@ type stubStats struct {
 	chatConns map[int64]int
 	// requestsServed counts chat requests only, for the same reason.
 	requestsServed int64
+	// requestsFinished counts those whose response was written to its end.
+	requestsFinished int64
 	// inFlight and peakInFlight track concurrent chat requests, which is what the gateway's outbound
 	// per-host connection cap actually has to cover.
 	inFlight     int64
@@ -268,6 +270,15 @@ func (s *stubStats) end() {
 	s.inFlight--
 }
 
+// noteLast counts a response as finished once its last line was written.
+func (s *stubStats) noteLast(written bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if written {
+		s.requestsFinished++
+	}
+}
+
 // stubStatsSnapshot is the JSON /stats serves, and the shape the evidence script reads its numbers from.
 type stubStatsSnapshot struct {
 	RequestsServed             int64 `json:"requestsServed"`
@@ -288,6 +299,7 @@ type stubStatsSnapshot struct {
 	TTFTBuckets           []int64 `json:"-"`
 	TTFTSum               float64 `json:"-"`
 	TTFTCount             int64   `json:"-"`
+	RequestsFinished      int64   `json:"-"`
 }
 
 // snapshot returns the current counters.
@@ -308,6 +320,7 @@ func (s *stubStats) snapshot() stubStatsSnapshot {
 		TTFTBuckets:           slices.Clone(s.ttftBuckets),
 		TTFTSum:               s.ttftSum,
 		TTFTCount:             s.ttftCount,
+		RequestsFinished:      s.requestsFinished,
 	}
 	for _, n := range s.chatConns {
 		snap.MaxRequestsOnOneConnection = max(snap.MaxRequestsOnOneConnection, n)
@@ -330,7 +343,7 @@ func (s *stubStats) reset() {
 	defer s.mu.Unlock()
 	s.chatConns = make(map[int64]int)
 	s.byPriority = make(map[string]int64)
-	s.requestsServed = 0
+	s.requestsServed, s.requestsFinished = 0, 0
 	s.contentTokens, s.usagePrompt, s.usageCompletion = 0, 0, 0
 	clear(s.ttftBuckets)
 	s.ttftSum, s.ttftCount = 0, 0
@@ -636,6 +649,12 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 				return fmt.Errorf("model path %q: usage is %q; the only value is request", modelPath, v)
 			}
 			p.usageOnRequest = true
+		// length lets a stub the operator started answer one token to a probe and a long stream to a drain check.
+		case "length":
+			if v := q.Get(key); v != "request" {
+				return fmt.Errorf("model path %q: length is %q; the only value is request", modelPath, v)
+			}
+			p.tokensFromRequest = true
 		case "say":
 			v := q.Get(key)
 			if v == "" || strings.Trim(v, "abcdefghijklmnopqrstuvwxyz") != "" {
@@ -644,7 +663,7 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 			p.say = v
 		default:
 			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
-				"max-running, finish-reasons, metrics, usage and say", modelPath, key)
+				"max-running, finish-reasons, metrics, usage, length and say", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
@@ -1014,6 +1033,8 @@ func stubMetrics(profile stubProfile, stats *stubStats) http.HandlerFunc {
 		snap := stats.snapshot()
 		_, _ = fmt.Fprintf(w, "# HELP vllm:request_success_total Requests this stub began serving.\n"+
 			"# TYPE vllm:request_success_total counter\nvllm:request_success_total %d\n", snap.RequestsServed)
+		// In a name of the stub's own, because its counter in vLLM's name counts what it began.
+		_, _ = fmt.Fprintf(w, "# TYPE stub:requests_finished_total counter\nstub:requests_finished_total %d\n", snap.RequestsFinished)
 		// vLLM's HTTP counter, which the pool and routing scorers reconcile with the rows routed to each engine.
 		// Every request the handler began is one that reached the engine, which is what that counter counts.
 		_, _ = fmt.Fprintf(w, "http_requests_total{handler=\"/v1/chat/completions\",method=\"POST\",status=\"2xx\"} %d\n",
@@ -1022,7 +1043,9 @@ func stubMetrics(profile stubProfile, stats *stubStats) http.HandlerFunc {
 		// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
 		// are zero by construction, which makes them a check of the reader, not of any engine.
 		running, waiting := profile.capacity.gauges(snap.InFlight)
-		_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
+		// Each names its type as vLLM's do, because the operator's autoscaler refuses a queue that does not say it is a gauge.
+		_, _ = fmt.Fprintf(w, "# TYPE vllm:num_requests_running gauge\nvllm:num_requests_running %d\n# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting %d\n"+
+			"# TYPE vllm:num_preemptions_total counter\nvllm:num_preemptions_total 0\n", running, waiting)
 		kvUsage := 0.0
 		if profile.capacity != nil && cap(profile.capacity.slots) > 0 {
 			kvUsage = float64(running) / float64(cap(profile.capacity.slots))
@@ -1213,7 +1236,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			}
 			stats.noteUsage(promptTokens, tokens)
 		}
-		_ = emit("data: [DONE]\n\n")
+		stats.noteLast(emit("data: [DONE]\n\n"))
 	})
 	// /health is on the serving port and not a separate one because the InferenceDeployment controller
 	// hardcodes both probes to GET /health on the container's named "http" port; without it the pod never

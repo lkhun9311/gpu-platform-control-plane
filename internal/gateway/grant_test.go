@@ -49,13 +49,19 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 		"ProcessingRequest_RequestBody{}": {"sendPrompt"},
 		"sendPrompt":                      {"ask"},
 		// What sends, and what each is reached through.
-		"transportFor":    {"chatCompletions"},
-		"sharedTransport": {"transportFor"},
-		"engineTransport": {"transportFor", "probe"},
-		"newTransport":    {"sharedTransport", "RetireLeftEndpoints", "engineTransport", "OpenEngineTLS"},
-		"engineTLS":       {"sharedTransport", "UseEngineTLS", "newBackendScraper", "probe"},
-		// RetireLeftEndpoints puts in place the transport that sharedTransport hands out, and sends nothing itself.
-		"transport": {"sharedTransport", "RetireLeftEndpoints"},
+		"transportFor":      {"chatCompletions"},
+		"sharedTransport":   {"transportFor"},
+		"unpooledTransport": {"transportFor"},
+		"plainTransport":    {"sharedTransport", "unpooledTransport"},
+		"unpooledPlain":     {"unpooledTransport"},
+		"engineTLSUnpooled": {"unpooledTransport", "UseEngineTLS"},
+		"Unpooled":          {"UseEngineTLS"},
+		"engineTransport":   {"transportFor", "probe"},
+		"newTransport":      {"plainTransport", "RetireLeftEndpoints", "engineTransport", "OpenEngineTLS"},
+		"engineTLS":         {"sharedTransport", "UseEngineTLS", "newBackendScraper", "probe"},
+		// RetireLeftEndpoints puts in place what plainTransport and sharedTransport hand out, and sends nothing itself.
+		"transport": {"plainTransport", "RetireLeftEndpoints"},
+		"retiring":  {"sharedTransport", "RetireLeftEndpoints"},
 		"picked":    {"engineTransport"},
 		// The scraper asks for metrics and carries no request.
 		"DefaultTransport": {"newTransport", "newBackendScraper"},
