@@ -19,6 +19,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -238,6 +240,10 @@ func main() {
 		"redis store: host:port of the Redis every replica shares. Required with --rate-limit-store=redis.")
 	flag.StringVar(&rateLimit.passwordFile, "rate-limit-redis-password-file", "",
 		"redis store: file holding the Redis password; empty sends none. A named file that is missing or empty stops the gateway.")
+	flag.BoolVar(&rateLimit.tls, "rate-limit-redis-tls", false,
+		"redis store: connect with TLS and verify the server's certificate against its host name. The tenant in-flight cap uses the same connection settings.")
+	flag.StringVar(&rateLimit.caFile, "rate-limit-redis-ca-file", "",
+		"redis store: PEM file of the CAs that may sign the Redis certificate; empty uses the system's. Needs --rate-limit-redis-tls.")
 	flag.StringVar(&rateLimit.redis.KeyPrefix, "rate-limit-redis-key-prefix", gateway.DefaultRedisKeyPrefix,
 		"redis store: prefix of every tenant's key; the tenant name follows it.")
 	flag.DurationVar(&rateLimit.redis.Timeout, "rate-limit-redis-timeout", gateway.DefaultRedisTimeout,
@@ -793,7 +799,35 @@ const (
 type rateLimitFlags struct {
 	store        string
 	passwordFile string
+	tls          bool
+	caFile       string
 	redis        gateway.RedisRateLimitConfig
+}
+
+// tlsConfig is what both Redis stores connect with, or nil for plaintext.
+//
+// A CA file without the TLS flag is refused, because the gateway would otherwise connect in plaintext while its flags
+// read as if it did not.
+func (f rateLimitFlags) tlsConfig() (*tls.Config, error) {
+	if !f.tls {
+		if f.caFile != "" {
+			return nil, errors.New("--rate-limit-redis-ca-file needs --rate-limit-redis-tls")
+		}
+		return nil, nil
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if f.caFile == "" {
+		return cfg, nil
+	}
+	pem, err := os.ReadFile(f.caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read --rate-limit-redis-ca-file: %w", err)
+	}
+	cfg.RootCAs = x509.NewCertPool()
+	if !cfg.RootCAs.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("--rate-limit-redis-ca-file %s holds no certificate", f.caFile)
+	}
+	return cfg, nil
 }
 
 // noopClose is the close function of a store that holds nothing to release.
@@ -815,6 +849,10 @@ func installRateLimiter(s *gateway.Server, f rateLimitFlags, mode gateway.Admiss
 			return nil, err
 		}
 		cfg := f.redis
+		var err error
+		if cfg.TLS, err = f.tlsConfig(); err != nil {
+			return nil, err
+		}
 		if f.passwordFile != "" {
 			raw, err := os.ReadFile(f.passwordFile)
 			if err != nil {
@@ -887,6 +925,9 @@ func installInflightLimiter(s *gateway.Server, rl rateLimitFlags, f inflightFlag
 			KeyPrefix: f.keyPrefix,
 			Timeout:   rl.redis.Timeout,
 			LeaseTTL:  f.leaseTTL,
+		}
+		if cfg.TLS, err = rl.tlsConfig(); err != nil {
+			return nil, err
 		}
 		if rl.passwordFile != "" {
 			raw, err := os.ReadFile(rl.passwordFile)
