@@ -96,6 +96,8 @@ go:internal/queuelab	scores the queue studies
 k8s:config/webhook-component/manager_webhook_volume_patch.yaml#Deployment/controller-manager	a patch of the drawn operator
 tf:bootstrap/aws_ecr_lifecycle_policy	identity and data protection, drawn on its own later
 tf:bootstrap/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later
+tf:bootstrap/aws_iam_policy	identity and data protection, drawn on its own later
+tf:bootstrap/module.ci_policies	identity and data protection, drawn on its own later
 tf:bootstrap/aws_iam_role_policy	identity and data protection, drawn on its own later
 tf:bootstrap/aws_cloudwatch_log_group	identity and data protection, drawn on its own later
 tf:bootstrap/aws_s3_bucket_versioning	identity and data protection, drawn on its own later

@@ -17,6 +17,10 @@ env:
   AWS_REGION: ap-northeast-2
   TF_VERSION: 1.16.0
   CLUSTER_NAME: gpu-platform
+  # The CI apply role may only make an IAM role that carries this boundary (infra/aws/bootstrap/ci-policies).
+  TF_VAR_permissions_boundary_name: gpu-platform-ci-boundary
+  # No cluster_key_alias and no hack/ci-check-rights.sh here, unlike infra.yml: a teardown makes nothing, and must not stop
+  # on a key or a policy it would only look up while the cluster is billing.
 
 jobs:
   destroy:
@@ -266,6 +270,8 @@ jobs:
           # project=gpu-platform-control-plane to both resources (verified in the plan, not assumed).
           NAT=$(q nat aws ec2 describe-nat-gateways --filter 'Name=tag:project,Values=gpu-platform-control-plane' 'Name=state,Values=pending,available,deleting' --query 'NatGateways[].NatGatewayId' --output text)
           EIP=$(q eip aws ec2 describe-addresses --filters 'Name=tag:project,Values=gpu-platform-control-plane' --query 'Addresses[?AssociationId==null].AllocationId' --output text)
+          # A mount target that could not be removed keeps its file system, which bills for what it stores.
+          EFS=$(q efs aws efs describe-file-systems --query "FileSystems[?Tags[?Key=='project' && Value=='gpu-platform-control-plane']].FileSystemId" --output text)
           LB=""
           ENI=""
           if [ -n "$VPC" ]; then
@@ -278,6 +284,7 @@ jobs:
           echo "EBS volumes:       ${EBS:-<none>}"
           echo "NAT gateways:      ${NAT:-<none>}"
           echo "Unassociated EIPs: ${EIP:-<none>}"
+          echo "File systems:      ${EFS:-<none>}"
           echo "Load balancers:    ${LB:-<none>}"
           echo "Network ifaces:    ${ENI:-<none>}"
 
@@ -305,7 +312,7 @@ jobs:
           # Any non-empty line now fails the job. The teardown has already run at this point, so failing here
           # cannot prevent a destroy -- it can only make a surviving resource impossible to miss.
           RESIDUE=""
-          for pair in "vpc:$VPC" "ec2:$EC2" "ebs:$EBS" "nat:$NAT" "eip:$EIP" "elb:$LB" "eni:$ENI"; do
+          for pair in "vpc:$VPC" "ec2:$EC2" "ebs:$EBS" "nat:$NAT" "eip:$EIP" "efs:$EFS" "elb:$LB" "eni:$ENI"; do
             case "$pair" in *:) continue ;; esac
             RESIDUE="$RESIDUE ${pair%%:*}"
           done

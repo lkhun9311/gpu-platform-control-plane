@@ -154,7 +154,8 @@ if why=$(python3 - "$REPO/infra/aws/bootstrap" 2>&1 <<'PY'
 import pathlib, re, sys
 need = [("aws_lambda_function", "sweeper"), ("aws_cloudwatch_event_rule", "sweeper"), ("aws_cloudwatch_event_target", "sweeper"),
         ("aws_lambda_function", "reaper"), ("aws_cloudwatch_event_rule", "reaper"), ("aws_cloudwatch_event_target", "reaper"),
-        ("aws_iam_role", "ttl_scaledown"), ("aws_budgets_budget", "demo"), ("aws_s3_bucket", "state"), ("aws_kms_key", "state")]
+        ("aws_iam_role", "ttl_scaledown"), ("aws_budgets_budget", "demo"), ("aws_s3_bucket", "state"), ("aws_kms_key", "state"),
+        ("aws_kms_key", "cluster")]
 text = "\n".join(re.sub(r"(#|//).*", "", p.read_text()) for p in sorted(pathlib.Path(sys.argv[1]).glob("*.tf")))
 missing = []
 for kind, name in need:
