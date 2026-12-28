@@ -144,12 +144,19 @@ fault_replace() {
   fault_end
 }
 node_of() { k -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}' 2>>"$LOG"; }
-# moved_from UID: three replicas are ready and gateway-1 is a new Pod.
-moved_from() { replicas | jq -e --arg u "$1" 'length == 3 and all(.[]; .ready) and any(.[]; .name == "gateway-1" and .uid != $u)' >/dev/null; }
-# other_node_ready NODE: a node that is not NODE is Ready and takes Pods.
+# moved_look UID: says yes when three replicas are ready and gateway-1 is a new Pod, and no when they are not.
+# It fails when the cluster could not be read, because that is not the same as a replica that is not there.
+moved_look() {
+  local now
+  now=$(replicas) && [ -n "$now" ] || return 1
+  jq -er --arg u "$1" 'if length == 3 and all(.[]; .ready) and any(.[]; .name == "gateway-1" and .uid != $u) then "yes" else "no" end' <<<"$now" 2>>"$LOG"
+}
+# other_node_ready NODE: prints whether a node that is not NODE is Ready and takes Pods, and fails when the nodes could not be read.
 other_node_ready() {
-  k get nodes -o json 2>>"$LOG" | jq -e --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
-    any(.status.conditions[]; .type == "Ready" and .status == "True"))' >/dev/null
+  local nodes
+  nodes=$(k get nodes -o json 2>>"$LOG") && [ -n "$nodes" ] || return 1
+  jq -r --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
+    any(.status.conditions[]; .type == "Ready" and .status == "True"))' <<<"$nodes" 2>>"$LOG"
 }
 # The closed node is written down before it is closed, so whatever ends the cell the runner can open it again.
 reopen_node() {
@@ -158,7 +165,7 @@ reopen_node() {
 }
 # fault_move is `replace` with the replica's own node closed, so the new Pod and its volume have to go to the other one.
 fault_move() {
-  local node uid
+  local node uid look other end
   fact target '"gateway-1"'
   node=$(node_of gateway-1) && [ -n "$node" ] || return 1
   printf '%s\n' "$node" >"$OUT/closed-node"
@@ -168,10 +175,26 @@ fault_move() {
   uid=$(jq -r '.before[] | select(.name == "gateway-1") | .uid' "$CD/fault.json")
   # Not waited for here, because a Pod that does not go is one of the ways in which a replica does not come back.
   run k -n "$NS" delete pod gateway-1 --grace-period=1 --wait=false || return 1
-  if ! until_true "gateway-1 on another node" "$MOVE_WAIT_S" moved_from "$uid"; then
-    fact waited_s "$MOVE_WAIT_S"
-    if other_node_ready "$node"; then fact other_ready true; else fact other_ready false; fi
-    fact returned false
+  end=$((SECONDS + MOVE_WAIT_S))
+  while :; do
+    # The time is taken before the look, so the last look is one that began at the deadline or after it.
+    look=late
+    [ "$SECONDS" -ge "$end" ] || look=early
+    case $look:$(moved_look "$uid" || echo unread) in
+      *:yes) look=yes && break ;;
+      late:no) look=no && break ;;
+      late:*) look=unread && break ;;
+    esac
+    sleep 1
+  done
+  if [ "$look" != yes ]; then
+    log "gateway-1 on another node after $MOVE_WAIT_S s: $look"
+    # Only a look that worked may say that the replica was not there; without one the cell has no result.
+    if [ "$look" = no ]; then
+      fact waited_s "$MOVE_WAIT_S"
+      other=$(other_node_ready "$node") && fact other_ready "$other"
+      fact returned false
+    fi
     k -n "$NS" describe pod gateway-1 >"$CD/not-back.txt" 2>&1
     k get volumeattachments,pvc,events -A -o wide >>"$CD/not-back.txt" 2>&1
     return 1
@@ -299,10 +322,14 @@ cell_kill() {
   kill -KILL -- "-$CELL_PID" 2>/dev/null
   CELL_PID=""
 }
-# note_volumes: the EBS volumes behind this stack's claims so far, so the session can show later that each is gone.
+# note_volumes: the EBS volumes behind this stack's claims so far, each with its PersistentVolume.
+# The session deletes a volume that was left only when it is on such a record.
 note_volumes() {
-  k get pv -o json 2>>"$LOG" | jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | .spec.csi.volumeHandle' >>"$OUT/volumes.txt" ||
+  local pvs
+  if ! pvs=$(k get pv -o json 2>>"$LOG") ||
+    ! jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | [.spec.csi.volumeHandle, .metadata.name] | @tsv' <<<"$pvs" >>"$OUT/volumes.tsv" 2>>"$LOG"; then
     log "could not read the volumes"
+  fi
 }
 # bounded_cell NAME: the cell in a process group of its own, ended at its registered limit, and its files kept either way.
 bounded_cell() {

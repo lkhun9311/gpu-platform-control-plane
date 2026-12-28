@@ -139,7 +139,7 @@ kill_at=$(grep -n '^KILL_AT=' hack/eks-gitops-session.sh | cut -d: -f1)
 if [[ -n "$first" && "$first" -lt "$kill_at" ]]; then ok "the images come before the kill switch starts to count"; else bad "the images are not prepared before the cluster ($first, $kill_at)"; fi
 
 # --- 3. the run and its teardown on a cluster of files ----------------------------------------------------------------
-# A volume is a file that holds its namespace, its state and the time it was made.
+# A volume is a file that holds its namespace, its state, the time it was made, its PersistentVolume and its cluster's tag.
 # The session's own block and claim-volumes.sh run as they are, and time passes only when something sleeps.
 {
   sed -n '/^e2e_wait() {/,/^}/p' hack/eks-gitops-session.sh
@@ -157,15 +157,17 @@ run() {
   : >"$work/order"
   echo 0 >"$work/c/clock"
   # Another session's volume with the same tag, older than this session: it must outlive everything here.
-  echo "billing available 2020-01-01T00:00:00" >"$work/c/vol/vol-0dd"
+  echo "billing available 2020-01-01T00:00:00 pv-old other" >"$work/c/vol/vol-0dd"
   cat >"$work/c/ex/studies/source/hack/meter-replicas/run-eks.sh" <<'EOF2'
 trap 'echo told >>"$OUT/told"' TERM
 echo "study" >>"$ORDER"
 mkdir -p "$OUT/cells/steady" && echo steady >"$OUT/cells/steady/evidence"
-for i in 1 2 3; do echo "gpu-platform-control-plane-system in-use $(date -u +%Y-%m-%dT%H:%M:%S)" >"$C/vol/vol-a$i"; done
+for i in 1 2 3; do echo "gpu-platform-control-plane-system in-use $(date -u +%Y-%m-%dT%H:%M:%S) pv-a$i ${VOLUME_TAG:-c}" >"$C/vol/vol-a$i"; done
+# Another cluster of this account makes a claim in a namespace of the same name while this session runs.
+[[ -z "${FOREIGN:-}" ]] || echo "billing available 2099-01-01T00:00:00 pv-foreign ${FOREIGN}" >"$C/vol/vol-0ee"
 touch "$C/ns/gpu-platform-control-plane-system" "$C/ns/billing"
 # A volume that a cell deleted with its claim is on the study's list only.
-echo vol-dead >"$OUT/volumes.txt"
+printf 'vol-dead\tpv-dead\n' >"$OUT/volumes.tsv"
 [[ -z "${HANG:-}" ]] || for _ in $(seq "$HANG"); do sleep 1; done
 [[ -z "${KILL_SESSION:-}" ]] || { kill -"$KILL_SESSION" "$SESSION_PID"; sleep 1; }
 echo "prediction 1: holds: x" >"$OUT/verdict.txt"
@@ -184,18 +186,21 @@ KILL_AT=$((1000000 + ${LEFT:-20000}))
 study_1145_seconds() { echo "${BUDGET:-60}"; }
 e2e_clear_gitops() { echo clear-gitops >>"$ORDER"; [[ -z "${NO_CLEAR:-}" ]]; }
 clear_kueue_and_operator() { echo clear-kueue >>"$ORDER"; [[ -z "${NO_KUEUE:-}" ]]; }
-pvs() { local f; for f in "$C"/vol/*; do [[ -e "$f" ]] || continue; case "$(cat "$f")" in *in-use*) printf "%s\n" "${f##*/}" ;; esac; done; }
+pvs() { local f; for f in "$C"/vol/*; do [[ -e "$f" ]] || continue; case "$(cat "$f")" in *in-use*) echo "${f##*/} $(cut -d" " -f4 "$f")" ;; esac; done; }
 kc() {
   local n f
   case "$*" in
+    "-n kube-system get deployment ebs-csi-controller -o json") [[ -z "${NO_DRIVER:-}" ]] || { echo "not there"; return 1; }
+      echo "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"ebs-plugin\",\"args\":[\"controller\"${DRIVER_ID-,\"--k8s-tag-cluster-id=c\"}]}]}}}}" ;;
     "get nodes -o json") printf "%s" "${NODES:-$(node n1 a) $(node n2 a)}" | jq -s "{items: .}" ;;
     "get csinodes -o json") for n in ${DRIVERS-n1 n2}; do echo "{\"metadata\":{\"name\":\"$n\"},\"spec\":{\"drivers\":[{\"name\":\"ebs.csi.aws.com\"}]}}"; done | jq -s "{items: .}" ;;
     "get storageclass -o json") [[ -z "${NO_CLASSES:-}" ]] || { echo "server is down"; return 1; }; cat "$C"/sc/* 2>/dev/null | jq -s "{items: .}" ;;
     "apply -f -") f=$(cat)
       if [[ "$f" == *"kind: StorageClass"* ]]; then echo class >>"$ORDER"; class studies-gp3 WaitForFirstConsumer Delete >"$C/sc/studies-gp3"
-      else echo probe >>"$ORDER"; touch "$C/ns/studies-probe"; [[ -n "${PROBE_NONE:-}" ]] || echo "studies-probe in-use $(command date -u +%Y-%m-%dT%H:%M:%S)" >"$C/vol/vol-b0"; fi ;;
+      else echo probe >>"$ORDER"; touch "$C/ns/studies-probe"; [[ -n "${PROBE_NONE:-}" ]] || echo "studies-probe in-use $(command date -u +%Y-%m-%dT%H:%M:%S) pv-b0 ${VOLUME_TAG:-c}" >"$C/vol/vol-b0"; fi ;;
     "-n studies-probe get pod probe "*) echo "${PROBE:-Succeeded}" ;;
-    "get pv -o json") pvs | jq -R "{spec: {csi: {driver: \"ebs.csi.aws.com\", volumeHandle: .}}}" | jq -s "{items: .}" ;;
+    "get pv -o json") [[ -z "${NO_PV:-}" ]] || { echo "timed out" >&2; return 1; }
+      pvs | jq -R "split(\" \") | {metadata: {name: .[1]}, spec: {csi: {driver: \"ebs.csi.aws.com\", volumeHandle: .[0]}}}" | jq -s "{items: .}" ;;
     "delete namespace "*) shift 2
       for n in "$@"; do
         [[ "$n" != --* && -e "$C/ns/$n" ]] || continue
@@ -210,7 +215,7 @@ kc() {
 node() { echo "{\"metadata\":{\"name\":\"$1\",\"labels\":{\"topology.kubernetes.io/zone\":\"$2\"}},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}"; }
 class() { echo "{\"metadata\":{\"name\":\"$1\",\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}},\"provisioner\":\"ebs.csi.aws.com\",\"volumeBindingMode\":\"$2\",\"reclaimPolicy\":\"$3\"}"; }
 aws() {
-  local f id ns n state made
+  local f id ns n state made pv tag
   case "$1 $2" in
     "ec2 describe-volumes")
       if [[ "$*" == *--volume-ids* ]]; then
@@ -222,10 +227,16 @@ aws() {
         ns=$(sed "s/.*Values=\([^ ]*\).*/\1/" <<<"$*")
         for f in "$C"/vol/*; do
           [[ -e "$f" ]] || continue
-          read -r n state made <"$f"
+          read -r n state made pv tag <"$f"
           [[ ",$ns," == *",$n,"* ]] || continue
-          if [[ "$*" == *State* ]]; then printf "%s\t%s\t%s\n" "${f##*/}" "$made" "$state"; else printf "%s\t%s\n" "${f##*/}" "$made"; fi
-        done
+          case "$*" in
+            *"--output json"*) jq -cn --arg v "${f##*/}" --arg s "$state" --arg m "$made" --arg n "$n" --arg p "$pv" --arg t "$tag" "{VolumeId: \$v, State: \$s, CreateTime: \$m,
+              Tags: ([{Key: \"kubernetes.io/created-for/pvc/namespace\", Value: \$n}, {Key: \"ebs.csi.aws.com/cluster\", Value: \"true\"}, {Key: \"CSIVolumeName\", Value: \$p}] +
+                if \$t == \"none\" then [] else [{Key: (\"kubernetes.io/cluster/\" + \$t), Value: \"owned\"}] end)}" ;;
+            *State*) printf "%s\t%s\t%s\n" "${f##*/}" "$made" "$state" ;;
+            *) printf "%s\t%s\n" "${f##*/}" "$made" ;;
+          esac
+        done | if [[ "$*" == *"--output json"* ]]; then jq -s "{Volumes: .}"; else cat; fi
       fi ;;
     "ec2 delete-volume") echo "delete-volume ${*: -1}" >>"$ORDER"; [[ -n "${NO_DELETE:-}" ]] || rm -f "$C/vol/${*: -1}" ;;
   esac
@@ -238,6 +249,8 @@ esac
 case "${NODE_CASE:-}" in zones) NODES="$(node n1 a) $(node n2 b)" ;; one) NODES="$(node n1 a)" ;; esac
 block
 echo destroy >>"$ORDER"
+[[ -z "${LOSE_RECORD:-}" ]] || rm -f "$STUDIES_DIR/owned.tsv"
+[[ -z "${LOSE_ID:-}" ]] || rm -f "$STUDIES_DIR/cluster-id"
 for f in "$C"/vol/*; do sed -i s/in-use/available/ "$f"; done
 studies_sweep || true
 echo "failures $failures" >>"$ORDER"' >"$work/out" 2>&1
@@ -290,6 +303,9 @@ storage() {
 storage "one node" "1 Ready nodes with the EBS driver share a zone" "" NODE_CASE=one
 storage "two nodes in two zones" "1 Ready nodes with the EBS driver share a zone" "" NODE_CASE=zones
 storage "a node without the driver" "1 Ready nodes with the EBS driver share a zone" "" DRIVERS=n1
+run NO_DRIVER=1
+expect "a driver whose settings cannot be read" "destroy failures 2"
+says "a driver whose settings cannot be read" "the EBS driver's settings could not be read"
 storage "two default classes" "2 default StorageClasses" "" CLASS=two
 storage "a default class that keeps its volumes" "another reclaimPolicy" "" CLASS=WaitForFirstConsumer:Retain
 storage "a default class that binds before a Pod is placed" "another volumeBindingMode" "" CLASS=Immediate:Delete
@@ -330,6 +346,38 @@ says "volumes that the driver leaves" "is still 'in-use' after 300s"
 says "volumes that the driver leaves" "ok kindstudies: no volume of the studies' claims is left"
 run STUCK=1 NO_DELETE=1
 says "volumes that cannot be deleted are named" "bad kindstudies: these volumes of the claims are still there: vol-a1"
+# Names such as billing are not unique in an account, so only what this cluster itself held may be deleted.
+# survives NAME VOLUME...: the sweep deleted none of them and named each for a person.
+survives() {
+  local name=$1 v
+  shift
+  for v in "$@"; do
+    if [[ ! -e "$work/c/vol/$v" ]] || grep -q "delete-volume $v" "$work/order"; then
+      bad "$name: $v was deleted"
+    elif ! grep "^bad kindstudies: " "$work/c/said" | grep -q "$v"; then
+      bad "$name: $v is not named for a person: $(tail -n 1 "$work/c/said")"
+    else
+      ok "$name: $v is kept and named"
+    fi
+  done
+}
+run FOREIGN=other
+survives "another cluster's newer volume of a namespace with the same name" vol-0ee
+want_deleted() { if [[ "$(grep -c '^delete-volume' "$work/order")" == "$2" ]]; then ok "$1"; else bad "$1: $(order)"; fi; }
+run FOREIGN=c STUCK=1
+survives "a volume of a cluster with the same name that this one never held" vol-0ee
+want_deleted "and the session's own are still deleted beside it" 4
+run STUCK=1 VOLUME_TAG=other
+survives "a recorded volume without the tag that the driver writes" vol-a1 vol-a2 vol-a3 vol-b0
+run STUCK=1 VOLUME_TAG=none DRIVER_ID=
+expect "a driver that writes no tag of its cluster" "$start $gone destroy $sweeps failures 3"
+run STUCK=1 LOSE_RECORD=1
+survives "a lost record" vol-a1 vol-b0
+says "a lost record is said loudly" "bad kindstudies: NOTHING was deleted"
+run STUCK=1 LOSE_ID=1
+survives "a lost note of the driver's tag" vol-a1 vol-b0
+run STUCK=1 NO_PV=1
+survives "volumes that were never read from the cluster" vol-a1 vol-b0
 run NO_SCAN=1
 says "a region that cannot be read is not called clean" "bad kindstudies: the volumes left by the claims could not be listed"
 
@@ -340,7 +388,7 @@ if [[ -n "$sweep" && "$sweep" -lt "$census" ]]; then ok "the volumes are swept b
 
 # --- 4. a move of one replica, and a cell that ends at its limit ---------------------------------------------------------
 {
-  for f in until_true fact node_of moved_from other_node_ready reopen_node fault_move cell_kill note_volumes bounded_cell; do
+  for f in until_true fact node_of moved_look other_node_ready reopen_node fault_move cell_kill note_volumes bounded_cell; do
     if [[ "$f" == fact ]]; then file=hack/billing-e2e-kind.sh; else file=hack/meter-replicas/cells.sh; fi
     awk -v f="$f() {" 'index($0, f) == 1 { on = 1 } on { print } on && ($0 == "}" || /}$/ && index($0, f) == 1) { exit }' "$file"
   done
@@ -363,14 +411,15 @@ log() { echo "$*" >>"$OUT/log"; }
 run() { "$@"; }
 fault_begin() { echo begin >>"$ORDER"; fact before "$(replicas)"; }
 fault_end() { echo end >>"$ORDER"; fact after "$(replicas)"; }
-replicas() { local u=old; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":true},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
+replicas() { local u=old; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":true},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
 k() {
   case "$*" in
     *"get pod gateway-1 -o jsonpath"*) echo n1 ;;
     cordon* | uncordon*) echo "$*" >>"$ORDER" ;;
     *"delete pod"*) echo delete >>"$ORDER"; touch "$OUT/deleted" ;;
-    "get nodes -o json") echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"},\"spec\":{\"unschedulable\":true},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}},{\"metadata\":{\"name\":\"n2\"},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"${OTHER:-True}\"}]}}]}" ;;
-    "get pv -o json") echo "{\"items\":[{\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
+    "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
+      echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"},\"spec\":{\"unschedulable\":true},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}},{\"metadata\":{\"name\":\"n2\"},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"${OTHER:-True}\"}]}}]}" ;;
+    "get pv -o json") echo "{\"items\":[{\"metadata\":{\"name\":\"pv-1\"},\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
   esac
 }
 eval "$BODY"' >"$work/out" 2>&1
@@ -387,12 +436,17 @@ want "a replica that does not come back leaves its node open again" "$cells $(or
 want "and says how long was waited and that the other node could take it" "$(fault '[.returned, .waited_s, .other_ready]')" '[false,2,true]'
 cells "$move" LOST=1 OTHER=False
 want "or that no other node could" "$(fault .other_ready)" false
+cells "$move" UNREAD=1
+want "a cluster that cannot be read is not a replica that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
+want "and its node is opened again too" "$(order)" "cordon n1 begin delete uncordon n1"
+cells "$move" LOST=1 NO_NODES=1
+want "nodes that cannot be read say nothing about the other node" "$(fault '[.returned, .other_ready]')" '[false,null]'
 # The background sleep stands for a load or a reader that a cell leaves behind, and it does not listen when it is told to end.
 hang='one_cell() { (trap "" TERM; exec sleep 987) & echo $! >"$OUT/child"; k cordon n1; echo n1 >"$OUT/closed-node"; echo half >"$CD/half"; sleep 986; }; bounded_cell move-1'
 cells "$hang" LIMIT=2
 want "a cell at its limit ends and its node is opened" "$cells $(order)" "1 cordon n1 uncordon n1"
 if [[ -s "$work/m/child" ]] && ! kill -0 "$(<"$work/m/child")" 2>/dev/null; then ok "and what it had started ends with it"; else bad "a cell at its limit left a process"; fi
-if (cd "$work/m/cells/move-1" && sha256sum --quiet -c SHA256SUMS && grep -q ' ./half$' SHA256SUMS && [[ "$(<client-partial.jsonl)" == partial ]]) && [[ "$(cut -f1,4 "$work/m/cells.tsv")" == $'move-1\tlimit' && "$(<"$work/m/volumes.txt")" == vol-1 ]]; then
+if (cd "$work/m/cells/move-1" && sha256sum --quiet -c SHA256SUMS && grep -q ' ./half$' SHA256SUMS && [[ "$(<client-partial.jsonl)" == partial ]]) && [[ "$(cut -f1,4 "$work/m/cells.tsv")" == $'move-1\tlimit' && "$(<"$work/m/volumes.tsv")" == $'vol-1\tpv-1' ]]; then
   ok "and its files, its client's partial record and its volumes are kept and sealed"
 else
   bad "a cell at its limit did not keep what it had: $(cat "$work/m/cells.tsv")"

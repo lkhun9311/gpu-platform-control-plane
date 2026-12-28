@@ -71,7 +71,8 @@ studies_settings() {
   local s one
   STUDIES_RUN_S=$((STUDIES_STORAGE_S + STUDIES_CLEAR_S + STUDIES_LAST_S))
   for s in "${STUDIES_BUILT[@]}"; do
-    one="$("study_${s}_seconds")" && [[ "$one" =~ ^[1-9][0-9]*$ ]] || { echo "could not read how long study $s may take: ${one:0:200}"; return 1; }
+    one="$("study_${s}_seconds")" || one="failed: $one"
+    [[ "$one" =~ ^[1-9][0-9]*$ ]] || { echo "could not read how long study $s may take: ${one:0:200}"; return 1; }
     STUDIES_RUN_S=$((STUDIES_RUN_S + one + STUDIES_RELEASE_S))
   done
   STUDIES_MIN_TTL=$(((STUDIES_BASE_S + STUDIES_RUN_S + 59) / 60))
@@ -198,17 +199,38 @@ print("%d Ready nodes with the EBS driver share a zone" % len(best))
 sys.exit(0 if len(best) >= 2 else 1)' "$nodes" "$drivers" 2>&1
 }
 
-# studies_note_volumes: every EBS volume a claim holds now, added to the record that the teardown is checked against.
+# studies_note_volumes: every EBS volume that a PersistentVolume of this cluster names now, added to two records.
+# owned.tsv holds the volume and its PersistentVolume, and only it may justify a deletion.
+# volumes.txt.raw is what the teardown waits for, and the shared scan adds volumes to it by their namespace alone.
 studies_note_volumes() {
-  kc get pv -o json 2>>"$STUDIES_DIR/clear.log" |
-    jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | .spec.csi.volumeHandle' >>"$STUDIES_DIR/volumes.txt.raw" 2>>"$STUDIES_DIR/clear.log" ||
-    log "kindstudies: the volumes could not be read; the CSI tag scan still finds what is left of them"
+  local pvs rows
+  if pvs="$(kc get pv -o json 2>>"$STUDIES_DIR/clear.log")" &&
+    rows="$(jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | [.spec.csi.volumeHandle, .metadata.name] | @tsv' <<<"$pvs" 2>>"$STUDIES_DIR/clear.log")"; then
+    printf '%s\n' "$rows" >>"$STUDIES_DIR/owned.tsv"
+    cut -f1 <<<"$rows" >>"$STUDIES_DIR/volumes.txt.raw"
+  else
+    log "kindstudies: the cluster's volumes could not be read; one that is on no earlier record is never deleted by the sweep"
+  fi
+}
+
+# studies_driver_id: the cluster ID that the running EBS driver writes on its volumes, or nothing when it writes none.
+# The driver's `ebs.csi.aws.com/cluster` tag is `true` in every cluster and tells none apart.
+# It writes `kubernetes.io/cluster/<id>` only when --k8s-tag-cluster-id is set.
+# infra/aws/cluster/eks.tf does not set it and the add-on's own default is not in this repository, so the driver is asked.
+studies_driver_id() {
+  local driver
+  driver="$(kc -n kube-system get deployment ebs-csi-controller -o json 2>>"$STUDIES_DIR/clear.log")" || return 1
+  jq -er '[.spec.template.spec.containers[] | select(.name == "ebs-plugin")] | if length == 1 then .[0] else error("no ebs-plugin") end |
+    [(.command // [])[], (.args // [])[] | select(startswith("--k8s-tag-cluster-id=")) | sub("^[^=]*="; "")] | .[0] // ""' <<<"$driver" 2>>"$STUDIES_DIR/clear.log"
 }
 
 # studies_storage: the cluster can give a claim a volume, shown with one, before a minute is spent on a stack that needs six.
 # The cluster declares no default class: the GitOps one is not marked, and it leaves with its Application.
 studies_storage() {
   local why rc=0 phase="" end
+  # Kept before the first claim, because the sweep needs it once no cluster is left to ask.
+  why="$(studies_driver_id)" || { echo "the EBS driver's settings could not be read, so its volumes could not be told from another cluster's"; return 1; }
+  printf '%s\n' "$why" >"$STUDIES_DIR/cluster-id"
   why="$(studies_nodes_fit)" || { echo "$why, and two are needed"; return 1; }
   log "kindstudies: $why" >&2
   why="$(studies_default_class)" || rc=$?
@@ -267,7 +289,8 @@ studies_volumes_gone() {
   shift
   studies_note_volumes
   # A volume that a study deleted on purpose is on the study's own list and on no claim any more.
-  cat "$STUDIES_DIR"/*/run/volumes.txt >>"$STUDIES_DIR/volumes.txt.raw" 2>/dev/null || true
+  cat "$STUDIES_DIR"/*/run/volumes.tsv >>"$STUDIES_DIR/owned.tsv" 2>/dev/null || true
+  cut -f1 "$STUDIES_DIR/owned.tsv" >>"$STUDIES_DIR/volumes.txt.raw" 2>/dev/null || true
   kc delete namespace "$@" --ignore-not-found --wait=false >>"$STUDIES_DIR/clear.log" 2>&1 || true
   e2e_wait 300 kc get namespace "$@" --ignore-not-found -o name || log "$label: its namespaces are still deleting"
   # A study stopped before its first claim has no volume to show, and the CSI tag scan then has to come back empty.
@@ -337,24 +360,35 @@ studies_release() {
 
 # studies_sweep: after the cluster is destroyed, deletes the claims' volumes that outlived it.
 # The driver that would have deleted them went with the cluster, and they are in no terraform state.
-# Only a volume that carries the CSI tag of one of the studies' namespaces, was made since this session's cluster came up and
-# is attached to nothing is touched: the region may hold another session's volumes.
+# Another cluster of the account may have namespaces of the same names, so a volume is deleted only on proof:
+#   its ID and its PersistentVolume's name are on the record made from this cluster while it was up,
+#   the volume itself carries that PersistentVolume's name, which holds the claim's UID,
+#   and it carries the cluster's tag when the running driver said that it writes one.
+# Any other volume of these namespaces is named for a person, and never deleted.
 studies_sweep() {
-  local s found v since state left="" values
+  local s found rows v since state pv tag id why="" left="" foreign=""
   local -a ns=("$STUDIES_PROBE_NS") one
   [[ -n "${STUDIES_STARTED:-}" ]] || return 0
   for s in "${STUDIES_BUILT[@]}"; do
     read -ra one <<<"$("study_${s}_namespaces")"
     ns+=("${one[@]}")
   done
-  values="$(IFS=,; echo "${ns[*]}")"
-  found="$(aws ec2 describe-volumes --region "$REGION" --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$values" \
-    --query 'Volumes[].[VolumeId,CreateTime,State]' --output text 2>&1)" || {
-    bad "kindstudies: the volumes left by the claims could not be listed: ${found:0:200}"
+  id="$(cat "$STUDIES_DIR/cluster-id" 2>&1)" || why="the note of the driver's tag could not be read (${id:0:200})"
+  [[ -n "$why" ]] || rows="$(cat "$STUDIES_DIR/owned.tsv" 2>&1)" || why="the record of this cluster's volumes could not be read (${rows:0:200})"
+  if ! found="$(aws ec2 describe-volumes --region "$REGION" --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$(IFS=,; echo "${ns[*]}")" \
+    --output json 2>&1)" ||
+    ! found="$(jq -r --arg tag "kubernetes.io/cluster/$id" '.Volumes[] | ((.Tags // []) | from_entries) as $t |
+      [.VolumeId, .CreateTime, .State, $t.CSIVolumeName // "-", $t[$tag] // "-"] | @tsv' <<<"$found" 2>&1)"; then
+    bad "kindstudies: the volumes left by the claims could not be listed, and nothing was deleted: ${found:0:200}"
     return 1
-  }
-  while read -r v since state; do
-    [[ "$v" =~ ^vol-[0-9a-f]+$ && ! "$since" < "$STUDIES_STARTED" ]] || continue
+  fi
+  while read -r v since state pv tag; do
+    [[ -n "$v" ]] || continue
+    if [[ -n "$why" ]] || ! grep -qxF -- "$v"$'\t'"$pv" <<<"$rows" || [[ -n "$id" && "$tag" != owned ]]; then
+      # What is older than this session cannot be its own, and what is newer may be one that the record missed.
+      if [[ "$since" < "$STUDIES_STARTED" ]]; then log "kindstudies: left $v alone, which is older than this session"; else foreign="$foreign $v ($state, made $since)"; fi
+      continue
+    fi
     # A volume whose node was just terminated is let go a moment later, so its state is asked again.
     for _ in 1 2 3 4 5 6; do
       if [[ "$state" == available ]]; then
@@ -366,6 +400,9 @@ studies_sweep() {
     done
     if [[ "$state" == deleted ]]; then log "kindstudies: deleted $v, which the cluster had left"; else left="$left $v (${state:-unreadable})"; fi
   done <<<"$found"
-  [[ -z "$left" ]] || { bad "kindstudies: these volumes of the claims are still there:$left"; return 1; }
+  [[ -z "$why" ]] || bad "kindstudies: NOTHING was deleted, because $why"
+  [[ -z "$left" ]] || bad "kindstudies: these volumes of the claims are still there:$left"
+  [[ -z "$foreign" ]] || bad "kindstudies: these volumes are not proven to be this session's and were not deleted; look at each and delete it by hand if it is:$foreign"
+  [[ -z "$why$left$foreign" ]] || return 1
   ok "kindstudies: no volume of the studies' claims is left"
 }
