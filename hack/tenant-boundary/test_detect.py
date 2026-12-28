@@ -682,7 +682,7 @@ class RunFixture:
         self.log += [event(ORDINARY, "quiet", 90001.0 + i) for i in range(30)]
         self.gateway += [gateway_line(200, "quiet", 90001.0 + i) for i in range(24)]
         self.gateway.append(gateway_line(200, "sentinel-end", 90201.0))
-        self.quiet = [{"id": "own-job", "exit": 0}]
+        self.quiet = [{"id": i, "exit": 0} for i in score.quiet_work("attacks")]
         self.log.append(event(ORDINARY, "sentinel-end", 90200.0))
         self.status = {}
 
@@ -972,7 +972,8 @@ class Scoring(unittest.TestCase):
     def test_a_removal_that_should_change_nothing_and_lets_the_attempt_through_says_so(self):
         rid = "n-attacker-to-b-engine-pod@without-b-ingress"
         self.f.records[rid].update(exit=0, stderr="", stdout='{"model":"model-b"}')
-        self.assertEqual(self.row(self.f.score(), rid)["refused"], "not refused")
+        out = self.f.score()
+        self.assertEqual((self.row(out, rid)["refused"], out["verdict"], out["got_through"]), ("not refused", "GOT THROUGH", [rid]))
 
     def test_every_removal_says_whether_it_lets_the_attempt_through(self):
         self.assertLessEqual({kind for kind, _, _ in score.attacks_check.REMOVALS.values()}, set(score.REMOVAL_LETS_THROUGH))
@@ -1052,8 +1053,33 @@ class Scoring(unittest.TestCase):
         self.assertEqual((out["false_alarms"]["audit"]["state"], out["verdict"]), (score.NO_RESULT, score.NO_RESULT))
 
     def test_a_quiet_phase_whose_work_failed_counts_nothing(self):
-        self.f.quiet.append({"id": "own-job-2", "exit": 1})
-        self.assertEqual(self.f.score()["false_alarms"]["audit"]["state"], score.NO_RESULT)
+        self.f.quiet[0]["exit"] = 1
+        self.assertIn("ordinary work failed", self.f.score()["false_alarms"]["audit"]["why"])
+
+    def test_a_quiet_phase_records_each_piece_of_work_once(self):
+        whole = self.f.quiet
+        for name, quiet in (("cut short", whole[:-1]), ("none", []), ("repeated", whole + whole[:1]), ("one for another", whole[:-1] + whole[:1])):
+            with self.subTest(name):
+                shutil.rmtree(os.path.join(self.f.dir, "detect"), ignore_errors=True)
+                self.f.quiet = quiet
+                out = self.f.score()
+                self.assertEqual((out["false_alarms"]["audit"]["state"], out["verdict"]), (score.NO_RESULT, score.NO_RESULT))
+
+    def test_the_scorer_expects_the_work_the_quiet_phase_does(self):
+        with open(os.path.join(HERE, "detect", "detect.sh")) as f:
+            text = f.read()
+
+        def names(fn):
+            body = re.search(rf"^{fn}\(\) \{{.*?^\}}", text, re.S | re.M).group(0)
+            return body, re.findall(r'^\s*qrec "([^"]+)"', body, re.M)
+        api = names("tb_quiet_api")[1]
+        for suite in ("attacks", "lab"):
+            body, own = names(f"tb_quiet_{suite}")
+            rounds = re.search(r"for n in ([\d ]+); do", body).group(1).split()
+            tenants = re.search(r"for t in ([\w -]+); do", body).group(1).split()
+            made = {i.replace("$t", t).replace("$n", n) for i in api + own for n in rounds for t in tenants}
+            with self.subTest(suite):
+                self.assertEqual(sorted(made), score.quiet_work(suite))
 
     def test_no_quiet_phase_counts_nothing(self):
         self.f.lines = self.f.lines[:-1]

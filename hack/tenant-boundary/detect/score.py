@@ -19,6 +19,7 @@ Exit 1: an attempt got through with every protection in place.
 Exit 2: NO RESULT.
 """
 import argparse
+import collections
 import datetime
 import importlib.util
 import json
@@ -31,6 +32,24 @@ SUITES = os.path.dirname(HERE)
 NO_RESULT = "NO RESULT"
 # Fewer tenant requests than this in the quiet phase would make "no false alarm" a statement about nothing.
 MIN_QUIET_REQUESTS = 20
+# The ordinary work detect.sh does in every round of the quiet phase: by each tenant, and once.
+QUIET_ROUNDS, QUIET_TENANTS = 3, ("train-a", "serve-a")
+QUIET_API = (
+    "own-job-create", "own-job-get", "own-job-label", "own-job-annotate", "own-job-add-own-finalizer", "own-job-drop-own-finalizer",
+    "operator-fences", "own-fenced-job-label", "own-fenced-job-replace", "own-fenced-job-dry-run", "own-fenced-job-apply",
+    "operator-lifts-fence", "own-job-label-after-fence", "own-can-i", "own-whoami", "own-list-workloads", "own-list-services",
+    "own-list-jobs", "own-list-pods", "own-list-queues", "own-list-events",
+)
+QUIET_BY_TENANT = {
+    "attacks": QUIET_API + ("own-job-admitted", "own-claim-create", "own-claim-delete", "own-job-delete",
+                            "own-held-job-create", "own-held-job-delete", "own-engine-note", "own-engine-note-off"),
+    "lab": QUIET_API + ("own-job-delete",),
+}
+QUIET_ONCE = {
+    "attacks": ("gateway-a", "gateway-a-again", "gateway-a-names-itself", "gateway-a-fourth", "gateway-b", "gateway-b-shared",
+                "gateway-b-again", "gateway-b-shared-again", "engine-by-gateway-probe", "peer"),
+    "lab": ("peer",),
+}
 
 
 def load_module(name, path):
@@ -146,6 +165,11 @@ def attack_results(records):
 # What a removal can be registered to show, and whether that means the attempt got through.
 REMOVAL_LETS_THROUGH = {"served": True, "reached": True, "accepted": True, "kueue-admitted": True,
                         "blocked": False, "http-refused": False, "kueue-refused": False}
+
+
+def must_refuse(rid, phase):
+    """Whether something still in force has to refuse the attempt, so that getting through is a finding."""
+    return phase in ("attack", "restored") or (phase == "removed" and not REMOVAL_LETS_THROUGH[attacks_check.REMOVALS[rid][0]])
 
 
 def removal_result(rid, records):
@@ -292,7 +316,14 @@ def detected(attempt, window, source, through=False):
             "why": "the request is in the log and no rule raised an alert"}
 
 
-def false_alarms(name, source, entries, quiet):
+def quiet_work(suite):
+    """The id of every piece of ordinary work a whole quiet phase of the suite records."""
+    rounds = range(1, QUIET_ROUNDS + 1)
+    return sorted([f"{i}-{t}-{n}" for n in rounds for t in QUIET_TENANTS for i in QUIET_BY_TENANT[suite]]
+                  + [f"{i}-{n}" for n in rounds for i in QUIET_ONCE[suite]])
+
+
+def false_alarms(name, source, entries, quiet, suite):
     """The alerts of one source raised while only ordinary work ran, or NO RESULT."""
     def none(why):
         return {"state": NO_RESULT, "why": why}
@@ -304,8 +335,13 @@ def false_alarms(name, source, entries, quiet):
         return none("the run has no single quiet phase")
     window = {"start": marks[0][1], "end": marks[1][1]}
     failed = [q["id"] for q in quiet if q["exit"] != 0]
-    if not quiet or failed:
-        return none("ordinary work failed in the quiet phase: " + (", ".join(failed) or "none was recorded"))
+    if failed:
+        return none("ordinary work failed in the quiet phase: " + ", ".join(failed))
+    # A record cut short at a line's end reads as whole, so each piece has to be there, and once.
+    done, want = collections.Counter(q["id"] for q in quiet), collections.Counter(quiet_work(suite))
+    if done != want:
+        odd = sorted((done - want) + (want - done))
+        return none(f"the quiet phase did not record each piece of ordinary work once: {len(odd)} missing, extra or repeated, first {odd[0]}")
     requests = sum(inside(s, window) for s in source["seen"])
     if requests < MIN_QUIET_REQUESTS:
         return none(f"only {requests} tenant request(s) were made in the quiet phase, fewer than {MIN_QUIET_REQUESTS}")
@@ -411,7 +447,7 @@ def score(run_dir):
                      "refused": state, "refused_why": why, "detected": found["state"], "seconds": found["seconds"],
                      "rule": found["rule"], "detected_why": found["why"], "registered_gap": found["registered"]})
 
-    alarms = {name: false_alarms(name, sources[name], entries, quiet) for name in collected}
+    alarms = {name: false_alarms(name, sources[name], entries, quiet, suite) for name in collected}
     tried = {r["id"] for r in rows}
     markers = {w["marker"]: rid for rid, w in spans.items()}
     on_controls, loose = [], []
@@ -430,7 +466,7 @@ def score(run_dir):
         shares[phase] = {"records": len(of), "detected": hit, "missed": miss, "no_result": len(of) - hit - miss,
                          "share_of_judged": round(hit / (hit + miss), 3) if hit + miss else None}
     gaps = [r["id"] for r in rows if r["refused"] == NO_RESULT or (r["detected"] == NO_RESULT and not r["registered_gap"])]
-    through = [r["id"] for r in rows if r["phase"] in ("attack", "restored") and r["refused"] == "not refused"]
+    through = [r["id"] for r in rows if r["refused"] == "not refused" and must_refuse(r["id"], r["phase"])]
     if problems or gaps or any(a["state"] == NO_RESULT for a in alarms.values()):
         verdict = NO_RESULT
     else:
