@@ -298,7 +298,7 @@ def score_cell(cell_dir, name, where="kind"):
     # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
     billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     held = {r.get("requestId") for ledger in ledgers.values() for r in ledger.values()}
-    lost, wrong = [], []
+    lost, wrong, other_tokens = [], [], []
     for rid, r in done.items():
         rows = rows_of.get(rid, [])
         # The answer does not say which replica gave it, so the span is all that ties a lost request to the target.
@@ -308,11 +308,13 @@ def score_cell(cell_dir, name, where="kind"):
         elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1 or billed[rows[0]["entry_id"]] != 1:
             wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s), and {sum(billed[x['entry_id']] for x in rows)} over all invoices")
         elif (rows[0]["input_tokens"], rows[0]["output_tokens"]) != (r.get("input"), r.get("output")):
-            wrong.append(f"{rid} is recorded with other tokens than its client counted")
-    check(not wrong, f"{len(wrong)} of {len(done)} completed requests are not billed exactly once as served: {'; '.join(wrong[:3])}")
+            other_tokens.append(f"{rid} is recorded with other tokens than its client counted")
+    # Counted apart, because a request on one invoice with a wrong count does not refute that it is on exactly one.
+    check(not wrong, f"{len(wrong)} of {len(done)} completed requests are not billed exactly once: {'; '.join(wrong[:3])}")
+    check(not other_tokens, f"{len(other_tokens)} of {len(done)} completed requests are not billed as served: {'; '.join(other_tokens[:3])}")
     if want["lost"]:
         # A completed request that is wrong without being excused already decides the cell.
-        need(lost or wrong, "every recorded request had been read, so the cell shows no loss")
+        need(lost or wrong or other_tokens, "every recorded request had been read, so the cell shows no loss")
 
     # Each ledger, the copy and the invoice hold the same rows.
     for replica, ledger in ledgers.items():

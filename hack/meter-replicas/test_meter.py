@@ -620,6 +620,11 @@ class Eks(unittest.TestCase):
             if c.name == "move-3":
                 c.last["lines"].pop()
 
+        def other_count(c):
+            # Only the client disagrees, so every request is still on exactly one invoice.
+            if c.name == "move-3":
+                c.client["p-0-4"]["output"] = 61
+
         def broken(c):
             if c.name == "roll":
                 c.last["invoice"] |= {"status": "OPEN", "final": False}
@@ -627,6 +632,7 @@ class Eks(unittest.TestCase):
         self.assertEqual(said(), ["holds"] * 4)
         self.assertEqual(said(slow), ["holds", "refuted", "holds", "holds"])
         self.assertEqual(said(slow_and_volume_unseen), ["holds", "refuted", "holds", "holds"])
+        self.assertEqual(judged(other_count)[:2], (["holds"] * 4, "FAIL"))
         self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(twice), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])
