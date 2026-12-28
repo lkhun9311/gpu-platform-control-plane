@@ -53,8 +53,9 @@ Old addresses `#/playground` and `#/latency` open the renamed pages.
 
 ## Left out, because nothing answers it yet
 
-GPUs in use, requests per second, a history behind each figure on Home, a "charged" column in the request list, queues and API keys.
+Requests per second, a history behind each figure on Home and a "charged" column in the request list.
 There is no page and no tile for them.
+GPUs, queues and API keys have [reads of their own](2026-12-28-console-platform-reads-design.md) by now.
 
 ## Limits
 
