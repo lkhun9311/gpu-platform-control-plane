@@ -77,7 +77,7 @@ The rehearsal deletes with a second of grace instead.
 | Acceptance | Cell | What has to hold |
 |---|---|---|
 | Every completed request is on exactly one invoice, with no fault | `steady`, `after` | One row, one line and the client's own token counts for each, and an invoice that closes by itself. |
-| A killed replica that keeps its volume loses no recorded request | `kill`, `replace` | The same, and the invoice is held for the span of the kill until it is settled. |
+| A killed replica that keeps its volume loses no recorded request | `kill`, `replace` | The same. After `kill` the invoice is held for the span of the kill until it is settled. A replaced Pod may leave a gap or none, and the invoice then follows it. |
 | A lost volume leaves the invoice open and names the span | `volume-lost` | Rows are lost on purpose, the invoice stays open, and the gap names the replica and covers the loss. |
 | A rolling update with the control API down loses nothing recorded | `roll` | Every Pod is new, no ledger was read meanwhile, no gap, and an invoice that closes by itself. |
 | The runs state what cannot be accounted for, and why | every cell | Requests with no row are counted by reason, and an answer that was cut outside every gap is a failure. |
