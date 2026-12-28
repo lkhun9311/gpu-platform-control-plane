@@ -44,6 +44,7 @@ cp -R hack/wrong-answers "$work/repo/hack/"
 mkdir -p "$work/repo/hack/model-release" "$work/repo/config"
 cp hack/model-release/contain.py hack/model-release/install-containment.sh "$work/repo/hack/model-release/"
 cp -R config/release-containment "$work/repo/config/"
+mkdir -p "$work/repo/config/tenants" && cp -R config/tenants/serve-a "$work/repo/config/tenants/"
 mkdir -p "$work/repo/services/control-api"
 git archive HEAD services/control-api | tar -x -C "$work/repo"
 cp -R go.mod go.sum api cmd internal "$work/repo/"
@@ -71,7 +72,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=487 EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=488 EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -92,7 +93,7 @@ session() {
 session "without the session's confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "without the study's confirmation" "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge" WRONG_CONFIRM=
 session "with a yes that names no purchase" "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge" WRONG_CONFIRM=yes
-session "with a short TTL" "needs TTL_MINUTES of at least 487" TTL_MINUTES=486
+session "with a short TTL" "needs TTL_MINUTES of at least 488" TTL_MINUTES=487
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
 session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.69
@@ -332,12 +333,40 @@ EOF5
     bash <(sed "s#^cd .*#cd '$PWD'#; s/^OBJECT_WAIT_S=.*/OBJECT_WAIT_S=1/" hack/wrong-answers/run.sh) prepare 2>&1)" || rc=$?
   if ((rc == 1)) && [[ "$out" == *"$2"* && ("$3" == nothing-is-gone || ! -s "$work/changed") ]]; then ok "$1"; else bad "$1: exit $rc, $out; changed: $(head -n 1 "$work/changed")"; fi
 }
-for gone in crd/inferencedeployments namespace/serve-a gpuquotapolicy/serve-a-quota resourcequota/ role/control-api-served-revision secret/gateway-api-keys \
+for gone in crd/inferencedeployments namespace/serve-a gpuquotapolicy/serve-a-quota resourcequota/ secret/gateway-api-keys \
   clusterrolebinding/inferencedeployment-release-writer deploy/kueue-controller-manager application/gpu-platform-root; do
   late "a cluster without $gone is left as it is, and the study says what it lacks" "$gone" "$gone" serve-a
 done
-late "a namespace without its tenant label is left as it is" "carries tenant label ''" nothing-at-all ""
 # The control: with every object there, the first change is reached and is the one that the stub refuses.
 late "a cluster that holds everything is worked on" "could not turn off gpu-platform-root's automated sync" nothing-is-gone serve-a
+
+# boundary NAME WANT REFUSES LABEL GONE: the tenant's bundle on a cluster whose apply or read answers so, as on EKS where nothing else applies it.
+boundary() {
+  local out
+  : >"$work/log"
+  out="$(NS=serve-a LOG="$work/log" REFUSES="$3" LABEL="$4" GONE="$5" bash -uc '
+k() { case "$*" in
+  "apply --server-side --force-conflicts --field-manager=wrong-answers -k config/tenants/serve-a") [[ "$REFUSES" != apply ]] && kustomize build "${!#}" >/dev/null ;;
+  "get namespace serve-a -o jsonpath="*) echo "$LABEL" ;;
+  *"$GONE"*) return 1 ;;
+  "-n serve-a get role/control-api-served-revision rolebinding/control-api-served-revision") ;;
+  *) echo "unknown: $*"; return 1 ;;
+esac; }
+'"$(sed -n '/^tenant_boundary() {/,/^}/p' hack/wrong-answers/run.sh)"'
+why=""; tenant_boundary && echo "in force" || echo "$why"' 2>&1)"
+  if [[ "$out" == "$2" ]]; then ok "$1"; else bad "$1: $out"; fi
+}
+boundary "the tenant's bundle is applied and seen" "in force" nothing serve-a nothing-is-gone
+boundary "a bundle that is refused is named" "it was not applied" apply serve-a nothing-is-gone
+boundary "a tenant label that did not stay is named" "namespace/serve-a carries tenant label '' and not serve-a" nothing "" nothing-is-gone
+boundary "a right that is not there is named" "the control API's right to read an engine Pod is not there" nothing serve-a role/control-api-served-revision
+# The rehearsal once applied the bundle itself, passed, and left the paid cluster without it.
+prepare_body="$(sed -n '/^prepare() {/,/^}/p' hack/wrong-answers/run.sh)"
+if grep -q 'wait_until 60 tenant_boundary || die' <<<"$prepare_body" && ! grep -q 'config/tenants' hack/wrong-answers/rehearse-kind.sh &&
+  (. hack/lib/wrong-session.sh && [[ " ${WRONG_SOURCE[*]} " == *" config/tenants/serve-a "* ]]); then
+  ok "the study applies the bundle on both clusters, and the staged source holds it"
+else
+  bad "the bundle is applied by something other than the study, or is not in the staged source"
+fi
 
 if ((fails > 0)); then echo "$fails check(s) failed"; exit 1; fi

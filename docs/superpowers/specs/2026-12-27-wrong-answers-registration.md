@@ -296,7 +296,7 @@ The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-1
 | Engine starts | 14, of which two are for the answer set |
 | GPU minutes expected, for each of the two nodes | 90 |
 | GPU minutes at every bound | 307 |
-| Smallest `TTL_MINUTES` | 487 |
+| Smallest `TTL_MINUTES` | 488 |
 | NAT traffic | 51 GB, $3.01 |
 | Cost expected, with three hours of cluster | $5.97 |
 | Cost with every bound reached at the ceiling | $13.19 |
@@ -328,5 +328,14 @@ The gateway of the paid run comes from the deploy branch, so this change is prom
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=487 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=488 hack/eks-gitops-session.sh
 ```
+
+## The first attempt, 2026-12-28
+
+It stopped before a GPU was bought and measured nothing.
+The tenant's bundle, with the namespace's tenant label and the control API's right to read an engine Pod, was not on the cluster.
+No Argo CD application holds that bundle, and only the rehearsal's own setup had applied it.
+The study now applies it itself on both clusters, so the rehearsal takes the same step as the paid run.
+That step adds a minute to the preparation's bound.
+The cells, the predictions and the scorer are unchanged.
