@@ -169,6 +169,8 @@ def move_times(cell_dir, before, after):
     need(asked is not None, "the reader did not see the old Pod's deletion")
     ready = next((e for e in new if (e.get("ready") or [None])[0] == "True"), None)
     need(ready is not None, "the reader did not see the new Pod ready")
+    # A Pod that was ready while a watch was closed may be seen ready only for the second time, which is later than it was.
+    need(not any(e.get("kind") == "gap" and e["seen"] <= ready["seen"] for e in events), "a watch of the reader ended before the new Pod was seen ready")
     need(ready.get("created") and ready.get("scheduled") and ready.get("started"), "the new Pod's own times are missing")
     volumes = [e for e in events if e.get("kind") == "attachment" and e.get("volume") == after["volume"]]
     gone = next((e["seen"] for e in volumes if e["type"] == "DELETED" and e["node"] == before["node"]), None)
@@ -224,6 +226,8 @@ def score_cell(cell_dir, name, where="kind"):
     want = CELLS[name]
     slack = CLOCK_S + (MAX_OFFSET_S if where == "eks" else 0)
     fault = load(os.path.join(cell_dir, "fault.json"))
+    if where == "eks":
+        check_clock(cell_dir)
     if moves(name) and fault.get("returned") is False:
         # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
         # It counts only when the other node was open and Ready to take the Pod.
@@ -231,8 +235,6 @@ def score_cell(cell_dir, name, where="kind"):
         return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
     rep = load(os.path.join(cell_dir, "rep.json"))
     need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
-    if where == "eks":
-        check_clock(cell_dir)
     lo, hi = when(rep["from"]), when(rep["to"])
     begin, end, target = check_fault(name, fault, rep["replicas"], where)
     client = read_client(os.path.join(cell_dir, "client.jsonl"), rep["prefix"], rep["workers"])

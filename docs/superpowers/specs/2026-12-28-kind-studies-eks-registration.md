@@ -129,7 +129,7 @@ Each joins only after its own kind run has a result on `dev`, with its own secti
 
 ## What changed before any run
 
-Two code reviews on 2026-12-28 found five defects.
+Three code reviews on 2026-12-28 found seven defects.
 No cell had run on EKS, so no result was known when the rules changed.
 
 | Rule | Before | Now | Why |
@@ -137,5 +137,7 @@ No cell had run on EKS, so no result was known when the rules changed.
 | Prediction 3 | the count behind it looked only at the cell's own invoice | it looks at the lines of every invoice of the tenant | a request that was on a second invoice too failed its cell and still let the prediction hold |
 | Prediction 1 | a cluster that could not be read at the deadline counted as a replica that did not come back | only a look that worked can say so, and without one the cell is no result | a lost connection is no evidence against the claim |
 | Prediction 1 | another replica that was not ready at the deadline counted against the one that moved | only the moved replica can refute it, and another missing one leaves the cell without a result | the prediction is about the replaced replica |
+| Prediction 1 | a move that ended at its limit was judged without a comparison of the clocks | the clocks are compared at its end too, and without that the cell is no result | the rule for the clocks is the same for every cell |
+| Prediction 2 | a watch that had ended and was opened again still gave a time | a watch that ended before the new Pod was seen ready leaves the move without a time | the Pod may have been ready before it was seen |
 | Prediction 3 | a request without a row was excused when it ended inside a gap | it is not excused when a ledger still holds its row | such a row was missed and not destroyed |
 | Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |

@@ -391,7 +391,7 @@ if [[ -n "$sweep" && "$sweep" -lt "$census" ]]; then ok "the volumes are swept b
 
 # --- 4. a move of one replica, and a cell that ends at its limit ---------------------------------------------------------
 {
-  for f in until_true fact node_of moved_look other_node_ready reopen_node fault_move cell_kill note_volumes bounded_cell; do
+  for f in until_true fact node_of moved_look other_node_ready reopen_node fault_move cell_kill note_volumes one_cell bounded_cell; do
     if [[ "$f" == fact ]]; then file=hack/billing-e2e-kind.sh; else file=hack/meter-replicas/cells.sh; fi
     awk -v f="$f() {" 'index($0, f) == 1 { on = 1 } on { print } on && ($0 == "}" || /}$/ && index($0, f) == 1) { exit }' "$file"
   done
@@ -446,6 +446,9 @@ want "a cluster that cannot be read is not a replica that did not come back" "$c
 want "and its node is opened again too" "$(order)" "cordon n1 begin delete uncordon n1"
 cells "$move" LOST=1 NO_NODES=1
 want "nodes that cannot be read say nothing about the other node" "$(fault '[.returned, .other_ready]')" '[false,null]'
+cells 'cell_open() { :; }; watch_start() { :; }; load_start() { :; }; clocks() { echo "clocks $1" >>"$ORDER"; }; METER_C=1 LONG_MODEL=m BEFORE_S=0
+fault_move_1() { echo fault >>"$ORDER"; return 1; }; one_cell move-1'
+want "a cell whose fault did not complete still compares the clocks at its end" "$cells $(order)" "1 clocks open fault clocks close"
 # The background sleep stands for a load or a reader that a cell leaves behind, and it does not listen when it is told to end.
 hang='one_cell() { (trap "" TERM; exec sleep 987) & echo $! >"$OUT/child"; k cordon n1; echo n1 >"$OUT/closed-node"; echo half >"$CD/half"; sleep 986; }; bounded_cell move-1'
 cells "$hang" LIMIT=2

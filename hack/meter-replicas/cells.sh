@@ -282,7 +282,12 @@ one_cell() {
   watch_start
   load_start || return 1
   sleep "$BEFORE_S"
-  "fault_${name//-/_}" || { log "$name: the fault did not complete"; return 1; }
+  "fault_${name//-/_}" || {
+    log "$name: the fault did not complete"
+    # A replica that did not come back is an answer, and it needs the same proof of the clocks as any other.
+    clocks close || log "$name: the clocks could not be compared at the close"
+    return 1
+  }
   sleep "$AFTER_S"
   load_stop
   watch_stop

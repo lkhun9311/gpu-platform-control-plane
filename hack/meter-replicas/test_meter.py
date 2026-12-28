@@ -510,6 +510,13 @@ class Eks(unittest.TestCase):
         for unready in (False, None):
             c.fault["other_ready"] = unready
             self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
+        c.fault["other_ready"] = True
+        for clock in (None, {"open": [0, 0.1]}, {"open": [-0.1, 1.2], "close": [0, 0]}):
+            c.clock = clock
+            got = self.judge(c)
+            self.assertEqual(got["verdict"], "NO RESULT")
+            self.assertNotIn("came_back", got)
+        c.clock = {"open": [0, 0.1], "close": [0, 0.1]}
         # What the runner leaves when it could not read the cluster at the deadline.
         for k in ("returned", "waited_s", "other_ready"):
             del c.fault[k]
@@ -546,6 +553,13 @@ class Eks(unittest.TestCase):
                 self.assertEqual(got["verdict"], "PASS")
                 self.assertNotIn("times", got)
                 self.assertIn("did not see", got["times_no_result"])
+        for kind in ("pod", "attachment"):
+            c = on_eks("move-1")
+            c.watch.insert(2, {"seen": BEGIN + 8, "kind": "gap", "of": kind, "why": "it ended"})
+            self.assertIn("a watch of the reader ended", self.judge(c)["times_no_result"])
+        c = on_eks("move-1")
+        c.watch.append({"seen": BEGIN + 60, "kind": "gap", "of": "pod", "why": "it ended"})
+        self.assertIn("times", self.judge(c))
         c = on_eks("move-1")
         c.watch[3]["started"] = iso(BEGIN + 1)
         self.assertIn("out of order", self.judge(c)["times_no_result"])
