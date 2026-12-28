@@ -25,7 +25,14 @@ export function sourceState(s: UsageSource): { label: string; tone: Tone } {
   return s.caughtUp ? { label: "Being read", tone: "ok" } : { label: "Never read", tone: "warn" };
 }
 
-function Gaps({ api, tenant }: { api: ConsoleApi; tenant: string }) {
+// The gateways that are being read, and until when all of them were; null when one of them never was.
+function coverage(sources: UsageSource[]) {
+  const read = sources.filter((s) => s.configured && !s.stoppedAt);
+  const until = read.map((s) => s.caughtUp).sort((a, b) => (a ?? "").localeCompare(b ?? ""))[0] ?? null;
+  return { read, until };
+}
+
+function Gaps({ api, tenant, until }: { api: ConsoleApi; tenant: string; until: string | null }) {
   const gaps = usePoll((signal) => api.listUsageGaps(tenant, window30(), signal), RECORDS_POLL_MS, `gaps:${tenant}`);
   const g = gaps.data?.data;
   return (
@@ -35,7 +42,13 @@ function Gaps({ api, tenant }: { api: ConsoleApi; tenant: string }) {
       </div>
       {gaps.error && <ErrorState error={gaps.error} staleSince={gaps.updatedAt} onRetry={gaps.refresh} />}
       {!g && gaps.loading && <LoadingState label="Loading the times without records" tiles={0} />}
-      {g?.gaps.length === 0 && <EmptyState title="None">Every record of {tenant} in the last {DAYS} days arrived.</EmptyState>}
+      {/* A loss shows only once the gateway that had it is read past it, so an empty list alone proves nothing. */}
+      {g?.gaps.length === 0 && (
+        <EmptyState title="None recorded">
+          No time without records was found for {tenant} in the last {DAYS} days.{" "}
+          {until ? `The gateways are read until ${fmtShortWhen(until)} UTC, and a loss after that would not show yet.` : "Not every gateway is known to have been read, so a loss may not show."}
+        </EmptyState>
+      )}
       {g && g.gaps.length > 0 && (
         <DataTable
           label="Times without records"
@@ -130,8 +143,7 @@ export function UsageRecords({ api, route }: { api: ConsoleApi; route: Route }) 
       tiles={3}
     >
       {({ sources, truncated }, at) => {
-        const read = sources.filter((s) => s.configured && !s.stoppedAt);
-        const behind = read.map((s) => s.caughtUp).sort((a, b) => (a ?? "").localeCompare(b ?? ""))[0];
+        const { read, until: behind } = coverage(sources);
         const holding = sources.filter((s) => s.holdsInvoices).length;
         return (
           <>
@@ -167,7 +179,7 @@ export function UsageRecords({ api, route }: { api: ConsoleApi; route: Route }) 
             {picked.tenant && (
               <>
                 <h2 className="split">{picked.tenant}</h2>
-                <Gaps key={`gaps ${picked.tenant}`} api={api} tenant={picked.tenant} />
+                <Gaps key={`gaps ${picked.tenant}`} api={api} tenant={picked.tenant} until={truncated ? null : behind} />
                 <Settlements key={picked.tenant} api={api} tenant={picked.tenant} />
               </>
             )}

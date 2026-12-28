@@ -172,6 +172,44 @@ describe("Tenants, keys and invoices", () => {
     expect(within(await screen.findByRole("row", { name: /Dec 4, 00:00 to Dec 5/ })).getAllByText("—").length).toBeGreaterThan(0);
   });
 
+  it("shows no other tenant's invoice when the one in a link is not there", async () => {
+    const sample = createSampleApi();
+    const { data } = await sample.listInvoices("tenant-a");
+    const [invoice] = data.invoices;
+    const getInvoice = vi.fn(sample.getInvoice);
+    const link = (tenant: string) => parseRoute(`#/invoices/one?tenant=${tenant}&from=${invoice?.windowFrom}&to=${invoice?.windowTo}`);
+    const { unmount } = render(<Invoices api={{ ...sample, getInvoice }} own={undefined} route={link("tenant-gone")} />);
+    expect(await screen.findByText(/no tenant named tenant-gone, so its invoice cannot be shown/)).toBeInTheDocument();
+    expect(getInvoice).not.toHaveBeenCalled();
+    unmount();
+    // A tenant's own link names the tenant too, and it is not in the list that only an administrator loads.
+    render(<Invoices api={{ ...sample, getInvoice }} own="tenant-a" route={link("tenant-a")} />);
+    await waitFor(() => expect(getInvoice).toHaveBeenCalled());
+    expect(getInvoice.mock.calls[0]?.[0]).toBe("tenant-a");
+    // Long enough for the empty list of tenants to arrive, after which the name could look unknown.
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText(/no tenant named/)).toBeNull();
+  });
+
+  it("does not take an empty list of losses for proof that every record arrived", async () => {
+    const source = { source: "gw-0", configured: true, holdsInvoices: true, caughtUp: "2026-12-28T09:00:00Z", stoppedAt: null };
+    const show = (sources: object[], truncated = false) =>
+      render(
+        <UsageRecords
+          api={{ ...createSampleApi(), listUsageSources: () => live({ sources, truncated }) as never, listUsageGaps: () => live({ gaps: [], truncated: false }) as never }}
+          route={parseRoute("#/records?tenant=tenant-a")}
+        />,
+      );
+    const first = show([source, { ...source, source: "gw-1", caughtUp: "2026-12-28T10:00:00Z" }]);
+    expect(await screen.findByText(/read until Dec 28, 09:00 UTC, and a loss after that would not show yet/)).toBeInTheDocument();
+    first.unmount();
+    for (const [sources, truncated] of [[[source, { ...source, source: "gw-1", caughtUp: null }], false], [[source], true], [[], false]] as const) {
+      const again = show([...sources], truncated);
+      expect(await screen.findByText(/Not every gateway is known to have been read, so a loss may not show/)).toBeInTheDocument();
+      again.unmount();
+    }
+  });
+
   it("asks for settlements by the exact window of an invoice", async () => {
     const sample = createSampleApi();
     const listSettlements = vi.fn(sample.listSettlements);

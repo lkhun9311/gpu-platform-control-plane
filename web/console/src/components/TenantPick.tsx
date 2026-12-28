@@ -12,7 +12,9 @@ export function useTenant(api: ConsoleApi, own: string | undefined, route: Route
   const names = poll.data?.map((t) => t.id).sort() ?? [];
   const asked = route.query.get("tenant");
   const tenant = own ?? (asked && names.includes(asked) ? asked : names[0]);
-  return { tenant, names, asked: asked !== null && poll.data !== undefined && !names.includes(asked) ? asked : undefined, error: poll.error, refresh: poll.refresh, none: own === undefined && poll.data?.length === 0 };
+  // The name in the address that is not a tenant this person can see.
+  const unknown = asked !== null && poll.data !== undefined && asked !== own && !names.includes(asked);
+  return { tenant, names, asked: unknown ? asked : undefined, error: poll.error, refresh: poll.refresh, none: own === undefined && poll.data?.length === 0 };
 }
 
 // TenantPick puts the chosen tenant in the address, so a reload and a link show the same one.

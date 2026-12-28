@@ -192,6 +192,14 @@ export function Invoices({ api, own, route }: { api: ConsoleApi; own: string | u
         <TenantTrouble state={picked} />
       </section>
     );
+  // Another tenant can have an invoice with the same window, and it must not be shown under the name that was asked for.
+  if (route.item && picked.asked !== undefined)
+    return (
+      <section aria-labelledby="invoices-h" data-state="ready">
+        <PageHeader id="invoices-h" title="Invoice" />
+        <p role="status">There is no tenant named {picked.asked}, so its invoice cannot be shown.</p>
+      </section>
+    );
   // The window is passed on as it was written, because billing knows an invoice by its exact ends.
   if (route.item && from && to && rangeOf(route.query)) return <Detail key={`${tenant}${from}${to}`} api={api} tenant={tenant} range={{ from, to }} admin={own === undefined} />;
   return (
