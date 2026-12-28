@@ -193,6 +193,9 @@
           "admin" : {
             "type" : "boolean"
           },
+          "chat" : {
+            "type" : "boolean"
+          },
           "tenant" : {
             "type" : "string"
           }
@@ -838,6 +841,39 @@
                     "$ref" : "#/components/schemas/UsageGap"
                   },
                   "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "usage-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/usage/requests" : {
+      "get" : {
+        "operationId" : "tenantRequest",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "requestId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RequestUsage"
                 }
               }
             },

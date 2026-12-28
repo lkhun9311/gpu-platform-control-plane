@@ -55,7 +55,14 @@ public class UsageController {
     @PreAuthorize("@access.isAdmin(authentication)")
     public RequestUsageQuery.RequestUsage request(@RequestParam String requestId,
             @RequestParam(required = false) String entryId) {
-        return byRequest.byRequest(requestId, entryId);
+        return byRequest.byRequest(null, requestId, entryId);
+    }
+
+    /** The same for one tenant, whose own people may ask; another tenant's use of the id is not in the answer. */
+    @GetMapping("/api/v1/tenants/{tenant}/usage/requests")
+    @PreAuthorize("@access.canReadUsage(authentication, #tenant)")
+    public RequestUsageQuery.RequestUsage tenantRequest(@PathVariable String tenant, @RequestParam String requestId) {
+        return byRequest.byRequest(tenant, requestId, null);
     }
 
     /** What a decision for this window could be made on. */

@@ -96,7 +96,8 @@ applies it.
 | Settle a usage gap | yes | no | no | no |
 | Issue and revoke keys | any tenant | own tenant | no | no |
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
-| Read usage totals and records (REST and gRPC), gaps and settlements | any tenant | own tenant | own tenant | any tenant |
+| Chat in the console's playground, which the tenant pays for | no | own tenant | no | no |
+| Read usage totals and records (REST and gRPC), one request's records, gaps and settlements | any tenant | own tenant | own tenant | any tenant |
 
 The usage-reader (`USAGE_READER`) is the role billing reads as: it rates every tenant, and an admin account would
 also let it issue and revoke keys and create tenants.
@@ -109,7 +110,8 @@ Basic over a configured account list, and gRPC callers send signed tokens.
 A REST token that proves nobody is a 401, a proven person whom nobody has bound is a 403, and issuer keys that cannot be
 read are a 503.
 A `PIPELINE` or `WORKLOAD` token is a 401 on REST, because REST issues keys and gRPC does not.
-`GET /api/v1/me` tells a caller whether it is an admin and which tenant it is bound to; the console asks it
+`GET /api/v1/me` tells a caller whether it is an admin, which tenant it is bound to and whether it may chat with that
+tenant's models in the console's playground, which takes the right to issue the tenant's keys; the console asks it
 (`docs/superpowers/specs/2026-12-26-console-oidc-sign-in-design.md`).
 Every decision is made in `security/Access.java` on the resolved caller, whichever way it was authenticated.
 

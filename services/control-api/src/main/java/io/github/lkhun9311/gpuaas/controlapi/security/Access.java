@@ -71,6 +71,17 @@ public class Access {
         return allowed(caller(auth), Verb.UPDATE, Resource.APIKEYS, tenant);
     }
 
+    /**
+     * Whether a person may chat with its tenant's models, which spends the tenant's budget.
+     *
+     * <p>It is the right to issue the tenant's keys and no right of its own: whoever holds that can already call the
+     * gateway as the tenant, so the console's playground gives nobody a power they lacked.
+     * A caller bound to no tenant has none to charge, so an administrator may not.
+     */
+    public boolean canChat(Caller caller) {
+        return caller.tenant() != null && allowed(caller, Verb.UPDATE, Resource.APIKEYS, caller.tenant());
+    }
+
     /** @param tenant null asks for the right to release in any namespace, whoever owns it */
     public boolean canUseReleases(Caller caller, String tenant, boolean write) {
         return allowed(caller, write ? Verb.UPDATE : Verb.GET, Resource.RELEASES, tenant);

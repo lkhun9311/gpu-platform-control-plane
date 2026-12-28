@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -102,6 +104,15 @@ class PermissionTest extends PostgresTest {
         assertThat(count("api_keys")).isEqualTo(keys);
         assertThat(count("audit_log")).isEqualTo(audit);
         assertThat(count("tenants")).isEqualTo(tenantRows);
+    }
+
+    /** Mutation that turns this red: let a viewer chat, or an administrator, who has no tenant to charge. */
+    @ParameterizedTest
+    @CsvSource({"alice, true", "victor, false", "root, false", "billing, false"})
+    void onlyWhoMayIssueATenantsKeysMayChatAsIt(String user, boolean chat) throws Exception {
+        mvc.perform(get("/api/v1/me").with(httpBasic(user, user + "-pw")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chat").value(chat));
     }
 
     @Test
