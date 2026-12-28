@@ -254,4 +254,25 @@ describe("Playground", () => {
     expect(screen.queryByText("half an answer") !== null).toBe(kept);
     expect(d.signals[0]?.aborted).toBe(!kept);
   });
+
+  it("keeps a running reply, its Stop button and the draft when the last model goes away", async () => {
+    let models = ["small"];
+    const d = driver({ listModels: () => Promise.resolve({ data: models, source: LIVE }) });
+    render(<Playground api={d.api} />);
+    const message = await screen.findByLabelText("Message");
+    await userEvent.type(message, "hello{Enter}");
+    d.start();
+    d.text("half an answer");
+    models = [];
+    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    expect(await screen.findByText("No model to chat with")).toBeInTheDocument();
+    expect(screen.getByText("half an answer")).toBeInTheDocument();
+    expect(d.signals[0]?.aborted).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(d.signals[0]?.aborted).toBe(true);
+    await userEvent.type(screen.getByLabelText("Message"), "next{Enter}");
+    expect(d.requests).toHaveLength(1);
+    expect(screen.getByLabelText("Message")).toHaveValue("next");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
 });

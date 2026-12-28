@@ -183,7 +183,8 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
       .then((end) => change((t) => ({ ...t, end })));
   };
   const submit = () => {
-    if (busy || draft.trim() === "") return;
+    // Without a model nothing is sent, so the message has to stay where it was typed.
+    if (busy || model === undefined || draft.trim() === "") return;
     send(draft);
     setDraft("");
     input.current?.focus();
@@ -199,8 +200,11 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
     e.preventDefault();
     submit();
   };
-  if (model === undefined)
-    return <EmptyState title="No model to chat with">Your tenant has no model deployment the gateway can send a chat to.</EmptyState>;
+  const noModel = model === undefined && (
+    <EmptyState title="No model to chat with">Your tenant has no model deployment the gateway can send a chat to.</EmptyState>
+  );
+  // A list that empties later leaves the rest in place: a reply may still be running, and only Stop ends what it costs.
+  if (noModel && turns.length === 0 && draft === "") return noModel;
   return (
     <>
       {turns.length === 0 ? (
@@ -208,10 +212,11 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
       ) : (
         <ol className="panel turns" aria-label="Conversation">
           {turns.map((t) => (
-            <Reply key={t.id} api={api} turn={t} onRetry={t === last ? () => send(t.prompt) : undefined} />
+            <Reply key={t.id} api={api} turn={t} onRetry={t === last && !noModel ? () => send(t.prompt) : undefined} />
           ))}
         </ol>
       )}
+      {noModel}
       <form
         className="panel composer"
         onSubmit={(e) => {
@@ -220,7 +225,7 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
         }}
       >
         <label htmlFor={`${ids}-model`}>Model</label>
-        <select id={`${ids}-model`} value={model} onChange={(e) => setPicked(e.target.value)}>
+        <select id={`${ids}-model`} value={model ?? ""} disabled={model === undefined} onChange={(e) => setPicked(e.target.value)}>
           {models.map((m) => (
             <option key={m}>{m}</option>
           ))}
@@ -246,7 +251,7 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
             <button type="button" className="btn" onClick={stop} disabled={!busy}>
               Stop
             </button>
-            <button type="submit" className="btn btn-primary" disabled={busy || draft.trim() === ""}>
+            <button type="submit" className="btn btn-primary" disabled={busy || model === undefined || draft.trim() === ""}>
               Send
             </button>
           </span>
