@@ -41,7 +41,7 @@ def rows(path):
         with open(path, encoding="utf-8") as f:
             out = [json.loads(line) for line in f if line.strip()]
     except (OSError, ValueError) as e:
-        raise NoResult(f"{os.path.basename(path)}: {e}") from e
+        raise NoResult(f"{os.path.basename(path)}: {getattr(e, 'strerror', None) or e}") from e
     if not out or out[-1] != {"closed": len(out) - 1}:
         raise NoResult(f"{os.path.basename(path)} was cut short")
     return out[:-1]
@@ -52,7 +52,7 @@ def whole(path):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError) as e:
-        raise NoResult(f"{os.path.basename(path)}: {e}") from e
+        raise NoResult(f"{os.path.basename(path)}: {getattr(e, 'strerror', None) or e}") from e
 
 
 def seconds(text):
