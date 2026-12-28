@@ -21,6 +21,7 @@ terraform apply \
   -var 'github_repo=<owner>/<name>' \
   -var "github_repository_id=$(gh api repos/<owner>/<name> --jq .id)" \
   -var "github_repository_owner_id=$(gh api repos/<owner>/<name> --jq .owner.id)" \
+  -var 'allowed_account_ids=["<gpu-lab-account>"]' \
   -var 'budget_notification_emails=["you@example.com"]'
 
 # ALWAYS pass budget_notification_emails, on every apply and not only the first.
