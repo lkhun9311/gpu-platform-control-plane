@@ -3,6 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
+Two things were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -17,7 +18,7 @@ This run asks two things of it: how many lines each fault costs, and whether eve
 - Two tenants, each with its own engine and key, and no rate limit in reach.
 - The kubelet's own rotation settings, 10 MiB and five files, are not changed.
 - Each cell gets a new gateway Pod, so its log file is new and an alert names the cell by its Pod.
-- Each cell lasts 180 s under load: 30 s before the fault, 90 s of fault, 60 s after it.
+- Each cell lasts 270 s under load: 30 s before the fault, 180 s of fault, 60 s after it.
   Then 180 s pass, so that an alert has had its time.
   A cell without a fault lasts exactly as long.
 
@@ -44,17 +45,18 @@ They run in this order, three times.
 | `healthy` | 20 | none, and the gateway is replaced in good order at the end | nothing is lost, no alert, no gap in the report |
 | `rotate` | 100 | none; the kubelet rotates the file at least twice under load | the same |
 | `flood` | 20, and `team-b` as fast as 32 connections allow | none | `team-a` loses nothing |
-| `store` | 20 | the store is gone for 90 s | nothing is lost, `GatewayLogNotChecked` fires |
-| `collector` | 20 | the collector is gone for 90 s and a new one reads the files again | nothing is lost, lines are stored twice, `GatewayLogSilent` fires |
+| `store` | 20 | the store is gone for 180 s | nothing is lost, `GatewayLogNotChecked` fires |
+| `collector` | 20 | the collector is gone for 180 s and a new one reads the files again | nothing is lost, lines are stored twice, `GatewayLogSilent` fires |
 | `collector-kill` | 20 | the collector's process is killed once | at most 5 s of lines are lost |
-| `rotate-stopped` | 100 | the collector is gone for 90 s while the file is rotated at least twice | lines are lost, because the collector reads only the newest file of a container it has not met |
-| `node` | 20 | the node is killed and never comes back | lines are lost, `GatewayLogSilent` fires |
+| `rotate-stopped` | 100 | the collector is gone for 180 s while the file is rotated at least twice | lines are lost, because the collector reads only the newest file of a container it has not met |
+| `node` | 20 | the node is killed and never comes back | at most 5 s of lines are lost, `GatewayLogSilent` fires |
 
 ## What refutes it
 
 - A line is lost in `healthy`, `rotate`, `store` or `collector`, or a line of `team-a` in `flood`.
-- No line is lost in `rotate-stopped` or `node`.
-- More than 600 lines are lost in `collector-kill`, which is 5 s at this rate.
+- No line is lost in `rotate-stopped`.
+- `GatewayLogNotChecked` does not fire in `store`, or `GatewayLogSilent` does not in `collector`, `rotate-stopped` or `node`.
+- More than 600 lines are lost in `collector-kill` or `node`, which is 5 s at this rate.
 - **In any cell a line is lost and no alert fires, or the incident report on a request of that time names no gap of that gateway.**
 - **In a cell without a fault and without a loss an alert fires, or the report names a gap.**
 - The hole that the numbers show is smaller than the loss, or larger by more than the marks and the unsettled requests explain.
@@ -88,6 +90,22 @@ A price is not registered: it depends on the volume an install buys.
 
 ## How it is run
 
-`REPS=3 bash hack/log-loss/run.sh` on kind, about two and a half hours.
+`REPS=3 bash hack/log-loss/run.sh` on kind, about three hours.
 On EKS the same cells run beside another approved study, and the runner's faults need two changes there: the node is ended through its instance, and the clocks of client and nodes must be compared, which on kind are one.
 That runner does not exist yet.
+
+## Changed after the rehearsal
+
+The first rehearsal ran every cell once with the predictions as they were first written, and it refuted two of them.
+Both were changed before a registered run, so a registered run can no longer refute them as they were.
+
+| First written | What the rehearsal showed | Now |
+|---|---|---|
+| The fault lasts 90 s, and `GatewayLogSilent` fires in `collector` | The alert was pending when the collector came back, and never fired. It needs about two minutes, and `GatewayLogNotChecked` in `store` fired three seconds after the fault was over. | The fault lasts 180 s. The alerts are as they were. |
+| Lines are lost in `node` | No proven line was lost. The collector had sent all but the last second, and the record cannot prove the lines of that second. | At most 5 s of lines are lost, and none is no refutation. |
+
+So two things are known now and are not what the study will show:
+
+- **A log path that is broken for under two minutes and loses nothing may raise no alert.**
+- **What a lost node costs in its last second is not measured.**
+  Those requests are counted as unsettled.

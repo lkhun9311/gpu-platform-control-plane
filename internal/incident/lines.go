@@ -42,7 +42,7 @@ func (g LineGap) String() string {
 	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 	switch {
 	case g.To.IsZero():
-		return fmt.Sprintf("gateway Pod %q has no stored line after %s and did not say that it ended, so what it wrote since is missing", g.Pod, at(g.From))
+		return fmt.Sprintf("gateway Pod %q has no stored line after %s and did not say that it ended, so anything it wrote since is missing", g.Pod, at(g.From))
 	case g.From.IsZero():
 		return fmt.Sprintf("the lines that gateway Pod %q wrote before %s are not in the log store", g.Pod, at(g.To))
 	case g.Lines == 0:

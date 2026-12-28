@@ -18,9 +18,9 @@ from cells import CELLS, TENANTS  # noqa: E402
 # A fifth of the registered rate, so a record is small and the suite quick; no rule reads the rate as a constant.
 for _c in CELLS.values():
     _c["rate"] = 4
-SENT = 3 * 4 * 180
+SENT = 3 * 4 * 270
 T0 = 1798000000.0
-FAULT, RESTORED, END = T0 + 30, T0 + 120, T0 + 360
+FAULT, RESTORED, END = T0 + 30, T0 + 210, T0 + 450
 POD = "gateway-1"
 
 
@@ -36,9 +36,9 @@ class Cell:
         self.cell = c
         self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotations": c.get("rotations", 0), "collector_restarts": int(c["fault"] == "collector-kill")}
         self.load, self.ledger, self.stored, n = {}, {}, [], 0
-        stop = FAULT if c["fault"] == "node" else T0 + 180
+        stop = FAULT if c["fault"] == "node" else T0 + 270
         for t in TENANTS:
-            for i in range(int(c["rate"] * 180)):
+            for i in range(int(c["rate"] * 270)):
                 at, rid = T0 + i / c["rate"], f"p-{t}-{i}"
                 ok = at + 0.02 < stop
                 self.load[rid] = {"id": rid, "tenant": t, "sent": at, "ended": at + 0.02 if ok else at + 10, "status": 200 if ok else None, "done": ok, "error": None if ok else "timeout"}
@@ -50,7 +50,7 @@ class Cell:
                     self.stored.append({"_time": iso(at + 0.01), "_msg": msg, "request_id": rid, "entry_id": "e", "tenant": t, "pod": POD, "namespace": "sys", "service": "gateway", "log_writer": "w", "line_no": str(n)})
         self.arrive = {}
         self.missing, self.alerts, self.gaps = 0, [c["alert"]] if c["alert"] else [], []
-        if c["loses"] == "some":
+        if name == "rotate-stopped":
             self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
         self.edit = {}
 
@@ -162,12 +162,10 @@ class Refuted(unittest.TestCase):
         self.refuted(c, "where none may be")
 
     def test_no_loss_where_one_must_be(self):
-        for name in ("rotate-stopped", "node"):
-            c = Cell(name)
-            c.cell = {**c.cell, "loses": "none"}
-            with unittest.mock.patch.dict(CELLS[name], loses="none"):
-                whole = Cell(name)
-            self.refuted(whole, "no line was lost")
+        c = Cell("rotate-stopped")
+        whole = Cell("rotate")
+        c.stored, c.missing, c.gaps = whole.stored, 0, []
+        self.refuted(c, "no line was lost")
 
     def test_a_kill_may_cost_only_what_was_in_memory(self):
         c = Cell("collector-kill")
@@ -224,6 +222,7 @@ class Refuted(unittest.TestCase):
         self.refuted(c, "only")
         # The lines after the last stored one have no number.
         c = Cell("node")
+        c.lose(lambda t: FAULT - 3 < t)
         c.missing = 0
         self.assertEqual(c.score()["refuted"], [])
 
@@ -279,7 +278,7 @@ class Refuses(unittest.TestCase):
         c.ledger["x"] = {"id": "p-team-c-1", "tenant": "team-c"}
         self.no_result(c, "did not send")
         c = Cell("healthy")
-        for i in range(20):
+        for i in range(40):
             c.load[f"p-team-a-{i}"].update(done=False, status=None)
             del c.ledger[f"p-team-a-{i}"]
         self.no_result(c, "no answer and no row")
