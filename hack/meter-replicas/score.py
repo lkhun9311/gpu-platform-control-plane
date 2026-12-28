@@ -232,7 +232,9 @@ def score_cell(cell_dir, name):
     # Each ledger, the copy and the invoice hold the same rows.
     for replica, ledger in ledgers.items():
         mine = {e: r for e, r in copy.items() if r["source"] == replica}
-        missing = [e for e, r in ledger.items() if e not in mine or (mine[e]["input_tokens"], mine[e]["output_tokens"]) != (r["inputTokens"], r["outputTokens"])]
+        # The request's id is part of the row: two rows of one size that swapped theirs would each be billed for the other.
+        missing = [e for e, r in ledger.items()
+                   if e not in mine or tuple(mine[e][k] for k in ("request_id", "input_tokens", "output_tokens")) != (r["requestId"], r["inputTokens"], r["outputTokens"])]
         check(not missing, f"{len(missing)} rows of {replica}'s ledger are not in the control API's copy as they are")
         extra = [e for e in mine if e not in ledger]
         check(not extra or (name == "volume-lost" and replica == target), f"{len(extra)} rows are copied from {replica} and not in its ledger")

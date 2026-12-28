@@ -107,7 +107,9 @@ One kind run on 2026-12-28 at 11f652444 passed all seven cells.
   A removal that waits until the control API has read the replica was not measured.
 - An earlier run at 3f681c6bb passed the same seven cells, before the control API compared the Service's addresses with the replicas it found.
 - Two runs before that stopped in the setup and measured nothing: Redis was started with saving to disk, which the gateway refuses, and a request reached the old control API while it stopped.
-- Two checks came after the run: the scorer compares every invoice line's tokens with its copied row, and passes this run with it, and a source named like a replica stops the start, which only a unit test covers.
+- These checks came after the run.
+  The scorer now compares every invoice line's tokens with its copied row and every copied request ID with the replica's row, and this run passes with both.
+  A source named like a replica stops the start, and a Service without any address stops the pass; only tests cover these two.
 
 ## Limits
 

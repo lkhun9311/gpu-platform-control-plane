@@ -106,9 +106,12 @@ class UsageSourcesTest : PostgresTest() {
     /** Pods the Service selects that are no replica, such as what is left of the Deployment before the StatefulSet. */
     private val strangers = mutableSetOf<String>()
 
+    /** Set while the cluster's DNS answers no name, although every replica still serves. */
+    private var lookupsFail = false
+
     /** The cluster's DNS: a name for each running replica, and all of them behind the Service. */
     private fun addresses(url: String): Set<String> =
-        if (gw in url) setOf(ordinal(url)).filter { it in running }.map { "pod-$it" }.toSet() else running.keys.map { "pod-$it" }.toSet() + strangers
+        if (lookupsFail) setOf() else if (gw in url) setOf(ordinal(url)).filter { it in running }.map { "pod-$it" }.toSet() else running.keys.map { "pod-$it" }.toSet() + strangers
 
     /** The service as it is after a start with this many replicas configured. */
     private inner class Api(replicas: Int) {
@@ -261,6 +264,27 @@ class UsageSourcesTest : PostgresTest() {
         assertThat(api.through(from, hour(4))).isEqualTo(before)
 
         strangers.clear()
+        api.puller.pullAll()
+        assertThat(api.through(from, hour(4))).isEqualTo(hour(5))
+    }
+
+    /**
+     * A failed lookup and a Service without Pods look the same, and the configured replicas could answer again a moment later.
+     *
+     * Mutation that turns this red: take no address at all for a Service that has every replica found.
+     */
+    @Test
+    fun `no invoice moves on while no name has an address although the replicas answer`() {
+        start(0, 1)
+        val api = Api(1)
+        api.puller.pullAll()
+        val before = api.through(from, hour(4))
+        clock(hour(5))
+        lookupsFail = true
+        assertThatThrownBy { api.puller.pullAll() }.isInstanceOf(IllegalStateException::class.java).hasMessageContaining(gw)
+        assertThat(api.through(from, hour(4))).isEqualTo(before)
+
+        lookupsFail = false
         api.puller.pullAll()
         assertThat(api.through(from, hour(4))).isEqualTo(hour(5))
     }

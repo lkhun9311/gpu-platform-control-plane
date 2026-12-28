@@ -84,7 +84,7 @@ class Cell:
             self.last["sources"] = [{"source": self.target, "holdsInvoices": False}]
 
     def row(self, replica, i, ended):
-        self.ledgers[replica].append({"seq": len(self.ledgers[replica]) + 1, "entryId": f"e{i}", "endedAt": iso(ended), "inputTokens": i, "outputTokens": 60})
+        self.ledgers[replica].append({"seq": len(self.ledgers[replica]) + 1, "entryId": f"e{i}", "requestId": f"p-{i % 2}-{i}", "endedAt": iso(ended), "inputTokens": i, "outputTokens": 60})
         self.copy.append({"source": replica, "entry_id": f"e{i}", "request_id": f"p-{i % 2}-{i}", "outcome": "completed", "accuracy": "engine_final",
                           "input_tokens": i, "output_tokens": 60, "ended_at": iso(ended)})
 
@@ -209,6 +209,20 @@ class Score(unittest.TestCase):
         c = Cell("steady")
         c.ledgers["gateway-0"][2]["outputTokens"] = 61
         self.fails(c, "not in the control API's copy as they are")
+        # Two requests of one size that swapped their ids keep every count, so only the replica's own row shows it.
+        c = Cell("steady")
+        x, y = [r for r in c.last["copy"] if r["source"] == "gateway-0"][:2]
+        for r in c.ledgers["gateway-0"]:
+            if r["entryId"] in (x["entry_id"], y["entry_id"]):
+                r["inputTokens"] = 7
+        for r in c.last["copy"] + c.last["lines"]:
+            if r["entry_id"] in (x["entry_id"], y["entry_id"]):
+                r["input_tokens"] = 7
+        for rid in (x["request_id"], y["request_id"]):
+            c.client[rid]["input"] = 7
+        c.last["invoice"]["input_tokens"] = sum(r["input_tokens"] for r in c.last["copy"])
+        x["request_id"], y["request_id"] = y["request_id"], x["request_id"]
+        self.fails(c, "2 rows of gateway-0's ledger are not in the control API's copy")
         # The entries and the totals stay the same, so only a comparison line by line sees it.
         c = Cell("steady")
         x, y = c.last["lines"][:2]

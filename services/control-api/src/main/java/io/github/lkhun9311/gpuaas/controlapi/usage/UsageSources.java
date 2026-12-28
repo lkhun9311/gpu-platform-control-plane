@@ -94,13 +94,13 @@ public class UsageSources {
         report(left);
         // Reading the others would move their marks past rows that only the unnamed replica has.
         if (!unnamed.isEmpty()) {
-            throw new IllegalStateException("the Service of " + unnamed + " has a Pod that is none of its replicas found, so no "
-                    + "usage is read and every invoice waits");
+            throw new IllegalStateException("the Service of " + unnamed + " has no address or a Pod that is none of its replicas found, "
+                    + "so no usage is read and every invoice waits");
         }
         return List.copyOf(found.values());
     }
 
-    /** Puts every replica of group that has an address into found; false when the Service has an address of none of them. */
+    /** Puts every replica of group that has an address into found; false unless the Service has addresses, all of them theirs. */
     private boolean find(ControlApiProperties.ReplicatedSource group, Map<String, Source> found) {
         Set<String> named = new HashSet<>();
         int last = group.replicas() - 1;
@@ -113,7 +113,8 @@ public class UsageSources {
         for (; i <= last + NAMES_AT_MOST && !named.containsAll(all); i++) {
             last = look(group.replica(i), i, last, named, found);
         }
-        return named.containsAll(all) && (named.isEmpty() || !all.isEmpty());
+        // No address at all may be a lookup that failed for every name, and the replicas could be back by the time they are read.
+        return !all.isEmpty() && named.containsAll(all);
     }
 
     private int look(Source s, int ordinal, int last, Set<String> named, Map<String, Source> found) {
