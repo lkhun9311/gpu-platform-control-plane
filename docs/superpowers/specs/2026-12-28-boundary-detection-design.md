@@ -3,8 +3,7 @@
 Date: 2026-12-28.
 Issue: #1092.
 Scope: the attempts the tenant boundary suites already make, in `hack/tenant-boundary/`.
-Status: registered before any run.
-The code is tested against stubs and against one local API server; no kind cluster has run it yet.
+Status: registered at 79c3939ed before any run, and run on kind the same day; the result is at the end.
 
 ## Question
 
@@ -127,3 +126,28 @@ hack/tenant-boundary/detect/run-kind.sh attacks <out-dir>
 Each builds its own cluster, runs one suite, scores it into `<out-dir>/detect/detection.md` and deletes the cluster.
 Exit 0 means every attempt was refused and the evidence is whole, 1 that one got through, 2 NO RESULT.
 A missed attempt does not change the exit status, because it is a result.
+
+## Result on kind, 2026-12-28
+
+`lab` ran at 79c3939ed and `attacks` at 6df23d9f5, each on a cluster of its own.
+Every attempt was refused with the protections in place, and the evidence of both runs is whole.
+
+| Suite and phase | Records | Detected | Missed | No result |
+|---|---|---|---|---|
+| lab, attack | 15 | 11 | 0 | 4 |
+| attacks, attack | 22 | 11 | 1 | 10 |
+| attacks, removed | 18 | 4 | 8 | 6 |
+| attacks, restored | 19 | 10 | 0 | 9 |
+
+- Every alert came within 0.076s of the start of its request.
+- The quiet phases raised no alert, over 60 tenant requests in `lab` and 84 in `attacks`.
+- The one miss with every protection in place is `p-a-job-names-b-claim`, as expected.
+- The eight misses in the removed phase are attempts that succeeded. Two of the three rules read refusals, so most attempts that nothing refuses are not seen.
+- Every gateway and network attempt has no result, because their sources are not collected.
+
+So this stage watches the attempts a protection stops, and does not yet notice a protection that is gone.
+The next stage adds rules on what a tenant's accepted request changed, and the gateway's own record as a second source.
+
+The first `attacks` run, at 79c3939ed, is not counted.
+Its removal step left one ingress policy in place that the tenant bundle had gained since, so four removals opened nothing and the suite failed.
+The step now reads the policies to remove from the cluster.
