@@ -38,6 +38,10 @@ So `platformctl incident` could say "no handling is stored" when the truth was "
 The last one is the only one that does not start from the store, because a store cannot name a Pod it never heard of.
 
 A line is missed only once it is 30 s old, because batches arrive late and out of order.
+A process lived at the beginning or the end of a time when something of it is stored from beyond that edge.
+A living gateway writes a mark every ten seconds, so the report reads 30 s further on both sides than the minute around the request.
+A hole at an edge then lies between two stored numbers like any other, and no loss is let pass because it is near an edge.
+A report on a request that ended under a minute ago says that the last lines cannot be judged yet, so "not charged" becomes unknown there too.
 The check looks ten minutes back, so its alert ends ten minutes after the loss, and the report goes on naming the gap for as long as the store keeps the lines beside it.
 
 ## What the collector already exports
@@ -90,6 +94,9 @@ It is a Pod of its own because one beside the store would go down with it.
 **This is no result.**
 Each cell ran once on kind, on one machine, with stub engines.
 It shows that the runner, the numbers and the alerts work together, and it says nothing about how much another run or EKS would lose.
+
+The catch-up times of the first two rehearsals are withdrawn.
+They compared all stored lines with the old ones, so new lines could stand for old ones that were still missing.
 
 The first rehearsal used a fault of 90 s.
 

@@ -3,7 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
-Two things were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
+Two predictions and three rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -57,7 +57,7 @@ They run in this order, three times.
 - No line is lost in `rotate-stopped`.
 - `GatewayLogNotChecked` does not fire in `store`, or `GatewayLogSilent` does not in `collector`, `rotate-stopped` or `node`.
 - More than 600 lines are lost in `collector-kill` or `node`, which is 5 s at this rate.
-- **In any cell a line is lost and no alert fires, or the incident report on a request of that time names no gap of that gateway.**
+- **In any cell a line is lost and no alert about that gateway's lines fires, or the incident report on a request of that time names no gap of that gateway.**
 - **In a cell without a fault and without a loss an alert fires, or the report names a gap.**
 - The hole that the numbers show is smaller than the loss, or larger by more than the marks and the unsettled requests explain.
   This is not asked of `node`, whose lost lines have no number.
@@ -80,8 +80,9 @@ The study needs all 24 cells.
 
 ## Catch-up and cost
 
-The store is asked every two seconds how many different lines of the cell it holds.
-The catch-up time runs from the end of the fault to the first answer that holds every line older than five seconds that the store ever holds.
+The store is asked every two seconds how many different lines of the cell it holds, and how many of them are over five seconds old.
+The catch-up time runs from the end of the fault to the first answer whose old lines are as many as those the store holds from before that same moment in the end.
+Only old lines are compared with old ones, so a line that has just come cannot stand for one that is still missing.
 It has the two seconds and the five in it.
 
 The cost is the growth of the store's compressed size and index over the whole run, divided by the growth of its rows, times three million.
@@ -103,6 +104,15 @@ Both were changed before a registered run, so a registered run can no longer ref
 |---|---|---|
 | The fault lasts 90 s, and `GatewayLogSilent` fires in `collector` | The alert was pending when the collector came back, and never fired. It needs about two minutes, and `GatewayLogNotChecked` in `store` fired three seconds after the fault was over. | The fault lasts 180 s. The alerts are as they were. |
 | Lines are lost in `node` | No proven line was lost. The collector had sent all but the last second, and the record cannot prove the lines of that second. | At most 5 s of lines are lost, and none is no refutation. |
+
+A review after the second rehearsal found that three rules could let a loss or a backlog pass.
+They too were changed before a registered run.
+
+| First written | What it could hide | Now |
+|---|---|---|
+| The catch-up ended when the store held as many lines as there were old ones | New lines could stand for old ones that had not come, so the time could be too short. The catch-up times of the first two rehearsals were taken so and are withdrawn. | Old lines are counted apart, and a record without that count is no result. |
+| Any alert was an alert about a loss | `GatewayLogNotChecked` says that the store is silent, and not that a line is gone. | It does not count as one. |
+| The report let a first line pass that came within 30 s of the beginning of the time it looks at, and a last one within 30 s of its end | Lines lost in those seconds were not named, and "not charged" could stand. | The report reads 30 s further on both sides, so such a hole lies between two stored numbers. |
 
 So two things are known now and are not what the study will show:
 

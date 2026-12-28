@@ -3,7 +3,7 @@
 
   load    sends requests with known IDs through both tenants and writes what became of each
   ledger  copies the gateway's usage ledger once a second, as the control API does, so rows survive the gateway
-  watch   asks the log store every two seconds how many different lines of a cell it holds
+  watch   asks the log store every two seconds how many different lines of a cell it holds, and how many of them are old
   dump    copies every stored line of a cell
   report  asks the log store's own command about one request
 
@@ -11,6 +11,7 @@ Every file is JSON lines, and the last line of a finished one is {"closed": N}, 
 """
 
 import argparse
+import datetime
 import http.client
 import json
 import os
@@ -21,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from cells import FLOODER, TENANTS
+from cells import FLOODER, FRESH_S, TENANTS
 
 STORE = "http://log-store.incident-logs.svc:9428/select/logsql/query"
 WORKERS = 16
@@ -138,12 +139,16 @@ def store(query, timeout=60):
 
 
 def watch(a):
+    """Lines older than the cutoff are counted apart, so a new line cannot stand for an old one that has not come."""
     out = Out(a.out)
     while not os.path.exists(a.stop):
         t = time.time()
+        cutoff = round(t - FRESH_S, 3)
+        before = datetime.datetime.fromtimestamp(cutoff, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         try:
-            n = {r["tenant"]: int(r["held"]) for r in store(f'request_id:="{a.cell}-"* | stats by (tenant) count_uniq(log_writer, line_no) held', 10)}
-            out.write({"t": t, "held": n})
+            got = list(store(f'request_id:="{a.cell}-"* | stats by (tenant) count_uniq(log_writer, line_no) held, '
+                             f'count_uniq(log_writer, line_no) if (_time:[1970-01-01T00:00:00Z, {before})) old', 10))
+            out.write({"t": t, "cutoff": cutoff, **{k: {r["tenant"]: int(r[k]) for r in got} for k in ("held", "old")}})
         except (OSError, ValueError, KeyError) as e:
             out.write({"t": t, "error": f"{type(e).__name__}: {e}"[:200]})
         time.sleep(max(0.0, t + 2 - time.time()))

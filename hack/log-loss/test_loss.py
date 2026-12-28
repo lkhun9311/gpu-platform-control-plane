@@ -68,13 +68,16 @@ class Cell:
     def watch(self):
         """The store answers with what is old enough, and with nothing new while the log path is broken."""
         times = sorted(s.seconds(r["_time"]) for r in {(r["log_writer"], r["line_no"]): r for r in self.stored}.values())
+
+        def answer(t, reach):
+            return {"t": t, "held": {"team-a": sum(x <= reach for x in times)}, "cutoff": t - s.FRESH_S, "old": {"team-a": sum(x <= reach and x < t - s.FRESH_S for x in times)}}
         out, t = [], T0
         while t < END:
             broken = self.cell["fault"] in ("store", "collector") and FAULT <= t < RESTORED + 4
             if broken and self.cell["fault"] == "store":
                 out.append({"t": t, "error": "502"})
             else:
-                out.append({"t": t, "held": {"team-a": sum(x <= (FAULT if broken else t) - 1 for x in times)}})
+                out.append(answer(t, (FAULT if broken else t) - 1))
             t += 2
         return out
 
@@ -125,6 +128,23 @@ class Holds(unittest.TestCase):
     def test_catch_up_is_when_all_that_comes_has_come(self):
         got = Cell("store").score()["catch_up_s"]
         self.assertTrue(4 <= got <= 6, got)
+
+    def test_new_lines_do_not_stand_for_old_ones(self):
+        """The store takes the newest lines first and the backlog ten seconds later; the totals fit long before."""
+        c = Cell("store")
+        times = [s.seconds(r["_time"]) for r in c.stored]
+        late = sum(RESTORED - 7 <= t < RESTORED - 5 for t in times)
+
+        def newest_first(watch):
+            for w in watch:
+                if RESTORED + 4 <= w["t"] < RESTORED + 14:
+                    self.assertGreater(sum(w["t"] - s.FRESH_S < t <= w["t"] for t in times), late)
+                    w["held"] = {"team-a": sum(t <= w["t"] for t in times) - late}
+                    w["old"] = {"team-a": sum(t < w["cutoff"] for t in times) - late}
+            return watch
+        c.edit["watch.jsonl"] = newest_first
+        got = c.score()["catch_up_s"]
+        self.assertTrue(14 <= got <= 16, got)
 
     def test_an_unanswered_request_with_a_row_is_proven(self):
         c = Cell("healthy")
@@ -195,6 +215,12 @@ class Refuted(unittest.TestCase):
         c.lose(lambda t: FAULT < t < FAULT + 1)
         c.gaps = [g.replace(POD, "gateway-0") for g in c.gaps]
         self.refuted(c, "did not name")
+
+    def test_an_alert_about_the_store_is_no_word_about_a_loss(self):
+        c = Cell("store")
+        c.lose(lambda t: T0 + 50 < t < T0 + 51)
+        c.alerts = ["GatewayLogNotChecked"]
+        self.refuted(c, "no alert")
 
     def test_an_alert_that_had_to_fire(self):
         for name in ("store", "collector", "node"):
@@ -294,7 +320,7 @@ class Refuses(unittest.TestCase):
 
     def test_a_fault_that_did_not_happen(self):
         def answers(watch):
-            return [{"t": w["t"], "held": {"team-a": i}} for i, w in enumerate(watch)]
+            return [{"t": w["t"], "held": {"team-a": i}, "cutoff": w["t"] - s.FRESH_S, "old": {"team-a": i}} for i, w in enumerate(watch)]
         for name, word in (("store", "answered while"), ("collector", "lines arrived")):
             c = Cell(name)
             c.edit["watch.jsonl"] = answers
@@ -315,8 +341,15 @@ class Refuses(unittest.TestCase):
         c.edit["watch.jsonl"] = lambda w: [x for x in w if x["t"] < RESTORED or x["t"] > RESTORED + 20]
         self.no_result(c, "not asked often enough")
         c = Cell("store")
-        c.edit["watch.jsonl"] = lambda w: [{"t": x["t"], "held": {"team-a": 5}} if x["t"] > RESTORED else x for x in w]
+        c.edit["watch.jsonl"] = lambda w: [{**x, "held": {"team-a": 5}, "old": {"team-a": 5}} if x["t"] > RESTORED and "held" in x else x for x in w]
         self.no_result(c, "never caught up")
+        # A record from before the watch counted old lines apart cannot say it.
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda w: [{k: v for k, v in x.items() if k not in ("cutoff", "old")} for x in w]
+        self.no_result(c, "did not count the old lines apart")
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda w: [{**x, "cutoff": x["t"]} if "held" in x else x for x in w]
+        self.no_result(c, "did not count the old lines apart")
 
     def test_silence_that_nobody_evaluated(self):
         for name in ("written", "newest", "missing"):

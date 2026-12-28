@@ -29,6 +29,8 @@ CELLS = {
     "node": {"rate": BASE, "fault": "node", "loses": "little", "alert": "GatewayLogSilent"},
 }
 LITTLE_S = 5
+# How old a line is before the catch-up expects it: a batch waits half a second and the reader polls five times a second.
+FRESH_S = 5
 TENANTS = ("team-a", "team-b")
 # The tenant that floods, and with it the other one, whose lines the question is about.
 FLOODER = "team-b"

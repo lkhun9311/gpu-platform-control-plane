@@ -17,7 +17,7 @@ import os
 import re
 import sys
 
-from cells import AFTER_S, BEFORE_S, CELLS, FAULT_S, FLOODER, LITTLE_S, TENANTS
+from cells import AFTER_S, BEFORE_S, CELLS, FAULT_S, FLOODER, FRESH_S, LITTLE_S, TENANTS
 
 REPS = 3
 WRITES = ("request accepted", "request handed to backend", "request finished")
@@ -25,8 +25,6 @@ WRITES = ("request accepted", "request handed to backend", "request finished")
 MARK_S = 10
 # A request that ended this close before its gateway was killed may not have written its last line.
 EDGE_S = 1.0
-# How old a line is before the catch-up expects it: a batch waits half a second and the reader polls five times a second.
-FRESH_S = 5
 UNSETTLED_SHARE = 0.01
 WATCH_GAP_S = 15
 
@@ -138,7 +136,10 @@ def happened(d, meta, cell, lines, watch):
 
 
 def catch_up(meta, lines, watch):
-    """Seconds from the end of the fault until the store held every line it would ever hold that was not brand new."""
+    """Seconds from the end of the fault until the store held every line it would ever hold that was not brand new.
+
+    What it held then is a part of what it holds in the end, so the same number of lines from before one time is the same lines.
+    """
     times = {}
     for r in lines:
         times.setdefault((r["log_writer"], r["line_no"]), seconds(r["_time"]))
@@ -148,7 +149,11 @@ def catch_up(meta, lines, watch):
         if w["t"] - last > WATCH_GAP_S:
             raise NoResult("the store was not asked often enough after the fault")
         last = w["t"]
-        if "held" in w and sum(w["held"].values()) >= sum(t <= w["t"] - FRESH_S for t in times.values()):
+        if "held" not in w:
+            continue
+        if w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
+            raise NoResult("the watch did not count the old lines apart")
+        if sum(w["old"].values()) >= sum(t < w["cutoff"] for t in times.values()):
             return round(w["t"] - meta["restored"], 1)
     raise NoResult("the store never caught up with what it held in the end")
 
@@ -188,7 +193,8 @@ def judge(cell, tenants, alerts, missing, named, unsettled, length_s):
         out.append("no line was lost")
     if cell["loses"] == "little" and lost > LITTLE_S * 3 * len(TENANTS) * cell["rate"]:
         out.append(f"{lost} lines were lost, more than {LITTLE_S} s of them")
-    if lost and not alerts:
+    # That the store does not answer is said of the store and not of a line.
+    if lost and not set(alerts) - {"GatewayLogNotChecked"}:
         out.append("lines were lost and no alert said so")
     if lost and not named:
         out.append("lines were lost and the report did not name them")
