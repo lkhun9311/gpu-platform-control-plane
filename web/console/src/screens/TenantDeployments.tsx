@@ -93,8 +93,8 @@ function headlineOf(items: TenantDeployment[] | undefined, error: Error | undefi
   if (error) return error instanceof ApiError && error.code === "no_namespace" ? "Your deployments" : "Current state unknown";
   if (!items || items.length === 0) return "Your deployments";
   const silent = items.filter((d) => !isAnswering(d)).length;
-  if (silent > 0) return `${silent} of ${items.length} ${items.length === 1 ? "deployment is" : "deployments are"} not answering`;
-  return items.length === 1 ? "Your deployment is answering" : `All ${items.length} deployments are answering`;
+  if (silent > 0) return `${silent} of ${items.length} ${items.length === 1 ? "deployment is" : "deployments are"} not ready`;
+  return items.length === 1 ? "Your deployment is ready" : `All ${items.length} deployments are ready`;
 }
 
 // TenantDeployments shows what runs for one tenant, with what the tenant can do about the ones that do not answer first.
@@ -130,7 +130,7 @@ export function TenantDeployments({ api, mayChat = false }: { api: ConsoleApi; m
         <KpiRow
           items={[
             {
-              label: "Deployments answering",
+              label: "Deployments ready",
               value: poll.error ? "—" : String(answering.length),
               unit: poll.error ? undefined : `of ${items.length}`,
               tone: !poll.error && silent.length > 0 ? "bad" : undefined,
@@ -144,7 +144,7 @@ export function TenantDeployments({ api, mayChat = false }: { api: ConsoleApi; m
       )}
       {silent.length > 0 && (
         <>
-          <h2>Not answering{at}</h2>
+          <h2>Not ready{at}</h2>
           <ul className="panel need-list">
             {silent.map((d) => {
               const { message, action } = reasonOf(d);
@@ -177,7 +177,7 @@ export function TenantDeployments({ api, mayChat = false }: { api: ConsoleApi; m
       )}
       {answering.length > 0 && (
         <>
-          <h2>Answering requests{at}</h2>
+          <h2>Ready{at}</h2>
           {/* The roles are written out because the phone layout takes the table's display away, and some browsers take its meaning with it. */}
           <div className="panel table-wrap">
             <table className="rows" role="table">

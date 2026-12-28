@@ -14,7 +14,7 @@ import { DeploymentDetail } from "./DeploymentDetail";
 import { GpuNodes, cellsOf } from "./GpuNodes";
 import { Home } from "./Home";
 import { Invoices } from "./Invoices";
-import { Models } from "./Models";
+import { Models, modelState, modelsOf } from "./Models";
 import { Queues, quotaRow } from "./Queues";
 import { Quotas } from "./Quotas";
 import { resultOf } from "./RecoveryTests";
@@ -226,6 +226,17 @@ describe("Tenants, keys and invoices", () => {
     expect(screen.queryByText(/complete until/)).toBeNull();
   });
 
+  it("tells how far a gateway was read apart from when it stopped, and counts one that is configured again", async () => {
+    const back = { source: "gw-0", configured: true, holdsInvoices: true, caughtUp: "2026-12-28T09:00:00Z", stoppedAt: "2026-12-28T11:00:00Z" };
+    const gone = { source: "gw-1", configured: false, holdsInvoices: false, caughtUp: null, stoppedAt: "2026-12-28T12:00:00Z" };
+    render(<UsageRecords api={{ ...createSampleApi(), listUsageSources: () => live({ sources: [back, gone], truncated: false }) as never }} route={parseRoute("#/records?tenant=tenant-a")} />);
+    const table = await screen.findByRole("table", { name: "Gateways that write records" });
+    const [first, second] = within(table).getAllByRole("row").slice(1);
+    expect(first).toHaveTextContent(/Being read.*Dec 28, 09:00 UTC.*said to have stopped Dec 28, 11:00 UTC/);
+    expect(second).toHaveTextContent(/Stopped for good—said to have stopped Dec 28, 12:00 UTC/);
+    expect(screen.getByText("Gateways being read").closest("li")).toHaveTextContent("1 of 2");
+  });
+
   it("asks for settlements by the exact window of an invoice", async () => {
     const sample = createSampleApi();
     const listSettlements = vi.fn(sample.listSettlements);
@@ -240,6 +251,19 @@ describe("Tenants, keys and invoices", () => {
 });
 
 describe("Models and deployments", () => {
+  it("calls a model ready only while the gateway offers it, when the gateway could be asked", async () => {
+    const one = { name: "chat", model: "m", readyReplicas: 1 } as never;
+    const state = (offered: string[] | undefined, deployments = [one]) => modelsOf(deployments, offered).map((m) => modelState(m).label);
+    expect(state(["m"])).toEqual(["Ready"]);
+    expect(state(undefined)).toEqual(["Ready"]);
+    expect(state([])).toEqual(["Ready, but the gateway does not offer it"]);
+    expect(state(["m"], [{ name: "chat", model: "m", readyReplicas: 0 } as never])).toEqual(["No copy ready"]);
+    expect(state(["m"], [])).toEqual(["Not a deployment of yours"]);
+    const sample = createSampleApi("tenant-a");
+    render(<Models api={{ ...sample, listModels: () => live({ tenant: "tenant-a", models: [] }) as never }} mayChat />);
+    await waitFor(() => expect(screen.getByText("Models ready").closest("li")).toHaveTextContent(/^Models ready0 of/));
+  });
+
   it("does not ask the gateway for somebody who may not chat, because a refusal would end the session", async () => {
     const api = fakeApi({ listTenantDeployments: createSampleApi("tenant-a").listTenantDeployments });
     render(<Models api={api} mayChat={false} />);

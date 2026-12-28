@@ -237,11 +237,11 @@ function TenantHome({ api, tenant }: { api: ConsoleApi; tenant: string }) {
       <SourceBadge source={deployments.data?.source ?? usage.data?.source} />
       <KpiRow
         items={[
-          tile(deployments, "Deployments answering", link("deployments"), () => ({
+          tile(deployments, "Deployments ready", link("deployments"), () => ({
             value: String((items?.length ?? 0) - silent.length),
             unit: `of ${items?.length ?? 0}`,
             tone: silent.length > 0 ? "bad" : undefined,
-            hint: silent.length > 0 ? `${silent.length} not answering` : "every one that you have",
+            hint: silent.length > 0 ? `${silent.length} not ready` : "every one that you have",
           })),
           usageTiles(usage)[0] as Kpi,
           tile(usage, "Output tokens, 24 hours", link("usage"), () => ({ value: fmtCompact(row?.outputTokens ?? 0), unit: "tokens", hint: "of the requests whose tokens were counted" })),
@@ -257,10 +257,10 @@ function TenantHome({ api, tenant }: { api: ConsoleApi; tenant: string }) {
         ]}
       />
       <div className="two">
-        <Card id="home-silent" title="Not answering" more={{ href: link("deployments"), text: "Deployments" }}>
+        <Card id="home-silent" title="Not ready" more={{ href: link("deployments"), text: "Deployments" }}>
           {deployments.error && <ErrorState error={deployments.error} staleSince={deployments.updatedAt} onRetry={deployments.refresh} />}
           {!items && deployments.loading && <LoadingState label="Loading your deployments" tiles={0} />}
-          {items && silent.length === 0 && <EmptyState title={items.length === 0 ? "No deployments" : "Every deployment is answering"} />}
+          {items && silent.length === 0 && <EmptyState title={items.length === 0 ? "No deployments" : "Every deployment is ready"} />}
           {silent.length > 0 && (
             <ul className="change-list">
               {silent.map((d) => (

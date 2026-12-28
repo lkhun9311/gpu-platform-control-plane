@@ -43,7 +43,7 @@ describe("A tenant's deployments", () => {
 
   it("puts the ones that do not answer first, with the reason and what to do", async () => {
     show(() => answer(READY, WAITING));
-    expect(await screen.findByRole("heading", { name: "1 of 2 deployments are not answering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "1 of 2 deployments are not ready" })).toBeInTheDocument();
     const silent = within(document.querySelector(".need-list") as HTMLElement).getByRole("listitem");
     expect(silent).toHaveTextContent("search-rerank");
     expect(silent).toHaveTextContent("Waiting");
@@ -54,7 +54,7 @@ describe("A tenant's deployments", () => {
 
   it("says when all of them answer", async () => {
     show(() => answer(READY, { ...READY, name: "chat", model: "qwen" }));
-    expect(await screen.findByRole("heading", { name: "All 2 deployments are answering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "All 2 deployments are ready" })).toBeInTheDocument();
   });
 
   it("does not call an unreachable cluster an empty list", async () => {
@@ -72,8 +72,8 @@ describe("A tenant's deployments", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("heading", { name: "Current state unknown" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Stale");
-    expect(screen.getByRole("heading", { name: /^Not answering at \d/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /^Answering requests at \d/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /^Not ready at \d/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /^Ready at \d/ })).toBeInTheDocument();
     expect(screen.getByText("doc-summary")).toBeInTheDocument();
   });
 
@@ -91,7 +91,7 @@ describe("A tenant's deployments", () => {
     await screen.findByText("chat");
     load.mockImplementation(() => answer(READY));
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByRole("heading", { name: "Your deployment is answering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Your deployment is ready" })).toBeInTheDocument();
     expect(screen.queryByText("chat")).toBeNull();
   });
 
@@ -103,7 +103,7 @@ describe("A tenant's deployments", () => {
 
   it("does not count one without a model name as answering, and has words for a state it does not know", async () => {
     show(() => answer({ ...READY, model: "" }, { ...WAITING, state: "SOMETHING_NEW", reason: null }));
-    expect(await screen.findByRole("heading", { name: "2 of 2 deployments are not answering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "2 of 2 deployments are not ready" })).toBeInTheDocument();
     expect(screen.getByText("It has no model name, so no request can reach it.")).toBeInTheDocument();
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.getByText("No copy of it is ready.")).toBeInTheDocument();

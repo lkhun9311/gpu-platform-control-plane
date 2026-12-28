@@ -20,16 +20,16 @@ const window30 = () => {
 };
 
 export function sourceState(s: UsageSource): { label: string; tone: Tone } {
-  if (s.stoppedAt) return { label: "Stopped for good", tone: "neutral" };
-  if (!s.configured) return { label: "Not read any more", tone: "warn" };
+  // One that was retired and is configured again holds invoices again, so its configuration is asked first.
+  if (!s.configured) return s.stoppedAt ? { label: "Stopped for good", tone: "neutral" } : { label: "Not read any more", tone: "warn" };
   return s.caughtUp ? { label: "Being read", tone: "ok" } : { label: "Never read", tone: "warn" };
 }
 
 // The gateways that are being read, and until when every one that counts was; null when one of them never was.
 // One that is read no more still counts while an invoice waits for it, because the records it holds are missing.
 function coverage(sources: UsageSource[]) {
-  const read = sources.filter((s) => s.configured && !s.stoppedAt);
-  const until = sources.filter((s) => s.holdsInvoices || read.includes(s)).map((s) => s.caughtUp).sort((a, b) => (a ?? "").localeCompare(b ?? ""))[0] ?? null;
+  const read = sources.filter((s) => s.configured);
+  const until = sources.filter((s) => s.holdsInvoices || s.configured).map((s) => s.caughtUp).sort((a, b) => (a ?? "").localeCompare(b ?? ""))[0] ?? null;
   return { read, until };
 }
 
@@ -169,7 +169,7 @@ export function UsageRecords({ api, route }: { api: ConsoleApi; route: Route }) 
                   columns={[
                     { name: "Gateway", cell: (s) => <span className="wrap">{s.source}</span> },
                     { name: "State", cell: (s) => <StatusPill tone={sourceState(s).tone}>{sourceState(s).label}</StatusPill> },
-                    { name: "Read until", cell: (s) => whenOr(s.stoppedAt ?? s.caughtUp) },
+                    { name: "Read until", cell: (s) => <>{whenOr(s.caughtUp)}{s.stoppedAt && <div className="sub">said to have stopped {whenOr(s.stoppedAt)}</div>}</> },
                     { name: "Invoices", cell: (s) => (s.holdsInvoices ? "Wait for it" : "Do not wait for it") },
                   ]}
                 />

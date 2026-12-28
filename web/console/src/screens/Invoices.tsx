@@ -49,7 +49,7 @@ function List({ api, tenant, side }: { api: ConsoleApi; tenant: string; side: Re
               ]}
             />
             {newest.length === 0 ? (
-              <EmptyState title="No invoice yet">Billing writes one after a time window has ended and its records are complete.</EmptyState>
+              <EmptyState title="No invoice yet">Billing writes one when it runs after a time window has ended, and keeps it open while records are missing.</EmptyState>
             ) : (
               <div className="panel">
                 <DataTable
