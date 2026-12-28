@@ -108,6 +108,10 @@ type Report struct {
 	Timeline  []Event          `json:"timeline"`
 	Handlings []HandlingReport `json:"handlings"`
 	Judged
+	// Began and Ended bound the gateway's lines and the ledger's rows of the handlings, and are zero when there are none.
+	// They are not printed, because the timeline has them; a caller asks other sources about the same time with them.
+	Began time.Time `json:"-"`
+	Ended time.Time `json:"-"`
 }
 
 const (
@@ -502,6 +506,7 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 		r.Timeline = append(r.Timeline, Event{e.EndedAt, "usage", e.EntryID, fmt.Sprintf("%q, status %d, cut short by %q, %d tokens in and %d out (%q)",
 			e.Outcome, e.Status, e.CutShort, e.InputTokens, e.OutputTokens, e.Accuracy)})
 	}
+	r.Began, r.Ended = from, to
 	r.Gaps, r.ReadTo = u.gaps(from, to), u.readTo()
 	if a.EntryID == "" {
 		r.LeftOut = append(r.LeftOut, u.unseen(from)...)
