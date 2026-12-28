@@ -145,7 +145,9 @@ type fakeControlAPI struct {
 	me int
 	// viewer makes the tenant's user one who may not chat.
 	viewer bool
-	seen   []*http.Request
+	// clusterDown makes it answer as when it cannot reach the cluster.
+	clusterDown bool
+	seen        []*http.Request
 }
 
 func newFakeControlAPI(t *testing.T) *fakeControlAPI {
@@ -189,6 +191,27 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 			return
 		}
 		writeJSON(w, map[string]any{"requestId": r.URL.Query().Get("requestId")})
+	})
+	for _, what := range []string{"deployments", "audit"} {
+		mux.HandleFunc("GET /api/v1/tenants/{tenant}/"+what, func(w http.ResponseWriter, r *http.Request) {
+			if subject(r) != adminUser && (subject(r) != tenantUser || r.PathValue("tenant") != "team-a") {
+				http.Error(w, "not permitted for this caller", http.StatusForbidden)
+				return
+			}
+			if f.clusterDown && what == "deployments" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"status":503,"code":"cluster_unreachable"}`))
+				return
+			}
+			writeJSON(w, map[string]any{"what": what, "tenant": r.PathValue("tenant"), "before": r.URL.Query().Get("before")})
+		})
+	}
+	mux.HandleFunc("GET /api/v1/audit/recent", func(w http.ResponseWriter, r *http.Request) {
+		if subject(r) != adminUser {
+			http.Error(w, "not permitted for this caller", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, map[string]any{"entries": []any{}})
 	})
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.seen = append(f.seen, r.Clone(r.Context()))

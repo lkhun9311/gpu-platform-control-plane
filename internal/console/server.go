@@ -226,6 +226,20 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.readControlAPI(w, r, "/api/v1/tenants/"+tenant+"/usage/requests")
 	})
+	// What a tenant may see of its deployments and of the audit log is the control API's decision, for this page and for REST alike.
+	for _, what := range []string{"deployments", "audit"} {
+		mux.HandleFunc("GET /api/v1/tenants/{tenant}/"+what, func(w http.ResponseWriter, r *http.Request) {
+			tenant := r.PathValue("tenant")
+			if !tenantName.MatchString(tenant) {
+				http.NotFound(w, r)
+				return
+			}
+			s.readControlAPI(w, r, "/api/v1/tenants/"+tenant+"/"+what)
+		})
+	}
+	mux.HandleFunc("GET /api/v1/audit/recent", func(w http.ResponseWriter, r *http.Request) {
+		s.readControlAPI(w, r, "/api/v1/audit/recent")
+	})
 	mux.HandleFunc("GET /api/v1/playground/models", s.listModels)
 	mux.HandleFunc("POST /api/v1/playground/chat", s.chat)
 	mux.HandleFunc("GET /k8s"+inferenceDeploymentsPath, func(w http.ResponseWriter, r *http.Request) {
