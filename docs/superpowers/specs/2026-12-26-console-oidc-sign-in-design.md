@@ -156,6 +156,35 @@ The control API's URL must be https, except on the same machine.
 Its REST port serves TLS with Spring Boot's own `server.ssl` settings, and `--control-api-ca-file` names a private CA.
 `--control-api-plaintext` sends people's tokens over http on a network you trust.
 
+The administrators' alarm, log and request screens read more sources, and each has its own flags:
+
+| Flag | What it is |
+|---|---|
+| `--prometheus-url` | the alarms and their graphs |
+| `--logs-url`, `--logs-credentials-file` | the log store of `config/incident-logs`, and a file with its reader token |
+| `--traces-url` | the trace store, Jaeger's query address |
+| `--billing-url`, `--billing-credentials-file` | the billing service, and a file with `user:password` or a bearer token |
+| `--gateway-namespace` | where the gateway runs; a request line from any other namespace is not evidence |
+| `--evidence-plaintext` | sends the two credentials over http on a network you trust; without it their URLs must be https, except on the same machine |
+
+A source without a URL is shown as missing.
+The credentials are read once, at the start, so a new one needs a restart.
+The usage ledger and the audit log are read from the control API as the person who is signed in, so they need no credential here.
+
+| Bound | Value |
+|---|---|
+| the time a page may ask for | 7 days |
+| log lines or requests in one answer | 500 |
+| one source's answer | 4 MiB |
+| all reads of one answer together | 30 s |
+| request reports at once, and other reads at once | 4 and 16 |
+
+They are settings and not measurements.
+A request report gives the verdict of `platformctl incident`, because both run `internal/incident`.
+`internal/console/ops_test.go` holds the two equal, with stand-ins for the sources.
+`internal/console/real_sources_test.go` asks a real log store and a real Prometheus, and is skipped unless `CONSOLE_TEST_LOGS_URL` and `CONSOLE_TEST_PROMETHEUS_URL` name them.
+These screens have not been followed on a cluster yet.
+
 ## Verification
 
 | Case | Covered by |

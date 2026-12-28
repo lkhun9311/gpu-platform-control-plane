@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/console"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
 )
 
 func main() {
@@ -90,6 +91,16 @@ func setup(args []string) (string, http.Handler, error) {
 	gatewayKeys := fs.String("gateway-keys-dir", "",
 		"Directory with one file per tenant, named after the tenant and holding one of its API keys, such as a mounted Secret.")
 	gatewayPlaintext := fs.Bool("gateway-plaintext", false, "Send tenants' keys to the gateway over http on a network you trust.")
+	var evidence incident.Sources
+	fs.StringVar(&evidence.Logs.URL, "logs-url", "", "The log store of config/incident-logs; for administrators only.")
+	logsCred := fs.String("logs-credentials-file", "", "File with the log store's reader token.")
+	fs.StringVar(&evidence.Traces.URL, "traces-url", "", "The trace store, Jaeger's query address; for administrators only.")
+	fs.StringVar(&evidence.Billing.URL, "billing-url", "", "The billing service; for administrators only.")
+	billingCred := fs.String("billing-credentials-file", "", "File with billing's user:password or a bearer token.")
+	fs.StringVar(&evidence.GatewayNamespace, "gateway-namespace", "gpu-platform-control-plane-system",
+		"Where the gateway runs; request lines from any other namespace are not evidence.")
+	evidencePlaintext := fs.Bool("evidence-plaintext", false,
+		"Send the log store's and billing's credentials over http on a network you trust.")
 	if err := fs.Parse(args); err != nil {
 		return "", nil, err
 	}
@@ -97,8 +108,17 @@ func setup(args []string) (string, http.Handler, error) {
 		Provider: console.Google, ClientID: *clientID, PublicURL: *publicURL,
 		ControlAPIURL: *apiURL, ControlAPIPlaintext: *apiPlaintext, KubernetesURL: *k8sURL, PrometheusURL: *promURL,
 		GatewayURL: *gatewayURL, GatewayKeysDir: *gatewayKeys, GatewayPlaintext: *gatewayPlaintext,
-		Files: http.Dir(*files),
+		EvidencePlaintext: *evidencePlaintext,
+		Files:             http.Dir(*files),
 	}
+	var err error
+	if evidence.Logs.Authorization, err = incident.ReadAuthorization(*logsCred); err != nil {
+		return "", nil, fmt.Errorf("--logs-credentials-file: %w", err)
+	}
+	if evidence.Billing.Authorization, err = incident.ReadAuthorization(*billingCred); err != nil {
+		return "", nil, fmt.Errorf("--billing-credentials-file: %w", err)
+	}
+	cfg.Evidence = evidence
 	switch *signIn {
 	case "google":
 		cfg.SignIn = true
