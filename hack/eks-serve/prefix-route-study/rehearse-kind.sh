@@ -124,7 +124,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 
 log "cluster"
-ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 # On a shared machine CPUSET keeps the kind nodes off CPUs another session holds; unset, the nodes are left as kind made them.
 if [[ -n "${CPUSET:-}" ]]; then
   for node in $(kind get nodes --name "$CLUSTER"); do

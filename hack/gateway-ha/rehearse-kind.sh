@@ -175,7 +175,7 @@ nodes:
   - role: worker
 EOF
   # ko_create refuses a name that is taken, so a cluster this run did not create is never touched.
-  run ko_create "$CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" --config "$WORK/kind.yaml" || die "kind create (refused if $CLUSTER exists)"
+  run ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --kubeconfig "$KCFG" --config "$WORK/kind.yaml" || die "kind create (refused if $CLUSTER exists)"
   for img in controller:$TAG "$GATEWAY_IMAGE" "$STUB_IMAGE"; do
     run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
   done

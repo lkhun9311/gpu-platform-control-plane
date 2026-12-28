@@ -75,7 +75,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 
 log "== cluster $CLUSTER: one control plane, one worker"
 printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n  - role: control-plane\n  - role: worker\n' >"$OUT/kind.yaml"
-ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config "$OUT/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 CREATED=1
 WORKER="$CLUSTER-worker"
 for img in controller:$TAG gpu-simulator:$TAG "$CPU_IMG"; do

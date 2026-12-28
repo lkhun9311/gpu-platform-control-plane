@@ -312,6 +312,14 @@ session "gpucase: Open WebUI after the pool study" "GPUCASE_PHASES runs owui aft
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool owui" TTL_MINUTES=900
 session "gpucase: Open WebUI after Triton" "GPUCASE_PHASES runs owui after triton" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing triton owui" TTL_MINUTES=900
+# A routing phase in between starts the engines again on its own budget, so the order is refused for its time alone.
+# Mutation that turns these red: drop the reset of cleared after a routing phase.
+session "gpucase: Open WebUI after the pool study and a routing study" "STUDY=gpucase needs TTL_MINUTES of at least 458" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing owui" TTL_MINUTES=457
+session "gpucase: Open WebUI after Triton and a routing study" "STUDY=gpucase needs TTL_MINUTES of at least" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="triton routing owui" TTL_MINUTES=300
+session "gpucase: Open WebUI after a routing study and then Triton again" "GPUCASE_PHASES runs owui after triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing triton owui" TTL_MINUTES=900
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
   TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=673
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.

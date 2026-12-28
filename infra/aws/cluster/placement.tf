@@ -87,10 +87,13 @@ resource "terraform_data" "gpu_placement" {
 #
 # The specific miss this exists to prevent: on 2026-08-26 the account was granted 52 vCPU of
 # "Running On-Demand G and VT instances" (L-DB2E81BA), and that was read as permission to run G instances.
-# AWS meters Spot under a SEPARATE quota -- "All G and VT Spot Instance Requests" (L-3819A6DF), which is 0
-# here and was never requested. Two node groups were switched to SPOT on that misreading, and nothing in
-# terraform would have objected: capacity_type is not validated against a quota, and desired_size = 0 means
-# no instance is ever launched at apply.
+# AWS meters Spot under a SEPARATE quota -- "All G and VT Spot Instance Requests" (L-3819A6DF), which was 0
+# that day because nobody had requested it.
+# Two node groups were switched to SPOT on that misreading, and nothing in terraform would have objected:
+# capacity_type is not validated against a quota, and desired_size = 0 means no instance is ever launched at apply.
+#
+# The Spot quota has been raised since.
+# No number is written here, because data.aws_servicequotas_service_quota.gpu_spot below reads the applied one.
 #
 # aws_servicequotas_service_quota is a data source rather than a resource on purpose. Managing the quota
 # would make terraform try to raise it, which is a support case with a human on the other end, not a
