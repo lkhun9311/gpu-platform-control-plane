@@ -65,47 +65,34 @@ resource "aws_iam_role" "ci_plan" {
   tags               = var.tags
 }
 
-resource "aws_iam_role_policy_attachment" "ci_plan_readonly" {
+# The CI roles' documents, rendered in a module without a provider so hack/test/check-ci-policies.sh can test them offline.
+module "ci_policies" {
+  source = "./ci-policies"
+
+  account_id       = data.aws_caller_identity.current.account_id
+  region           = var.region
+  project          = var.tags["project"]
+  state_bucket_arn = aws_s3_bucket.state.arn
+  state_key_arn    = aws_kms_key.state.arn
+  cluster_key_arn  = aws_kms_key.cluster.arn
+}
+
+# What a plan of the cluster root reads, its state and its lock, and nothing else in the account.
+# A pull request's own configuration runs inside the plan job, so whatever this role can read, that configuration can read.
+resource "aws_iam_policy" "ci_plan" {
+  for_each = module.ci_policies.plan
+
+  name        = "gpu-platform-ci-plan-${each.key}"
+  description = "CI plan role, ${each.key}: see infra/aws/bootstrap/ci-policies."
+  policy      = each.value
+  tags        = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "ci_plan" {
+  for_each = aws_iam_policy.ci_plan
+
   role       = aws_iam_role.ci_plan.name
-  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-}
-
-# ReadOnlyAccess covers reading state from S3 but not the lock write or the state decrypt that plan needs.
-#
-# The lock used to be a DynamoDB row, so this policy used to grant GetItem/PutItem/DeleteItem on the table.
-# With the backend's use_lockfile the lock is an object next to the state, so the grant follows it there:
-# write and delete on *.tflock, and nothing else in the bucket. ReadOnlyAccess still supplies the reads.
-#
-# Scoped to the suffix rather than the whole bucket on purpose -- plan must be able to take a lock and must
-# not be able to overwrite a state file.
-data "aws_iam_policy_document" "ci_plan_state" {
-  statement {
-    effect = "Allow"
-
-    actions = [
-      "s3:PutObject",
-      "s3:DeleteObject",
-    ]
-
-    resources = ["${aws_s3_bucket.state.arn}/*.tflock"]
-  }
-
-  statement {
-    effect = "Allow"
-
-    actions = [
-      "kms:Decrypt",
-      "kms:GenerateDataKey",
-    ]
-
-    resources = [aws_kms_key.state.arn]
-  }
-}
-
-resource "aws_iam_role_policy" "ci_plan_state" {
-  name   = "tf-state-access"
-  role   = aws_iam_role.ci_plan.id
-  policy = data.aws_iam_policy_document.ci_plan_state.json
+  policy_arn = each.value.arn
 }
 
 # The apply role is assumed only from the protected GitHub Environment named infra-apply.
@@ -179,26 +166,37 @@ resource "aws_iam_role" "ci_apply" {
   tags               = var.tags
 }
 
-# PowerUserAccess excludes IAM role and policy creation.
+# The apply role holds what the cluster root's resource types need, by action, and no AWS managed policy.
 #
-# The cluster module creates IAM roles at apply time, so this role needs IAM-creation permission too.
-#
-# The companion aws_iam_role_policy_attachment.ci_apply_iam attachment below supplies that permission.
-#
-# The apply role's permissions are broad by necessity (VPC, EKS, IAM, node groups).
-#
-# This is scoped to the demo account, not a production least-privilege set, and is labeled as such.
-resource "aws_iam_role_policy_attachment" "ci_apply_admin" {
-  role       = aws_iam_role.ci_apply.name
-  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+# The documents are in ci-policies/apply.tf, each action beside the resource type that needs it.
+resource "aws_iam_policy" "ci_apply" {
+  for_each = module.ci_policies.apply
+
+  name        = "gpu-platform-ci-apply-${each.key}"
+  description = "CI apply role, ${each.key}: see infra/aws/bootstrap/ci-policies."
+  policy      = each.value
+  tags        = var.tags
 }
 
-# PowerUserAccess excludes IAM management, but the EKS module creates IAM roles at apply time.
-#
-# This companion attachment supplies the IAM permissions the cluster provisioning needs.
-resource "aws_iam_role_policy_attachment" "ci_apply_iam" {
+resource "aws_iam_role_policy_attachment" "ci_apply" {
+  for_each = aws_iam_policy.ci_apply
+
   role       = aws_iam_role.ci_apply.name
-  policy_arn = "arn:aws:iam::aws:policy/IAMFullAccess"
+  policy_arn = each.value.arn
+}
+
+# The ceiling of every role the apply role makes.
+#
+# The apply role may create a role, trust it, attach a policy to it or write one into it only while the role carries this boundary.
+# Whatever those policies say, the role acts in this root's region, and changes only what carries the project's tag, the
+# cluster's name or a CSI driver's tag.
+# It writes a tag only on such a resource or on one it is creating, and uses no KMS key but the cluster's.
+# infra/aws/cluster sets it from var.permissions_boundary_name, which the workflows pass.
+resource "aws_iam_policy" "ci_boundary" {
+  name        = "gpu-platform-ci-boundary"
+  description = "Permissions boundary of every role the CI apply role makes."
+  policy      = module.ci_policies.boundary
+  tags        = var.tags
 }
 
 # The image-push role is assumed from the default branch to push the operator image.
