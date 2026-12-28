@@ -407,7 +407,7 @@ if [[ -n "$sweep" && "$sweep" -lt "$census" ]]; then ok "the volumes are swept b
 
 # --- 4. a move of one replica, and a cell that ends at its limit ---------------------------------------------------------
 {
-  for f in until_true fact node_of moved_look other_node_ready pod_has_no_room reopen_node fault_move cell_kill note_volumes one_cell bounded_cell; do
+  for f in until_true fact node_of moved_look other_node_ready only_the_volume_held up_cs reopen_node fault_move cell_kill note_volumes one_cell bounded_cell; do
     if [[ "$f" == fact ]]; then file=hack/billing-e2e-kind.sh; else file=hack/meter-replicas/cells.sh; fi
     awk -v f="$f() {" 'index($0, f) == 1 { on = 1 } on { print } on && ($0 == "}" || /}$/ && index($0, f) == 1) { exit }' "$file"
   done
@@ -457,26 +457,37 @@ want "a move says that the replica came back" "$(fault '[.target, .closed, .retu
 move='one_cell() { fault_move; }; bounded_cell move-1'
 cells "$move" LOST=1
 want "a replica that does not come back leaves its node open again" "$cells $(order)" "1 cordon n1 begin delete uncordon n1"
-want "and says how long was waited and that the other node could take it" "$(fault '[.returned, .waited_s, .other_ready]')" '[false,2,true]'
+want "and says how long was waited and that the other node was ready" "$(fault '[.returned, .waited_s >= 2 and .waited_s < 10, .waited_s != 2, .other_ready]')" '[false,true,true,true]'
 cells "$move" LOST=1 OTHER=False
 want "or that no other node could" "$(fault .other_ready)" false
 cells "$move" LOST=1
-want "a Pod that is not there says nothing about room" "$(fault .no_room)" null
+want "a Pod that is not there says nothing about room" "$(fault .only_volume_held)" null
 want "and that its deletion was asked for" "$(fault '.deletion_asked | type')" '"number"'
 cells "$move" LOST=1 PLACED=old
-want "nor does the old Pod that has not gone" "$(fault .no_room)" null
+want "nor does the old Pod that has not gone" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 UNDECIDED=1
-want "nor does one the scheduler has not decided on" "$(fault .no_room)" null
+want "nor does one the scheduler has not decided on" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 PLACED=new
-want "a new Pod that was placed had room" "$(fault .no_room)" false
+want "a new Pod that was placed was held by nothing but its volume" "$(fault .only_volume_held)" true
 cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 Insufficient cpu, 1 node(s) were unschedulable."
-want "a replica that finds no room on the other node says so" "$(fault .no_room)" true
-cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 node(s) had volume node affinity conflict."
-want "one that waits for its volume does not" "$(fault .no_room)" false
+want "a replica that finds no room on the other node was held by more than its volume" "$(fault .only_volume_held)" false
+for why in "1 node(s) had untolerated taint {a: b}" "1 node(s) didn't match pod topology spread constraints" "1 node(s) had volume node affinity conflict, 1 Insufficient cpu"; do
+  cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 node(s) were unschedulable, $why. preemption: none."
+  want "so was one that met: $why" "$(fault .only_volume_held)" false
+done
+cells "$move" LOST=1 WAITS="0/2 nodes are available: 2 node(s) were unschedulable."
+want "and one that found every node closed" "$(fault .only_volume_held)" false
+cells "$move" LOST=1 WAITS="the scheduler says something else"
+want "and one whose reason is not known" "$(fault .only_volume_held)" false
+for why in "had volume node affinity conflict" "didn't match PersistentVolume's node affinity"; do
+  cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 node(s) were unschedulable, 1 node(s) $why. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling."
+  want "one that waits for its volume alone was not: $why" "$(fault .only_volume_held)" true
+done
 cells "$move" LOST=1 NO_POD=1
-want "and one that could not be read says neither" "$(fault .no_room)" null
+want "and one that could not be read says neither" "$(fault .only_volume_held)" null
 cells "$move" FIRST=false
 want "a replica that came back while another one is missing is not one that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
+want "and what it showed is kept" "$(order) $(fault '.after[] | select(.name == "gateway-1") | .uid')" 'cordon n1 begin delete end uncordon n1 "new"'
 cells "$move" UNREAD=1
 want "a cluster that cannot be read is not a replica that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 want "and its node is opened again too" "$(order)" "cordon n1 begin delete uncordon n1"

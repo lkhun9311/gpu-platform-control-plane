@@ -162,15 +162,27 @@ other_node_ready() {
   jq -r --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
     any(.status.conditions[]; .type == "Ready" and .status == "True"))' <<<"$nodes" 2>>"$LOG"
 }
-# pod_has_no_room POD UID: prints whether the scheduler left POD waiting because a node lacks what it asks for.
-# A Pod that waits for its volume is not that case, because then the move itself is what failed.
+# only_the_volume_held POD UID: prints whether nothing but its volume kept the new POD from the other node.
+# That is so when the scheduler placed it, or when every node it names was closed or refused for the volume and at least one for the volume.
+# Any other reason, such as a full node, a taint or a spread rule, is not the move failing.
 # It fails when nothing says so: the Pod could not be read, it is not there, it is still the one with UID, or the scheduler has not decided on it.
-pod_has_no_room() {
+only_the_volume_held() {
   local pod
   pod=$(k -n "$NS" get pod "$1" --ignore-not-found -o json 2>>"$LOG") || return 1
   [ -n "$pod" ] || return 1
-  jq -er --arg u "$2" 'if .metadata.uid == $u then error("still the old Pod") else [.status.conditions[]? | select(.type == "PodScheduled")] end |
-    if length == 0 then error("not decided on") else any(.[]; .status == "False" and ((.message // "") | test("Insufficient |Too many pods"))) | tostring end' <<<"$pod" 2>>"$LOG"
+  jq -er --arg u "$2" '
+    def reasons: (.message // "") | (capture("nodes are available: (?<r>[^.]*)").r // "") | split(", ");
+    if .metadata.uid == $u then error("still the old Pod") else [.status.conditions[]? | select(.type == "PodScheduled")] end |
+    if length == 0 then error("not decided on") else .[0] end |
+    (.status == "True" or (reasons | any(.[]; test("volume"; "i")) and
+      all(.[]; test("^[0-9]+ node\\(s\\) (were unschedulable|had volume node affinity conflict|didn.t match PersistentVolume.s node affinity)$")))) |
+    tostring' <<<"$pod" 2>>"$LOG"
+}
+# up_cs: hundredths of a second since the machine started, which no clock change moves.
+up_cs() {
+  local up
+  read -r up _ </proc/uptime
+  echo "${up/./}"
 }
 # The closed node is written down before it is closed, so whatever ends the cell the runner can open it again.
 reopen_node() {
@@ -179,7 +191,7 @@ reopen_node() {
 }
 # fault_move is `replace` with the replica's own node closed, so the new Pod and its volume have to go to the other one.
 fault_move() {
-  local node uid look other full end
+  local node uid look other held asked waited
   fact target '"gateway-1"'
   node=$(node_of gateway-1) && [ -n "$node" ] || return 1
   printf '%s\n' "$node" >"$OUT/closed-node"
@@ -192,11 +204,12 @@ fault_move() {
   # Not waited for here, because a Pod that does not go is one of the ways in which a replica does not come back.
   run k -n "$NS" delete pod gateway-1 --grace-period=1 --wait=false || return 1
   fact deletion_asked "$(clock)"
-  end=$((SECONDS + MOVE_WAIT_S))
+  asked=$(up_cs)
   while :; do
     # The time is taken before the look, so the last look is one that began at the deadline or after it.
     look=late
-    [ "$SECONDS" -ge "$end" ] || look=early
+    waited=$(($(up_cs) - asked))
+    [ "$waited" -ge $((MOVE_WAIT_S * 100)) ] || look=early
     case $look:$(moved_look "$uid" || echo unread) in
       *:yes) look=yes && break ;;
       late:no) look=no && break ;;
@@ -208,12 +221,14 @@ fault_move() {
   if [ "$look" != yes ]; then
     log "gateway-1 on another node after $MOVE_WAIT_S s: $look"
     # Only a look that worked may say that the replica was not there; without one the cell has no result.
-    # A replica that came back while another one is missing is no result either, because the move itself did not fail.
+    # A replica that came back while another one is missing did move, so what it showed is kept although the cell has no result.
     if [ "$look" = no ]; then
-      fact waited_s "$MOVE_WAIT_S"
+      fact waited_s "$((waited / 100)).$(printf %02d $((waited % 100)))"
       other=$(other_node_ready "$node") && fact other_ready "$other"
-      full=$(pod_has_no_room gateway-1 "$uid") && fact no_room "$full"
+      held=$(only_the_volume_held gateway-1 "$uid") && fact only_volume_held "$held"
       fact returned false
+    elif [ "$look" = others ]; then
+      fault_end
     fi
     k -n "$NS" describe pod gateway-1 >"$CD/not-back.txt" 2>&1
     k get volumeattachments,pvc,events -A -o wide >>"$CD/not-back.txt" 2>&1

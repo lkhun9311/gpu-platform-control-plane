@@ -191,7 +191,9 @@ def move_times(cell_dir, before, after):
     ready = next((e for e in new if (e.get("ready") or [None])[0] == "True"), None)
     need(ready is not None, "the reader did not see the new Pod ready")
     # A Pod that was ready while a watch was closed may be seen ready only for the second time, which is later than it was.
-    need(not any(e.get("kind") == "gap" and e.get("of") != "attachment" and e["seen"] <= ready["seen"] for e in events),
+    # The new Pod cannot exist while the old one does, so a watch that ended before the old one was last seen hid nothing.
+    still = max((e["seen"] for e in old if e.get("type") != "DELETED"), default=-math.inf)
+    need(not any(e.get("kind") == "gap" and e.get("of") != "attachment" and still < e["seen"] <= ready["seen"] for e in events),
          "the reader's watch of the Pods ended before the new Pod was seen ready")
     need(ready.get("created") and ready.get("scheduled") and ready.get("started"), "the new Pod's own times are missing")
     volumes = [e for e in events if e.get("kind") == "attachment" and e.get("volume") == after["volume"]]
@@ -261,23 +263,27 @@ def came_back(cell_dir, fault):
         return {"came_back": True, "times_no_result": f"{type(e).__name__}: {e}"}
 
 
-def lines_of_every_cell(root, names):
-    """Every invoice line that any cell saw.
+def what_every_cell_saw(root, names):
+    """Every invoice line and every copied row that any sealed cell saw.
 
-    A later billing job can put a row of an earlier cell on a second invoice, and only a later cell's record shows that.
-    A record that cannot be read is left out here, because its own cell then has no result.
+    A later job can put a row of an earlier cell on a second invoice, or copy a request again, and only a later cell's record shows that.
+    A cell whose files are not as they were sealed shows nothing, here or for itself.
+    One whose clocks were apart still counts, because neither a line nor a row depends on the runner's clock.
     """
-    out = []
+    lines, rows = [], []
     for name in names:
+        cell_dir = os.path.join(root, "cells", name)
         try:
-            got = load(os.path.join(root, "cells", name, "last", "all-lines.json"))
+            check_seal(cell_dir)
+            got = [load(os.path.join(cell_dir, "last", f)) for f in ("all-lines.json", "all-copy.json")]
         except NoResult:
             continue
-        out += [ln for ln in got if isinstance(ln, dict) and "entry_id" in ln and "window_from" in ln] if isinstance(got, list) else []
-    return out
+        for into, part, keys in ((lines, got[0], ("entry_id", "window_from")), (rows, got[1], ("entry_id", "request_id"))):
+            into += [r for r in part if isinstance(r, dict) and all(k in r for k in keys)] if isinstance(part, list) else []
+    return lines, rows
 
 
-def score_cell(cell_dir, name, where="kind", moved=None, every_line=()):
+def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
     """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict.
 
     What a move showed is also put into `moved`, so a later NoResult about the bills does not take it away.
@@ -291,20 +297,20 @@ def score_cell(cell_dir, name, where="kind", moved=None, every_line=()):
         check_clock(cell_dir)
     if moves(name) and fault.get("returned") is False:
         # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
-        # It counts only when the other node was open and Ready to take the Pod and the scheduler did not find it full.
-        need(fault.get("other_ready") is True and fault.get("no_room") is False, "no other node was shown ready and with room to take the replica")
+        # It counts only when the other node was open and Ready and nothing but the volume kept the Pod from it.
+        need(fault.get("other_ready") is True and fault.get("only_volume_held") is True, "no other node was shown ready and held back by the volume alone")
         need(number(fault.get("waited_s")) and fault["waited_s"] >= MOVE_WAIT_S, f"the replica was not waited for {MOVE_WAIT_S} s")
         need(number(fault.get("begin")) and number(fault.get("deletion_asked")) and fault["begin"] <= fault["deletion_asked"],
              "the replica's deletion was not shown to have been asked for")
         old = by_name(fault.get("before"), "before", where).get(fault.get("target"))
         need(old and old["node"] == fault.get("closed"), "the replica was not shown on the node that was closed")
         return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
+    if moves(name):
+        # Before anything about the other replicas, because a peer that changed or stayed away says nothing about how this one moved.
+        moved |= came_back(cell_dir, fault)
     rep = load(os.path.join(cell_dir, "rep.json"))
     need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
     lo, hi = when(rep["from"]), when(rep["to"])
-    if moves(name):
-        # Before the check of all replicas, because a peer that changed says nothing about how this one moved.
-        moved |= came_back(cell_dir, fault)
     begin, end, target = check_fault(name, fault, rep["replicas"], where)
     client = read_client(os.path.join(cell_dir, "client.jsonl"), rep["prefix"], rep["workers"])
     done = {rid: r for rid, r in client.items() if whole(r)}
@@ -332,6 +338,8 @@ def score_cell(cell_dir, name, where="kind", moved=None, every_line=()):
     path = os.path.join(cell_dir, "last", "all-copy.json")
     every_copy = load(path) if where == "eks" or os.path.exists(path) else []
     need(isinstance(every_copy, list) and (every_copy or where != "eks"), "the control API's whole copy is empty or has another shape")
+    every_line, later_copy = seen
+    every_copy = [*every_copy, *later_copy]
     copy = {r["entry_id"]: r for r in last["copy"]}
     need(copy, "the control API's copy is empty")
 
@@ -479,11 +487,11 @@ def predictions(cells):
 
 def score(root, target="kind"):
     verdicts = {}
-    every_line = lines_of_every_cell(root, registered(target)) if target == "eks" else ()
+    seen = what_every_cell_saw(root, registered(target)) if target == "eks" else ((), ())
     for name in registered(target):
         moved = {}
         try:
-            fails, notes = score_cell(os.path.join(root, "cells", name), name, target, moved, every_line)
+            fails, notes = score_cell(os.path.join(root, "cells", name), name, target, moved, seen)
             verdicts[name] = {"verdict": "FAIL" if fails else "PASS", "why": fails, **notes}
         except NoResult as e:
             verdicts[name] = {"verdict": "NO RESULT", "why": [str(e)], **moved}
