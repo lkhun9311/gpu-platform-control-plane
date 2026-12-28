@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -182,13 +183,7 @@ func (s *Server) logs(ctx context.Context, _ session, r *http.Request) (any, *fa
 		return nil, refused
 	}
 	query := strings.TrimSpace(timeFilter(from, to) + " " + filter)
-	size := bucketSizes[len(bucketSizes)-1]
-	for _, b := range bucketSizes {
-		if to.Sub(from) <= maxBuckets*b {
-			size = b
-			break
-		}
-	}
+	size := bucketFor(from, to)
 	out := logsAnswer{Source: answered(""), BucketSeconds: int64(size / time.Second), Buckets: []logBucket{}, Lines: []shownLine{}}
 	// One more than asked for says whether older lines were left out.
 	lines, cut, err := s.storeLines(ctx, fmt.Sprintf("%s | sort by (_time) desc limit %d", query, limit+1), limit+1)
@@ -221,27 +216,58 @@ func (s *Server) logs(ctx context.Context, _ session, r *http.Request) (any, *fa
 	return out, nil
 }
 
+// bucketFor is the shortest span of time that needs no more than maxBuckets of them.
+func bucketFor(from, to time.Time) time.Duration {
+	for _, b := range bucketSizes {
+		if to.Sub(from) <= maxBuckets*b {
+			return b
+		}
+	}
+	return bucketSizes[len(bucketSizes)-1]
+}
+
 // logBuckets counts the lines of each span of time, in the store, so the counts do not end where the list does.
 func (s *Server) logBuckets(ctx context.Context, query string, size time.Duration) ([]logBucket, error) {
-	rows, cut, err := s.storeLines(ctx, fmt.Sprintf("%s | stats by (_time:%ds) count() as lines, count() if (cut_short:*) as cut",
-		query, int64(size/time.Second)), maxBuckets+2)
+	return storeBuckets(ctx, s, query, size, "count() as lines, count() if (cut_short:*) as cut", func(at time.Time, count func(string) int) logBucket {
+		return logBucket{at, count("lines"), count("cut")}
+	})
+}
+
+// requestBuckets counts the requests of each span of time by how they ended.
+// A line that a restarted collector stored twice counts once, as it is listed once.
+func (s *Server) requestBuckets(ctx context.Context, query string, size time.Duration) ([]requestBucket, error) {
+	stats := make([]string, 0, len(outcomeFilters))
+	for _, outcome := range slices.Sorted(maps.Keys(outcomeFilters)) {
+		stats = append(stats, fmt.Sprintf("count_uniq(%s) if (%s) as %s", gateway.LogEntryID, outcomeFilters[outcome], outcome))
+	}
+	return storeBuckets(ctx, s, query, size, strings.Join(stats, ", "), func(at time.Time, count func(string) int) requestBucket {
+		return requestBucket{at, count(outcomeCut), count(outcomeRefused), count(outcomeFailed), count(outcomeEnded)}
+	})
+}
+
+// storeBuckets asks for counts of each span of time, oldest first.
+// A count the store did not answer is an error and not zero.
+func storeBuckets[T any](ctx context.Context, s *Server, query string, size time.Duration, stats string, made func(time.Time, func(string) int) T) ([]T, error) {
+	rows, cut, err := s.storeLines(ctx, fmt.Sprintf("%s | stats by (_time:%ds) %s", query, int64(size/time.Second), stats), maxBuckets+2)
 	if err != nil {
 		return nil, err
 	}
 	if cut {
 		return nil, errTooLarge
 	}
-	out := make([]logBucket, 0, len(rows))
+	slices.SortFunc(rows, func(a, b storedLine) int { return cmp.Compare(a["_time"], b["_time"]) })
+	out := make([]T, 0, len(rows))
 	for _, row := range rows {
-		at, timeErr := time.Parse(time.RFC3339Nano, row["_time"])
-		lines, linesErr := strconv.Atoi(row["lines"])
-		short, shortErr := strconv.Atoi(row["cut"])
-		if err := errors.Join(timeErr, linesErr, shortErr); err != nil {
-			return nil, err
+		at, broken := time.Parse(time.RFC3339Nano, row["_time"])
+		out = append(out, made(at, func(name string) int {
+			n, err := strconv.Atoi(row[name])
+			broken = errors.Join(broken, err)
+			return n
+		}))
+		if broken != nil {
+			return nil, broken
 		}
-		out = append(out, logBucket{at, lines, short})
 	}
-	slices.SortFunc(out, func(a, b logBucket) int { return a.At.Compare(b.At) })
 	return out, nil
 }
 
@@ -293,10 +319,21 @@ type listedRequest struct {
 	Status     int        `json:"status"`
 }
 
+// requestBucket counts one span of time, whatever outcome the list was asked for.
+type requestBucket struct {
+	At      time.Time `json:"at"`
+	Cut     int       `json:"cut"`
+	Refused int       `json:"refused"`
+	Failed  int       `json:"failed"`
+	Ended   int       `json:"ended"`
+}
+
 type requestsAnswer struct {
-	Source    opsSource       `json:"source"`
-	Truncated bool            `json:"truncated"`
-	Requests  []listedRequest `json:"requests"`
+	Source        opsSource       `json:"source"`
+	Truncated     bool            `json:"truncated"`
+	BucketSeconds int64           `json:"bucketSeconds"`
+	Buckets       []requestBucket `json:"buckets"`
+	Requests      []listedRequest `json:"requests"`
 }
 
 func (s *Server) requests(ctx context.Context, _ session, r *http.Request) (any, *fault) {
@@ -315,6 +352,7 @@ func (s *Server) requests(ctx context.Context, _ session, r *http.Request) (any,
 	// Only the gateway in its own namespace may say how a request ended, as in the request's report.
 	query := fmt.Sprintf("%s _msg:=%s %s:=%s namespace:=%s", timeFilter(from, to), quoted(gateway.LogFinished),
 		componentField, quoted("gateway"), quoted(s.cfg.Evidence.GatewayNamespace))
+	every, size := query, bucketFor(from, to)
 	if v := q.Get("outcome"); v != "" {
 		filter, ok := outcomeFilters[v]
 		if !ok {
@@ -322,10 +360,15 @@ func (s *Server) requests(ctx context.Context, _ session, r *http.Request) (any,
 		}
 		query += " " + filter
 	}
-	out := requestsAnswer{Source: answered("a request whose end was never stored, as after its gateway was killed, is not listed"), Requests: []listedRequest{}}
+	out := requestsAnswer{Source: answered("a request whose end was never stored, as after its gateway was killed, is not listed"),
+		BucketSeconds: int64(size / time.Second), Buckets: []requestBucket{}, Requests: []listedRequest{}}
 	lines, cut, err := s.storeLines(ctx, fmt.Sprintf("%s | sort by (_time) desc limit %d", query, limit+1), limit+1)
+	if err == nil {
+		out.Buckets, err = s.requestBuckets(ctx, every, size)
+	}
 	if err != nil {
-		out.Source = missing(logStoreName, err)
+		// The list is not shown without its counts, because one state speaks for both.
+		out.Source, out.Buckets = missing(logStoreName, err), []requestBucket{}
 		return out, nil
 	}
 	out.Truncated = cut || len(lines) > limit
@@ -333,7 +376,7 @@ func (s *Server) requests(ctx context.Context, _ session, r *http.Request) (any,
 	for _, l := range lines[:min(len(lines), limit)] {
 		at, err := time.Parse(time.RFC3339Nano, l["_time"])
 		if err != nil {
-			return requestsAnswer{Source: missing(logStoreName, err), Requests: []listedRequest{}}, nil
+			return requestsAnswer{Source: missing(logStoreName, err), BucketSeconds: out.BucketSeconds, Buckets: []requestBucket{}, Requests: []listedRequest{}}, nil
 		}
 		// A collector that restarted reads a file again, so the same line can be stored twice.
 		id := cmp.Or(l[gateway.LogEntryID], l["_time"]+l[gateway.LogRequestID])

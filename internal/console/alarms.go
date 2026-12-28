@@ -72,6 +72,8 @@ type burnGraph struct {
 	records string
 	budget  float64
 	pairs   []burnPair
+	// lost and counted choose the outcomes above and below the line of the ratio, when its lost ones have a cause each.
+	lost, counted string
 }
 
 func (g burnGraph) ratio(w window) string    { return g.records + ":ratio_rate" + w.suffix }
@@ -106,7 +108,15 @@ func (g burnGraph) graph() graph {
 			out.lines = append(out.lines, graphLine{name: w.name, query: peak(g.ratio(w)), limit: limit})
 		}
 		arms = append(arms, fmt.Sprintf("the %s and the %s share are both above %s and at least %d streams missed the objective in %s",
-			p.long.name, p.short.name, number(limit), p.atLeast, p.long.name))
+			p.long.name, p.short.name, strconv.FormatFloat(math.Round(limit*1e4)/100, 'g', -1, 64)+"%", p.atLeast, p.long.name))
+	}
+	if g.lost != "" {
+		w := g.pairs[0].short
+		out.parts = &graphParts{of: w.name, query: fmt.Sprintf(
+			`sum by (namespace, model, outcome) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~%q}[%s]))`+
+				` / ignoring (outcome) group_left ()`+
+				` (sum by (namespace, model) (rate(gpuaas_gateway_stream_outcomes_total{outcome=~%q}[%s])) > 0)`,
+			g.lost, w.suffix, g.counted, w.suffix)}
 	}
 	out.condition = "It fires when " + strings.Join(arms, ", or when ") + "."
 	return out
@@ -116,6 +126,8 @@ func (g burnGraph) graph() graph {
 type graph struct {
 	unit, condition string
 	lines           []graphLine
+	// parts splits the first line into causes, and is nil when it has none that add up to it.
+	parts *graphParts
 	// rule is the expression the graph was made for.
 	rule string
 }
@@ -127,6 +139,12 @@ type graphLine struct {
 	limit float64
 }
 
+// graphParts is a question whose answers, one for each cause, add up to the line named of.
+type graphParts struct{ of, query string }
+
+// causeLabel is the label that tells the parts apart.
+const causeLabel = "outcome"
+
 // peak is the highest value within each step, so a short breach between two points is still on the graph.
 func peak(series string) string { return "max_over_time(" + series + "[%ds])" }
 
@@ -137,6 +155,10 @@ const (
 	cutNew  = `sum by (model) ( gpuaas_gateway_responses_cut_short_total{cause!="client_gone"} unless gpuaas_gateway_responses_cut_short_total{cause!="client_gone"} offset 2m )`
 	cutRule = cutGrew + " > 0 or " + cutNew + " > 0"
 
+	// The outcomes config/prometheus counts as lost, and those it counts at all.
+	lostOutcomes    = "cut_after_content|cut_before_content|engine_error|failed"
+	countedOutcomes = "complete|" + lostOutcomes
+
 	unknownShare = `gateway:stream_outcome:share_rate1h{outcome="unknown"}`
 	unknownLimit = 0.1
 	unknownRule  = unknownShare + ` > 0.1 and on (namespace, model)` +
@@ -145,12 +167,13 @@ const (
 
 // graphs holds the alarms this server has a graph for.
 var graphs = map[string]graph{
-	"GatewayStreamLossBurnFast": burnGraph{"gateway:stream_lost", 0.01, []burnPair{
+	"GatewayStreamLossBurnFast": burnGraph{records: "gateway:stream_lost", budget: 0.01, lost: lostOutcomes, counted: countedOutcomes, pairs: []burnPair{
 		{oneHour, fiveMinutes, 14.4, 5}, {sixHours, thirtyMinutes, 6, 5}}}.graph(),
-	"GatewayStreamLossBurnSlow": burnGraph{"gateway:stream_lost", 0.01, []burnPair{{threeDays, sixHours, 1, 5}}}.graph(),
-	"GatewayStreamFirstContentBurnFast": burnGraph{"gateway:stream_late", 0.05, []burnPair{
+	"GatewayStreamLossBurnSlow": burnGraph{records: "gateway:stream_lost", budget: 0.01, lost: lostOutcomes, counted: countedOutcomes,
+		pairs: []burnPair{{threeDays, sixHours, 1, 5}}}.graph(),
+	"GatewayStreamFirstContentBurnFast": burnGraph{records: "gateway:stream_late", budget: 0.05, pairs: []burnPair{
 		{oneHour, fiveMinutes, 14.4, 5}, {sixHours, thirtyMinutes, 6, 5}}}.graph(),
-	"GatewayStreamFirstContentBurnSlow": burnGraph{"gateway:stream_late", 0.05, []burnPair{{threeDays, sixHours, 1, 5}}}.graph(),
+	"GatewayStreamFirstContentBurnSlow": burnGraph{records: "gateway:stream_late", budget: 0.05, pairs: []burnPair{{threeDays, sixHours, 1, 5}}}.graph(),
 	"GatewayResponsesCutShort": {
 		unit: unitCount, rule: cutRule,
 		condition: "It fires when a response was cut short in the last 2 minutes by anything but its client's leaving.",
@@ -319,6 +342,22 @@ type graphAnswer struct {
 	Condition string   `json:"condition"`
 	Truncated bool     `json:"truncated"`
 	Series    []series `json:"series"`
+	// Parts splits the first series by cause, and is left out when it has no causes that add up to it.
+	Parts *partsAnswer `json:"parts,omitempty"`
+}
+
+// partsAnswer has a source of its own, because the total can be known while its causes are not.
+type partsAnswer struct {
+	Source opsSource `json:"source"`
+	// Of is the name of the line the parts add up to, at every time where they are known.
+	Of     string `json:"of"`
+	Series []part `json:"series"`
+}
+
+type part struct {
+	Cause  string            `json:"cause"`
+	Labels map[string]string `json:"labels"`
+	Points []point           `json:"points"`
 }
 
 type prometheusMatrix struct {
@@ -372,6 +411,9 @@ func (s *Server) alarmGraph(ctx context.Context, _ session, r *http.Request) (an
 			without = append(without, line.name)
 		}
 	}
+	if g.parts != nil {
+		out.Parts = s.readParts(ctx, *g.parts, out.Series, from, to, step)
+	}
 	// A window that is not drawn would otherwise not be noticed, and the rule reads all of them.
 	if len(without) > 0 {
 		out.Source = answered("Prometheus holds no value in this time, which is not the same as zero, for: " + strings.Join(without, ", "))
@@ -379,16 +421,133 @@ func (s *Server) alarmGraph(ctx context.Context, _ session, r *http.Request) (an
 	if len(out.Series) > maxSeries {
 		slices.SortStableFunc(out.Series, func(a, b series) int { return cmp.Compare(b.peak, a.peak) })
 		out.Series, out.Truncated = out.Series[:maxSeries], true
+		if out.Parts != nil {
+			// Parts of a line that is not sent would have nothing to add up to.
+			out.Parts.Series = slices.DeleteFunc(out.Parts.Series, func(p part) bool {
+				return !slices.ContainsFunc(out.Series, func(l series) bool { return isOf(l, out.Parts.Of) && maps.Equal(l.Labels, p.Labels) })
+			})
+		}
 	}
 	return out, nil
 }
 
+// isOf says whether a series is of the window with this name, whose labels can follow the name.
+func isOf(l series, window string) bool {
+	return l.Name == window || strings.HasPrefix(l.Name, window+", ")
+}
+
+// partsEvery is how close together the parts are read, at most: often enough that a short breach is seen.
+const partsEvery = time.Minute
+
+// readParts reads the causes of a line and sets the line to their sum, so that a stack of them always reaches it.
+//
+// The highest values of two causes in a step need not be of the same moment, and then they add up to no value there was.
+// So all causes are read at one moment of each step, the one with the highest sum.
+// Where no cause is known the line keeps the value the rule recorded.
+func (s *Server) readParts(ctx context.Context, g graphParts, lines []series, from, to time.Time, step time.Duration) *partsAnswer {
+	out := &partsAnswer{Source: answered(""), Of: g.of, Series: []part{}}
+	fine := max(partsEvery, step/5)
+	// The first point stands for the step before it, as the others do.
+	found, err := s.readMatrix(ctx, g.query, from.Add(fine-step), to, fine)
+	if err != nil {
+		out.Source = missing(prometheusName, err)
+		return out
+	}
+	for i := range lines {
+		line := &lines[i]
+		if !isOf(*line, g.of) {
+			continue
+		}
+		var causes []matrixLine
+		for _, m := range found {
+			if m.labels[causeLabel] == "" {
+				continue
+			}
+			rest := named(m.labels)
+			delete(rest, causeLabel)
+			if maps.Equal(rest, line.Labels) {
+				causes = append(causes, m)
+			}
+		}
+		slices.SortFunc(causes, func(a, b matrixLine) int { return cmp.Compare(a.labels[causeLabel], b.labels[causeLabel]) })
+		first := len(out.Series)
+		for _, c := range causes {
+			out.Series = append(out.Series, part{Cause: c.labels[causeLabel], Labels: line.Labels})
+		}
+		for p := range line.Points {
+			end := line.Points[p].at
+			var when time.Time
+			var sum float64
+			for t := end.Add(fine - step); !t.After(end); t = t.Add(fine) {
+				total, known := 0.0, false
+				for _, c := range causes {
+					if v, ok := c.at[t.Unix()]; ok {
+						total, known = total+v, true
+					}
+				}
+				if known && (when.IsZero() || total >= sum) {
+					when, sum = t, total
+				}
+			}
+			for c := range causes {
+				one := point{at: end}
+				if v, ok := causes[c].at[when.Unix()]; ok && !when.IsZero() {
+					one.value = &v
+				}
+				out.Series[first+c].Points = append(out.Series[first+c].Points, one)
+			}
+			if !when.IsZero() {
+				line.Points[p].value, line.peak = &sum, max(line.peak, sum)
+			}
+		}
+	}
+	if len(out.Series) == 0 && len(lines) > 0 {
+		out.Source = answered("Prometheus holds no value for any cause in this time")
+	}
+	return out
+}
+
+// matrixLine is one label set of an answer, with its values by time.
+type matrixLine struct {
+	labels map[string]string
+	at     map[int64]float64
+}
+
 // readLine reads one line of a graph, once for each label set, with a point for every step.
 func (s *Server) readLine(ctx context.Context, line graphLine, from, to time.Time, step time.Duration) ([]series, error) {
+	found, err := s.readMatrix(ctx, fmt.Sprintf(line.query, int64(step/time.Second)), from, to, step)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]series, 0, len(found))
+	for _, m := range found {
+		one := series{Name: line.name, Labels: named(m.labels), Limit: line.limit, peak: math.Inf(-1)}
+		for t := from; !t.After(to); t = t.Add(step) {
+			p := point{at: t}
+			if value, ok := m.at[t.Unix()]; ok {
+				p.value, one.peak = &value, max(one.peak, value)
+			}
+			one.Points = append(one.Points, p)
+		}
+		out = append(out, one)
+	}
+	// One name for two models could not be told apart in a legend.
+	if len(out) > 1 {
+		for i, one := range out {
+			for _, k := range slices.Sorted(maps.Keys(one.Labels)) {
+				out[i].Name += ", " + k + " " + one.Labels[k]
+			}
+		}
+	}
+	return out, nil
+}
+
+// readMatrix asks a question of this server's own over a range.
+func (s *Server) readMatrix(ctx context.Context, query string, from, to time.Time, step time.Duration) ([]matrixLine, error) {
 	seconds := int64(step / time.Second)
 	var m prometheusMatrix
 	err := s.readWhole(ctx, incident.Endpoint{URL: s.cfg.PrometheusURL}, "/api/v1/query_range", url.Values{
-		"query": {fmt.Sprintf(line.query, seconds)},
+		"query": {query},
 		"start": {strconv.FormatInt(from.Unix(), 10)}, "end": {strconv.FormatInt(to.Unix(), 10)}, "step": {strconv.FormatInt(seconds, 10)},
 	}, &m)
 	if err != nil {
@@ -397,7 +556,7 @@ func (s *Server) readLine(ctx context.Context, line graphLine, from, to time.Tim
 	if m.Status != "success" || m.Data == nil || m.Data.ResultType != "matrix" {
 		return nil, errNotPrometheus
 	}
-	out := make([]series, 0, len(m.Data.Result))
+	out := make([]matrixLine, 0, len(m.Data.Result))
 	for _, result := range m.Data.Result {
 		at := map[int64]float64{}
 		for _, v := range result.Values {
@@ -415,23 +574,7 @@ func (s *Server) readLine(ctx context.Context, line graphLine, from, to time.Tim
 				at[int64(when)] = value
 			}
 		}
-		one := series{Name: line.name, Labels: named(result.Metric), Limit: line.limit, peak: math.Inf(-1)}
-		for t := from; !t.After(to); t = t.Add(step) {
-			p := point{at: t}
-			if value, ok := at[t.Unix()]; ok {
-				p.value, one.peak = &value, max(one.peak, value)
-			}
-			one.Points = append(one.Points, p)
-		}
-		out = append(out, one)
-	}
-	// One name for two models could not be told apart in a legend.
-	if len(out) > 1 {
-		for i, one := range out {
-			for _, k := range slices.Sorted(maps.Keys(one.Labels)) {
-				out[i].Name += ", " + k + " " + one.Labels[k]
-			}
-		}
+		out = append(out, matrixLine{result.Metric, at})
 	}
 	return out, nil
 }

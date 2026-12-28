@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -86,7 +88,7 @@ func newEvidence(t *testing.T) *evidence {
 		"/select/logsql/query": func(w http.ResponseWriter, r *http.Request) {
 			switch q := r.URL.Query().Get("query"); {
 			case strings.Contains(q, "stats by"):
-				_, _ = io.WriteString(w, `{"_time":"`+at(0)+`","lines":"2","cut":"1"}`+"\n")
+				_, _ = io.WriteString(w, `{"_time":"`+at(0)+`","lines":"2","cut":"1","refused":"0","failed":"3","ended":"4"}`+"\n")
 			case strings.Contains(q, "request lines withheld"), strings.Contains(q, "level:in"):
 			case strings.Contains(q, "request finished"):
 				_, _ = io.WriteString(w, finished)
@@ -598,7 +600,153 @@ type graphAnswer2 struct {
 	StepSeconds int64
 	Limit       *float64
 	Truncated   bool
-	Series      []struct{ Name string }
+	Series      []struct {
+		Name   string
+		Labels map[string]string
+		Points [][2]any
+	}
+	Parts *struct {
+		Source opsSource
+		Of     string
+		Series []struct {
+			Cause  string
+			Labels map[string]string
+			Points [][2]any
+		}
+	}
+}
+
+// partsAddUp requires that the causes of each line add up to it wherever one of them is known, and returns how many times that is.
+func partsAddUp(t *testing.T, g graphAnswer2) (times int) {
+	t.Helper()
+	for _, line := range g.Series {
+		if line.Name != g.Parts.Of && !strings.HasPrefix(line.Name, g.Parts.Of+", ") {
+			continue
+		}
+		for i, p := range line.Points {
+			sum, known := 0.0, false
+			for _, c := range g.Parts.Series {
+				if v, ok := c.Points[i][1].(float64); ok && maps.Equal(c.Labels, line.Labels) {
+					sum, known = sum+v, true
+				}
+			}
+			if !known {
+				continue
+			}
+			times++
+			if total, ok := p[1].(float64); !ok || math.Abs(total-sum) > 1e-9 {
+				t.Errorf("%s at %v is %v and its causes add up to %v", line.Name, p[0], p[1], sum)
+			}
+		}
+	}
+	return times
+}
+
+// TestTheCausesOfALossAddUpToIt gives two causes whose highest values are at different moments of one step.
+//
+// Mutations that turn it red: take each cause at its own highest value; leave the line at the recorded value; write a missing cause as zero.
+func TestTheCausesOfALossAddUpToIt(t *testing.T) {
+	r, e := opsRig(t, nil)
+	span := "?from=2026-12-01T00:00:00Z&to=2026-12-01T00:10:00Z"
+	end := time.Date(2026, 12, 1, 0, 10, 0, 0, time.UTC).Unix()
+	matrix := func(result string) string {
+		return `{"status":"success","data":{"resultType":"matrix","result":[` + result + `]}}`
+	}
+	recorded := fmt.Sprintf(`{"metric":{"model":"m","namespace":"gw"},"values":[[%d,"0.4"],[%d,"0.3"]]}`, end-300, end)
+	causes := func(w http.ResponseWriter) {
+		// The first cause is highest one minute before the end and the second two minutes before, where their sum is highest.
+		_, _ = io.WriteString(w, matrix(fmt.Sprintf(`{"metric":{"model":"m","namespace":"gw","outcome":"cut_after_content"},"values":[[%d,"0.10"],[%d,"0.20"]]},`+
+			`{"metric":{"model":"m","namespace":"gw","outcome":"engine_error"},"values":[[%d,"0.15"],[%d,"0.01"]]}`, end-120, end-60, end-120, end-60)))
+	}
+	e.answers["/api/v1/query_range"] = func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query().Get("query"); strings.Contains(q, "outcome=~") {
+			causes(w)
+		} else {
+			_, _ = io.WriteString(w, matrix(recorded))
+		}
+	}
+	g := get[graphAnswer2](r, opsGraph+span)
+	if g.Parts == nil || g.Parts.Of != "5 minutes" || len(g.Parts.Series) != 2 || partsAddUp(t, g) != 1 {
+		t.Fatalf("the causes are %+v", g.Parts)
+	}
+	last := len(g.Series[0].Points) - 1
+	if v := g.Series[0].Points[last][1]; v != 0.25 {
+		t.Errorf("the line ends at %v, want the highest sum there was, 0.25", v)
+	}
+	// Where no cause is known, none is zero and the recorded value stays.
+	if v, c := g.Series[0].Points[last-1][1], g.Parts.Series[0].Points[last-1][1]; v != 0.4 || c != nil {
+		t.Errorf("without a cause the line is %v and the cause %v", v, c)
+	}
+	causes = func(w http.ResponseWriter) { http.Error(w, "no", http.StatusInternalServerError) }
+	g = get[graphAnswer2](r, opsGraph+span)
+	if g.Source.State != incident.Answered || g.Parts.Source.State != incident.Missing || len(g.Parts.Series) != 0 || g.Series[0].Points[last][1] != 0.3 {
+		t.Errorf("without its causes the graph is %+v", g)
+	}
+	if g := get[graphAnswer2](r, strings.Replace(opsGraph, "StreamLoss", "StreamFirstContent", 1)+span); g.Parts != nil {
+		t.Errorf("a value without causes has %+v", g.Parts)
+	}
+}
+
+type recordingRule struct{ Record, Expr string }
+
+// recordingRules are the series that config/prometheus/gateway_slo_rules.yaml records.
+func recordingRules(t *testing.T) (out []recordingRule) {
+	t.Helper()
+	raw, err := os.ReadFile("../../config/prometheus/gateway_slo_rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Spec struct {
+			Groups []struct {
+				Rules []recordingRule `json:"rules"`
+			} `json:"groups"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range doc.Spec.Groups {
+		for _, rule := range group.Rules {
+			if rule.Record != "" {
+				out = append(out, rule)
+			}
+		}
+	}
+	return out
+}
+
+// TestTheCausesAreTheRulesOwn holds the outcomes and the window of the parts to those the recorded ratio is made of.
+//
+// Mutations that turn it red: take an outcome out of lostOutcomes; read the parts over another window.
+func TestTheCausesAreTheRulesOwn(t *testing.T) {
+	outcomes := regexp.MustCompile(`outcome=~"([^"]+)"[^\[]*\[([0-9a-z]+)\]`)
+	read := func(expr string) []string {
+		var out []string
+		for _, m := range outcomes.FindAllStringSubmatch(expr, -1) {
+			names := strings.Split(m[1], "|")
+			slices.Sort(names)
+			out = append(out, strings.Join(names, "|")+" over "+m[2])
+		}
+		return out
+	}
+	seen := 0
+	for name, g := range graphs {
+		if g.parts == nil {
+			continue
+		}
+		for _, rule := range recordingRules(t) {
+			if strings.Contains(g.lines[0].query, rule.Record+"[") {
+				seen++
+				if got, want := read(g.parts.query), read(rule.Expr); len(want) != 2 || !slices.Equal(got, want) {
+					t.Errorf("%s splits by %q and %s is made of %q", name, got, rule.Record, want)
+				}
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d graphs were compared, want 2", seen)
+	}
 }
 
 // TestEveryGraphIsTheRuleItIsNamedAfter compares each graph with the rule files, so that the limit drawn is the limit that fires.
@@ -729,8 +877,16 @@ func TestRequestsAreListedByHowTheyEnded(t *testing.T) {
 		return `{"_time":"` + at(2*time.Second) + `","request_id":"` + id + `","entry_id":"` + entry + `","tenant":"team-a","service":"gateway",` + rest + "}\n"
 	}
 	first := line("e1", "r1", `"status":"200","forwarded":"true","cut_short":"client_gone","duration_ms":"1500","model":"llama"`)
-	e.answers["/select/logsql/query"] = says(first + first + line("e2", hash, `"status":"401","forwarded":"false"`) +
+	counts := e.answers["/select/logsql/query"]
+	list := says(first + first + line("e2", hash, `"status":"401","forwarded":"false"`) +
 		line("e3", "r3", `"status":"502","forwarded":"true"`) + line("e4", "r4", `"status":"0","forwarded":"true"`) + line("e5", "r5", `"status":"200","forwarded":"true"`))
+	e.answers["/select/logsql/query"] = func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("query"), "stats by") {
+			counts(w, r)
+			return
+		}
+		list(w, r)
+	}
 	a := get[requestsAnswer](r, opsRequests)
 	got := make([]string, 0, len(a.Requests))
 	for _, q := range a.Requests {
@@ -749,8 +905,19 @@ func TestRequestsAreListedByHowTheyEnded(t *testing.T) {
 		t.Errorf("a list cut at its limit is %+v", a)
 	}
 	q := e.queries()
-	if last := q[len(q)-1]; !strings.Contains(last, ` _msg:="request finished" service:="gateway" namespace:="platform" cut_short:* | sort by (_time) desc limit 3`) {
+	if last := q[len(q)-2]; !strings.Contains(last, ` _msg:="request finished" service:="gateway" namespace:="platform" cut_short:* | sort by (_time) desc limit 3`) {
 		t.Errorf("the question is %s", last)
+	}
+	// The counts are of every outcome, whichever one is listed.
+	if last := q[len(q)-1]; strings.Contains(last, `"platform" cut_short:*`) || !strings.Contains(last, "count_uniq(entry_id) if (cut_short:*) as cut") {
+		t.Errorf("the counts are asked for with %s", last)
+	}
+	if len(a.Buckets) != 1 || a.BucketSeconds != 60 || a.Buckets[0] != (requestBucket{a.Buckets[0].At, 1, 0, 3, 4}) {
+		t.Errorf("the counts are %+v", a.Buckets)
+	}
+	e.answers["/select/logsql/query"] = says(`{"_time":"` + at(0) + `","cut":"1"}` + "\n")
+	if a := get[requestsAnswer](r, opsRequests); a.Source.State != incident.Missing || len(a.Buckets) != 0 || len(a.Requests) != 0 {
+		t.Errorf("a count that is missing is told as %+v", a)
 	}
 }
 
