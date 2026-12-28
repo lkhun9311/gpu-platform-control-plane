@@ -90,9 +90,10 @@ Only that logger's own sampling, one in a hundred above a hundred a second, boun
 A slow store loses no line by itself: the collector's memory limit and its full queue hold the file readers back, and they read
 the refused lines again.
 In a trial with the limit lowered to 60 MiB, 200,000 lines were all stored, and 63,323 of them without that retry.
-Three losses are left, and no alert covers them: what the collector held in memory when it was killed, the file of a Pod deleted
+Three losses are left: what the collector held in memory when it was killed, the file of a Pod deleted
 or rotated away while its reader was held back, and a Pod deleted before its file was opened.
-The collector serves no metrics, so nothing counts them; to the command such a line looks like one never written.
+Since 2026-12-28 the gateway numbers its request lines, so such a loss among them raises an alert and is named in the report ([design](2026-12-28-lost-log-lines-design.md)).
+A lost line of any other service still looks like one never written.
 
 ## Who can reach the store
 

@@ -54,6 +54,7 @@ k8s:config/release-containment/policy/policy.yaml#ValidatingAdmissionPolicy/rele
 k8s:config/release-containment/policy/policy.yaml#ValidatingAdmissionPolicy/release-containment-tokens	a limit on tokens of the same account
 k8s:config/incident-logs/collector.yaml#DaemonSet/log-collector	an add-on that keeps logs after a Pod is gone, applied by hand
 k8s:config/incident-logs/store.yaml#StatefulSet/log-store	the store of the same add-on
+k8s:config/incident-logs/log-check.yaml#Deployment/log-check	asks that store whether gateway lines are missing
 k8s:config/vllm-shared/mps-shm-patch.yaml#Deployment/any	a patch target of the card sharing study
 k8s:config/model-store/kind/store.yaml#Deployment/store	stands in for Amazon S3 on kind
 k8s:config/vllm/deployment.yaml#Deployment/vllm-qwen25-3b	an engine of the early studies, before the operator rendered engines
