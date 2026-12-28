@@ -50,6 +50,10 @@ var operatorRights = map[string]string{
 	"apps/deployments": "create delete get list patch update watch",
 	"apps/replicasets": "get list",
 	"batch/jobs":       "create delete get list update watch",
+	// The engine's certificate under mutual TLS, owned by its deployment and watched.
+	"cert-manager.io/certificates": "create delete get list update watch",
+	// Listed past the cache to see whether an engine of the earlier transport can still be reached.
+	"discovery.k8s.io/endpointslices": "list",
 	// The event recorder creates an event and patches its count.
 	"events.k8s.io/events":                       "create patch",
 	"inference.networking.k8s.io/inferencepools": "create delete get update",
