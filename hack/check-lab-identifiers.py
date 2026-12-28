@@ -127,6 +127,9 @@ EVIDENCE_ACCOUNT = re.compile(
 EVIDENCE_BUCKET = re.compile(r"s3://[A-Za-z0-9.-]*")
 EVIDENCE_DIGITS = re.compile(r"[0-9]{12,}")
 HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
+# The evidence check refuses a home path wherever it stands, one under another directory such as /mnt included.
+# The whole-tree scan keeps HOME, since a path of that shape in the code names no one, and --redact follows the evidence check.
+EVIDENCE_HOME = re.compile(r"/(?:home|Users)/[A-Za-z0-9._-]+")
 # A CI runner's home, a documentation placeholder and the slurm lab's made-up users name no person.
 GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "example", "nonroot", "username", "alice", "bob"}
 
@@ -560,6 +563,8 @@ def redact_text(text, path, lab=None, evidence=False):
     original, text = text, blanked(text)
     if evidence:
         spans += [(start, end, PLACEHOLDERS["aws account"], "aws account") for start, end in evidence_account_spans(text)]
+        # Read from the original, because the evidence check does not blank escapes before it matches.
+        spans += [(m.start(), m.end(), PLACEHOLDERS["home directory"], "home directory") for m in EVIDENCE_HOME.finditer(original)]
     for name, hits in KINDS:
         for pos, value in hits(text, path):
             spans.append((pos, pos + len(value), placeholder(name, value), name))
@@ -612,7 +617,8 @@ def redact_tree(top):
             if path.endswith(TAR_SUFFIXES):
                 # A tar is not rewritten member by member; the tree is meant to be redacted before it is packed.
                 try:
-                    if any(True for _ in scan(path, lab_account())):
+                    # The scan lets some home paths through that the evidence check refuses, so they are looked for as well.
+                    if any(True for _ in scan(path, lab_account())) or any(EVIDENCE_HOME.search(t) for _, _, t in read_texts(path)):
                         skipped.append(path)
                 except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
                     # A tar that cannot be read through is not known to be clean, so it is reported rather than passed.
