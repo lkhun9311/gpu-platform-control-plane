@@ -157,7 +157,16 @@ CONTAIN = (
     ("acting needs no ledger", "if a.act and not a.ledger:", "if False:"),
     ("a replica nobody could judge is taken out", 'if r.get("differs") is True and', "if"),
 )
+READER = (
+    ("the platform's version is another one", 'github.io/v1"', 'github.io/v1alpha1"'),
+    ("a refused read is a reading", "if answer.status != 200:", "if False:"),
+    ("a connection that failed halfway is used again", "                    cluster.close()", "                    pass"),
+    ("the socket is left behind", "        cluster.remove()", "        cluster.close()"),
+    ("every read signs in again", "if self.conn is None or self.proxy.poll() is not None:", "if True:"),
+    ("the proxy also writes", ', "--reject-methods=^(POST|PUT|PATCH|DELETE)$"', ""),
+)
 SUITES = (
+    (HERE, "observe.py", "test_observe", ("test_observe.py",), READER),
     (HERE, "score.py", "test_wrong", ("cells.py", "client.py", "observe.py", "run.sh", "test_wrong.py"), MUTANTS),
     (os.path.join(HERE, "..", "model-release"), "contain.py", "test_contain", ("test_contain.py",), CONTAIN),
 )
@@ -187,7 +196,8 @@ def run(where, module, tests, beside, mutants):
                 shutil.copy(os.path.join(where, f), d)
             with open(os.path.join(d, module), "w", encoding="utf-8") as f:
                 f.write(source.replace(old, new) if old else source)
-            r = subprocess.run([sys.executable, "-B", "-m", "unittest", tests], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, check=False)
+            r = subprocess.run([sys.executable, "-B", "-m", "unittest", tests], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, check=False,
+                               env={**os.environ, "REPO": os.path.join(HERE, "..", "..")})
         if not old:
             if r.returncode != 0:
                 print(f"BROKEN   {tests} fails without a mutant: {r.stderr[-300:]}")
