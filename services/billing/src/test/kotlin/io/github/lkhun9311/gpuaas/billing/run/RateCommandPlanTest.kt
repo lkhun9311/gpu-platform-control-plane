@@ -45,5 +45,7 @@ class RateCommandPlanTest {
         assertThatThrownBy { plan("--from=2026-12-01", "--to=2026-12-02T00:00:00Z") }.hasMessageContaining("ISO-8601")
         assertThatThrownBy { plan("--from=2026-12-02T00:00:00Z", "--to=2026-12-01T00:00:00Z") }
             .isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { plan("--from=2026-12-01T00:00:00Z", "--to=2026-12-02T00:00:00.000000100Z") }
+            .hasMessageContaining("finer than a microsecond")
     }
 }

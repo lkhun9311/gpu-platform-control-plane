@@ -55,14 +55,48 @@ rows in rowid order, the file's random `ledgerId`, and `maxSeq`.
 
 The gateway never calls the API, so the API being down only delays its copy.
 
+### Settling usage the ledger cannot establish
+
+A gap (`ingest_gaps`) is a span in which rows of one gateway may be missing: time before its ledger file was created, a
+replaced file, rows pruned unread, or records the gateway counted lost.
+An invoice that overlaps one stays open, because nothing can bring the rows back.
+An administrator can decide to close it as it is:
+
+1. `GET /api/v1/tenants/{t}/usage/gaps?from=&to=` lists the gaps that overlap the window.
+2. `POST /api/v1/tenants/{t}/usage/settlements` settles one of them for that tenant and window:
+
+```json
+{"source": "gateway", "gapKey": "before:4f1c", "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z",
+ "adjustment": "1.25", "unit": "USD", "reason": "the volume was lost in the move"}
+```
+
+- `from` and `to` are the invoice's own window; a decision for another window is not used for it.
+  A bound finer than a microsecond is refused with 400, because the database would round it to another window.
+- `adjustment` is what the invoice adds and is never negative; `0` accepts the usage as it was recorded.
+  It is money and not tokens, because a gap does not say which model was used, and billing prices by model.
+- A decision is never changed or taken back, by the database's own rule, so of two callers the second gets a 409.
+- A gap with no end yet is refused with 409, and one outside the window with 400.
+- Served requests without an engine token count also keep an invoice open.
+  Billing reports how many there are, and `"uncountedRequests": 3` in place of `source` and `gapKey` settles exactly that
+  many; if another arrives later, the new number needs a decision of its own.
+- `GET /api/v1/tenants/{t}/usage/settlements?from=&to=` lists the decisions for a window, for the tenant too.
+- Each decision writes one `usage.settle` row to the audit log in the same transaction.
+
+The gap itself is never changed, and `ingested_through` still stops at it.
+`GetTenantUsage` reports the time that holds with the settled gaps accepted as `settled_through`, beside the
+`settlements` it needs, so a client that knows neither field sees the window as incomplete as before.
+This API does not know which invoices are final: a decision for a finalized window is stored here, and billing never
+applies it.
+
 ## Roles
 
 | | admin | tenant-admin | viewer | usage-reader |
 |---|---|---|---|---|
 | Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
+| Settle a usage gap | yes | no | no | no |
 | Issue and revoke keys | any tenant | own tenant | no | no |
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
-| Read usage totals and records (REST and gRPC) | any tenant | own tenant | own tenant | any tenant |
+| Read usage totals and records (REST and gRPC), gaps and settlements | any tenant | own tenant | own tenant | any tenant |
 
 The usage-reader (`USAGE_READER`) is the role billing reads as: it rates every tenant, and an admin account would
 also let it issue and revoke keys and create tenants.
@@ -133,6 +167,7 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   A gateway's watermark stays below every record still queued in its recorder, so a record that lands in its ledger
   after the read cannot end before it.
   A caller that must not undercount, such as billing, waits until it passes the window's end.
+  `settled_through` and `settlements` carry an administrator's decisions, as "Settling usage" above says.
 - `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
   does not read the window again.
@@ -321,7 +356,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-510 tests: `RequestEvidenceTest` (9, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+521 tests: `UsageSettlementTest` (11, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (9, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),

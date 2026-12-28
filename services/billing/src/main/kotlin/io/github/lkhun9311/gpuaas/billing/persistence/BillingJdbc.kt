@@ -2,9 +2,11 @@ package io.github.lkhun9311.gpuaas.billing.persistence
 
 import io.github.lkhun9311.gpuaas.billing.fx.FxRate
 import io.github.lkhun9311.gpuaas.billing.fx.FxRates
+import io.github.lkhun9311.gpuaas.billing.rating.GapRef
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.RatedLine
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
+import io.github.lkhun9311.gpuaas.billing.rating.Settlement
 import io.github.lkhun9311.gpuaas.billing.rating.TokenPrice
 import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
 import io.github.lkhun9311.gpuaas.billing.rating.UnknownPriceVersionException
@@ -311,14 +313,15 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             )
         }.optional().orElse(null)
 
-    fun recordReconciliation(key: InvoiceKey, outcome: ReconcileStatus, billed: UsageTotals, metered: UsageTotals) {
+    /** @param reason which decisions a SETTLED attempt relied on; null for any other outcome */
+    fun recordReconciliation(key: InvoiceKey, outcome: ReconcileStatus, billed: UsageTotals, metered: UsageTotals, reason: String? = null) {
         jdbc.sql(
             """
-            INSERT INTO invoice_reconciliations (tenant_id, window_from, window_to, outcome, billed_requests,
+            INSERT INTO invoice_reconciliations (tenant_id, window_from, window_to, outcome, reason, billed_requests,
                 billed_input_tokens, billed_output_tokens, metered_requests, metered_input_tokens, metered_output_tokens)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ).params(
-            key.tenant, utc(key.from), utc(key.to), outcome.name, billed.requests, billed.inputTokens, billed.outputTokens,
+            key.tenant, utc(key.from), utc(key.to), outcome.name, reason, billed.requests, billed.inputTokens, billed.outputTokens,
             metered.requests, metered.inputTokens, metered.outputTokens,
         ).update()
     }
@@ -360,14 +363,56 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             .params(status.name, key.tenant, utc(key.from), utc(key.to)).update()
     }
 
-    fun finalize(key: InvoiceKey, totals: UsageTotals, exact: BigDecimal, payable: BigDecimal, fxRateId: Long, krw: BigDecimal) {
+    /** The decisions the invoice relies on, each with the amount it adds beside the rated lines. */
+    fun settlements(key: InvoiceKey): List<Settlement> =
+        jdbc.sql(
+            """
+            SELECT settlement_id, source, gap_key, uncounted_requests, adjustment_usd, reason, settled_at FROM invoice_settlements
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ? ORDER BY settlement_id""",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query { rs, _ ->
+            Settlement(
+                id = rs.getLong(1),
+                gap = rs.getString(2)?.let { GapRef(it, rs.getString(3)) },
+                uncountedRequests = rs.getObject(4) as Long?,
+                adjustmentUsd = rs.getBigDecimal(5),
+                reason = rs.getString(6),
+                settledAt = rs.getObject(7, OffsetDateTime::class.java).toInstant(),
+            )
+        }.list()
+
+    /**
+     * Pins every figure and makes the invoice final: SETTLED when it relies on [settlements], RECONCILED otherwise.
+     * The settlements are written in the caller's transaction, so none is ever stored on an invoice that did not become
+     * final with it.
+     */
+    fun finalize(
+        key: InvoiceKey,
+        totals: UsageTotals,
+        exact: BigDecimal,
+        payable: BigDecimal,
+        fxRateId: Long,
+        krw: BigDecimal,
+        settlements: List<Settlement> = emptyList(),
+    ) {
+        for (s in settlements) {
+            jdbc.sql(
+                """
+                INSERT INTO invoice_settlements (tenant_id, window_from, window_to, settlement_id, source, gap_key,
+                    uncounted_requests, adjustment_usd, reason, settled_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ).params(
+                key.tenant, utc(key.from), utc(key.to), s.id, s.gap?.source, s.gap?.key, s.uncountedRequests, s.adjustmentUsd,
+                s.reason, utc(s.settledAt),
+            ).update()
+        }
+        val status = if (settlements.isEmpty()) ReconcileStatus.RECONCILED else ReconcileStatus.SETTLED
         val n = jdbc.sql(
             """
-            UPDATE invoices SET status = 'RECONCILED', final = true, requests = ?, input_tokens = ?, output_tokens = ?,
+            UPDATE invoices SET status = ?, final = true, requests = ?, input_tokens = ?, output_tokens = ?,
                 amount_usd_exact = ?, total_usd = ?, fx_rate_id = ?, total_krw = ?, finalized_at = now()
             WHERE tenant_id = ? AND window_from = ? AND window_to = ? AND NOT final""",
         ).params(
-            totals.requests, totals.inputTokens, totals.outputTokens, exact, payable, fxRateId, krw,
+            status.name, totals.requests, totals.inputTokens, totals.outputTokens, exact, payable, fxRateId, krw,
             key.tenant, utc(key.from), utc(key.to),
         ).update()
         check(n == 1) { "invoice $key was not open to finalize" }

@@ -25,4 +25,12 @@ public record UsageWindow(OffsetDateTime from, OffsetDateTime to) {
         }
         return new UsageWindow(f, t);
     }
+
+    /**
+     * Whether the database keeps both bounds as they are.
+     * It rounds to the microsecond, so a finer window would be stored, and looked up, as another one.
+     */
+    public boolean isKeptExactly() {
+        return from.getNano() % 1000 == 0 && to.getNano() % 1000 == 0;
+    }
 }

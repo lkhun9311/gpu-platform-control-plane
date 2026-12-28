@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageGap;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePageAppender;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
@@ -502,6 +503,10 @@ class UsageLedgerTest extends PostgresTest {
                 public java.util.Optional<OffsetDateTime> gapStart(List<String> s, OffsetDateTime f, OffsetDateTime t) {
                     return marks.gapStart(s, f, t);
                 }
+
+                public List<UsageGap> gaps(List<String> s, OffsetDateTime f, OffsetDateTime t) { return marks.gaps(s, f, t); }
+
+                public java.util.Optional<UsageGap> gap(String s, String k) { return marks.gap(s, k); }
             };
             gw.add("losses-t", 1, 2, T0.plusMinutes(1));
             for (int i = 1; i <= 3; i++) {
