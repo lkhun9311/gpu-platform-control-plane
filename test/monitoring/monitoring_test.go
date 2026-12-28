@@ -349,7 +349,8 @@ var builtins = emitted{"up": false}
 // decision someone wrote down, not a gap the lexer let through.
 // kube_node_status_capacity is kube-state-metrics', shipped by the kube-prometheus-stack the PodMonitors already need;
 // GPUExporterNotReporting reads it; the kind rehearsal in hack/gpu-alert-delivery.sh records it with nvidia_com_gpu.
-var external = emitted{"kube_node_status_capacity": false}
+// kube_pod_labels is kube-state-metrics' as well, and carries the containment mark once its label allowlist names it.
+var external = emitted{"kube_node_status_capacity": false, "kube_pod_labels": false}
 
 func TestEverySeriesTheRulesAndDashboardReadIsOneSomethingEmits(t *testing.T) {
 	known := emitted{}

@@ -37,6 +37,13 @@ var (
 		Help: "Cost in US dollars recorded in the usage ledger at the price in force when each request was recorded, " +
 			"by tenant and model; unpriced records are absent.",
 	}, []string{"tenant", "model"})
+	// usageExportReads is a vector with no labels so that it has no series until RecordUsage makes one.
+	// A gateway without a ledger is never read, and a zero there would alert for ever.
+	usageExportReads = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: metricPrefix + "usage_export_reads_total",
+		Help: "Reads of /usage/records answered with a page; the control API makes one every few seconds. " +
+			"Absent while the usage ledger is off.",
+	}, nil)
 	// usageLost reads the recorder's own count, because records are lost in several places, a full queue, a write
 	// that failed every attempt and an exit that could not wait, and only the recorder sees them all.
 	_ = promauto.With(metrics.Registry).NewCounterFunc(prometheus.CounterOpts{
@@ -121,6 +128,7 @@ func (l *UsageLedger) KeepFor(ctx context.Context, retention, interval time.Dura
 func (s *Server) RecordUsage(l *UsageLedger) {
 	s.usage = l
 	activeUsage.Store(l)
+	usageExportReads.WithLabelValues()
 }
 
 // Usage is the ledger RecordUsage turned on, or nil.
@@ -188,8 +196,8 @@ func (s *Server) startUsage(w http.ResponseWriter) (*usageTrace, http.ResponseWr
 	return t, cw
 }
 
-// boundID keeps a caller-supplied string within what a record may hold.
-// The request id comes from a header and the model from the body, so either can be as long as the caller likes.
+// boundID keeps a model name within what a record may hold, because the body can make it as long as the caller likes.
+// A request id is not cut like this; LedgerRequestID says why.
 func boundID(s string) string {
 	if len(s) <= usage.MaxIDBytes {
 		return s
@@ -199,7 +207,7 @@ func boundID(s string) string {
 
 func (u *usageTrace) identify(rid string) {
 	if u != nil {
-		u.rec.RequestID = boundID(rid)
+		u.rec.RequestID = LedgerRequestID(rid)
 	}
 }
 
@@ -327,7 +335,7 @@ func (u *usageTrace) finish() {
 	reading := u.meter.Reading()
 	r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents =
 		reading.Accuracy, reading.InputTokens, reading.OutputTokens, reading.ContentEvents
-	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.EngineError, reading.Incomplete)
+	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.EngineError, reading.Incomplete || reading.EngineAborted)
 	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
 		// The record keeps the price's source beside the cost, so the cost stays traceable though its model is cut.
 		if c, src, ok := u.ledger.Prices.Cost(u.servedModel, r.InputTokens, r.OutputTokens); ok {
@@ -341,6 +349,7 @@ func (u *usageTrace) finish() {
 // recordOutcome is what became of a request the gateway handed to a backend.
 // A stream's status went out before its first token, so a success status alone does not say the engine finished: a
 // stream is complete only when it reached [DONE] or a finish_reason.
+// One the engine ended with finish_reason "abort" reached both and is still not whole, so the caller passes it as incomplete.
 // An error object the engine sent under a success status is a failure, whatever followed it.
 func recordOutcome(cut string, status int, engineError, incomplete bool) string {
 	switch {

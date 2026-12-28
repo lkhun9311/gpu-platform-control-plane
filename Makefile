@@ -513,9 +513,11 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	cd hack/gie-epp && python3 -m unittest test_score
 	python3 -m unittest hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
 	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py
-	python3 -m unittest hack/eks-integration/test_judge_trace.py hack/eks-integration/test_judge_ha.py hack/eks-integration/test_judge_linger.py hack/eks-integration/test_judge_redis.py hack/eks-integration/test_client_keeps_up.py
+	python3 -m unittest hack/eks-integration/test_judge_trace.py hack/eks-integration/test_judge_ha.py hack/eks-integration/test_judge_linger.py hack/eks-integration/test_judge_redis.py hack/eks-integration/test_client_keeps_up.py hack/eks-integration/test_engine_render.py
 	@# The billing fault harness's scorers and its long-stream check; the last builds cmd/benchharness, so it runs here, where Go is set up.
-	cd hack/billing-e2e-kind && python3 -m unittest test_long_streams test_repeat test_score_cells test_summarize_reps
+	cd hack/billing-e2e-kind && python3 -m unittest test_long_streams test_repeat test_score_cells test_summarize_reps test_expect_class test_kept_set test_real_engine
+	@# Each mutant removes one rule of the billing scorers or one stop of the paid plan, and the tests must catch every one.
+	python3 hack/billing-e2e-kind/mutate.py
 	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py hack/eks-serve/gpu-case/test_score_triton_isolate.py \
 		hack/eks-serve/gpu-case/test_bench_client_patch.py hack/eks-serve/gpu-case/test_score_triton.py
 	@# W2's split rules, parser, metrics and gate need no third-party package, so they run here with the rest.
@@ -656,7 +658,7 @@ harness-check: terraform kustomize ## Run the self-contained test harnesses unde
 	@# ten seconds, and renders the real manifests with the kustomize this target provisions.
 	@# check-tenant-boundary.sh re-scores the archived kind run of the tenant boundary and turns each of its checks into the
 	@# opposite outcome once; the run itself needs a cluster and is hack/tenant-boundary/run.sh, outside any gate.
-	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-integration-only-session.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-billing-e2e-kind.sh hack/test/check-grpc-tls-deployers.sh hack/test/check-gateway-ha-session.sh hack/test/check-argo-revert-drill.sh hack/test/check-eks-integration-phase-runner.sh hack/test/check-release-study.sh hack/test/check-failover-session-refusals.sh hack/test/check-sched-session.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh hack/test/check-observe-session.sh; do \
+	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-integration-only-session.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-billing-e2e-kind.sh hack/test/check-grpc-tls-deployers.sh hack/test/check-gateway-ha-session.sh hack/test/check-argo-revert-drill.sh hack/test/check-eks-integration-phase-runner.sh hack/test/check-release-study.sh hack/test/check-failover-session-refusals.sh hack/test/check-sched-session.sh hack/test/check-wrong-session.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh hack/test/check-observe-session.sh; do \
 		TERRAFORM="$(TERRAFORM)" KUSTOMIZE="$(KUSTOMIZE)" bash "$$t" || { echo "harness-check: $$t failed" >&2; fail=1; }; \
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
@@ -736,7 +738,7 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gi
 	bash hack/test/check-ci-image-lookup.sh
 
 .PHONY: docs-check
-docs-check: ## Check that every name the published docs put in backticks exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.
+docs-check: ## Check that every name the published docs put in backticks and every path they link to exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.
 	@# The self-test runs FIRST, and it runs here rather than being available to run.
 	@#
 	@# The checker carries a probe that proves an absent name would be reported. It had been failing for
@@ -745,7 +747,22 @@ docs-check: ## Check that every name the published docs put in backticks exists 
 	@# nobody has shown can fail is the thing this whole check exists to stop other documents doing.
 	./hack/check-doc-symbols.sh --self-test
 	./hack/check-doc-symbols.sh
+	@# A link to a run directory that is not there takes the evidence away without a sign.
+	python3 -B -m unittest hack/test_check_doc_links.py
+	python3 -B hack/check-doc-links.py
+	@# The architecture drawings name a source for every box and line, and the check reads each one.
+	@# Its tests change the repository in memory once per rule, so a rule that stopped failing is seen here first.
+	python3 -B -m unittest hack/architecture/test_architecture.py
+	python3 -B hack/architecture/drawings.py check
 	@# The repository is public, and on 2026-12-17 the lab account was found in 475 tracked files.
 	@# The scan reads every tracked file against hack/lab-identifiers.allow, and its self-test runs first for the reason above.
 	bash hack/test/check-lab-identifiers.sh
 	python3 hack/check-lab-identifiers.py
+
+.PHONY: architecture
+architecture: ## Write the SVGs of docs/architecture from hack/architecture/layouts.
+	python3 -B hack/architecture/drawings.py write
+
+.PHONY: architecture-render
+architecture-render: ## Also make the PNGs and the walkthrough video whose SVG changed (needs Chrome and ffmpeg).
+	python3 -B hack/architecture/drawings.py render

@@ -109,7 +109,7 @@ class TokenRater(
         if (row.outcome == Outcomes.REFUSED || row.accuracy !in Accuracies.ENGINE) {
             if (row.accuracy == null && (row.inputTokens != 0L || row.outputTokens != 0L)) {
                 val reason = if (row.outcome == Outcomes.REFUSED) "refused_legacy" else "legacy_accuracy"
-                logger.warn(
+                logger.atWarn().addKeyValue("entry_id", row.entryId).log(
                     "Zeroing tokens on legacy row {} because accuracy is absent: inputTokens={}, outputTokens={}",
                     row.entryId,
                     row.inputTokens,

@@ -2,7 +2,7 @@
 
 **Status: registered on 2026-12-26 as protocol 3, and not run under it yet.**
 Protocol 1 ran on EKS on 2026-12-13, and its result was `NOT PASS`.
-That run, its verdict and the scorer that gave it are in [runs/eks-session-20261213T066535Z](runs/eks-session-20261213T066535Z/README.md), and nothing here changes them.
+That run, its verdict and the scorer that gave it are in [runs/eks-session-20261213T065635Z](runs/eks-session-20261213T065635Z/README.md), and nothing here changes them.
 Protocol 2 was never run: its fault broke nothing, so it could not show whether recovery helps.
 
 ## What is asked

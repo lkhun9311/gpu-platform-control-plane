@@ -73,6 +73,8 @@
 #                     and FAILOVER_STUDY_CONFIRM=yes (hack/serving-failover/README.md).
 #                     STUDY=sched buys two g4dn.xlarge on Spot in the `gpu` group and runs the GPU half of the scheduling policy
 #                     study; it needs SCHED_CONFIRM, and hack/lib/sched-session.sh documents its settings and its other shape.
+#                     STUDY=wronganswers buys two g5.xlarge on Spot in the `gpu` group and counts the answers a rollout sends
+#                     from the wrong model; it needs WRONG_CONFIRM, and hack/lib/wrong-session.sh documents its settings.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -159,7 +161,7 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 # shellcheck source=hack/lib/phase-supervisor.sh
 . hack/lib/phase-supervisor.sh || exit 1
 # The two-card studies end through train_down so their scale-down is a supervised paid phase.
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover || "${STUDY:-}" == sched ]]; then
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover || "${STUDY:-}" == sched || "${STUDY:-}" == wronganswers ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -578,9 +580,9 @@ case "$STUDY" in
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  # Its settings and gates are in hack/lib/sched-session.sh and run below, once the variables they fill exist.
-  sched) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched)" ;;
+  # Their settings and gates are in hack/lib/sched-session.sh and hack/lib/wrong-session.sh and run below, once the variables they fill exist.
+  sched | wronganswers) ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, wronganswers)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
@@ -1287,7 +1289,7 @@ if [[ "$STUDY" == e2e ]]; then
   done
 fi
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == e2e ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == wronganswers || "$STUDY" == e2e ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1336,6 +1338,13 @@ if [[ "$STUDY" == sched ]]; then
   # shellcheck source=hack/lib/sched-session.sh
   . hack/lib/sched-session.sh || die "could not source hack/lib/sched-session.sh"
   sched_gates
+fi
+
+# --- STUDY=wronganswers: what must hold before anything is built (hack/lib/wrong-session.sh) -----------
+if [[ "$STUDY" == wronganswers ]]; then
+  # shellcheck source=hack/lib/wrong-session.sh
+  . hack/lib/wrong-session.sh || die "could not source hack/lib/wrong-session.sh"
+  wrong_gates
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -2711,6 +2720,29 @@ if [[ "$STUDY" == sched ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
   else
     sched_run || true
+  fi
+  train_down
+fi
+
+# --- STUDY=wronganswers: what clients receive from a rollout that serves the wrong model (hack/lib/wrong-session.sh) ---
+if [[ "$STUDY" == wronganswers ]]; then
+  # train_down iterates the training collectors, which this mode never starts.
+  DDP_COLLECTORS=()
+  AR_COLLECTORS=()
+  trap 'train_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
+  elif ! deploy_cluster_wait "$DEPLOY_SYNC_WAIT"; then
+    # It says itself what the cluster runs, which must be a gateway with the served-revision route.
+    :
+  elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
+    # The baseline never syncs gpu-platform-serving, whose namespace and quota this study works on.
+    bad "the serving bundle failed what this cluster can show without a GPU, so no GPU is bought"
+  else
+    wrong_run || true
   fi
   train_down
 fi

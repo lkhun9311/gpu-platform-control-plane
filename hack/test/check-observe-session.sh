@@ -349,7 +349,7 @@ fi
 # The ladder must end when the engine never drains, and it must still write its report.
 runner=hack/eks-serve/observe-study/run.sh
 ladder_run() { # BUSY prints the stages that ran, the marker and whether a report was written.
-  local d="$work/ladder-$1"
+  local d="$work/ladder-$1" BUSY=$1
   rm -rf "$d"
   mkdir -p "$d"
   (
@@ -359,7 +359,9 @@ ladder_run() { # BUSY prints the stages that ran, the marker and whether a repor
     sleep() { :; }
     left() { echo 99999; }
     target() { echo http://x; }
-    cj() { if [[ "$1" == *drain_gauge* ]]; then echo 1; else echo 1000; fi; }
+    # An engine that never drains has to outlast its timeout here, so that one is short.
+    # One that drains is asked once and needs room for it, because a second can be over before the first look on a busy host.
+    cj() { if [[ "$1" != *drain_gauge* ]]; then echo 1000; elif [[ "$BUSY" == idle ]]; then echo 60; else echo 1; fi; }
     in_client() { echo "$BUSY"; }
     stage() { echo x >>"$OUT/stages"; }
     python3() {
@@ -369,7 +371,6 @@ ladder_run() { # BUSY prints the stages that ran, the marker and whether a repor
         *" report "*) echo report ;;
       esac
     }
-    BUSY=$1
     eval "$(function_body engine_idle "$runner")"
     eval "$(function_body drain "$runner")"
     eval "$(function_body cell_ladder "$runner")"

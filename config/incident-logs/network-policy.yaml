@@ -1,0 +1,53 @@
+# As config/network-policy does for metrics: a reader is let in by a label on its namespace.
+# The label opens the port and nothing more: reading needs the reader's token and writing the collector's (store-access.yaml).
+# The store reaches one port, the metrics of the cluster's DNS server, which it does not need: its init container tests that
+# this port answers and that the same server's DNS port does not, and so sees that policies are enforced.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: log-store
+spec:
+  podSelector:
+    matchLabels: {app: log-store}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: log-collector}
+        - namespaceSelector:
+            matchLabels:
+              incident-logs: reader  # Only from namespaces with this label
+      ports:
+        - {port: 9428, protocol: TCP}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 9153, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: log-collector
+spec:
+  podSelector:
+    matchLabels: {app: log-collector}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: log-store}
+      ports:
+        - {port: 9428, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}

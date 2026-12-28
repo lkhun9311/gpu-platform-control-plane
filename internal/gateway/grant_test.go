@@ -52,10 +52,11 @@ func TestEveryWayToAnEngineAsksTheGrant(t *testing.T) {
 		"transportFor":    {"chatCompletions"},
 		"sharedTransport": {"transportFor"},
 		"engineTransport": {"transportFor", "probe"},
-		"newTransport":    {"sharedTransport", "engineTransport", "OpenEngineTLS"},
+		"newTransport":    {"sharedTransport", "RetireLeftEndpoints", "engineTransport", "OpenEngineTLS"},
 		"engineTLS":       {"sharedTransport", "UseEngineTLS", "newBackendScraper", "probe"},
-		"transport":       {"sharedTransport"},
-		"picked":          {"engineTransport"},
+		// RetireLeftEndpoints puts in place the transport that sharedTransport hands out, and sends nothing itself.
+		"transport": {"sharedTransport", "RetireLeftEndpoints"},
+		"picked":    {"engineTransport"},
 		// The scraper asks for metrics and carries no request.
 		"DefaultTransport": {"newTransport", "newBackendScraper"},
 		"DefaultClient":    nil,
