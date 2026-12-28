@@ -483,12 +483,59 @@ class Acted(CellCase):
             n = self.says(Cell(kind), "holds")["numbers"]
             self.assertEqual((n["exposed_s"], n["detected_s"], n["removed_s"], n["last_wrong_s"], n["ready_s"], n["correct_s"], n["wrong"]), (0, 2, 3, 4.9, 8, 8, 20))
 
-    def test_no_wrong_answer_is_no_result(self):
+    def test_a_removal_before_any_wrong_answer_holds_when_the_stray_was_answering_until_then(self):
         c = Cell("stale-acted")
         for q in c.client:
             if q.get("sent", 0) >= T0:
                 q["text"] = ANSWERS[q["prompt"]]["new"]
-        self.says(c, "no result", "no exposure")
+        n = self.says(c, "holds")["numbers"]
+        self.assertEqual((n["wrong"], n["wrong_before_removal"], n["exposed_s"], n["last_wrong_s"], n["correct_s"]), (0, 0, None, None, 8))
+
+    def test_a_stray_that_answered_nobody_before_its_removal_is_no_result(self):
+        for sent, want in ((T0 - 2, "no result"), (T0 - 1.9, "holds")):
+            with self.subTest(sent=sent):
+                c = Cell("stale-acted")
+                for q in c.client:
+                    if q.get("sent", 0) >= sent:
+                        q["text"] = ANSWERS[q["prompt"]]["new"]
+                self.says(c, want, "answered no client" if want == "no result" else "")
+        c = Cell("stale-acted")
+        for q in c.client:
+            if T0 - 2 <= q.get("sent", 0) < T0 + 3:
+                q["text"] = ANSWERS[q["prompt"]]["new"]
+        self.says(c, "no result", "answered no client")
+
+    def test_a_ready_the_control_api_passed_on_first_starts_the_clock(self):
+        # The release step was done before the first look that saw the release Ready, as on the first run with a real engine.
+        def early(phase="Ready", generation="2", observed="2"):
+            c = Cell("stale-acted")
+            word = message(T0 - 0.8, "PENDING")
+            word["message"].update(phase=phase, generation=generation, observedGeneration=observed)
+            c.stream = [word, message(T0 - 0.4, "SERVED_MISMATCH", [{"pod": "o", "matches": True}, {"pod": "wrong-stray", "matches": False}]), message(T0 + 6, "READY")]
+            c.contain[0]["t"] = T0 - 0.3
+            c.looks = [{**look(o["t"], [pod("o")]), "out": [{**pod("s", name="wrong-stray"), "behind": False}]} if o["t"] >= T0 else o for o in c.looks]
+            for q in c.client:
+                if q.get("sent", 0) >= T0 - 0.3:
+                    q["text"] = ANSWERS[q["prompt"]]["new"]
+            return c
+        n = self.says(early(), "holds")["numbers"]
+        self.assertEqual((n["exposed_s"], n["detected_s"], n["removed_s"], n["wrong_before_removal"] > 0), (0.1, 0.4, 0.5, True))
+        for other in ({"phase": "Pending"}, {"generation": "3"}, {"observed": "1"}):
+            with self.subTest(**other):
+                self.assertEqual(early(**other).score()["numbers"]["removed_s"], -0.3)
+        c = early()
+        c.looks = [{**o, "pods": [{**p, "behind": False} for p in o["pods"]]} if o["t"] == T0 - 1 else o for o in c.looks]
+        self.says(c, "no result", "until it was taken out")
+
+    def test_a_look_under_way_when_the_release_became_ready_does_not_judge_the_released_replica(self):
+        c = Cell("stale")
+        word = message(T0 - 1.2, "PENDING")
+        word["message"].update(phase="Ready", generation="2", observedGeneration="2")
+        c.stream.insert(1, word)
+        self.says(c, "holds")
+        for o in c.looks:
+            o["phase"] = "Progressing"
+        self.says(c, "no result", "no look saw")
 
     def test_a_check_that_never_named_it_refutes_and_a_silent_release_step_is_no_result(self):
         c = stays(Cell("stale-acted"))
@@ -519,12 +566,17 @@ class Acted(CellCase):
                 o["pods"].append(pod("e", deleting=True, deleted_at=T0 - 1, ready=False, behind=False))
         self.says(c, "holds")
 
-    def test_a_wrong_answer_sent_only_after_the_removal_is_no_exposure(self):
+    def test_a_wrong_answer_sent_only_after_the_removal_is_counted_against_the_removal(self):
         c = Cell("stale-acted")
         for q in c.client:
             if T0 <= q.get("sent", 0) < T0 + 3:
                 q["text"] = ANSWERS[q["prompt"]]["new"]
-        self.says(c, "no result", "between the release's Ready and the removal")
+        n = self.says(c, "holds")["numbers"]
+        self.assertEqual((n["wrong"] > 0, n["wrong_before_removal"]), (True, 0))
+        for q in c.client:
+            if T0 + 5 <= q.get("sent", 0) < T0 + 30:
+                q["text"] = ANSWERS[q["prompt"]]["old"]
+        self.says(c, "refuted", "wrong answers went on")
 
     def test_a_released_replica_that_another_took_the_place_of_is_no_result(self):
         for kind in ("stale", "stale-acted"):
@@ -600,6 +652,9 @@ class Acted(CellCase):
                 c = Cell("stale-acted")
                 end = T0 + cells.ACTED_S
                 c.contain[0]["t"] = end - 1
+                for q in c.client:
+                    if "prompt" in q and q["sent"] < end - 1:
+                        q["text"] = ANSWERS[q["prompt"]]["old"]
                 stray, own = pod("s", name="wrong-stray"), pod("o")
                 c.looks = [o for o in c.looks if o["t"] < T0] + [look(t, [stray, own]) for t in seconds(T0, end - 2)]
                 c.looks += [{**look(t, [own]), "out": [{**stray, "behind": False}] if seen else []} for t in seconds(end - 1, end + 4)]

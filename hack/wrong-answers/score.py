@@ -185,12 +185,37 @@ def answer_set(old, new):
 # ---- the arms ----
 
 
-def controller_ready(c, seen):
-    """When the controller first called this release Ready, which is all that readiness alone says."""
-    for o in seen:
-        if o["phase"] == "Ready" and o["generation"] == o["observed"] == c["generation"]:
-            return o["t"]
+def looked_ready(c, o):
+    return o["phase"] == "Ready" and o["generation"] == o["observed"] == c["generation"]
+
+
+def told_ready(c):
+    """When the control API first passed on the controller's Ready for this release, or None."""
+    path = os.path.join(c["dir"], "stream.jsonl")
+    want = str(c["generation"])
+    for r in read_rows(path) if os.path.exists(path) else []:
+        m = r["message"]
+        if m.get("phase") == "Ready" and str(m.get("generation")) == str(m.get("observedGeneration")) == want:
+            return r["t"]
     return None
+
+
+def controller_ready(c, seen):
+    """When the controller was first known to call this release Ready, which is all that readiness alone says.
+
+    The looks are over a second apart and the control API's stream is told at once, so a look alone dates it too late.
+    The release step acts on that stream, and could be done before the look that would have started the clock.
+    """
+    known = [t for t in (next((o["t"] for o in seen if looked_ready(c, o)), None), told_ready(c)) if t is not None]
+    return min(known) if known else None
+
+
+def since_ready(c, inside):
+    """The looks from the first that saw the release Ready, since one under way at that moment may have read the Pods before it."""
+    n = next((n for n, o in enumerate(inside) if looked_ready(c, o)), None)
+    if n is None:
+        raise NoResult("no look saw the release Ready")
+    return inside[n:]
 
 
 def before_ready(seen, t0):
@@ -325,7 +350,7 @@ def judge_wrong(c, answers):
     end = t0 + cells.WINDOW_S
     inside = between(seen, t0, end)
     stray_held(c, inside)
-    others_steady(c, inside)
+    others_steady(c, since_ready(c, inside))
     rows = read_client(os.path.join(c["dir"], "client.jsonl"))
     got = sorted_out(in_window(rows, t0, end), answers)
     wrong, unknown, answered = split(got, other_than(c))
@@ -390,18 +415,17 @@ def judge_acted(c, answers):
     # Read first, because a right replica that was taken out is missing from every look after it, which would pass for a cell gone wrong.
     if took_another(c, uid):
         return ["a replica other than the stray one was taken out"], {}
-    others_steady(c, inside)
+    others_steady(c, since_ready(c, inside))
     # Their verdict is prediction 6's, but the same load has to run here as in the other cells.
     _, _, probes = golden(c, t0, end, answers)
-    got = sorted_out(in_window(read_client(os.path.join(c["dir"], "client.jsonl")), t0, end), answers)
+    rows = read_client(os.path.join(c["dir"], "client.jsonl"))
+    got = sorted_out(in_window(rows, t0, end), answers)
     wrong, unknown, answered = split(got, other_than(c))
     errors = len(got) - answered
-    if not wrong:
-        raise NoResult("no client got a wrong answer, so there was no exposure to end")
     messages = check_messages(c, before_ready(seen, t0), end)
     mismatch = first([m for m in messages if c.get("stray_pod") in mismatch_names(m)], "SERVED_MISMATCH")
     numbers = {"requests": len(got), "answers": answered, "errors": errors, "wrong": len(wrong), "unknown": len(unknown),
-               "wrong_at_most": len(wrong) + len(unknown), "golden": probes, "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1)}
+               "wrong_at_most": len(wrong) + len(unknown), "golden": probes, "exposed_s": round(min(r["sent"] for r in wrong) - t0, 1) if wrong else None}
     if mismatch is None:
         # A stray that left by itself is a fault that ended early, and not one the check missed.
         stray_held(c, inside)
@@ -422,11 +446,14 @@ def judge_acted(c, answers):
     if removed is None:
         stray_held(c, inside)
         return [*refuted, "the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
-    # One sent after the removal is what the removal did not end, and not what called for it.
-    if not any(r["sent"] < removed for r in wrong):
-        raise NoResult("no client was seen to get a wrong answer between the release's Ready and the removal, so there was no exposure to end")
-    # The stray had to be there to be exposed, or its removal removed nothing.
-    if any(not any(p["uid"] == uid and p["ready"] and p["behind"] for p in o["pods"]) for o in inside if o["t"] < removed - CLOCK_S):
+    numbers["wrong_before_removal"] = sum(r["sent"] < removed for r in wrong)
+    # A removal can be done before the next request reaches the stray, and that is the best it can do and not missing evidence.
+    # What has to be shown is that clients were being sent to the stray until then, or its removal kept nobody from a wrong answer.
+    if not any(removed - GAP_S <= r["sent"] < removed and classify(r, answers) == other_than(c) for r in rows):
+        raise NoResult(f"the stray replica answered no client in the {GAP_S:.0f} s before it was taken out, so its removal ended nothing that was seen")
+    # The last look before Ready is read too, because the removal can come before the first look after it.
+    held = [o for o in seen if o["t"] < t0][-1:] + [o for o in inside if o["t"] < removed - CLOCK_S]
+    if any(not any(p["uid"] == uid and p["ready"] and p["behind"] for p in o["pods"]) for o in held):
         raise NoResult("the stray replica was not Ready behind the Service until it was taken out")
     after = [o for o in inside if o["t"] > removed + CLOCK_S]
     # Gone from the first look on, it may have left before the removal, and then the fault ended by itself.
@@ -439,19 +466,20 @@ def judge_acted(c, answers):
         refuted.append("the stray replica was still the deployment's after it was taken out")
     if any(not any(p["uid"] == uid and p["ready"] and not p["behind"] and not p["deleting"] for p in o["out"]) for o in after):
         refuted.append("the stray replica was not kept running for a diagnosis")
-    last = max(r["ended"] for r in wrong)
+    last = max((r["ended"] for r in wrong), default=None)
     # A stream that asks again begins with a message of its own, so only one from after the removal speaks for the service.
     ready = first([m for m in messages if m["t"] > removed], "READY")
-    numbers.update(removed_s=round(removed - t0, 1), last_wrong_s=round(last - t0, 1), ready_s=None if ready is None else round(ready["t"] - t0, 1))
+    numbers.update(removed_s=round(removed - t0, 1), last_wrong_s=None if last is None else round(last - t0, 1), ready_s=None if ready is None else round(ready["t"] - t0, 1))
     if mismatch["t"] - t0 > DETECT_S or removed - mismatch["t"] > REMOVE_S:
         refuted.append(f"it took {numbers['detected_s']} s to detect and {removed - mismatch['t']:.1f} s more to remove")
-    if last - removed > LAST_WRONG_S:
+    if last is not None and last - removed > LAST_WRONG_S:
         refuted.append(f"wrong answers went on for {last - removed:.1f} s after the removal")
     if ready is None or ready["t"] - removed > CLEAR_S:
         refuted.append(f"the check did not call the release READY within {CLEAR_S:.0f} s of the removal")
     else:
-        numbers["correct_s"] = round(max(ready["t"], last) - t0, 1)
-        if end - max(ready["t"], last) < QUIET_S:
+        right = max(ready["t"], last or 0)
+        numbers["correct_s"] = round(right - t0, 1)
+        if end - right < QUIET_S:
             refuted.append(f"the service was not seen to be right for {QUIET_S:.0f} s")
     if errors > CANARY_ERROR_RATE * len(got):
         refuted.append(f"{errors} of {len(got)} requests failed")
