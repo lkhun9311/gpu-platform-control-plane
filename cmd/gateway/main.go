@@ -991,6 +991,10 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file, --usage-spool-dir, " +
 				"--usage-otlp-endpoint and --usage-otlp-ca-file need --usage-ledger-path")
 		}
+		// Said on every such start, because a gateway cannot see how many replicas it runs beside, and nothing downstream
+		// can tell unmetered requests from no requests.
+		logr.FromContextOrDiscard(ctx).Info("this gateway does not meter usage: no request it serves is recorded or can " +
+			"be billed; set --usage-ledger-path to meter it")
 		return nil, nil
 	}
 	if f.tokenFile != "" {

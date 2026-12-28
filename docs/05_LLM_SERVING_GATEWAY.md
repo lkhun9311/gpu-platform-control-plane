@@ -299,6 +299,10 @@ Put `--usage-ledger-path`, and `--usage-spool-dir` with it, on a volume that out
 An `emptyDir` survives a container restart and not a new Pod, so every rollout replaces the file.
 SQLite needs a volume that one gateway process writes, so give each replica a claim of its own, and keep the `Recreate` strategy that `config/gateway/deployment.yaml` sets, because a surging Pod would wait for the claim or open the same file.
 Create the volume before the first billing window a tenant is invoiced for, because time before the file is a gap too.
+`config/gateway-ha-metered` does this for three replicas: a StatefulSet gives each one a name, a claim of its own and, through the headless Service `gateway-replicas`, an address the control API reads its ledger at.
+`config/gateway-ha` keeps no ledger, and a gateway without one writes `this gateway does not meter usage` at start-up.
+The control API side, and what a changed replica count does to an invoice, is in `services/control-api/README.md`, "Reading every gateway replica".
+Do not force-delete a replica's Pod while its node may still run it: the new Pod would open the ledger the old process still writes.
 A gap that happened anyway is closed by an administrator's decision: `services/control-api/README.md`, "Settling usage the ledger cannot establish".
 
 #### Durable spool

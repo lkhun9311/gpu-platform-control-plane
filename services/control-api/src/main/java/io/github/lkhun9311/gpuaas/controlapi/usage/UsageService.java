@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The usage use cases behind the ports both front ends call.
@@ -27,13 +29,13 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     private final UsageLedger ledger;
     private final UsagePuller puller;
     private final GatewayUsageClient gateway;
-    private final ControlApiProperties props;
+    private final UsageSources sources;
     private final UsageRecordReader reader;
     private final IngestMarks marks;
     private final Settlements settlements;
 
     public UsageService(TenantService tenants, UsageLedger ledger, UsagePuller puller, GatewayUsageClient gateway,
-            ControlApiProperties props, UsageRecordReader reader, IngestMarks marks, Settlements settlements) {
+            UsageSources sources, UsageRecordReader reader, IngestMarks marks, Settlements settlements) {
         this.settlements = settlements;
         this.reader = reader;
         this.marks = marks;
@@ -41,7 +43,7 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
         this.ledger = ledger;
         this.puller = puller;
         this.gateway = gateway;
-        this.props = props;
+        this.sources = sources;
     }
 
     @Override
@@ -51,18 +53,24 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
         return new TenantUsage(tenant, w.from(), w.to(), ledger.totals(tenant, w.from(), w.to()));
     }
 
+    /**
+     * One snapshot for the sources, their marks, the gaps and the rows.
+     * A pull records a new replica and then moves the marks of the others, so an answer that listed the sources before
+     * it and read the marks after it would call a window complete that the new replica may have rows in.
+     */
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MarkedUsage markedUsage(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
-        // Every configured source, not only those that served this tenant before: any of them may hold its next row.
-        List<String> sources = props.usage().sourceNames();
-        OffsetDateTime mark = marks.ingestedThrough(sources).orElse(null);
+        // Every source, not only those that served this tenant before: any of them may hold its next row.
+        OffsetDateTime mark = marks.ingestedThrough(sources.holding()).orElse(null);
+        List<String> known = sources.known();
         TenantUsage u = usage(tenant, from, to);
         // A gap overlapping the window holds the answer at its start: rows of that span may be missing, and no later
         // mark brings them back.
-        OffsetDateTime gap = marks.gapStart(sources, u.from(), u.to()).orElse(null);
+        OffsetDateTime gap = marks.gapStart(known, u.from(), u.to()).orElse(null);
         if (mark != null && gap != null && gap.isBefore(mark)) {
-            return settled(u, gap, mark, sources);
+            return settled(u, gap, mark, known);
         }
         return new MarkedUsage(u, mark, null, decisions(u).stream().filter(s -> s.gapKey() == null).toList());
     }
@@ -72,9 +80,9 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
      * The gap still sets the ingested-through time, so a reader that knows no settlements finds the window as incomplete
      * as it was.
      */
-    private MarkedUsage settled(TenantUsage u, OffsetDateTime held, OffsetDateTime mark, List<String> sources) {
+    private MarkedUsage settled(TenantUsage u, OffsetDateTime held, OffsetDateTime mark, List<String> known) {
         List<Settlement> decisions = decisions(u);
-        List<UsageGap> gaps = marks.gaps(sources, u.from(), u.to());
+        List<UsageGap> gaps = marks.gaps(known, u.from(), u.to());
         OffsetDateTime through = gaps.stream()
                 .filter(g -> decisions.stream().noneMatch(s -> s.settles(g)))
                 .map(UsageGap::from).findFirst().filter(mark::isAfter).orElse(mark);
@@ -128,9 +136,6 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     }
 
     private ControlApiProperties.Source source(String name) {
-        return props.usage().sources().stream()
-                .filter(s -> s.name().equals(name))
-                .findFirst()
-                .orElseThrow(() -> new UnknownSourceException("no usage source " + name));
+        return sources.find(name).orElseThrow(() -> new UnknownSourceException("no usage source " + name));
     }
 }

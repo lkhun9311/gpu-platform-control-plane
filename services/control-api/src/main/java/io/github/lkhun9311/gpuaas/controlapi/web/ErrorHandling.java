@@ -5,6 +5,7 @@ import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimitException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException;
 import io.github.lkhun9311.gpuaas.controlapi.usage.SettlementConflictException;
+import io.github.lkhun9311.gpuaas.controlapi.usage.SourceConflictException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
@@ -42,6 +43,11 @@ public class ErrorHandling extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(SettlementConflictException.class)
     ProblemDetail settlement(SettlementConflictException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    @ExceptionHandler(SourceConflictException.class)
+    ProblemDetail source(SourceConflictException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 

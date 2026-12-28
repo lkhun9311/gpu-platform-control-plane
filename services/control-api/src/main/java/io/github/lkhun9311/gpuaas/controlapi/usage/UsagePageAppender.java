@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -31,10 +32,12 @@ public class UsagePageAppender {
 
     private final UsageLedger ledger;
     private final IngestMarks marks;
+    private final SourceRegistry registry;
 
-    public UsagePageAppender(UsageLedger ledger, IngestMarks marks) {
+    public UsagePageAppender(UsageLedger ledger, IngestMarks marks, SourceRegistry registry) {
         this.ledger = ledger;
         this.marks = marks;
+        this.registry = registry;
     }
 
     /**
@@ -45,6 +48,10 @@ public class UsagePageAppender {
     public Optional<UsageLedger.Appended> append(
             String source, UsageLedger.Cursor expected, GatewayLedger.Page page, boolean reset, List<Gap> gaps,
             End end) {
+        // The page may have been asked for before the retirement, which let invoices close on the span this page covers.
+        if (registry.isRetired(source)) {
+            throw new IllegalStateException(source + " was retired while a page of it was being read, so the page is not recorded");
+        }
         UsageLedger.Cursor from = expected;
         if (expected == null) {
             // A source met for the first time has no cursor row to lock, so its row is claimed before anything is written.

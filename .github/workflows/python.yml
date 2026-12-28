@@ -42,6 +42,7 @@ on:
       - experiments/gateway-sustained-capacity/**
       - hack/silent-node/**
       - hack/wrong-answers/**
+      - hack/meter-replicas/**
       - hack/triton-rollout/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
@@ -89,6 +90,7 @@ on:
       - experiments/gateway-sustained-capacity/**
       - hack/silent-node/**
       - hack/wrong-answers/**
+      - hack/meter-replicas/**
       - hack/triton-rollout/**
       - config/model-release/**
       - hack/eks-gitops-session.sh

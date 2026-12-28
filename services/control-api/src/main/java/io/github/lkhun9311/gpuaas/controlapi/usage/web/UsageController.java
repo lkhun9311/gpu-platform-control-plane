@@ -9,6 +9,7 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReconcileUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.RequestUsageQuery;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.SettleUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageSourcesUseCase;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -32,9 +33,11 @@ public class UsageController {
     private final PullUsageUseCase pulling;
     private final RequestUsageQuery byRequest;
     private final SettleUsageUseCase settling;
+    private final UsageSourcesUseCase sources;
 
     public UsageController(TenantUsageQuery usage, ReconcileUsageUseCase reconciling, PullUsageUseCase pulling,
-            RequestUsageQuery byRequest, SettleUsageUseCase settling) {
+            RequestUsageQuery byRequest, SettleUsageUseCase settling, UsageSourcesUseCase sources) {
+        this.sources = sources;
         this.settling = settling;
         this.usage = usage;
         this.reconciling = reconciling;
@@ -82,6 +85,21 @@ public class UsageController {
     public Settlement settle(@AuthenticationPrincipal Caller caller, @PathVariable String tenant,
             @RequestBody SettleUsageUseCase.Decision body) {
         return settling.settle(caller, tenant, body);
+    }
+
+    /** The gateway replicas usage is read from, with the ones that hold invoices back. */
+    @GetMapping("/api/v1/usage/sources")
+    @PreAuthorize("@access.isAdmin(authentication)")
+    public List<UsageSourcesUseCase.UsageSource> sources() {
+        return sources.sources();
+    }
+
+    /** It lets every tenant's invoices close without the replica's unread rows, so it is the platform's decision. */
+    @PostMapping("/api/v1/usage/sources/{source}/retire")
+    @PreAuthorize("@access.isAdmin(authentication)")
+    public UsageSourcesUseCase.UsageSource retire(@AuthenticationPrincipal Caller caller, @PathVariable String source,
+            @RequestBody UsageSourcesUseCase.Retirement body) {
+        return sources.retire(caller, source, body);
     }
 
     @PostMapping("/api/v1/usage/sources/{source}/pull")

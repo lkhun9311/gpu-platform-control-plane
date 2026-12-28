@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Scores the metered replicas rehearsal: whether every replica's usage reached one correct invoice through each fault.
+
+Each cell directory holds rep.json (the window), fault.json (what the runner did and saw), client.jsonl (load.sh), one
+ledger-<replica>.jsonl and -file.json per replica that could still be read, and first/ and last/: the invoice, its lines,
+the control API's copy, its gaps and its sources after the first billing run and at the end.
+
+The client's own record is the reference: a request it saw end whole, with status 200 and [DONE], was served.
+A cell is NO RESULT when its evidence is missing, cut short, or does not show the fault the cell is about.
+Only a cell with a result can PASS or FAIL.
+The rehearsal FAILs when a cell does, and PASSes only when every registered cell does.
+
+What the platform cannot account for is counted and explained beside each verdict, never folded into it: a request with
+no row anywhere, whose client got no answer or only a part of one.
+
+Usage: score.py DIR [--json OUT]   exit 0 PASS, 1 FAIL, 2 NO RESULT
+       score.py --cells            the registered cells for the runner, in order
+"""
+
+import argparse
+import collections
+import datetime
+import json
+import math
+import os
+import sys
+
+# gap: "none" when nothing may be missing, "needed" when the invoice has to be held for the target's span, and "either"
+# when the replica may or may not have closed its ledger in time, and the invoice only has to agree with what it did.
+# lost: rows that were recorded and never read are part of the cell.
+# last: the state the invoice must end in.
+CELLS = {
+    "steady": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": False},
+    "kill": {"gap": "needed", "lost": False, "last": "SETTLED", "api_down": False},
+    "replace": {"gap": "either", "lost": False, "last": "either", "api_down": False},
+    "volume-lost": {"gap": "needed", "lost": True, "last": "OPEN", "api_down": True},
+    "roll": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": True},
+    "scale-down": {"gap": "needed", "lost": True, "last": "SETTLED", "api_down": True},
+    "after": {"gap": "none", "lost": False, "last": "RECONCILED", "api_down": False},
+}
+GAP_KEY = {"volume-lost": "replaced:", "scale-down": "retired:"}
+MIN_COMPLETED = 100
+MIN_EACH_SIDE = 10
+# The client's clock is read in whole seconds, on the same host as every other clock here.
+CLOCK_S = 1.0
+
+
+class NoResult(Exception):
+    pass
+
+
+def need(ok, why):
+    if not ok:
+        raise NoResult(why)
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise NoResult(f"{os.path.basename(path)} cannot be read: {e}") from e
+
+
+def load_lines(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError) as e:
+        raise NoResult(f"{os.path.basename(path)} cannot be read: {e}") from e
+    need(all(isinstance(r, dict) for r in rows), f"{os.path.basename(path)} holds something else than objects")
+    return rows
+
+
+def number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def when(text):
+    """Seconds since the epoch; a ledger's nanoseconds are cut to what datetime holds."""
+    need(isinstance(text, str), "a time is missing")
+    head, dot, tail = text.replace("Z", "+00:00").partition(".")
+    if dot:
+        digits = tail[: len(tail) - len(tail.lstrip("0123456789"))]
+        head += "." + digits[:6].ljust(6, "0") + tail[len(digits):]
+    try:
+        t = datetime.datetime.fromisoformat(head)
+    except ValueError as e:
+        raise NoResult(f"{text!r} is not a time") from e
+    need(t.tzinfo is not None, f"{text!r} has no zone")
+    return t.timestamp()
+
+
+def read_client(path, prefix, workers):
+    rows = load_lines(path)
+    need(rows and rows[-1].get("workers") == workers and number(rows[-1].get("end")), "the client's record has no end, so it was cut short")
+    sent = [r["rid"] for r in rows if "sent" in r]
+    ended = {r["rid"]: r for r in rows if "exit" in r}
+    need(len(set(sent)) == len(sent) and all(r.startswith(prefix + "-") for r in sent), "the client's request IDs are not this cell's own")
+    need(set(sent) == set(ended), "a request the client sent has no end")
+    for r in ended.values():
+        need(all(number(r.get(k)) for k in ("start", "end", "exit", "status", "done")), "a request of the client lacks a figure")
+    return ended
+
+
+def whole(r):
+    return r["status"] == 200 and r["exit"] == 0 and r["done"] == 1
+
+
+def read_ledger(cell_dir, replica, begin, end):
+    rows = load_lines(os.path.join(cell_dir, f"ledger-{replica}.jsonl"))
+    head = load(os.path.join(cell_dir, f"ledger-{replica}-file.json"))
+    # The header is of the last page, so a dump that stopped early or read two files does not match it.
+    need(head.get("ledgerId") and head.get("maxSeq") == max((r["seq"] for r in rows), default=0), f"the dump of {replica}'s ledger is not whole")
+    return head["ledgerId"], {r["entryId"]: r for r in rows if begin <= when(r["endedAt"]) < end}
+
+
+def by_name(state, what):
+    need(isinstance(state, list) and state and all(r.get("uid") and r.get("claim") for r in state), f"the replicas {what} the fault were not recorded")
+    return {r["name"]: r for r in state}
+
+
+def check_fault(name, fault, replicas):
+    """NO RESULT unless the replicas before and after differ in the way the cell is about, and in no other."""
+    begin, end = fault.get("begin"), fault.get("end")
+    need(number(begin) and number(end) and begin < end, "the fault did not complete")
+    before, after = by_name(fault.get("before"), "before"), by_name(fault.get("after"), "after")
+    target = fault.get("target")
+    need(set(after) == set(replicas), "the replicas after the fault are not the ones the window ended with")
+    if name == "scale-down":
+        need(target and target not in after, "the replica that was to go is still there")
+    need(set(before) == set(after) | ({target} if name == "scale-down" else set()), "the replicas before the fault are not the expected ones")
+
+    def same(r, *keys):
+        return all(before[r][k] == after[r][k] for k in keys)
+
+    for r in after:
+        hit = name == "roll" or r == target
+        if not hit:
+            need(same(r, "uid", "claim", "restarts"), f"{r} changed, and the cell is not about it")
+        elif name == "kill":
+            need(same(r, "uid", "claim") and after[r]["restarts"] > before[r]["restarts"], f"{r} was not killed in place")
+        elif name in ("replace", "roll"):
+            need(not same(r, "uid") and same(r, "claim"), f"{r} is not a new Pod on its old volume")
+        elif name == "volume-lost":
+            need(not same(r, "uid") and not same(r, "claim"), f"{r} did not lose its volume")
+    if name in ("kill", "replace", "volume-lost", "scale-down"):
+        need(target in before, "no replica was named as the target")
+    if CELLS[name]["api_down"]:
+        need(number(fault.get("down_at")) and number(fault.get("up_at")) and fault["down_at"] < begin and end <= fault["up_at"],
+             "the control API was not down for the whole fault")
+        need(fault.get("marks_down") and fault["marks_down"] == fault.get("marks_up"), "a ledger was read while the control API was to be down")
+    return begin, end, target
+
+
+def score_cell(cell_dir, name):
+    """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict."""
+    want = CELLS[name]
+    rep, fault = load(os.path.join(cell_dir, "rep.json")), load(os.path.join(cell_dir, "fault.json"))
+    need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
+    lo, hi = when(rep["from"]), when(rep["to"])
+    begin, end, target = check_fault(name, fault, rep["replicas"])
+    client = read_client(os.path.join(cell_dir, "client.jsonl"), rep["prefix"], rep["workers"])
+    done = {rid: r for rid, r in client.items() if whole(r)}
+    need(len(done) >= MIN_COMPLETED, f"only {len(done)} requests completed")
+    need(all(lo <= r["start"] and r["end"] < hi for r in client.values()), "a request was sent or answered outside the window")
+    need(sum(r["end"] < begin for r in done.values()) >= MIN_EACH_SIDE and sum(r["start"] > end for r in done.values()) >= MIN_EACH_SIDE,
+         "the load did not run on both sides of the fault")
+    need(any(r["end"] >= begin and r["start"] <= end for r in client.values()), "no request was in flight during the fault")
+
+    ledgers, ids = {}, set()
+    for replica in rep["replicas"]:
+        file_id, ledgers[replica] = read_ledger(cell_dir, replica, lo, hi)
+        need(ledgers[replica], f"{replica} recorded no request, so the load did not reach every replica")
+        ids.add(file_id)
+    need(len(ids) == len(rep["replicas"]), "two replicas answered with one ledger file")
+
+    states = {}
+    for part in ("first", "last"):
+        d = os.path.join(cell_dir, part)
+        states[part] = {k: load(os.path.join(d, k + ".json")) for k in ("invoice", "lines", "all-lines", "copy", "gaps", "sources")}
+        need(isinstance(states[part]["invoice"], dict), f"there is no invoice in {part}/")
+        need(all(isinstance(states[part][k], list) for k in ("lines", "all-lines", "copy", "gaps", "sources")), f"{part}/ holds an answer of another shape")
+    first, last = states["first"], states["last"]
+    copy = {r["entry_id"]: r for r in last["copy"]}
+    need(copy, "the control API's copy is empty")
+
+    fails = []
+
+    def check(ok, what):
+        if not ok:
+            fails.append(what)
+
+    # The spans the invoice was held for.
+    gaps = last["gaps"]
+    if want["gap"] == "none":
+        check(not gaps, f"{len(gaps)} gap(s) hold a window in which nothing was lost")
+    elif want["gap"] == "needed":
+        check(gaps, "no gap names the span in which records may be missing")
+    check(all(g["source"] == target for g in gaps), "a gap names a replica that nothing happened to")
+    check(all(g.get("to") for g in gaps), "a gap has no end although its replica was read or retired since")
+    spans = [(when(g["from"]), when(g["to"]) if g.get("to") else math.inf) for g in gaps]
+    if want["gap"] == "needed" and gaps:
+        check(any(a <= begin + CLOCK_S and b >= begin for a, b in spans), "no gap covers the time of the fault")
+        if name in GAP_KEY:
+            check(any(g["key"].startswith(GAP_KEY[name]) for g in gaps), f"no gap says {GAP_KEY[name].rstrip(':')}")
+
+    def in_a_gap(r):
+        return any(r["end"] >= a - CLOCK_S and r["start"] <= b + CLOCK_S for a, b in spans)
+
+    # Each request the client saw completed is one row and one line, with the client's own token counts.
+    rows_of = collections.defaultdict(list)
+    for r in last["copy"]:
+        rows_of[r["request_id"]].append(r)
+    lines = collections.Counter(ln["entry_id"] for ln in last["lines"])
+    lost, wrong = [], []
+    for rid, r in done.items():
+        rows = rows_of.get(rid, [])
+        # The answer does not say which replica gave it, so the span is all that ties a lost request to the target.
+        # A row the other replicas still hold is compared with the copy below, so it cannot be excused here unseen.
+        if not rows and want["lost"] and in_a_gap(r):
+            lost.append(rid)
+        elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1:
+            wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s)")
+        elif (rows[0]["input_tokens"], rows[0]["output_tokens"]) != (r.get("input"), r.get("output")):
+            wrong.append(f"{rid} is recorded with other tokens than its client counted")
+    check(not wrong, f"{len(wrong)} of {len(done)} completed requests are not billed exactly once as served: {'; '.join(wrong[:3])}")
+    if want["lost"]:
+        # A completed request that is wrong without being excused already decides the cell.
+        need(lost or wrong, "every recorded request had been read, so the cell shows no loss")
+
+    # Each ledger, the copy and the invoice hold the same rows.
+    for replica, ledger in ledgers.items():
+        mine = {e: r for e, r in copy.items() if r["source"] == replica}
+        # The request's id is part of the row: two rows of one size that swapped theirs would each be billed for the other.
+        missing = [e for e, r in ledger.items()
+                   if e not in mine or tuple(mine[e][k] for k in ("request_id", "input_tokens", "output_tokens")) != (r["requestId"], r["inputTokens"], r["outputTokens"])]
+        check(not missing, f"{len(missing)} rows of {replica}'s ledger are not in the control API's copy as they are")
+        extra = [e for e in mine if e not in ledger]
+        check(not extra or (name == "volume-lost" and replica == target), f"{len(extra)} rows are copied from {replica} and not in its ledger")
+    strangers = {r["source"] for r in copy.values()} - set(rep["replicas"]) - {target}
+    check(not strangers, f"rows came from {sorted(strangers)}, which is no replica")
+    check(set(lines) == set(copy) and all(n == 1 for n in lines.values()), "the invoice's lines are not the copied rows, each once")
+    # Two lines that swapped their counts keep the same entries and the same totals.
+    other = [ln["entry_id"] for ln in last["lines"] if ln["entry_id"] in copy and any(ln.get(k) != copy[ln["entry_id"]][k] for k in ("input_tokens", "output_tokens"))]
+    check(not other, f"{len(other)} lines are billed for other tokens than their copied row: {'; '.join(other[:3])}")
+    billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
+    check(all(n == 1 for n in billed.values()), "a row is on two invoices")
+    money = tuple(sum(r[k] for r in last["copy"]) for k in ("input_tokens", "output_tokens"))
+    check((last["invoice"].get("requests"), last["invoice"].get("input_tokens"), last["invoice"].get("output_tokens")) == (len(copy), *money)
+          or not last["invoice"].get("final"), "the invoice's totals are not those of its rows")
+
+    # The invoice closes by itself when nothing is missing, and only by a decision or never when something may be.
+    f, z = first["invoice"], last["invoice"]
+    if gaps or first["gaps"] or name == "scale-down":
+        check(f.get("status") == "OPEN" and f.get("final") is False, f"the invoice was {f.get('status')} before anyone decided on the gap")
+        expected = "OPEN" if want["last"] == "OPEN" else "SETTLED"
+    else:
+        check(f.get("status") == "RECONCILED" and f.get("final") is True, f"the invoice was {f.get('status')} although nothing was missing")
+        expected = "RECONCILED"
+    check(want["last"] in ("either", expected), f"the cell has to end {want['last']}, and its gaps make it {expected}")
+    check(z.get("status") == expected and z.get("final") is (expected != "OPEN"), f"the invoice ended {z.get('status')}, not {expected}")
+    if name == "scale-down":
+        seen = {s["source"]: s for s in fault.get("sources_lowered") or []}.get(target, {})
+        check(seen.get("configured") is False and seen.get("holdsInvoices") is True and seen.get("caughtUp") and when(seen["caughtUp"]) > fault["lowered_at"],
+              "the replica above the configured count was not read")
+        held = {s["source"]: s for s in first["sources"]}.get(target, {})
+        check(held.get("holdsInvoices") is True, "the removed replica did not hold the invoice")
+        check({s["source"]: s for s in last["sources"]}.get(target, {}).get("holdsInvoices") is False, "the retired replica still holds invoices")
+
+    # What has no row anywhere: the platform cannot tell these from requests that never came.
+    rowless = [r for rid, r in client.items() if rid not in done and not rows_of.get(rid)]
+    unanswered = [r for r in rowless if r["status"] == 0]
+    cut = [r for r in rowless if r["status"] == 200]
+    refused = len(rowless) - len(unanswered) - len(cut)
+    outside = [r for r in cut if not in_a_gap(r)]
+    check(not outside, f"{len(outside)} answers were cut without a row, and no gap covers them")
+    notes = {
+        "requests": len(client), "completed": len(done), "rows": len(copy), "lines": sum(lines.values()),
+        "rows_per_replica": {s: n for s, n in sorted(collections.Counter(r["source"] for r in copy.values()).items())},
+        "invoice": z.get("status"), "gaps": [[g["source"], g["from"], g.get("to")] for g in gaps],
+        "unaccounted": {
+            "cut when the process died, before the gateway could record them": len(cut),
+            "recorded on a volume that nobody can read": len(lost),
+            "no answer at all, so nothing shows that a gateway served them": len(unanswered),
+            "answered with an error and no row": refused,
+        },
+        "recorded_though_the_client_got_no_whole_answer": sum(1 for rid in client if rid not in done and rows_of.get(rid)),
+    }
+    return fails, notes
+
+
+def score(root):
+    verdicts = {}
+    for name in CELLS:
+        try:
+            fails, notes = score_cell(os.path.join(root, "cells", name), name)
+            verdicts[name] = {"verdict": "FAIL" if fails else "PASS", "why": fails, **notes}
+        except NoResult as e:
+            verdicts[name] = {"verdict": "NO RESULT", "why": [str(e)]}
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            verdicts[name] = {"verdict": "NO RESULT", "why": [f"the evidence has another shape: {type(e).__name__} {e}"]}
+    got = {v["verdict"] for v in verdicts.values()}
+    return {"verdict": "FAIL" if "FAIL" in got else "NO RESULT" if "NO RESULT" in got else "PASS", "cells": verdicts}
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("dir", nargs="?")
+    p.add_argument("--json")
+    p.add_argument("--cells", action="store_true")
+    a = p.parse_args()
+    if a.cells:
+        print(" ".join(CELLS))
+        return 0
+    if not a.dir:
+        p.error("name the run's directory")
+    out = score(a.dir)
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as f:
+            json.dump(out, f, indent=1, sort_keys=True)
+            f.write("\n")
+    for name, v in out["cells"].items():
+        print(f"{v['verdict']:9} {name}" + "".join(f"\n            {w}" for w in v["why"]))
+        if "completed" in v:
+            print(f"            {v['completed']} of {v['requests']} requests completed, {v['rows']} rows {v['rows_per_replica']}, invoice {v['invoice']}")
+            for what, n in v["unaccounted"].items():
+                if n:
+                    print(f"            unaccounted: {n} {what}")
+    print(out["verdict"])
+    return {"PASS": 0, "FAIL": 1, "NO RESULT": 2}[out["verdict"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

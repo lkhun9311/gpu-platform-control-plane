@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** The Postgres side of {@link RequestUsageQuery}. */
 @Repository
@@ -26,9 +28,10 @@ public class JdbcRequestUsage implements RequestUsageQuery {
         this.props = props;
     }
 
+    /** One snapshot, so that a replica recorded during the read is not left out beside marks that moved after it. */
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RequestUsage byRequest(String requestId, String entryId) {
-        // The marks are read before the rows, for the reason TenantUsageQuery.markedUsage gives.
         List<SourceState> sources = new ArrayList<>();
         for (String name : known()) {
             sources.add(state(name));
@@ -59,7 +62,7 @@ public class JdbcRequestUsage implements RequestUsageQuery {
     private Set<String> known() {
         Set<String> names = new LinkedHashSet<>();
         props.usage().sources().forEach(s -> names.add(s.name()));
-        names.addAll(jdbc.sql("SELECT source FROM ingest_cursors UNION SELECT source FROM ingest_gaps ORDER BY source")
+        names.addAll(jdbc.sql("SELECT source FROM ingest_cursors UNION SELECT source FROM ingest_gaps UNION SELECT source FROM usage_sources ORDER BY source")
                 .query(String.class).list());
         return names;
     }
