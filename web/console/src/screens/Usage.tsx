@@ -24,6 +24,7 @@ import { ShareBar } from "../components/ShareBar";
 import { TokenChart } from "../components/TokenChart";
 import { fmtWhen } from "../time";
 import { usePoll } from "../usePoll";
+import { Cut } from "../components/Reading";
 import { useRequestUsage } from "../useRequestUsage";
 
 export const USAGE_POLL_MS = 60000;
@@ -257,6 +258,7 @@ function OneRequest({ api, requestId }: { api: ConsoleApi; requestId: string }) 
             ]}
           />
         ))}
+      <Cut when={state.kind === "found" && state.usage.truncated} what="records of this request" />
     </div>
   );
 }

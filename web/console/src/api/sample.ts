@@ -194,7 +194,7 @@ export function createSampleApi(tenant?: string): ConsoleApi {
       return { data: sampleIncident(requestId, Date.now()), source: SAMPLE_SOURCE };
     },
     async getRequestUsage(requestId) {
-      return { data: { requestId, records: [SAMPLE_RECORD] }, source: SAMPLE_SOURCE };
+      return { data: { requestId, records: [SAMPLE_RECORD], truncated: false }, source: SAMPLE_SOURCE };
     },
   };
 }

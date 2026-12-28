@@ -16,6 +16,7 @@ interface ControlApiUsage {
 
 interface ControlApiRequestUsage {
   requestId: string;
+  truncated: boolean;
   entries: {
     entryId: string;
     model: string;
@@ -34,6 +35,7 @@ interface ControlApiRequestUsage {
 function toRequestUsage(u: ControlApiRequestUsage): RequestUsage {
   return {
     requestId: u.requestId,
+    truncated: u.truncated,
     records: u.entries.map((e) => {
       // The ledger stores 0 beside any other accuracy, and shown as a count that would claim an empty answer.
       const counted = e.accuracy === "engine_final" || e.accuracy === "engine_partial";

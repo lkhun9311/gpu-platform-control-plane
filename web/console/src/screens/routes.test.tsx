@@ -65,6 +65,7 @@ describe("the pages, on what the server really answers", () => {
     ["one deployment", <DeploymentDetail api={api} item="serve-a/chat" />, "Copies ready", "2"],
     ["tenants", <Tenants api={api} />, "Tenants", "3"],
     ["API keys", <ApiKeys api={api} own="team-a" route={at("#/keys")} />, "Active", "2"],
+    ["API keys", <ApiKeys api={api} own="team-a" route={at("#/keys")} />, "Revoked", "1refused once the gateway has the change"],
     ["invoices", <Invoices api={api} own="team-a" route={at("#/invoices")} />, "Last final invoice", "$0.02"],
     ["one invoice", <Invoices api={api} own="team-a" route={at(`#/invoices/window?${window}`)} />, "Requests", "120"],
     ["usage records", <UsageRecords api={api} route={at("#/records?tenant=team-a")} />, "Gateways being read", "2 of 3"],

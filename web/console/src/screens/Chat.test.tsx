@@ -28,7 +28,7 @@ function driver(over: Partial<ConsoleApi> = {}) {
         signal.addEventListener("abort", () => resolve({ kind: "stopped" }));
       });
     }),
-    getRequestUsage: vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [RECORD] }, source: LIVE })),
+    getRequestUsage: vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [RECORD], truncated: false }, source: LIVE })),
     ...over,
   });
   return {
@@ -78,7 +78,7 @@ describe("Chat", () => {
 
   it("shows no figure of its own while the ledger has no record, and stops asking after a while", async () => {
     vi.useFakeTimers();
-    const getRequestUsage = vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [] }, source: LIVE }));
+    const getRequestUsage = vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [], truncated: false }, source: LIVE }));
     const d = driver({ getRequestUsage });
     render(<Chat api={d.api} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -99,7 +99,7 @@ describe("Chat", () => {
 
   it("says that tokens were not counted and that a model has no price, and shows no zero", async () => {
     const uncounted = { ...RECORD, inputTokens: null, outputTokens: null, costUSD: null };
-    const d = driver({ getRequestUsage: (requestId) => Promise.resolve({ data: { requestId, records: [uncounted] }, source: LIVE }) });
+    const d = driver({ getRequestUsage: (requestId) => Promise.resolve({ data: { requestId, records: [uncounted], truncated: false }, source: LIVE }) });
     render(<Chat api={d.api} />);
     await say("hello");
     d.start();

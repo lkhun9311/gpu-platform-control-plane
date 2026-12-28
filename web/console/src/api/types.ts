@@ -156,6 +156,8 @@ export interface RequestUsage {
   requestId: string;
   // Empty until the ledger's copy has the request, and also when it never will.
   records: RequestRecord[];
+  // True when the request has more records than one answer holds.
+  truncated: boolean;
 }
 
 // The types from here to Incident are the operations pages' own, which the console's server answers to administrators only.

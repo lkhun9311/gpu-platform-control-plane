@@ -50,8 +50,8 @@ function Keys({ api, tenant, side, admin }: { api: ConsoleApi; tenant: string; s
           <>
             <KpiRow
               items={[
-                { label: "Active", value: truncated ? "—" : String(active.length), hint: "answered by the gateway" },
-                { label: "Revoked", value: truncated ? "—" : String(keys.length - active.length), hint: "refused, and kept here as a record" },
+                { label: "Active", value: truncated ? "—" : String(active.length), hint: "usable once the gateway has them" },
+                { label: "Revoked", value: truncated ? "—" : String(keys.length - active.length), hint: "refused once the gateway has the change" },
                 { label: "Oldest active key", value: truncated || !oldest ? "—" : fmtSpan(at.getTime() - Date.parse(oldest)), hint: "a key does not run out by itself" },
               ]}
             />
@@ -72,7 +72,7 @@ function Keys({ api, tenant, side, admin }: { api: ConsoleApi; tenant: string; s
                     { name: "Revoked", cell: (k) => <>{whenOr(k.revokedAt)}{k.revokedBy && <div className="sub">by {k.revokedBy}</div>}</> },
                   ]}
                 />
-                <p className="footnote">Only the start of a key is kept, so a lost key cannot be read here. This page only shows keys and changes none.</p>
+                <p className="footnote">Only the start of a key is kept, so a lost key cannot be read here. This page only shows keys and changes none. The gateway keeps its own copy of the keys, so a key marked as revoked here works until that copy has the change.</p>
               </div>
             )}
             <Cut when={truncated} what="keys" />
