@@ -169,7 +169,16 @@ fun needsEngineCount(outcome: String, accuracy: String?): Boolean = when {
 /** Request and token totals, the three quantities the metering side and the rating side must agree on. */
 data class UsageTotals(val requests: Long, val inputTokens: Long, val outputTokens: Long)
 
-enum class ReconcileStatus { OPEN, RECONCILED, MISMATCH }
+enum class ReconcileStatus {
+    OPEN,
+
+    /** The lines equal a ledger the control API vouches for. */
+    RECONCILED,
+    MISMATCH,
+
+    /** The lines equal a ledger that lacks something, and an administrator decided to close the window as it is. */
+    SETTLED,
+}
 
 /** Exact equality on all three totals; a near match is a mismatch, because a lost or doubled row is one row. */
 fun reconcile(billed: UsageTotals, metered: UsageTotals): ReconcileStatus =

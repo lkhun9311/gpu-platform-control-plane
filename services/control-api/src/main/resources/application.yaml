@@ -17,6 +17,9 @@ spring:
     locations: classpath:db/migration
   jackson:
     default-property-inclusion: always
+    deserialization:
+      # A count of 3.9 would otherwise be read as 3, and a settlement for 3 requests cannot be taken back.
+      accept-float-as-int: false
 
 server:
   port: 8080

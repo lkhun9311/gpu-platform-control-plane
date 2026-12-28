@@ -17,6 +17,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
@@ -507,7 +508,7 @@ class RateUsageJobTest : PostgresTest() {
 
     @Test
     fun `a window that has not ended is refused before anything runs`() {
-        val now = Instant.now()
+        val now = Instant.now().truncatedTo(ChronoUnit.MICROS)
         val key = InvoiceKey("future", now.minusSeconds(3600), now.plusSeconds(3600))
 
         assertThatThrownBy { run(key) }.isInstanceOf(JobParametersInvalidException::class.java)
