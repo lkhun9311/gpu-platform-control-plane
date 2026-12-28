@@ -6,6 +6,10 @@
 # 2b and 2c, and g5 in 2a, 2c and 2d. They are fixtures, not a reading of the region.
 
 mock_provider "aws" {
+  # The boundary's ARN is built from the account, and the provider validates it at plan.
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
   override_data {
     target = data.aws_ec2_instance_type_offerings.gpu
     values = { locations = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"] }
@@ -82,6 +86,8 @@ override_module {
 # allowed_account_ids has no default, and the provider is mocked, so AWS's documented example account stands in.
 variables {
   allowed_account_ids = ["111122223333"]
+  # Set, because an empty name fails the root's check block, and a failed check fails a test run (ci_rights.tftest.hcl).
+  permissions_boundary_name = "test-boundary"
 }
 
 run "unpinned_keeps_every_zone_that_offers_the_type" {
