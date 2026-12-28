@@ -277,7 +277,7 @@ the owner check it exercised is unchanged.
 In every namespace, what a marked object serves and the record its rollback reads are changed by the release API
 only.
 
-**The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision`, and
+**The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision` (or `spec.engine.triton.modelRevision`), and
 the annotations `release`, `previous-release` and `release-operations`.
 `spec.model.manifestSHA256` is held with them although the API does not write it: it pins the files the address stands
 for.

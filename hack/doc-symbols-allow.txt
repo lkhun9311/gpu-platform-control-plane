@@ -175,3 +175,4 @@ test/e2e/disruption_test.go	a file in llm-d/llm-d-router, not this repository; t
 client-keepup.json	a file hack/eks-integration/run.sh writes beside each phase verdict at run time; it is run output, so no tracked file carries the bare name
 OperationSupport.waitForResult	Fabric8 7.3.1 client method cited in the grpc model release design as the reason a deadline cannot cancel an update; it lives in the library, not this repository
 RequestOptions.setTimeout	Vert.x 4.5 option cited in the same design row as what the per-request timeout sets; it lives in the library, not this repository
+model.json	the file of a Triton engine's model repository that internal/controller/inference_triton.go mounts from an annotation of the Pod, at /models/<name>/1/model.json in the container; it exists only there, so no tracked file carries the bare name

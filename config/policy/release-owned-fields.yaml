@@ -89,6 +89,9 @@ spec:
     - expression: "!variables.owned || variables.releaseAPI || object.spec.?engine.?vllm.?modelRevision == oldObject.spec.?engine.?vllm.?modelRevision"
       message: "spec.engine.vllm.modelRevision belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
       reason: Forbidden
+    - expression: "!variables.owned || variables.releaseAPI || object.spec.?engine.?triton.?modelRevision == oldObject.spec.?engine.?triton.?modelRevision"
+      message: "spec.engine.triton.modelRevision belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
+      reason: Forbidden
     - expression: "variables.releaseAPI || variables.changed.size() == 0"
       messageExpression: "'metadata.annotations ' + variables.changed.join(', ') + ': the release record is written by the release API only; make or undo a release with ModelReleaseService CreateRelease or RollbackRelease'"
       message: "the release annotations are written by the release API only; make or undo a release with ModelReleaseService CreateRelease or RollbackRelease"

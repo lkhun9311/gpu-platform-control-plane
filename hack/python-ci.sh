@@ -38,6 +38,7 @@ SUITES=(
   hack/serving-failover
   hack/silent-node
   hack/wrong-answers
+  hack/triton-rollout
 )
 LOG=$(mktemp -d)
 fails=0
@@ -108,6 +109,18 @@ else
   echo "FAIL wrong-answers mutants (exit $rc)"
   grep -E 'SURVIVED|STALE' "$LOG/wrong-mutants.log"
   tail -1 "$LOG/wrong-mutants.log"
+  fails=$((fails + 1))
+fi
+
+# Each mutant takes one rule of the Triton release judgement away, so evidence that is missing or wrong would pass.
+"$PY" -B hack/triton-rollout/mutate.py > "$LOG/triton-mutants.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "ok   triton-rollout mutants: $(tail -1 "$LOG/triton-mutants.log")"
+else
+  echo "FAIL triton-rollout mutants (exit $rc)"
+  grep -E 'SURVIVED|STALE' "$LOG/triton-mutants.log"
+  tail -1 "$LOG/triton-mutants.log"
   fails=$((fails + 1))
 fi
 

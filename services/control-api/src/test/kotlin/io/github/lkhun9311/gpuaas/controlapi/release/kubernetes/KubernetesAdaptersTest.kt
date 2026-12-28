@@ -1,8 +1,11 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.fabric8.kubernetes.api.model.FieldsV1
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
+import io.fabric8.kubernetes.api.model.ManagedFieldsEntryBuilder
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder
+import io.fabric8.kubernetes.api.model.PodBuilder
 import io.fabric8.kubernetes.client.ConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
@@ -341,6 +344,57 @@ class KubernetesAdaptersTest {
             val json = ObjectMapper()
             val golden = javaClass.getResource("/release-write.json")!!.readText()
             assertThat(json.readTree(sent)).describedAs("the update as it is now sent:\n$sent").isEqualTo(json.readTree(golden))
+        } finally {
+            apiserver.destroy()
+        }
+    }
+
+    /**
+     * A Pod's annotation can be edited while the file made from it keeps what the engine read.
+     * So its content counts only when the apiserver's note of its last writer is no younger than the Pod and is its creator's.
+     */
+    @Test
+    fun anAnnotationMountedAsAFileCountsOnlyAsThePodWasCreatedWithIt() {
+        val doubts = listOf("2026-12-28T00:00:00Z", "2026-12-28T00:00:01Z", null).map { at -> given(at, "model.json").doubt }
+        assertThat(doubts[0]).isEmpty()
+        assertThat(doubts[1]).contains("written after the Pod was created")
+        assertThat(doubts[2]).contains("does not say when")
+        // An edit in the second of the creation carries the same time, and only its author tells it apart.
+        assertThat(given("2026-12-28T00:00:00Z", "model.json", byCreator = false).doubt).contains("not written by whoever created the Pod")
+        assertThat(given("2026-12-28T00:00:00Z", "model.json").content).isEqualTo("{}")
+    }
+
+    /** The kubelet rewrites a file in a mounted directory, so what the object says of one is not what the engine read. */
+    @Test
+    fun anAnnotationInAMountedDirectoryIsNoFile() {
+        assertThatThrownBy { given("2026-12-28T00:00:00Z", null) }.isInstanceOf(NoSuchElementException::class.java)
+    }
+
+    private fun given(at: String?, mountedAlone: String?, byCreator: Boolean = true): EnginePods.GivenFile {
+        val apiserver = KubernetesMockServer(false)
+        apiserver.init()
+        try {
+            val notes = at?.let {
+                ManagedFieldsEntryBuilder().withTime(it).withFieldsV1(
+                    FieldsV1().apply {
+                        setAdditionalProperty("f:metadata", mapOf("f:annotations" to mapOf("f:example/m" to emptyMap<String, Any>())))
+                        if (byCreator) setAdditionalProperty("f:spec", mapOf("f:containers" to emptyMap<String, Any>()))
+                    },
+                ).build()
+            }
+            val pod = PodBuilder().withNewMetadata().withName("chat-a").withNamespace("serving-a").withUid("u")
+                .withCreationTimestamp("2026-12-28T00:00:00Z").addToAnnotations("example/m", "{}")
+                .withManagedFields(listOfNotNull(notes)).endMetadata()
+                .withNewSpec().addNewContainer().withName("server").withImage("engine:v1")
+                .addNewVolumeMount().withName("v").withMountPath("/m/model.json").withSubPath(mountedAlone).endVolumeMount().endContainer()
+                .addNewVolume().withName("v").withNewDownwardAPI().addNewItem().withPath("model.json")
+                .withNewFieldRef("v1", "metadata.annotations['example/m']").endItem().endDownwardAPI().endVolume().endSpec().build()
+            apiserver.expect().get().withPath("/api/v1/namespaces/serving-a/pods/chat-a").andReturn(200, pod).always()
+            KubernetesClientBuilder().withConfig(ConfigBuilder().withMasterUrl(apiserver.url("/")).build()).build().use { c ->
+                val serving = KubernetesEnginePods(c).find("serving-a", "chat-a").orElseThrow().serving
+                assertThat(serving.mounts).containsExactly("/m/model.json")
+                return serving.files.getValue("/m/model.json")
+            }
         } finally {
             apiserver.destroy()
         }
