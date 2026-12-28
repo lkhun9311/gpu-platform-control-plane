@@ -1,0 +1,93 @@
+# Which log lines are lost in a failure, and is anybody told: registration
+
+Issue #1144.
+Status: **registered, not run.** A kind rehearsal with one repetition is no result.
+Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
+
+## The question
+
+**Which of the gateway's log lines are lost in a failure, and can an operator tell that they are missing?**
+
+The product part, which numbers the lines and says that some are gone, is in [the design](2026-12-28-lost-log-lines-design.md).
+This run asks two things of it: how many lines each fault costs, and whether every loss is named and nothing else is.
+
+## Setting
+
+- One gateway replica and its collector on a node of their own; the store, the log check, Prometheus with the shipped alert rules, two stub engines and the client on another.
+- Two tenants, each with its own engine and key, and no rate limit in reach.
+- The kubelet's own rotation settings, 10 MiB and five files, are not changed.
+- Each cell gets a new gateway Pod, so its log file is new and an alert names the cell by its Pod.
+- Each cell lasts 180 s under load: 30 s before the fault, 90 s of fault, 60 s after it.
+  Then 180 s pass, so that an alert has had its time.
+  A cell without a fault lasts exactly as long.
+
+## Which lines are expected
+
+The log path is never asked.
+
+1. The client writes each request's ID before it sends it, and what became of it.
+2. The usage ledger of the gateway is copied once a second over HTTP, as the control API copies it.
+3. A request is **proven** when the client got its whole answer or the ledger holds its row.
+   A served request writes three lines: accepted, handed to a backend, finished.
+4. In the `node` cell a proven request must also have ended a second before the kill, because its last line may not have been written.
+5. Every other request is unsettled.
+   It is counted and is no part of the lines sent.
+
+`sent` is three times the proven requests, `lost` is what of that is not in the store, and `stored twice` is records beyond the different line numbers.
+
+## The cells
+
+They run in this order, three times.
+
+| Cell | Requests a second, each tenant | Fault | Prediction |
+|---|---:|---|---|
+| `healthy` | 20 | none, and the gateway is replaced in good order at the end | nothing is lost, no alert, no gap in the report |
+| `rotate` | 100 | none; the kubelet rotates the file at least twice under load | the same |
+| `flood` | 20, and `team-b` as fast as 32 connections allow | none | `team-a` loses nothing |
+| `store` | 20 | the store is gone for 90 s | nothing is lost, `GatewayLogNotChecked` fires |
+| `collector` | 20 | the collector is gone for 90 s and a new one reads the files again | nothing is lost, lines are stored twice, `GatewayLogSilent` fires |
+| `collector-kill` | 20 | the collector's process is killed once | at most 5 s of lines are lost |
+| `rotate-stopped` | 100 | the collector is gone for 90 s while the file is rotated at least twice | lines are lost, because the collector reads only the newest file of a container it has not met |
+| `node` | 20 | the node is killed and never comes back | lines are lost, `GatewayLogSilent` fires |
+
+## What refutes it
+
+- A line is lost in `healthy`, `rotate`, `store` or `collector`, or a line of `team-a` in `flood`.
+- No line is lost in `rotate-stopped` or `node`.
+- More than 600 lines are lost in `collector-kill`, which is 5 s at this rate.
+- **In any cell a line is lost and no alert fires, or the incident report on a request of that time names no gap of that gateway.**
+- **In a cell without a fault and without a loss an alert fires, or the report names a gap.**
+- The hole that the numbers show is smaller than the loss, or larger by more than the marks and the unsettled requests explain.
+  This is not asked of `node`, whose lost lines have no number.
+
+"Lines are stored twice" in `collector` is expected and refutes nothing.
+
+## What is no result
+
+A cell is no result, and never a zero, when:
+
+- a file of its record is missing or was cut short;
+- the client sent under 95% of its requests, or one was refused;
+- the usage ledger lacks a row for an answered request, or over 1% of the requests are unsettled;
+- the store holds a line of a request that the client did not send;
+- the fault did not happen: the store answered or lines arrived during it, the collector did not restart, the gateway went on after its node was lost, or the file was rotated too seldom;
+- the store was not asked for over 15 s after the fault, or never caught up;
+- Prometheus has no series of that gateway, because an alert nobody evaluated is not a quiet one.
+
+The study needs all 24 cells.
+
+## Catch-up and cost
+
+The store is asked every two seconds how many different lines of the cell it holds.
+The catch-up time runs from the end of the fault to the first answer that holds every line older than five seconds that the store ever holds.
+It has the two seconds and the five in it.
+
+The cost is the growth of the store's compressed size and index over the whole run, divided by the growth of its rows, times three million.
+It covers the marks and the engines' few lines too, which are divided into the rows and not into the requests.
+A price is not registered: it depends on the volume an install buys.
+
+## How it is run
+
+`REPS=3 bash hack/log-loss/run.sh` on kind, about two and a half hours.
+On EKS the same cells run beside another approved study, and the runner's faults need two changes there: the node is ended through its instance, and the clocks of client and nodes must be compared, which on kind are one.
+That runner does not exist yet.

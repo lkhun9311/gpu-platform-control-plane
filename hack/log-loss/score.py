@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Judges the lost log line study: what the client and the usage ledger prove was written, against what the store holds.
+
+  score.py DIR [--reps N]     DIR holds one directory for each repetition and cell, as run.sh leaves them
+
+Exit 0 every prediction holds, 1 one is refuted, 2 no result.
+Missing evidence is no result, never a zero: a cell whose fault did not happen, whose records were cut or whose alerts
+nobody evaluated says nothing about lost lines.
+Fewer than REPS repetitions are a rehearsal and are printed as one.
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import sys
+
+from cells import AFTER_S, BEFORE_S, CELLS, FAULT_S, FLOODER, LITTLE_S, TENANTS
+
+REPS = 3
+WRITES = ("request accepted", "request handed to backend", "request finished")
+# The gateway writes a mark this often, and a mark can be among the lost lines and is no request's.
+MARK_S = 10
+# A request that ended this close before its gateway was killed may not have written its last line.
+EDGE_S = 1.0
+# How old a line is before the catch-up expects it: a batch waits half a second and the reader polls five times a second.
+FRESH_S = 5
+UNSETTLED_SHARE = 0.01
+WATCH_GAP_S = 15
+
+
+class NoResult(Exception):
+    """The evidence does not say."""
+
+
+def rows(path):
+    """The records of a finished file."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            out = [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError) as e:
+        raise NoResult(f"{os.path.basename(path)}: {e}") from e
+    if not out or out[-1] != {"closed": len(out) - 1}:
+        raise NoResult(f"{os.path.basename(path)} was cut short")
+    return out[:-1]
+
+
+def whole(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise NoResult(f"{os.path.basename(path)}: {e}") from e
+
+
+def seconds(text):
+    """Seconds since 1970 of an RFC 3339 time; the store sends nanoseconds, which Python does not read."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z", text)
+    if not m:
+        raise NoResult(f"{text!r} is no time")
+    return datetime.datetime.fromisoformat(m[1] + "+00:00").timestamp() + float(m[2] or 0)
+
+
+def requests(d, meta, cell):
+    """What the client sent, by ID."""
+    out = {}
+    for r in rows(os.path.join(d, "load.jsonl")):
+        out.setdefault(r["id"], {}).update(r)
+    if any("sent" not in r or "ended" not in r for r in out.values()):
+        raise NoResult("a request has no end in the client's record")
+    refused = [r for r in out.values() if r["status"] not in (None, 200)]
+    if refused:
+        raise NoResult(f"{len(refused)} requests were refused, the first with {refused[0]['status']}, and refused ones do not always have lines")
+    until = meta["fault"] if cell["fault"] == "node" else meta["begin"] + BEFORE_S + FAULT_S + AFTER_S
+    for tenant in TENANTS:
+        n = sum(r["tenant"] == tenant and r["sent"] < until for r in out.values())
+        owed = cell["rate"] * (until - meta["begin"])
+        if n < 0.95 * owed:
+            raise NoResult(f"{tenant} sent {n} of {owed:.0f} requests")
+    return out
+
+
+def written(d, meta, cell, sent):
+    """IDs whose three lines were written for certain, and how many others may have written some.
+
+    The client saw the whole answer, or the usage ledger has the row; neither passes through a log.
+    """
+    ledger = rows(os.path.join(d, "ledger.jsonl"))
+    held = {r["id"] for r in ledger if r.get("id", "").startswith(meta["prefix"] + "-")}
+    if held - sent.keys():
+        raise NoResult("the usage ledger has requests that the client did not send")
+    done = {i for i, r in sent.items() if r["done"]}
+    dies = cell["fault"] == "node"
+    if dies:
+        sure = {i for i in done | held if sent[i]["ended"] <= meta["fault"] - EDGE_S}
+        unsettled = {i for i, r in sent.items() if r["sent"] <= meta["fault"]} - sure
+    else:
+        if done - held:
+            raise NoResult(f"the usage ledger has no row of {len(done - held)} answered requests")
+        sure = done | held
+        unsettled = sent.keys() - sure
+        if len(unsettled) > UNSETTLED_SHARE * len(sent):
+            raise NoResult(f"{len(unsettled)} of {len(sent)} requests have no answer and no row")
+    if not sure:
+        raise NoResult("no request is proven")
+    return sure, unsettled
+
+
+def stored(d, sent):
+    out = rows(os.path.join(d, "stored.jsonl"))
+    for r in out:
+        if r["request_id"] not in sent:
+            raise NoResult(f"the store holds a line of {r['request_id']!r}, which the client did not send")
+        if r["service"] != "gateway" or not r["log_writer"] or not r["line_no"]:
+            raise NoResult("a stored line has no number or is not the gateway's")
+    return out
+
+
+def happened(d, meta, cell, lines, watch):
+    """That the fault was there, and that the store was asked often enough to say when it caught up."""
+    fault, restored = meta["fault"], meta["restored"]
+    kind = cell["fault"]
+    inside = [w for w in watch if fault + 10 <= w["t"] <= restored]
+    if kind == "store" and (not inside or any("held" in w for w in inside)):
+        raise NoResult("the store answered while it was meant to be down")
+    if kind == "collector":
+        counts = {sum(w["held"].values()) for w in inside if "held" in w}
+        if len(counts) != 1:
+            raise NoResult("lines arrived while the collector was meant to be stopped")
+    if kind == "collector-kill" and meta["collector_restarts"] < 1:
+        raise NoResult("the collector was not killed")
+    if kind == "node" and any(seconds(r["_time"]) > fault + EDGE_S for r in lines):
+        raise NoResult("the gateway went on after its node was lost")
+    if "rotations" in cell and meta["rotations"] < cell["rotations"]:
+        raise NoResult(f"the log was rotated {meta['rotations']} times, and {cell['rotations']} are needed")
+
+
+def catch_up(meta, lines, watch):
+    """Seconds from the end of the fault until the store held every line it would ever hold that was not brand new."""
+    times = {}
+    for r in lines:
+        times.setdefault((r["log_writer"], r["line_no"]), seconds(r["_time"]))
+    asked = [w for w in watch if w["t"] >= meta["restored"]]
+    last = meta["restored"]
+    for w in asked:
+        if w["t"] - last > WATCH_GAP_S:
+            raise NoResult("the store was not asked often enough after the fault")
+        last = w["t"]
+        if "held" in w and sum(w["held"].values()) >= sum(t <= w["t"] - FRESH_S for t in times.values()):
+            return round(w["t"] - meta["restored"], 1)
+    raise NoResult("the store never caught up with what it held in the end")
+
+
+def told(d, meta):
+    """What an operator was told of this gateway: the alerts, the lines missing by number, and the report's words."""
+    pod = meta["pod"]
+    prom = whole(os.path.join(d, "alerts.json"))
+    series = {}
+    for name, answer in prom.items():
+        if answer.get("status") != "success":
+            raise NoResult(f"Prometheus did not answer about {name}")
+        series[name] = answer["data"]["result"]
+    # An alert that nobody could evaluate is not one that stayed quiet.
+    mine = {name: [s for s in series[name] if s["metric"].get("pod") == pod] for name in ("written", "newest", "missing")}
+    if not all(mine.values()):
+        raise NoResult("Prometheus has no series of this gateway, so its silence says nothing")
+    alerts = sorted({s["metric"]["alertname"] for s in series["alerts"]
+                     if s["metric"]["alertname"].startswith("GatewayLog") and (s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")})
+    r = whole(os.path.join(d, "report.json"))
+    if r["exit"] != 0:
+        raise NoResult(f"the report failed: {r['stderr']}")
+    left = r["report"]["leftOut"] or []
+    if any("could not be read" in x for x in left):
+        raise NoResult("the report could not read the store")
+    return alerts, int(float(mine["missing"][-1]["values"][-1][1])), [x for x in left if f'gateway Pod "{pod}"' in x]
+
+
+def judge(cell, tenants, alerts, missing, named, unsettled, length_s):
+    """Why the prediction is refuted; an empty list says that it holds."""
+    lost = sum(t["lost"] for t in tenants.values())
+    others = sum(t["lost"] for name, t in tenants.items() if not (cell.get("flood") and name == FLOODER))
+    out = []
+    if cell["loses"] == "none" and others:
+        out.append(f"{others} lines were lost where none may be")
+    if cell["loses"] == "some" and not lost:
+        out.append("no line was lost")
+    if cell["loses"] == "little" and lost > LITTLE_S * 3 * len(TENANTS) * cell["rate"]:
+        out.append(f"{lost} lines were lost, more than {LITTLE_S} s of them")
+    if lost and not alerts:
+        out.append("lines were lost and no alert said so")
+    if lost and not named:
+        out.append("lines were lost and the report did not name them")
+    if cell["alert"] and cell["alert"] not in alerts:
+        out.append(f"{cell['alert']} did not fire")
+    if not lost and not cell["fault"] and alerts:
+        out.append(f"nothing was lost and {', '.join(alerts)} fired")
+    if not lost and not cell["fault"] and named:
+        out.append("nothing was lost and the report names a gap")
+    # A silent gateway's gap has no number, and every other one must count what was lost and not much more.
+    if cell["fault"] != "node":
+        if missing < lost:
+            out.append(f"the numbers show {missing} missing lines and {lost} were lost")
+        if missing > lost + 3 * unsettled + length_s / MARK_S + 1:
+            out.append(f"the numbers show {missing} missing lines and only {lost} were lost")
+    return out
+
+
+def score(d, name):
+    cell = CELLS[name]
+    meta = whole(os.path.join(d, "meta.json"))
+    if meta["cell"] != name:
+        raise NoResult(f"the record is of {meta['cell']}")
+    sent = requests(d, meta, cell)
+    sure, unsettled = written(d, meta, cell, sent)
+    lines = stored(d, sent)
+    watch = rows(os.path.join(d, "watch.jsonl"))
+    happened(d, meta, cell, lines, watch)
+    have, records = set(), {t: 0 for t in TENANTS}
+    distinct = {t: set() for t in TENANTS}
+    for r in lines:
+        have.add((r["request_id"], r["_msg"]))
+        t = sent[r["request_id"]]["tenant"]
+        records[t] += 1
+        distinct[t].add((r["log_writer"], r["line_no"]))
+    tenants = {}
+    for t in TENANTS:
+        want = [(i, w) for i in sure if sent[i]["tenant"] == t for w in WRITES]
+        lost = sum(x not in have for x in want)
+        tenants[t] = {"sent": len(want), "stored": len(want) - lost, "lost": lost, "twice": records[t] - len(distinct[t])}
+    alerts, missing, named = told(d, meta)
+    catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
+    refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
+    return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": catch, "alerts": alerts,
+            "missing_by_number": missing, "report": named, "rotations": meta["rotations"], "refuted": refuted}
+
+
+def cost(path):
+    """What a million requests take of the store, from its own counters over the whole run."""
+    c = whole(path)
+    lines = c["after"]["rows"] - c["before"]["rows"]
+    size = c["after"]["bytes"] - c["before"]["bytes"]
+    if lines < 10000 or size <= 0:
+        raise NoResult(f"{lines} lines took {size} bytes, too few to say what one takes")
+    return {"bytes_per_line": round(size / lines, 1), "gib_per_million_requests": round(size / lines * len(WRITES) * 1e6 / 2**30, 3)}
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("dir")
+    p.add_argument("--reps", type=int, default=REPS)
+    a = p.parse_args()
+    out, open_, refuted = {}, [], []
+    for rep in range(1, a.reps + 1):
+        for name in CELLS:
+            key = f"{rep}-{name}"
+            try:
+                out[key] = score(os.path.join(a.dir, key), name)
+                refuted += [f"{key}: {why}" for why in out[key]["refuted"]]
+            except NoResult as e:
+                out[key] = {"no_result": str(e)}
+                open_.append(f"{key}: {e}")
+    try:
+        out["cost"] = cost(os.path.join(a.dir, "cost.json"))
+    except NoResult as e:
+        out["cost"] = {"no_result": str(e)}
+        open_.append(f"cost: {e}")
+    extra = sorted(set(map(os.path.basename, glob.glob(os.path.join(a.dir, "[0-9]*-*")))) - out.keys())
+    if extra:
+        open_.append(f"not registered: {', '.join(extra)}")
+    print(json.dumps(out, indent=1, sort_keys=True))
+    print(table(out))
+    for why in refuted:
+        print("REFUTED", why)
+    for why in open_:
+        print("NO RESULT", why)
+    word = "REFUTED" if refuted else "NO RESULT" if open_ else "HOLDS"
+    print(f"{'REHEARSAL, no result: ' if a.reps < REPS else ''}{word}")
+    return 1 if refuted else 2 if open_ else 0
+
+
+def table(out):
+    lines = ["| Cell | Tenant | Lines sent | Stored | Lost | Stored twice | Caught up after | Alerts |", "|---|---|---:|---:|---:|---:|---:|---|"]
+    for key, c in out.items():
+        for t, n in c.get("tenants", {}).items():
+            after = "" if c["catch_up_s"] is None else f"{c['catch_up_s']} s"
+            lines.append(f"| `{key}` | {t} | {n['sent']} | {n['stored']} | {n['lost']} | {n['twice']} | {after} | {', '.join(c['alerts'])} |")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,386 @@
+"""Tests of the lost log line study's scorer: each builds a whole cell's record and changes one thing in it."""
+
+import contextlib
+import datetime
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import score as s  # noqa: E402
+from cells import CELLS, TENANTS  # noqa: E402
+
+# A fifth of the registered rate, so a record is small and the suite quick; no rule reads the rate as a constant.
+for _c in CELLS.values():
+    _c["rate"] = 4
+SENT = 3 * 4 * 180
+T0 = 1798000000.0
+FAULT, RESTORED, END = T0 + 30, T0 + 120, T0 + 360
+POD = "gateway-1"
+
+
+def iso(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f000Z")
+
+
+class Cell:
+    """A record in which every prediction of its cell holds."""
+
+    def __init__(self, name):
+        self.name, c = name, CELLS[name]
+        self.cell = c
+        self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotations": c.get("rotations", 0), "collector_restarts": int(c["fault"] == "collector-kill")}
+        self.load, self.ledger, self.stored, n = {}, {}, [], 0
+        stop = FAULT if c["fault"] == "node" else T0 + 180
+        for t in TENANTS:
+            for i in range(int(c["rate"] * 180)):
+                at, rid = T0 + i / c["rate"], f"p-{t}-{i}"
+                ok = at + 0.02 < stop
+                self.load[rid] = {"id": rid, "tenant": t, "sent": at, "ended": at + 0.02 if ok else at + 10, "status": 200 if ok else None, "done": ok, "error": None if ok else "timeout"}
+                if not ok:
+                    continue
+                self.ledger[rid] = {"id": rid, "tenant": t, "status": 200}
+                for msg in s.WRITES:
+                    n += 1
+                    self.stored.append({"_time": iso(at + 0.01), "_msg": msg, "request_id": rid, "entry_id": "e", "tenant": t, "pod": POD, "namespace": "sys", "service": "gateway", "log_writer": "w", "line_no": str(n)})
+        self.arrive = {}
+        self.missing, self.alerts, self.gaps = 0, [c["alert"]] if c["alert"] else [], []
+        if c["loses"] == "some":
+            self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
+        self.edit = {}
+
+    def lose(self, when, tenant=None):
+        """Takes the lines of a time away, and lets the numbers, an alert and the report say so."""
+        def gone(r):
+            return when(s.seconds(r["_time"])) and tenant in (None, r["tenant"])
+        n = sum(map(gone, self.stored))
+        self.stored = [r for r in self.stored if not gone(r)]
+        self.missing += n
+        self.gaps = [f'{n} lines that gateway Pod "{POD}" wrote between a and b are not in the log store']
+        self.alerts = sorted({*self.alerts, "GatewayLogLinesMissing"})
+        return n
+
+    def watch(self):
+        """The store answers with what is old enough, and with nothing new while the log path is broken."""
+        times = sorted(s.seconds(r["_time"]) for r in {(r["log_writer"], r["line_no"]): r for r in self.stored}.values())
+        out, t = [], T0
+        while t < END:
+            broken = self.cell["fault"] in ("store", "collector") and FAULT <= t < RESTORED + 4
+            if broken and self.cell["fault"] == "store":
+                out.append({"t": t, "error": "502"})
+            else:
+                out.append({"t": t, "held": {"team-a": sum(x <= (FAULT if broken else t) - 1 for x in times)}})
+            t += 2
+        return out
+
+    def write(self, d):
+        alerts = [{"metric": {"alertname": a, **({} if a == "GatewayLogNotChecked" else {"pod": POD})}, "values": [[END, "1"]]} for a in self.alerts]
+        one = [{"metric": {"pod": POD}, "values": [[T0, "1"], [END, str(self.missing)]]}]
+        prom = {name: {"status": "success", "data": {"result": r}} for name, r in (("alerts", alerts), ("written", one), ("newest", one), ("missing", one))}
+        files = {
+            "meta.json": self.meta, "alerts.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
+            "load.jsonl": [r for v in self.load.values() for r in ({k: v[k] for k in ("id", "tenant", "sent")}, {k: x for k, x in v.items() if k != "sent"})],
+            "ledger.jsonl": [*self.ledger.values(), {"pull": END, "ok": True}], "stored.jsonl": self.stored, "watch.jsonl": self.watch(),
+        }
+        for name, value in files.items():
+            if name in self.edit:
+                value = self.edit[name](value)
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                if name.endswith(".jsonl"):
+                    value = [*value, {"closed": len(value)}]
+                    f.writelines(json.dumps(r) + "\n" for r in value)
+                else:
+                    json.dump(value, f)
+
+    def score(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write(d)
+            return s.score(d, self.name)
+
+
+class Holds(unittest.TestCase):
+    def test_every_cell_as_predicted(self):
+        for name in CELLS:
+            with self.subTest(name):
+                got = Cell(name).score()
+                self.assertEqual(got["refuted"], [])
+                for t in got["tenants"].values():
+                    self.assertEqual(t["sent"], t["stored"] + t["lost"])
+
+    def test_counts(self):
+        c = Cell("collector")
+        n = c.lose(lambda t: T0 + 40 < t < T0 + 41, "team-b")
+        c.stored += [r for r in c.stored if r["tenant"] == "team-a"][:30]
+        got = c.score()
+        self.assertEqual(got["tenants"]["team-a"], {"sent": SENT, "stored": SENT, "lost": 0, "twice": 30})
+        self.assertEqual(got["tenants"]["team-b"], {"sent": SENT, "stored": SENT - n, "lost": n, "twice": 0})
+        self.assertGreater(n, 5)
+        self.assertEqual(got["refuted"], [f"{n} lines were lost where none may be"])
+
+    def test_catch_up_is_when_all_that_comes_has_come(self):
+        got = Cell("store").score()["catch_up_s"]
+        self.assertTrue(4 <= got <= 6, got)
+
+    def test_an_unanswered_request_with_a_row_is_proven(self):
+        c = Cell("healthy")
+        c.load["p-team-a-5"].update(done=False, status=None)
+        self.assertEqual(c.score()["tenants"]["team-a"]["sent"], SENT)
+        del c.ledger["p-team-a-5"]
+        got = c.score()
+        self.assertEqual((got["tenants"]["team-a"]["sent"], got["unsettled_requests"]), (SENT - 3, 1))
+
+    def test_the_last_second_of_a_killed_gateway_is_not_expected(self):
+        c = Cell("node")
+        got = c.score()
+        self.assertEqual(got["tenants"]["team-a"]["sent"], 3 * 4 * 29)
+        self.assertGreater(got["unsettled_requests"], 6)
+
+
+class Refuted(unittest.TestCase):
+    def refuted(self, c, word):
+        got = c.score()["refuted"]
+        self.assertTrue(any(word in x for x in got), got)
+        return got
+
+    def test_a_loss_where_none_may_be(self):
+        for name in ("healthy", "rotate", "store", "collector"):
+            c = Cell(name)
+            c.lose(lambda t: T0 + 50 < t < T0 + 51)
+            self.assertEqual(len(self.refuted(c, "where none may be")), 1)
+
+    def test_the_flood_may_cost_only_the_flooder(self):
+        c = Cell("flood")
+        c.lose(lambda t: T0 + 50 < t < T0 + 51, "team-b")
+        self.assertEqual(c.score()["refuted"], [])
+        c = Cell("flood")
+        c.lose(lambda t: T0 + 50 < t < T0 + 51, "team-a")
+        self.refuted(c, "where none may be")
+
+    def test_no_loss_where_one_must_be(self):
+        for name in ("rotate-stopped", "node"):
+            c = Cell(name)
+            c.cell = {**c.cell, "loses": "none"}
+            with unittest.mock.patch.dict(CELLS[name], loses="none"):
+                whole = Cell(name)
+            self.refuted(whole, "no line was lost")
+
+    def test_a_kill_may_cost_only_what_was_in_memory(self):
+        c = Cell("collector-kill")
+        self.assertLessEqual(c.lose(lambda t: FAULT < t < FAULT + 4), 5 * 3 * 2 * 4)
+        self.assertEqual(c.score()["refuted"], [])
+        c = Cell("collector-kill")
+        c.lose(lambda t: FAULT < t < FAULT + 6)
+        self.refuted(c, "more than 5 s")
+
+    def test_a_loss_that_nobody_is_told_of(self):
+        for what, word in (("alerts", "no alert"), ("gaps", "did not name")):
+            c = Cell("collector-kill")
+            c.lose(lambda t: FAULT < t < FAULT + 1)
+            setattr(c, what, [])
+            self.assertEqual(len(self.refuted(c, word)), 1)
+
+    def test_an_alert_about_another_gateway_is_no_word_about_this_one(self):
+        c = Cell("collector-kill")
+        c.lose(lambda t: FAULT < t < FAULT + 1)
+        def other(prom):
+            for a in prom["alerts"]["data"]["result"]:
+                a["metric"]["pod"] = "gateway-0"
+            return prom
+        c.edit["alerts.json"] = other
+        self.refuted(c, "no alert")
+        c = Cell("collector-kill")
+        c.lose(lambda t: FAULT < t < FAULT + 1)
+        c.gaps = [g.replace(POD, "gateway-0") for g in c.gaps]
+        self.refuted(c, "did not name")
+
+    def test_an_alert_that_had_to_fire(self):
+        for name in ("store", "collector", "node"):
+            c = Cell(name)
+            c.alerts = ["GatewayLogLinesMissing"] if name == "node" else []
+            self.refuted(c, "did not fire")
+
+    def test_a_false_word_in_a_healthy_cell(self):
+        for name in ("healthy", "rotate", "flood"):
+            c = Cell(name)
+            c.alerts = ["GatewayLogSilent"]
+            self.assertEqual(len(self.refuted(c, "GatewayLogSilent fired")), 1)
+            c = Cell(name)
+            c.gaps = [f'gateway Pod "{POD}" has no stored line']
+            self.assertEqual(len(self.refuted(c, "names a gap")), 1)
+
+    def test_the_numbers_must_fit_the_loss(self):
+        c = Cell("rotate-stopped")
+        c.missing -= 1
+        self.refuted(c, "the numbers show")
+        c = Cell("rotate-stopped")
+        c.missing += 36
+        self.assertEqual(c.score()["refuted"], [])
+        c.missing += 20
+        self.refuted(c, "only")
+        # The lines after the last stored one have no number.
+        c = Cell("node")
+        c.missing = 0
+        self.assertEqual(c.score()["refuted"], [])
+
+
+class Refuses(unittest.TestCase):
+    def no_result(self, c, word):
+        with self.assertRaises(s.NoResult) as e:
+            c.score()
+        self.assertIn(word, str(e.exception))
+
+    def test_a_cut_or_missing_file(self):
+        for name in ("load.jsonl", "ledger.jsonl", "stored.jsonl", "watch.jsonl"):
+            c = Cell("healthy")
+            with tempfile.TemporaryDirectory() as d:
+                c.write(d)
+                p = os.path.join(d, name)
+                with open(p, encoding="utf-8") as f:
+                    lines = f.readlines()
+                with open(p, "w", encoding="utf-8") as f:
+                    f.writelines(lines[:-1])
+                with self.assertRaisesRegex(s.NoResult, "cut short"):
+                    s.score(d, "healthy")
+                with open(p, "w", encoding="utf-8") as f:
+                    f.writelines(lines[1:])
+                with self.assertRaisesRegex(s.NoResult, "cut short"):
+                    s.score(d, "healthy")
+                os.remove(p)
+                with self.assertRaises(s.NoResult):
+                    s.score(d, "healthy")
+
+    def test_the_record_of_another_cell(self):
+        c = Cell("healthy")
+        c.meta["cell"] = "flood"
+        self.no_result(c, "record is of flood")
+
+    def test_the_load(self):
+        c = Cell("healthy")
+        c.load["p-team-a-3"].update(status=429, done=False)
+        self.no_result(c, "were refused")
+        c = Cell("healthy")
+        for i in range(60):
+            del c.load[f"p-team-a-{i}"]
+        self.no_result(c, "team-a sent")
+        c = Cell("healthy")
+        c.edit["load.jsonl"] = lambda rows: rows[:-1]
+        self.no_result(c, "no end in the client's record")
+
+    def test_the_two_records_must_agree(self):
+        c = Cell("healthy")
+        del c.ledger["p-team-a-3"]
+        self.no_result(c, "no row of 1 answered")
+        c = Cell("healthy")
+        c.ledger["x"] = {"id": "p-team-c-1", "tenant": "team-c"}
+        self.no_result(c, "did not send")
+        c = Cell("healthy")
+        for i in range(20):
+            c.load[f"p-team-a-{i}"].update(done=False, status=None)
+            del c.ledger[f"p-team-a-{i}"]
+        self.no_result(c, "no answer and no row")
+
+    def test_what_the_store_holds(self):
+        c = Cell("healthy")
+        c.stored[0]["request_id"] = "p-team-c-9"
+        self.no_result(c, "did not send")
+        for k in ("line_no", "log_writer", "service"):
+            c = Cell("healthy")
+            c.stored[0][k] = ""
+            self.no_result(c, "no number or is not the gateway's")
+
+    def test_a_fault_that_did_not_happen(self):
+        def answers(watch):
+            return [{"t": w["t"], "held": {"team-a": i}} for i, w in enumerate(watch)]
+        for name, word in (("store", "answered while"), ("collector", "lines arrived")):
+            c = Cell(name)
+            c.edit["watch.jsonl"] = answers
+            self.no_result(c, word)
+        c = Cell("collector-kill")
+        c.meta["collector_restarts"] = 0
+        self.no_result(c, "was not killed")
+        c = Cell("node")
+        c.stored[-1]["_time"] = iso(FAULT + 5)
+        self.no_result(c, "went on after")
+        for name in ("rotate", "rotate-stopped"):
+            c = Cell(name)
+            c.meta["rotations"] = 1
+            self.no_result(c, "was rotated 1 times")
+
+    def test_the_catch_up(self):
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda w: [x for x in w if x["t"] < RESTORED or x["t"] > RESTORED + 20]
+        self.no_result(c, "not asked often enough")
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda w: [{"t": x["t"], "held": {"team-a": 5}} if x["t"] > RESTORED else x for x in w]
+        self.no_result(c, "never caught up")
+
+    def test_silence_that_nobody_evaluated(self):
+        for name in ("written", "newest", "missing"):
+            c = Cell("healthy")
+            def drop(prom, name=name):
+                prom[name]["data"]["result"] = []
+                return prom
+            c.edit["alerts.json"] = drop
+            self.no_result(c, "its silence says nothing")
+        c = Cell("healthy")
+        c.edit["alerts.json"] = lambda p: {**p, "alerts": {"status": "error"}}
+        self.no_result(c, "did not answer about alerts")
+
+    def test_a_report_that_failed(self):
+        c = Cell("healthy")
+        c.edit["report.json"] = lambda r: {**r, "exit": 1, "report": None}
+        self.no_result(c, "the report failed")
+        c = Cell("healthy")
+        c.gaps = ["whether lines of a gateway were lost could not be read: x"]
+        self.no_result(c, "could not read the store")
+
+
+class Study(unittest.TestCase):
+    def run_main(self, reps, change=None, cost=(100, 30000)):
+        with tempfile.TemporaryDirectory() as d:
+            for rep in range(1, reps + 1):
+                for name in CELLS:
+                    c = Cell(name)
+                    if change:
+                        change(rep, name, c)
+                    os.mkdir(os.path.join(d, f"{rep}-{name}"))
+                    c.write(os.path.join(d, f"{rep}-{name}"))
+            with open(os.path.join(d, "cost.json"), "w", encoding="utf-8") as f:
+                json.dump({"before": {"bytes": 0, "rows": 0}, "after": {"bytes": cost[0] * cost[1], "rows": cost[1]}}, f)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), unittest.mock.patch.object(sys, "argv", ["score.py", d, "--reps", str(reps)]):
+                code = s.main()
+            return code, out.getvalue()
+
+    def test_a_rehearsal_is_called_one(self):
+        code, out = self.run_main(1)
+        self.assertEqual((code, out.splitlines()[-1]), (0, "REHEARSAL, no result: HOLDS"))
+        self.assertIn('"gib_per_million_requests": 0.279', out)
+
+    def test_a_refutation_comes_before_a_missing_cell(self):
+        def change(rep, name, c):
+            if name == "healthy":
+                c.alerts = ["GatewayLogSilent"]
+            if name == "node":
+                c.meta["cell"] = "x"
+        code, out = self.run_main(1, change)
+        self.assertEqual(code, 1)
+        self.assertIn("NO RESULT 1-node", out)
+
+    def test_every_cell_is_needed(self):
+        code, out = self.run_main(1, lambda rep, name, c: c.meta.update(cell="x") if name == "node" else None)
+        self.assertEqual((code, out.splitlines()[-1]), (2, "REHEARSAL, no result: NO RESULT"))
+
+    def test_too_few_lines_say_nothing_of_the_cost(self):
+        code, out = self.run_main(1, cost=(100, 9000))
+        self.assertEqual(code, 2)
+        self.assertIn("NO RESULT cost", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
