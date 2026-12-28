@@ -243,7 +243,9 @@ both='i-0a\tNone\ni-0b\tNone\n'
 GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "two nodes that stayed are said to have" "0||i-0a i-0b" kept ROWS="$both"
 GROUP="i-0a i-0b" SEEN="i-09 i-0a i-0b" nodes "a node the study ended itself is not a reclaimed one" "0||i-09 i-0a i-0b" kept ROWS="${both}i-09\tClient.UserInitiatedShutdown\n"
 GROUP="i-0a i-0c" SEEN="i-0a i-0b" nodes "a node put in the place of another is refused and written down for the release" "1||i-0a i-0b i-0c" kept ROWS="${both}i-0c\tNone\n"
-GROUP="i-0a" SEEN="i-0a i-0b" nodes "a node that Spot took back is refused" "1||i-0a i-0b" kept ROWS='i-0a\tNone\ni-0b\tServer.SpotInstanceTermination\n'
+GROUP="i-0a" SEEN="i-0a i-0b" nodes "a node that Spot took back and the group dropped is refused" "1||i-0a i-0b" kept ROWS='i-0a\tNone\ni-0b\tServer.SpotInstanceTermination\n'
+GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "a node named as taken back is refused while the group still lists it" "1||i-0a i-0b" kept ROWS='i-0a\tNone\ni-0b\tServer.SpotInstanceTermination\n'
+GROUP="i-0a" SEEN="i-0a i-0b" nodes "one node left is refused before AWS says why" "1||i-0a i-0b" kept ROWS="$both"
 GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "a call that failed is not an answer" "1||i-0a i-0b" kept NO_ANSWER=1
 GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "an empty answer is not an answer" "1||i-0a i-0b" kept ROWS=
 GROUP="" SEEN="i-0a i-0b" nodes "a group that cannot be read is refused" "1||i-0a i-0b" kept ROWS="$both"

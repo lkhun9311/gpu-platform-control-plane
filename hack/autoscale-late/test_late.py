@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -958,6 +959,38 @@ class Watching(unittest.TestCase):
         # A line without its end is one still being written.
         self.assertFalse([r for r in rows if r.get("pod") == "half"])
         self.assertTrue(rows[-1]["end"])
+
+    def test_the_first_token_of_a_stream_is_its_first_content_and_not_its_opening_chunk(self):
+        sent = []
+
+        class Gateway(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n')
+                self.wfile.flush()
+                time.sleep(0.3)
+                if asked["max_tokens"] == 2:
+                    sent.append(time.time())
+                    self.wfile.write(b'data: {"choices":[{"delta":{"content":"1"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        with tempfile.TemporaryDirectory() as d:
+            put(d, "key", "k")
+            client.long(f"http://127.0.0.1:{srv.server_port}", "m", os.path.join(d, "key"), os.path.join(d, "out"), [2, 9])
+            with open(os.path.join(d, "out"), encoding="utf-8") as f:
+                whole, cut = json.load(f)
+        self.assertGreaterEqual(whole["first"], sent[0])
+        self.assertEqual((whole["done"], whole["finish"], whole["chunks"]), (True, "length", 2))
+        # It was cut after its opening chunk, so it never had a token.
+        self.assertEqual((cut["first"], cut["done"], cut["chunks"]), (None, False, 1))
 
     def test_only_a_missing_engine_counts_as_routed(self):
         said = []

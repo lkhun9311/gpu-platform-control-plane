@@ -2,7 +2,7 @@
 # Takes the second GPU node away and brings one back on EKS, for the starts that need a new node (issue 1125).
 #
 # Usage: CONTEXT=... REGION=... NODE_GROUP=... GPU_INSTANCES_FILE=... eks-nodes.sh check | kept | down NODE | up
-# kept changes nothing and fails when a node was taken back or replaced since the last one, or when nobody can say.
+# kept is asked while two nodes are there, changes nothing and fails when a node was taken back or replaced since the last one, or when nobody can say.
 # check changes nothing and runs before the purchase: the group is one Auto Scaling group, can be read, and labels its nodes as the study looks for them.
 # It moves the Auto Scaling group's own capacity between one and two, as a cluster autoscaler does, and never above two.
 # Every instance it sees is written to GPU_INSTANCES_FILE before anything else, because the session releases what that file names.
@@ -23,7 +23,8 @@ check)
   ;;
 kept)
   now=$(members)
-  [[ -n "$now" ]] || die "the instances of $group could not be read"
+  # One missing instance can be a reclaimed one whose replacement and whose reason AWS does not show yet.
+  [[ "$(grep -c . <<<"$now")" == 2 ]] || die "want two instances of $group and there are: ${now:-none that could be read}"
   known=$(grep -E '^i-[0-9a-f]+$' "$GPU_INSTANCES_FILE" | sort -u) || die "$GPU_INSTANCES_FILE names no instance"
   # Written before it is judged, because the session releases a replacement only when that file names it.
   printf '%s\n' "$now" >>"$GPU_INSTANCES_FILE"

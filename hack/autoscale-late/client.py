@@ -144,8 +144,11 @@ def long(url, model, key_file, out, tokens):
                     if line.startswith(b"data: "):
                         d = json.loads(line[6:])
                         r["chunks"] += 1
-                        r["first"] = r["first"] or time.time()
-                        r["finish"] = (d.get("choices") or [{}])[0].get("finish_reason") or r["finish"]
+                        choice = (d.get("choices") or [{}])[0]
+                        # The opening chunk names only the role, and an engine can send it before it has a token.
+                        if (choice.get("delta") or {}).get("content"):
+                            r["first"] = r["first"] or time.time()
+                        r["finish"] = choice.get("finish_reason") or r["finish"]
                         r["error"] = d.get("error") or r["error"]
         except Exception as e:  # noqa: BLE001 -- how a stream ended is the measurement
             r["error"] = f"{type(e).__name__}: {e}"[:200]
