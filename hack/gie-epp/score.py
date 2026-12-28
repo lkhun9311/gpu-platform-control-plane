@@ -2,7 +2,7 @@
 
 The page is docs/superpowers/specs/2026-12-05-gie-epp-arms-design.md; rehearse-kind.sh writes what this reads.
 
-    python3 hack/gie-epp/score.py <run dir>
+    python3 hack/gie-epp/score.py <run dir> [--require CELL[,CELL...]]
 
 <run dir> holds cells/<cell>/ with cell.json, the replay's raw.jsonl (replay cells only), the stubs' logs, the probes'
 probes.jsonl and the CRI samples in stats.jsonl.
@@ -11,6 +11,10 @@ A criterion the evidence cannot decide is reported as unverifiable and counts as
 request IDs did not reach the engines is not a pass, however clean the rest looks.
 A cell whose artifacts are missing or empty, or whose probes could not reach the cluster (the harness writes "infra" in
 place of an answer), is reported as incomplete and counts as not passed; its criteria are not read at all.
+
+A study names the cells it needs with --require, and a required cell that is absent fails the verdict.
+Without it the cells that exist are scored, as a one-arm run needs, and the study cells that are absent are named beside
+the verdict, so a passing score of one arm does not read as one of the study.
 
 Exits 0 when every criterion passed, 1 when any failed or could not be decided, 2 on a usage error or evidence that
 cannot be read.
@@ -30,6 +34,8 @@ SYS_NS = "gpu-platform-control-plane-system"
 ENG_NS = "gie-engines"
 # The longest a cancelled request may keep a stub busy before the cancel counts as not propagated.
 CANCEL_IDLE_MS = 5000
+# Every cell the study's design runs: four replays and the two fail-open probes.
+STUDY_CELLS = ("A-LeastQueue", "A-PrefixAffinity", "B", "B-failopen", "C", "C-failopen")
 
 
 class Unscorable(Exception):
@@ -395,8 +401,17 @@ def verdicts(d):
             yield from verdicts(v)
 
 
+def required_cells(args):
+    """The cells named after --require, an empty list without it, or None when the arguments are not understood."""
+    if not args:
+        return []
+    names = args[1].split(",") if len(args) == 2 and args[0] == "--require" else [""]
+    return names if all(names) else None
+
+
 def main(argv):
-    if len(argv) != 2 or not os.path.isdir(argv[1]):
+    required = required_cells(argv[2:])
+    if len(argv) < 2 or not os.path.isdir(argv[1]) or required is None:
         print(__doc__, file=sys.stderr)
         return 2
     run = argv[1]
@@ -438,6 +453,9 @@ def main(argv):
             out["cells"][cell["cell"]] = entry
         if not out["cells"]:
             raise Unscorable(f"{run} has no cells")
+        if required:
+            missing = [c for c in required if c not in out["cells"]]
+            out["requiredCells"] = {"verdict": "fail" if missing else "pass", "required": required, "missing": missing}
         out["sseIdentity"] = score_sse(replays)
     except (Unscorable, KeyError, ValueError, OSError) as e:
         print(f"unscorable: {e}")
@@ -445,12 +463,16 @@ def main(argv):
     vs = list(verdicts(out))
     passed = all(v in ("pass", "recorded") for v in vs)
     n_incomplete = sum(v == "incomplete" for v in vs)
+    absent = [c for c in STUDY_CELLS if c not in out["cells"] and c not in required]
+    if absent:
+        out["absentNotRequired"] = absent
     out["note"] = ("CPU stubs show routing, streaming and failure behaviour only; they cannot show GPU utilisation, "
                    "KV-cache locality gains or inference speed-ups, and none is claimed.")
     print(f"verdict: {'every criterion passed' if passed else 'not every criterion passed'} "
           f"({sum(v == 'pass' for v in vs)} pass, {sum(v == 'fail' for v in vs)} fail, "
           f"{sum(v == 'unverifiable' for v in vs)} unverifiable, {n_incomplete} incomplete, "
-          f"{sum(v == 'recorded' for v in vs)} recorded)")
+          f"{sum(v == 'recorded' for v in vs)} recorded)"
+          + (f"; absent and not required: {', '.join(absent)}" if absent else ""))
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0 if passed else 1
 
