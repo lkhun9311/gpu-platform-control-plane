@@ -44,6 +44,23 @@ type fixture struct {
 	// notices are the gateway's lines about withheld ones, and around how many lines name no request.
 	notices string
 	around  int
+	// spans and lives are the store's counts of gateway lines around the request and of each process as a whole; empty is
+	// one gateway that lost nothing, and none is a store that holds no numbered line.
+	spans, lives string
+}
+
+const none = "none"
+
+// counted is one row of the store's counts; the times are of 2026-12-27 unless they name a day.
+func counted(pod, since, until string, first, last, held, closed int) string {
+	day := func(at string) string {
+		if len(at) > len("00:00:00Z") {
+			return at
+		}
+		return "2026-12-27T" + at
+	}
+	return fmt.Sprintf(`{"pod":%q,"log_writer":"w-%s","since":%q,"until":%q,"first":"%d","last":"%d","held":"%d","closed":"%d","asked":"%d"}`+"\n",
+		pod, pod, day(since), day(until), first, last, held, closed, time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC).UnixNano())
 }
 
 const (
@@ -119,6 +136,14 @@ func (f fixture) serve(t *testing.T) Sources {
 		switch {
 		case strings.HasPrefix(q, "request_id:"):
 			send(w, r, f.lines)
+		case strings.Contains(q, "count_uniq("):
+			body := cmp.Or(f.spans, counted("gw-0", "2026-12-26T23:59:05Z", "00:00:58Z", 100, 120, 21, 0))
+			if strings.Contains(q, gateway.LogOpened) {
+				body = cmp.Or(f.lives, counted("gw-0", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0))
+			}
+			if body != none {
+				_, _ = io.WriteString(w, body)
+			}
 		case strings.Contains(q, gateway.LogWithheld):
 			// The message is two words, which asked does not split.
 			r.URL.RawQuery = url.Values{"limit": {"1000"}, "query": {strings.Replace(q, `_msg:="`+gateway.LogWithheld+`"`, "", 1)}}.Encode()
@@ -294,8 +319,9 @@ func TestInvestigateNamesWhatWasLeftOut(t *testing.T) {
 		}
 	}
 	// With no handling found there is no time to ask for, so every notice is named.
-	none := fixture{usage: ledger("", ""), notices: withheldLine("2026-12-20T00:00:00Z", gw, "team-a", "3")}
-	if r := ask(none.serve(t), Ask{}); r.Verdict != Unknown || len(r.LeftOut) != 1 {
+	nothing := fixture{usage: ledger("", ""), notices: withheldLine("2026-12-20T00:00:00Z", gw, "team-a", "3"),
+		spans: counted("gw-0", "2026-12-20T02:00:00Z", "00:59:25Z", 1, 900, 900, 0)}
+	if r := ask(nothing.serve(t), Ask{}); r.Verdict != Unknown || len(r.LeftOut) != 1 {
 		t.Errorf("nothing found: %s", r.Text())
 	}
 }
@@ -379,8 +405,8 @@ func TestInvestigateAsksForTheTimeOfTheRequest(t *testing.T) {
 			n++
 		}
 	}
-	if n != 2 {
-		t.Errorf("%d queries name the time, want the withheld lines' and the neighbours': %q", n, queries)
+	if n != 3 {
+		t.Errorf("%d queries name the time, want the withheld lines', the lost lines' and the neighbours': %q", n, queries)
 	}
 }
 

@@ -1,0 +1,253 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package incident
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
+)
+
+// LineGap is a span in which lines that a gateway process wrote are not in the log store, or may not be.
+type LineGap struct {
+	Pod, Writer string
+	// From is the last stored line before the gap, and zero when none is stored before it.
+	From time.Time
+	// To is the first stored line after the gap, and zero when none is stored after it.
+	To time.Time
+	// Lines is how many are missing, and zero when nothing stored says how many.
+	Lines int64
+}
+
+func (g LineGap) String() string {
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	switch {
+	case g.To.IsZero():
+		return fmt.Sprintf("gateway Pod %q has no stored line after %s and did not say that it ended, so what it wrote since is missing", g.Pod, at(g.From))
+	case g.From.IsZero():
+		return fmt.Sprintf("the lines that gateway Pod %q wrote before %s are not in the log store", g.Pod, at(g.To))
+	case g.Lines == 0:
+		return fmt.Sprintf("no line of gateway Pod %q is stored between %s and %s, although it ran then", g.Pod, at(g.From), at(g.To))
+	default:
+		return fmt.Sprintf("%d lines that gateway Pod %q wrote between %s and %s are not in the log store", g.Lines, g.Pod, at(g.From), at(g.To))
+	}
+}
+
+const (
+	// settle is how old a line is before it is missed, because batches reach the store late and out of order.
+	settle = 30 * time.Second
+	// quiet is how long a living gateway may seem silent; it writes a mark every gateway.LogMarkEvery.
+	quiet = 3 * gateway.LogMarkEvery
+	// forgotten is how long before a request a gateway that went silent is still named.
+	// One that died days ago cannot have handled it, and one still alive then has raised an alert.
+	forgotten = time.Hour
+	// mostSpans bounds the rows of one question; an answer cut there would show gaps that are none.
+	mostSpans = 50000
+	mostNamed = 20
+)
+
+// span is what is stored of one gateway process within one step of time.
+type span struct {
+	pod, writer       string
+	first, last, held int64
+	since, until      time.Time
+	closed            bool
+}
+
+// spans asks the store to count, so no line travels.
+// A line stored twice counts once, because a collector that restarted reads its files again.
+// It also returns the time by the store's clock, and zero when there is no span.
+func (s Sources) spans(ctx context.Context, filter string, step time.Duration) ([]span, time.Time, error) {
+	q := fmt.Sprintf("%s _time:>%s service:=%q namespace:=%q %s:* | stats by (_time:%s, pod, %s) min(%s) first, max(%s) last, "+
+		"count_uniq(%s) held, min(_time) since, max(_time) until, count() if (_msg:=%q) closed | math now() as asked",
+		filter, settle, "gateway", s.GatewayNamespace, gateway.LogWriter, step, gateway.LogWriter, gateway.LogLineNo, gateway.LogLineNo,
+		gateway.LogLineNo, gateway.LogClosed)
+	rows, err := s.rows(ctx, q, mostSpans)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if len(rows) >= mostSpans {
+		return nil, time.Time{}, fmt.Errorf("the store holds over %d spans of gateway lines", mostSpans)
+	}
+	var out []span
+	var asked time.Time
+	for _, r := range rows {
+		var bad error
+		number := func(k string) int64 {
+			n, err := strconv.ParseInt(r[k], 10, 64)
+			bad = cmp.Or(bad, err)
+			return n
+		}
+		at := func(k string) time.Time {
+			t, err := time.Parse(time.RFC3339Nano, r[k])
+			bad = cmp.Or(bad, err)
+			return t
+		}
+		sp := span{pod: r["pod"], writer: r[gateway.LogWriter], first: number("first"), last: number("last"), held: number("held"),
+			since: at("since"), until: at("until"), closed: number("closed") > 0}
+		asked = time.Unix(0, number("asked"))
+		if bad != nil {
+			return nil, time.Time{}, fmt.Errorf("its count of gateway lines could not be read: %w", bad)
+		}
+		out = append(out, sp)
+	}
+	slices.SortFunc(out, func(a, b span) int {
+		return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.writer, b.writer), a.since.Compare(b.since))
+	})
+	return out, asked, nil
+}
+
+// byProcess splits what spans returned, which is in the order of the processes, into one part for each.
+func byProcess(all []span) [][]span {
+	var out [][]span
+	for _, sp := range all {
+		if n := len(out); n > 0 && out[n-1][0].pod == sp.pod && out[n-1][0].writer == sp.writer {
+			out[n-1] = append(out[n-1], sp)
+		} else {
+			out = append(out, []span{sp})
+		}
+	}
+	return out
+}
+
+// gapsIn finds what is missing of each process between start and end.
+func gapsIn(spans []span, start, end time.Time) []LineGap {
+	var out []LineGap
+	for _, of := range byProcess(spans) {
+		first, last, closed := of[0], of[0], false
+		// A process that wrote before start has a mark soon after it, so a later first line that is not the first it wrote
+		// follows lost ones.
+		if first.first > 1 && first.since.Sub(start) > quiet {
+			out = append(out, LineGap{Pod: first.pod, Writer: first.writer, To: first.since})
+		}
+		for i, sp := range of {
+			if n := sp.first - last.last - 1; i > 0 && n > 0 {
+				out = append(out, LineGap{sp.pod, sp.writer, last.until, sp.since, n})
+			}
+			if n := sp.last - sp.first + 1 - sp.held; n > 0 {
+				out = append(out, LineGap{sp.pod, sp.writer, sp.since, sp.until, n})
+			}
+			last, closed = sp, closed || sp.closed
+		}
+		if !closed && end.Sub(last.until) > quiet {
+			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: last.until})
+		}
+	}
+	return out
+}
+
+// PodLines is what the log store holds of one gateway Pod's processes.
+type PodLines struct {
+	Newest time.Time
+	Gaps   []LineGap
+}
+
+// RecentLines says, for each gateway Pod with a stored line in the last window, what is missing of it.
+// A Pod whose lines never arrived is not in the answer, and only a source beside the store can name it.
+func (s Sources) RecentLines(ctx context.Context, window time.Duration) (map[string]PodLines, error) {
+	spans, asked, err := s.spans(ctx, "_time:"+window.String(), gateway.LogMarkEvery)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]PodLines{}
+	for _, sp := range spans {
+		p := out[sp.pod]
+		if sp.until.After(p.Newest) {
+			p.Newest = sp.until
+		}
+		out[sp.pod] = p
+	}
+	for _, g := range gapsIn(spans, asked.Add(-window), asked.Add(-settle)) {
+		p := out[g.Pod]
+		p.Gaps = append(p.Gaps, g)
+		out[g.Pod] = p
+	}
+	return out, nil
+}
+
+// lost names the spans around the request in which gateway lines are missing.
+//
+// Every replica counts, because any of them can have handled the same request ID once more.
+// With no time known the whole store is searched, as every line of the request may be among the lost ones.
+func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
+	unread := func(err error) {
+		r.LeftOut = append(r.LeftOut, "whether lines of a gateway were lost could not be read: "+err.Error())
+	}
+	filter, step := "_time:7d", 10*time.Minute
+	if !from.IsZero() {
+		filter, step = window(from, to), max(gateway.LogMarkEvery, to.Sub(from)/100).Round(time.Second)
+	}
+	spans, asked, err := s.spans(ctx, filter, step)
+	if err != nil {
+		unread(err)
+		return
+	}
+	var gaps []LineGap
+	if from.IsZero() {
+		gaps = gapsIn(spans, asked.AddDate(0, 0, -7), asked.Add(-settle))
+	} else {
+		start, end := from.Add(-around), to.Add(around)
+		// A process with no line in all that time shows only in what it wrote before and after.
+		lives, asked, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour)
+		if err != nil {
+			unread(err)
+			return
+		}
+		if latest := asked.Add(-settle); latest.Before(end) {
+			end = latest
+		}
+		gaps = append(gapsIn(spans, start, end), silentOver(lives, spans, start, end)...)
+		for i, g := range gaps {
+			// It went on after the time that was looked at, so it did not end there without a word.
+			if g.To.IsZero() && slices.ContainsFunc(lives, func(l span) bool { return l.pod == g.Pod && l.writer == g.Writer && l.until.After(end) }) {
+				gaps[i].To = end
+			}
+		}
+	}
+	if len(spans) == 0 && len(gaps) == 0 {
+		r.LeftOut = append(r.LeftOut, "the log store holds no numbered line of a gateway from that time, so lost lines would not show")
+	}
+	for _, g := range gaps[:min(len(gaps), mostNamed)] {
+		r.LeftOut = append(r.LeftOut, g.String())
+	}
+	if n := len(gaps) - mostNamed; n > 0 {
+		r.LeftOut = append(r.LeftOut, fmt.Sprintf("%d more spans of lost gateway lines are not listed", n))
+	}
+}
+
+// silentOver finds the processes that lived between start and end and have no stored line from then.
+// Each of lives covers a process as a whole, so its numbers say nothing about a gap.
+func silentOver(lives, spans []span, start, end time.Time) []LineGap {
+	var out []LineGap
+	for _, of := range byProcess(lives) {
+		first, last := of[0], of[len(of)-1]
+		closed := slices.ContainsFunc(of, func(l span) bool { return l.closed })
+		switch {
+		case slices.ContainsFunc(spans, func(sp span) bool { return sp.writer == last.writer && sp.pod == last.pod }):
+		case first.since.Before(start) && last.until.After(end):
+			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: start, To: end})
+		case !closed && last.until.Before(start) && last.until.After(start.Add(-forgotten)):
+			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: last.until})
+		}
+	}
+	return out
+}

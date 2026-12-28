@@ -167,20 +167,12 @@ func (l logLine) at() time.Time {
 // lines returns the stored lines in time order, each once, and how many the store sent.
 // As many as the limit means that there can be more.
 func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine, int, error) {
-	b, err := s.get(ctx, s.Logs, "/select/logsql/query", url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}})
+	all, err := s.rows(ctx, query, limit)
 	if err != nil {
 		return nil, 0, err
 	}
 	var out []logLine
-	sent := 0
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		l := logLine{}
-		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
-			return nil, 0, fmt.Errorf("its answer is not JSON lines: %w", err)
-		}
-		sent++
+	for _, l := range all {
 		// A collector that restarted reads a file again, so the same line can be stored twice.
 		if !slices.ContainsFunc(out, func(o logLine) bool {
 			return o["_time"] == l["_time"] && o["_msg"] == l["_msg"] && o["pod"] == l["pod"] && o[gateway.LogEntryID] == l[gateway.LogEntryID]
@@ -189,7 +181,26 @@ func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine,
 		}
 	}
 	slices.SortStableFunc(out, func(a, b logLine) int { return a.at().Compare(b.at()) })
-	return out, sent, sc.Err()
+	return out, len(all), nil
+}
+
+// rows returns what the store answers, as it is.
+func (s Sources) rows(ctx context.Context, query string, limit int) ([]logLine, error) {
+	b, err := s.get(ctx, s.Logs, "/select/logsql/query", url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}})
+	if err != nil {
+		return nil, err
+	}
+	var out []logLine
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		l := logLine{}
+		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+			return nil, fmt.Errorf("its answer is not JSON lines: %w", err)
+		}
+		out = append(out, l)
+	}
+	return out, sc.Err()
 }
 
 type usageAnswer struct {
@@ -486,6 +497,7 @@ func Investigate(ctx context.Context, s Sources, a Ask) Report {
 			of = f.byID[f.order[0]].Tenant
 		}
 		s.withheld(ctx, of, from, to, &r)
+		s.lost(ctx, from, to, &r)
 		if !from.IsZero() {
 			s.neighbours(ctx, from, to, &r)
 		}
