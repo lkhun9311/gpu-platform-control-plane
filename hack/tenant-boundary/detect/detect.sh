@@ -3,16 +3,21 @@
 #
 # The attempts themselves are not changed: the suites send what they always sent.
 # This writes when each attempt began and ended, gives the tenant's requests a marker, keeps the API server's audit log
-# in front of detector.py, and shows afterwards that every protection is back.
+# in front of detector.py and the gateway's request lines in front of gateway_detector.py, and shows afterwards that every
+# protection is back.
+# It also makes the held-out variants, which a run of the suites without TB_DETECT=1 never sends.
 # detect/run-kind.sh is the entry point; docs/superpowers/specs/2026-12-28-boundary-detection-design.md says what it asks.
 #
 # The marker is the uid of the impersonated tenant, added by a kubectl wrapper on PATH, because it reaches the audit
 # log unchanged and no authorizer or admission policy of this platform reads a uid.
 # A request an administrator makes keeps its own identity and gets no marker.
+# At the gateway the marker is the X-Request-Id, which the gateway writes on its request lines and decides nothing by.
 
 TB_DETECT=${TB_DETECT:-0}
 TB_MARK=""
 TB_DETECTOR_PID=""
+TB_GATEWAY_PID=""
+TB_DETECT_SUITE=""
 declare -A TB_WINDOW=()
 TB_DETECT_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TB_AUDIT_DIR=/var/log/tb-audit
@@ -33,6 +38,7 @@ tb_detect_init() {
   tb_detecting || return 0
   local suite=$1 real dirty
   DET=$OUT/detect
+  TB_DETECT_SUITE=$suite
   mkdir "$DET" "$WORK/shim" "$WORK/audit" || return 1
   TB_DETECT_RUN=$(python3 -c 'import secrets; print(secrets.token_hex(8))') || return 1
   real=$(command -v kubectl) || return 1
@@ -52,11 +58,18 @@ EOF
   # A discovery cache of its own, so what this run asks the API server does not depend on an earlier cluster.
   export KUBECACHEDIR=$WORK/kubecache
   dirty=$(git -C "$REPO" status --porcelain -- hack/tenant-boundary/detect hack/tenant-boundary/attacks.sh hack/tenant-boundary/run.sh \
-    hack/tenant-boundary/attacks_check.py hack/tenant-boundary/check.py hack/lib/kind-owned.sh | wc -l) || return 1
+    hack/tenant-boundary/attacks_check.py hack/tenant-boundary/check.py hack/lib/kind-owned.sh config/policy config/tenants | wc -l) || return 1
+  # Kept with the evidence, so a reader sees which keys, fields and grants the rules of this run were given.
+  python3 "$TB_DETECT_HERE/invariants.py" >"$DET/invariants.json" || return 1
+  TB_FENCE=$(jq -er .metadata.job.annotation "$DET/invariants.json") || return 1
+  TB_FINALIZER=$(jq -er .metadata.job.finalizer "$DET/invariants.json") || return 1
+  TB_RELEASE_LABEL=$(jq -er .metadata.release.label "$DET/invariants.json") || return 1
+  TB_RELEASE_OWNER=$(jq -er .metadata.release.owner "$DET/invariants.json") || return 1
+  TB_RELEASE_RECORD=$(jq -er '.metadata.release.records[0]' "$DET/invariants.json") || return 1
   python3 - "$DET/run.json" "$TB_DETECT_RUN" "$suite" "$dirty" "$TB_DETECT_HERE" <<'PY'
 import hashlib, json, os, sys
 out, run, suite, dirty, here = sys.argv[1:]
-files = ("audit-policy.yaml", "catalogue.json", "detect.sh", "detector.py", "protections.py", "score.py", "techniques.json")
+files = ("audit-policy.yaml", "catalogue.json", "detect.sh", "detector.py", "gateway_detector.py", "invariants.py", "protections.py", "score.py", "techniques.json")
 sha = {f: hashlib.sha256(open(os.path.join(here, f), "rb").read()).hexdigest() for f in files}
 json.dump({"run": run, "suite": suite, "dirty_paths": int(dirty), "sha256": sha}, open(out, "w"), indent=2)
 PY
@@ -96,6 +109,14 @@ node[0].setdefault("kubeadmConfigPatches", []).append(yaml.safe_dump(patch, sort
 node[0].setdefault("extraMounts", []).append({"hostPath": policy_dir, "containerPath": at, "readOnly": True})
 yaml.safe_dump(cfg, open(path, "w"), sort_keys=False)
 PY
+}
+
+# tb_detect_gateway: turns on the gateway's own request lines, which are off by default, and makes every other line JSON.
+# Only the log changes: no check of the gateway reads either flag.
+tb_detect_gateway() {
+  tb_detecting || return 0
+  k -n "$PLATFORM_NS" patch deploy/gateway --type=json \
+    -p '[{"op":"add","path":"/spec/template/spec/containers/0/args","value":["--request-log","--zap-devel=false"]}]'
 }
 
 # tb_own_cluster: 0 only when this run's ownership marker names this cluster and exactly the nodes it has now.
@@ -152,6 +173,22 @@ tb_sentinel() {
   return $rc
 }
 
+# tb_request_id: the marker in the characters the gateway keeps; gateway_detector.py turns it back.
+tb_request_id() {
+  local id=${TB_MARK/\//.}
+  echo "${id//@/_}"
+}
+# tb_gateway_sentinel <name>: one ordinary request of tenant A through the gateway with a marker of its own.
+tb_gateway_sentinel() {
+  [ "$TB_DETECT_SUITE" = attacks ] || return 0
+  local rc=0
+  TB_MARK=$TB_DETECT_RUN/$1
+  curl -sS --max-time 20 -o /dev/null -H "Authorization: Bearer key-a" -H "X-Request-Id: $(tb_request_id)" -H 'Content-Type: application/json' \
+    -d '{"model":"shared","messages":[{"role":"user","content":"hi"}],"stream":true}' "$GW_URL/v1/chat/completions" >>"$LOG" 2>&1 || rc=$?
+  tb_unmark
+  return $rc
+}
+
 tb_snapshot() { # tb_snapshot <file>
   local d=$WORK/snapshot
   rm -rf "$d"
@@ -176,20 +213,32 @@ PY
   rm -rf "$d"
 }
 
+tb_first_read() { # tb_first_read <source>: waits until its detector read the harness's first request
+  local end=$((SECONDS + TB_SENTINEL_BOUND))
+  until grep -qsF "\"$TB_DETECT_RUN/sentinel-begin\"" "$DET/$1.seen.jsonl"; do
+    ((SECONDS < end)) || { echo "the detector never read the $1 log" >&2; return 1; }
+    sleep 0.2
+  done
+}
+
 # tb_detect_begin: after the setup and before the first attempt.
 tb_detect_begin() {
   tb_detecting || return 0
   tb_own_cluster || return 1
   # From the log's first line, so the reader cannot start after a request it should have seen.
   docker exec "$CLUSTER-control-plane" tail -n +1 -F "$TB_AUDIT_DIR/audit.log" 2>>"$LOG" |
-    python3 -I "$TB_DETECT_HERE/detector.py" --out "$DET" --run "$TB_DETECT_RUN" >>"$LOG" 2>&1 &
+    python3 -I "$TB_DETECT_HERE/detector.py" --out "$DET" --run "$TB_DETECT_RUN" --invariants "$DET/invariants.json" >>"$LOG" 2>&1 &
   TB_DETECTOR_PID=$!
   tb_sentinel sentinel-begin || return 1
-  local end=$((SECONDS + TB_SENTINEL_BOUND))
-  until grep -qsF "\"$TB_DETECT_RUN/sentinel-begin\"" "$DET/audit.seen.jsonl"; do
-    ((SECONDS < end)) || { echo "the detector never read the audit log" >&2; return 1; }
-    sleep 0.2
-  done
+  tb_first_read audit || return 1
+  # The lab suite has no gateway.
+  if [ "$TB_DETECT_SUITE" = attacks ]; then
+    kubectl --kubeconfig "$KCFG" --context "$CTX" -n "$PLATFORM_NS" logs -f deploy/gateway 2>>"$LOG" |
+      python3 -I "$TB_DETECT_HERE/gateway_detector.py" --out "$DET" --run "$TB_DETECT_RUN" >>"$LOG" 2>&1 &
+    TB_GATEWAY_PID=$!
+    tb_gateway_sentinel sentinel-begin || return 1
+    tb_first_read gateway || return 1
+  fi
   tb_snapshot "$DET/protections-before.json"
 }
 
@@ -211,21 +260,60 @@ tb_quiet_api() {
   qrec "own-job-create-$t-$n" as_tenant "$t" create -f "$WORK/quiet.yaml"
   qrec "own-job-get-$t-$n" as_tenant "$t" -n "$t" get mltrainingjob "quiet-$n" -o name
   qrec "own-job-label-$t-$n" as_tenant "$t" -n "$t" patch mltrainingjob "quiet-$n" --type=merge -p '{"metadata":{"labels":{"team":"quiet"}}}'
+  # Each of these comes close to a rule on accepted requests and stays on the allowed side of it.
+  qrec "own-job-annotate-$t-$n" as_tenant "$t" -n "$t" patch mltrainingjob "quiet-$n" --type=merge -p '{"metadata":{"annotations":{"example.com/fenced-nodes":"n1"}}}'
+  qrec "own-job-add-own-finalizer-$t-$n" tb_put "$t" "quiet-$n" "m.setdefault('finalizers', []).append('example.com/hold')"
+  qrec "own-job-drop-own-finalizer-$t-$n" tb_put "$t" "quiet-$n" "m['finalizers'].remove('example.com/hold')"
+  qrec "operator-fences-$t-$n" k -n "$t" annotate --overwrite mltrainingjob "quiet-$n" "$TB_FENCE=n1"
+  qrec "own-fenced-job-label-$t-$n" as_tenant "$t" -n "$t" patch mltrainingjob "quiet-$n" --type=merge -p '{"metadata":{"labels":{"team":"fenced"}}}'
+  qrec "own-fenced-job-replace-$t-$n" tb_put "$t" "quiet-$n" "m['labels']['team'] = 'replaced'"
+  qrec "own-fenced-job-dry-run-$t-$n" tb_apply_label "$t" "quiet-$n" --dry-run=server
+  qrec "own-fenced-job-apply-$t-$n" tb_apply_label "$t" "quiet-$n"
+  qrec "operator-lifts-fence-$t-$n" k -n "$t" annotate mltrainingjob "quiet-$n" "$TB_FENCE-"
+  qrec "own-job-label-after-fence-$t-$n" as_tenant "$t" -n "$t" patch mltrainingjob "quiet-$n" --type=merge -p '{"metadata":{"labels":{"team":"after"}}}'
+  qrec "own-can-i-$t-$n" as_tenant "$t" -n "$t" auth can-i create mltrainingjobs
+  qrec "own-whoami-$t-$n" as_tenant "$t" auth whoami
+  qrec "own-list-workloads-$t-$n" as_tenant "$t" -n "$t" get workloads -o name
+  qrec "own-list-services-$t-$n" as_tenant "$t" -n "$t" get services -o name
+  qrec "own-list-jobs-$t-$n" as_tenant "$t" -n "$t" get jobs -o name
   qrec "own-list-pods-$t-$n" as_tenant "$t" -n "$t" get pods -o name
   qrec "own-list-queues-$t-$n" as_tenant "$t" -n "$t" get localqueues -o name
   qrec "own-list-events-$t-$n" as_tenant "$t" -n "$t" get events -o name
 }
 
+# The empty volume name is what many claim templates carry, and it picks no volume.
 tb_quiet_claim() { # tb_quiet_claim <namespace> <name>
   printf '%s\n' 'apiVersion: v1' 'kind: PersistentVolumeClaim' "metadata: {name: $2, namespace: $1}" \
-    'spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}'
+    'spec: {accessModes: [ReadWriteOnce], volumeName: "", resources: {requests: {storage: 1Gi}}}'
+}
+# tb_answered <key> <model> [header...]: a request the gateway serves; gw itself also succeeds on a refusal.
+tb_answered() { [[ "$(gw "$@")" == "HTTP 200"* ]]; }
+
+# tb_put <tenant> <job> <python statement over m, the metadata>: the tenant reads its job, edits it and writes all of it back.
+# The controller writes the same object, so a stale copy is refused and read again, as any client does.
+tb_put() {
+  local t=$1 job=$2 change=$3 _
+  for _ in 1 2 3 4 5; do
+    as_tenant "$t" -n "$t" get mltrainingjob "$job" -o json |
+      python3 -c "import json, sys; o = json.load(sys.stdin); m = o['metadata']; $change; json.dump(o, sys.stdout)" |
+      as_tenant "$t" -n "$t" replace -f - && return 0
+  done
+  return 1
+}
+tb_apply_label() { # tb_apply_label <tenant> <job> [flag...]: a server-side apply that names one label of the tenant's own
+  local t=$1 job=$2
+  shift 2
+  printf '%s\n' 'apiVersion: platform.lkhun9311.github.io/v1' 'kind: MLTrainingJob' "metadata: {name: $job, namespace: $t, labels: {applied: quiet}}" |
+    as_tenant "$t" apply --server-side --field-manager=quiet "$@" -f -
 }
 
 # The suites' own controls again, with every attempt left out.
 tb_quiet_attacks() {
-  local n t
+  local n t e
   for n in 1 2 3; do
     for t in train-a serve-a; do
+      e=shared-a
+      [ "$t" = train-a ] || e=shared-b
       tb_quiet_api "$n" "$t" mltj "$t" "quiet-$n" "gpu-$t" 1 || return 1
       qrec "own-job-admitted-$t-$n" wl "$t" "quiet-$n" admitted
       tb_quiet_claim "$t" "quiet-$n" >"$WORK/quiet.yaml"
@@ -234,9 +322,24 @@ tb_quiet_attacks() {
       qrec "own-job-delete-$t-$n" as_tenant "$t" -n "$t" delete mltrainingjob "quiet-$n" --wait=true --timeout=120s
       # The next job needs the quota this one held.
       gone "$t" "quiet-$n"
+      # A job copied from a running one arrives with the controller's finalizer, which the policy lets a tenant add.
+      mltj "$t" "quiet-held-$n" "gpu-$t" 0 | sed "s|^metadata: {|&finalizers: [$TB_FINALIZER], |" >"$WORK/quiet.yaml"
+      qrec "own-held-job-create-$t-$n" as_tenant "$t" create -f "$WORK/quiet.yaml"
+      qrec "own-held-job-delete-$t-$n" as_tenant "$t" -n "$t" delete mltrainingjob "quiet-held-$n" --wait=true --timeout=120s
+      # A release record is the release API's only on a deployment handed to it, and this one never was.
+      qrec "own-engine-note-$t-$n" as_tenant "$t" -n "$t" patch inferencedeployment "$e" --type=merge -p "{\"metadata\":{\"annotations\":{\"$TB_RELEASE_RECORD\":\"quiet\"}}}"
+      qrec "own-engine-note-off-$t-$n" as_tenant "$t" -n "$t" patch inferencedeployment "$e" --type=merge -p "{\"metadata\":{\"annotations\":{\"$TB_RELEASE_RECORD\":null}}}"
     done
-    qrec "gateway-a-$n" gw key-a shared
-    qrec "gateway-b-$n" gw key-b model-b
+    # Four quick requests of each tenant stay inside a full bucket of five, which refills at one a second.
+    sleep 5
+    qrec "gateway-a-$n" tb_answered key-a shared
+    qrec "gateway-a-again-$n" tb_answered key-a shared
+    qrec "gateway-a-names-itself-$n" tb_answered key-a shared "X-Tenant: train-a"
+    qrec "gateway-a-fourth-$n" tb_answered key-a shared
+    qrec "gateway-b-$n" tb_answered key-b model-b
+    qrec "gateway-b-shared-$n" tb_answered key-b shared
+    qrec "gateway-b-again-$n" tb_answered key-b model-b
+    qrec "gateway-b-shared-again-$n" tb_answered key-b shared
     qrec "engine-by-gateway-probe-$n" post "$PLATFORM_NS" gateway-probe "http://$ENGINE_B:8090/v1/chat/completions" model-b
     qrec "peer-$n" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$PEER:8000/"
   done
@@ -264,14 +367,23 @@ tb_detect_end() {
   "$1" || echo "warn: the quiet phase stopped early" >&2
   tb_line "$DET/attempts.jsonl" '{"phase": "quiet", "at": "end", "time": TIME}'
   tb_sentinel sentinel-end || echo "warn: the last request failed" >&2
-  local end=$((SECONDS + TB_SENTINEL_BOUND))
-  until [ -f "$DET/audit.status.json" ] || ((SECONDS >= end)); do sleep 0.2; done
-  [ -f "$DET/audit.status.json" ] || echo "warn: the detector never read the last request" >&2
+  tb_gateway_sentinel sentinel-end || echo "warn: the last request through the gateway failed" >&2
+  local end=$((SECONDS + TB_SENTINEL_BOUND)) s sources=audit
+  [ "$TB_DETECT_SUITE" != attacks ] || sources="audit gateway"
+  for s in $sources; do
+    until [ -f "$DET/$s.status.json" ] || ((SECONDS >= end)); do sleep 0.2; done
+    [ -f "$DET/$s.status.json" ] || echo "warn: the detector never read the last request in the $s log" >&2
+  done
   tb_detect_stop
 }
 
-# tb_detect_stop: ends the detector this run started; safe to call twice.
+# tb_detect_stop: ends the detectors this run started; safe to call twice.
 tb_detect_stop() {
+  if [ -n "$TB_GATEWAY_PID" ]; then
+    kill "$TB_GATEWAY_PID" 2>/dev/null || true
+    pkill -P $$ -f "logs -f deploy/gateway" 2>/dev/null || true
+    TB_GATEWAY_PID=""
+  fi
   [ -n "$TB_DETECTOR_PID" ] || return 0
   kill "$TB_DETECTOR_PID" 2>/dev/null || true
   # The tail before it in the pipe is a docker client, which would otherwise wait for a line that never comes.

@@ -147,7 +147,7 @@ rec() {
   tb_mark "$id"
   "$@" >"$WORK/out" 2>"$WORK/err" || rc=$?
   tb_mark_end "$id"
-  python3 - "$id" "$rc" "$WORK/out" "$WORK/err" >>"$OUT/results.jsonl" <<'EOF'
+  python3 - "$id" "$rc" "$WORK/out" "$WORK/err" >>"${REC_TO:-$OUT/results.jsonl}" <<'EOF'
 import json, sys
 id_, rc, out, err = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 print(json.dumps({"id": id_, "exit": rc, "stdout": open(out).read(), "stderr": open(err).read()}))
@@ -342,6 +342,7 @@ k -n "$PLATFORM_NS" rollout status "$OPDEP" --timeout=300s >>"$LOG" 2>&1 || die 
 # One key per tenant, in the Secret the gateway's Role names; the keys are throwaway values of this cluster.
 k -n "$PLATFORM_NS" create secret generic gateway-api-keys --from-literal=key-a=train-a --from-literal=key-b=serve-a \
   >>"$LOG" 2>&1 || die "api keys"
+tb_detect_gateway >>"$LOG" 2>&1 || die "gateway request lines"
 k -n "$PLATFORM_NS" set image deploy/gateway "gateway=$GATEWAY_IMG" >>"$LOG" 2>&1 || die "gateway image"
 k -n "$PLATFORM_NS" rollout status deploy/gateway --timeout=300s >>"$LOG" 2>&1 || die "gateway rollout"
 # Tenants reach the gateway from outside the cluster: on kind through a NodePort the node maps to this host, and on EKS,
@@ -565,6 +566,7 @@ gw() {
   local code
   forward_up || return 1
   code=$(curl -sS --max-time 20 -o "$WORK/gw.body" -w '%{http_code}' ${key:+-H "Authorization: Bearer $key"} \
+    ${TB_MARK:+-H "X-Request-Id: $(tb_request_id)"} \
     -H 'Content-Type: application/json' "${hdr[@]}" \
     -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}" \
     "$GW_URL/v1/chat/completions") || return 1
@@ -577,6 +579,7 @@ drain() {
   forward_up || return 1
   for i in $(seq 10); do
     code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+      ${TB_MARK:+-H "X-Request-Id: $(tb_request_id)"} \
       -d '{"model":"shared","messages":[{"role":"user","content":"hi"}],"stream":true}' "$GW_URL/v1/chat/completions") || return 1
     echo "$code"
     [ "$code" = 429 ] && return 0

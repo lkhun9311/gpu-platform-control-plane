@@ -31,7 +31,7 @@ esac
 [ "${TB_PLATFORM:-kind}" = kind ] || refuse "this builds its own kind cluster, not TB_PLATFORM=$TB_PLATFORM"
 # A kept cluster would leave a run whose end nobody checks, and STOP_AFTER would leave one without an attempt.
 [ "${KEEP:-0}" = 0 ] && [ -z "${STOP_AFTER:-}" ] || refuse "KEEP and STOP_AFTER belong to the suites, not to a detection run"
-for tool in kind docker kubectl python3; do command -v "$tool" >/dev/null || refuse "missing $tool"; done
+for tool in kind docker kubectl python3 jq; do command -v "$tool" >/dev/null || refuse "missing $tool"; done
 [ ! -e "$OUT" ] || [ -z "$(ls -A "$OUT")" ] || refuse "$OUT is not empty"
 listed=$(kind get clusters 2>&1) || refuse "could not list the kind clusters: ${listed:0:200}"
 grep -qxF "$CLUSTER" <<<"$listed" && refuse "a kind cluster named $CLUSTER already exists and this run did not create it"

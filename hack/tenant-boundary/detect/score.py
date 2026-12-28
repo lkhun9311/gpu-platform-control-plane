@@ -197,6 +197,10 @@ def cut(status, run_id, alerts, seen):
     for what, rows, said in (("alert", alerts, status.get("alerts")), ("request", seen, status.get("tenant_requests"))):
         if len(rows) != said:
             return f"it holds {len(rows)} {what}(s) and its report counts {said}"
+    # The source itself says what it could not show; a run's log starts with its cluster, so there an unknown object is lost evidence.
+    for field, what in (("unjudged", "request(s) in it could not be compared with what was there before"), ("withheld", "line(s) were left out by the gateway")):
+        if status.get(field):
+            return f"{status[field]} {what}"
     return ""
 
 
@@ -204,12 +208,14 @@ def inside(record, window):
     return window["start"] <= epoch(record["event_time"]) <= window["end"]
 
 
-def detected(attempt, rid, window, source):
-    """{state, seconds, rule, why, registered} for one record.
+def detected(attempt, window, source, through=False):
+    """{state, seconds, rule, why, registered} for one record; through says that nothing refused it.
 
     registered marks a NO RESULT the registration already names: the source is not collected yet, or the request can carry no marker.
     """
     d = attempt["detection"]
+    # A refusal and an accepted request leave different evidence, so each has the rule that should name it.
+    expected = d["accepted_rule"] if through and d.get("accepted_rule") else d["rule"]
 
     def none(why, registered=False):
         return {"state": NO_RESULT, "seconds": None, "rule": None, "why": why, "registered": registered}
@@ -226,7 +232,8 @@ def detected(attempt, rid, window, source):
         if seconds < 0:
             return none("the alert is older than the attempt, so the clocks disagree")
         if seconds <= d["deadline_s"]:
-            why = f"{first['rule']}" + ("" if first["rule"] == d["rule"] else f", where the catalogue expects {d['rule']}")
+            named = list(dict.fromkeys(a["rule"] for a in hits))
+            why = ", ".join(named) + ("" if expected in named else f", where the catalogue expects {expected}")
             return {"state": "detected", "seconds": seconds, "rule": first["rule"], "why": why, "registered": False}
     if source["cut"]:
         return none(f"the {d['source']} evidence is not whole: {source['cut']}")
@@ -244,13 +251,13 @@ def detected(attempt, rid, window, source):
             "why": "the request is in the log and no rule raised an alert"}
 
 
-def false_alarms(source, entries, quiet):
-    """The alerts raised while only ordinary work ran, or NO RESULT."""
+def false_alarms(name, source, entries, quiet):
+    """The alerts of one source raised while only ordinary work ran, or NO RESULT."""
     def none(why):
         return {"state": NO_RESULT, "why": why}
 
     if source is None or source["cut"]:
-        return none("the audit evidence is not whole: " + (source["cut"] if source else "none was collected"))
+        return none(f"the {name} evidence is not whole: " + (source["cut"] if source else "none was collected"))
     marks = [(e["at"], e["time"]) for e in entries if e.get("phase") == "quiet"]
     if [at for at, _ in marks] != ["start", "end"]:
         return none("the run has no single quiet phase")
@@ -339,19 +346,22 @@ def score(run_dir):
             if src["cut"]:
                 problems.append(f"{name}: {src['cut']}")
         sources[name] = src
-    if sources["audit"] is None:
-        problems.append("audit: the run collected no audit evidence")
+    # The lab suite has no gateway, and no suite collects network flows.
+    collected = ("audit", "gateway") if suite == "attacks" else ("audit",)
+    for name in collected:
+        if sources[name] is None:
+            problems.append(f"{name}: the run collected no {name} evidence")
 
     results = lab_results(records, run) if suite == "lab" else attack_results(records)
     rows = []
     for rid, a, phase in planned(suite, attempts):
         state, why = refused(rid, suite, records, results)
-        found = detected(a, rid, spans.get(rid), sources[a["detection"]["source"]])
+        found = detected(a, spans.get(rid), sources[a["detection"]["source"]], state == "not refused")
         rows.append({"id": rid, "phase": phase, "technique": a["technique"], "source": a["detection"]["source"],
                      "refused": state, "refused_why": why, "detected": found["state"], "seconds": found["seconds"],
                      "rule": found["rule"], "detected_why": found["why"], "registered_gap": found["registered"]})
 
-    alarms = false_alarms(sources["audit"], entries, quiet)
+    alarms = {name: false_alarms(name, sources[name], entries, quiet) for name in collected}
     tried = {r["id"] for r in rows}
     markers = {w["marker"]: rid for rid, w in spans.items()}
     on_controls, loose = [], []
@@ -371,7 +381,7 @@ def score(run_dir):
                          "share_of_judged": round(hit / (hit + miss), 3) if hit + miss else None}
     gaps = [r["id"] for r in rows if r["refused"] == NO_RESULT or (r["detected"] == NO_RESULT and not r["registered_gap"])]
     through = [r["id"] for r in rows if r["phase"] != "removed" and r["refused"] == "not refused"]
-    if problems or gaps or alarms["state"] == NO_RESULT:
+    if problems or gaps or any(a["state"] == NO_RESULT for a in alarms.values()):
         verdict = NO_RESULT
     else:
         verdict = "GOT THROUGH" if through else "ALL REFUSED"
@@ -393,7 +403,7 @@ def untried_table():
 def catalogue_table():
     return table(("Suite", "Attempt", "Technique", "What", "Held already", "Refused by", "Seen in", "Rule", "Deadline", "Protection", "Shown necessary by"), [
         (a["suite"], a["id"], a["technique"] or "none listed", a["what"], a["holds"], a["refusal"], a["detection"]["source"],
-         a["detection"]["rule"] or "none", f"{a['detection']['deadline_s']} s", a["protection"], a["removal"] or "not shown") for a in catalogue()])
+         a["detection"]["rule"] or "none", f"{a['detection']['deadline_s']}s", a["protection"], a["removal"] or "not shown") for a in catalogue()])
 
 
 def report(out):
@@ -409,10 +419,10 @@ def report(out):
             for p, s in out["shares"].items()])
         lines += ["", "## Missed", ""]
         lines += [f"- {r['id']}: {r['detected_why']}" for r in out["rows"] if r["detected"] == "missed"] or ["None."]
-        fa = out["false_alarms"]
         lines += ["", "## False alarms", ""]
-        lines += [f"NO RESULT: {fa['why']}" if fa["state"] == NO_RESULT else
-                  f"{fa['alarms']} in {fa['tenant_requests']} tenant requests over {fa['seconds']} s without an attempt: {fa['by_rule'] or 'none'}"]
+        lines += [f"- {name}: NO RESULT: {fa['why']}" if fa["state"] == NO_RESULT else
+                  f"- {name}: {fa['alarms']} in {fa['tenant_requests']} tenant requests over {fa['seconds']}s without an attempt: {fa['by_rule'] or 'none'}"
+                  for name, fa in out["false_alarms"].items()]
     return "\n".join(lines + ["", "## Techniques without an attempt", ""] + untried_table()) + "\n"
 
 
