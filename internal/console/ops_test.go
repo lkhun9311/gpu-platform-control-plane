@@ -978,3 +978,48 @@ func TestAnEvidenceSourceMustBeSafeToAsk(t *testing.T) {
 		}
 	}
 }
+
+// TestAFailedReadIsLoggedWithoutItsQuestion holds that a search text, which can be anybody's, is not kept in the server's log.
+//
+// Mutation that turns it red: log the whole error in explainRead.
+func TestAFailedReadIsLoggedWithoutItsQuestion(t *testing.T) {
+	out := capturedLog(t)
+	r, e := opsRig(t, nil)
+	e.Close()
+	if a := get[logsAnswer](r, opsLogs+"?q="+planted); a.Source.State != incident.Missing {
+		t.Fatalf("the source is %+v", a.Source)
+	}
+	if !strings.Contains(out.String(), "an operations source failed") || strings.Contains(out.String(), planted) {
+		t.Errorf("the log says %s", out)
+	}
+}
+
+// TestAnEndlessAnswerIsNotReadToItsEnd holds the bound on what one source can make the server read.
+//
+// Mutations that turn it red: read the body without a limit; take a cut answer of Prometheus for a whole one.
+func TestAnEndlessAnswerIsNotReadToItsEnd(t *testing.T) {
+	r, e := opsRig(t, nil)
+	sent := make(chan int, 1)
+	e.answers["/api/v1/rules"] = func(w http.ResponseWriter, _ *http.Request) {
+		block, n := bytes.Repeat([]byte(" "), 1<<20), 0
+		for n < 64<<20 {
+			wrote, err := w.Write(block)
+			n += wrote
+			if err != nil {
+				break
+			}
+		}
+		sent <- n
+	}
+	a := get[alarmsAnswer](r, opsAlarms)
+	if a.Source.State != incident.Missing || !strings.Contains(a.Source.Detail, "larger than") {
+		t.Errorf("an answer that is too large is told as %+v", a.Source)
+	}
+	if n := <-sent; n >= 64<<20 {
+		t.Errorf("all %d bytes were read", n)
+	}
+	e.answers["/api/v1/rules"] = says(`{"status":"error","data":{"groups":[]}}`)
+	if a := get[alarmsAnswer](r, opsAlarms); a.Source.State != incident.Missing {
+		t.Errorf("an answer Prometheus calls an error is told as %+v", a.Source)
+	}
+}
