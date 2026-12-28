@@ -432,19 +432,22 @@ print(best[1])' "$w/load.jsonl" "$at") || return 1
   k -n "$CNS" exec client -- tar -C "$w" -cf - . | tar -C "$d" -xf - || return 1
   gzip -9 <"$d/stored.jsonl" >"$d/stored.jsonl.gz"
   prom_ip=$(k -n "$CNS" get pod prometheus -o jsonpath='{.status.podIP}')
-  : >"$d/alerts.parts"
+  : >"$d/samples.parts"
+  # A range query repeats the last sample for five minutes, so a scrape that stopped would not show.
+  # A range selector gives the samples themselves, each with the time it was taken.
   local q
   for q in 'alerts=ALERTS{alertstate="firing"}' 'written=gpuaas_gateway_request_log_lines_total' 'newest=gpuaas_log_check_newest_line_timestamp_seconds' 'missing=gpuaas_log_check_lines_missing'; do
     k -n "$CNS" exec -i client -- python3 -c '
 import json, sys, urllib.parse, urllib.request
 name, _, q = sys.argv[1].partition("=")
-url = f"http://{sys.argv[2]}:9090/api/v1/query_range?" + urllib.parse.urlencode({"query": q, "start": sys.argv[3], "end": sys.argv[4], "step": 15})
-print(json.dumps({name: json.load(urllib.request.urlopen(url, timeout=20))}))' "$q" "$prom_ip" "$begin" "$end" >>"$d/alerts.parts" 2>>"$LOG" || return 1
+begin, end = float(sys.argv[3]), float(sys.argv[4])
+url = f"http://{sys.argv[2]}:9090/api/v1/query?" + urllib.parse.urlencode({"query": f"{q}[{int(end - begin) + 1}s]", "time": end})
+print(json.dumps({name: json.load(urllib.request.urlopen(url, timeout=20))}))' "$q" "$prom_ip" "$begin" "$end" >>"$d/samples.parts" 2>>"$LOG" || return 1
   done
-  jq -s add "$d/alerts.parts" >"$d/alerts.json" && rm "$d/alerts.parts" || return 1
+  jq -s add "$d/samples.parts" >"$d/samples.json" && rm "$d/samples.parts" || return 1
   jq -n --arg cell "$name" --argjson rep "$rep" --arg prefix "$prefix" --arg pod "$pod" --argjson begin "$begin" --argjson fault "$at" --argjson restored "$restored" --argjson end "$end" \
-    --argjson rotations "$(grep -cE '^0\.log\.[0-9]{8}-[0-9]{6}' <(sed 's/\.gz$//' "$d/files.txt" | sort -u))" --argjson restarts "$((${after_kill:-$before} - before))" \
-    '{cell: $cell, rep: $rep, prefix: $prefix, pod: $pod, begin: $begin, fault: $fault, restored: $restored, end: $end, rotations: $rotations, collector_restarts: $restarts}' >"$d/meta.json"
+    --argjson rotated "$(sed -nE 's/^0\.log\.([0-9]{8}-[0-9]{6})(\.gz)?$/\1/p' "$d/files.txt" | sort -u | jq -R . | jq -sc .)" --argjson restarts "$((${after_kill:-$before} - before))" \
+    '{cell: $cell, rep: $rep, prefix: $prefix, pod: $pod, begin: $begin, fault: $fault, restored: $restored, end: $end, rotated: $rotated, collector_restarts: $restarts}' >"$d/meta.json"
 }
 
 BEFORE=$(store_size)

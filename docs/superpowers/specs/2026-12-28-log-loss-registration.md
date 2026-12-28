@@ -3,7 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
-Two predictions and seven rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
+Two predictions and nine rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -73,7 +73,7 @@ A cell is no result, and never a zero, when:
 - the usage ledger lacks a row for an answered request, or over 1% of the requests have neither an answer nor a row;
 - in `node`, whose ledger is lost with it, the ledger was last read over 5 s before the kill, lacks a row for a request that was answered 1 s or more before that reading, or over 1% of the requests sent before the kill have neither;
 - the store holds a line of a request that the client did not send;
-- the fault did not happen: the store answered or lines arrived during it, the collector did not restart, the gateway went on after its node was lost, or the file was rotated too seldom;
+- the fault did not happen: the store answered or lines arrived during it, the collector did not restart, the gateway went on after its node was lost, or the file was rotated under twice while the collector was gone, or under load in `rotate`;
 - the store was not asked for over 15 s after the fault, or never caught up;
 - Prometheus did not read that gateway's series from the cell's first minute to the end with at most one scrape missing in a row, because an alert nobody evaluated is not a quiet one.
 
@@ -121,7 +121,7 @@ So two things are known now and are not what the study will show:
 - **What a lost node costs in its last second is not measured.**
   Those requests are counted as unsettled.
 
-Later reviews found four more rules that could let something pass, and they were changed before a registered run as well.
+Later reviews found six more rules that could let something pass, and they were changed before a registered run as well.
 
 | First written | What it could hide | Now |
 |---|---|---|
@@ -129,3 +129,5 @@ Later reviews found four more rules that could let something pass, and they were
 | The fault ends when Kubernetes reports the store or the collector ready again | Lines that arrive before that report counted against the fault, and the catch-up time could come out near zero | The fault ends when the runner begins to take it away |
 | `node` is judged on the requests that are proven, however few they are | A ledger that was not copied, or many requests without an answer, would leave only a few proven lines to judge | `node` has the ledger and the 1% rule too, up to the ledger's last reading before the kill |
 | One sample of each of the gateway's series in a cell is enough to believe that no alert fired | Prometheus may have lost the gateway before the fault, and then its silence says nothing | The series are there from the first minute to the end, or to the gateway's own end, with at most one scrape missing in a row |
+| Prometheus is asked for the value every 15 s | It repeats the last sample for five minutes, so a gateway it had lost still seemed to be read | It is asked for the samples themselves with the times they were taken |
+| Every rotation in the cell counts for `rotate-stopped` | The file may have been rotated only while the collector was there | Only a rotation while the collector was gone counts |

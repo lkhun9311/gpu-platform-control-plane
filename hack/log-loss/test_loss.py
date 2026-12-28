@@ -28,13 +28,18 @@ def iso(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f000Z")
 
 
+def stamp(t):
+    """The time as the kubelet puts it in the name of a rotated log file."""
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
 class Cell:
     """A record in which every prediction of its cell holds."""
 
     def __init__(self, name):
         self.name, c = name, CELLS[name]
         self.cell = c
-        self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotations": c.get("rotations", 0), "collector_restarts": int(c["fault"] == "collector-kill")}
+        self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotated": [stamp(FAULT + 20), stamp(FAULT + 90)] if "rotations" in c else [], "collector_restarts": int(c["fault"] == "collector-kill")}
         self.load, self.ledger, self.stored, n = {}, {}, [], 0
         stop = FAULT if c["fault"] == "node" else T0 + 270
         for t in TENANTS:
@@ -86,12 +91,12 @@ class Cell:
     def write(self, d):
         alerts = [{"metric": {"alertname": a, **({} if a == "GatewayLogNotChecked" else {"pod": POD})}, "values": [[END, "1"]]} for a in self.alerts]
         # The gateway's own series ends with it, and the check's go on.
-        gone = FAULT if self.name == "node" else END if self.cell["fault"] else T0 + 270
+        gone = FAULT if self.name == "node" else T0 + 270 if self.name == "healthy" else END
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
                    for k, to in (("written", gone), ("newest", END), ("missing", END))}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
-            "meta.json": self.meta, "alerts.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
+            "meta.json": self.meta, "samples.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
             "load.jsonl": [r for v in self.load.values() for r in ({k: v[k] for k in ("id", "tenant", "sent")}, {k: x for k, x in v.items() if k != "sent"})],
             "ledger.jsonl": [*self.ledger.values(), *self.pulls], "stored.jsonl": self.stored, "watch.jsonl": self.watch(),
         }
@@ -214,7 +219,7 @@ class Refuted(unittest.TestCase):
             for a in prom["alerts"]["data"]["result"]:
                 a["metric"]["pod"] = "gateway-0"
             return prom
-        c.edit["alerts.json"] = other
+        c.edit["samples.json"] = other
         self.refuted(c, "no alert")
         c = Cell("collector-kill")
         c.lose(lambda t: FAULT < t < FAULT + 1)
@@ -346,7 +351,7 @@ class Refuses(unittest.TestCase):
         self.no_result(c, "22 of 242 requests")
 
     def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
-        for name in ("store", "healthy", "node"):
+        for name in ("store", "healthy", "node", "rotate", "flood"):
             for series in ("written", "newest", "missing"):
                 for lo, hi in ((0, 70), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
                     if series == "written" and (name == "node" or name == "healthy" and lo > 270):
@@ -391,8 +396,18 @@ class Refuses(unittest.TestCase):
         self.no_result(c, "went on after")
         for name in ("rotate", "rotate-stopped"):
             c = Cell(name)
-            c.meta["rotations"] = 1
+            c.meta["rotated"] = [stamp(FAULT + 20)]
             self.no_result(c, "was rotated 1 times")
+        # Before the collector goes and after it is back, a rotation costs nothing.
+        for t in (FAULT - 5, FAULT - 0.5, RESTORED, RESTORED + 5):
+            c = Cell("rotate-stopped")
+            c.meta["rotated"] = [stamp(FAULT + 20), stamp(t)]
+            self.no_result(c, "was rotated 1 times")
+        c = Cell("rotate")
+        c.meta["rotated"] = [stamp(T0 + 5), stamp(T0 + 265)]
+        self.assertEqual(c.score()["rotations"], 2)
+        c.meta["rotated"][1] = stamp(T0 + 280)
+        self.no_result(c, "was rotated 1 times")
 
     def test_the_catch_up(self):
         c = Cell("store")
@@ -415,10 +430,10 @@ class Refuses(unittest.TestCase):
             def drop(prom, name=name):
                 prom[name]["data"]["result"] = []
                 return prom
-            c.edit["alerts.json"] = drop
+            c.edit["samples.json"] = drop
             self.no_result(c, "its silence says nothing")
         c = Cell("healthy")
-        c.edit["alerts.json"] = lambda p: {**p, "alerts": {"status": "error"}}
+        c.edit["samples.json"] = lambda p: {**p, "alerts": {"status": "error"}}
         self.no_result(c, "did not answer about alerts")
 
     def test_a_report_that_failed(self):

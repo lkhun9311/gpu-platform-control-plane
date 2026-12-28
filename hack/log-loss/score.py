@@ -31,6 +31,8 @@ READ_S = 5
 WATCH_GAP_S = 15
 # Prometheus scrapes every 15 s, so one scrape may fail; a new Pod is found within the first minute.
 SCRAPE_GAP_S, FOUND_S = 31, 60
+# How long every cell is under load.
+LOAD_S = BEFORE_S + FAULT_S + AFTER_S
 
 
 class NoResult(Exception):
@@ -75,7 +77,7 @@ def requests(d, meta, cell):
     refused = [r for r in out.values() if r["status"] not in (None, 200)]
     if refused:
         raise NoResult(f"{len(refused)} requests were refused, the first with {refused[0]['status']}, and refused ones do not always have lines")
-    until = meta["fault"] if cell["fault"] == "node" else meta["begin"] + BEFORE_S + FAULT_S + AFTER_S
+    until = meta["fault"] if cell["fault"] == "node" else meta["begin"] + LOAD_S
     for tenant in TENANTS:
         n = sum(r["tenant"] == tenant and r["sent"] < until for r in out.values())
         owed = cell["rate"] * (until - meta["begin"])
@@ -153,8 +155,17 @@ def happened(d, meta, cell, lines, watch):
         raise NoResult("the collector was not killed")
     if kind == "node" and any(seconds(r["_time"]) > fault + EDGE_S for r in lines):
         raise NoResult("the gateway went on after its node was lost")
-    if "rotations" in cell and meta["rotations"] < cell["rotations"]:
-        raise NoResult(f"the log was rotated {meta['rotations']} times, and {cell['rotations']} are needed")
+    # A rotation counts only while it can cost a line: with the collector away, or under load where nothing fails.
+    if "rotations" in cell and (n := len(rotations(meta, cell))) < cell["rotations"]:
+        raise NoResult(f"the log was rotated {n} times, and {cell['rotations']} are needed")
+
+
+def rotations(meta, cell):
+    """The times the log was rotated during the fault, or during the load where there is none.
+    The kubelet puts the second in the file's name, and a second that is only partly inside does not count."""
+    since, until = (meta["fault"], meta["restored"]) if cell["fault"] else (meta["begin"], meta["begin"] + LOAD_S)
+    at = [datetime.datetime.strptime(t, "%Y%m%d-%H%M%S").replace(tzinfo=datetime.UTC).timestamp() for t in meta["rotated"]]
+    return [t for t in at if since <= t and t + 1 <= until]
 
 
 def catch_up(meta, lines, watch):
@@ -183,7 +194,7 @@ def catch_up(meta, lines, watch):
 def told(d, meta, cell):
     """What an operator was told of this gateway: the alerts, the lines missing by number, and the report's words."""
     pod = meta["pod"]
-    prom = whole(os.path.join(d, "alerts.json"))
+    prom = whole(os.path.join(d, "samples.json"))
     series = {}
     for name, answer in prom.items():
         if answer.get("status") != "success":
@@ -194,7 +205,7 @@ def told(d, meta, cell):
     if not all(mine.values()):
         raise NoResult("Prometheus has no series of this gateway, so its silence says nothing")
     # Its own series end with the gateway: with its node, or when the healthy cell stops it in good order after the load.
-    gone = meta["fault"] if cell["fault"] == "node" else meta["begin"] + BEFORE_S + FAULT_S + AFTER_S if not cell["fault"] else meta["end"]
+    gone = meta["fault"] if cell["fault"] == "node" else meta["begin"] + LOAD_S if meta["cell"] == "healthy" else meta["end"]
     for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"])):
         at = sorted(v[0] for s in mine[name] for v in s["values"])
         seen = [meta["begin"] + FOUND_S - SCRAPE_GAP_S, *(t for t in at if t <= until), until]
@@ -270,7 +281,7 @@ def score(d, name):
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
     return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": catch, "alerts": alerts,
-            "missing_by_number": missing, "report": named, "rotations": meta["rotations"], "refuted": refuted}
+            "missing_by_number": missing, "report": named, "rotations": len(rotations(meta, cell)), "refuted": refuted}
 
 
 def cost(path):
