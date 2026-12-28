@@ -64,6 +64,7 @@ API that accepts passwords; a password beside a token file is refused.
   Its state is SETTLED and never RECONCILED, and a window that needed no decision is never SETTLED; Postgres refuses either.
   `settlements` in the invoice response names each decision, its reason and its adjustment, which is a line of its own:
   `amountUsdExact` is the rated lines plus the adjustments, and no rated line changes.
+  A tenant's own account gets `uncountedRequests`, `adjustmentUsd` and `settledAt` of each, and an administrator gets every field.
   A decision on lines without an engine count is used only while billing counts exactly that many.
   A decision never takes anything off, because billing makes no refund.
   A decision made after the invoice is final is never applied.

@@ -32,8 +32,14 @@ data class InvoiceView(
     val vatIncluded: Boolean = false,
     val byModel: List<ModelView>,
     val byAccuracy: List<AccuracyView>,
-    val settlements: List<SettlementView>,
+    val settlements: List<Decision>,
 )
+
+/** A decision in what the reader may see of it, so a field added to one kind reaches no reader of the other. */
+sealed interface Decision
+
+/** What a tenant's own people get: that something was decided for this window and what it added to the bill. */
+data class TenantSettlementView(val uncountedRequests: Long?, val adjustmentUsd: String, val settledAt: String) : Decision
 
 /**
  * A decision a SETTLED invoice relies on, on a gap in the ledger or on requests without an engine count.
@@ -46,7 +52,7 @@ data class SettlementView(
     val adjustmentUsd: String,
     val reason: String,
     val settledAt: String,
-)
+) : Decision
 
 data class FxView(val rateDate: String, val version: Int, val krwPerUsd: String, val source: String, val sourceDate: String)
 
@@ -94,6 +100,7 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
         }
         val key = parse(tenant, window)
         val inv = store.find(key) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no invoice for $tenant over $window")
+        val whole = access.readsAsThePlatform(auth)
         val rate = inv.fxRateId?.let(fx::byId)
         return InvoiceView(
             tenant = tenant,
@@ -116,7 +123,12 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
                 AccuracyView(it.accuracy, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
             },
             settlements = store.settlements(key).map {
-                SettlementView(it.id, it.gap, it.uncountedRequests, it.adjustmentUsd.toPlainString(), it.reason, it.settledAt.toString())
+                val usd = it.adjustmentUsd.toPlainString()
+                if (whole) {
+                    SettlementView(it.id, it.gap, it.uncountedRequests, usd, it.reason, it.settledAt.toString())
+                } else {
+                    TenantSettlementView(it.uncountedRequests, usd, it.settledAt.toString())
+                }
             },
         )
     }
