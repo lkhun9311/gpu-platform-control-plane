@@ -120,10 +120,13 @@ class UsageSourcesTest : PostgresTest() {
             ControlApiProperties.Usage(listOf(), listOf(ReplicatedSource(gw, replicas, "http://{replica}.invalid:8081", "/unused")), Duration.ofHours(1), 100),
         )
         val sources = UsageSources(props, registry, ::addresses)
+
+        /** Runs once after a replica answered and before its page is written. */
+        var answered: (() -> Unit)? = null
         val client: GatewayUsageClient = object : GatewayUsageClient(json, ObservationRegistry.NOOP) {
             override fun page(source: Source, after: Long, limit: Int): GatewayLedger.Page {
                 val at = running[ordinal(source.url())] ?: error("${source.name()} has no address")
-                return super.page(at.source(source.name(), tmp), after, limit)
+                return super.page(at.source(source.name(), tmp), after, limit).also { answered?.also { answered = null }?.invoke() }
             }
         }
         val puller = UsagePuller(props, sources, client, ledger, marks, appender)
@@ -287,6 +290,28 @@ class UsageSourcesTest : PostgresTest() {
         lookupsFail = false
         api.puller.pullAll()
         assertThat(api.through(from, hour(4))).isEqualTo(hour(5))
+    }
+
+    /**
+     * The retirement closed the invoices on the span the page covers, so its rows would be usage no invoice holds.
+     *
+     * Mutation that turns this red: write a page without asking whether its source was retired meanwhile.
+     */
+    @Test
+    fun `a page that was read before its replica was retired is not recorded after it`() {
+        start(0, 1)
+        val api = Api(1)
+        api.puller.pullAll()
+        running[1]!!.add(tenant, 7, 7, hour(5))
+        clock(hour(6))
+        api.answered = {
+            running.remove(1)
+            api.retire(1, hour(4))
+        }
+        assertThatThrownBy { api.puller.pull(api.sources.find("$gw-1").get()) }.isInstanceOf(IllegalStateException::class.java).hasMessageContaining("was retired")
+        api.puller.pullAll()
+        assertThat(api.usage.usage(tenant, from, hour(6)).totals().requests()).isZero()
+        assertThat(api.held()).containsExactly("$gw-0")
     }
 
     /** Mutation that turns this red: read the source asked for without looking for new replicas. */

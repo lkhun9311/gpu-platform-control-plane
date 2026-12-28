@@ -26,6 +26,9 @@ public interface SourceRegistry {
      */
     Optional<Entry> lock(String source);
 
+    /** Whether source is retired now, held so until the transaction ends; a source nobody recorded is not. */
+    boolean isRetired(String source);
+
     /**
      * Retires source as of stoppedAt.
      * Rows it wrote between its mark and stoppedAt can no longer be read, so that span becomes a gap, and a gap still

@@ -47,6 +47,16 @@ public class JdbcSourceRegistry implements SourceRegistry {
     }
 
     @Override
+    public boolean isRetired(String source) {
+        // The same row lock() takes first, so a page and a retirement of one source follow each other in one order.
+        return jdbc.sql("SELECT stopped_at IS NOT NULL FROM usage_sources WHERE source = ? FOR SHARE")
+                .param(source)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+    }
+
+    @Override
     public void retire(String source, OffsetDateTime stoppedAt) {
         // A gap still open began at the last mark or before it, so once it is closed it covers what a new one would.
         int closed = jdbc.sql("UPDATE ingest_gaps SET to_at = GREATEST(from_at, CAST(? AS timestamptz)) WHERE source = ? AND to_at IS NULL")

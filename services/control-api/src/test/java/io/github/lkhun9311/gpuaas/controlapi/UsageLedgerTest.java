@@ -731,7 +731,7 @@ class UsageLedgerTest extends PostgresTest {
             gw.add("overtaken-t", 1, 2, T0);
             puller(gw, name, 100, T0.plusHours(1)).pull(src);
             gw.add("overtaken-t", 1, 2, T0.plusHours(1));
-            UsagePageAppender pausing = new UsagePageAppender(ledger, marks) {
+            UsagePageAppender pausing = new UsagePageAppender(ledger, marks, registry) {
                 @Override
                 public java.util.Optional<UsageLedger.Appended> append(String source, UsageLedger.Cursor expected,
                         GatewayLedger.Page page, boolean reset, List<Gap> gaps, End end) {
@@ -762,7 +762,7 @@ class UsageLedgerTest extends PostgresTest {
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks) {
         // The appender writes the marks, so one over the caller's marks is needed for a test that watches them.
         return puller(gw, name, pageSize, now, marks,
-                marks == this.marks ? appender : new UsagePageAppender(ledger, marks));
+                marks == this.marks ? appender : new UsagePageAppender(ledger, marks, registry));
     }
 
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks,
