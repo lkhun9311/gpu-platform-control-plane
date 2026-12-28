@@ -63,7 +63,8 @@ func TestGapsIn(t *testing.T) {
 // TestInvestigateNamesLostLines holds that a span with lost gateway lines is in the report and takes "not charged" away.
 //
 // Mutations that turn a case red: do not ask for the counts; ask only for those around the request; leave a gap out of the
-// evidence; say nothing when no line has a number; name a process that died long before.
+// evidence; say nothing when no line has a number; name a process that died long before; take a process that started within the
+// time, and whose first lines are lost, for one that wrote before it.
 func TestInvestigateNamesLostLines(t *testing.T) {
 	const before, after = "2026-12-26T23:59:05Z", "00:00:58Z"
 	whole := counted("gw-0", before, after, 100, 120, 21, 0)
@@ -86,6 +87,10 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 			`gateway Pod "gw-1" has no stored line after 2026-12-26T23:40:00Z`},
 		{"another replica died long before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T20:00:00Z", 1, 900, 9, 0), NotCharged, ""},
 		{"another replica ended shortly before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:40:00Z", 1, 900, 9, 1), NotCharged, ""},
+		{"its first lines are lost just after the time begins", counted("gw-0", "2026-12-26T23:59:10Z", after, 5, 120, 116, 0),
+			counted("gw-0", "2026-12-26T23:59:20Z", "00:59:25Z", 6, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-0" wrote before 2026-12-26T23:59:10Z are not in the log store`},
+		{"it started just after the time begins", counted("gw-0", "2026-12-26T23:59:10Z", after, 1, 120, 120, 0),
+			counted("gw-0", "2026-12-26T23:59:10Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},
 		{"no line has a number", none, none, Unknown, "holds no numbered line of a gateway from that time"},
 		{"a count that cannot be read", `{"pod":"gw-0"}`, lived, Unknown, "whether lines of a gateway were lost could not be read"},
 	} {

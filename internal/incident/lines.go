@@ -215,7 +215,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 		if latest := asked.Add(-settle); latest.Before(end) {
 			end = latest
 		}
-		gaps = append(gapsIn(spans, start, end), silentOver(lives, spans, start, end)...)
+		gaps = slices.Concat(gapsIn(spans, start, end), startLost(lives, spans, start), silentOver(lives, spans, start, end))
 		for i, g := range gaps {
 			// It went on after the time that was looked at, so it did not end there without a word.
 			if g.To.IsZero() && slices.ContainsFunc(lives, func(l span) bool { return l.pod == g.Pod && l.writer == g.Writer && l.until.After(end) }) {
@@ -232,6 +232,21 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	if n := len(gaps) - mostNamed; n > 0 {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("%d more spans of lost gateway lines are not listed", n))
 	}
+}
+
+// startLost finds the processes whose first lines are missing although their first stored one is within quiet of start.
+//
+// gapsIn cannot tell them from a process that wrote before start, and lives can: that one has a mark from before.
+func startLost(lives, spans []span, start time.Time) []LineGap {
+	var out []LineGap
+	for _, of := range byProcess(spans) {
+		first := of[0]
+		if first.first > 1 && first.since.Sub(start) <= quiet &&
+			!slices.ContainsFunc(lives, func(l span) bool { return l.pod == first.pod && l.writer == first.writer && l.since.Before(start) }) {
+			out = append(out, LineGap{Pod: first.pod, Writer: first.writer, To: first.since})
+		}
+	}
+	return out
 }
 
 // silentOver finds the processes that lived between start and end and have no stored line from then.
