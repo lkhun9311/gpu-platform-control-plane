@@ -17,6 +17,11 @@ export function fakeApi(overrides: Partial<ConsoleApi>): ConsoleApi {
     listModels: unexpected("listModels"),
     chat: unexpected("chat"),
     getRequestUsage: unexpected("getRequestUsage"),
+    listAlarms: unexpected("listAlarms"),
+    getAlarmGraph: unexpected("getAlarmGraph"),
+    searchLogs: unexpected("searchLogs"),
+    listRequests: unexpected("listRequests"),
+    explainRequest: unexpected("explainRequest"),
     ...overrides,
   };
 }

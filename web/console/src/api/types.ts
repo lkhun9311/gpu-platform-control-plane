@@ -158,6 +158,160 @@ export interface RequestUsage {
   records: RequestRecord[];
 }
 
+// The types from here to Incident are the operations pages' own, which the console's server answers to administrators only.
+
+// SourceState says whether the source behind an answer spoke at all, so an empty list is never read as "nothing happened".
+export interface SourceState {
+  state: string;
+  // Plain words.
+  detail?: string;
+}
+
+export interface Alarm {
+  name: string;
+  // firing, pending, inactive, or unknown when Prometheus could not evaluate the rule.
+  state: string;
+  severity: string;
+  since?: string;
+  labels: Record<string, string>;
+  summary: string;
+  description: string;
+  runbook?: string;
+  expr: string;
+  forSeconds: number;
+  // Whether the server has a graph for it.
+  graph: boolean;
+}
+
+export interface AlarmList {
+  source: SourceState;
+  truncated: boolean;
+  alarms: Alarm[];
+}
+
+export type GraphUnit = "ratio" | "seconds" | "count";
+
+export interface GraphSeries {
+  name: string;
+  // What it was measured for, such as one model.
+  labels: Record<string, string>;
+  // Each window of a rule can have its own.
+  limit: number | null;
+  // A null value is a time the source has no value for.
+  points: [string, number | null][];
+}
+
+export interface AlarmGraph {
+  source: SourceState;
+  unit: GraphUnit;
+  stepSeconds: number;
+  // Null when the series have different ones.
+  limit: number | null;
+  // The whole rule in words, because a line above its limit alone does not fire it.
+  condition: string;
+  truncated: boolean;
+  series: GraphSeries[];
+}
+
+export interface LogFilter {
+  from: Date;
+  to: Date;
+  component?: string;
+  requestId?: string;
+  tenant?: string;
+  q?: string;
+  limit?: number;
+}
+
+export interface LogLine {
+  at: string;
+  component: string;
+  message: string;
+  requestId?: string;
+  tenant?: string;
+  entryId?: string;
+  fields: Record<string, unknown>;
+}
+
+export interface LogAnswer {
+  source: SourceState;
+  // Whether there are more lines than were sent.
+  truncated: boolean;
+  bucketSeconds: number;
+  // cutShort is how many of the lines say that a response was cut short.
+  // A time without a line has no bucket.
+  buckets: { at: string; lines: number; cutShort: number }[];
+  lines: LogLine[];
+}
+
+export type RequestOutcome = "cut" | "refused" | "failed" | "ended";
+
+export interface RequestFilter {
+  from: Date;
+  to: Date;
+  // Every request when it is not given.
+  outcome?: RequestOutcome;
+  limit?: number;
+}
+
+export interface RequestSummary {
+  requestId: string;
+  entryId: string;
+  tenant: string;
+  model: string;
+  // Only the hash of the client's ID was kept, so no report can be asked for with it.
+  hashed: boolean;
+  startedAt?: string;
+  endedAt: string;
+  durationMs: number | null;
+  // cut, refused, failed or ended.
+  outcome: string;
+  // What cut it short.
+  cause?: string;
+  status: number;
+}
+
+export interface RequestList {
+  source: SourceState;
+  truncated: boolean;
+  requests: RequestSummary[];
+}
+
+export interface Judged {
+  // charged, not charged, unknown or no verdict.
+  verdict: string;
+  why: string;
+}
+
+// Incident is internal/incident's Report as it is, with the changes of the hour before it.
+export interface Incident extends Judged {
+  requestId: string;
+  tenant?: string;
+  entryId?: string;
+  // Keyed by logs, usage, invoice, trace and, when neighbours' lines were asked for, "logs around it".
+  sources: Record<string, { state: string; reason?: string }>;
+  ledgerGaps: string[] | null;
+  ledgerReadTo?: string;
+  leftOut: string[] | null;
+  timeline: { at: string; source: string; entryId?: string; text: string }[] | null;
+  handlings: ({ entryId: string; tenant: string; cause: string } & Judged)[] | null;
+  // Whether the timeline was cut, on which no verdict rests.
+  truncated: boolean;
+  // From an hour before the request began to its last evidence.
+  changes?: { source: SourceState; truncated: boolean; from?: string; to?: string; entries: IncidentChange[] };
+}
+
+// IncidentChange is an audit entry as the control API sends it to an administrator.
+export interface IncidentChange {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  tenantId: string | null;
+  targetId: string;
+  detail: string;
+}
+
 // Where a screen's numbers came from.
 // It travels with every result so no screen can render data without being able to say whether it is real.
 export interface DataSource {

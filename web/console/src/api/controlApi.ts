@@ -1,5 +1,6 @@
 import { streamChat } from "./chat";
 import { ApiError, getJson, type ConsoleApi } from "./client";
+import { createOpsApi } from "./ops";
 import { createSourcesApi, type SourcesConfig } from "./sources";
 import type { Page, PlaygroundModels, RequestUsage, TenantAuditEntry, TenantDeployment, TenantUsage } from "./types";
 
@@ -88,6 +89,7 @@ export function createControlApi(cfg: SourcesConfig, tenant?: string): ConsoleAp
   const from = (before: number | undefined) => (before === undefined ? "" : `?before=${before}`);
   return {
     ...createSourcesApi(cfg),
+    ...createOpsApi(cfg.fetch),
     async listTenantDeployments(signal) {
       const { items } = await getJson<{ items: TenantDeployment[] }>(cfg.fetch, ownPath("deployments"), { signal });
       return { data: items, source: { kind: "live", via: "control API (/api/v1/tenants/{tenant}/deployments)" } };

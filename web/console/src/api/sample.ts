@@ -1,6 +1,6 @@
 import type { ConsoleApi } from "./client";
-import { MOCK_AUDIT } from "./mock";
 import { QUANTILES, LATENCY_METRICS } from "./prometheus";
+import { sampleAlarms, sampleChanges, sampleGraph, sampleIncident, sampleLogs, sampleRequests } from "./sample-ops";
 import type { DataSource, Deployment, Histogram, LatencyWindow, RequestRecord, UsageReport } from "./types";
 
 // Sample mode feeds every screen from these fixtures, for screenshots and for a demo with no cluster behind it.
@@ -154,7 +154,7 @@ export function createSampleApi(): ConsoleApi {
       return { data: { window, histograms: LATENCY }, source: SAMPLE_SOURCE };
     },
     async listAuditEvents() {
-      return { data: MOCK_AUDIT, source: SAMPLE_SOURCE };
+      return { data: { entries: sampleChanges(Date.now()), next: null }, source: SAMPLE_SOURCE };
     },
     // Sample mode is an administrator's view, so no screen of it asks for one tenant's.
     listTenantDeployments: () => Promise.reject(new Error("sample mode has no tenant's own screens")),
@@ -170,6 +170,21 @@ export function createSampleApi(): ConsoleApi {
         on.text(word, 0.21);
       }
       return { kind: "complete", finish: "stop" };
+    },
+    async listAlarms() {
+      return { data: sampleAlarms(Date.now()), source: SAMPLE_SOURCE };
+    },
+    async getAlarmGraph(_name, range) {
+      return { data: sampleGraph(range.from, range.to, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async searchLogs(filter) {
+      return { data: sampleLogs(filter, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async listRequests(filter) {
+      return { data: sampleRequests(filter, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async explainRequest({ requestId }) {
+      return { data: sampleIncident(requestId, Date.now()), source: SAMPLE_SOURCE };
     },
     async getRequestUsage(requestId) {
       return { data: { requestId, records: [SAMPLE_RECORD] }, source: SAMPLE_SOURCE };

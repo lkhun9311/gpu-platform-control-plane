@@ -170,6 +170,73 @@ paths:
       responses:
         "200":
           description: The tenant's records of that request id, none while the ledger's copy does not have it.
+  # The operations reads are served by cmd/console to an administrator, and a source that did not answer is said in the answer.
+  /api/v1/ops/alarms:
+    get:
+      operationId: listAlarms
+      responses:
+        "200":
+          description: One entry for each active alert, and one for each rule with none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmList" }
+  /api/v1/ops/alarms/{name}/graph:
+    get:
+      operationId: getAlarmGraph
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: What the alarm measures, with the query chosen by the server; 404 no_graph when it has none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmGraph" }
+  /api/v1/ops/logs:
+    get:
+      operationId: searchLogs
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: component, in: query, required: false, schema: { type: string } }
+        - { name: requestId, in: query, required: false, schema: { type: string } }
+        - { name: tenant, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: Stored lines, newest first, and how many there are over time.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogAnswer" }
+  /api/v1/ops/requests:
+    get:
+      operationId: listRequests
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: outcome, in: query, required: false, schema: { type: string, enum: [cut, refused, failed, ended] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: Requests by the gateway's last line of each, newest end first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RequestList" }
+  /api/v1/ops/requests/{requestId}:
+    get:
+      operationId: explainRequest
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+        - { name: tenant, in: query, required: false, schema: { type: string } }
+        - { name: entryId, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: The incident report of one request, with the changes around it; 422 request_id_not_kept when only a hash of the ID is stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
 components:
   responses:
     Refused:
@@ -190,6 +257,128 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    SourceState:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [answered, missing] }
+        detail: { type: string, description: "Why it is missing, or what an answer does not hold." }
+    AlarmList:
+      type: object
+      required: [source, truncated, alarms]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        alarms:
+          type: array
+          items:
+            type: object
+            required: [name, state, severity, labels, summary, description, expr, forSeconds, graph]
+            properties:
+              name: { type: string }
+              state: { type: string, enum: [firing, pending, inactive, unknown] }
+              severity: { type: string }
+              since: { type: string, format: date-time }
+              labels: { type: object, additionalProperties: { type: string } }
+              summary: { type: string }
+              description: { type: string }
+              runbook: { type: string }
+              expr: { type: string }
+              forSeconds: { type: number }
+              graph: { type: boolean }
+    AlarmGraph:
+      type: object
+      required: [source, unit, stepSeconds, limit, condition, truncated, series]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        unit: { type: string, enum: [ratio, count] }
+        stepSeconds: { type: integer }
+        limit: { type: number, nullable: true, description: "Null when the series have different ones." }
+        condition: { type: string }
+        truncated: { type: boolean }
+        series:
+          type: array
+          items:
+            type: object
+            required: [name, labels, limit, points]
+            properties:
+              name: { type: string }
+              labels: { type: object, additionalProperties: { type: string } }
+              limit: { type: number }
+              points:
+                type: array
+                description: "[time, value], and a null value is no data."
+                items: { type: array, minItems: 2, maxItems: 2, items: {} }
+    LogAnswer:
+      type: object
+      required: [source, truncated, bucketSeconds, buckets, lines]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        bucketSeconds: { type: integer }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [at, lines, cutShort]
+            properties:
+              at: { type: string, format: date-time }
+              lines: { type: integer }
+              cutShort: { type: integer }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [at, component, message, fields]
+            properties:
+              at: { type: string, format: date-time }
+              component: { type: string }
+              message: { type: string }
+              requestId: { type: string }
+              tenant: { type: string }
+              entryId: { type: string }
+              fields: { type: object, additionalProperties: { type: string } }
+    RequestList:
+      type: object
+      required: [source, truncated, requests]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        requests:
+          type: array
+          items:
+            type: object
+            required: [requestId, hashed, entryId, tenant, model, endedAt, durationMs, outcome, status]
+            properties:
+              requestId: { type: string }
+              hashed: { type: boolean }
+              entryId: { type: string }
+              tenant: { type: string }
+              model: { type: string }
+              startedAt: { type: string, format: date-time }
+              endedAt: { type: string, format: date-time }
+              durationMs: { type: integer, nullable: true }
+              outcome: { type: string, enum: [cut, refused, failed, ended] }
+              cause: { type: string }
+              status: { type: integer }
+    Incident:
+      type: object
+      description: internal/incident's Report as platformctl prints it, with the changes from an hour before the request to its last evidence.
+      required: [requestId, sources, ledgerGaps, leftOut, timeline, handlings, verdict, why, truncated, changes]
+      properties:
+        requestId: { type: string }
+        tenant: { type: string }
+        entryId: { type: string }
+        sources: { type: object, additionalProperties: { type: object, required: [state], properties: { state: { type: string }, reason: { type: string } } } }
+        ledgerGaps: { type: array, nullable: true, items: { type: string } }
+        ledgerReadTo: { type: string, format: date-time }
+        leftOut: { type: array, nullable: true, items: { type: string } }
+        timeline: { type: array, nullable: true, items: { type: object } }
+        handlings: { type: array, nullable: true, items: { type: object } }
+        verdict: { type: string }
+        why: { type: string }
+        truncated: { type: boolean }
+        changes: { type: object }
     Deployment:
       type: object
       required: [namespace, name, model, generation, observedGeneration, desiredReplicas, readyReplicas, phase, conditions]
