@@ -145,12 +145,41 @@ The scorer calls it no result, because four cells are not in it.
 
 In `rotate-stopped` the numbers showed 101,693 missing lines and the client's record 101,676.
 
+The third rehearsal ran all eight cells once, with the rules as they are registered now, and no prediction was refuted.
+
+| Cell | Tenant | Lines sent | Stored | Lost | Stored twice | Caught up after | Alerts that fired |
+|---|---|---:|---:|---:|---:|---:|---|
+| `healthy` | `team-a` | 16,200 | 16,200 | 0 | 0 | | none |
+| `healthy` | `team-b` | 16,200 | 16,200 | 0 | 0 | | none |
+| `rotate` | `team-a` | 81,000 | 81,000 | 0 | 0 | | none |
+| `rotate` | `team-b` | 81,000 | 81,000 | 0 | 0 | | none |
+| `flood` | `team-a` | 16,200 | 16,200 | 0 | 0 | | none |
+| `flood` | `team-b`, the flooder | 815,199 | 815,199 | 0 | 0 | | none |
+| `store` | `team-a` | 16,200 | 16,200 | 0 | 0 | 26.1 s | `GatewayLogNotChecked` |
+| `store` | `team-b` | 16,200 | 16,200 | 0 | 0 | 26.1 s | `GatewayLogNotChecked` |
+| `collector` | `team-a` | 16,200 | 16,200 | 0 | 1,790 | 3.3 s | `GatewayLogSilent` |
+| `collector` | `team-b` | 16,200 | 16,200 | 0 | 1,790 | 3.3 s | `GatewayLogSilent` |
+| `collector-kill` | `team-a` | 16,200 | 16,188 | 12 | 0 | 1.7 s | `GatewayLogLinesMissing` |
+| `collector-kill` | `team-b` | 16,200 | 16,188 | 12 | 0 | 1.7 s | `GatewayLogLinesMissing` |
+| `rotate-stopped` | `team-a` | 81,000 | 30,049 | 50,951 | 0 | 1.5 s | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `rotate-stopped` | `team-b` | 81,000 | 30,048 | 50,952 | 0 | 1.5 s | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `node` | `team-a` | 1,728 | 1,728 | 0 | 0 | | `GatewayLogSilent` |
+| `node` | `team-b` | 1,728 | 1,728 | 0 | 0 | | `GatewayLogSilent` |
+
+- In `collector-kill` the numbers and the client's record both showed 24 missing lines.
+  In `rotate-stopped` the numbers showed 101,920 and the client's record 101,903.
+- The rule for the catch-up mattered in `store`.
+  On the same record the first rule says 2.1 s, when 432 old lines were still missing, and the last 48 of them came at 26.1 s.
+  In the other three cells both rules give the same time.
+- The store grew by 18.3 bytes for each line, which is 0.051 GiB for a million stub requests.
+
 ## Limits
 
 - No registered run has been made, so nothing here is a rate or a bound.
-- The healthy cell, the rotated one, the flood and the killed collector were not rehearsed at the longer length that is registered now.
+- After the store was away, old lines went on arriving for 26 s.
+  A report made in that time can name lines as missing that are still on their way.
 - A log path that is broken for under two minutes and loses nothing may raise no alert.
-- In `node` 42 and 40 requests of the last second and after it are unsettled, and whether a line of them was lost is not known.
+- In `node` 42, 40 and 40 requests of the last second and after it are unsettled, and whether a line of them was lost is not known.
 - The flood was limited by 32 connections to stub engines on one machine.
   A faster gateway can fill a file sooner than the collector reads it.
 - On kind the client, the nodes and the store share one clock.
