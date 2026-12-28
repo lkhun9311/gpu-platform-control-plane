@@ -3,15 +3,22 @@ import type { TenantDeployment } from "../api/types";
 import {
   EmptyState,
   ErrorState,
+  KpiRow,
   LoadingState,
   PageHeader,
   SourceBadge,
   StatusPill,
   Updated,
+  type Kpi,
   type Tone,
 } from "../components/common";
+import { StackRows } from "../components/StackRows";
+import { TokenChart } from "../components/TokenChart";
+import { HOME_POLL_MS, tile, usageTiles, useUsageOfDay } from "../components/tiles";
+import { link } from "../route";
 import { fmtSecond, fmtShortWhen } from "../time";
 import { usePoll } from "../usePoll";
+import { quotaRow } from "./Queues";
 
 // Each read makes the control API ask the cluster five times, so even a rollout is not watched every second.
 export const MOVING_POLL_MS = 5000;
@@ -75,7 +82,8 @@ function Model({ d, all }: { d: TenantDeployment; all: TenantDeployment[] }) {
   const shared = sharing(d, all);
   return (
     <>
-      <span className="mono">{d.model || "no model name"}</span>
+      {/* A deployment that is named after its model has said the name already. */}
+      {d.model !== d.name && <span className="mono">{d.model || "no model name"}</span>}
       {shared && <span>{shared}</span>}
     </>
   );
@@ -90,12 +98,17 @@ function headlineOf(items: TenantDeployment[] | undefined, error: Error | undefi
 }
 
 // TenantDeployments shows what runs for one tenant, with what the tenant can do about the ones that do not answer first.
-export function TenantDeployments({ api }: { api: ConsoleApi }) {
+export function TenantDeployments({ api, mayChat = false }: { api: ConsoleApi; mayChat?: boolean }) {
   const poll = usePoll(
     (signal) => api.listTenantDeployments(signal),
     (last) => (last?.data.some(isMoving) ? MOVING_POLL_MS : SETTLED_POLL_MS),
     "tenant-deployments",
   );
+  const usage = useUsageOfDay(api);
+  const quota = usePoll((signal) => api.getTenantQuota(signal), HOME_POLL_MS, "deployments-quota");
+  const q = quota.data?.data;
+  const gpus = q && quotaRow("GPUs", q.gpusUsed, q.gpuLimit);
+  const used = usage.data?.data.tenants ?? [];
   const items = poll.data?.data;
   const silent = items?.filter((d) => !isAnswering(d)) ?? [];
   const answering = items?.filter(isAnswering) ?? [];
@@ -112,6 +125,22 @@ export function TenantDeployments({ api }: { api: ConsoleApi }) {
         <EmptyState title={`No deployments${at}`}>
           A platform administrator creates a deployment for your tenant, and it appears here with its state.
         </EmptyState>
+      )}
+      {items && items.length > 0 && (
+        <KpiRow
+          items={[
+            {
+              label: "Deployments answering",
+              value: poll.error ? "—" : String(answering.length),
+              unit: poll.error ? undefined : `of ${items.length}`,
+              tone: !poll.error && silent.length > 0 ? "bad" : undefined,
+              hint: poll.error ? "not known now" : `${items.reduce((a, d) => a + d.readyReplicas, 0)} ready copies in all`,
+            },
+            usageTiles(usage)[0] as Kpi,
+            tile(quota, "GPUs in use", link("quota"), () => ({ value: q?.gpusUsed === null || !q ? "—" : String(q.gpusUsed), unit: `of ${q?.gpuLimit}`, hint: "of your quota" })),
+            usageTiles(usage)[1] as Kpi,
+          ]}
+        />
       )}
       {silent.length > 0 && (
         <>
@@ -159,6 +188,7 @@ export function TenantDeployments({ api }: { api: ConsoleApi }) {
                   <th scope="col" role="columnheader">Status</th>
                   <th scope="col" role="columnheader">Copies</th>
                   <th scope="col" role="columnheader">Last change</th>
+                  {mayChat && <th scope="col" role="columnheader">Try it</th>}
                 </tr>
               </thead>
               <tbody role="rowgroup">
@@ -184,12 +214,40 @@ export function TenantDeployments({ api }: { api: ConsoleApi }) {
                         </div>
                       )}
                     </td>
+                    {mayChat && (
+                      <td role="cell">
+                        <a href={link("chat")}>Open chat</a>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </>
+      )}
+      {items && items.length > 0 && (gpus || used.length > 0) && (
+        <div className="two">
+          {gpus && (
+            <section className="panel" aria-labelledby="gpus-h">
+              <div className="panel-head">
+                <h2 id="gpus-h">GPUs of your quota</h2>
+                <a href={link("quota")}>Quota</a>
+              </div>
+              <StackRows label="GPUs of your quota" axis="GPUs" rows={[gpus]} />
+            </section>
+          )}
+          {used.length > 0 && (
+            <section className="panel" aria-labelledby="tokens-h">
+              <div className="panel-head">
+                <h2 id="tokens-h">Tokens, 24 hours</h2>
+                <a href={link("usage")}>Usage and cost</a>
+              </div>
+              <TokenChart tenants={used} />
+              <p className="footnote">For all your deployments together. The ledger does not split its totals by deployment.</p>
+            </section>
+          )}
+        </div>
       )}
     </section>
   );

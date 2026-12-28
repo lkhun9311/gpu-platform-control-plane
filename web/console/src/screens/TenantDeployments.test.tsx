@@ -44,7 +44,7 @@ describe("A tenant's deployments", () => {
   it("puts the ones that do not answer first, with the reason and what to do", async () => {
     show(() => answer(READY, WAITING));
     expect(await screen.findByRole("heading", { name: "1 of 2 deployments are not answering" })).toBeInTheDocument();
-    const silent = within(screen.getByRole("list")).getByRole("listitem");
+    const silent = within(document.querySelector(".need-list") as HTMLElement).getByRole("listitem");
     expect(silent).toHaveTextContent("search-rerank");
     expect(silent).toHaveTextContent("Waiting");
     expect(silent).toHaveTextContent("0 of 2 ready");

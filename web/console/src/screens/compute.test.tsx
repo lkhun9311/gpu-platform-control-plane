@@ -1,0 +1,255 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type ConsoleApi } from "../api/client";
+import type { GpuNode, NodeList, QueueList, RecoveryTest, TrainingJob, WaitingWorkload } from "../api/compute-types";
+import { createControlApi } from "../api/controlApi";
+import { createSampleApi } from "../api/sample";
+import { DEFAULT_BASES } from "../api/sources";
+import { fmtKrwText, fmtUsdText } from "../money";
+import { parseRoute } from "../route";
+import { LIVE, fakeApi } from "../test-helpers";
+import { ApiKeys } from "./ApiKeys";
+import { DeploymentDetail } from "./DeploymentDetail";
+import { GpuNodes, cellsOf } from "./GpuNodes";
+import { Home } from "./Home";
+import { Invoices } from "./Invoices";
+import { Models } from "./Models";
+import { Queues, quotaRow } from "./Queues";
+import { Quotas } from "./Quotas";
+import { resultOf } from "./RecoveryTests";
+import { TenantDeployments } from "./TenantDeployments";
+import { Tenants } from "./Tenants";
+import { whyOf } from "./Training";
+import { UsageRecords } from "./UsageRecords";
+
+const OK = { state: "answered" };
+const MISSING = { state: "missing", detail: "nodes: the cluster did not answer in 5 s" };
+const live = <T,>(data: T) => Promise.resolve({ data, source: LIVE });
+const figure = async (label: string) => (await screen.findByText(label)).closest("li") as HTMLElement;
+
+const NODE: GpuNode = { name: "n1", ready: true, schedulable: true, gpus: 4, gpusAllocatable: 4, gpusHeld: 2, health: null, holders: [{ tenant: "team-a", namespace: "a", pod: "p", gpus: 2 }] };
+const nodes = (over: Partial<NodeList>): NodeList => ({ sources: { nodes: OK, nodeHealth: OK, pods: OK, quotaPolicies: OK }, truncated: false, nodes: [NODE], ...over });
+
+beforeEach(() => {
+  window.location.hash = "";
+});
+
+describe("GPU nodes", () => {
+  const kinds = (n: GpuNode) => cellsOf(n, (t) => `colour of ${t}`).map((c) => c.kind);
+
+  it("gives each GPU a cell, by who holds it", () => {
+    expect(kinds(NODE)).toEqual(["colour of team-a", "colour of team-a", "free", "free"]);
+    expect(kinds({ ...NODE, gpusAllocatable: 3 })).toEqual(["colour of team-a", "colour of team-a", "free", "off"]);
+  });
+
+  it("does not call the cards of a node that is out of use free, nor those whose use nobody knows", () => {
+    expect(kinds({ ...NODE, holders: [], gpusHeld: 0, health: { phase: "Quarantine", since: null } })).toEqual(["off", "off", "off", "off"]);
+    expect(kinds({ ...NODE, holders: [], gpusHeld: null })).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+  });
+
+  it("gives no total where one node did not say", async () => {
+    render(<GpuNodes api={fakeApi({ listNodes: () => live(nodes({ nodes: [NODE, { ...NODE, name: "n2", gpusHeld: null, holders: [] }] })) })} />);
+    expect(await figure("GPUs in use")).toHaveTextContent("—");
+  });
+
+  it("gives no total of a list that was cut, and says that it was", async () => {
+    render(<GpuNodes api={fakeApi({ listNodes: () => live(nodes({ truncated: true })) })} />);
+    expect(await figure("GPUs in use")).toHaveTextContent("—");
+    expect(screen.getByText(/more nodes than/)).toBeInTheDocument();
+  });
+
+  it("does not show a cluster without GPUs when the cluster did not answer", async () => {
+    render(<GpuNodes api={fakeApi({ listNodes: () => live(nodes({ nodes: [], sources: { nodes: MISSING } })) })} />);
+    expect(await screen.findByText(/the cluster did not answer in 5 s/)).toBeInTheDocument();
+    expect(screen.queryByText("No GPU node")).toBeNull();
+    expect(screen.queryByText("GPUs in use")).toBeNull();
+  });
+
+  it("has the same in a table, with the pod that holds each GPU", async () => {
+    render(<GpuNodes api={createSampleApi()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Table" }));
+    expect(screen.getByRole("row", { name: /gpu-node-3/ })).toHaveTextContent("finetune-code-0");
+  });
+});
+
+describe("Queues and quotas", () => {
+  it("counts what a queue borrowed as a part of its use, and not again", () => {
+    expect(quotaRow("q", 9, 8, 1)?.parts.map((p) => p.value)).toEqual([8, 1, 0]);
+    expect(quotaRow("q", 3, 8)?.parts.map((p) => p.value)).toEqual([3, 0, 5]);
+    expect(quotaRow("q", null, 8)).toBeUndefined();
+  });
+
+  it("names a queue that has no bar, and says why work waits in Kueue's words", async () => {
+    const q = { name: "gpu-a", tenant: "team-a", active: true, gpuQuota: 8, gpusUsed: 3, gpusBorrowed: 0, waiting: 1, admitted: 1 };
+    const list: QueueList = { sources: { clusterQueues: OK, localQueues: OK, quotaPolicies: OK }, truncated: false, clusterQueues: [q, { ...q, name: "gpu-b", gpusUsed: null }], localQueues: [] };
+    const work: WaitingWorkload = { namespace: "a", name: "job-later", tenant: "team-a", queue: "gpu-a", ownerKind: "Job", ownerName: "later", gpus: 4, priority: 5, stage: "queued", reason: "Pending", message: "4 more needed", createdAt: "2026-12-28T02:00:00Z", since: null };
+    const unread = { ...work, name: "job-new", ownerName: "new", reason: "", message: "" };
+    render(<Queues api={fakeApi({ listQueues: () => live(list), listWaiting: () => live({ sources: { workloads: OK }, truncated: false, workloads: [work, unread] }) })} />);
+    expect(await screen.findByText(/^Without a bar.*gpu-b\.$/)).toBeInTheDocument();
+    expect(await figure("GPUs in use")).toHaveTextContent("—");
+    expect(await screen.findByRole("row", { name: /later/ })).toHaveTextContent("4 more needed");
+    expect(screen.getByRole("row", { name: /new/ })).toHaveTextContent("Kueue has not looked at it yet");
+  });
+
+  it("does not say that nothing waits when Kueue's list is missing", async () => {
+    render(<Queues api={{ ...createSampleApi(), listWaiting: () => live({ sources: { workloads: MISSING }, truncated: false, workloads: [] }) }} />);
+    expect(await screen.findByText("What waits is not known")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing waits")).toBeNull();
+  });
+
+  it("shows a quota whose use is not known without a bar and without a total", async () => {
+    const q = { name: "a", tenant: "team-a", namespace: "a", gpuLimit: 4, gpusUsed: 4, usedFrom: "resourceQuota", requestsPerMinute: 60, burst: 10, phase: "Synced", phaseSince: null };
+    const other = { ...q, name: "c", tenant: "team-c", gpusUsed: null, requestsPerMinute: null, burst: null, phase: "Degraded", message: "it exists already" };
+    render(<Quotas api={fakeApi({ listQuotas: () => live({ sources: { quotaPolicies: OK }, truncated: false, quotas: [q, other] }) })} />);
+    expect(await screen.findByText(/^Without a bar.*team-c\.$/)).toBeInTheDocument();
+    expect(await figure("GPUs in use")).toHaveTextContent("—");
+    expect(screen.getByRole("row", { name: /team-c/ })).toHaveTextContent("it exists already");
+  });
+});
+
+describe("Training jobs", () => {
+  const NOW = Date.parse("2026-12-28T02:30:00Z");
+  const JOB: TrainingJob = { namespace: "a", name: "ddp", tenant: "team-a", queue: "gpu-a", phase: "Pending", pods: 2, gpusPerPod: 4, gpus: 8, distributed: true, readyRanks: null, maxRestarts: 2, attempts: [], createdAt: "2026-12-28T02:00:00Z", admittedAt: null, runningAt: null, admitToRunningSeconds: null, phaseSince: null };
+  const WAIT: WaitingWorkload = { namespace: "a", name: "job-ddp", tenant: "team-a", queue: "gpu-a", ownerKind: "Job", ownerName: "ddp", gpus: 8, priority: 0, stage: "queued", reason: "Pending", message: "4 more needed", createdAt: "2026-12-28T02:00:00Z", since: "2026-12-28T02:10:00Z" };
+
+  it("says where a job waits, for how long and why", () => {
+    expect(whyOf(JOB, [WAIT], NOW)).toMatch(/gpu-a for 20 minutes.*Kueue says: 4 more needed/);
+  });
+
+  it("does not give a job the reason of another namespace's job with its name", () => {
+    expect(whyOf(JOB, [{ ...WAIT, namespace: "b" }], NOW)).not.toContain("4 more needed");
+  });
+
+  it("tells a queue without a reason from one that did not answer", () => {
+    expect(whyOf(JOB, undefined, NOW)).toContain("did not answer");
+    expect(whyOf(JOB, [], NOW)).not.toContain("did not answer");
+  });
+});
+
+describe("Recovery tests", () => {
+  const TEST: RecoveryTest = { namespace: "a", name: "kill", scenario: "ServingPodKilled", targetKind: "InferenceDeployment", targetName: "chat", phase: "Complete", verdict: "Recovered", windowSeconds: 300, recoversWithinSeconds: 120, observedUnhealthy: true, recoveredAtSeconds: 41, relapsedAtSeconds: null, createdAt: "", startedAt: null, lastObservedAt: null };
+
+  it("does not call a refused or a relapsed test recovered", () => {
+    expect(resultOf(TEST)).toMatchObject({ label: "Recovered", tone: "ok" });
+    expect(resultOf({ ...TEST, relapsedAtSeconds: 200 }).tone).toBe("warn");
+    expect(resultOf({ ...TEST, phase: "Refused", verdict: null, reason: "nobody watched" })).toMatchObject({ label: "No result", text: "nobody watched" });
+    expect(resultOf({ ...TEST, verdict: "NotRecovered", recoveredAtSeconds: 150 }).tone).toBe("bad");
+  });
+});
+
+describe("Tenants, keys and invoices", () => {
+  it("keeps every digit of an amount and never turns a missing one into nothing", () => {
+    expect(fmtUsdText("1234567.123456789012")).toBe("$1,234,567.123456789012");
+    expect(fmtKrwText("1680")).toBe("₩1,680");
+    expect([fmtUsdText(null), fmtUsdText(""), fmtUsdText("n/a")]).toEqual(["—", "—", "—"]);
+  });
+
+  it("does not say that a tenant has no quota when the quotas did not answer", async () => {
+    render(<Tenants api={{ ...createSampleApi(), listQuotas: () => Promise.reject(new ApiError(502, "x")) }} />);
+    expect(await screen.findByRole("row", { name: /tenant-a/ })).toHaveTextContent("—");
+    expect(await figure("Without a quota")).toHaveTextContent("—");
+  });
+
+  it("asks for a tenant's own keys whatever the address says, and not for the gateway's copy", async () => {
+    const listKeys = vi.fn(createSampleApi("tenant-a").listKeys);
+    const api = fakeApi({ listKeys });
+    render(<ApiKeys api={api} own="tenant-a" route={parseRoute("#/keys?tenant=tenant-b")} />);
+    expect(await screen.findByRole("row", { name: /key-0007/ })).not.toHaveTextContent("platform-admin");
+    expect(listKeys.mock.calls.every(([t]) => t === "tenant-a")).toBe(true);
+    expect(api.listTenants).not.toHaveBeenCalled();
+    expect(api.getKeySnapshot).not.toHaveBeenCalled();
+  });
+
+  it("does not call missing billing an empty list", async () => {
+    render(<Invoices api={fakeApi({ listInvoices: () => live({ source: { state: "missing", detail: "billing: no answer" }, truncated: false, invoices: [] }) })} own="tenant-a" route={parseRoute("#/invoices")} />);
+    expect(await screen.findByText("The invoices are not known")).toBeInTheDocument();
+    expect(screen.queryByText("No invoice yet")).toBeNull();
+  });
+
+  it("shows no total for an invoice that is not final", async () => {
+    render(<Invoices api={createSampleApi()} own="tenant-a" route={parseRoute("#/invoices")} />);
+    expect(within(await screen.findByRole("row", { name: /Dec 4, 00:00 to Dec 5/ })).getAllByText("—").length).toBeGreaterThan(0);
+  });
+
+  it("asks for settlements by the exact window of an invoice", async () => {
+    const sample = createSampleApi();
+    const listSettlements = vi.fn(sample.listSettlements);
+    const api: ConsoleApi = { ...sample, listSettlements };
+    render(<UsageRecords api={api} route={parseRoute("#/records?tenant=tenant-a")} />);
+    await waitFor(() => expect(listSettlements).toHaveBeenCalled());
+    const { data } = await sample.listInvoices("tenant-a");
+    const [tenant, range] = listSettlements.mock.calls[0] ?? [];
+    expect(tenant).toBe("tenant-a");
+    expect(data.invoices.map((i) => `${i.windowFrom} ${i.windowTo}`)).toContain(`${range?.from} ${range?.to}`);
+  });
+});
+
+describe("Models and deployments", () => {
+  it("does not ask the gateway for somebody who may not chat, because a refusal would end the session", async () => {
+    const api = fakeApi({ listTenantDeployments: createSampleApi("tenant-a").listTenantDeployments });
+    render(<Models api={api} mayChat={false} />);
+    await screen.findByRole("table");
+    expect(api.listModels).not.toHaveBeenCalled();
+  });
+
+  it("says the name of a deployment and of its model once when they are the same", async () => {
+    const d = { name: "qwen-long", model: "qwen-long", state: "READY", readyReplicas: 1, desiredReplicas: 1, changedAt: null, reason: null };
+    render(<TenantDeployments api={{ ...createSampleApi("tenant-a"), listTenantDeployments: () => live([d, { ...d, name: "other" }]) }} />);
+    const [same, other] = (await screen.findAllByRole("rowheader")).map((c) => c.textContent);
+    expect(same?.match(/qwen-long/g)).toHaveLength(1);
+    expect(other).toContain("qwen-long");
+  });
+
+  it("leaves the figures around the deployments unknown when their sources fail", async () => {
+    const d = { name: "chat", model: "m", state: "READY", readyReplicas: 1, desiredReplicas: 1, changedAt: null, reason: null };
+    const down = () => Promise.reject(new ApiError(503, "x"));
+    render(<TenantDeployments api={fakeApi({ listTenantDeployments: () => live([d]), getUsage: down, getTenantQuota: down })} />);
+    const strip = await screen.findByRole("list", { name: "Key figures" });
+    await waitFor(() => expect(within(strip).getAllByText("—").length).toBeGreaterThanOrEqual(3));
+    expect(strip).toHaveTextContent("1 of 1");
+  });
+
+  it("shows one deployment, and one that is not there as unknown", async () => {
+    const { unmount } = render(<DeploymentDetail api={createSampleApi()} item="tenant-c/embed-small" />);
+    expect(await screen.findByRole("region", { name: "Release" })).toHaveTextContent("rel-embed-small-3");
+    unmount();
+    render(<DeploymentDetail api={createSampleApi()} item="tenant-c/gone" />);
+    expect(await screen.findByText("This deployment is not known")).toBeInTheDocument();
+  });
+});
+
+describe("The GPU side of Home", () => {
+  const alarms = { list: undefined, data: undefined, error: undefined, updatedAt: undefined, loading: false, firing: undefined, refresh: () => undefined };
+
+  it("links each figure to its page", async () => {
+    render(<Home api={createSampleApi()} alarms={alarms} tenant={undefined} />);
+    const tiles = await screen.findByRole("list", { name: "GPU figures" });
+    await waitFor(() => expect(tiles).toHaveTextContent("16 of 21"));
+    const to = within(tiles).getAllByRole("link").map((a) => a.getAttribute("href"));
+    for (const page of ["#/nodes", "#/queues", "#/training"]) expect(to).toContain(page);
+  });
+
+  it("shows no zero for a cluster that did not answer", async () => {
+    render(<Home api={{ ...createSampleApi(), listNodes: () => live(nodes({ nodes: [], sources: { nodes: MISSING } })) }} alarms={alarms} tenant={undefined} />);
+    const tiles = await screen.findByRole("list", { name: "GPU figures" });
+    await waitFor(() => expect(within(tiles).getAllByText("—")).toHaveLength(2));
+  });
+});
+
+describe("The addresses of these reads", () => {
+  it("names the session's own tenant, and refuses to ask without one", async () => {
+    const asked: string[] = [];
+    const fetchFn = vi.fn((url: RequestInfo | URL) => {
+      asked.push(String(url));
+      return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } }));
+    });
+    const api = createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }, "team-a");
+    await api.listTenantTraining();
+    await api.listTenantQueues();
+    await api.getTenantQuota();
+    await api.getDeployment("serve-a", "chat");
+    expect(asked).toEqual(["/api/v1/tenants/team-a/training-jobs", "/api/v1/tenants/team-a/queues", "/api/v1/tenants/team-a/quota", "/api/v1/ops/deployments/serve-a/chat"]);
+    await expect((async () => createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }).getTenantQuota())()).rejects.toThrow();
+  });
+});

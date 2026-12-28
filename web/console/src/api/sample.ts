@@ -1,5 +1,6 @@
 import type { ConsoleApi } from "./client";
 import { QUANTILES, LATENCY_METRICS } from "./prometheus";
+import { sampleCompute, sampleTenantDeployments } from "./sample-compute";
 import { sampleAlarms, sampleChanges, sampleGraph, sampleIncident, sampleLogs, sampleRequests } from "./sample-ops";
 import type { DataSource, Deployment, Histogram, LatencyWindow, RequestRecord, UsageReport } from "./types";
 
@@ -142,13 +143,15 @@ const SAMPLE_RECORD: RequestRecord = {
   traceId: null,
 };
 
-export function createSampleApi(): ConsoleApi {
+// tenant makes it one tenant's view, with only that tenant's figures in it.
+export function createSampleApi(tenant?: string): ConsoleApi {
   return {
+    ...sampleCompute(SAMPLE_SOURCE, DEPLOYMENTS, tenant),
     async listDeployments() {
       return { data: DEPLOYMENTS, source: SAMPLE_SOURCE };
     },
     async getUsage() {
-      return { data: USAGE, source: SAMPLE_SOURCE };
+      return { data: tenant ? { ...USAGE, tenants: USAGE.tenants.filter((t) => t.tenant === tenant) } : USAGE, source: SAMPLE_SOURCE };
     },
     async getLatency(window: LatencyWindow) {
       return { data: { window, histograms: LATENCY }, source: SAMPLE_SOURCE };
@@ -156,9 +159,13 @@ export function createSampleApi(): ConsoleApi {
     async listAuditEvents() {
       return { data: { entries: sampleChanges(Date.now()), next: null }, source: SAMPLE_SOURCE };
     },
-    // Sample mode is an administrator's view, so no screen of it asks for one tenant's.
-    listTenantDeployments: () => Promise.reject(new Error("sample mode has no tenant's own screens")),
-    listTenantAudit: () => Promise.reject(new Error("sample mode has no tenant's own screens")),
+    async listTenantDeployments() {
+      return { data: sampleTenantDeployments(DEPLOYMENTS, tenant ?? "tenant-a"), source: SAMPLE_SOURCE };
+    },
+    async listTenantAudit() {
+      const at = "2026-12-04T09:26:00Z";
+      return { data: { entries: [{ position: 12, at, actorKind: "ADMINISTRATOR", action: "key.issue", target: "key-0007", actor: null, detail: null }, { position: 11, at: "2026-12-04T08:10:00Z", actorKind: "YOU", action: "release.outcome", target: "chat-8b", actor: "you", detail: null }], next: null }, source: SAMPLE_SOURCE };
+    },
     async listModels() {
       return { data: { tenant: "tenant-a", models: ["llama-3.1-8b-instruct", "summarize-8b"] }, source: SAMPLE_SOURCE };
     },

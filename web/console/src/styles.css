@@ -276,14 +276,14 @@ code {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding: 20px 14px 24px;
+  gap: 14px;
+  padding: 16px 14px 18px;
   border-right: 1px solid var(--line);
   background: var(--page);
 }
 
 .menu h2 {
-  padding: 0 12px 6px;
+  padding: 0 12px 2px;
   color: var(--muted);
   font-size: 14px;
   line-height: 20px;
@@ -294,7 +294,7 @@ code {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 7px 12px;
+  padding: 4px 12px;
   border-radius: 8px;
   color: var(--text-2);
   line-height: 24px;
@@ -919,6 +919,10 @@ progress::-moz-progress-bar {
   font-variant-numeric: tabular-nums;
 }
 
+.panel > p + .facts {
+  margin-top: 16px;
+}
+
 .facts + .facts {
   margin-top: 18px;
   padding-top: 18px;
@@ -1096,9 +1100,15 @@ progress::-moz-progress-bar {
   fill: var(--text);
 }
 
+/* The last point is a ring, so the line under it can still be seen to end there. */
 .dot.end {
-  stroke: var(--page);
+  fill: var(--panel-top);
+  stroke: var(--text);
   stroke-width: 2;
+}
+
+.dot.end.thin {
+  stroke: var(--thin);
 }
 
 .swatch.thin {
@@ -1457,6 +1467,10 @@ progress::-moz-progress-bar {
 
 .pick {
   min-width: 0;
+}
+
+.pick label {
+  margin-right: 8px;
 }
 
 .pick select {
@@ -1862,6 +1876,153 @@ pre {
   font-style: normal;
 }
 
+/* GPU nodes: one cell is one GPU */
+
+.node-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 18px;
+}
+
+.node-bad {
+  border-color: var(--bad-bar);
+}
+
+.node-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+
+.node-head h3 {
+  font-size: 19px;
+}
+
+.gpu-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 14px;
+}
+
+.gpu {
+  --cell: var(--thin);
+  display: inline-block;
+  width: 52px;
+  height: 52px;
+  border: 1.5px solid var(--cell);
+  border-radius: 9px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cell) 80%, transparent), color-mix(in srgb, var(--cell) 35%, transparent));
+}
+
+.gpu.small {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  border-radius: 4px;
+  vertical-align: -2px;
+}
+
+.gpu.part-1 {
+  --cell: var(--part-1);
+}
+
+.gpu.part-2 {
+  --cell: var(--part-2);
+}
+
+.gpu.part-3 {
+  --cell: var(--part-3);
+}
+
+.gpu.part-4 {
+  --cell: var(--part-4);
+}
+
+.gpu.part-5 {
+  --cell: var(--part-5);
+}
+
+.gpu.free,
+.gpu.unknown {
+  --cell: var(--axis);
+  background: none;
+}
+
+/* The dashes and the stripes say without a colour that a card is not to be had. */
+.gpu.unknown {
+  border-style: dashed;
+}
+
+.gpu.off {
+  --cell: var(--axis);
+  background: repeating-linear-gradient(45deg, transparent 0 5px, var(--axis) 5px 7px);
+}
+
+.gpu-count b {
+  font-size: 24px;
+}
+
+.bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.bar-head .legend {
+  margin: 0;
+}
+
+.plot .free-bar {
+  fill: none;
+  stroke: var(--axis);
+}
+
+.swatch.free {
+  border: 1px solid var(--thin);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+/* How far a job has come */
+
+.steps {
+  display: flex;
+  gap: 4px 14px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.steps li {
+  min-width: 84px;
+  padding-top: 7px;
+  border-top: 3px solid var(--line);
+}
+
+.steps .past {
+  border-top-color: var(--part-1);
+}
+
+.steps .now {
+  border-top-color: var(--accent);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.steps-bad .now {
+  border-top-color: var(--bad-bar);
+  color: var(--bad-text);
+}
+
 /* A tenant's own pages */
 
 .need-list {
@@ -2137,6 +2298,45 @@ pre {
 
   .waterfall li {
     padding-top: 8px;
+  }
+
+  .cards,
+  .cards tbody,
+  .cards tr,
+  .cards th {
+    display: block;
+  }
+
+  .cards thead {
+    display: none;
+  }
+
+  .cards tr {
+    padding: 16px 0;
+  }
+
+  .cards tbody th,
+  .cards tbody td {
+    padding: 3px 0;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .cards td {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  /* The column's name stands beside each value, because the row of names is gone. */
+  .cards td::before {
+    content: attr(data-name);
+    color: var(--muted);
+    font-size: 15px;
+  }
+
+  .steps {
+    flex-wrap: wrap;
   }
 
   .rows thead {

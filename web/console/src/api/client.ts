@@ -1,3 +1,4 @@
+import type { ComputeApi } from "./compute-types";
 import type {
   AlarmGraph,
   AlarmList,
@@ -23,7 +24,7 @@ import type {
 
 // ConsoleApi has one method per operationId in openapi.yaml.
 // Screens depend on this interface only, so swapping the per-source adapters for the Spring management API changes one constructor.
-export interface ConsoleApi {
+export interface ConsoleApi extends ComputeApi {
   listDeployments(signal?: AbortSignal): Promise<Sourced<Deployment[]>>;
   getUsage(from: Date, to: Date, signal?: AbortSignal): Promise<Sourced<UsageReport>>;
   getLatency(window: LatencyWindow, signal?: AbortSignal): Promise<Sourced<LatencySnapshot>>;

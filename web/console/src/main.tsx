@@ -27,14 +27,15 @@ const live: ComponentProps<typeof App> = {
   },
 };
 
+const sampleTenant = import.meta.env.VITE_CONSOLE_DATA === "sample-tenant" ? "tenant-a" : undefined;
 const sampleProps: ComponentProps<typeof App> = {
-  loadSession: () => Promise.resolve({ state: "sample" }),
+  loadSession: () => Promise.resolve({ state: "sample", tenant: sampleTenant }),
   signOut: () => Promise.resolve(),
-  makeApi: () => createSampleApi(),
+  makeApi: () => createSampleApi(sampleTenant),
 };
 
 // Sample mode is chosen at build time, so a live build cannot be switched into showing fixtures by a URL parameter or by a server.
-const props = import.meta.env.VITE_CONSOLE_DATA === "sample" ? sampleProps : live;
+const props = import.meta.env.VITE_CONSOLE_DATA === "sample" || sampleTenant ? sampleProps : live;
 
 // Before the first draw, so a page in light never shows a dark frame of its own content.
 applyTheme(readTheme());

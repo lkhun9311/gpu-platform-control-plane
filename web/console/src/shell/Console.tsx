@@ -7,7 +7,7 @@ import { useAlarms } from "../useAlarms";
 import { Menu } from "./Menu";
 import { PageBoundary } from "./PageBoundary";
 import { BarFrame } from "./BarFrame";
-import { PAGES, mayOpen, whoLine, type PageId, type Viewer } from "./pages";
+import { menuOf, ofOneTenant, whoLine, type PageId, type Viewer } from "./pages";
 
 // Each page is loaded when it is first opened, so nobody waits for the code of pages they may not even see.
 const Chat = lazy(() => import("../screens/Chat").then((m) => ({ default: m.Chat })));
@@ -23,6 +23,20 @@ const AlarmDetail = lazy(() => import("../screens/AlarmDetail").then((m) => ({ d
 const Logs = lazy(() => import("../screens/Logs").then((m) => ({ default: m.Logs })));
 const Requests = lazy(() => import("../screens/Requests").then((m) => ({ default: m.Requests })));
 const RequestDetail = lazy(() => import("../screens/RequestDetail").then((m) => ({ default: m.RequestDetail })));
+const GpuNodes = lazy(() => import("../screens/GpuNodes").then((m) => ({ default: m.GpuNodes })));
+const Queues = lazy(() => import("../screens/Queues").then((m) => ({ default: m.Queues })));
+const TenantQueues = lazy(() => import("../screens/Queues").then((m) => ({ default: m.TenantQueues })));
+const TrainingJobs = lazy(() => import("../screens/Training").then((m) => ({ default: m.TrainingJobs })));
+const TenantTraining = lazy(() => import("../screens/Training").then((m) => ({ default: m.TenantTraining })));
+const Quotas = lazy(() => import("../screens/Quotas").then((m) => ({ default: m.Quotas })));
+const TenantQuota = lazy(() => import("../screens/Quotas").then((m) => ({ default: m.TenantQuota })));
+const RecoveryTests = lazy(() => import("../screens/RecoveryTests").then((m) => ({ default: m.RecoveryTests })));
+const Tenants = lazy(() => import("../screens/Tenants").then((m) => ({ default: m.Tenants })));
+const ApiKeys = lazy(() => import("../screens/ApiKeys").then((m) => ({ default: m.ApiKeys })));
+const Invoices = lazy(() => import("../screens/Invoices").then((m) => ({ default: m.Invoices })));
+const UsageRecords = lazy(() => import("../screens/UsageRecords").then((m) => ({ default: m.UsageRecords })));
+const Models = lazy(() => import("../screens/Models").then((m) => ({ default: m.Models })));
+const DeploymentDetail = lazy(() => import("../screens/DeploymentDetail").then((m) => ({ default: m.DeploymentDetail })));
 
 // The bar's search and menus are most of the design system, so the page is not held back until they are there.
 const TopBar = lazy(() => import("./TopBar").then((m) => ({ default: m.TopBar })));
@@ -30,12 +44,14 @@ const TopBar = lazy(() => import("./TopBar").then((m) => ({ default: m.TopBar })
 // Console is everything a signed-in person sees: the bar, the menu and one page.
 export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: ConsoleApi; onSignOut: () => void }) {
   const route = useRoute();
-  const pages = PAGES.filter((p) => mayOpen(viewer, p.needs));
+  const groups = menuOf(viewer);
+  const pages = groups.flatMap((g) => g.pages);
   const current = pages.find((p) => p.id === route.page) ?? pages[0];
   const page: PageId | undefined = current?.id;
   const label = current?.label;
-  // Somebody of one tenant gets the control API's own answers about that tenant, and never the platform's.
-  const ofOneTenant = viewer.state === "signedIn" && !viewer.admin;
+  const own = ofOneTenant(viewer) && viewer.state !== "local" ? viewer.tenant : undefined;
+  // Only the right to chat opens the gateway's list of models.
+  const mayChat = viewer.state === "sample" || (viewer.state === "signedIn" && viewer.chat);
   const alarms = useAlarms(api, pages.some((p) => p.id === "alarms"));
   // "auto" shows the menu where there is room for it, which only the style sheet can say.
   const [menu, setMenu] = useState<"auto" | "open" | "closed">("auto");
@@ -95,7 +111,7 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
             <Icon name="angle-left" />
             <span className="visually-hidden">Hide the menu</span>
           </button>
-          <Menu pages={pages} current={page} firing={alarms.firing} onFollow={() => setMenu((m) => (m === "open" ? "auto" : m))} />
+          <Menu groups={groups} current={page} firing={alarms.firing} onFollow={() => setMenu((m) => (m === "open" ? "auto" : m))} />
           <p className="who" aria-label="signed in as">
             {whoLine(viewer)}
           </p>
@@ -109,9 +125,27 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
             {/* A page that failed must not keep the next one from being shown. */}
             <PageBoundary key={page}>
               <Suspense fallback={<LoadingState label={`Opening ${label ?? "the page"}`} />}>
-                {page === "home" && <Home api={api} alarms={alarms} tenant={ofOneTenant ? viewer.tenant : undefined} />}
+                {page === "home" && <Home api={api} alarms={alarms} tenant={own} />}
                 {page === "chat" && <Chat api={api} />}
-                {page === "deployments" && (ofOneTenant ? <TenantDeployments api={api} /> : <Deployments api={api} find={route.query.get("q") ?? ""} />)}
+                {page === "deployments" &&
+                  (own !== undefined ? (
+                    <TenantDeployments api={api} mayChat={mayChat} />
+                  ) : route.item && viewer.state !== "local" ? (
+                    <DeploymentDetail key={route.item} api={api} item={route.item} />
+                  ) : (
+                    <Deployments api={api} find={route.query.get("q") ?? ""} detail={viewer.state !== "local"} />
+                  ))}
+                {page === "models" && <Models api={api} mayChat={mayChat} />}
+                {page === "nodes" && <GpuNodes api={api} />}
+                {page === "queues" && (own !== undefined ? <TenantQueues api={api} /> : <Queues api={api} />)}
+                {page === "training" && (own !== undefined ? <TenantTraining api={api} /> : <TrainingJobs api={api} />)}
+                {page === "quotas" && <Quotas api={api} />}
+                {page === "quota" && <TenantQuota api={api} />}
+                {page === "recovery" && <RecoveryTests api={api} />}
+                {page === "tenants" && <Tenants api={api} />}
+                {page === "keys" && <ApiKeys api={api} own={own} route={route} />}
+                {page === "invoices" && <Invoices api={api} own={own} route={route} />}
+                {page === "records" && <UsageRecords api={api} route={route} />}
                 {page === "alarms" && (route.item ? <AlarmDetail key={route.item} api={api} alarms={alarms} route={route} /> : <Alarms alarms={alarms} />)}
                 {page === "logs" && <Logs api={api} route={route} />}
                 {page === "requests" && (route.item ? <RequestDetail key={route.item} api={api} route={route} /> : <Requests api={api} route={route} />)}
@@ -120,7 +154,7 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
                   // An administrator belongs to no tenant, and one request's record is read as its tenant.
                   <Usage api={api} requestId={viewer.state === "signedIn" && !viewer.tenant ? undefined : (route.query.get("request") ?? undefined)} />
                 )}
-                {page === "audit" && (ofOneTenant ? <TenantAudit api={api} /> : <Audit api={api} />)}
+                {page === "audit" && (own !== undefined ? <TenantAudit api={api} /> : <Audit api={api} />)}
               </Suspense>
             </PageBoundary>
           </main>

@@ -6,7 +6,8 @@ export type Session =
   // The dev server on the operator's own machine: no sign-in, and the operator's own credentials behind the proxy.
   | { state: "local" }
   // Fixtures only, chosen at build time.
-  | { state: "sample" }
+  // With a tenant it shows what that tenant's own people see, and without one what an administrator sees.
+  | { state: "sample"; tenant?: string }
   | { state: "disabled" }
   | { state: "signedOut" }
   | { state: "noAccess"; subject: string; csrfToken: string }

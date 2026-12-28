@@ -101,6 +101,16 @@ describe("LineGraph", () => {
     ]);
   });
 
+  it("draws one curve for each run of readings, through each of them", () => {
+    const minutes = [0, 20, 40, 60, 80, 100];
+    const series: GraphSeries[] = [{ name: "5 minutes", labels: {}, limit: null, points: minutes.map((m) => [at(m), m === 40 ? null : m / 1000]) }];
+    const { container } = render(<LineGraph title="Lost streams" series={series} unit="ratio" limit={null} range={RANGE} />);
+    const curves = [...container.querySelectorAll("path.line")].map((c) => c.getAttribute("d") ?? "");
+    expect(curves).toHaveLength(2);
+    // Many short pieces make a curve, and one piece between two readings would be a straight line.
+    expect(curves[1]?.split("L").length).toBeGreaterThan(50);
+  });
+
   it("holds the same numbers in the table, newest first", () => {
     render(<SeriesTable title="Lost streams" series={SERIES} unit="ratio" limit={0.144} />);
     const rows = screen.getAllByRole("row").slice(1);

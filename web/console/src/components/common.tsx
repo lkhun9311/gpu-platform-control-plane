@@ -134,9 +134,9 @@ export interface Kpi {
   tone?: Tone;
 }
 
-export function KpiRow({ items }: { items: Kpi[] }) {
+export function KpiRow({ items, label = "Key figures" }: { items: Kpi[]; label?: string }) {
   return (
-    <ul className="kpis" aria-label="Key figures">
+    <ul className="kpis" aria-label={label}>
       {items.map((k, i) => (
         <li key={i} className={`kpi${k.tone ? ` kpi-${k.tone}` : ""}`}>
           <span className="kpi-label">{k.label}</span>
@@ -304,12 +304,12 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 }
 
 // useViewToggle switches a figure between its chart and the table of the same numbers.
-export function useViewToggle(): [boolean, ReactNode] {
+export function useViewToggle(chart = "Chart"): [boolean, ReactNode] {
   const [table, setTable] = useState(false);
   const toggle = (
     <div className="segmented" role="group" aria-label="View">
       <button type="button" aria-pressed={!table} onClick={() => setTable(false)}>
-        Chart
+        {chart}
       </button>
       <button type="button" aria-pressed={table} onClick={() => setTable(true)}>
         Table

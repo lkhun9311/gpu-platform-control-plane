@@ -29,6 +29,8 @@ describe("curveOf", () => {
           const v = at(a.t + ((b.t - a.t) * n) / 100);
           // One direction from one reading to the next, without a wave between them.
           expect((v - last) * Math.sign(b.v - a.v)).toBeGreaterThanOrEqual(-1e-9);
+          // It reaches the next reading at its own time and not before, which is what a curve cut off at its peak would do.
+          if (n < 100 && b.v !== a.v) expect(v).not.toBe(b.v);
           last = v;
         }
       }

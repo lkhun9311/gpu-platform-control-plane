@@ -21,29 +21,18 @@ import {
   type Kpi,
 } from "../components/common";
 import { RequestTable } from "../components/RequestTable";
-import { problemOf } from "../problem";
+import { orDash, sumAll } from "../components/Reading";
+import { HOME_POLL_MS, tile, usageTiles, useUsageOfDay } from "../components/tiles";
 import { link } from "../route";
 import { HOUR, lastOf } from "../time";
 import type { Alarms } from "../useAlarms";
 import { usePoll } from "../usePoll";
 import { windowOf } from "../window";
 import { rolloutState } from "./Deployments";
+import { isFaulty } from "./GpuNodes";
 import { isAnswering } from "./TenantDeployments";
 
-const HOME_POLL_MS = 60000;
 const FEW = 5;
-
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
-
-type Polled = { data: unknown; error: Error | undefined; loading: boolean };
-
-// tile shows a dash and the reason while its source has not answered, because a zero there would be read as a measurement.
-function tile(poll: Polled, label: string, href: string, value: () => Omit<Kpi, "label">): Kpi {
-  const name = <a href={href}>{label}</a>;
-  if (poll.error) return { label: name, value: "—", tone: "warn", hint: `Not known now: ${problemOf(poll.error).title.toLowerCase()}` };
-  if (!poll.data) return { label: name, value: "—", hint: "Loading" };
-  return { label: name, ...value() };
-}
 
 function Card({ id, title, more, children }: { id: string; title: string; more?: { href: string; text: string }; children: ReactNode }) {
   return (
@@ -55,33 +44,6 @@ function Card({ id, title, more, children }: { id: string; title: string; more?:
       {children}
     </section>
   );
-}
-
-function useUsageOfDay(api: ConsoleApi) {
-  return usePoll(
-    (signal) => {
-      const { from, to } = lastOf(24 * HOUR);
-      return api.getUsage(from, to, signal);
-    },
-    HOME_POLL_MS,
-    "home-usage",
-  );
-}
-
-function usageTiles(usage: ReturnType<typeof useUsageOfDay>): Kpi[] {
-  const rows = usage.data?.data.tenants ?? [];
-  const priced = rows.filter((t) => t.costUSD !== null);
-  return [
-    tile(usage, "Requests, 24 hours", link("usage"), () => ({
-      value: fmtCompact(rows.reduce((a, t) => a + t.requests, 0)),
-      hint: usage.data?.data.lostRecords ? "some records were lost, so there were more" : "counted at the gateway",
-    })),
-    tile(usage, "Cost, 24 hours", link("usage"), () => ({
-      // No request costs nothing, and requests without a price cost an unknown amount.
-      value: rows.length === 0 ? usd.format(0) : priced.length === 0 ? "—" : usd.format(priced.reduce((a, t) => a + (t.costUSD ?? 0), 0)),
-      hint: rows.length > 0 && priced.length === 0 ? "no price is set" : priced.length < rows.length || priced.some((t) => t.unpriced !== 0) ? "without the requests that have no price" : "at the model prices, not an invoice",
-    })),
-  ];
 }
 
 function TopAlarm({ api, alarms }: { api: ConsoleApi; alarms: Alarms }) {
@@ -137,13 +99,53 @@ function AlarmCardFigure({ api, name, alarms }: { api: ConsoleApi; name: string;
   );
 }
 
+// useGpuTiles is the platform's hardware at a glance; a source that did not answer leaves its own tile without a number.
+function useGpuTiles(api: ConsoleApi) {
+  const nodes = usePoll((signal) => api.listNodes(signal), HOME_POLL_MS, "home-nodes");
+  const waiting = usePoll((signal) => api.listWaiting(signal), HOME_POLL_MS, "home-waiting");
+  const training = usePoll((signal) => api.listTrainingJobs(signal), HOME_POLL_MS, "home-training");
+  const n = nodes.data?.data;
+  const w = waiting.data?.data;
+  const t = training.data?.data;
+  const missing = { value: "—", tone: "warn" as const, hint: "the cluster did not answer" };
+  const more = { value: "—", hint: "more than one answer holds" };
+  const items: Kpi[] = [
+    tile(nodes, "GPUs in use", link("nodes"), () => {
+      if (!n || !answered(n.sources.nodes)) return missing;
+      const all = sumAll(n.nodes, (x) => x.gpus, n.truncated);
+      const held = sumAll(n.nodes, (x) => x.gpusHeld, n.truncated);
+      return { value: orDash(held), unit: all === null ? undefined : `of ${all}`, hint: held === null ? "one node does not say" : "held by a workload, busy or not" };
+    }),
+    tile(waiting, "Waiting for GPUs", link("queues"), () => {
+      if (!w || !answered(w.sources.workloads)) return missing;
+      if (w.truncated) return more;
+      return { value: String(w.workloads.length), unit: w.workloads.length === 1 ? "workload" : "workloads", tone: w.workloads.length > 0 ? "warn" : undefined, hint: w.workloads.length > 0 ? `they ask for ${w.workloads.reduce((a, x) => a + x.gpus, 0)} GPUs` : "nothing waits" };
+    }),
+    tile(nodes, "Nodes with a fault", link("nodes"), () => {
+      if (!n || !answered(n.sources.nodes)) return missing;
+      if (n.truncated) return more;
+      const bad = n.nodes.filter(isFaulty).length;
+      const watched = answered(n.sources.nodeHealth);
+      return { value: String(bad), unit: `of ${n.nodes.length}`, tone: bad > 0 ? "bad" : undefined, hint: !watched ? "GPU faults are not known now" : bad > 0 ? "out of use" : "none is out of use" };
+    }),
+    tile(training, "Training jobs running", link("training"), () => {
+      if (!t || !answered(t.sources.trainingJobs)) return missing;
+      if (t.truncated) return more;
+      const failed = t.jobs.filter((j) => j.phase === "Failed").length;
+      return { value: String(t.jobs.filter((j) => j.phase === "Running").length), unit: `of ${t.jobs.length}`, tone: failed > 0 ? "bad" : undefined, hint: failed > 0 ? `${failed} failed` : "none failed" };
+    }),
+  ];
+  return { items, polls: [nodes, waiting, training] };
+}
+
 function PlatformHome({ api, alarms }: { api: ConsoleApi; alarms: Alarms }) {
   const latency = usePoll((signal) => api.getLatency("1h", signal), HOME_POLL_MS, "home-latency");
   const deployments = usePoll((signal) => api.listDeployments(signal), HOME_POLL_MS, "home-deployments");
   const usage = useUsageOfDay(api);
   const cut = usePoll((signal) => api.listRequests({ ...lastOf(2 * HOUR), outcome: "cut", limit: FEW }, signal), HOME_POLL_MS, "home-cut");
   const audit = usePoll((signal) => api.listAuditEvents(undefined, signal), HOME_POLL_MS, "home-audit");
-  const all = [latency, deployments, usage, cut, audit];
+  const gpu = useGpuTiles(api);
+  const all = [latency, deployments, usage, cut, audit, ...gpu.polls];
   const requests = cut.data?.data;
   const changes = audit.data?.data.entries.slice(0, FEW);
   return (
@@ -182,6 +184,8 @@ function PlatformHome({ api, alarms }: { api: ConsoleApi; alarms: Alarms }) {
           usageTiles(usage)[1] as Kpi,
         ]}
       />
+      <h2 className="split">GPU compute</h2>
+      <KpiRow label="GPU figures" items={gpu.items} />
       <div className="two">
         <Card id="home-cut" title="Requests cut short, 2 hours" more={{ href: link("requests"), text: "Requests" }}>
           {cut.error && <ErrorState error={cut.error} staleSince={cut.updatedAt} onRetry={cut.refresh} />}
@@ -207,11 +211,18 @@ function oldest(polls: { updatedAt: Date | undefined }[]): Date | undefined {
   return times.length === 0 ? undefined : new Date(Math.min(...times));
 }
 
+function jobTile(list: { truncated: boolean; items: { state: string }[] } | undefined, state: string, hint: string): Omit<Kpi, "label"> {
+  const n = list?.items.filter((j) => j.state === state).length ?? 0;
+  return list?.truncated ? { value: "—", hint: "more jobs than one answer holds" } : { value: String(n), tone: state === "WAITING" && n > 0 ? "warn" : undefined, hint };
+}
+
 function TenantHome({ api, tenant }: { api: ConsoleApi; tenant: string }) {
   const deployments = usePoll((signal) => api.listTenantDeployments(signal), HOME_POLL_MS, "home-tenant-deployments");
   const usage = useUsageOfDay(api);
   const audit = usePoll((signal) => api.listTenantAudit(undefined, signal), HOME_POLL_MS, "home-tenant-audit");
-  const all = [deployments, usage, audit];
+  const quota = usePoll((signal) => api.getTenantQuota(signal), HOME_POLL_MS, "home-quota");
+  const training = usePoll((signal) => api.listTenantTraining(signal), HOME_POLL_MS, "home-tenant-training");
+  const all = [deployments, usage, audit, quota, training];
   const items = deployments.data?.data;
   const silent = items?.filter((d) => !isAnswering(d)) ?? [];
   const changes = audit.data?.data.entries.slice(0, FEW);
@@ -221,6 +232,7 @@ function TenantHome({ api, tenant }: { api: ConsoleApi; tenant: string }) {
       <PageHeader id="home-h" title="Overview" headline={`Tenant ${tenant}.`}>
         <Updated at={oldest(all)} loading={all.some((p) => p.loading)} onRefresh={() => all.forEach((p) => p.refresh())} />
       </PageHeader>
+      <SourceBadge source={deployments.data?.source ?? usage.data?.source} />
       <KpiRow
         items={[
           tile(deployments, "Deployments answering", link("deployments"), () => ({
@@ -232,6 +244,14 @@ function TenantHome({ api, tenant }: { api: ConsoleApi; tenant: string }) {
           usageTiles(usage)[0] as Kpi,
           tile(usage, "Output tokens, 24 hours", link("usage"), () => ({ value: fmtCompact(row?.outputTokens ?? 0), unit: "tokens", hint: "of the requests whose tokens were counted" })),
           usageTiles(usage)[1] as Kpi,
+        ]}
+      />
+      <h2 className="split">GPU compute</h2>
+      <KpiRow
+        items={[
+          tile(quota, "GPUs in use", link("quota"), () => ({ value: orDash(quota.data?.data.gpusUsed), unit: `of ${quota.data?.data.gpuLimit}`, hint: "of your quota" })),
+          tile(training, "Training jobs waiting", link("training"), () => jobTile(training.data?.data, "WAITING", "for GPUs, in a queue")),
+          tile(training, "Training jobs running", link("training"), () => jobTile(training.data?.data, "RUNNING", "with every GPU they asked for")),
         ]}
       />
       <div className="two">
@@ -273,7 +293,7 @@ function TenantHome({ api, tenant }: { api: ConsoleApi; tenant: string }) {
   );
 }
 
-// Home shows only what a source really answers, so there is no tile for GPUs in use, which nothing reports to the console yet.
+// Home is the first page: what needs somebody, then the served models, then the GPUs.
 export function Home({ api, alarms, tenant }: { api: ConsoleApi; alarms: Alarms; tenant: string | undefined }) {
   return tenant === undefined ? <PlatformHome api={api} alarms={alarms} /> : <TenantHome api={api} tenant={tenant} />;
 }
