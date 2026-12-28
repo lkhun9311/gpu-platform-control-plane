@@ -41,10 +41,14 @@ interface Chunk {
 const failed = (error: ApiError): ReplyEnd => ({ kind: "failed", error });
 
 // readReply reports how a streamed reply ended, and calls a reply complete only when its [DONE] arrived.
+// vLLM also sends [DONE] after a request it aborted, which the usage ledger records as incomplete, so this does too.
 async function readReply(body: ReadableStream<Uint8Array>, onText: (text: string) => void): Promise<ReplyEnd> {
   let finish: string | null = null;
   for await (const data of eventData(body)) {
-    if (data === "[DONE]") return { kind: "complete", finish };
+    if (data === "[DONE]") {
+      if (finish !== "abort") return { kind: "complete", finish };
+      return failed(new ApiError(200, "the model server ended the reply before it was whole", { code: "engine_error" }));
+    }
     let chunk: Chunk | null;
     try {
       chunk = JSON.parse(data) as Chunk | null;

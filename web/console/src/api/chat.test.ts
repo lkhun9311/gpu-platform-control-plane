@@ -62,6 +62,12 @@ describe("streamChat", () => {
     expect((await run(reply([piece("half"), "data: [DONE]"]))).end.kind).toBe("failed");
   });
 
+  it("does not take a reply the model server aborted for a whole one, though its end mark came", async () => {
+    const { text, end } = await run(reply([piece("half"), piece("", "abort"), DONE]));
+    expect(text).toBe("half");
+    expect(end).toMatchObject({ kind: "failed", error: { code: "engine_error" } });
+  });
+
   it("names the cause the gateway gives when the model server dies", async () => {
     const event = `data: ${JSON.stringify({ error: { code: "upstream_aborted", message: "it stopped" } })}\n\n`;
     const { text, end } = await run(reply([piece("half"), event], "break"));
