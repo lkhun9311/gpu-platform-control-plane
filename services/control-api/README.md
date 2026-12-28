@@ -147,6 +147,23 @@ applies it.
 | Chat in the console's playground, which the tenant pays for | no | own tenant | no | no |
 | Read usage totals and records (REST and gRPC), one request's records, gaps and settlements | any tenant | own tenant | own tenant | any tenant |
 
+A tenant's own accounts get the same routes with these fields less, over REST and gRPC alike:
+
+| Answer | Fields a tenant gets | Fields only the platform's accounts get |
+|---|---|---|
+| tenant | `id`, `displayName`, `createdAt` | `createdBy` |
+| key | `id`, `tenantId`, `keyPrefix`, `scopes`, `version`, `status`, `createdAt`, `revokedAt` | `createdBy`, `revokedBy` |
+| key issued or revoked | `key`, `secret`, `published` | `snapshotVersion` |
+| one request's records | `requestId`, `entries`, `truncated` | `sources`, and `source` of an entry |
+| usage gap | `from`, `to` | `source`, `key`, `records`, `reason` |
+| settlement | `tenant`, `from`, `to`, `uncountedRequests`, `adjustment`, `unit`, `settledAt` | `id`, `source`, `gapKey`, `reason`, `settledBy` |
+
+A settlement whose `uncountedRequests` is null was made on a gap.
+Over gRPC the fields a tenant does not get are empty, and `gap` is still set so that the subject is known.
+A request id that the tenant never used answers with no entries, whether or not another tenant used it.
+No entry does not prove that nothing happened: the copy may be behind, and `usage/gaps` names the spans it may be short in.
+`web/TenantAnswers.java` decides this in one place, and an answer of a type it does not list is an error and is not sent to a tenant.
+
 The usage-reader (`USAGE_READER`) is the role billing reads as: it rates every tenant, and an admin account would
 also let it issue and revoke keys and create tenants.
 Like an admin it names no tenant; an account list that gives it one is refused at startup.
@@ -415,7 +432,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-603 tests: `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (11, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (54), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+646 tests: `TenantAnswersTest` (8, which fields each role gets of every route a tenant reaches), `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (12, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (54), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),

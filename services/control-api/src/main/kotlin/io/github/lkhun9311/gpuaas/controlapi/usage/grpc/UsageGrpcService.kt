@@ -47,7 +47,10 @@ class UsageGrpcService(
     override suspend fun getTenantUsage(request: GetTenantUsageRequest): TenantUsage {
         val tenant = request.tenantId
         // The same check REST makes with @PreAuthorize, and before the tenant is looked up, as there.
-        requireRead(CALLER.get(), tenant)
+        val caller = CALLER.get()
+        requireRead(caller, tenant)
+        // The same question REST's TenantAnswers asks, so both front ends give a tenant the same.
+        val whole = access.readsAsThePlatform(caller)
         // Converted before the database is touched, so a malformed time costs no transaction.
         val start = request.window.fromOrNull()
         val end = request.window.toOrNull()
@@ -56,7 +59,7 @@ class UsageGrpcService(
         return tenantUsage {
             marked.ingestedThrough()?.let { ingestedThrough = it.toTimestamp() }
             marked.settledThrough()?.let { settledThrough = it.toTimestamp() }
-            settlements += marked.settlements().map { it.toProto() }
+            settlements += marked.settlements().map { it.toProto(whole) }
             tenantId = u.tenant()
             from = u.from().toTimestamp()
             to = u.to().toTimestamp()
@@ -89,6 +92,7 @@ class UsageGrpcService(
         val started = System.nanoTime()
         val tenant = request.tenantId
         requireRead(caller, tenant)
+        val whole = access.readsAsThePlatform(caller)
         val start = request.window.fromOrNull()
         val end = request.window.toOrNull()
         var after = if (request.hasAfter()) request.after.toPosition() else null
@@ -106,7 +110,7 @@ class UsageGrpcService(
                         throw streamCapReached()
                     }
                     for (r in page) {
-                        emit(r.toProto())
+                        emit(r.toProto(whole))
                     }
                     if (page.size < pageSize) {
                         break
@@ -140,29 +144,37 @@ private fun Window.fromOrNull() = if (hasFrom()) from.toOffsetDateTime("window.f
 
 private fun Window.toOrNull() = if (hasTo()) to.toOffsetDateTime("window.to") else null
 
-private fun Settlement.toProto(): UsageSettlement {
+/** @param whole false for a tenant's own caller, whose gap is still named as the subject but without its origin */
+private fun Settlement.toProto(whole: Boolean): UsageSettlement {
     val s = this
     return usageSettlement {
-        id = s.id()
         s.gapKey()?.let {
             gap = settledGap {
-                source = s.source()
-                key = it
+                if (whole) {
+                    source = s.source()
+                    key = it
+                }
             }
         }
         s.uncountedRequests()?.let { uncountedRequests = it }
         adjustment = s.adjustment().toPlainString()
         unit = s.unit()
-        reason = s.reason()
+        if (whole) {
+            id = s.id()
+            reason = s.reason()
+        }
         settledAt = s.settledAt().toTimestamp()
     }
 }
 
-private fun LedgerRow.toProto(): UsageRecord {
+/** @param whole false for a tenant's own caller, which is not told the gateway's name */
+private fun LedgerRow.toProto(whole: Boolean): UsageRecord {
     val r = this
     return usageRecord {
         entryId = r.entryId()
-        source = r.source()
+        if (whole) {
+            source = r.source()
+        }
         requestId = r.requestId()
         model = r.model()
         status = r.status()

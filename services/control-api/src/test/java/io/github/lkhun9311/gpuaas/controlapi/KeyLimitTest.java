@@ -81,6 +81,12 @@ class KeyLimitTest extends PostgresTest {
         assertThatThrownBy(() -> tx.executeWithoutResult(s -> bounded.issue(ROOT, tenant(), List.of("inference"))))
                 .isInstanceOf(KeyLimitException.class)
                 .hasMessageContaining("control-api.keys.max-active");
+
+        // Mutation that turns this red: give every caller the message with the total.
+        Caller theirs = new Caller("own", null, Role.TENANT_ADMIN, tenant);
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> bounded.issue(theirs, tenant, List.of("inference"))))
+                .isInstanceOf(KeyLimitException.class)
+                .hasMessage("the platform can hold no more active keys now; revoke one or ask an administrator");
     }
 
     @Test

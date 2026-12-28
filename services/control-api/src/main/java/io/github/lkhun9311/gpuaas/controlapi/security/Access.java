@@ -47,6 +47,20 @@ public class Access {
         return allowed(caller, Verb.UPDATE, Resource.ALL, null);
     }
 
+    /**
+     * Whether answers go out as they are kept, with what is the platform's in them.
+     *
+     * <p>It is the right to read usage of every tenant at once, which an administrator and billing's account have.
+     * Everyone else is of one tenant and gets what is about that tenant.
+     */
+    public boolean readsAsThePlatform(Authentication auth) {
+        return readsAsThePlatform(caller(auth));
+    }
+
+    public boolean readsAsThePlatform(Caller caller) {
+        return allowed(caller, Verb.GET, Resource.USAGE, null);
+    }
+
     public boolean canReadTenant(Authentication auth, String tenant) {
         return allowed(caller(auth), Verb.GET, Resource.TENANTS, tenant);
     }

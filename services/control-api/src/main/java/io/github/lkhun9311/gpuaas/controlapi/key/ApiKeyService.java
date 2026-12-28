@@ -93,7 +93,7 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
         }
         // The version row is locked first, so two issues cannot both count the last free place.
         long version = bumpSnapshotVersion();
-        refuseAboveLimits(tenant);
+        refuseAboveLimits(actor, tenant);
         String secret = KeyMaterial.mint();
         UUID id = UUID.randomUUID();
         jdbc.sql("""
@@ -173,13 +173,17 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
      * Refuses an issue that would take the active keys past a bound.
      * A refused issue rolls back with its transaction, the version bump included, so it changes nothing.
      */
-    private void refuseAboveLimits(String tenant) {
+    private void refuseAboveLimits(Caller actor, String tenant) {
         ActiveKeys.Counts active = activeKeys.count(tenant);
         if (active.ofTenant() >= limits.maxActivePerTenant()) {
             throw new KeyLimitException("tenant " + tenant + " already has " + active.ofTenant() + " active keys, the"
                     + " most one tenant may hold (control-api.keys.max-active-per-tenant); revoke one first");
         }
         if (active.ofAll() >= limits.maxActive()) {
+            if (!access.readsAsThePlatform(actor)) {
+                // The total is every tenant's together, so a tenant's caller gets only what it can do about it.
+                throw new KeyLimitException("the platform can hold no more active keys now; revoke one or ask an administrator");
+            }
             throw new KeyLimitException("there are already " + active.ofAll() + " active keys, the most the gateway's"
                     + " key Secret is sized for (control-api.keys.max-active); revoke one first");
         }

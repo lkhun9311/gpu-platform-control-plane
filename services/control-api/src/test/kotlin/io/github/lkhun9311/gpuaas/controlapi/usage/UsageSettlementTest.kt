@@ -10,8 +10,10 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.TenantUsage
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpcKt.UsageServiceCoroutineStub
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.getTenantUsageRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamUsageRecordsRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.window
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService
@@ -20,6 +22,7 @@ import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -57,6 +60,7 @@ class UsageSettlementTest : PostgresTest() {
     @Autowired lateinit var tenants: TenantService
     @Autowired lateinit var tx: TransactionTemplate
     @Autowired lateinit var marks: IngestMarks
+    @Autowired lateinit var ledger: UsageLedger
     @Autowired lateinit var grpc: GrpcServices
 
     /** Every test has two days of its own, because a gap of the one source holds the window of every tenant. */
@@ -98,7 +102,7 @@ class UsageSettlementTest : PostgresTest() {
 
     private fun MockHttpServletResponse.tree(): JsonNode = json.readTree(contentAsString)
 
-    private fun marked(tenant: String = "team-a", start: OffsetDateTime = from, end: OffsetDateTime = to): TenantUsage =
+    private fun marked(tenant: String = "team-a", start: OffsetDateTime = from, end: OffsetDateTime = to, user: String = "billing"): TenantUsage =
         InProcessGrpc(grpc).use { s ->
             val request = getTenantUsageRequest {
                 tenantId = tenant
@@ -107,10 +111,51 @@ class UsageSettlementTest : PostgresTest() {
                     this.to = end.toTimestamp()
                 }
             }
-            runBlocking { UsageServiceCoroutineStub(s.channel).getTenantUsage(request, signedIn("billing")) }
+            runBlocking { UsageServiceCoroutineStub(s.channel).getTenantUsage(request, signedIn(user)) }
         }
 
     private fun count(table: String) = jdbc.sql("SELECT count(*) FROM $table").query(Long::class.java).single()
+
+    /**
+     * gRPC gives a tenant's own caller what REST gives it, and the usage reader the whole decision.
+     *
+     * Mutation that turns this red: pass true for whole in UsageGrpcService.
+     */
+    @Test
+    fun `a tenant's own caller gets a decision and its rows without what is the platform's`() {
+        val key = gap()
+        assertThat(settle(body("gapKey" to key)).status).isEqualTo(201)
+        val row = GatewayLedger.Row(
+            1, UUID.randomUUID().toString(), UUID.randomUUID().toString(), "team-a", "m", 200, "completed", "", "engine_final",
+            5, 9, 1, null, "", from.plusHours(3).toString(), from.plusHours(3).toString(), "",
+        )
+        ledger.append(SOURCE, "L", listOf(row))
+        for (user in listOf("victor", "alice")) {
+            val s = marked(user = user).settlementsList.single()
+            assertThat(s.hasGap()).isTrue()
+            assertThat(listOf(s.gap.source, s.gap.key, s.reason)).containsOnly("")
+            assertThat(s.id).isZero()
+            assertThat(s.adjustment).isEqualTo("1.25")
+            val r = rows(user).single()
+            assertThat(r.entryId).isEqualTo(row.entryId())
+            assertThat(r.source).isEmpty()
+        }
+        for (user in listOf("root", "billing")) {
+            assertThat(marked(user = user).settlementsList.single().reason).isNotEmpty()
+            assertThat(rows(user).single().source).isEqualTo(SOURCE)
+        }
+    }
+
+    private fun rows(user: String): List<UsageRecord> = InProcessGrpc(grpc).use { s ->
+        val request = streamUsageRecordsRequest {
+            tenantId = "team-a"
+            window = window {
+                this.from = this@UsageSettlementTest.from.toTimestamp()
+                this.to = this@UsageSettlementTest.to.toTimestamp()
+            }
+        }
+        runBlocking { UsageServiceCoroutineStub(s.channel).streamUsageRecords(request, signedIn(user)).toList() }
+    }
 
     /**
      * The gap still holds ingested_through, which is what keeps a reader that knows no settlements from taking the window
@@ -243,10 +288,12 @@ class UsageSettlementTest : PostgresTest() {
         for (user in listOf("alice", "victor", "billing")) {
             val seen = read("settlements", user)
             assertThat(seen.status).isEqualTo(200)
-            assertThat(seen.tree().single()["gapKey"].asText()).isEqualTo(key)
-            assertThat(seen.tree().single()["reason"].asText()).isEqualTo("the volume was lost in the move")
-            assertThat(read("gaps", user).tree().single()["key"].asText()).isEqualTo(key)
+            assertThat(seen.tree().single()["adjustment"].decimalValue()).isEqualByComparingTo("1.25")
+            assertThat(read("gaps", user).tree()).hasSize(1)
         }
+        // TenantAnswersTest has what the tenant's own accounts get of each.
+        assertThat(read("settlements", "billing").tree().single()["gapKey"].asText()).isEqualTo(key)
+        assertThat(read("gaps", "billing").tree().single()["key"].asText()).isEqualTo(key)
         assertThat(read("settlements", "bob").status).isEqualTo(403)
         assertThat(read("gaps", "bob").status).isEqualTo(403)
         assertThat(read("settlements", tenant = "team-b").tree()).isEmpty()
