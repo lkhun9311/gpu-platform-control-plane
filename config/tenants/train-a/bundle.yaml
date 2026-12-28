@@ -103,6 +103,32 @@ subjects:
     name: control-api
     namespace: control-api
 ---
+# What the tenant's own people see of their deployments (docs/superpowers/specs/2026-12-28-tenant-screens-design.md).
+# It is granted here and not cluster-wide, so the control API can list only where a tenant agreed to be served.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-api-tenant-deployments
+  namespace: "train-a"
+rules:
+  - apiGroups: ["platform.lkhun9311.github.io"]
+    resources: ["inferencedeployments"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-api-tenant-deployments
+  namespace: "train-a"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-api-tenant-deployments
+subjects:
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
 # Every exception below is to this.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
