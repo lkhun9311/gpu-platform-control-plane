@@ -95,8 +95,8 @@ func (r *WorkloadRunReconciler) maxGap() time.Duration {
 	return workloadRunMaxGapPolls * r.poll()
 }
 
-// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=workloadruns,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=workloadruns/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=workloadruns,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=workloadruns/status,verbs=update
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments,verbs=get;list;watch
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=nodehealths,verbs=get;list;watch
 
