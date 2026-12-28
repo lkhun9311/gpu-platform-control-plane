@@ -2,6 +2,7 @@
 
 Issue #1158, starting with the metering of three gateway replicas from #1145.
 Status: **registered, not run.** No cell has run on EKS.
+It was changed once on 2026-12-28, before any cell ran on EKS, after a code review; [the last section](#what-changed-before-any-run) says what and why.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
 ## The question
@@ -60,7 +61,7 @@ A cell that could not end before the session's own limit is not started.
 
 | # | Prediction | Refuted by |
 |---|---|---|
-| 1 | A replaced replica gets its ledger volume back on another node | one move after which three replicas are not ready within 600 s while another node could take the Pod |
+| 1 | A replaced replica gets its ledger volume back on another node | one move after which the cluster was read at 600 s or later and three replicas were not ready, while another node could take the Pod |
 | 2 | It is ready within 120 s of the deletion, each time | one move that takes longer, or that never ends |
 | 3 | Every completed request is on exactly one invoice, except those whose row a cell destroys on purpose | one completed request on no invoice, or on two, in any cell |
 | 4 | The seven cells of the kind run end as they did on kind | one of them that fails |
@@ -95,7 +96,10 @@ Three moves show whether it works and roughly how long it takes, and they are to
 ## Ending the session
 
 - The namespaces of the study are deleted while the driver still runs, and every volume that a claim ever had is shown to be gone by asking EC2 for it.
-- After the cluster is destroyed, a volume that carries the driver's tag of one of these namespaces, was made since this session started and is attached to nothing is deleted, and that is checked too.
+- After the cluster is destroyed, a volume that outlived it is deleted only when it is proven to be this session's, and that it is gone is checked too.
+  Its ID and its PersistentVolume must be on the record that was read from this cluster while it was up, and the volume must carry that PersistentVolume's name.
+  It must also carry the cluster's own tag when the running EBS driver says that it writes one.
+- A volume that only looks related is named for a person and is never deleted, and when the record cannot be read nothing is deleted.
 - The session's own count of everything left in the region follows.
 
 ## Time and cost
@@ -122,3 +126,14 @@ Each joins only after its own kind run has a result on `dev`, with its own secti
 - The engine is a stub, so nothing here is about a real model's answers or speed.
 - One replica is moved three times under one light load, so the times describe this case and are no distribution.
 - The moves have never been rehearsed, because kind cannot move a volume; the runner's steps for them were checked only against stand-ins.
+
+## What changed before any run
+
+A code review on 2026-12-28 found three defects.
+No cell had run on EKS, so no result was known when the rules changed.
+
+| Rule | Before | Now | Why |
+|---|---|---|---|
+| Prediction 3 | the count behind it looked only at the cell's own invoice | it looks at the lines of every invoice of the tenant | a request that was on a second invoice too failed its cell and still let the prediction hold |
+| Prediction 1 | a cluster that could not be read at the deadline counted as a replica that did not come back | only a look that worked can say so, and without one the cell is no result | a lost connection is no evidence against the claim |
+| Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |
