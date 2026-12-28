@@ -286,6 +286,13 @@ func TestWhatARecordAnswerSays(t *testing.T) {
 	if got := get[settlementAnswer](r, tenantsPath+"/team-a/usage/settlements"+billed).Settlements[0]; got.Adjustment != "0.10" || got.About != aboutGap {
 		t.Errorf("the settlement is %+v", got)
 	}
+	// The control API names a tenant neither the gap nor its source, and the decision was on one all the same.
+	// Mutation that turns it red: tell a gap by its key.
+	path := tenantsPath + "/team-a/usage/settlements"
+	s.answers[path] = says(`[{"tenant":"team-a","uncountedRequests":null,"adjustment":0.5,"unit":"USD"},{"tenant":"team-a","uncountedRequests":3,"adjustment":0,"unit":"USD"}]`)
+	if got := get[settlementAnswer](r, path+billed).Settlements; len(got) != 2 || got[0].About != aboutGap || got[1].About != aboutUncounted {
+		t.Errorf("the tenant's settlements are %+v", got)
+	}
 	if want := "/invoices/team-a?window=2026-12-01T00%3A00%3A00Z%2F2026-12-02T00%3A00%3A00Z"; r.status(tenantsPath+"/team-a/invoices/window"+billed) != http.StatusOK || !slices.Contains(s.seen, want) {
 		t.Errorf("billing was asked %v", s.seen)
 	}

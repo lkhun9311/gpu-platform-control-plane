@@ -43,7 +43,7 @@ type recordRead func(ctx context.Context, sess session, who caller, r *http.Requ
 
 // recordRoutes are the reads of tenants, keys, usage records and invoices.
 //
-// The control API's own answers hold more than a tenant's people may see, such as who the administrator was, so each is made anew from named fields.
+// Each answer is made anew from named fields, so what a tenant's people see here does not depend on what a source sends.
 func (s *Server) recordRoutes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		tenantsPath:                                 s.record(s.tenants),
@@ -208,7 +208,7 @@ type keyRow struct {
 	Status    string     `json:"status"`
 	CreatedAt time.Time  `json:"createdAt"`
 	RevokedAt *time.Time `json:"revokedAt"`
-	// CreatedBy and RevokedBy can be an administrator's account, and the control API does not say which, so only administrators get them.
+	// CreatedBy and RevokedBy can be an administrator's account, so only administrators get them.
 	CreatedBy string `json:"createdBy,omitempty"`
 	RevokedBy string `json:"revokedBy,omitempty"`
 }
@@ -400,8 +400,9 @@ type settlementAnswer struct {
 	Settlements []settlement `json:"settlements"`
 }
 
-func about(gapKey string) string {
-	if gapKey != "" {
+// about says what a decision was on by the count, because a tenant's answer does not name the gap.
+func about(uncounted *int64) string {
+	if uncounted == nil {
 		return aboutGap
 	}
 	return aboutUncounted
@@ -426,7 +427,7 @@ func (s *Server) usageSettlements(ctx context.Context, sess session, who caller,
 	out := make([]settlement, 0, len(rows))
 	for _, row := range rows[:min(len(rows), maxListed)] {
 		// Money stays the text it came as, because a JSON number is a double to a browser.
-		one := settlement{about(row.GapKey), row.UncountedRequests, row.Adjustment.String(), row.Unit, row.SettledAt, nil}
+		one := settlement{about(row.UncountedRequests), row.UncountedRequests, row.Adjustment.String(), row.Unit, row.SettledAt, nil}
 		if who.Admin {
 			one.settlementOrigin = &settlementOrigin{row.ID, row.Source, row.GapKey, row.Reason, row.SettledBy}
 		}
@@ -558,7 +559,7 @@ func (s *Server) invoice(ctx context.Context, _ session, who caller, r *http.Req
 		if row.Gap != nil {
 			origin.Source, origin.GapKey = row.Gap.Source, row.Gap.Key
 		}
-		one := settlement{about(origin.GapKey), row.UncountedRequests, row.AdjustmentUSD, "USD", row.SettledAt, nil}
+		one := settlement{about(row.UncountedRequests), row.UncountedRequests, row.AdjustmentUSD, "USD", row.SettledAt, nil}
 		if who.Admin {
 			one.settlementOrigin = origin
 		}

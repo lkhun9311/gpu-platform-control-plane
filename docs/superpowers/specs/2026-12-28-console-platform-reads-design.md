@@ -28,6 +28,7 @@ How do pages for nodes, queues, training jobs, quotas, keys and invoices get the
 - A list that only sums are made of counts as missing when it was cut, because a sum over a part is too low and looks right.
 - A list says when it was cut.
 - A tenant's person gets no administrator's account or settlement reason, no gateway source and no number that counts every tenant's changes.
+  The control API and billing keep the same rule for a caller that asks them directly.
 
 ## Choices
 
