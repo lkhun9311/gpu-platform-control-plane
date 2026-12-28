@@ -1,6 +1,7 @@
 import type { ConsoleApi } from "../api/client";
 import type { AuditEvent } from "../api/types";
 import { deedOf } from "../audit-words";
+import { DataTable } from "../components/DataTable";
 import { EmptyState, ErrorState, LoadingState, PageHeader, SourceBadge, SourceLine, Updated } from "../components/common";
 import { PagedLog } from "../components/PagedLog";
 import { fmtWhen } from "../time";
@@ -33,46 +34,31 @@ export function Audit({ api }: { api: ConsoleApi }) {
           </EmptyState>
         )}
         {items !== undefined && items.length > 0 && (
-          <div className="panel table-wrap">
-            <table>
-              <caption className="visually-hidden">Key and deployment events, newest first</caption>
-              <thead>
-                <tr>
-                  <th scope="col">When</th>
-                  <th scope="col">What happened</th>
-                  <th scope="col">Tenant</th>
-                  <th scope="col">Who</th>
-                  <th scope="col">On what</th>
-                  <th scope="col">Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((e) => (
-                  <tr key={e.id}>
-                    <td className="nowrap">
-                      {sample && <span className="badge">Sample</span>} <time dateTime={e.at}>{fmtWhen(e.at)}</time>
-                    </td>
-                    <td>
-                      {deedOf(e.action)}
-                      <div className="sub mono">{e.action}</div>
-                    </td>
-                    <td className="wrap">{e.tenant ?? "—"}</td>
-                    <td className="wrap">{e.actor}</td>
-                    <td className="wrap">{e.target}</td>
-                    <td>
-                      {e.detail === "{}" ? (
-                        "—"
-                      ) : (
-                        <details>
-                          <summary aria-label={`Detail of event ${e.id}`}>Show</summary>
-                          <div className="mono">{e.detail}</div>
-                        </details>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="panel">
+            <DataTable
+              label="Key and deployment events, newest first"
+              rows={items}
+              keyOf={(e) => String(e.id)}
+              columns={[
+                { name: "When", nowrap: true, cell: (e) => <>{sample && <span className="badge">Sample</span>} <time dateTime={e.at}>{fmtWhen(e.at)}</time></> },
+                { name: "What happened", cell: (e) => <>{deedOf(e.action)}<div className="sub mono">{e.action}</div></> },
+                { name: "Tenant", cell: (e) => <span className="wrap">{e.tenant ?? "—"}</span> },
+                { name: "Who", cell: (e) => <span className="wrap">{e.actor}</span> },
+                { name: "On what", cell: (e) => <span className="wrap">{e.target}</span> },
+                {
+                  name: "Detail",
+                  cell: (e) =>
+                    e.detail === "{}" ? (
+                      "—"
+                    ) : (
+                      <details>
+                        <summary aria-label={`Detail of event ${e.id}`}>Show</summary>
+                        <div className="mono">{e.detail}</div>
+                      </details>
+                    ),
+                },
+              ]}
+            />
           </div>
         )}
       </PagedLog>

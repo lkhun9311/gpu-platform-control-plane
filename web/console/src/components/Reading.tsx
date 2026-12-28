@@ -26,7 +26,8 @@ export function Missing({ sources }: { sources: Sources | undefined }) {
       {Object.entries(sources ?? {})
         .filter(([, s]) => !answered(s))
         .map(([name, s]) => (
-          <NotKnown key={name} what={SOURCE_NAMES[name] ?? `${name} is`} source={s} />
+          // The server puts the source's key before its reason, and the title has said it in words already.
+          <NotKnown key={name} what={SOURCE_NAMES[name] ?? `${name} is`} source={{ ...s, detail: s.detail?.replace(`${name}: `, "") }} />
         ))}
     </>
   );
@@ -76,6 +77,9 @@ export function Reading<T>({
 export function Cut({ when, what }: { when: boolean; what: string }) {
   return when ? <p className="footnote">There are more {what} than one answer holds, so this is not all of them and no total is given.</p> : null;
 }
+
+// restOf is what a tile says when it has nothing to warn of; a list that was cut has not shown that there is nothing.
+export const restOf = (cut: boolean, calm: string): string => (cut ? "the rest is not in this answer" : calm);
 
 // sumAll is null when one part is not known or the list was cut, because the rest would pass for the whole.
 export function sumAll<T>(rows: T[], f: (row: T) => number | null, cut = false): number | null {

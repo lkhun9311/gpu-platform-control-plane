@@ -1,7 +1,7 @@
 import type { ConsoleApi } from "../api/client";
 import type { GpuNode, NodeList } from "../api/compute-types";
 import { DataTable } from "../components/DataTable";
-import { Cut, Missing, Reading, orDash, sumAll, whenOr } from "../components/Reading";
+import { Cut, Missing, Reading, orDash, sumAll, whenOr, restOf } from "../components/Reading";
 import { plural } from "../components/StackRows";
 import { colourOf } from "../components/ShareBar";
 import { EmptyState, KpiRow, StatusPill, answered, useViewToggle, type Tone } from "../components/common";
@@ -91,6 +91,8 @@ function Nodes({ data }: { data: NodeList }) {
   const all = sumAll(nodes, (n) => n.gpus, truncated);
   const held = sumAll(nodes, (n) => n.gpusHeld, truncated);
   const faulty = nodes.filter(isFaulty);
+  // Without the health records a count would call a node with a bad GPU sound.
+  const watched = answered(sources.nodeHealth);
   const free = sumAll(nodes.filter((n) => nodeState(n).tone === "ok"), (n) => (n.gpusAllocatable === null || n.gpusHeld === null ? null : Math.max(n.gpusAllocatable - n.gpusHeld, 0)), truncated);
   const legend = [...[...new Set(names)].sort().map((t) => [colour(t), t]), ...(nodes.some((n) => n.holders.some((h) => h.tenant === null)) ? [["whole", NO_TENANT]] : []), ["free", "Free"], ...(nodes.some((n) => cellsOf(n, colour).some((c) => c.kind === "off")) ? [["off", "Not offered to work"]] : [])];
   return (
@@ -98,10 +100,12 @@ function Nodes({ data }: { data: NodeList }) {
       <Missing sources={sources} />
       <KpiRow
         items={[
-          { label: "GPUs in use", value: orDash(held), unit: all === null ? undefined : `of ${all}`, hint: held === null ? "one node does not say, so there is no total" : "held by a workload, busy or not" },
+          { label: "GPUs in use", value: orDash(held), unit: all === null ? undefined : `of ${all}`, hint: held === null ? "not known for every node, so there is no total" : "held by a workload, busy or not" },
           { label: "Free on ready nodes", value: orDash(free), hint: "can be given to work now" },
           { label: "Nodes", value: truncated ? "—" : String(nodes.length), hint: "that have GPUs" },
-          { label: "Nodes with a fault", value: truncated ? "—" : String(faulty.length), tone: faulty.length > 0 ? "bad" : undefined, hint: faulty.length > 0 ? "no new work goes there" : "none is out of use" },
+          watched
+            ? { label: "Nodes with a fault", value: truncated ? "—" : String(faulty.length), tone: faulty.length > 0 ? "bad" : undefined, hint: faulty.length > 0 ? "no new work goes there" : restOf(truncated, "none is out of use") }
+            : { label: "Nodes with a fault", value: "—", tone: "warn", hint: "nobody can say now" },
         ]}
       />
       {nodes.length === 0 ? (

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Alarm } from "../api/types";
 import { alarmState, byUrgency, words } from "../alarm-words";
+import { DataTable } from "../components/DataTable";
 import { Choice, EmptyState, ErrorState, Limit, LoadingState, NotKnown, PageHeader, SourceBadge, SourceLine, StatusPill, Updated, answered } from "../components/common";
 import { link } from "../route";
 import { fmtShortWhen } from "../time";
@@ -27,40 +28,19 @@ function Labels({ a }: { a: Alarm }) {
 
 function Table({ alarms }: { alarms: Alarm[] }) {
   return (
-    <div className="panel table-wrap">
-      <table>
-        <caption className="visually-hidden">Alarms, the most urgent first</caption>
-        <thead>
-          <tr>
-            <th scope="col">State</th>
-            <th scope="col">Alarm</th>
-            <th scope="col">Severity</th>
-            <th scope="col">Since, UTC</th>
-            <th scope="col">About</th>
-          </tr>
-        </thead>
-        <tbody>
-          {alarms.map((a) => {
-            const { label, tone } = alarmState(a);
-            return (
-              <tr key={`${a.name}${JSON.stringify(a.labels)}`}>
-                <td className="nowrap">
-                  <StatusPill tone={tone}>{label}</StatusPill>
-                </td>
-                <th scope="row">
-                  <a href={link("alarms", a.name)}>{a.name}</a>
-                  <div className="sub">{words(a.summary)}</div>
-                </th>
-                <td>{a.severity || "—"}</td>
-                <td className="nowrap">{a.since ? fmtShortWhen(a.since) : "—"}</td>
-                <td>
-                  <Labels a={a} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="panel">
+      <DataTable
+        label="Alarms, the most urgent first"
+        rows={alarms}
+        keyOf={(a) => `${a.name}${JSON.stringify(a.labels)}`}
+        columns={[
+          { name: "Alarm", cell: (a) => <><a href={link("alarms", a.name)}>{a.name}</a><div className="sub">{words(a.summary)}</div></> },
+          { name: "State", nowrap: true, cell: (a) => <StatusPill tone={alarmState(a).tone}>{alarmState(a).label}</StatusPill> },
+          { name: "Severity", cell: (a) => a.severity || "—" },
+          { name: "Since, UTC", nowrap: true, cell: (a) => (a.since ? fmtShortWhen(a.since) : "—") },
+          { name: "About", cell: (a) => <Labels a={a} /> },
+        ]}
+      />
     </div>
   );
 }

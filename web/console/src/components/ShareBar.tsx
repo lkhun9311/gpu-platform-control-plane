@@ -19,13 +19,14 @@ export function colourOf(names: string[]): (name: string) => string {
 }
 
 // ShareBar is one total made of the shares of several, with each share's number in words under it.
-export function ShareBar({ label, shares, total, note }: { label: string; shares: Share[]; total: string; note?: ReactNode }) {
+// It is given no total where the only one known holds more than these shares.
+export function ShareBar({ label, shares, total, note }: { label: string; shares: Share[]; total?: string; note?: ReactNode }) {
   const colour = colourOf(shares.map((s) => s.name));
   const sum = shares.reduce((a, s) => a + s.value, 0);
   const sorted = [...shares].sort((a, b) => b.value - a.value);
   return (
     <figure className="figure">
-      <div className="share-bar" role="img" aria-label={`${label}: ${total} in all, ${sorted.map((s) => `${s.name} ${s.text}`).join(", ")}.`}>
+      <div className="share-bar" role="img" aria-label={`${label}: ${total ? `${total} in all, ` : ""}${sorted.map((s) => `${s.name} ${s.text}`).join(", ")}.`}>
         {sorted.filter((s) => s.value > 0).map((s) => <span key={s.name} className={`share ${colour(s.name)}`} style={{ flexGrow: s.value / sum }} />)}
       </div>
       <ul className="legend" aria-label="Legend">
@@ -36,9 +37,11 @@ export function ShareBar({ label, shares, total, note }: { label: string; shares
             {sum > 0 && <span className="sub">{Math.round((s.value / sum) * 100)}%</span>}
           </li>
         ))}
-        <li>
-          All <b>{total}</b>
-        </li>
+        {total && (
+          <li>
+            All <b>{total}</b>
+          </li>
+        )}
       </ul>
       {note && <p className="footnote">{note}</p>}
     </figure>

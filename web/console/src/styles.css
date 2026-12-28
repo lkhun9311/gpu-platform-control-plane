@@ -764,17 +764,20 @@ summary {
   letter-spacing: 0;
   text-align: left;
   white-space: normal;
-  visibility: hidden;
+  /* A tip that is only invisible still has a width, and that width makes its table scroll. */
+  display: none;
 }
 
 .term-trigger:hover + .term-tip,
 .term-trigger:focus-visible + .term-tip {
-  visibility: visible;
+  display: block;
 }
 
-/* The tiles hide what leaves them, and a tip has to leave its tile. */
+/* The tiles and the tables hide what leaves them, and a tip has to leave its tile or its cell. */
 .kpis:has(.term-trigger:hover),
-.kpis:has(.term-trigger:focus-visible) {
+.kpis:has(.term-trigger:focus-visible),
+.table-wrap:has(.term-trigger:hover),
+.table-wrap:has(.term-trigger:focus-visible) {
   overflow: visible;
 }
 

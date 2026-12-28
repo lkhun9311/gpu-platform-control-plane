@@ -217,7 +217,7 @@ export interface DeploymentDetail {
   } | null;
   routing: { policy?: string; endpointSelection?: string; liveEndpointSelection?: string };
   admission: { mode: string; maxHold: string | null; liveMode?: string } | null;
-  conditions: { type: string; status: string; reason: string; message: string; observedGeneration: number; lastTransitionTime: string }[];
+  conditions: { type: string; status: string; reason: string; message: string; observedGeneration: number; lastTransitionTime: string | null }[];
 }
 
 export interface DeploymentAnswer {

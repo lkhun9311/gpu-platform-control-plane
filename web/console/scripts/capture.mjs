@@ -65,6 +65,13 @@ async function save(page, name) {
 }
 
 await mkdir(out, { recursive: true });
+// A table that scrolls inside its panel hides its last column without the page getting any wider.
+async function tooWide(page, where) {
+  const over = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".table-wrap")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className || "page"} by ${e.scrollWidth - e.clientWidth}px`));
+  for (const what of over) console.error(`${where}: ${what} too wide`);
+  return over.length;
+}
+
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 let failed = 0;
 try {
@@ -88,6 +95,7 @@ try {
     page.on("pageerror", (e) => errors.push(String(e)));
     for (const id of SAVED[theme]) {
       await ready(page, id);
+      failed += await tooWide(page, `${id} ${theme} on a desktop`);
       await save(page, `${id}-${theme}`);
     }
     // Every page has to fit a phone, and the chat is the one that is kept.
@@ -96,10 +104,7 @@ try {
       await page.goto("about:blank");
       await ready(page, id);
       if (id === "chat" && theme === "dark") await save(page, "chat-phone");
-      else if ((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) > 0) {
-        console.error(`${id} ${theme}: wider than a phone`);
-        failed++;
-      }
+      failed += await tooWide(page, `${id} ${theme} on a phone`);
     }
     if (errors.length > 0) {
       console.error(`page errors in ${theme}:\n${errors.join("\n")}`);

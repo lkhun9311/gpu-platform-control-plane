@@ -1,6 +1,6 @@
 import type { ConsoleApi } from "../api/client";
 import { DataTable } from "../components/DataTable";
-import { Cut, Missing, Reading, orDash, sumAll, whenOr } from "../components/Reading";
+import { Cut, Missing, Reading, orDash, sumAll, whenOr, restOf } from "../components/Reading";
 import { StackRows } from "../components/StackRows";
 import { EmptyState, KpiRow, StatusPill, answered, fmtInt, useViewToggle, type Tone } from "../components/common";
 import { usePoll } from "../usePoll";
@@ -39,9 +39,9 @@ export function Quotas({ api }: { api: ConsoleApi }) {
               <>
                 <KpiRow
                   items={[
-                    { label: "GPUs in use", value: orDash(used), unit: truncated ? undefined : `of ${sumAll(quotas, (q) => q.gpuLimit)}`, hint: used === null ? "one tenant's use is not known" : "of what all tenants may use" },
+                    { label: "GPUs in use", value: orDash(used), unit: truncated ? undefined : `of ${sumAll(quotas, (q) => q.gpuLimit)}`, hint: used === null ? "not known for every tenant" : "of what all tenants may use" },
                     { label: "At their limit", value: truncated ? "—" : String(full), unit: full === 1 ? "tenant" : "tenants", tone: full > 0 ? "warn" : undefined, hint: "no room for more GPU work" },
-                    { label: "Quotas", value: truncated ? "—" : String(quotas.length), tone: bad > 0 ? "bad" : undefined, hint: bad > 0 ? `${bad} not fully set up` : "all of them in force" },
+                    { label: "Quotas", value: truncated ? "—" : String(quotas.length), tone: bad > 0 ? "bad" : undefined, hint: bad > 0 ? `${bad} not fully set up` : restOf(truncated, "all of them in force") },
                   ]}
                 />
                 {quotas.length === 0 ? (

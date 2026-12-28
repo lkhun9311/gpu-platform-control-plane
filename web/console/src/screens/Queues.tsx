@@ -1,7 +1,7 @@
 import type { ConsoleApi } from "../api/client";
 import type { ClusterQueue, WaitingWorkload } from "../api/compute-types";
 import { DataTable } from "../components/DataTable";
-import { Cut, Missing, Reading, orDash, sumAll } from "../components/Reading";
+import { Cut, Missing, Reading, orDash, sumAll, restOf } from "../components/Reading";
 import { StackRows, type StackRow } from "../components/StackRows";
 import { EmptyState, ErrorState, KpiRow, LoadingState, StatusPill, answered, useViewToggle, type Tone } from "../components/common";
 import { fmtSpan } from "../time";
@@ -37,6 +37,9 @@ const STAGE: Record<string, { label: string; tone: Tone }> = {
 };
 export const stageOf = (w: WaitingWorkload) => STAGE[w.stage] ?? { label: "Waiting", tone: "warn" as Tone };
 
+// Work that is switched off, or that has its quota already, is on the list and waits for no GPU.
+export const waitsForGpus = (w: WaitingWorkload): boolean => w.stage !== "deactivated" && w.stage !== "admissionChecks";
+
 export const NOT_LOOKED = "Kueue has not looked at it yet.";
 
 const rowsOf = (queues: ClusterQueue[]) => queues.flatMap((q) => quotaRow(q.name, q.gpusUsed, q.gpuQuota, q.gpusBorrowed ?? 0) ?? []);
@@ -69,7 +72,7 @@ function Waiting({ api }: { api: ConsoleApi }) {
                 </>
               ),
             },
-            { name: "Queue", cell: (w) => w.queue },
+            { name: "Queue", nowrap: true, cell: (w) => w.queue },
             { name: "GPUs", num: true, cell: (w) => w.gpus },
             { name: "Priority", num: true, cell: (w) => orDash(w.priority) },
             { name: "Waits for", nowrap: true, cell: (w) => <>{w.since || w.createdAt ? fmtSpan(at - Date.parse(w.since ?? w.createdAt)) : "—"}</> },
@@ -113,9 +116,9 @@ export function Queues({ api }: { api: ConsoleApi }) {
                 <KpiRow
                   items={[
                     { label: "GPUs in use", value: orDash(used), unit: quota === null ? undefined : `of ${quota}`, hint: "of the quota of every queue" },
-                    { label: "Borrowed", value: orDash(borrowed), unit: "GPUs", hint: "quota that another queue left free" },
-                    { label: "Waiting", value: orDash(waiting), unit: waiting === 1 ? "workload" : "workloads", tone: (waiting ?? 0) > 0 ? "warn" : undefined, hint: (waiting ?? 0) > 0 ? "the list below says why" : "nothing waits" },
-                    { label: "Queues", value: truncated ? "—" : String(queues.length), tone: closed > 0 ? "bad" : undefined, hint: closed > 0 ? `${closed} let nothing start` : "all of them open" },
+                    { label: "Borrowed", value: orDash(borrowed), unit: borrowed === 1 ? "GPU" : "GPUs", hint: "quota that another queue left free" },
+                    { label: "Waiting", value: orDash(waiting), unit: waiting === 1 ? "workload" : "workloads", tone: (waiting ?? 0) > 0 ? "warn" : undefined, hint: (waiting ?? 0) > 0 ? "the list below says why" : waiting === null ? "not known for every queue" : "nothing waits" },
+                    { label: "Queues", value: truncated ? "—" : String(queues.length), tone: closed > 0 ? "bad" : undefined, hint: closed > 0 ? `${closed} let nothing start` : restOf(truncated, "all of them open") },
                   ]}
                 />
                 {queues.length === 0 ? (

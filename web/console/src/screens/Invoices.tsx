@@ -117,7 +117,15 @@ function Detail({ api, tenant, range, admin }: { api: ConsoleApi; tenant: string
               <div className="panel-head">
                 <h2 id="models-h">Amount per model</h2>
               </div>
-              {i.byModel.length > 1 && <ShareBar label="Amount per model" shares={i.byModel.map((m) => ({ name: m.model, value: Number(m.amountUsdExact), text: fmtUsdText(m.amountUsdExact) }))} total={fmtUsdText(i.amountUsdExact)} />}
+              {i.byModel.length > 1 && (
+                <ShareBar
+                  label="Amount per model"
+                  shares={i.byModel.map((m) => ({ name: m.model, value: Number(m.amountUsdExact), text: fmtUsdText(m.amountUsdExact) }))}
+                  // The invoice's total holds its settlements as well, and no model has a part in those.
+                  total={i.settlements.length > 0 ? undefined : fmtUsdText(i.amountUsdExact)}
+                  note={i.settlements.length > 0 && "What an administrator settled is not in it, because it belongs to no model."}
+                />
+              )}
               <DataTable
                 label="Amount per model"
                 rows={i.byModel}

@@ -30,6 +30,7 @@ import { usePoll } from "../usePoll";
 import { windowOf } from "../window";
 import { rolloutState } from "./Deployments";
 import { isFaulty } from "./GpuNodes";
+import { waitsForGpus } from "./Queues";
 import { isAnswering } from "./TenantDeployments";
 
 const FEW = 5;
@@ -114,19 +115,20 @@ function useGpuTiles(api: ConsoleApi) {
       if (!n || !answered(n.sources.nodes)) return missing;
       const all = sumAll(n.nodes, (x) => x.gpus, n.truncated);
       const held = sumAll(n.nodes, (x) => x.gpusHeld, n.truncated);
-      return { value: orDash(held), unit: all === null ? undefined : `of ${all}`, hint: held === null ? "one node does not say" : "held by a workload, busy or not" };
+      return { value: orDash(held), unit: all === null ? undefined : `of ${all}`, hint: held === null ? "not known for every node" : "held by a workload, busy or not" };
     }),
     tile(waiting, "Waiting for GPUs", link("queues"), () => {
       if (!w || !answered(w.sources.workloads)) return missing;
       if (w.truncated) return more;
-      return { value: String(w.workloads.length), unit: w.workloads.length === 1 ? "workload" : "workloads", tone: w.workloads.length > 0 ? "warn" : undefined, hint: w.workloads.length > 0 ? `they ask for ${w.workloads.reduce((a, x) => a + x.gpus, 0)} GPUs` : "nothing waits" };
+      const work = w.workloads.filter(waitsForGpus);
+      return { value: String(work.length), unit: work.length === 1 ? "workload" : "workloads", tone: work.length > 0 ? "warn" : undefined, hint: work.length > 0 ? `they ask for ${work.reduce((a, x) => a + x.gpus, 0)} GPUs` : "nothing waits" };
     }),
     tile(nodes, "Nodes with a fault", link("nodes"), () => {
       if (!n || !answered(n.sources.nodes)) return missing;
+      if (!answered(n.sources.nodeHealth)) return { value: "—", tone: "warn", hint: "GPU faults are not known now" };
       if (n.truncated) return more;
       const bad = n.nodes.filter(isFaulty).length;
-      const watched = answered(n.sources.nodeHealth);
-      return { value: String(bad), unit: `of ${n.nodes.length}`, tone: bad > 0 ? "bad" : undefined, hint: !watched ? "GPU faults are not known now" : bad > 0 ? "out of use" : "none is out of use" };
+      return { value: String(bad), unit: `of ${n.nodes.length}`, tone: bad > 0 ? "bad" : undefined, hint: bad > 0 ? "out of use" : "none is out of use" };
     }),
     tile(training, "Training jobs running", link("training"), () => {
       if (!t || !answered(t.sources.trainingJobs)) return missing;

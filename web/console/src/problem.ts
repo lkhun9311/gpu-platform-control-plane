@@ -17,12 +17,12 @@ const BY_CODE: Record<string, Problem> = {
   },
   cluster_unreachable: {
     title: "The cluster cannot be reached",
-    advice: "Nobody can say now what state your deployments are in. They may still be answering.",
+    advice: "Nobody can say now what state your deployments, jobs and queues are in. They may still be working.",
     retry: true,
   },
   deployments_unreadable: {
-    title: "The platform may not read your deployments",
-    advice: "An operator has to grant the control API that right. Your deployments may still be answering.",
+    title: "The platform may not read this",
+    advice: "An operator has to grant the control API that right. What your tenant runs may still be working.",
     retry: true,
   },
   request_id_not_kept: {
@@ -34,7 +34,7 @@ const BY_CODE: Record<string, Problem> = {
   no_graph: { title: "This alarm has no graph", advice: "The console has no measure to draw for it.", retry: false },
   no_namespace: {
     title: "Nothing is set up for this tenant yet",
-    advice: "A tenant's deployments run in a namespace of its own, and this one has none. Ask a platform administrator to set it up.",
+    advice: "A tenant's work runs in a namespace of its own, and this one has none. Ask a platform administrator to set it up.",
     retry: true,
   },
   no_policy: {
