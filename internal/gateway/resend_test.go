@@ -622,6 +622,24 @@ var _ = Describe("sending an unanswered request again", func() {
 		})
 	}
 
+	// Mutation that turns this red: let a refusal at the bound also stand for the connection that is lost later.
+	It("asks the budget again when the connection of an attempt refused at the bound is lost", func() {
+		var a *firstAttempt
+		var re *resend
+		a, re = attempt(func(r *http.Request) (*http.Response, error) {
+			connected(r)
+			re.budgets.left[re.key] = 0
+			a.silent(r.Context())
+			re.budgets.left[re.key] = wholeResend
+			return nil, io.ErrUnexpectedEOF
+		})
+		_, err := a.RoundTrip(httptest.NewRequest(http.MethodPost, "/", nil))
+		Expect(a.fenced).To(BeFalse(), "the control: the bound was refused")
+		Expect(a.mayResend(context.Background(), err)).To(BeTrue())
+		_, result := re.outcome(http.StatusOK, "")
+		Expect(result).NotTo(Equal(resendNoBudget))
+	})
+
 	// Mutations that turn this red: resend after any failure to connect, or report a refusal that the ordinary fallback made moot.
 	It("leaves a failure before the connection to the ordinary fallback", func() {
 		broken := errors.New("a handshake nobody knows")

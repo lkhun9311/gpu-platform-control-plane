@@ -369,6 +369,8 @@ func (a *firstAttempt) mayResend(ctx context.Context, err error) bool {
 	if a.reached() == phaseNotConnected {
 		return false
 	}
+	// Asked even when the budget refused this request at the bound.
+	// That was a guess from silence, and this is a connection known to be gone, whose client gets an error if nothing is sent again.
 	return a.re.grant(a.reached())
 }
 
