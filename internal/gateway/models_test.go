@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -68,6 +69,25 @@ var _ = Describe("the model list", func() {
 		Expect(code).To(Equal(http.StatusOK))
 		Expect(l.Data).To(BeEmpty())
 		Expect(l.Data).NotTo(BeNil())
+	})
+
+	// Mutation that turns this red: skip the singleGatewayFeature check.
+	It("leaves out a model that the shared rate limit store makes every chat refuse, and offers it under the memory store", func() {
+		s := server(testTenantNS)
+		var a platformv1.InferenceDeployment
+		Expect(s.Client.Get(GinkgoT().Context(), client.ObjectKey{Namespace: testTenantNS, Name: "a"}, &a)).To(Succeed())
+		a.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPrefixAffinity}
+		Expect(s.Client.Update(GinkgoT().Context(), &a)).To(Succeed())
+		ids := func() (out []string) {
+			_, l := list(s, testKey)
+			for _, m := range l.Data {
+				out = append(out, m.ID)
+			}
+			return out
+		}
+		Expect(ids()).To(Equal([]string{"model-a", "model-b"}))
+		s.sharedStore = true
+		Expect(ids()).To(Equal([]string{"model-b"}))
 	})
 
 	It("refuses an unknown key and a tenant without a policy", func() {

@@ -90,12 +90,16 @@ func (s *Server) modelsOf(ctx context.Context, policy *platformv1.GPUQuotaPolicy
 			continue
 		}
 		seen[name] = true
-		_, err := s.backendsFor(ctx, policy, name)
+		refs, err := s.backendsFor(ctx, policy, name)
 		if errors.Is(err, ErrNoRoute) || errors.Is(err, errTLSRequired) {
 			continue
 		}
 		if err != nil {
 			return nil, err
+		}
+		// A chat to such a model is refused until its deployment changes.
+		if s.singleGatewayFeature(refs) != "" {
+			continue
 		}
 		items = append(items, modelItem{ID: name, Object: "model", OwnedBy: policy.Spec.Tenant})
 	}
