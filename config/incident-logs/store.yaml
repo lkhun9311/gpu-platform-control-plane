@@ -1,0 +1,101 @@
+# One VictoriaLogs replica on one volume.
+# Losing the volume loses the logs, and platformctl incident then reports the source as empty.
+#
+# The Pod waits for the Secret log-store-tokens, which this directory does not hold; kustomization.yaml says how to make it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-store
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-store
+spec:
+  selector: {app: log-store}
+  ports:
+    - {name: http, port: 9428, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: log-store
+spec:
+  serviceName: log-store
+  replicas: 1
+  selector:
+    matchLabels: {app: log-store}
+  template:
+    metadata:
+      labels: {app: log-store}
+    spec:
+      serviceAccountName: log-store
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: require-network-policy
+          image: victoriametrics/vmauth
+          command: [sh, /conf/require-network-policy.sh]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: conf, mountPath: /conf, readOnly: true}
+      containers:
+        # In front of the store, because the store has one credential for reading and writing alike.
+        - name: access
+          image: victoriametrics/vmauth
+          args:
+            - -auth.config=/conf/store-access.yaml
+            - -httpListenAddr=:9428
+            # Its own pages, metrics and flags among them, would otherwise answer on the port above without a token.
+            - -httpInternalListenAddr=127.0.0.1:8427
+          env:
+            - name: WRITER_TOKEN
+              valueFrom: {secretKeyRef: {name: log-store-tokens, key: writer}}
+            - name: READER_TOKEN
+              valueFrom: {secretKeyRef: {name: log-store-tokens, key: reader}}
+          ports:
+            - {name: http, containerPort: 9428}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: conf, mountPath: /conf, readOnly: true}
+        - name: store
+          image: victoriametrics/victoria-logs
+          args:
+            - -storageDataPath=/data
+            # Whichever comes first, and the byte bound leaves room on the volume for merges.
+            - -retentionPeriod=7d
+            - -retention.maxDiskSpaceUsageBytes=2GiB
+            - -httpListenAddr=127.0.0.1:9429
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: conf
+          configMap: {name: log-store}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 3Gi}

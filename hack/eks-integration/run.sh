@@ -49,6 +49,11 @@
 #   SERVE_NS, SERVE_INFD   TARGET=eks: the GitOps engine whose card this run takes (default serve-a, qwen25-3b-holdcap)
 #   NETPOL_ALLOW_ALL  yes puts an allow-all policy in each namespace first (default yes on eks, no on kind)
 #   KEEP              1 leaves this run's objects in place
+#   ENGINE_EXTRA_ARGS TARGET=eks: flags added to this run's engine, separated by spaces, such as
+#                     "--enable-log-requests --enable-log-outputs", which make vLLM keep its own record of what it generated
+#   ENGINE_STUB_IMAGE TARGET=eks on a kind context only: the stub image, by digest, that this run's copy of the GitOps
+#                     engine runs in place of vLLM, so a rehearsal goes through every step the EKS run takes; and
+#   ENGINE_STUB_URI   the profile it answers with
 #
 # On EKS the GitOps engine is scaled to zero replicas first, because the card holds one engine; the study's archive is
 # never read or written, and the engine object is left at zero for the session's teardown, which deletes the cluster.
@@ -101,6 +106,14 @@ esac
 [ "${CONFIRM_CONTEXT:-}" = "$CONTEXT" ] || abort "set CONFIRM_CONTEXT=$CONTEXT to run on that cluster"
 [ -r "${IMAGES_ENV:-}" ] || abort "IMAGES_ENV must name the file images.sh wrote"
 [[ "${DEADLINE:-}" =~ ^[0-9]+$ ]] || abort "DEADLINE must be epoch seconds"
+ENGINE_EXTRA_ARGS=${ENGINE_EXTRA_ARGS:-}
+ENGINE_STUB_IMAGE=${ENGINE_STUB_IMAGE:-}
+ENGINE_STUB_URI=${ENGINE_STUB_URI:-}
+if [ -n "$ENGINE_STUB_IMAGE$ENGINE_STUB_URI" ]; then
+  # A stub on the paid card would answer every request, and its numbers would read as the engine's.
+  [ "$TARGET" = eks ] && [[ "$CONTEXT" == kind-* ]] || abort "ENGINE_STUB_IMAGE rehearses the EKS path on a kind context; TARGET=$TARGET CONTEXT=$CONTEXT is not one"
+  [[ "$ENGINE_STUB_IMAGE" =~ @sha256:[0-9a-f]{64}$ && -n "$ENGINE_STUB_URI" ]] || abort "ENGINE_STUB_IMAGE must name a digest, as the engine on EKS does, and needs ENGINE_STUB_URI"
+fi
 [[ "$N" =~ ^[1-9][0-9]*$ && "$C" =~ ^[1-9][0-9]*$ && "$MAX_TOKENS" =~ ^[1-9][0-9]*$ && "$HA_RATE" =~ ^[1-9][0-9]*$ ]] ||
   abort "N, C, MAX_TOKENS and HA_RATE must be whole numbers"
 for p in $PHASES; do
@@ -305,9 +318,9 @@ stack_engine() {
       return 1
     }
     python3 -I - "$OUT/trace-bill/gitops-engine-deployment.json" "$NS_E" "$OTLP" "$EKSINT_LABEL" "$RUN_ID" "$MODEL" \
-      >"$WORK/engine.json" <<'PY' || return 1
+      "$ENGINE_EXTRA_ARGS" "$ENGINE_STUB_IMAGE" "$ENGINE_STUB_URI" >"$WORK/engine.json" <<'PY' || return 1
 import json, sys
-src, ns, otlp, key, run, model = sys.argv[1:]
+src, ns, otlp, key, run, model, extra, stub_image, stub_uri = sys.argv[1:]
 d = json.load(open(src))
 tpl = d["spec"]["template"]
 c = tpl["spec"]["containers"][0]
@@ -327,6 +340,15 @@ for a in c["args"]:
 if not any(a.startswith("--served-model-name") for a in c["args"]):
     sys.exit("the GitOps engine names no --served-model-name, so the rendering is not the one this run was written for")
 args.append("--otlp-traces-endpoint=" + otlp)
+args += extra.split()
+if stub_image:
+    # Only what the CPU cannot run is changed: the image, and the flags the stub does not know.
+    # The device, the node selection, the tolerations, the memory, the probes and the port stay the engine's.
+    if args[0] != model:
+        sys.exit("the engine's first argument is %r, not the model, so the stub's arguments cannot be derived" % args[0])
+    known = [a for a in args[1:] if a.startswith("--") and not a.startswith(("--otlp-", "--enable-log-", "--served-model-name"))]
+    c["image"] = stub_image
+    args = ["--model", model, "--model-path", stub_uri] + known
 c["args"] = args
 c.setdefault("env", []).append({"name": "OTEL_SERVICE_NAME", "value": "vllm"})
 # The operator's ServiceAccount lives in the engine's own namespace, and vLLM calls no API, so the default one serves.
@@ -751,14 +773,20 @@ done
 wget -q -O services.json -T 20 "$jaeger/api/services" || true'
   sleep 15
   kubectl --context "$CONTEXT" -n "$NS_C" exec client -- sh -c "$JSH" jaeger "$JAEGER" >>"$LOG" 2>&1 || true
-  local svc_ok=""
+  # Billing writes one trace for every statement outside a request, and Jaeger answers with the newest up to the limit.
+  # On 2026-12-26 one window had 125, and the two that cross to the control API were the 21st and the 43rd newest.
+  # So the query asks for traces with a gRPC span of billing, by the attribute's old name and then its stable one.
+  # The judge refuses an answer that reaches the limit, because what Jaeger left out is unknown.
+  local svc_ok="" tag BILL_TRACE_LIMIT=100
   for _ in $(seq 1 24); do
-    cx wget -q -O - -T 20 "$JAEGER/api/traces?service=billing&start=$BILL_START_US&end=$((($(date +%s) + 60) * 1000000))&limit=20" \
-      >"$WORK/billing-traces.json" 2>>"$LOG" && [ "$(jq '.data | length' "$WORK/billing-traces.json" 2>/dev/null)" -gt 0 ] 2>/dev/null &&
-      { svc_ok=1; break; }
+    for tag in rpc.system rpc.system.name; do
+      cx wget -q -O - -T 20 "$JAEGER/api/traces?service=billing&tags=%7B%22$tag%22%3A%22grpc%22%7D&start=$BILL_START_US&end=$((($(date +%s) + 60) * 1000000))&limit=$BILL_TRACE_LIMIT" \
+        >"$WORK/billing-traces.json" 2>>"$LOG" && [ "$(jq '.data | length' "$WORK/billing-traces.json" 2>/dev/null)" -gt 0 ] 2>/dev/null &&
+        { svc_ok=1; break 2; }
+    done
     sleep 5
   done
-  [ -n "$svc_ok" ] || log "trace-bill: Jaeger returned no billing trace within 120 s; the judge reports it"
+  [ -n "$svc_ok" ] || log "trace-bill: Jaeger returned no billing trace with a gRPC span within 120 s; the judge reports it"
   cp "$WORK/billing-traces.json" "$D/jaeger-billing.json" 2>/dev/null || echo '{"data":[]}' >"$D/jaeger-billing.json"
   mkdir -p "$D/jaeger"
   cx tar cf - -C /work jaeger | tar xf - -C "$D" || { echo "could not copy the traces"; return 1; }
@@ -770,7 +798,10 @@ wget -q -O services.json -T 20 "$jaeger/api/services" || true'
   k -n "$NS_E" logs deploy/eksint-vllm --tail=300 >"$D/engine.log" 2>&1 || true
   k -n "$NS_T" logs deploy/otel-collector --tail=200 >"$D/collector.log" 2>&1 || true
   local setup not_shown
-  if [ "$TARGET" = eks ]; then
+  if [ -n "$ENGINE_STUB_IMAGE" ]; then
+    setup="- kind, CPU stub engine (\`$ENGINE_STUB_URI\`) in the GitOps engine's own Pod template, no GPU; every other step is the EKS run's."
+    not_shown="- A GPU engine, a real tokenizer, or vLLM's own spans: the stub emits none."
+  elif [ "$TARGET" = eks ]; then
     setup="- EKS, one g5.xlarge Spot A10G running vLLM v0.27.1 (the GitOps engine's own Pod template, with --otlp-traces-endpoint), the control API, billing and their Postgres on the CPU node."
     not_shown="- More than one tenant, model, window or price version; any engine but this one vLLM build and model."
   else
@@ -780,11 +811,12 @@ wget -q -O services.json -T 20 "$jaeger/api/services" || true'
   jq -n --arg commit "$COMMIT" --arg tenant "$TENANT" --arg model "$MODEL" --argjson n "$N" --argjson c "$C" \
     --arg from "$FROM" --arg to "$TO" --arg prefix "$RID_PREFIX" --argjson pv "$PRICE_VERSION" --arg stub "$STUB_URI" \
     --argjson caught "$caught" --argjson smoke "$smoke" --arg target "$TARGET" --arg trace "$TRACE_HEX" \
-    --argjson maxtok "$MAX_TOKENS" --arg setup "$setup" --arg notshown "$not_shown" '
+    --argjson maxtok "$MAX_TOKENS" --arg setup "$setup" --arg notshown "$not_shown" --arg stubimage "$ENGINE_STUB_IMAGE" \
+    --argjson tracelimit "$BILL_TRACE_LIMIT" '
     {commit: $commit, clean: true, tenant: $tenant, model: $model, n: $n, c: $c, window_from: $from, window_to: $to,
      request_id_prefix: $prefix, price_version: $pv, stub_uri: $stub, settle_after: "10s", smoke_tries: $smoke,
      caught_up_at_launch: $caught, accept_not_caught_up: [], target: $target, trace_prefix: $trace,
-     max_tokens: $maxtok, engine: (if $target == "eks" then "vllm" else "stub" end),
+     max_tokens: $maxtok, billing_trace_limit: $tracelimit, engine: (if $target == "eks" and $stubimage == "" then "vllm" else "stub" end),
      setup_line: $setup, not_shown_line: $notshown}' >"$D/settings.json" || return 1
 
   log "trace-bill: judge"

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -80,6 +81,10 @@ type Server struct {
 	recorder *RequestRecorder
 	// diagnostics keeps the last finished requests for their own tenant to read back; nil, the default, keeps nothing.
 	diagnostics *diagnosticsRing
+	// requestLines takes the three lines per request LogRequests turns on; nil, the default, writes none.
+	requestLines *slog.Logger
+	// lineBudget bounds the ones of requests that ask no backend; it is set together with requestLines.
+	lineBudget *lineBudget
 	// metricsTokenDigest is the SHA-256 of the bearer token /metrics demands, or nil for no authentication.
 	//
 	// Nil is the default so an existing deployment that sets no flag keeps scraping exactly as before.
@@ -302,7 +307,7 @@ func (s *Server) acquireInflight(ctx context.Context, w http.ResponseWriter, ten
 	switch {
 	case err != nil:
 		inflightDecisions.WithLabelValues(tenant, "unavailable").Inc()
-		log.FromContext(ctx).Error(err, "in-flight cap could not be decided; refusing", "tenant", tenant, "request_id", rid)
+		log.FromContext(ctx).Error(err, "in-flight cap could not be decided; refusing")
 		w.Header().Set("Retry-After", "1")
 		requests.WithLabelValues(tenant, model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
 		writeJSONErrorCode(w, http.StatusServiceUnavailable, "inflight_unavailable",
@@ -672,11 +677,14 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The root span is opened before anything else so every step below is its child.
 	rs, w := s.startRequestSpan(w, r)
 	defer rs.finish()
-	ctx, span := rs.ctx, rs.span
+	span := rs.span
 	tr, w := s.startTrace(w)
 	defer tr.finish()
 	ut, w := s.startUsage(w)
 	defer ut.finish()
+	// Installed here so the finish line reads the status the client was sent on every way out.
+	cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
+	w = cw
 
 	// 1. request id: reuse a caller-supplied id when present.
 	//
@@ -699,6 +707,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(boundedString("gateway.request_id", rid))
 	ut.identify(rid)
 	ut.traceOf(span.SpanContext())
+	rl := s.startRequestLog(rs, ut, cw, rid)
+	defer rl.finish()
+	ctx := rs.ctx
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)
@@ -709,7 +720,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// The gateway could not establish whether this key is valid, and answering Unauthorized asserts
 		// that it did — for every tenant at once, since they all read the same Secret.
 		// An operator seeing a fleet of 401s rotates credentials; one seeing 503s looks at the cluster.
-		log.FromContext(ctx).Error(err, "cannot read the api-keys secret", "request_id", rid)
+		log.FromContext(ctx).Error(err, "cannot read the api-keys secret")
 		s.fail(w, "", "", http.StatusServiceUnavailable)
 		return
 	}
@@ -722,6 +733,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.tenant(tenant)
 	span.SetAttributes(boundedString("gateway.tenant", tenant))
 	ut.tenant(tenant)
+	ctx = rl.accepted(tenant)
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
@@ -739,7 +751,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// The lookup itself failed.
 		//
 		// This is not the client's fault.
-		log.FromContext(ctx).Error(err, "policy lookup failed", "tenant", tenant, "request_id", rid)
+		log.FromContext(ctx).Error(err, "policy lookup failed")
 		s.fail(w, tenant, "", http.StatusBadGateway)
 		return
 	}
@@ -750,8 +762,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// way forever.
 	limiter := s.rateLimiter()
 	if limiter == nil {
-		log.FromContext(ctx).Error(nil, "rate limiter was never initialised; refusing rather than serving unlimited",
-			"request_id", rid)
+		log.FromContext(ctx).Error(nil, "rate limiter was never initialised; refusing rather than serving unlimited")
 		s.fail(w, tenant, "", http.StatusServiceUnavailable)
 		return
 	}
@@ -763,7 +774,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
 		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
-		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing", "tenant", tenant, "request_id", rid)
+		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
 		w.Header().Set("Retry-After", "1")
 		requests.WithLabelValues(tenant, "", strconv.Itoa(http.StatusServiceUnavailable)).Inc()
 		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable",
@@ -822,7 +833,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	err = tr.arrived()
 	tr.observeRecordStage(began)
 	if err != nil {
-		log.FromContext(ctx).Error(err, "cannot write the request record", "request_id", rid)
+		log.FromContext(ctx).Error(err, "cannot write the request record")
 		s.fail(w, tenant, meta.Model, http.StatusServiceUnavailable)
 		return
 	}
@@ -836,18 +847,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// An ordinary "no such model" outcome, so Info rather than Error.
 		//
 		// It is logged at all because the metric now records the sentinel label, and without this line the requested name would survive nowhere the operator can reach it.
-		log.FromContext(ctx).Info("no backend for model", "tenant", tenant, "model", meta.Model, "request_id", rid)
+		// The name is the caller's own text and may be a prompt, so its key is one the incident store does not keep.
+		log.FromContext(ctx).Info("no backend for model", "requested_model", boundID(meta.Model))
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusNotFound)
 		return
 	}
 	if errors.Is(err, errTLSRequired) {
-		log.FromContext(ctx).Error(err, "only plain deployments are left for a model that asks for mutual TLS; refusing", "tenant", tenant, "model", meta.Model, "request_id", rid)
+		log.FromContext(ctx).Error(err, "only plain deployments are left for a model that asks for mutual TLS; refusing", "model", meta.Model)
 		requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
 		writeJSONErrorCode(w, http.StatusServiceUnavailable, enginetls.CodeRequired, tlsRequiredMessage)
 		return
 	}
 	if err != nil {
-		log.FromContext(ctx).Error(err, "backend lookup failed", "tenant", tenant, "model", meta.Model, "request_id", rid)
+		log.FromContext(ctx).Error(err, "backend lookup failed")
 		s.failUnresolvedModel(w, tenant, meta.Model, http.StatusBadGateway)
 		return
 	}
@@ -856,7 +868,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 503 without Retry-After, because the same request is refused again until the deployment changes.
 	if feature := s.singleGatewayFeature(targets); feature != "" {
 		log.FromContext(ctx).Error(nil, "a per-process feature cannot run with the shared rate limit store; refusing",
-			"feature", feature, "tenant", tenant, "model", meta.Model, "request_id", rid)
+			"feature", feature, "model", meta.Model)
 		singleGatewayRefusals.WithLabelValues(feature).Inc()
 		requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
 		writeJSONErrorCode(w, http.StatusServiceUnavailable, "single_gateway_required",
@@ -929,6 +941,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		decision = "reject"
 	}
 	tr.decided(tier, decision, reason)
+	rl.decided(reason)
 	// The reason travels on every decision, not only refusals.
 	//
 	// An admit had none, so four different facts about arm C arrived as one: a backend the guard never
@@ -993,7 +1006,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	var idleExpired atomic.Bool
 	idle := newIdleWatch(s.bodyIdleBound(), func() {
 		log.FromContext(ctx).Info("ending a response its upstream left silent past the idle bound",
-			"request_id", rid, "bound", s.bodyIdleBound().String())
+			"bound", s.bodyIdleBound().String())
 		idleExpired.Store(true)
 		so.end(endCut)
 		cancelAttempt()
@@ -1034,6 +1047,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// denominator it exists to be.
 	backendAttempts.WithLabelValues(tenant, meta.Model).Inc()
 	tr.handedOff()
+	rl.forwarded(meta.Model, urls[0].Host)
 	var advanced bool
 	// A stream that stops once it has started ends in ReverseProxy's abort panic under a real server, which used to unwind
 	// past every line below: the request was missing from requests_total and recorded as a complete 200 (issue #571).
@@ -1046,7 +1060,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if final {
 				rec.code = code
 			}
-		}, func(i int) { routed.move(targets[i]) })
+		}, func(i int) {
+			routed.move(targets[i])
+			rl.movedTo(urls[i].Host)
+		})
 	}, clientCtx, &idleExpired, leaseLost)
 	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
@@ -1062,6 +1079,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	so.proxied()
 	tr.outcome(rec.code, rec.answered)
 	ut.outcome(rec.code, cut)
+	rl.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {
 		backendFallbacks.WithLabelValues(tenant, meta.Model).Inc()
 	}

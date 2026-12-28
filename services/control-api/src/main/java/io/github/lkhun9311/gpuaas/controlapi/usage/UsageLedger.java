@@ -7,6 +7,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +34,8 @@ public class UsageLedger {
 
     /** One tenant's totals. */
     public record TenantTotals(String tenant, long requests, long inputTokens, long outputTokens) {}
+
+    private static final Logger log = LoggerFactory.getLogger(UsageLedger.class);
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
@@ -110,6 +114,13 @@ public class UsageLedger {
                 duplicates++;
             } else {
                 conflicts++;
+                // The ids and not the row, so the line joins the request's others and carries nothing else of it.
+                log.atWarn()
+                        .addKeyValue("request_id", LoggedRequestId.ofLedger(r.requestId()))
+                        .addKeyValue("trace_id", r.traceId())
+                        .addKeyValue("tenant", r.tenant())
+                        .addKeyValue("entry_id", r.entryId())
+                        .log("a second copy of a usage row disagrees with the first; the first stays");
                 jdbc.sql("INSERT INTO usage_conflicts (entry_id, source, received) VALUES (?, ?, CAST(? AS jsonb))")
                         .params(r.entryId(), source, toJson(r))
                         .update();

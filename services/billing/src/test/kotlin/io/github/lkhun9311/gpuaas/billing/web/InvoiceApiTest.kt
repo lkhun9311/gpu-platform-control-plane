@@ -75,4 +75,33 @@ class InvoiceApiTest : PostgresTest() {
         mvc.get("/invoices/team-a?window=$window") { with(httpBasic("root", "root-pw")) }.andExpect { status { isOk() } }
         mvc.get("/invoices/team-b?window=$window") { with(httpBasic("root", "root-pw")) }.andExpect { status { isNotFound() } }
     }
+
+    @Test
+    fun `one entry is answered with its line and whether its invoice is final`() {
+        mvc.get("/invoices/team-a/entries/e-00003") { with(httpBasic("root", "root-pw")) }.andExpect {
+            status { isOk() }
+            jsonPath("$.line.inputTokens") { value(1111) }
+            jsonPath("$.line.amountUsdExact") { isString() }
+            jsonPath("$.invoice.status") { value("RECONCILED") }
+            jsonPath("$.invoice.final") { value(true) }
+        }
+    }
+
+    @Test
+    fun `an entry with no line is an answer that names the invoice its end falls in`() {
+        mvc.get("/invoices/team-a/entries/absent?endedAt=2026-11-25T10:00:00Z") { with(httpBasic("root", "root-pw")) }.andExpect {
+            status { isOk() }
+            jsonPath("$.line") { value(null) }
+            jsonPath("$.invoice.final") { value(true) }
+        }
+        mvc.get("/invoices/team-a/entries/absent?endedAt=2026-11-26T00:00:00Z") { with(httpBasic("root", "root-pw")) }.andExpect {
+            status { isOk() }
+            jsonPath("$.invoice") { value(null) }
+        }
+    }
+
+    @Test
+    fun `another tenant's entry is 403`() {
+        mvc.get("/invoices/team-a/entries/e-00003") { with(httpBasic("bob", "bob-pw")) }.andExpect { status { isForbidden() } }
+    }
 }

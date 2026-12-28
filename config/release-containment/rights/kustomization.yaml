@@ -1,0 +1,5 @@
+# The right hack/model-release/contain.py --act needs, and nothing installs it by itself.
+# It is given only once ../policy is in force; hack/model-release/install-containment.sh keeps that order.
+# It names one tenant, serve-a; another tenant needs a Role and a RoleBinding of its own.
+resources:
+- rbac.yaml

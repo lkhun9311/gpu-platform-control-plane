@@ -26,10 +26,14 @@ import org.junit.jupiter.api.Test
 /** The rehearsal client's own deadlines, against a server that accepts each call and never answers it. */
 class ReleaseCliTest {
 
+    /** The revision the last create asked for. */
+    private var asked = ""
+
     /** Answers a create at once, so a follow reaches the stream, and leaves every stream open. */
     private val silent = object : ModelReleaseServiceCoroutineImplBase() {
         override suspend fun createRelease(request: CreateReleaseRequest): Release {
             if (request.release.releaseId == "hang") awaitCancellation()
+            asked = request.release.modelRevision
             return release {
                 generation = 2
                 uid = "u-1"
@@ -37,6 +41,26 @@ class ReleaseCliTest {
         }
 
         override fun streamRollout(request: StreamRolloutRequest): Flow<RolloutStatus> = flow { awaitCancellation() }
+    }
+
+    @Test
+    fun aCreateSendsTheRevisionItWasGiven() {
+        // Without it a hub repository names no commit, and its rollout could never be proven.
+        val name = InProcessServerBuilder.generateName()
+        val server = InProcessServerBuilder.forName(name).addService(silent).build().start()
+        val channel = InProcessChannelBuilder.forName(name).build()
+        try {
+            runBlocking {
+                runVerb(
+                    ModelReleaseServiceCoroutineStub(channel), Metadata(),
+                    arrayOf("in-process", "create", "ns", "d", "r2", "hf://org/model"), revision = "0123abcd",
+                ) {}
+            }
+        } finally {
+            channel.shutdownNow()
+            server.shutdownNow()
+        }
+        assertThat(asked).isEqualTo("0123abcd")
     }
 
     // No server answers this name, so a call that reaches it fails as UNAVAILABLE rather than as a refusal.

@@ -9,6 +9,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  * @param modelRevision the revision the engine says it loaded, else the one its command line pins, else empty
  * @param image the image its Pod runs, or empty when the Pod was not read
  * @param imageId the image ID the kubelet reports, recorded and not compared
+ * @param differs true only when it was found to serve something else, and false also when nobody could judge it
  */
 public record ServedReplica(
         String pod,
@@ -18,5 +19,6 @@ public record ServedReplica(
         String storageUri,
         String modelRevision,
         String image,
-        String imageId) {
+        String imageId,
+        boolean differs) {
 }
