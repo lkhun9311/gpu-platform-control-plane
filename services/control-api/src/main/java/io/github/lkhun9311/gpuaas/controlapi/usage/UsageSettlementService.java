@@ -82,7 +82,7 @@ public class UsageSettlementService implements SettleUsageUseCase {
         if (gap.to() == null) {
             throw new SettlementConflictException("the gap has no end yet, so what it covers is not known");
         }
-        if (!gap.from().isBefore(window.to()) || !gap.to().isAfter(window.from())) {
+        if (!gap.overlaps(window)) {
             throw new InvalidRequestException("the gap does not overlap the window");
         }
     }

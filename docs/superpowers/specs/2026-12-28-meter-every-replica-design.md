@@ -85,6 +85,28 @@ The rehearsal deletes with a second of grace instead.
 `scale-down` goes beyond the issue: it lowers the configured count first, then the replicas, and follows the removed one
 from holding the invoice to its retirement.
 
+## Result
+
+One kind run on 2026-12-28 at 3f681c6bb passed all seven cells.
+
+| Cell | Requests sent | Completed | Rows in the platform's ledger | Invoice |
+|---|---|---|---|---|
+| `steady` | 536 | 536 | 536 | closed by itself |
+| `kill` | 564 | 557 | 557 | settled after the gap |
+| `replace` | 584 | 584 | 584 | closed by itself |
+| `volume-lost` | 848 | 848 | 791 | stays open |
+| `roll` | 1336 | 1336 | 1336 | closed by itself |
+| `scale-down` | 992 | 992 | 939 | settled after the gap |
+| `after` | 544 | 544 | 544 | closed by itself |
+
+- In the five cells that lose no volume, the client's token counts equal those of the replicas' ledgers, and no request is there twice.
+- In `kill` seven requests got no complete answer. Three were cut when the process died and four got no answer at all.
+- In `volume-lost` the 57 requests without a row were completed and had been recorded only on the volume that the cell destroys.
+- In `scale-down` the control API is down on purpose while the replica goes, so its last 53 rows stay on a volume that nobody reads.
+  A removal that waits until the control API has read the replica was not measured.
+- Two runs before it stopped in the setup and measured nothing: Redis was started with saving to disk, which the gateway refuses, and a request reached the old control API while it stopped.
+- The last fixes of the settlement this builds on were merged after the run and are covered by unit tests only.
+
 ## Limits
 
 - The client does not learn which replica answered, so a lost request is tied to the lost volume by its time and not by name.

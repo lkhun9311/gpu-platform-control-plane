@@ -181,6 +181,9 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(m.settlementsList.map { it.uncountedRequests }).containsExactly(3, 4)
         assertThat(m.settlementsList.none { it.hasGap() }).isTrue()
         assertThat(settle(body("source" to null, "uncountedRequests" to 0)).status).isEqualTo(400)
+        // Mutation that turns this red: let the JSON reader cut a fraction off a whole number.
+        assertThat(settle(body("source" to null, "uncountedRequests" to 5.9)).status).isEqualTo(400)
+        assertThat(marked().settlementsList).hasSize(2)
     }
 
     /** Mutation that turns this red: drop the UNIQUE constraint on the gap from usage_settlements. */
@@ -300,6 +303,27 @@ class UsageSettlementTest : PostgresTest() {
         assertThat(marked().settlementsList).hasSize(1)
         assertThat(marked(end = to.plusNanos(100)).settlementsList).isEmpty()
         assertThat(marked(start = from.plusNanos(100)).hasSettledThrough()).isFalse()
+    }
+
+    /**
+     * A file was replaced while the clock that wrote it was ahead of every clock that came after, so the gap has no length
+     * and the rows lost with the file are at or after its start.
+     *
+     * Mutations that turn this red: hold only windows a gap ends in, in either query or in the check.
+     */
+    @Test
+    fun `a gap of no length holds the window it starts in until it is settled, and no other`() {
+        // At the end of the first of this test's days and the start of the second.
+        val next = to.plusDays(1)
+        val key = gap(to, to)
+        assertThat(marked().ingestedThrough.toOffsetDateTime("t")).isAfter(to)
+        assertThat(read("gaps").tree()).isEmpty()
+        assertThat(settle(body("gapKey" to key)).status).isEqualTo(400)
+
+        assertThat(marked(start = to, end = next).ingestedThrough.toOffsetDateTime("t")).isEqualTo(to)
+        val own = body("gapKey" to key, "from" to to.toString(), "to" to next.toString())
+        assertThat(settle(own).status).isEqualTo(201)
+        assertThat(marked(start = to, end = next).settledThrough.toOffsetDateTime("t")).isAfter(next)
     }
 
     @Test

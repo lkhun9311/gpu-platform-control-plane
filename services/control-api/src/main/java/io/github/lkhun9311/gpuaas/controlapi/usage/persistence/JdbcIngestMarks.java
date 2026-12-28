@@ -41,7 +41,7 @@ public class JdbcIngestMarks implements IngestMarks {
                 .update();
         // A gap left open by a replaced file closes at the first mark the new file gives: from then on it vouches again.
         // It closes no earlier than this database's clock either, because a new process whose clock is behind the old
-        // one's would otherwise close it below rows the old process lost, and a gap of no length covers nothing.
+        // one's would otherwise close it below rows the old process lost.
         jdbc.sql("""
                 UPDATE ingest_gaps SET to_at = GREATEST(from_at, CAST(? AS timestamptz), now())
                 WHERE source = ? AND to_at IS NULL""")
@@ -110,11 +110,12 @@ public class JdbcIngestMarks implements IngestMarks {
             return Optional.empty();
         }
         // Half-open on both sides: a gap ending exactly at the window's start, or starting at its end, misses it.
+        // One of no length still counts where it starts: see UsageGap.
         // MIN over no rows is NULL, which the row mapper hands back wrapped rather than as a missing row.
         return jdbc.sql("""
                         SELECT MIN(from_at) FROM ingest_gaps
-                        WHERE source = ANY(?) AND from_at < ? AND (to_at IS NULL OR to_at > ?)""")
-                .params(sources.toArray(String[]::new), to, from)
+                        WHERE source = ANY(?) AND from_at < ? AND (to_at IS NULL OR to_at > ? OR from_at >= ?)""")
+                .params(sources.toArray(String[]::new), to, from, from)
                 .query((rs, i) -> Optional.ofNullable(rs.getObject(1, OffsetDateTime.class)))
                 .single();
     }
@@ -123,9 +124,9 @@ public class JdbcIngestMarks implements IngestMarks {
     public List<UsageGap> gaps(List<String> sources, OffsetDateTime from, OffsetDateTime to) {
         return jdbc.sql("""
                         SELECT source, gap_key, from_at, to_at, records, reason FROM ingest_gaps
-                        WHERE source = ANY(?) AND from_at < ? AND (to_at IS NULL OR to_at > ?)
+                        WHERE source = ANY(?) AND from_at < ? AND (to_at IS NULL OR to_at > ? OR from_at >= ?)
                         ORDER BY from_at, source, gap_key""")
-                .params(sources.toArray(String[]::new), to, from)
+                .params(sources.toArray(String[]::new), to, from, from)
                 .query(JdbcIngestMarks::gap)
                 .list();
     }
