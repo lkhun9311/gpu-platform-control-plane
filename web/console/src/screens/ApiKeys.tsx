@@ -22,7 +22,8 @@ const PROBLEM: Record<string, string> = {
 const stateOf = (k: ApiKey): { label: string; tone: Tone } =>
   k.status === "active" ? { label: "Active", tone: "ok" } : k.revokedAt || k.status === "revoked" ? { label: "Revoked", tone: "neutral" } : { label: k.status, tone: "warn" };
 
-// GatewayCopy says whether the gateway already knows the keys below, because a revoked key works until it does.
+// GatewayCopy says whether the keys below are written where the gateway reads them.
+// The gateway loads that copy a little later and nothing reports when, so the page does not say that it has them.
 function GatewayCopy({ api }: { api: ConsoleApi }) {
   const poll = usePoll((signal) => api.getKeySnapshot(signal), KEYS_POLL_MS, "key-snapshot");
   const s = poll.data?.data;
@@ -30,10 +31,10 @@ function GatewayCopy({ api }: { api: ConsoleApi }) {
   if (!s) return null;
   return (
     <section className="panel calm" aria-label="The gateway's copy of the keys">
-      <StatusPill tone={s.problem ? "bad" : s.inStep ? "ok" : "warn"}>{s.problem ? "The gateway's copy has a problem" : s.inStep ? "The gateway has every change" : "The gateway does not have the last change yet"}</StatusPill>
+      <StatusPill tone={s.problem ? "bad" : s.inStep ? "ok" : "warn"}>{s.problem ? "The gateway's copy has a problem" : s.inStep ? "Every change is written for the gateway" : "The last change is not written for the gateway yet"}</StatusPill>
       <span className="sub">
         {s.problem ? `${PROBLEM[s.problem] ?? PROBLEM.other} ` : ""}
-        Version {s.publishedVersion} of {s.databaseVersion}, written {whenOr(s.publishedAt, "never")}
+        Version {s.publishedVersion} of {s.databaseVersion}, written {whenOr(s.publishedAt, "never")}. The gateway loads it shortly after, and a revoked key works until then.
       </span>
     </section>
   );

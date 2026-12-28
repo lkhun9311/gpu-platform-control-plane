@@ -30,7 +30,7 @@ export function invoiceState(i: Pick<InvoiceRow, "status" | "final">): { label: 
 
 const windowText = (i: InvoiceRow) => fmtRange({ from: new Date(i.windowFrom), to: new Date(i.windowTo) });
 
-function List({ api, tenant, side, admin }: { api: ConsoleApi; tenant: string; side: ReactNode; admin: boolean }) {
+function List({ api, tenant, side }: { api: ConsoleApi; tenant: string; side: ReactNode }) {
   const poll = usePoll((signal) => api.listInvoices(tenant, signal), INVOICES_POLL_MS, `invoices:${tenant}`);
   return (
     <Reading id="invoices-h" title="Invoices" headline="What was charged for each time window, and whether it can still change." poll={poll} side={side} tiles={3}>
@@ -57,7 +57,7 @@ function List({ api, tenant, side, admin }: { api: ConsoleApi; tenant: string; s
                   rows={newest}
                   keyOf={(i) => `${i.windowFrom}/${i.windowTo}`}
                   columns={[
-                    { name: "Time window", cell: (i) => <a href={link("invoices", "window", { from: i.windowFrom, to: i.windowTo, tenant: admin ? tenant : undefined })}>{windowText(i)}</a> },
+                    { name: "Time window", cell: (i) => <a href={link("invoices", "window", { from: i.windowFrom, to: i.windowTo, tenant })}>{windowText(i)}</a> },
                     { name: "State", cell: (i) => <><StatusPill tone={invoiceState(i).tone}>{invoiceState(i).label}</StatusPill><div className="sub">{invoiceState(i).text}</div></> },
                     { name: "US dollars", num: true, cell: (i) => <b>{fmtUsdText(i.totalUsd)}</b> },
                     { name: "Won", num: true, cell: (i) => fmtKrwText(i.totalKrw) },
@@ -75,7 +75,7 @@ function List({ api, tenant, side, admin }: { api: ConsoleApi; tenant: string; s
 
 const ACCURACY: Record<string, string> = { engine_final: "Counted to the end", engine_partial: "Counted up to where it broke off", estimated: "Estimated", unknown: "Not counted" };
 
-function Detail({ api, tenant, range, admin }: { api: ConsoleApi; tenant: string; range: { from: string; to: string }; admin: boolean }) {
+function Detail({ api, tenant, range }: { api: ConsoleApi; tenant: string; range: { from: string; to: string } }) {
   const poll = usePoll((signal) => api.getInvoice(tenant, range, signal), INVOICES_POLL_MS, `invoice:${tenant}:${range.from}:${range.to}`);
   const when = fmtRange({ from: new Date(range.from), to: new Date(range.to) });
   return (
@@ -83,7 +83,7 @@ function Detail({ api, tenant, range, admin }: { api: ConsoleApi; tenant: string
       id="invoices-h"
       title="Invoice"
       headline={`${tenant}, ${when}`}
-      crumbs={[{ text: "Invoices", href: link("invoices", null, { tenant: admin ? tenant : undefined }) }, { text: when }]}
+      crumbs={[{ text: "Invoices", href: link("invoices", null, { tenant }) }, { text: when }]}
       poll={poll}
     >
       {({ source, invoice: i }) => {
@@ -200,11 +200,21 @@ export function Invoices({ api, own, route }: { api: ConsoleApi; own: string | u
         <p role="status">There is no tenant named {picked.asked}, so its invoice cannot be shown.</p>
       </section>
     );
+  // The first tenant is only a default for the list, and its invoice of the same window is another one than the link was made for.
+  if (route.item && own === undefined && route.query.get("tenant") === null)
+    return (
+      <section aria-labelledby="invoices-h" data-state="ready">
+        <PageHeader id="invoices-h" title="Invoice" />
+        <p role="status">
+          This link does not say whose invoice it is. <a href={link("invoices", null, {})}>Choose a tenant</a> to find it.
+        </p>
+      </section>
+    );
   // The window is passed on as it was written, because billing knows an invoice by its exact ends.
-  if (route.item && from && to && rangeOf(route.query)) return <Detail key={`${tenant}${from}${to}`} api={api} tenant={tenant} range={{ from, to }} admin={own === undefined} />;
+  if (route.item && from && to && rangeOf(route.query)) return <Detail key={`${tenant}${from}${to}`} api={api} tenant={tenant} range={{ from, to }} />;
   return (
     <>
-      <List key={tenant} api={api} tenant={tenant} admin={own === undefined} side={own === undefined && <TenantPick names={picked.names} tenant={tenant} page="invoices" />} />
+      <List key={tenant} api={api} tenant={tenant} side={own === undefined && <TenantPick names={picked.names} tenant={tenant} page="invoices" />} />
       <TenantTrouble state={picked} />
     </>
   );

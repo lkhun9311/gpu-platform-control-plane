@@ -182,6 +182,14 @@ describe("Tenants, keys and invoices", () => {
     expect(await screen.findByText(/no tenant named tenant-gone, so its invoice cannot be shown/)).toBeInTheDocument();
     expect(getInvoice).not.toHaveBeenCalled();
     unmount();
+    // A link that names no tenant is not answered with the first one's invoice.
+    const unnamed = render(<Invoices api={{ ...sample, getInvoice }} own={undefined} route={parseRoute(`#/invoices/one?from=${invoice?.windowFrom}&to=${invoice?.windowTo}`)} />);
+    expect(await screen.findByText(/does not say whose invoice it is/)).toBeInTheDocument();
+    expect(getInvoice).not.toHaveBeenCalled();
+    unnamed.unmount();
+    const list = render(<Invoices api={sample} own="tenant-a" route={parseRoute("#/invoices")} />);
+    expect((await screen.findAllByRole("link", { name: / to / }))[0]).toHaveAttribute("href", expect.stringContaining("tenant=tenant-a"));
+    list.unmount();
     // A tenant's own link names the tenant too, and it is not in the list that only an administrator loads.
     render(<Invoices api={{ ...sample, getInvoice }} own="tenant-a" route={link("tenant-a")} />);
     await waitFor(() => expect(getInvoice).toHaveBeenCalled());
@@ -203,11 +211,19 @@ describe("Tenants, keys and invoices", () => {
     const first = show([source, { ...source, source: "gw-1", caughtUp: "2026-12-28T10:00:00Z" }]);
     expect(await screen.findByText(/read until Dec 28, 09:00 UTC, and a loss after that would not show yet/)).toBeInTheDocument();
     first.unmount();
-    for (const [sources, truncated] of [[[source, { ...source, source: "gw-1", caughtUp: null }], false], [[source], true], [[], false]] as const) {
+    for (const [sources, truncated] of [[[source, { ...source, source: "gw-1", caughtUp: null }], false], [[source], true], [[], false], [[source, { ...source, source: "gw-2", configured: false, caughtUp: null }], false]] as const) {
       const again = show([...sources], truncated);
       expect(await screen.findByText(/Not every gateway is known to have been read, so a loss may not show/)).toBeInTheDocument();
       again.unmount();
     }
+  });
+
+  it("does not call read records complete, and leaves out a gateway no invoice waits for", async () => {
+    const source = { source: "gw-0", configured: true, holdsInvoices: true, caughtUp: "2026-12-28T09:00:00Z", stoppedAt: null };
+    const old = { ...source, source: "gw-9", configured: false, holdsInvoices: false, caughtUp: "2026-12-01T09:00:00Z" };
+    render(<UsageRecords api={{ ...createSampleApi(), listUsageSources: () => live({ sources: [source, old], truncated: false }) as never }} route={parseRoute("#/records?tenant=tenant-a")} />);
+    expect((await screen.findByText("Records read until")).closest("li")).toHaveTextContent("Dec 28, 09:00");
+    expect(screen.queryByText(/complete until/)).toBeNull();
   });
 
   it("asks for settlements by the exact window of an invoice", async () => {

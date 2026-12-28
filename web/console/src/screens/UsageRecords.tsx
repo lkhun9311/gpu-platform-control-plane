@@ -25,10 +25,11 @@ export function sourceState(s: UsageSource): { label: string; tone: Tone } {
   return s.caughtUp ? { label: "Being read", tone: "ok" } : { label: "Never read", tone: "warn" };
 }
 
-// The gateways that are being read, and until when all of them were; null when one of them never was.
+// The gateways that are being read, and until when every one that counts was; null when one of them never was.
+// One that is read no more still counts while an invoice waits for it, because the records it holds are missing.
 function coverage(sources: UsageSource[]) {
   const read = sources.filter((s) => s.configured && !s.stoppedAt);
-  const until = read.map((s) => s.caughtUp).sort((a, b) => (a ?? "").localeCompare(b ?? ""))[0] ?? null;
+  const until = sources.filter((s) => s.holdsInvoices || read.includes(s)).map((s) => s.caughtUp).sort((a, b) => (a ?? "").localeCompare(b ?? ""))[0] ?? null;
   return { read, until };
 }
 
@@ -137,7 +138,7 @@ export function UsageRecords({ api, route }: { api: ConsoleApi; route: Route }) 
     <Reading
       id="records-h"
       title="Usage records"
-      headline="Whether the records behind the invoices are complete."
+      headline="How far the records behind the invoices are read, and which times have none."
       poll={poll}
       side={<TenantPick names={picked.names} tenant={picked.tenant} page="records" />}
       tiles={3}
@@ -150,7 +151,7 @@ export function UsageRecords({ api, route }: { api: ConsoleApi; route: Route }) 
             <KpiRow
               items={[
                 { label: "Gateways being read", value: truncated ? "—" : String(read.length), unit: truncated ? undefined : `of ${sources.length}` },
-                { label: "Records complete until", value: truncated || !behind ? "—" : fmtShortWhen(behind), unit: truncated || !behind ? undefined : "UTC", hint: behind ? `${fmtSpan(at.getTime() - Date.parse(behind))} ago, by the slowest gateway` : "one gateway was never read" },
+                { label: "Records read until", value: truncated || !behind ? "—" : fmtShortWhen(behind), unit: truncated || !behind ? undefined : "UTC", hint: behind ? `${fmtSpan(at.getTime() - Date.parse(behind))} ago, by the slowest gateway; times without records are listed below` : "not known for every gateway" },
                 { label: "Invoices depend on", value: truncated ? "—" : String(holding), unit: holding === 1 ? "gateway" : "gateways", hint: "an invoice stays open until they are read past its end" },
               ]}
             />
