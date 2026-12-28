@@ -147,7 +147,12 @@ type fakeControlAPI struct {
 	viewer bool
 	// clusterDown makes it answer as when it cannot reach the cluster.
 	clusterDown bool
-	seen        []*http.Request
+	// as, when set, is the identity answer of the tenant's user, for a test of another role.
+	as map[string]any
+	// ledger answers a request's usage, and audit answers a page of the log.
+	ledger string
+	audit  func(q url.Values) any
+	seen   []*http.Request
 }
 
 func newFakeControlAPI(t *testing.T) *fakeControlAPI {
@@ -170,6 +175,8 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 			w.WriteHeader(f.me)
 		case subject(r) == adminUser:
 			writeJSON(w, map[string]any{"admin": true, "tenant": nil})
+		case subject(r) == tenantUser && f.as != nil:
+			writeJSON(w, f.as)
 		case subject(r) == tenantUser:
 			writeJSON(w, map[string]any{"admin": false, "tenant": "team-a", "chat": !f.viewer})
 		default:
@@ -211,7 +218,18 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 			http.Error(w, "not permitted for this caller", http.StatusForbidden)
 			return
 		}
+		if f.audit != nil {
+			writeJSON(w, f.audit(r.URL.Query()))
+			return
+		}
 		writeJSON(w, map[string]any{"entries": []any{}})
+	})
+	mux.HandleFunc("GET /api/v1/usage/requests", func(w http.ResponseWriter, r *http.Request) {
+		if subject(r) != adminUser || f.ledger == "" {
+			http.Error(w, "not permitted for this caller", http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, f.ledger)
 	})
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.seen = append(f.seen, r.Clone(r.Context()))
