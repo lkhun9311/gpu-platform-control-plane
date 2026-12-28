@@ -25,6 +25,7 @@ Usage: score.py DIR [--target kind|eks] [--json OUT]   exit 0 PASS, 1 FAIL, 2 NO
 
 import argparse
 import collections
+import hashlib
 import datetime
 import json
 import math
@@ -149,6 +150,23 @@ def by_name(state, what, target="kind"):
     return {r["name"]: r for r in state}
 
 
+def check_seal(cell_dir):
+    """NO RESULT unless every file of the cell is as the runner sealed it when the cell ended."""
+    try:
+        with open(os.path.join(cell_dir, "SHA256SUMS"), encoding="utf-8") as f:
+            sealed = {name: digest for digest, name in (line.rstrip("\n").split("  ", 1) for line in f)}
+        found = {}
+        for at, _, files in os.walk(cell_dir):
+            for name in files:
+                path = os.path.join(at, name)
+                if path != os.path.join(cell_dir, "SHA256SUMS"):
+                    with open(path, "rb") as f:
+                        found["./" + os.path.relpath(path, cell_dir)] = hashlib.sha256(f.read()).hexdigest()
+    except (OSError, ValueError) as e:
+        raise NoResult(f"the cell's seal cannot be read: {e}") from e
+    need(sealed and sealed == found, "the cell's files are not the ones that were sealed when it ended")
+
+
 def check_clock(cell_dir):
     """NO RESULT unless the runner's clock and the cluster's are shown to agree at both ends of the cell."""
     clock = load(os.path.join(cell_dir, "clock.json"))
@@ -226,16 +244,40 @@ def check_fault(name, fault, replicas, where="kind"):
     return begin, end, target
 
 
-def came_back(cell_dir, fault, target):
-    """What a finished move shows by itself, whatever the billing evidence beside it is worth."""
-    by = {part: {r["name"]: r for r in fault[part]} for part in ("before", "after")}
+def came_back(cell_dir, fault):
+    """What a finished move shows by itself, whatever its peers did and whatever the billing evidence beside it is worth; empty when it shows no move."""
+    def only(part):
+        rows = [r for r in fault.get(part) or [] if r.get("name") == fault.get("target")]
+        return rows[0] if len(rows) == 1 and all(rows[0].get(k) for k in ("uid", "claim", "node", "volume")) else None
+
+    old, new = only("before"), only("after")
+    if not (old and new and number(fault.get("begin")) and number(fault.get("end")) and fault["begin"] < fault["end"]):
+        return {}
+    if old["uid"] == new["uid"] or any(old[k] != new[k] for k in ("claim", "volume")) or old["node"] != fault.get("closed") or new["node"] == old["node"]:
+        return {}
     try:
-        return {"came_back": True, "times": move_times(cell_dir, by["before"][target], by["after"][target])}
+        return {"came_back": True, "times": move_times(cell_dir, old, new)}
     except (NoResult, KeyError, TypeError, IndexError) as e:
         return {"came_back": True, "times_no_result": f"{type(e).__name__}: {e}"}
 
 
-def score_cell(cell_dir, name, where="kind", moved=None):
+def lines_of_every_cell(root, names):
+    """Every invoice line that any cell saw.
+
+    A later billing job can put a row of an earlier cell on a second invoice, and only a later cell's record shows that.
+    A record that cannot be read is left out here, because its own cell then has no result.
+    """
+    out = []
+    for name in names:
+        try:
+            got = load(os.path.join(root, "cells", name, "last", "all-lines.json"))
+        except NoResult:
+            continue
+        out += [ln for ln in got if isinstance(ln, dict) and "entry_id" in ln and "window_from" in ln] if isinstance(got, list) else []
+    return out
+
+
+def score_cell(cell_dir, name, where="kind", moved=None, every_line=()):
     """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict.
 
     What a move showed is also put into `moved`, so a later NoResult about the bills does not take it away.
@@ -245,21 +287,25 @@ def score_cell(cell_dir, name, where="kind", moved=None):
     slack = CLOCK_S + (MAX_OFFSET_S if where == "eks" else 0)
     fault = load(os.path.join(cell_dir, "fault.json"))
     if where == "eks":
+        check_seal(cell_dir)
         check_clock(cell_dir)
     if moves(name) and fault.get("returned") is False:
         # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
         # It counts only when the other node was open and Ready to take the Pod and the scheduler did not find it full.
         need(fault.get("other_ready") is True and fault.get("no_room") is False, "no other node was shown ready and with room to take the replica")
         need(number(fault.get("waited_s")) and fault["waited_s"] >= MOVE_WAIT_S, f"the replica was not waited for {MOVE_WAIT_S} s")
+        need(number(fault.get("begin")) and number(fault.get("deletion_asked")) and fault["begin"] <= fault["deletion_asked"],
+             "the replica's deletion was not shown to have been asked for")
         old = by_name(fault.get("before"), "before", where).get(fault.get("target"))
         need(old and old["node"] == fault.get("closed"), "the replica was not shown on the node that was closed")
         return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
     rep = load(os.path.join(cell_dir, "rep.json"))
     need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
     lo, hi = when(rep["from"]), when(rep["to"])
-    begin, end, target = check_fault(name, fault, rep["replicas"], where)
     if moves(name):
-        moved |= came_back(cell_dir, fault, target)
+        # Before the check of all replicas, because a peer that changed says nothing about how this one moved.
+        moved |= came_back(cell_dir, fault)
+    begin, end, target = check_fault(name, fault, rep["replicas"], where)
     client = read_client(os.path.join(cell_dir, "client.jsonl"), rep["prefix"], rep["workers"])
     done = {rid: r for rid, r in client.items() if whole(r)}
     need(len(done) >= MIN_COMPLETED, f"only {len(done)} requests completed")
@@ -282,6 +328,10 @@ def score_cell(cell_dir, name, where="kind", moved=None):
         need(isinstance(states[part]["invoice"], dict), f"there is no invoice in {part}/")
         need(all(isinstance(states[part][k], list) for k in ("lines", "all-lines", "copy", "gaps", "sources")), f"{part}/ holds an answer of another shape")
     first, last = states["first"], states["last"]
+    # The record of the kind run that is already published was made before the runner kept this file.
+    path = os.path.join(cell_dir, "last", "all-copy.json")
+    every_copy = load(path) if where == "eks" or os.path.exists(path) else []
+    need(isinstance(every_copy, list) and (every_copy or where != "eks"), "the control API's whole copy is empty or has another shape")
     copy = {r["entry_id"]: r for r in last["copy"]}
     need(copy, "the control API's copy is empty")
 
@@ -316,25 +366,28 @@ def score_cell(cell_dir, name, where="kind", moved=None):
     # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
     # Those lines are of every cell of the tenant, and only the ones of this cell's rows are judged here.
     ours = set(lines) | {r["entry_id"] for r in last["copy"]} | {e for ledger in ledgers.values() for e in ledger}
-    billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"] if ln["entry_id"] in ours)
+    seen_lines = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     held = {r.get("requestId") for ledger in ledgers.values() for r in ledger.values()}
     # The invoices each request is on, because the prediction is about bills and not about how many rows or lines there are.
     # A ledger names a request's entries too, so a row the copy misses does not hide a bill.
     windows = collections.defaultdict(set)
-    for ln in last["all-lines"]:
+    for ln in [*last["all-lines"], *every_line]:
         windows[ln["entry_id"]].add((ln["window_from"], ln.get("window_to")))
+    billed = {e: max(seen_lines[e], len(windows[e])) for e in ours if e in windows}
     invoices_of = collections.defaultdict(set)
-    for rid, entry in [(r["request_id"], r["entry_id"]) for r in last["copy"]] + [(r.get("requestId"), e) for ledger in ledgers.values() for e, r in ledger.items()]:
+    for rid, entry in [(r["request_id"], r["entry_id"]) for r in [*last["copy"], *every_copy]] + [(r.get("requestId"), e) for ledger in ledgers.values() for e, r in ledger.items()]:
         invoices_of[rid] |= windows.get(entry, set())
+    copied = {r["request_id"] for r in every_copy}
     lost, wrong, other_tokens = [], [], []
     for rid, r in done.items():
         rows = rows_of.get(rid, [])
         # The answer does not say which replica gave it, so the span is all that ties a lost request to the target.
         # A row that a ledger still holds was not lost with the volume, so the control API missed it and the request is not excused.
-        if not rows and want["lost"] and in_a_gap(r) and rid not in held:
+        # Neither was one that is copied under another time.
+        if not rows and want["lost"] and in_a_gap(r) and rid not in held and rid not in copied:
             lost.append(rid)
-        elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1 or billed[rows[0]["entry_id"]] != 1:
-            wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s), and {sum(billed[x['entry_id']] for x in rows)} over all invoices")
+        elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1 or billed.get(rows[0]["entry_id"], 0) != 1:
+            wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s), and {sum(billed.get(x['entry_id'], 0) for x in rows)} over all invoices")
         elif (rows[0]["input_tokens"], rows[0]["output_tokens"]) != (r.get("input"), r.get("output")):
             other_tokens.append(f"{rid} is recorded with other tokens than its client counted")
     # Told apart, so the reason says whether the bill is missing or its count is wrong.
@@ -426,10 +479,11 @@ def predictions(cells):
 
 def score(root, target="kind"):
     verdicts = {}
+    every_line = lines_of_every_cell(root, registered(target)) if target == "eks" else ()
     for name in registered(target):
         moved = {}
         try:
-            fails, notes = score_cell(os.path.join(root, "cells", name), name, target, moved)
+            fails, notes = score_cell(os.path.join(root, "cells", name), name, target, moved, every_line)
             verdicts[name] = {"verdict": "FAIL" if fails else "PASS", "why": fails, **notes}
         except NoResult as e:
             verdicts[name] = {"verdict": "NO RESULT", "why": [str(e)], **moved}

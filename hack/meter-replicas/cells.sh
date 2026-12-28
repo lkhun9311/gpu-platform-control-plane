@@ -108,6 +108,9 @@ keep() {
   cpsql "SELECT coalesce(json_agg(u ORDER BY ended_at), '[]') FROM (SELECT source, entry_id, request_id, outcome, accuracy, input_tokens, output_tokens,
     ended_at FROM usage_ledger WHERE tenant_id = '$TENANT' AND ended_at >= TIMESTAMPTZ '$FROM' AND ended_at < TIMESTAMPTZ '$TO') u" >"$d/copy.json" 2>>"$LOG" ||
     log "could not read the control API's copy"
+  # Every copied row of the tenant whatever its time, so a request whose row fell outside the window is not taken for one that was lost.
+  cpsql "SELECT coalesce(json_agg(u), '[]') FROM (SELECT entry_id, request_id FROM usage_ledger WHERE tenant_id = '$TENANT') u" >"$d/all-copy.json" 2>>"$LOG" ||
+    log "could not read every copied row"
   api GET "/api/v1/tenants/$TENANT/usage/gaps?$(query "$FROM" "$TO")" >"$d/gaps.json" 2>>"$LOG" || log "could not read the gaps"
   sources >"$d/sources.json" 2>>"$LOG" || log "could not read the sources"
 }
@@ -159,13 +162,15 @@ other_node_ready() {
   jq -r --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
     any(.status.conditions[]; .type == "Ready" and .status == "True"))' <<<"$nodes" 2>>"$LOG"
 }
-# pod_has_no_room POD: prints whether the scheduler left POD waiting because a node lacks what it asks for, and fails when that could not be read.
+# pod_has_no_room POD UID: prints whether the scheduler left POD waiting because a node lacks what it asks for.
 # A Pod that waits for its volume is not that case, because then the move itself is what failed.
+# It fails when nothing says so: the Pod could not be read, it is not there, it is still the one with UID, or the scheduler has not decided on it.
 pod_has_no_room() {
   local pod
   pod=$(k -n "$NS" get pod "$1" --ignore-not-found -o json 2>>"$LOG") || return 1
-  [ -n "$pod" ] || { echo false; return; }
-  jq -r '[.status.conditions[]? | select(.type == "PodScheduled" and .status == "False") | .message // ""] | any(test("Insufficient |Too many pods"))' <<<"$pod" 2>>"$LOG"
+  [ -n "$pod" ] || return 1
+  jq -er --arg u "$2" 'if .metadata.uid == $u then error("still the old Pod") else [.status.conditions[]? | select(.type == "PodScheduled")] end |
+    if length == 0 then error("not decided on") else any(.[]; .status == "False" and ((.message // "") | test("Insufficient |Too many pods"))) | tostring end' <<<"$pod" 2>>"$LOG"
 }
 # The closed node is written down before it is closed, so whatever ends the cell the runner can open it again.
 reopen_node() {
@@ -186,6 +191,7 @@ fault_move() {
     { log "gateway-1 could not be read before its deletion"; return 1; }
   # Not waited for here, because a Pod that does not go is one of the ways in which a replica does not come back.
   run k -n "$NS" delete pod gateway-1 --grace-period=1 --wait=false || return 1
+  fact deletion_asked "$(clock)"
   end=$((SECONDS + MOVE_WAIT_S))
   while :; do
     # The time is taken before the look, so the last look is one that began at the deadline or after it.
@@ -206,7 +212,7 @@ fault_move() {
     if [ "$look" = no ]; then
       fact waited_s "$MOVE_WAIT_S"
       other=$(other_node_ready "$node") && fact other_ready "$other"
-      full=$(pod_has_no_room gateway-1) && fact no_room "$full"
+      full=$(pod_has_no_room gateway-1 "$uid") && fact no_room "$full"
       fact returned false
     fi
     k -n "$NS" describe pod gateway-1 >"$CD/not-back.txt" 2>&1

@@ -4,6 +4,7 @@ Each cell starts from evidence that passes, and a test changes one thing in it.
 """
 
 import datetime
+import hashlib
 import http.server
 import json
 import os
@@ -85,8 +86,8 @@ class Cell:
             self.last["sources"] = [{"source": self.target, "holdsInvoices": False}]
 
     def row(self, replica, i, ended):
-        self.ledgers[replica].append({"seq": len(self.ledgers[replica]) + 1, "entryId": f"e{i}", "requestId": f"p-{i % 2}-{i}", "endedAt": iso(ended), "inputTokens": i, "outputTokens": 60})
-        self.copy.append({"source": replica, "entry_id": f"e{i}", "request_id": f"p-{i % 2}-{i}", "outcome": "completed", "accuracy": "engine_final",
+        self.ledgers[replica].append({"seq": len(self.ledgers[replica]) + 1, "entryId": f"{self.name}-e{i}", "requestId": f"p-{i % 2}-{i}", "endedAt": iso(ended), "inputTokens": i, "outputTokens": 60})
+        self.copy.append({"source": replica, "entry_id": f"{self.name}-e{i}", "request_id": f"p-{i % 2}-{i}", "outcome": "completed", "accuracy": "engine_final",
                           "input_tokens": i, "output_tokens": 60, "ended_at": iso(ended)})
 
     def state(self, status):
@@ -208,6 +209,9 @@ class Score(unittest.TestCase):
         c = Cell("steady")
         c.last["lines"].append(dict(c.last["lines"][0]))
         self.fails(c, "2 line(s)")
+        c = Cell("steady")
+        c.last["all-lines"].append(dict(c.last["all-lines"][0]))
+        self.fails(c, "2 over all invoices")
         c = Cell("steady")
         c.last["copy"].append({**c.last["copy"][0], "entry_id": "again"})
         c.last["lines"].append({"entry_id": "again"})
@@ -462,6 +466,7 @@ def on_eks(name):
     """The same cell as its EKS runner leaves it: nodes, volumes, the two clocks and, for a move, the reader's record."""
     c = Cell(name)
     c.where = "eks"
+    c.copied_elsewhere = []
     for part in ("before", "after"):
         for r in c.fault[part]:
             r |= {"node": "n1", "volume": "v-" + r["claim"]}
@@ -483,15 +488,64 @@ def on_eks(name):
     return c
 
 
+def save_on_eks(c, root):
+    d = c.save(root)
+    if c.clock is not None:
+        Cell.write(d, "clock.json", json.dumps(c.clock))
+    Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
+    # Every copied row of the tenant: this cell's, and what a test puts beside them.
+    rows = [{k: r[k] for k in ("entry_id", "request_id")} for r in c.last["copy"]] + c.copied_elsewhere
+    Cell.write(d, "last/all-copy.json", json.dumps(rows))
+    seal(d)
+    return d
+
+
+def seal(d):
+    sums = []
+    for at, _, files in os.walk(d):
+        for f in files:
+            path = os.path.join(at, f)
+            if f != "SHA256SUMS":
+                with open(path, "rb") as h:
+                    sums.append(f"{hashlib.sha256(h.read()).hexdigest()}  ./{os.path.relpath(path, d)}\n")
+    Cell.write(d, "SHA256SUMS", "".join(sums))
+
+
 class Eks(unittest.TestCase):
-    def judge(self, c):
+    def judge(self, c, after_save=None):
         with tempfile.TemporaryDirectory() as root:
-            c.save(root)
-            d = os.path.join(root, "cells", c.name)
-            if c.clock is not None:
-                Cell.write(d, "clock.json", json.dumps(c.clock))
-            Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
+            d = save_on_eks(c, root)
+            if after_save:
+                after_save(d)
             return score.score(root, "eks")["cells"][c.name]
+
+    def test_files_that_are_not_as_they_were_sealed_are_no_result(self):
+        def longer(d):
+            with open(os.path.join(d, "client.jsonl"), "a", encoding="utf-8") as f:
+                f.write("\n")
+        for spoil in (lambda d: os.remove(os.path.join(d, "SHA256SUMS")), lambda d: Cell.write(d, "SHA256SUMS", ""), longer,
+                      lambda d: Cell.write(d, "later.txt", ""), lambda d: os.remove(os.path.join(d, "last", "all-copy.json"))):
+            got = self.judge(on_eks("steady"), spoil)
+            self.assertEqual(got["verdict"], "NO RESULT")
+            self.assertIn("seal", got["why"][0])
+
+    def test_a_copy_that_was_not_read_whole_is_no_result(self):
+        def empty(d):
+            Cell.write(d, "last/all-copy.json", "[]")
+            seal(d)
+        self.assertEqual(self.judge(on_eks("volume-lost"), empty)["verdict"], "NO RESULT")
+
+    def test_a_request_that_is_copied_under_another_time_was_not_lost(self):
+        c = on_eks("volume-lost")
+        rows = {r["request_id"] for r in c.last["copy"]}
+        rid = next(r for r, x in c.client.items() if x["done"] and r not in rows)
+        c.copied_elsewhere = [{"entry_id": "e-late", "request_id": rid}]
+        got = self.judge(c)
+        self.assertEqual((got["verdict"], got["not_billed_once"]), ("FAIL", 1), got["why"])
+        for windows, times in ((1, 0), (2, 1)):
+            c.last["all-lines"] = [ln for ln in c.last["all-lines"] if ln["entry_id"] != "e-late"] + [{"entry_id": "e-late", "window_from": iso(T0 - 500 * i)} for i in range(1, windows + 1)]
+            got = self.judge(c)
+            self.assertEqual((got["verdict"], got["not_billed_once"]), ("FAIL", times), got["why"])
 
     def test_every_cell_passes_on_whole_evidence_and_a_move_says_how_long_it_took(self):
         for name in score.CELLS:
@@ -504,7 +558,7 @@ class Eks(unittest.TestCase):
     def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
         c = on_eks("move-1")
         before = c.fault["before"]
-        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "returned": False, "waited_s": 600, "other_ready": True, "no_room": False}
+        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "deletion_asked": BEGIN + 1, "returned": False, "waited_s": 600, "other_ready": True, "no_room": False}
         got = self.judge(c)
         self.assertEqual((got["verdict"], got["came_back"]), ("FAIL", False))
         self.assertIn("within 600 s", got["why"][0])
@@ -512,7 +566,7 @@ class Eks(unittest.TestCase):
             c.fault["other_ready"] = unready
             self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
         c.fault["other_ready"] = True
-        for change in ({"no_room": True}, {"no_room": None}, {"waited_s": 599}, {"waited_s": None}):
+        for change in ({"no_room": True}, {"no_room": None}, {"waited_s": 599}, {"waited_s": None}, {"begin": None}, {"deletion_asked": None}, {"deletion_asked": BEGIN - 1}):
             was = dict(c.fault)
             c.fault |= change
             got = self.judge(c)
@@ -600,10 +654,7 @@ class Eks(unittest.TestCase):
                     c = on_eks(name)
                     if change:
                         change(c)
-                    c.save(root)
-                    d = os.path.join(root, "cells", name)
-                    Cell.write(d, "clock.json", json.dumps(c.clock))
-                    Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
+                    save_on_eks(c, root)
                 out = score.score(root, "eks")
                 return [p["is"] for p in out["predictions"]], out["verdict"], {v["verdict"] for v in out["cells"].values()}
 
@@ -690,6 +741,21 @@ class Eks(unittest.TestCase):
         self.assertEqual(judged(slow_and_no_invoice)[:2], (["holds", "refuted", "no result", "holds"], "FAIL"))
         self.assertEqual(said(without=("move-2",)), ["no result", "no result", "no result", "holds"])
         self.assertEqual(said(slow, without=("move-2",))[1], "refuted")
+
+        def slow_beside_a_restart(c):
+            slow(c)
+            if c.name == "move-3":
+                next(r for r in c.fault["after"] if r["name"] == "gateway-0")["restarts"] = 1
+
+        # The cell has no result, and the replica was seen to come back late all the same.
+        self.assertEqual(judged(slow_beside_a_restart)[:2], (["holds", "refuted", "no result", "holds"], "FAIL"))
+
+        def billed_again_later(c):
+            # Only the last cell's record is late enough to hold the second bill of a row of the first one.
+            if c.name == "after":
+                c.last["all-lines"].append({"entry_id": "steady-e0", "window_from": iso(T0 + 900)})
+
+        self.assertEqual(judged(billed_again_later)[:2], (["holds", "holds", "refuted", "refuted"], "FAIL"))
 
         def untimed(c):
             if c.name == "move-3":

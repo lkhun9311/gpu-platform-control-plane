@@ -172,6 +172,7 @@ printf 'vol-dead\tpv-dead\n' >"$OUT/volumes.tsv"
 [[ -z "${HANG:-}" ]] || for _ in $(seq "$HANG"); do sleep 1; done
 [[ -z "${KILL_SESSION:-}" ]] || { kill -"$KILL_SESSION" "$SESSION_PID"; sleep 1; }
 echo "prediction 1: holds: x" >"$OUT/verdict.txt"
+[[ -z "${NO_SEAL:-}" ]] || mkdir "$STUDIES_DIR/1145/SHA256SUMS"
 exit "${STUDY_RC:-0}"
 EOF2
   env ORDER="$work/order" LIBS="$PWD/hack/lib" PART="$work/session-part.sh" C="$work/c" "$@" bash -uc '
@@ -248,6 +249,7 @@ case "${CLASS:-}" in
   *) class x "${CLASS%:*}" "${CLASS#*:}" >"$C/sc/x" ;;
 esac
 case "${NODE_CASE:-}" in zones) NODES="$(node n1 a) $(node n2 b)" ;; one) NODES="$(node n1 a)" ;; esac
+[[ -z "${NO_ID_FILE:-}" ]] || mkdir -p "$STUDIES_DIR/cluster-id.part"
 block
 echo destroy >>"$ORDER"
 [[ -z "${LOSE_RECORD:-}" ]] || rm -f "$STUDIES_DIR/owned.tsv"
@@ -305,6 +307,13 @@ storage() {
 storage "one node" "1 Ready nodes with the EBS driver share a zone" "" NODE_CASE=one
 storage "two nodes in two zones" "1 Ready nodes with the EBS driver share a zone" "" NODE_CASE=zones
 storage "a node without the driver" "1 Ready nodes with the EBS driver share a zone" "" DRIVERS=n1
+run NO_ID_FILE=1
+expect "a driver ID that cannot be written down" "destroy failures 2"
+says "a driver ID that cannot be written down" "cluster ID could not be written down"
+if [[ ! -e "$work/c/ex/studies/cluster-id" ]]; then ok "and no empty one is left to be believed"; else bad "an ID that was not written whole was left"; fi
+run NO_SEAL=1
+expect "a study whose seal cannot be written" "$start $gone clear-kueue destroy failures 1"
+says "a study whose seal cannot be written" "bad study 1145: its evidence could not be sealed"
 run NO_DRIVER=1
 expect "a driver whose settings cannot be read" "destroy failures 2"
 says "a driver whose settings cannot be read" "the EBS driver's settings could not be read"
@@ -418,6 +427,7 @@ set -o pipefail
 CD=$OUT/cells/move-1 LOG=$OUT/log NS=ns CLIENT_NS=cl KCTX=c TARGET=existing CELL_PID="" METER_LIMITS=$(printf "move-1 %s\nafter 5" "${LIMIT:-20}") MOVE_WAIT_S=2
 echo "{}" >"$CD/fault.json"
 log() { echo "$*" >>"$OUT/log"; }
+clock() { date +%s.%N; }
 run() { "$@"; }
 fault_begin() { echo begin >>"$ORDER"; fact before "$(replicas)"; }
 fault_end() { echo end >>"$ORDER"; fact after "$(replicas)"; }
@@ -428,7 +438,9 @@ k() {
     cordon* | uncordon*) echo "$*" >>"$ORDER" ;;
     *"delete pod"*) echo delete >>"$ORDER"; touch "$OUT/deleted" ;;
     *"get pod gateway-1 --ignore-not-found -o json"*) [[ -z "${NO_POD:-}" ]] || return 1
-      [[ -z "${WAITS:-}" ]] || echo "{\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
+      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}]}}"
+      [[ -z "${UNDECIDED:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{}}"
+      [[ -z "${WAITS:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
     "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
       echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"},\"spec\":{\"unschedulable\":true},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}},{\"metadata\":{\"name\":\"n2\"},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"${OTHER:-True}\"}]}}]}" ;;
     "get pv -o json") echo "{\"items\":[{\"metadata\":{\"name\":\"pv-1\"},\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
@@ -449,7 +461,14 @@ want "and says how long was waited and that the other node could take it" "$(fau
 cells "$move" LOST=1 OTHER=False
 want "or that no other node could" "$(fault .other_ready)" false
 cells "$move" LOST=1
-want "a Pod that is not there is not one without room" "$(fault .no_room)" false
+want "a Pod that is not there says nothing about room" "$(fault .no_room)" null
+want "and that its deletion was asked for" "$(fault '.deletion_asked | type')" '"number"'
+cells "$move" LOST=1 PLACED=old
+want "nor does the old Pod that has not gone" "$(fault .no_room)" null
+cells "$move" LOST=1 UNDECIDED=1
+want "nor does one the scheduler has not decided on" "$(fault .no_room)" null
+cells "$move" LOST=1 PLACED=new
+want "a new Pod that was placed had room" "$(fault .no_room)" false
 cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 Insufficient cpu, 1 node(s) were unschedulable."
 want "a replica that finds no room on the other node says so" "$(fault .no_room)" true
 cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 node(s) had volume node affinity conflict."
@@ -462,7 +481,7 @@ cells "$move" UNREAD=1
 want "a cluster that cannot be read is not a replica that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 want "and its node is opened again too" "$(order)" "cordon n1 begin delete uncordon n1"
 cells "$move" BLIND=1
-want "a replica that cannot be read beforehand is not deleted, and its node is opened again" "$cells $(order)" "1 cordon n1 begin uncordon n1"
+want "a replica that cannot be read beforehand is not deleted, and its node is opened again" "$cells $(order) $(fault .deletion_asked)" "1 cordon n1 begin uncordon n1 null"
 cells "$move" LOST=1 NO_NODES=1
 want "nodes that cannot be read say nothing about the other node" "$(fault '[.returned, .other_ready]')" '[false,null]'
 cells 'cell_open() { :; }; watch_start() { :; }; load_start() { :; }; clocks() { echo "clocks $1" >>"$ORDER"; }; METER_C=1 LONG_MODEL=m BEFORE_S=0

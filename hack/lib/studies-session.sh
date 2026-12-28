@@ -230,7 +230,9 @@ studies_storage() {
   local why rc=0 phase="" end
   # Kept before the first claim, because the sweep needs it once no cluster is left to ask.
   why="$(studies_driver_id)" || { echo "the EBS driver's settings could not be read, so its volumes could not be told from another cluster's"; return 1; }
-  printf '%s\n' "$why" >"$STUDIES_DIR/cluster-id"
+  # An empty file says that the driver writes no ID, so one that was cut short must not take this name.
+  { printf '%s\n' "$why" >"$STUDIES_DIR/cluster-id.part" && mv "$STUDIES_DIR/cluster-id.part" "$STUDIES_DIR/cluster-id"; } 2>>"$STUDIES_DIR/clear.log" ||
+    { echo "the EBS driver's cluster ID could not be written down, so its volumes could not be told from another cluster's"; return 1; }
   why="$(studies_nodes_fit)" || { echo "$why, and two are needed"; return 1; }
   log "kindstudies: $why" >&2
   why="$(studies_default_class)" || rc=$?
@@ -322,8 +324,11 @@ studies_one() {
     *) bad "study $s: NO RESULT (exit $rc: $(tail -n 1 "$dir/console.log" | cut -c1-200)); what it had written is kept" ;;
   esac
   # Written before the stack goes and before another study runs, so nothing after this line can change it unseen.
-  sums="$(cd "$dir" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum)" || bad "study $s: its evidence could not be sealed"
-  printf '%s\n' "$sums" >"$dir/SHA256SUMS"
+  # The cells' own seals are named too, so only the study's is left out.
+  if ! sums="$(set -o pipefail; cd "$dir" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum)" ||
+    ! printf '%s\n' "$sums" 2>>"$STUDIES_DIR/clear.log" >"$dir/SHA256SUMS"; then
+    bad "study $s: its evidence could not be sealed"
+  fi
   read -ra ns <<<"$("study_${s}_namespaces")"
   studies_volumes_gone "study $s" "${ns[@]}" || return 1
   clear_kueue_and_operator "$STUDIES_DIR/clear.log" || { bad "study $s: its Kueue or operator did not clear"; return 1; }
