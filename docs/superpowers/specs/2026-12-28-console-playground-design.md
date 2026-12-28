@@ -121,7 +121,7 @@ Without `--gateway-url` the playground is not in the menu and its routes answer 
 | the model list | `internal/gateway/models_test.go` |
 | who may chat, and one tenant's records | `PermissionTest`, `RequestEvidenceTest` |
 | the stream's reading, cut at every byte | `web/console/src/api/chat.test.ts` |
-| each state on the screen | `web/console/src/screens/Playground.test.tsx` |
+| each state on the screen | `web/console/src/screens/Chat.test.tsx` |
 
 ## What is not covered
 
