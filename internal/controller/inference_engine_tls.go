@@ -63,7 +63,7 @@ var CertificateGVK = schema.GroupVersionKind{Group: "cert-manager.io", Version: 
 const engineTransportPoll = 2 * time.Second
 
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list
-// +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;delete
 
 func newCertificate() *unstructured.Unstructured {
 	u := &unstructured.Unstructured{}
