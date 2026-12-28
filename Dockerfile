@@ -2,6 +2,8 @@
 # Both bases are pinned by digest: a tag lets two builds of one commit differ (issue 323).
 # Dependabot raises the digests (.github/dependabot.yml), so the pin is moved on purpose, never by drift.
 FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+# hack/lib/build-stages.sh finds the stages that the legacy builder leaves by this label.
+LABEL gpuaas.build-stage=1
 ARG TARGETOS
 ARG TARGETARCH
 

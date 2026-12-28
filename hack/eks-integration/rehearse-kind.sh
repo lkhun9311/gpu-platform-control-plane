@@ -73,6 +73,8 @@ CREATED=1
 log "images from $(git rev-parse --short HEAD)"
 TARGET=kind KIND_CLUSTER=$CLUSTER bash hack/eks-integration/images.sh "$WORK/images.env" >>"$LOG" 2>&1 || die "images (see $LOG)"
 TAG=eksint-$(git rev-parse HEAD | cut -c1-12)
+. hack/lib/build-stages.sh || die "read hack/lib/build-stages.sh"
+drop_old_build_stages >>"$LOG" 2>&1
 DOCKER_BUILDKIT=0 docker build -t "controller:$TAG" -f Dockerfile . >>"$LOG" 2>&1 || die "operator image"
 kind load docker-image "controller:$TAG" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load operator"
 

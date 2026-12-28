@@ -58,7 +58,7 @@ fi
 R=$TMP/repo
 mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/services/billing" "$TMP/bin"
 cp "$REPO/hack/billing-e2e-kind.sh" "$R/hack/"
-cp "$REPO/hack/lib/kind-owned.sh" "$REPO/hack/lib/grpc-tls.sh" "$REPO/hack/lib/kube-token-issuer.sh" "$R/hack/lib/"
+cp "$REPO/hack/lib/build-stages.sh" "$REPO/hack/lib/kind-owned.sh" "$REPO/hack/lib/grpc-tls.sh" "$REPO/hack/lib/kube-token-issuer.sh" "$R/hack/lib/"
 cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" \
   "$REPO"/hack/billing-e2e-kind/{evidence,decide,compare_class,expect_class}.py "$REPO/hack/billing-e2e-kind/load.sh" \
   "$REPO"/hack/billing-e2e-kind/{streams-in-flight,streams-growing,kill-process}.sh "$R/hack/billing-e2e-kind/"

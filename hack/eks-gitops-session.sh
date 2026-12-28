@@ -1430,6 +1430,8 @@ failover_prepare() {
     bad "failover: docker could not log in to the controller registry"
     return 1
   }
+  # shellcheck source=hack/lib/build-stages.sh
+  . hack/lib/build-stages.sh && drop_old_build_stages >>"$root/image.log" 2>&1
   DOCKER_BUILDKIT=0 docker build --cpuset-cpus "${CPUSET:-16-31}" --build-arg TARGETARCH=amd64 \
     -t "$image" -f "$source/Dockerfile" "$source" >>"$root/image.log" 2>&1 || {
     bad "failover: controller image build failed"
