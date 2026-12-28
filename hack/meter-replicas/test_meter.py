@@ -494,8 +494,15 @@ class Eks(unittest.TestCase):
         got = self.judge(c)
         self.assertEqual((got["verdict"], got["came_back"]), ("FAIL", False))
         self.assertIn("within 600 s", got["why"][0])
-        c.fault["other_ready"] = False
-        self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
+        for unready in (False, None):
+            c.fault["other_ready"] = unready
+            self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
+        # What the runner leaves when it could not read the cluster at the deadline.
+        for k in ("returned", "waited_s", "other_ready"):
+            del c.fault[k]
+        got = self.judge(c)
+        self.assertEqual(got["verdict"], "NO RESULT")
+        self.assertNotIn("came_back", got)
 
     def test_a_replica_that_did_not_move_or_came_with_another_volume_is_no_result(self):
         for change, want in (({"node": "n1"}, "did not leave the node"), ({"volume": "other"}, "not a new Pod on its old volume"),
@@ -545,6 +552,10 @@ class Eks(unittest.TestCase):
                     Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
                 return [p["is"] for p in score.score(root, "eks")["predictions"]]
 
+        def twice(c):
+            if c.name == "move-3":
+                c.last["all-lines"].append({**c.last["all-lines"][0], "window_from": iso(T0 - 500)})
+
         def slow(c):
             if c.name == "move-3":
                 c.watch[3]["ready"][1] = iso(BEGIN + 121)
@@ -560,6 +571,7 @@ class Eks(unittest.TestCase):
         self.assertEqual(said(), ["holds"] * 4)
         self.assertEqual(said(slow), ["holds", "refuted", "holds", "holds"])
         self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
+        self.assertEqual(said(twice), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])
         self.assertEqual(said(without=("move-2",)), ["no result", "no result", "no result", "holds"])
         self.assertEqual(said(slow, without=("move-2",))[1], "refuted")

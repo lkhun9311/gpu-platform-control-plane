@@ -288,6 +288,8 @@ def score_cell(cell_dir, name, where="kind"):
     for r in last["copy"]:
         rows_of[r["request_id"]].append(r)
     lines = collections.Counter(ln["entry_id"] for ln in last["lines"])
+    # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
+    billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     lost, wrong = [], []
     for rid, r in done.items():
         rows = rows_of.get(rid, [])
@@ -295,8 +297,8 @@ def score_cell(cell_dir, name, where="kind"):
         # A row the other replicas still hold is compared with the copy below, so it cannot be excused here unseen.
         if not rows and want["lost"] and in_a_gap(r):
             lost.append(rid)
-        elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1:
-            wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s)")
+        elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1 or billed[rows[0]["entry_id"]] != 1:
+            wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s), and {sum(billed[x['entry_id']] for x in rows)} over all invoices")
         elif (rows[0]["input_tokens"], rows[0]["output_tokens"]) != (r.get("input"), r.get("output")):
             wrong.append(f"{rid} is recorded with other tokens than its client counted")
     check(not wrong, f"{len(wrong)} of {len(done)} completed requests are not billed exactly once as served: {'; '.join(wrong[:3])}")
@@ -319,7 +321,6 @@ def score_cell(cell_dir, name, where="kind"):
     # Two lines that swapped their counts keep the same entries and the same totals.
     other = [ln["entry_id"] for ln in last["lines"] if ln["entry_id"] in copy and any(ln.get(k) != copy[ln["entry_id"]][k] for k in ("input_tokens", "output_tokens"))]
     check(not other, f"{len(other)} lines are billed for other tokens than their copied row: {'; '.join(other[:3])}")
-    billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     check(all(n == 1 for n in billed.values()), "a row is on two invoices")
     money = tuple(sum(r[k] for r in last["copy"]) for k in ("input_tokens", "output_tokens"))
     check((last["invoice"].get("requests"), last["invoice"].get("input_tokens"), last["invoice"].get("output_tokens")) == (len(copy), *money)
