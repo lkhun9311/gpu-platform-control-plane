@@ -137,7 +137,7 @@ func (f fixture) serve(t *testing.T) Sources {
 		case strings.HasPrefix(q, "request_id:"):
 			send(w, r, f.lines)
 		case strings.Contains(q, "count_uniq("):
-			body := cmp.Or(f.spans, counted("gw-0", "2026-12-26T23:59:05Z", "00:00:58Z", 100, 120, 21, 0))
+			body := cmp.Or(f.spans, counted("gw-0", "2026-12-26T23:58:55Z", "00:01:08Z", 100, 120, 21, 0))
 			if strings.Contains(q, gateway.LogOpened) {
 				body = cmp.Or(f.lives, counted("gw-0", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0))
 			}
@@ -398,15 +398,18 @@ func TestInvestigateAsksForTheTimeOfTheRequest(t *testing.T) {
 		return http.DefaultTransport.RoundTrip(r)
 	})}
 	ask(s, Ask{})
-	const want = "_time:[2026-12-26T23:59:00Z, 2026-12-27T00:01:02Z] "
-	n := 0
+	n, wider := 0, 0
 	for _, q := range queries {
-		if strings.HasPrefix(q, want) {
+		if strings.HasPrefix(q, "_time:[2026-12-26T23:59:00Z, 2026-12-27T00:01:02Z] ") {
 			n++
 		}
+		// A mark is due within 30 s on either side, and without it a hole at the edge has only one end.
+		if strings.HasPrefix(q, "_time:[2026-12-26T23:58:30Z, 2026-12-27T00:01:32Z] ") && strings.Contains(q, "count_uniq(") {
+			wider++
+		}
 	}
-	if n != 3 {
-		t.Errorf("%d queries name the time, want the withheld lines', the lost lines' and the neighbours': %q", n, queries)
+	if n != 2 || wider != 1 {
+		t.Errorf("%d queries name the time, want the withheld lines' and the neighbours', and %d name the lost lines' wider one: %q", n, wider, queries)
 	}
 }
 

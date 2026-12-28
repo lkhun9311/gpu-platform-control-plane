@@ -17,6 +17,7 @@ package incident
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,8 +26,8 @@ import (
 
 // TestGapsIn holds which counts show a loss.
 //
-// Mutations that turn a case red: count no hole inside a step, or none between two; miss a first line that came late; miss
-// a process that went quiet; name one that said it ended; join two processes of one Pod.
+// Mutations that turn a case red: count no hole inside a step, or none between two; allow a first or a last line within the
+// time as if it lay beyond it; miss a process that went quiet; name one that said it ended; join two processes of one Pod.
 func TestGapsIn(t *testing.T) {
 	start := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return start.Add(time.Duration(s) * time.Second) }
@@ -42,17 +43,19 @@ func TestGapsIn(t *testing.T) {
 		want  []LineGap
 	}{
 		{"nothing stored", nil, nil},
-		{"whole", []span{sp("a", 5, 9, 11, 20, 10), sp("a", 10, 595, 21, 500, 480)}, nil},
-		{"started inside the time", []span{sp("a", 300, 595, 1, 500, 500)}, nil},
-		{"a hole inside one step", []span{sp("a", 5, 595, 11, 20, 7)}, []LineGap{{"p", "a", at(5), at(595), 3}}},
-		{"a hole between two steps", []span{sp("a", 5, 9, 11, 20, 10), sp("a", 60, 595, 121, 130, 10)}, []LineGap{{"p", "a", at(9), at(60), 100}}},
-		{"the start is lost", []span{sp("a", 31, 595, 400, 500, 101)}, []LineGap{{"p", "a", time.Time{}, at(31), 0}}},
-		{"it wrote before the time", []span{sp("a", 30, 595, 400, 500, 101)}, nil},
-		{"it went quiet", []span{sp("a", 5, 569, 1, 20, 20)}, []LineGap{{"p", "a", at(569), time.Time{}, 0}}},
-		{"it is between two marks", []span{sp("a", 5, 570, 1, 20, 20)}, nil},
-		{"it ended and said so", []span{sp("a", 5, 9, 11, 20, 10), ended}, nil},
-		{"the Pod's next process counts from one", []span{ended, sp("b", 40, 595, 1, 50, 50)}, nil},
-		{"killed, and the Pod's next process lives", []span{sp("a", 5, 9, 11, 20, 10), sp("b", 40, 595, 1, 50, 50)}, []LineGap{{"p", "a", at(9), time.Time{}, 0}}},
+		{"whole", []span{sp("a", -5, 9, 11, 20, 10), sp("a", 10, 605, 21, 500, 480)}, nil},
+		{"started inside the time", []span{sp("a", 300, 605, 1, 500, 500)}, nil},
+		{"a hole inside one step", []span{sp("a", -5, 605, 11, 20, 7)}, []LineGap{{"p", "a", at(-5), at(605), 3}}},
+		{"a hole between two steps", []span{sp("a", -5, 9, 11, 20, 10), sp("a", 60, 605, 121, 130, 10)}, []LineGap{{"p", "a", at(9), at(60), 100}}},
+		{"a hole just after the start", []span{sp("a", -5, -5, 100, 100, 1), sp("a", 10, 605, 104, 500, 397)}, []LineGap{{"p", "a", at(-5), at(10), 3}}},
+		{"a hole just before the end", []span{sp("a", -5, 595, 11, 20, 10), sp("a", 605, 605, 24, 24, 1)}, []LineGap{{"p", "a", at(595), at(605), 3}}},
+		{"nothing from before the start", []span{sp("a", 0, 605, 400, 500, 101)}, []LineGap{{"p", "a", time.Time{}, at(0), 0}}},
+		{"its first line lies before the start", []span{sp("a", -1, 605, 400, 500, 101)}, nil},
+		{"nothing from after the end", []span{sp("a", -5, 599, 1, 20, 20)}, []LineGap{{"p", "a", at(599), time.Time{}, 0}}},
+		{"its last line lies at the end", []span{sp("a", -5, 600, 1, 20, 20)}, nil},
+		{"it ended and said so", []span{sp("a", -5, 9, 11, 20, 10), ended}, nil},
+		{"the Pod's next process counts from one", []span{sp("a", -5, 9, 11, 20, 10), ended, sp("b", 40, 605, 1, 50, 50)}, nil},
+		{"killed, and the Pod's next process lives", []span{sp("a", -5, 9, 11, 20, 10), sp("b", 40, 605, 1, 50, 50)}, []LineGap{{"p", "a", at(9), time.Time{}, 0}}},
 	} {
 		if got := gapsIn(c.spans, start, end); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
@@ -60,13 +63,16 @@ func TestGapsIn(t *testing.T) {
 	}
 }
 
+// askedAt is the store's clock in what counted returns.
+var askedAt = fmt.Sprint(time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC).UnixNano())
+
 // TestInvestigateNamesLostLines holds that a span with lost gateway lines is in the report and takes "not charged" away.
 //
 // Mutations that turn a case red: do not ask for the counts; ask only for those around the request; leave a gap out of the
-// evidence; say nothing when no line has a number; name a process that died long before; take a process that started within the
-// time, and whose first lines are lost, for one that wrote before it.
+// evidence; say nothing when no line has a number; name a process that died long before or is first stored long after; read no
+// further than the time that is looked at, on either side; say nothing of a request that is too young to judge.
 func TestInvestigateNamesLostLines(t *testing.T) {
-	const before, after = "2026-12-26T23:59:05Z", "00:00:58Z"
+	const before, after = "2026-12-26T23:58:55Z", "00:01:08Z"
 	whole := counted("gw-0", before, after, 100, 120, 21, 0)
 	lived := counted("gw-0", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0)
 	for _, c := range []struct {
@@ -76,7 +82,7 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 	}{
 		{"nothing is lost", whole, lived, NotCharged, ""},
 		{"a hole", counted("gw-0", before, after, 100, 120, 14, 0), lived, Unknown,
-			`7 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:59:05Z and 2026-12-27T00:00:58Z are not in the log store`},
+			`7 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55Z and 2026-12-27T00:01:08Z are not in the log store`},
 		{"it went quiet for good", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), counted("gw-0", before, "00:00:01Z", 1, 120, 9, 0), Unknown,
 			`gateway Pod "gw-0" has no stored line after 2026-12-27T00:00:01Z and did not say that it ended`},
 		{"it went quiet and came back", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), lived, Unknown,
@@ -91,6 +97,15 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 			counted("gw-0", "2026-12-26T23:59:20Z", "00:59:25Z", 6, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-0" wrote before 2026-12-26T23:59:10Z are not in the log store`},
 		{"it started just after the time begins", counted("gw-0", "2026-12-26T23:59:10Z", after, 1, 120, 120, 0),
 			counted("gw-0", "2026-12-26T23:59:10Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},
+		{"lines are lost between a mark from before the time and one just after it begins",
+			counted("gw-0", before, before, 100, 100, 1, 0) + counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
+			`3 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55Z and 2026-12-26T23:59:10Z are not in the log store`},
+		{"it lived long before, and nothing is stored from around the beginning", counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
+			`no line of gateway Pod "gw-0" is stored between 2026-12-26T23:59:00Z and 2026-12-26T23:59:10Z, although it ran then`},
+		{"another replica is stored only from after the time, and not from its first line", whole,
+			lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 40, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-1" wrote before 2026-12-27T00:20:00Z are not in the log store`},
+		{"another replica started after the time", whole, lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},
+		{"another replica is stored only from long after the time", whole, lived + counted("gw-1", "02:20:00Z", "02:59:25Z", 40, 900, 9, 0), NotCharged, ""},
 		{"no line has a number", none, none, Unknown, "holds no numbered line of a gateway from that time"},
 		{"a count that cannot be read", `{"pod":"gw-0"}`, lived, Unknown, "whether lines of a gateway were lost could not be read"},
 	} {
@@ -101,8 +116,15 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 			t.Errorf("%s: %q because %q, left out %q", c.name, r.Verdict, r.Why, left)
 		}
 	}
+	// The last lines of a gateway can be missed only once a later one was due.
+	f := oneCut()
+	f.spans = strings.ReplaceAll(counted("gw-0", before, "00:00:03Z", 100, 120, 21, 0), askedAt, fmt.Sprint(time.Date(2026, 12, 27, 0, 0, 40, 0, time.UTC).UnixNano()))
+	f.lives = strings.ReplaceAll(lived, askedAt, fmt.Sprint(time.Date(2026, 12, 27, 0, 0, 40, 0, time.UTC).UnixNano()))
+	if r := ask(f.serve(t), Ask{}); r.Verdict != Unknown || len(r.LeftOut) != 1 || !strings.Contains(r.LeftOut[0], "after 2026-12-26T23:59:40Z were lost cannot be said yet") {
+		t.Errorf("asked too early: %q, left out %q", r.Verdict, r.LeftOut)
+	}
 	// A request that is nowhere may be among the lost lines, so then every gap in the store is named.
-	f := fixture{usage: ledger("", ""), spans: counted("gw-0", "2026-12-24T00:00:00Z", "00:59:25Z", 1, 900, 880, 0)}
+	f = fixture{usage: ledger("", ""), spans: counted("gw-0", "2026-12-24T00:00:00Z", "00:59:25Z", 1, 900, 880, 0)}
 	if r := ask(f.serve(t), Ask{}); len(r.LeftOut) != 1 || !strings.Contains(r.LeftOut[0], "20 lines that gateway Pod") {
 		t.Errorf("nothing found: left out %q", r.LeftOut)
 	}

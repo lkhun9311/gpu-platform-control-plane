@@ -56,9 +56,11 @@ const (
 	// settle is how old a line is before it is missed, because batches reach the store late and out of order.
 	settle = 30 * time.Second
 	// quiet is how long a living gateway may seem silent; it writes a mark every gateway.LogMarkEvery.
+	// So a time that is looked at is read this much further on both sides, and what lived has a line on each.
 	quiet = 3 * gateway.LogMarkEvery
 	// forgotten is how long before a request a gateway that went silent is still named.
 	// One that died days ago cannot have handled it, and one still alive then has raised an alert.
+	// It bounds in the same way how long after a request a gateway is named whose first lines are missing.
 	forgotten = time.Hour
 	// mostSpans bounds the rows of one question; an answer cut there would show gaps that are none.
 	mostSpans = 50000
@@ -130,13 +132,15 @@ func byProcess(all []span) [][]span {
 }
 
 // gapsIn finds what is missing of each process between start and end.
+//
+// The spans must be read from quiet before start to quiet after end.
+// Then a process that wrote before start is stored before it and one that went on is stored after end, so a hole at either
+// edge lies between two numbers like any other, and there is no time near an edge in which a loss is let pass.
 func gapsIn(spans []span, start, end time.Time) []LineGap {
 	var out []LineGap
 	for _, of := range byProcess(spans) {
 		first, last, closed := of[0], of[0], false
-		// A process that wrote before start has a mark soon after it, so a later first line that is not the first it wrote
-		// follows lost ones.
-		if first.first > 1 && first.since.Sub(start) > quiet {
+		if first.first > 1 && !first.since.Before(start) {
 			out = append(out, LineGap{Pod: first.pod, Writer: first.writer, To: first.since})
 		}
 		for i, sp := range of {
@@ -148,7 +152,7 @@ func gapsIn(spans []span, start, end time.Time) []LineGap {
 			}
 			last, closed = sp, closed || sp.closed
 		}
-		if !closed && end.Sub(last.until) > quiet {
+		if !closed && last.until.Before(end) {
 			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: last.until})
 		}
 	}
@@ -176,7 +180,7 @@ func (s Sources) RecentLines(ctx context.Context, window time.Duration) (map[str
 		}
 		out[sp.pod] = p
 	}
-	for _, g := range gapsIn(spans, asked.Add(-window), asked.Add(-settle)) {
+	for _, g := range gapsIn(spans, asked.Add(quiet-window), asked.Add(-settle-quiet)) {
 		p := out[g.Pod]
 		p.Gaps = append(p.Gaps, g)
 		out[g.Pod] = p
@@ -194,7 +198,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	}
 	filter, step := "_time:7d", 10*time.Minute
 	if !from.IsZero() {
-		filter, step = window(from, to), max(gateway.LogMarkEvery, to.Sub(from)/100).Round(time.Second)
+		filter, step = window(from.Add(-quiet), to.Add(quiet)), max(gateway.LogMarkEvery, to.Sub(from)/100).Round(time.Second)
 	}
 	spans, asked, err := s.spans(ctx, filter, step)
 	if err != nil {
@@ -203,7 +207,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	}
 	var gaps []LineGap
 	if from.IsZero() {
-		gaps = gapsIn(spans, asked.AddDate(0, 0, -7), asked.Add(-settle))
+		gaps = gapsIn(spans, asked.AddDate(0, 0, -7).Add(quiet), asked.Add(-settle-quiet))
 	} else {
 		start, end := from.Add(-around), to.Add(around)
 		// A process with no line in all that time shows only in what it wrote before and after.
@@ -212,14 +216,25 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 			unread(err)
 			return
 		}
-		if latest := asked.Add(-settle); latest.Before(end) {
+		if latest := asked.Add(-settle - quiet); latest.Before(end) {
 			end = latest
 		}
-		gaps = slices.Concat(gapsIn(spans, start, end), startLost(lives, spans, start), silentOver(lives, spans, start, end))
+		if end.Before(to) {
+			r.LeftOut = append(r.LeftOut, fmt.Sprintf("whether the last lines a gateway wrote after %s were lost cannot be said yet", end.UTC().Format(time.RFC3339)))
+		}
+		gaps = slices.Concat(gapsIn(spans, start, end), silentOver(lives, spans, start, end))
 		for i, g := range gaps {
-			// It went on after the time that was looked at, so it did not end there without a word.
-			if g.To.IsZero() && slices.ContainsFunc(lives, func(l span) bool { return l.pod == g.Pod && l.writer == g.Writer && l.until.After(end) }) {
-				gaps[i].To = end
+			for _, l := range lives {
+				if l.pod != g.Pod || l.writer != g.Writer {
+					continue
+				}
+				// It is stored from before and after the time that was looked at, so it neither began nor ended there.
+				if g.From.IsZero() && l.since.Before(start) {
+					gaps[i].From = start
+				}
+				if g.To.IsZero() && l.until.After(end) {
+					gaps[i].To = end
+				}
 			}
 		}
 	}
@@ -234,22 +249,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	}
 }
 
-// startLost finds the processes whose first lines are missing although their first stored one is within quiet of start.
-//
-// gapsIn cannot tell them from a process that wrote before start, and lives can: that one has a mark from before.
-func startLost(lives, spans []span, start time.Time) []LineGap {
-	var out []LineGap
-	for _, of := range byProcess(spans) {
-		first := of[0]
-		if first.first > 1 && first.since.Sub(start) <= quiet &&
-			!slices.ContainsFunc(lives, func(l span) bool { return l.pod == first.pod && l.writer == first.writer && l.since.Before(start) }) {
-			out = append(out, LineGap{Pod: first.pod, Writer: first.writer, To: first.since})
-		}
-	}
-	return out
-}
-
-// silentOver finds the processes that lived between start and end and have no stored line from then.
+// silentOver finds the processes that lived, or may have lived, between start and end and have no stored line from then.
 // Each of lives covers a process as a whole, so its numbers say nothing about a gap.
 func silentOver(lives, spans []span, start, end time.Time) []LineGap {
 	var out []LineGap
@@ -262,6 +262,9 @@ func silentOver(lives, spans []span, start, end time.Time) []LineGap {
 			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: start, To: end})
 		case !closed && last.until.Before(start) && last.until.After(start.Add(-forgotten)):
 			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: last.until})
+		case first.first > 1 && first.since.After(end) && first.since.Before(end.Add(forgotten)):
+			// It began before its first stored line, and nothing says that this was after the time.
+			out = append(out, LineGap{Pod: first.pod, Writer: first.writer, To: first.since})
 		}
 	}
 	return out
