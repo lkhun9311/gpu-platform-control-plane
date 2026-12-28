@@ -182,6 +182,19 @@ class Score(unittest.TestCase):
                 c.last["lines"] = [x for x in c.last["lines"] if x["entry_id"] != gone["entry_id"]]
                 self.fails(c, "not billed exactly once")
 
+    def test_a_row_that_a_ledger_still_holds_is_not_excused_as_lost(self):
+        for name in ("volume-lost", "scale-down"):
+            with self.subTest(name):
+                c = Cell(name)
+                row = next(r for r in c.ledgers["gateway-0"] if BEGIN <= score.when(r["endedAt"]) <= END)
+                c.copy = [r for r in c.copy if r["request_id"] != row["requestId"]]
+                for part in (c.first, c.last):
+                    part["copy"] = [r for r in part["copy"] if r["request_id"] != row["requestId"]]
+                    for k in ("lines", "all-lines"):
+                        part[k] = [ln for ln in part[k] if ln["entry_id"] != row["entryId"]]
+                got = self.judge(c)
+                self.assertEqual((got["verdict"], got["not_billed_once"]), ("FAIL", 1), got["why"])
+
     def test_a_lost_request_outside_the_gap_fails(self):
         for name in ("volume-lost", "scale-down"):
             with self.subTest(name):

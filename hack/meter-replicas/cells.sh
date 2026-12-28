@@ -144,12 +144,13 @@ fault_replace() {
   fault_end
 }
 node_of() { k -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}' 2>>"$LOG"; }
-# moved_look UID: says yes when three replicas are ready and gateway-1 is a new Pod, and no when they are not.
+# moved_look UID: says yes when three replicas are ready and gateway-1 is a new Pod, no when gateway-1 is not back, and others when only another replica is missing.
 # It fails when the cluster could not be read, because that is not the same as a replica that is not there.
 moved_look() {
   local now
   now=$(replicas) && [ -n "$now" ] || return 1
-  jq -er --arg u "$1" 'if length == 3 and all(.[]; .ready) and any(.[]; .name == "gateway-1" and .uid != $u) then "yes" else "no" end' <<<"$now" 2>>"$LOG"
+  jq -er --arg u "$1" 'if any(.[]; .name == "gateway-1" and .uid != $u and .ready) | not then "no"
+    elif length == 3 and all(.[]; .ready) then "yes" else "others" end' <<<"$now" 2>>"$LOG"
 }
 # other_node_ready NODE: prints whether a node that is not NODE is Ready and takes Pods, and fails when the nodes could not be read.
 other_node_ready() {
@@ -183,6 +184,7 @@ fault_move() {
     case $look:$(moved_look "$uid" || echo unread) in
       *:yes) look=yes && break ;;
       late:no) look=no && break ;;
+      late:others) look=others && break ;;
       late:*) look=unread && break ;;
     esac
     sleep 1
@@ -190,6 +192,7 @@ fault_move() {
   if [ "$look" != yes ]; then
     log "gateway-1 on another node after $MOVE_WAIT_S s: $look"
     # Only a look that worked may say that the replica was not there; without one the cell has no result.
+    # A replica that came back while another one is missing is no result either, because the move itself did not fail.
     if [ "$look" = no ]; then
       fact waited_s "$MOVE_WAIT_S"
       other=$(other_node_ready "$node") && fact other_ready "$other"

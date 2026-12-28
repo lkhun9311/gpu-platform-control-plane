@@ -290,12 +290,13 @@ def score_cell(cell_dir, name, where="kind"):
     lines = collections.Counter(ln["entry_id"] for ln in last["lines"])
     # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
     billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
+    held = {r.get("requestId") for ledger in ledgers.values() for r in ledger.values()}
     lost, wrong = [], []
     for rid, r in done.items():
         rows = rows_of.get(rid, [])
         # The answer does not say which replica gave it, so the span is all that ties a lost request to the target.
-        # A row the other replicas still hold is compared with the copy below, so it cannot be excused here unseen.
-        if not rows and want["lost"] and in_a_gap(r):
+        # A row that a ledger still holds was not lost with the volume, so the control API missed it and the request is not excused.
+        if not rows and want["lost"] and in_a_gap(r) and rid not in held:
             lost.append(rid)
         elif len(rows) != 1 or lines[rows[0]["entry_id"]] != 1 or billed[rows[0]["entry_id"]] != 1:
             wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s), and {sum(billed[x['entry_id']] for x in rows)} over all invoices")

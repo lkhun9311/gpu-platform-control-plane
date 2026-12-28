@@ -414,7 +414,7 @@ log() { echo "$*" >>"$OUT/log"; }
 run() { "$@"; }
 fault_begin() { echo begin >>"$ORDER"; fact before "$(replicas)"; }
 fault_end() { echo end >>"$ORDER"; fact after "$(replicas)"; }
-replicas() { local u=old; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":true},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
+replicas() { local u=old; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
 k() {
   case "$*" in
     *"get pod gateway-1 -o jsonpath"*) echo n1 ;;
@@ -439,6 +439,8 @@ want "a replica that does not come back leaves its node open again" "$cells $(or
 want "and says how long was waited and that the other node could take it" "$(fault '[.returned, .waited_s, .other_ready]')" '[false,2,true]'
 cells "$move" LOST=1 OTHER=False
 want "or that no other node could" "$(fault .other_ready)" false
+cells "$move" FIRST=false
+want "a replica that came back while another one is missing is not one that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 cells "$move" UNREAD=1
 want "a cluster that cannot be read is not a replica that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 want "and its node is opened again too" "$(order)" "cordon n1 begin delete uncordon n1"

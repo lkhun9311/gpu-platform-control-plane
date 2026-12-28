@@ -61,7 +61,7 @@ A cell that could not end before the session's own limit is not started.
 
 | # | Prediction | Refuted by |
 |---|---|---|
-| 1 | A replaced replica gets its ledger volume back on another node | one move after which the cluster was read at 600 s or later and three replicas were not ready, while another node could take the Pod |
+| 1 | A replaced replica gets its ledger volume back on another node | one move after which the cluster was read at 600 s or later and that replica was not ready as a new Pod, while another node could take it |
 | 2 | It is ready within 120 s of the deletion, each time | one move that takes longer, or that never ends |
 | 3 | Every completed request is on exactly one invoice, except those whose row a cell destroys on purpose | one completed request on no invoice, or on two, in any cell |
 | 4 | The seven cells of the kind run end as they did on kind | one of them that fails |
@@ -129,11 +129,13 @@ Each joins only after its own kind run has a result on `dev`, with its own secti
 
 ## What changed before any run
 
-A code review on 2026-12-28 found three defects.
+Two code reviews on 2026-12-28 found five defects.
 No cell had run on EKS, so no result was known when the rules changed.
 
 | Rule | Before | Now | Why |
 |---|---|---|---|
 | Prediction 3 | the count behind it looked only at the cell's own invoice | it looks at the lines of every invoice of the tenant | a request that was on a second invoice too failed its cell and still let the prediction hold |
 | Prediction 1 | a cluster that could not be read at the deadline counted as a replica that did not come back | only a look that worked can say so, and without one the cell is no result | a lost connection is no evidence against the claim |
+| Prediction 1 | another replica that was not ready at the deadline counted against the one that moved | only the moved replica can refute it, and another missing one leaves the cell without a result | the prediction is about the replaced replica |
+| Prediction 3 | a request without a row was excused when it ended inside a gap | it is not excused when a ledger still holds its row | such a row was missed and not destroyed |
 | Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |
