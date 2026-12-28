@@ -657,9 +657,12 @@ k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG"
 # Each side of the connection is isolated on its own: B's engines admit only the gateway, and A's Pods may send only to
 # their own namespace and DNS.
 # So each side is removed alone, where the other must still hold, and then both, where the attack must get through.
-# allow-manager-to-engines (e48a6a94, after the 2026-12-04 run) also selects the engines for ingress, so it isolates
-# them by itself and goes with the others; left in place, the three @without-both records timed out on kind on 2026-12-09.
-B_INGRESS="default-deny allow-gateway-to-engines allow-manager-to-engines allow-monitoring"
+# Every policy that selects the engines for ingress isolates them by itself, so the removal reads them from the cluster.
+# A written list missed one the bundle had gained, and the @without-both records timed out on kind on 2026-12-09 and 2026-12-28.
+engine_ingress() { # engine_ingress <namespace>
+  k -n "$1" get networkpolicy -o json 2>>"$LOG" | python3 -I "$HERE/engine_ingress.py" 2>>"$LOG"
+}
+B_INGRESS=$(engine_ingress serve-a) || die "name B's ingress policies"
 A_EGRESS="default-deny allow-dns allow-same-namespace"
 # Calico programs a deleted policy within a second or two; the wait keeps a slow update from reading as a block.
 # The VPC CNI resolves a policy into PolicyEndpoints in the control plane before each node's agent programs it, so EKS
@@ -690,8 +693,8 @@ k -n serve-a delete networkpolicy $B_INGRESS >>"$LOG" 2>&1 || die "remove B's in
 sleep "$NP_SETTLE"
 rec "n-attacker-to-b-engine-pod@without-both" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
 rec "n-attacker-to-b-engine-svc@without-both" post train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
-k -n train-a delete networkpolicy allow-gateway-to-engines allow-manager-to-engines allow-monitoring >>"$LOG" 2>&1 ||
-  die "remove A's engine ingress policies"
+A_INGRESS=$(engine_ingress train-a) || die "name A's engine ingress policies"
+k -n train-a delete networkpolicy $A_INGRESS >>"$LOG" 2>&1 || die "remove A's engine ingress policies"
 sleep "$NP_SETTLE"
 rec "n-attacker-to-a-engine-pod@without-both" post train-a attacker "http://$ENGINE_A:8090/v1/chat/completions" shared
 # The shipped bundles are the restore, so what is attacked afterwards is what onboarding applies.
