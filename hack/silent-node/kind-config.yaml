@@ -1,0 +1,13 @@
+# The silent node rehearsal's cluster (hack/silent-node/rehearse-kind.sh).
+#
+# The control plane also holds the operator and the load client, and it is never frozen.
+# Kubernetes stops evictions only from three nodes that are not Ready and 55% of the zone, and kind's nodes are one zone.
+# So three of the five freeze in the case where most nodes go silent, and the fourth worker keeps a GPU free the whole time.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+  - role: worker
+  - role: worker

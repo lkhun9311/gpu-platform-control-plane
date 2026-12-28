@@ -214,6 +214,22 @@ spec:
                     - Recreate
                     - Surge
                     type: string
+                  silentNodeSeconds:
+                    description: |-
+                      silentNodeSeconds is how long an engine stays on a node that stopped answering, counted from when Kubernetes marks the node for eviction.
+                      Kubernetes marks it only after its own grace period, 50 s by default since 1.32, so a shorter silence never reaches this wait.
+                      Absent leaves Kubernetes' own 300 s and changes nothing about the engine that is rendered.
+                      A short wait replaces a lost engine sooner; a long one keeps the loaded weights of an engine whose node comes back.
+                      Setting or changing it is a new rendering, so it rolls the engines by spec.engine.rollout.
+                      The minimum of 30 s leaves a node that is back the time to say so: its kubelet reports every 10 s and Kubernetes looks every 5 s.
+                      The maximum is one hour, by when the node is better replaced than waited for.
+                      It refuses backend KServe, whose Pods this controller does not follow to their nodes, and it does not move the endpoint picker of endpointSelection Delegated.
+                      The EngineOnSilentNode condition says what an engine waits for.
+                      docs/superpowers/specs/2026-12-28-silent-node-design.md says what each choice costs.
+                    format: int32
+                    maximum: 3600
+                    minimum: 30
+                    type: integer
                   triton:
                     description: |-
                       triton selects a pinned Triton Inference Server, serving the model through its OpenAI-compatible frontend.
@@ -599,6 +615,11 @@ spec:
               rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
                 || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy
                 != ''ReplaceOne'''
+            - message: 'engine.silentNodeSeconds refuses backend KServe: KServe owns
+                the predictor''s Pods, and this controller does not follow them to
+                their nodes, so it could not say what an engine waits for'
+              rule: '!has(self.engine) || !has(self.engine.silentNodeSeconds) || !has(self.backend)
+                || self.backend != ''KServe'''
           status:
             description: status defines the observed state of InferenceDeployment
             properties:

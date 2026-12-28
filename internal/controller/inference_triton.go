@@ -137,7 +137,7 @@ func mutateTritonDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	}
 	// Off as in the sessions: a Service named vllm would set VLLM_PORT to an address, and the backend's vLLM refuses to start on it.
 	tmpl.Spec.EnableServiceLinks = new(false)
-	placeEngine(dep, a10gInstanceTypes)
+	placeEngine(infd, dep, a10gInstanceTypes)
 	return true
 }
 
