@@ -631,6 +631,21 @@ class Eks(unittest.TestCase):
             if c.name == "move-3":
                 c.last["copy"].append({**c.last["copy"][0], "entry_id": "e-again"})
 
+        def on_one_invoice_twice(c):
+            # Two rows of one request, and both are lines of the same invoice.
+            if c.name == "move-3":
+                c.last["copy"].append({**c.last["copy"][0], "entry_id": "e-again"})
+                c.last["all-lines"].append({**c.last["all-lines"][0], "entry_id": "e-again"})
+
+        def on_two_invoices_as_two_rows(c):
+            on_one_invoice_twice(c)
+            if c.name == "move-3":
+                c.last["all-lines"][-1]["window_from"] = iso(T0 - 500)
+
+        def billed_and_not_copied(c):
+            if c.name == "move-3":
+                c.last["copy"].pop()
+
         def other_count(c):
             # Only the client disagrees, so every request is still on exactly one invoice.
             if c.name == "move-3":
@@ -643,11 +658,24 @@ class Eks(unittest.TestCase):
         self.assertEqual(said(), ["holds"] * 4)
         self.assertEqual(said(slow), ["holds", "refuted", "holds", "holds"])
         self.assertEqual(said(slow_and_volume_unseen), ["holds", "refuted", "holds", "holds"])
-        for change in (other_count, in_another_window, copied_twice):
+        for change in (other_count, in_another_window, copied_twice, on_one_invoice_twice, billed_and_not_copied):
             self.assertEqual(judged(change)[:2], (["holds"] * 4, "FAIL"), change.__name__)
         self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(twice), ["holds", "holds", "refuted", "holds"])
+        self.assertEqual(said(on_two_invoices_as_two_rows), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])
+
+        def no_invoice(c):
+            if c.name == "move-3":
+                c.last["invoice"] = None
+
+        def slow_and_no_invoice(c):
+            slow(c)
+            no_invoice(c)
+
+        # The move was seen whole, so missing billing evidence takes away what the bills say and not what the move showed.
+        self.assertEqual(said(no_invoice), ["holds", "holds", "no result", "holds"])
+        self.assertEqual(judged(slow_and_no_invoice)[:2], (["holds", "refuted", "no result", "holds"], "FAIL"))
         self.assertEqual(said(without=("move-2",)), ["no result", "no result", "no result", "holds"])
         self.assertEqual(said(slow, without=("move-2",))[1], "refuted")
 
@@ -682,6 +710,10 @@ class Readers(unittest.TestCase):
             self.assertLessEqual(low, 5)
             self.assertGreaterEqual(high, 5)
             self.assertLess(high - low, 1)
+            # An offset of exactly one second plus a tenth of a millisecond must not be printed as one second.
+            Cell.write(d, "exact", "import runpy, sys\nm = runpy.run_path(sys.argv[1])\nm['main'].__globals__['bounds'] = lambda psql: (-1.0001, 1.0001)\nsys.argv = ['clock.py', sys.executable, '-c', 'pass']\nm['main']()\n")
+            wide = subprocess.run([sys.executable, "-I", "-B", os.path.join(d, "exact"), os.path.join(HERE, "clock.py")], capture_output=True, text=True, timeout=30).stdout
+            self.assertEqual(json.loads(wide), [-1.001, 1.001])
             # A database that does not answer gives no bounds rather than zero.
             gone = subprocess.run([*run, "-c", "pass"], capture_output=True, text=True, timeout=30)
             self.assertEqual((gone.returncode, gone.stdout), (1, ""))

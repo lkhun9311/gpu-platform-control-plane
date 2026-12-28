@@ -10,6 +10,7 @@ Usage: clock.py COMMAND...   COMMAND runs `psql -tAX`; prints [low, high] in sec
 """
 
 import json
+import math
 import subprocess
 import sys
 import time
@@ -48,7 +49,8 @@ def main():
     finally:
         psql.kill()
         psql.wait()
-    print(json.dumps([round(low, 3), round(high, 3)]))
+    # Rounded outward, so the printed bounds never leave out an offset the measured ones hold.
+    print(json.dumps([math.floor(low * 1000) / 1000, math.ceil(high * 1000) / 1000]))
     return 0
 
 

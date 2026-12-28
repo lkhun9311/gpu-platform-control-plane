@@ -224,8 +224,21 @@ def check_fault(name, fault, replicas, where="kind"):
     return begin, end, target
 
 
-def score_cell(cell_dir, name, where="kind"):
-    """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict."""
+def came_back(cell_dir, fault, target):
+    """What a finished move shows by itself, whatever the billing evidence beside it is worth."""
+    by = {part: {r["name"]: r for r in fault[part]} for part in ("before", "after")}
+    try:
+        return {"came_back": True, "times": move_times(cell_dir, by["before"][target], by["after"][target])}
+    except (NoResult, KeyError, TypeError, IndexError) as e:
+        return {"came_back": True, "times_no_result": f"{type(e).__name__}: {e}"}
+
+
+def score_cell(cell_dir, name, where="kind", moved=None):
+    """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict.
+
+    What a move showed is also put into `moved`, so a later NoResult about the bills does not take it away.
+    """
+    moved = {} if moved is None else moved
     want = CELLS[name]
     slack = CLOCK_S + (MAX_OFFSET_S if where == "eks" else 0)
     fault = load(os.path.join(cell_dir, "fault.json"))
@@ -242,6 +255,8 @@ def score_cell(cell_dir, name, where="kind"):
     need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
     lo, hi = when(rep["from"]), when(rep["to"])
     begin, end, target = check_fault(name, fault, rep["replicas"], where)
+    if moves(name):
+        moved |= came_back(cell_dir, fault, target)
     client = read_client(os.path.join(cell_dir, "client.jsonl"), rep["prefix"], rep["workers"])
     done = {rid: r for rid, r in client.items() if whole(r)}
     need(len(done) >= MIN_COMPLETED, f"only {len(done)} requests completed")
@@ -298,6 +313,14 @@ def score_cell(cell_dir, name, where="kind"):
     # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
     billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     held = {r.get("requestId") for ledger in ledgers.values() for r in ledger.values()}
+    # The invoices each request is on, because the prediction is about bills and not about how many rows or lines there are.
+    # A ledger names a request's entries too, so a row the copy misses does not hide a bill.
+    windows = collections.defaultdict(set)
+    for ln in last["all-lines"]:
+        windows[ln["entry_id"]].add((ln["window_from"], ln.get("window_to")))
+    invoices_of = collections.defaultdict(set)
+    for rid, entry in [(r["request_id"], r["entry_id"]) for r in last["copy"]] + [(r.get("requestId"), e) for ledger in ledgers.values() for e, r in ledger.items()]:
+        invoices_of[rid] |= windows.get(entry, set())
     lost, wrong, other_tokens = [], [], []
     for rid, r in done.items():
         rows = rows_of.get(rid, [])
@@ -372,18 +395,10 @@ def score_cell(cell_dir, name, where="kind"):
             "answered with an error and no row": refused,
         },
         "recorded_though_the_client_got_no_whole_answer": sum(1 for rid in client if rid not in done and rows_of.get(rid)),
-        # Every line of every invoice, because the prediction is about bills and not about how many rows the copy holds.
-        "not_billed_once": sum(1 for rid in done if rid not in lost and sum(billed[x["entry_id"]] for x in rows_of.get(rid, [])) != 1),
+        "not_billed_once": sum(1 for rid in done if rid not in lost and len(invoices_of[rid]) != 1),
     }
-    if moves(name):
-        notes["came_back"] = True
-        by = {part: {r["name"]: r for r in fault[part]} for part in ("before", "after")}
-        # Apart from the verdict, because an invoice is right or wrong whether or not the reader saw the volume move.
-        try:
-            notes["times"] = move_times(cell_dir, by["before"][target], by["after"][target])
-        except (NoResult, KeyError, TypeError, IndexError) as e:
-            notes["times_no_result"] = f"{type(e).__name__}: {e}"
-    return fails, notes
+    # Apart from the verdict, because an invoice is right or wrong whether or not the reader saw the volume move.
+    return fails, notes | moved
 
 
 def predictions(cells):
@@ -407,13 +422,14 @@ def predictions(cells):
 def score(root, target="kind"):
     verdicts = {}
     for name in registered(target):
+        moved = {}
         try:
-            fails, notes = score_cell(os.path.join(root, "cells", name), name, target)
+            fails, notes = score_cell(os.path.join(root, "cells", name), name, target, moved)
             verdicts[name] = {"verdict": "FAIL" if fails else "PASS", "why": fails, **notes}
         except NoResult as e:
-            verdicts[name] = {"verdict": "NO RESULT", "why": [str(e)]}
+            verdicts[name] = {"verdict": "NO RESULT", "why": [str(e)], **moved}
         except (KeyError, TypeError, AttributeError, IndexError) as e:
-            verdicts[name] = {"verdict": "NO RESULT", "why": [f"the evidence has another shape: {type(e).__name__} {e}"]}
+            verdicts[name] = {"verdict": "NO RESULT", "why": [f"the evidence has another shape: {type(e).__name__} {e}"], **moved}
     got = {v["verdict"] for v in verdicts.values()}
     out = {"verdict": "FAIL" if "FAIL" in got else "NO RESULT" if "NO RESULT" in got else "PASS", "cells": verdicts}
     if target == "eks":
