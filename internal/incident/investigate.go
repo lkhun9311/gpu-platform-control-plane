@@ -40,7 +40,19 @@ import (
 )
 
 // Endpoint is one source's address and the Authorization header it wants; an empty URL is a source nobody configured.
-type Endpoint struct{ URL, Authorization string }
+type Endpoint struct {
+	URL, Authorization string
+	// Client reads this source alone, such as one that trusts a private CA; nil uses the one of Sources.
+	Client *http.Client
+}
+
+// ErrNoAddress is a source nobody configured.
+var ErrNoAddress = errors.New("no address was given for it")
+
+// StatusError is the status of an answer that was not 200.
+type StatusError int
+
+func (e StatusError) Error() string { return fmt.Sprintf("it answered %d", int(e)) }
 
 // Sources is where the evidence is read from.
 type Sources struct {
@@ -48,7 +60,20 @@ type Sources struct {
 	Client                       *http.Client
 	// GatewayNamespace is where the gateway runs; a line from anywhere else is no evidence of a handling.
 	GatewayNamespace string
+	// Explain, when set, rewords each failed read before the report quotes it.
+	// A raw error names addresses and can hold a source's own text, which not every reader of a report may see.
+	Explain func(error) error
 }
+
+func (s Sources) explain(err error) error {
+	if err == nil || s.Explain == nil {
+		return err
+	}
+	return s.Explain(err)
+}
+
+// decode reads an answer into v.
+func (s Sources) decode(b []byte, v any) error { return s.explain(json.Unmarshal(b, v)) }
 
 // Ask is the question: a request ID, which only finds candidates, and what narrows them to one tenant or one handling.
 type Ask struct{ RequestID, Tenant, EntryID string }
@@ -127,8 +152,13 @@ func (s Sources) get(ctx context.Context, e Endpoint, path string, q url.Values)
 
 // getAt also returns when the source answered by its own clock, and zero if it did not say.
 func (s Sources) getAt(ctx context.Context, e Endpoint, path string, q url.Values) ([]byte, time.Time, error) {
+	b, at, err := s.read(ctx, e, path, q)
+	return b, at, s.explain(err)
+}
+
+func (s Sources) read(ctx context.Context, e Endpoint, path string, q url.Values) ([]byte, time.Time, error) {
 	if e.URL == "" {
-		return nil, time.Time{}, errors.New("no address was given for it")
+		return nil, time.Time{}, ErrNoAddress
 	}
 	// One question takes at most half of the time that is left, so a source that hangs leaves time for those after it.
 	if end, ok := ctx.Deadline(); ok {
@@ -143,13 +173,13 @@ func (s Sources) getAt(ctx context.Context, e Endpoint, path string, q url.Value
 	if e.Authorization != "" {
 		req.Header.Set("Authorization", e.Authorization)
 	}
-	resp, err := cmp.Or(s.Client, http.DefaultClient).Do(req)
+	resp, err := cmp.Or(e.Client, s.Client, http.DefaultClient).Do(req)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, time.Time{}, fmt.Errorf("it answered %d", resp.StatusCode)
+		return nil, time.Time{}, StatusError(resp.StatusCode)
 	}
 	at, _ := http.ParseTime(resp.Header.Get("Date"))
 	b, err := io.ReadAll(resp.Body)
@@ -177,7 +207,7 @@ func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine,
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
 		l := logLine{}
-		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+		if err := s.decode(sc.Bytes(), &l); err != nil {
 			return nil, 0, fmt.Errorf("its answer is not JSON lines: %w", err)
 		}
 		sent++
@@ -189,7 +219,7 @@ func (s Sources) lines(ctx context.Context, query string, limit int) ([]logLine,
 		}
 	}
 	slices.SortStableFunc(out, func(a, b logLine) int { return a.at().Compare(b.at()) })
-	return out, sent, sc.Err()
+	return out, sent, s.explain(sc.Err())
 }
 
 type usageAnswer struct {
@@ -354,7 +384,7 @@ func (s Sources) ledger(ctx context.Context, a Ask, r *Report) (usageAnswer, err
 	var u usageAnswer
 	b, at, err := s.getAt(ctx, s.Usage, "/api/v1/usage/requests", q)
 	if err == nil {
-		err = json.Unmarshal(b, &u)
+		err = s.decode(b, &u)
 	}
 	if err != nil {
 		// A failed decode leaves the fields before the failure filled, and half an answer must not name an entry to charge.
@@ -579,7 +609,7 @@ func (s Sources) trace(ctx context.Context, ids map[string]bool, r *Report) Sour
 		}
 		b, err := s.get(ctx, s.Traces, "/api/traces/"+url.PathEscape(id), nil)
 		if err == nil {
-			err = json.Unmarshal(b, &a)
+			err = s.decode(b, &a)
 		}
 		if err != nil {
 			failed = err
@@ -621,7 +651,7 @@ func (s Sources) invoices(ctx context.Context, order []string, byID map[string]*
 		}
 		b, err := s.get(ctx, s.Billing, "/invoices/"+url.PathEscape(h.Tenant)+"/entries/"+url.PathEscape(id), q)
 		if err == nil {
-			err = json.Unmarshal(b, &a)
+			err = s.decode(b, &a)
 		}
 		h.Billing = state(err, a.Line != nil, "billing answered and holds no line")
 		if err != nil {
