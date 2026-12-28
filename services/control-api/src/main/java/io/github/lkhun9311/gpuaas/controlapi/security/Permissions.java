@@ -19,6 +19,7 @@ public interface Permissions {
     enum Resource {
         APIKEYS,
         RELEASES,
+        COMPUTE,
         USAGE,
         AUDIT,
         TENANTS,

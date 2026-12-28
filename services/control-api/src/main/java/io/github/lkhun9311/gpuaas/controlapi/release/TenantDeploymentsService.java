@@ -2,24 +2,13 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
 
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantDeployments;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantDeploymentsQuery;
-import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
 import java.util.Comparator;
-import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-/**
- * Finds a tenant's namespace, reads its deployments and says of each what the tenant may know.
- *
- * <p>The namespace rule is {@link ModelReleaseService}'s for a read: the one the tenant's oldest policy targets, and only
- * while it carries that tenant's own label.
- */
+/** Reads the deployments in a tenant's own namespace ({@link OwnNamespace}) and says of each what the tenant may know. */
 @Service
 public class TenantDeploymentsService implements TenantDeploymentsQuery {
-
-    private static final Logger log = LoggerFactory.getLogger(TenantDeploymentsService.class);
 
     private final TenantDeployments cluster;
     private final TenantService tenants;
@@ -32,36 +21,11 @@ public class TenantDeploymentsService implements TenantDeploymentsQuery {
     @Override
     public TenantDeploymentList ofTenant(String tenant) {
         tenants.require(tenant);
-        String namespace = own(tenant).name();
-        var found = cluster.in(namespace);
-        // The namespace may have passed to another tenant while it was read, and then what was found is not this one's.
-        Own after = own(tenant);
-        if (!after.name().equals(namespace)) {
-            log.warn("the namespace of tenant {} changed while its deployments were read", tenant);
-            throw new NoTenantNamespaceException();
-        }
-        return new TenantDeploymentList(found.stream()
+        var read = OwnNamespace.read(cluster.namespaces(), tenant, cluster::in);
+        return new TenantDeploymentList(read.found().stream()
                 .sorted(Comparator.comparing(ObservedDeployment::name))
-                .map(d -> shown(d, after.terminating()))
+                .map(d -> shown(d, read.terminating()))
                 .toList());
-    }
-
-    private record Own(String name, boolean terminating) {}
-
-    /** Every refusal is the same to the caller, because the difference would say that another tenant holds the namespace. */
-    private Own own(String tenant) {
-        Optional<String> name = cluster.namespaces().read().namespaceOf(tenant);
-        if (name.isEmpty()) {
-            log.warn("tenant {} has no GPUQuotaPolicy that names a namespace", tenant);
-            throw new NoTenantNamespaceException();
-        }
-        Optional<TenantNamespaces.Namespace> ns = cluster.namespaces().namespace(name.get());
-        if (ns.isEmpty() || !tenant.equals(ns.get().tenant())) {
-            log.warn("the policy of tenant {} targets namespace {}, which {}", tenant, name.get(),
-                    ns.isEmpty() ? "does not exist" : "does not carry its label");
-            throw new NoTenantNamespaceException();
-        }
-        return new Own(name.get(), ns.get().terminating());
     }
 
     private static TenantDeployment shown(ObservedDeployment d, boolean terminating) {

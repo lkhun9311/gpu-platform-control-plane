@@ -65,6 +65,21 @@ data class InvoiceRef(val windowFrom: String, val windowTo: String, val status: 
 
 data class LineView(val outcome: String, val accuracy: String?, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
 
+/** The windows a tenant has an invoice for, newest first; truncated says that older ones were left out. */
+data class WindowsView(val tenant: String, val truncated: Boolean, val windows: List<WindowView>)
+
+data class WindowView(
+    val windowFrom: String,
+    val windowTo: String,
+    val status: String,
+    val final: Boolean,
+    val totalUsd: String?,
+    val totalKrw: String?,
+)
+
+/** How many windows one answer lists; a setting, not a measurement. */
+const val MAX_WINDOWS = 200
+
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
@@ -102,6 +117,36 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             },
             settlements = store.settlements(key).map {
                 SettlementView(it.id, it.gap, it.uncountedRequests, it.adjustmentUsd.toPlainString(), it.reason, it.settledAt.toString())
+            },
+        )
+    }
+
+    /**
+     * Which windows have an invoice, because [invoice] finds one only by its exact window.
+     * It has no parameter and refuses one, so nobody takes the whole list for a filtered one.
+     */
+    @GetMapping("/invoices/{tenant}/windows")
+    fun windows(@PathVariable tenant: String, @RequestParam params: Map<String, String>, auth: Authentication?): WindowsView {
+        if (!access.canRead(auth, tenant)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        }
+        if (params.isNotEmpty()) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "this read takes no parameters")
+        }
+        // One more than is shown tells a full answer from a cut one.
+        val found = store.newest(tenant, MAX_WINDOWS + 1)
+        return WindowsView(
+            tenant = tenant,
+            truncated = found.size > MAX_WINDOWS,
+            windows = found.take(MAX_WINDOWS).map {
+                WindowView(
+                    windowFrom = it.invoice.from.toString(),
+                    windowTo = it.invoice.to.toString(),
+                    status = it.invoice.status.name,
+                    final = it.invoice.final,
+                    totalUsd = it.totalUsd?.toPlainString(),
+                    totalKrw = it.totalKrw?.toPlainString(),
+                )
             },
         )
     }

@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.web;
 
+import io.github.lkhun9311.gpuaas.controlapi.compute.ComputeUnreadableException;
 import io.github.lkhun9311.gpuaas.controlapi.error.DomainException;
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
@@ -71,6 +72,11 @@ public class ErrorHandling extends ResponseEntityExceptionHandler {
     @ExceptionHandler(DeploymentsUnreadableException.class)
     ProblemDetail deploymentsUnreadable(DeploymentsUnreadableException e) {
         return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "deployments_unreadable");
+    }
+
+    @ExceptionHandler(ComputeUnreadableException.class)
+    ProblemDetail computeUnreadable(ComputeUnreadableException e) {
+        return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "compute_unreadable");
     }
 
     @ExceptionHandler(NoTenantNamespaceException.class)

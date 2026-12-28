@@ -129,6 +129,38 @@ subjects:
     name: control-api
     namespace: control-api
 ---
+# What the tenant's own people see of their training jobs, queues and quota.
+# Kueue's Workloads are left out, because they carry whole Pod templates and the jobs say themselves that they wait.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-api-tenant-compute
+  namespace: "__NAMESPACE__"
+rules:
+  - apiGroups: ["platform.lkhun9311.github.io"]
+    resources: ["mltrainingjobs"]
+    verbs: ["list"]
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["localqueues"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-api-tenant-compute
+  namespace: "__NAMESPACE__"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-api-tenant-compute
+subjects:
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
 # Every exception below is to this.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

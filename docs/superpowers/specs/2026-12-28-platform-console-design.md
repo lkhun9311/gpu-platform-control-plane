@@ -80,6 +80,7 @@ Requests per second, a history behind each figure on Home and a "charged" column
 For each deployment of a tenant: the time to the first text, the engine, the GPUs, the requests, the cost and the price.
 The price of a model.
 There is no page, no column and no tile for them.
+GPUs, queues and API keys have [reads of their own](2026-12-28-console-platform-reads-design.md) by now.
 
 ## Limits
 

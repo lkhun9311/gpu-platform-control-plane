@@ -15,7 +15,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>admin: everything, including creating tenants, reading the whole audit log, reconciling usage and settling its gaps.
  *   <li>tenant-admin: read its own tenant, and issue and revoke that tenant's keys.
- *   <li>viewer: read its own tenant's keys, usage, deployments and part of the audit log, and change nothing.
+ *   <li>viewer: read its own tenant's keys, usage, deployments, training jobs, queues, quota and part of the audit log, and
+ *       change nothing.
  *   <li>tenant-admin and admin also release and roll back models, in the namespace of the tenant they act on.
  *   <li>usage-reader: see below.
  * </ul>
@@ -63,6 +64,11 @@ public class Access {
     /** It is the right to read a rollout's status, which is what a deployment's state is. */
     public boolean canReadDeployments(Authentication auth, String tenant) {
         return canUseReleases(caller(auth), tenant, false);
+    }
+
+    /** A tenant's training jobs, queues and quota, which this API only ever reads. */
+    public boolean canReadCompute(Authentication auth, String tenant) {
+        return allowed(caller(auth), Verb.GET, Resource.COMPUTE, tenant);
     }
 
     public boolean canReadUsage(Authentication auth, String tenant) {

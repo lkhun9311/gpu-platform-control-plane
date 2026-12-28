@@ -268,6 +268,9 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `GET /api/v1/tenants/{tenant}/deployments` needs `list` on `inferencedeployments` there too, beside the cluster-wide
   `list` on `gpuquotapolicies` and `get` on namespaces above, whether or not the release service is on.
   The bundle grants the first; without any of them the answer is a 503 with the code `deployments_unreadable`.
+  `GET /api/v1/tenants/{tenant}/training-jobs`, `/queues` and `/quota` need `list` on `mltrainingjobs` and `localqueues`
+  and `get` on `resourcequotas` there, beside the same two cluster-wide rights.
+  The bundle grants the three, so re-apply it first; without them the answer is a 503 with the code `compute_unreadable`.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
   `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are

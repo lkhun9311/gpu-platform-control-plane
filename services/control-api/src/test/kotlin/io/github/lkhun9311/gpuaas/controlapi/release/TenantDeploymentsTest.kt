@@ -9,6 +9,7 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
+import io.github.lkhun9311.gpuaas.controlapi.compute.TenantComputeTest
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCluster
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
@@ -40,7 +41,7 @@ import org.springframework.transaction.support.TransactionTemplate
  * The apiserver is fabric8's stand-in.
  *
  * Mutations that turn this red: ask canReadDeployments about no tenant; drop the label check from
- * TenantDeploymentsService.own, or its second call; answer an outage with an empty list.
+ * OwnNamespace.own, or its second call; answer an outage with an empty list.
  */
 @AutoConfigureMockMvc
 @EnableKubernetesMockClient(crud = true)
@@ -54,11 +55,16 @@ class TenantDeploymentsTest : PostgresTest() {
         override fun `in`(namespace: String): List<ObservedDeployment> = to.`in`(namespace)
     }
 
+    /** TenantComputeTest uses it too, because a configuration of its own would be one more application in the test's heap. */
     @TestConfiguration(proxyBeanMethods = false)
     class Cluster {
         @Bean
         @Primary
         fun switched() = Switch()
+
+        @Bean
+        @Primary
+        fun switchedCompute() = TenantComputeTest.Switch()
     }
 
     @Autowired lateinit var mvc: MockMvc
@@ -134,7 +140,7 @@ class TenantDeploymentsTest : PostgresTest() {
             .containsExactlyInAnyOrder("name", "model", "state", "readyReplicas", "desiredReplicas", "changedAt", "reason")
         assertThat(item["state"].asText() to item.at("/reason/code").asText()).isEqualTo("WAITING" to "NO_FREE_GPU")
         assertThat(item.at("/reason/action").asText()).isNotBlank()
-        assertThat(body.toString()).doesNotContain("team-", "serving", "node-7", "apiserver.internal", "registry", "stub://", "CapacityBlocked")
+        assertThat(body.toString()).doesNotContain("team-", "serving", "node-7", "apiserver", "registry", "stub://", "CapacityBlocked")
     }
 
     /** A different answer for each would tell a tenant that somebody else holds the namespace. */
