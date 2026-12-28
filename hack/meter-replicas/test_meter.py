@@ -618,7 +618,18 @@ class Eks(unittest.TestCase):
 
         def unbilled(c):
             if c.name == "move-3":
+                gone = c.last["lines"].pop()["entry_id"]
+                c.last["all-lines"] = [ln for ln in c.last["all-lines"] if ln["entry_id"] != gone]
+
+        def in_another_window(c):
+            # The bill is there once, and only the cell's own invoice misses it.
+            if c.name == "move-3":
                 c.last["lines"].pop()
+
+        def copied_twice(c):
+            # Two rows of one request, of which one is billed.
+            if c.name == "move-3":
+                c.last["copy"].append({**c.last["copy"][0], "entry_id": "e-again"})
 
         def other_count(c):
             # Only the client disagrees, so every request is still on exactly one invoice.
@@ -632,7 +643,8 @@ class Eks(unittest.TestCase):
         self.assertEqual(said(), ["holds"] * 4)
         self.assertEqual(said(slow), ["holds", "refuted", "holds", "holds"])
         self.assertEqual(said(slow_and_volume_unseen), ["holds", "refuted", "holds", "holds"])
-        self.assertEqual(judged(other_count)[:2], (["holds"] * 4, "FAIL"))
+        for change in (other_count, in_another_window, copied_twice):
+            self.assertEqual(judged(change)[:2], (["holds"] * 4, "FAIL"), change.__name__)
         self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(twice), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])

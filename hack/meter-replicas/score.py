@@ -309,7 +309,7 @@ def score_cell(cell_dir, name, where="kind"):
             wrong.append(f"{rid} has {len(rows)} row(s) and {sum(lines[x['entry_id']] for x in rows)} line(s), and {sum(billed[x['entry_id']] for x in rows)} over all invoices")
         elif (rows[0]["input_tokens"], rows[0]["output_tokens"]) != (r.get("input"), r.get("output")):
             other_tokens.append(f"{rid} is recorded with other tokens than its client counted")
-    # Counted apart, because a request on one invoice with a wrong count does not refute that it is on exactly one.
+    # Told apart, so the reason says whether the bill is missing or its count is wrong.
     check(not wrong, f"{len(wrong)} of {len(done)} completed requests are not billed exactly once: {'; '.join(wrong[:3])}")
     check(not other_tokens, f"{len(other_tokens)} of {len(done)} completed requests are not billed as served: {'; '.join(other_tokens[:3])}")
     if want["lost"]:
@@ -372,7 +372,8 @@ def score_cell(cell_dir, name, where="kind"):
             "answered with an error and no row": refused,
         },
         "recorded_though_the_client_got_no_whole_answer": sum(1 for rid in client if rid not in done and rows_of.get(rid)),
-        "not_billed_once": len(wrong),
+        # Every line of every invoice, because the prediction is about bills and not about how many rows the copy holds.
+        "not_billed_once": sum(1 for rid in done if rid not in lost and sum(billed[x["entry_id"]] for x in rows_of.get(rid, [])) != 1),
     }
     if moves(name):
         notes["came_back"] = True
