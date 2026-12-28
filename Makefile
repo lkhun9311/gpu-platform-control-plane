@@ -95,7 +95,8 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # CertManager is installed by default; skip with:
 # - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= gpu-platform-control-plane-test-e2e
-E2E_CREATED = $(LOCALBIN)/test-e2e-created-the-cluster
+# In a recipe $$PPID is the make that runs it, so two runs in one checkout never read or remove each other's mark.
+E2E_CREATED = $(LOCALBIN)/test-e2e-created-by-$$PPID
 
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
@@ -117,13 +118,12 @@ setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v
-	@if [ -f "$(E2E_CREATED)" ]; then $(MAKE) cleanup-test-e2e; else \
+	@if [ -f "$(E2E_CREATED)" ]; then rm -f "$(E2E_CREATED)" && $(MAKE) cleanup-test-e2e; else \
 		echo "Kind cluster '$(KIND_CLUSTER)' was there before this run, so it is left up."; fi
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
-	@rm -f "$(E2E_CREATED)"
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
