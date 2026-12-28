@@ -87,6 +87,8 @@ failed=0
 pool_policies_left=""
 # Set when the pool phase could not show its engines gone from the cards, so no later phase may submit GPU Pods.
 pool_cards_held=""
+# Set to the phase that deleted the routing engines, until a routing phase that ran to its end brings them back.
+engines_gone=""
 # Set when the pool phase found premium-1 held by a policy no phase created, or could not read the policies to know.
 premium_held=""
 
@@ -342,6 +344,7 @@ for phase in $PHASES; do
         TEARDOWN_RESERVE="$TEARDOWN_RESERVE" "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
         study_rc=0
+        engines_gone=""
         log "routing: the four cells ran"
       else
         study_rc=$?
@@ -386,6 +389,7 @@ for phase in $PHASES; do
         TEARDOWN_RESERVE="$TEARDOWN_RESERVE" "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
         study_rc=0
+        engines_gone=""
         log "routing2x2: the eight cells ran"
       else
         study_rc=$?
@@ -400,6 +404,11 @@ for phase in $PHASES; do
     owui)
       admit owui || continue
       replay_guard owui || continue
+      if [[ -n "$engines_gone" ]]; then
+        summary+=("owui: not started, the $engines_gone phase deleted the routing engines and no routing phase brought them back")
+        failed=1
+        continue
+      fi
       cards_guard owui "$(($(date +%s) + CARDS_GUARD_S))" || continue
       end=$(($(runner_end owui) - TEARDOWN_RESERVE))
       if CONTEXT="$CONTEXT" OUT="$OUT/owui" DEADLINE="$end" EXDIR="$EXDIR" bash "$HERE/owui-eks.sh" >>"$OUT/run.log" 2>&1; then
@@ -425,6 +434,7 @@ for phase in $PHASES; do
       # The deletion and the wait share the one RELEASE_BUDGET the start check kept, so neither can spend the other's.
       hand_end=$(($(date +%s) + RELEASE_BUDGET))
       ((hand_end > $(phase_end triton))) && hand_end=$(phase_end triton)
+      engines_gone=triton
       if ! CALL_END=$hand_end k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true \
         >>"$OUT/run.log" 2>&1; then
         summary+=("triton: not started, the routing engines could not be deleted")
@@ -462,6 +472,7 @@ for phase in $PHASES; do
       # The deletion, the wait for the Pods and the policy cleanup below share the one RELEASE_BUDGET the start check kept.
       hand_end=$(($(date +%s) + RELEASE_BUDGET))
       ((hand_end > $(phase_end pool))) && hand_end=$(phase_end pool)
+      engines_gone=pool
       CALL_END=$hand_end k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true \
         >>"$OUT/run.log" 2>&1 || true
       if ! owners_gone "$hand_end" prefix-route qwen-a qwen-b ||

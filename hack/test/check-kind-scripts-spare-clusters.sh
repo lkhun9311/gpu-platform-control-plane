@@ -71,6 +71,7 @@ EXEMPT=(
   hack/m5c-gpu-session.sh hack/queuelab-gpu-session.sh  # write user-data for a fresh cloud instance
   hack/lib/kind-owned.sh hack/test/check-kind-owned.sh hack/test/check-serving-release-cluster.sh
   hack/test/check-mps-capability-session.sh
+  hack/test/check-eks-rehearsal-node.sh  # reads the create lines of other scripts and runs none
 )
 
 R=$TMP/repo

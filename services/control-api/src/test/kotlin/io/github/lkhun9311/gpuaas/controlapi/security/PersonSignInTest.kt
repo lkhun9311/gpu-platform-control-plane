@@ -56,7 +56,7 @@ class PersonSignInTest : PostgresTest() {
 
     @Test
     fun aPersonActsOnTheTenantItIsBoundToAndOnNoOther() {
-        assertThat(answer("/api/v1/me", TestIssuer.person())).isEqualTo(200 to """{"admin":false,"tenant":"team-a"}""")
+        assertThat(answer("/api/v1/me", TestIssuer.person())).isEqualTo(200 to """{"admin":false,"tenant":"team-a","chat":false}""")
         assertThat(answer("/api/v1/tenants/team-a/usage", TestIssuer.person()).first).isEqualTo(200)
         assertThat(answer("/api/v1/tenants/team-b/usage", TestIssuer.person()).first).isEqualTo(403)
         assertThat(answer("/api/v1/tenants", TestIssuer.person()).second).contains("team-a").doesNotContain("team-b")
@@ -64,7 +64,7 @@ class PersonSignInTest : PostgresTest() {
 
     @Test
     fun anAdministratorSeesEveryTenant() {
-        assertThat(answer("/api/v1/me", admin)).isEqualTo(200 to """{"admin":true,"tenant":null}""")
+        assertThat(answer("/api/v1/me", admin)).isEqualTo(200 to """{"admin":true,"tenant":null,"chat":false}""")
         assertThat(answer("/api/v1/tenants", admin).second).contains("team-a", "team-b")
     }
 
@@ -79,7 +79,7 @@ class PersonSignInTest : PostgresTest() {
     @Test
     fun aClaimInTheTokenRaisesNobody() {
         val token = TestIssuer.person { claim("role", "ADMIN").claim("admin", true).claim("tenant", "team-b") }
-        assertThat(answer("/api/v1/me", token)).isEqualTo(200 to """{"admin":false,"tenant":"team-a"}""")
+        assertThat(answer("/api/v1/me", token)).isEqualTo(200 to """{"admin":false,"tenant":"team-a","chat":false}""")
     }
 
     @Test

@@ -144,7 +144,7 @@ export function Latency({ api }: { api: ConsoleApi }) {
   return (
     <section aria-labelledby="latency-h" data-state={snap ? "ready" : "loading"}>
       {/* The repository defines no objective, so the screen reports percentiles and does not call them an SLO. */}
-      <PageHeader title="Latency" headline="p50/p95/p99 of gateway first content, inter-event gap and admission wait.">
+      <PageHeader id="latency-h" title="Latency" headline="p50/p95/p99 of gateway first content, inter-event gap and admission wait.">
         <fieldset className="segmented">
           <legend className="visually-hidden">Window</legend>
           {LATENCY_WINDOWS.map((w) => (
@@ -159,7 +159,7 @@ export function Latency({ api }: { api: ConsoleApi }) {
         <SourceBadge source={poll.data?.source} />
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
       </div>
-      {poll.error && <ErrorState error={poll.error} stale={snap !== undefined} onRetry={poll.refresh} />}
+      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {snap === undefined && poll.loading && <LoadingState label="Querying Prometheus" />}
       {snap && (
         <>

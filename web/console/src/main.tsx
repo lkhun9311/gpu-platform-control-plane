@@ -16,10 +16,10 @@ const live: ComponentProps<typeof App> = {
   signOut: (csrfToken) => signOut(browserFetch, csrfToken),
   makeApi: (session, onRefused) => {
     if (session.state !== "signedIn") return createSourcesApi({ ...DEFAULT_BASES, fetch: browserFetch });
-    return createControlApi({
-      ...DEFAULT_BASES,
-      fetch: sessionFetch(browserFetch, session.csrfToken, onRefused),
-    });
+    return createControlApi(
+      { ...DEFAULT_BASES, fetch: sessionFetch(browserFetch, session.csrfToken, onRefused) },
+      session.tenant,
+    );
   },
 };
 

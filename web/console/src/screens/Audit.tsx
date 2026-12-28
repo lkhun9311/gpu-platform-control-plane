@@ -30,11 +30,11 @@ export function Audit({ api }: { api: ConsoleApi }) {
   const count = (f: (t: AuditEventType) => boolean) => items?.filter((e) => f(e.type)).length ?? 0;
   return (
     <section aria-labelledby="audit-h" data-state={items ? "ready" : "loading"}>
-      <PageHeader title="Audit" headline="Who issued or revoked API keys, and who changed a model deployment.">
+      <PageHeader id="audit-h" title="Audit" headline="Who issued or revoked API keys, and who changed a model deployment.">
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
       </PageHeader>
       <SourceBadge source={poll.data?.source} />
-      {poll.error && <ErrorState error={poll.error} stale={items !== undefined} onRetry={poll.refresh} />}
+      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {items === undefined && poll.loading && <LoadingState label="Loading audit events" />}
       {items !== undefined && (
         <KpiRow

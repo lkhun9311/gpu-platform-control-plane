@@ -121,6 +121,34 @@ func TestInstallRateLimiterRefusesAnEmptyPasswordFile(t *testing.T) {
 	_ = closeFn()
 }
 
+// A CA file the gateway cannot use stops it, and so does one given without the flag that turns TLS on.
+// Mutation that turns this red: ignore the CA file when TLS is off.
+func TestInstallRateLimiterRefusesACAFileItCannotUse(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty.pem")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]func(*rateLimitFlags){
+		"no certificate": func(f *rateLimitFlags) { f.tls, f.caFile = true, empty },
+		"missing":        func(f *rateLimitFlags) { f.tls, f.caFile = true, empty+".missing" },
+		"tls off":        func(f *rateLimitFlags) { f.caFile = empty },
+	} {
+		f := redisFlags()
+		set(&f)
+		if _, err := installRateLimiter(&gateway.Server{}, f, gateway.AdmissionOff); err == nil ||
+			!strings.Contains(err.Error(), "--rate-limit-redis-ca-file") {
+			t.Errorf("%s: want a refusal naming the flag, got %v", name, err)
+		}
+	}
+	f := redisFlags()
+	f.tls = true
+	closeFn, err := installRateLimiter(&gateway.Server{}, f, gateway.AdmissionOff)
+	if err != nil {
+		t.Fatalf("TLS with the system's CAs was refused: %v", err)
+	}
+	_ = closeFn()
+}
+
 // The shipped manifest is the single-instance profile: the memory store, one replica, and Recreate so a rollout never
 // runs two Pods at once.
 // This is a check on the file, not on the cluster: nothing in the cluster stops a scale-up, and the comment in the

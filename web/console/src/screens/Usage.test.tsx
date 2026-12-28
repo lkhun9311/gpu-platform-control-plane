@@ -104,6 +104,23 @@ describe("Usage screen", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("3 records failed to write");
   });
 
+  it("shows the one request a link asked for, and nothing of it without one", async () => {
+    const record = {
+      id: "e1", model: "small", status: 200, outcome: "cut_short", inputTokens: 5, outputTokens: 9, costUSD: null,
+      startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01.5Z", traceId: "t1",
+    };
+    const getRequestUsage = vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [record] }, source: LIVE }));
+    const api = fakeApi({ getUsage: () => Promise.resolve({ data: report({}), source: LIVE }), getRequestUsage });
+    const { rerender } = render(<Usage api={api} />);
+    await screen.findByText("No requests in this window");
+    expect(getRequestUsage).not.toHaveBeenCalled();
+    rerender(<Usage api={api} requestId="console-1" />);
+    expect(await screen.findByText("cut short")).toBeInTheDocument();
+    expect(getRequestUsage).toHaveBeenCalledWith("console-1", expect.anything());
+    expect(screen.getByText("no price")).toBeInTheDocument();
+    expect(screen.getByText("1.5s")).toBeInTheDocument();
+  });
+
   it("asks for the chosen window", async () => {
     const getUsage = vi.fn(() => Promise.resolve({ data: report({}), source: LIVE }));
     render(<Usage api={fakeApi({ getUsage })} />);

@@ -19,9 +19,11 @@ function Gate({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function SignedOut() {
+// expired says that this page was signed in and its session ended by itself, which is not the same as never having signed in.
+export function SignedOut({ expired }: { expired: boolean }) {
   return (
-    <Gate title="Sign in to the console">
+    <Gate title={expired ? "Your session has ended" : "Sign in to the console"}>
+      {expired && <p>A session lasts about an hour. What was on this page is gone. Nothing else was changed.</p>}
       <p>You see the tenant your account belongs to. Platform administrators see every tenant.</p>
       <a className="btn" href={LOGIN_PATH}>
         Sign in with Google

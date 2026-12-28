@@ -6,21 +6,88 @@ A read that failed is written as an error and not as an empty cluster, and the s
 """
 
 import datetime
+import http.client
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
 
 CALL_S = 10
+START_S = 15
+CORE, SLICES, PLATFORM = "/api/v1", "/apis/discovery.k8s.io/v1", "/apis/platform.lkhun9311.github.io/v1"
 
 
-def get(context, namespace, *what):
-    out = subprocess.run(["kubectl", "--context", context, "-n", namespace, f"--request-timeout={CALL_S}s", "get", *what, "-o", "json"],
-                         capture_output=True, text=True, timeout=CALL_S + 5, check=False)
-    if out.returncode != 0:
-        raise RuntimeError(out.stderr.strip()[-200:] or f"kubectl exited {out.returncode}")
-    return json.loads(out.stdout)
+class Connection(http.client.HTTPConnection):
+    """HTTP over the proxy's socket."""
+
+    def __init__(self, path):
+        super().__init__("localhost", timeout=CALL_S)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(CALL_S)
+        self.sock.connect(self.path)
+
+
+class Cluster:
+    """One kubectl proxy and one connection for the whole cell.
+
+    A kubectl for each read signs in again each time, and on a busy machine four of them took longer than the gap the scorer allows.
+    The socket is in a directory of this user alone, because whoever reaches it reads the cluster as the runner does.
+    """
+
+    def __init__(self, context):
+        self.context, self.proxy, self.conn = context, None, None
+        self.dir = tempfile.mkdtemp(prefix="observe-")
+        self.path = os.path.join(self.dir, "s")
+
+    def close(self):
+        if self.conn:
+            self.conn.close()
+        self.conn = None
+        if self.proxy:
+            self.proxy.kill()
+            self.proxy.wait()
+        self.proxy = None
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+
+    def remove(self):
+        self.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def open(self):
+        self.close()
+        self.proxy = subprocess.Popen(["kubectl", "--context", self.context, "proxy", "--unix-socket", self.path, "--reject-methods=^(POST|PUT|PATCH|DELETE)$"],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        until = time.time() + START_S
+        while True:
+            conn = Connection(self.path)
+            try:
+                conn.connect()
+                break
+            except OSError as e:
+                conn.close()
+                if self.proxy.poll() is not None or time.time() > until:
+                    raise RuntimeError("the proxy did not start") from e
+                time.sleep(0.05)
+        self.conn = conn
+
+    def get(self, path, selector=None):
+        if self.conn is None or self.proxy.poll() is not None:
+            self.open()
+        self.conn.request("GET", path + ("?" + urllib.parse.urlencode({"labelSelector": selector}) if selector else ""))
+        answer = self.conn.getresponse()
+        body = answer.read()
+        if answer.status != 200:
+            raise RuntimeError(f"the API server answered {answer.status}: " + body.decode(errors="replace").strip()[-200:])
+        return json.loads(body)
 
 
 def deleted_at(meta):
@@ -41,14 +108,15 @@ def pod_row(p, behind):
             "behind": p["metadata"]["uid"] in behind}
 
 
-def look(context, namespace, name):
-    d = get(context, namespace, "inferencedeployment", name)
-    pods = get(context, namespace, "pods", "-l", "app.kubernetes.io/instance=" + name)["items"]
-    slices = get(context, namespace, "endpointslices", "-l", "kubernetes.io/service-name=" + name)["items"]
+def look(cluster, namespace, name):
+    here = "/namespaces/" + namespace
+    d = cluster.get(f"{PLATFORM}{here}/inferencedeployments/{name}")
+    pods = cluster.get(f"{CORE}{here}/pods", "app.kubernetes.io/instance=" + name)["items"]
+    slices = cluster.get(f"{SLICES}{here}/endpointslices", "kubernetes.io/service-name=" + name)["items"]
     behind = {(e.get("targetRef") or {}).get("uid") for s in slices for e in s.get("endpoints") or []
               if (e.get("conditions") or {}).get("ready")}
     # A replica the release step took out is no longer the deployment's, and that it still runs is what this shows.
-    out = get(context, namespace, "pods", "-l", "platform.lkhun9311.github.io/taken-out-of=" + name)["items"]
+    out = cluster.get(f"{CORE}{here}/pods", "platform.lkhun9311.github.io/taken-out-of=" + name)["items"]
     st = d.get("status", {})
     # The time after the reads, because only then is what they say known.
     return {"generation": d["metadata"]["generation"], "observed": st.get("observedGeneration", 0), "phase": st.get("phase"),
@@ -57,16 +125,24 @@ def look(context, namespace, name):
 
 def main(argv):
     context, namespace, name, out, stop = argv
-    with open(out, "a", encoding="utf-8") as f:
-        while not os.path.exists(stop):
-            began = time.time()
-            try:
-                row = look(context, namespace, name)
-            except Exception as e:
-                row = {"t": time.time(), "error": type(e).__name__ + ": " + str(e)[:200]}
-            f.write(json.dumps(row) + "\n")
-            f.flush()
-            time.sleep(max(0.0, 1.0 - (time.time() - began)))
+    cluster = Cluster(context)
+    try:
+        with open(out, "a", encoding="utf-8") as f:
+            while not os.path.exists(stop):
+                began = time.time()
+                try:
+                    row = look(cluster, namespace, name)
+                except Exception as e:
+                    row = {"t": time.time(), "error": type(e).__name__ + ": " + str(e)[:200]}
+                    # A connection that failed halfway cannot carry the next read.
+                    cluster.close()
+                # How long the reads took, so a slow reader is told apart from a slow cluster.
+                row["took"] = round(time.time() - began, 3)
+                f.write(json.dumps(row) + "\n")
+                f.flush()
+                time.sleep(max(0.0, 1.0 - (time.time() - began)))
+    finally:
+        cluster.remove()
     return 0
 
 

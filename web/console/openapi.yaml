@@ -1,10 +1,10 @@
-# The read contract the operations console is written against.
+# The contract the operations console is written against.
 # src/api/types.ts mirrors these schemas by hand, and src/api/client.ts names one method per operationId.
 # On an operator's machine the console fills it from kubectl proxy, Prometheus, the gateway's /usage and a labelled mock.
 # Signed in through cmd/console it fills getUsage from the control API (services/control-api/openapi.json), one tenant at a time.
 openapi: 3.0.3
 info:
-  title: gpuaas operations console read API
+  title: gpuaas operations console API
   version: 0.1.0
 paths:
   /api/v1/deployments:
@@ -69,7 +69,92 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/AuditEvent" }
+  # The playground's three operations are served by cmd/console as they stand here, to a signed-in session with its X-CSRF-Token.
+  /api/v1/playground/models:
+    get:
+      operationId: listModels
+      responses:
+        "200":
+          description: The tenant that pays for a chat now, and the models it can call through the gateway.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, models]
+                properties:
+                  tenant: { type: string }
+                  models: { type: array, items: { type: string } }
+        "403": { $ref: "#/components/responses/Refused" }
+        "502": { $ref: "#/components/responses/Refused" }
+        "503": { $ref: "#/components/responses/Refused" }
+  /api/v1/playground/chat:
+    post:
+      operationId: chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tenant, model, messages]
+              properties:
+                tenant:
+                  type: string
+                  description: >-
+                    The tenant the conversation was held under, as the model list named it.
+                    It chooses nothing: 409 tenant_changed answers a chat whose account belongs to another tenant now.
+                model: { type: string }
+                messages:
+                  type: array
+                  minItems: 1
+                  description: The last one is the person's.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [role, content]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      content: { type: string }
+      responses:
+        "200":
+          description: >-
+            The gateway's event stream as it comes.
+            Only [DONE] after a finish_reason other than "abort" marks a whole reply; a data event with an error object, or an end without either, is an incomplete one.
+          headers:
+            X-Request-Id: { schema: { type: string }, description: "The id the reply's usage record is kept under." }
+          content:
+            text/event-stream: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/tenants/{tenant}/usage/requests:
+    get:
+      operationId: getRequestUsage
+      description: Passed on to the control API, whose openapi.json has the answer's schema (RequestUsage).
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+        - { name: requestId, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The tenant's records of that request id, none while the ledger's copy does not have it.
 components:
+  responses:
+    Refused:
+      description: Why it was refused; a 429 can carry Retry-After in seconds.
+      headers:
+        Retry-After: { schema: { type: integer } }
+        X-Request-Id: { schema: { type: string } }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
   schemas:
     Deployment:
       type: object

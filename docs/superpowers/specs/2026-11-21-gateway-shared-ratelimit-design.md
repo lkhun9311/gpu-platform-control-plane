@@ -140,6 +140,8 @@ The first call after the second tries Redis again, so recovery takes at most a s
 | `--rate-limit-redis-timeout` | 100 ms | dial, read, write and the call's context; the limiter sits in front of LLM requests that take seconds, and a same-cluster Redis answers in well under a millisecond |
 | retries | 0 | a retried script whose reply was lost would spend a second token; a lost reply is a failure handled by the policy |
 | `--rate-limit-redis-password-file` | optional | read once at start; an empty or missing named file stops the gateway, as `--metrics-bearer-token-file` does |
+| `--rate-limit-redis-tls` | off | connects with TLS 1.2 or later and checks the certificate against the host in `--rate-limit-redis-addr`; the tenant in-flight cap connects the same way (#840) |
+| `--rate-limit-redis-ca-file` | the system's CAs | PEM file read once at start; one that is missing, holds no certificate or is given without the TLS flag stops the gateway |
 | pool | go-redis default size (10 per CPU), `PoolTimeout` = the timeout | one short script per request; waiting for a connection is bounded like everything else |
 | context deadline on the socket | on (`ContextTimeoutEnabled`) | go-redis otherwise bounds each read by the read timeout alone, so `EVALSHA`, `NOSCRIPT` and `EVAL` could take twice the timeout and still succeed (`fb1de164`, fixed in `b5718338`) |
 | dial attempts | 1 | go-redis redials five times with backoff by default, which the deadline would cut short anyway |

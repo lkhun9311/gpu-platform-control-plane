@@ -1063,7 +1063,7 @@ func (a *attemptWriter) Flush() {
 // Reporting the fact is the only way the caller can know it.
 func tryBackends(w http.ResponseWriter, r *http.Request, targets []*url.URL,
 	transport http.RoundTripper, onFailure func(code int, final bool)) (advanced bool) {
-	return tryBackendsObserved(w, r, targets, transport, onFailure, nil)
+	return tryBackendsObserved(w, r, targets, transport, onFailure, nil, nil)
 }
 
 // tryBackendsObserved is tryBackends that also reports each attempt, by its index in targets, as it begins.
@@ -1071,8 +1071,10 @@ func tryBackends(w http.ResponseWriter, r *http.Request, targets []*url.URL,
 // The routing policies count requests outstanding per backend, and a request that falls back is outstanding on the
 // backend that now serves it, not the one first chosen; onAttempt is how that count follows it.
 // Nil reports nothing.
+//
+// re is the request's right to be sent again after a backend may have received it; nil is the rule neverReachedBackend states and nothing more.
 func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.URL,
-	transport http.RoundTripper, onFailure func(code int, final bool), onAttempt func(i int)) (advanced bool) {
+	transport http.RoundTripper, onFailure func(code int, final bool), onAttempt func(i int), re *resend) (advanced bool) {
 	// Attempts are capped, and the cap is not tidiness.
 	// Each attempt gets the transport's full ResponseHeaderTimeout plus its dial timeout, and nothing spans
 	// the loop — so a model left with four stale InferenceDeployments pointing at blackholed Services would
@@ -1094,8 +1096,17 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 			onAttempt(i)
 		}
 		att := &attemptWriter{ResponseWriter: w, suppress: !last}
-		proxy := newReverseProxy(u, transport, func(c int, err error) {
-			att.failed = true
+		// Only an attempt that another can follow is held back until its answer begins.
+		// The last one is passed on as it comes, so a resend is never sent again.
+		var first *firstAttempt
+		via := transport
+		if re != nil && i == 0 && !last && r.GetBody != nil {
+			first = newFirstAttempt(transport, re)
+			via = first
+		}
+		var failure error
+		proxy := newReverseProxy(u, via, func(c int, err error) {
+			att.failed, failure = true, err
 			att.replayable = neverReachedBackend(err)
 			// No upstream failed: the gateway did not open the request.
 			if onFailure != nil && !grantEnded(err) {
@@ -1133,7 +1144,8 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 		// The request must provably have reached no backend.
 		// Everything below this line replays a POST that consumes GPU time and is billed, so the bar is
 		// evidence rather than the absence of evidence.
-		if !att.replayable {
+		// The one exception is a request with a right to be resent, whose first attempt has ended and can no longer answer or be charged.
+		if !att.replayable && !first.mayResend(r.Context(), failure) {
 			att.release()
 			return advanced
 		}

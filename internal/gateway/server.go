@@ -121,6 +121,8 @@ type Server struct {
 	LiveSlices client.Reader
 	// served bounds how many served revision checks run at once.
 	served servedRuns
+	// resends is the budget for sending unanswered requests again; nil, the default, sends none.
+	resends *resendBudgets
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
@@ -1078,6 +1080,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.handedOff()
 	rl.forwarded(meta.Model, urls[0].Host)
 	var advanced bool
+	re := s.resendFor(targets, meta)
 	// A stream that stops once it has started ends in ReverseProxy's abort panic under a real server, which used to unwind
 	// past every line below: the request was missing from requests_total and recorded as a complete 200 (issue #571).
 	// The panic is caught here, the bookkeeping runs, and it is raised again at the end so the client still sees an
@@ -1092,7 +1095,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}, func(i int) {
 			routed.move(targets[i])
 			rl.movedTo(urls[i].Host)
-		})
+		}, re)
 	}, clientCtx, &idleExpired, leaseLost)
 	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
@@ -1104,6 +1107,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
+	s.resent(re, rs, tr, tenant, meta.Model, rec.code, cut)
 	pl.pick.finish(rec.code, cut == "")
 	so.proxied()
 	tr.outcome(rec.code, rec.answered)
@@ -1306,6 +1310,7 @@ func servedByFallback(advanced bool, code int) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("GET "+ModelsPath, s.modelsHandler)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
 	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)
 	mux.HandleFunc("/readyz", s.readyz)
