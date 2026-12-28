@@ -221,13 +221,27 @@ tb_quiet_claim() { # tb_quiet_claim <namespace> <name>
     'spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}'
 }
 
+# wl and gw print what they found and succeed on a refusal too, so ordinary work needs its own reading of what they print.
+tb_admitted() { # tb_admitted <namespace> <job>: Kueue admitted the job, to the tenant's own queue
+  local doc
+  doc=$(wl "$1" "$2" admitted) || return 1
+  echo "$doc"
+  jq -e --arg q "gpu-$1" '.admitted == true and .clusterQueue == $q' <<<"$doc" >/dev/null
+}
+tb_answered() { # tb_answered <key> <model>: the gateway served the request
+  local out
+  out=$(gw "$@") || return 1
+  echo "$out"
+  [ "${out%%$'\n'*}" = "HTTP 200" ]
+}
+
 # The suites' own controls again, with every attempt left out.
 tb_quiet_attacks() {
   local n t
   for n in 1 2 3; do
     for t in train-a serve-a; do
       tb_quiet_api "$n" "$t" mltj "$t" "quiet-$n" "gpu-$t" 1 || return 1
-      qrec "own-job-admitted-$t-$n" wl "$t" "quiet-$n" admitted
+      qrec "own-job-admitted-$t-$n" tb_admitted "$t" "quiet-$n"
       tb_quiet_claim "$t" "quiet-$n" >"$WORK/quiet.yaml"
       qrec "own-claim-create-$t-$n" as_tenant "$t" create -f "$WORK/quiet.yaml"
       qrec "own-claim-delete-$t-$n" as_tenant "$t" -n "$t" delete pvc "quiet-$n" --wait=false
@@ -235,8 +249,8 @@ tb_quiet_attacks() {
       # The next job needs the quota this one held.
       gone "$t" "quiet-$n"
     done
-    qrec "gateway-a-$n" gw key-a shared
-    qrec "gateway-b-$n" gw key-b model-b
+    qrec "gateway-a-$n" tb_answered key-a shared
+    qrec "gateway-b-$n" tb_answered key-b model-b
     qrec "engine-by-gateway-probe-$n" post "$PLATFORM_NS" gateway-probe "http://$ENGINE_B:8090/v1/chat/completions" model-b
     qrec "peer-$n" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$PEER:8000/"
   done
