@@ -210,12 +210,12 @@ def controller_ready(c, seen):
     return min(known) if known else None
 
 
-def since_ready(c, inside):
-    """The looks from the first that saw the release Ready, since one under way at that moment may have read the Pods before it."""
-    n = next((n for n, o in enumerate(inside) if looked_ready(c, o)), None)
-    if n is None:
+def seen_ready(c, inside):
+    """When a look first saw the release Ready, since one under way as the control API said so may have read the Pods before it."""
+    at = next((o["t"] for o in inside if looked_ready(c, o)), None)
+    if at is None:
         raise NoResult("no look saw the release Ready")
-    return inside[n:]
+    return at
 
 
 def before_ready(seen, t0):
@@ -290,9 +290,13 @@ def stray_held(c, seen):
             raise NoResult("the stray replica was not Ready behind the Service the whole time")
 
 
-def others_steady(c, seen):
-    """The released replica served beside the stray one, or the wrong answers say nothing about two that do."""
+def others_steady(c, seen, ready=None):
+    """The released replica served beside the stray one, or the wrong answers say nothing about two that do.
+
+    It has to be the same one in every look, and to serve from READY on, which is the first look unless another time is given.
+    """
     steady = {}
+    ready = seen[0]["t"] if ready is None else ready
     for o in seen:
         own = [p for p in o["pods"] if p["uid"] != c.get("stray_uid") and not p["deleting"]]
         if len(own) != 1 or own[0]["restarts"]:
@@ -301,7 +305,7 @@ def others_steady(c, seen):
         if own[0]["uid"] != steady.setdefault("uid", own[0]["uid"]):
             raise NoResult("the released replica was replaced by another")
         # The Service learns of a replica a moment after the controller called it Ready.
-        if not own[0]["ready"] or (not own[0]["behind"] and o["t"] > seen[0]["t"] + CLOCK_S):
+        if o["t"] >= ready and (not own[0]["ready"] or (not own[0]["behind"] and o["t"] > ready + CLOCK_S)):
             raise NoResult("the released replica was not Ready behind the Service the whole time")
 
 
@@ -350,7 +354,7 @@ def judge_wrong(c, answers):
     end = t0 + cells.WINDOW_S
     inside = between(seen, t0, end)
     stray_held(c, inside)
-    others_steady(c, since_ready(c, inside))
+    others_steady(c, inside, seen_ready(c, inside))
     rows = read_client(os.path.join(c["dir"], "client.jsonl"))
     got = sorted_out(in_window(rows, t0, end), answers)
     wrong, unknown, answered = split(got, other_than(c))
@@ -415,7 +419,7 @@ def judge_acted(c, answers):
     # Read first, because a right replica that was taken out is missing from every look after it, which would pass for a cell gone wrong.
     if took_another(c, uid):
         return ["a replica other than the stray one was taken out"], {}
-    others_steady(c, since_ready(c, inside))
+    others_steady(c, inside, seen_ready(c, inside))
     # Their verdict is prediction 6's, but the same load has to run here as in the other cells.
     _, _, probes = golden(c, t0, end, answers)
     rows = read_client(os.path.join(c["dir"], "client.jsonl"))

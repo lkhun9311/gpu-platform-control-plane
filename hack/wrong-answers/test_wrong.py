@@ -532,7 +532,15 @@ class Acted(CellCase):
         word = message(T0 - 1.2, "PENDING")
         word["message"].update(phase="Ready", generation="2", observedGeneration="2")
         c.stream.insert(1, word)
+        between = next(o for o in c.looks if o["t"] == T0 - 1)
+        between["pods"].append(pod("o", ready=False, behind=False))
         self.says(c, "holds")
+        # What it cannot say of readiness it can of identity: a replica replaced before the next look is another one.
+        for change, why in (({"uid": "o1"}, "replaced by another"), ({"restarts": 1}, "never restarted")):
+            with self.subTest(why):
+                between["pods"][1] = {**pod("o", ready=False, behind=False), **change}
+                self.says(c, "no result", why)
+        between["pods"][1] = pod("o")
         for o in c.looks:
             o["phase"] = "Progressing"
         self.says(c, "no result", "no look saw")
