@@ -1,0 +1,31 @@
+# What the API server writes down during a detection run (detect.sh mounts it into the control-plane node).
+# A rule may only leave out traffic no tenant can send, because a request that is not logged cannot be told from one that was not made.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+# One event per request is enough, and the received stage would double the log.
+omitStages: ["RequestReceived"]
+omitManagedFields: true
+rules:
+  # Leader election and node heartbeats are most of an idle cluster's log.
+  - level: None
+    userGroups: ["system:nodes", "system:serviceaccounts:kube-system"]
+    resources:
+      - group: coordination.k8s.io
+        resources: ["leases"]
+  - level: None
+    nonResourceURLs: ["/healthz*", "/livez*", "/readyz*"]
+  # The queue a job names is only in its body, and what a write did to reserved metadata only in the object it left behind.
+  # The answer is logged for every writer, because a tenant's write is compared with the last one of a controller or an administrator.
+  - level: RequestResponse
+    verbs: ["create", "update", "patch"]
+    resources:
+      - group: platform.lkhun9311.github.io
+        resources: ["mltrainingjobs", "inferencedeployments"]
+  # The volume a claim picks is only in its body.
+  - level: Request
+    verbs: ["create"]
+    resources:
+      - group: ""
+        resources: ["persistentvolumeclaims"]
+  # Everything else, Secrets included, is logged without a body.
+  - level: Metadata
