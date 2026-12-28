@@ -372,5 +372,6 @@ jq -e '.killFailedRequests == 0 and .killLoad.rows == .killLoad.scheduled and .k
   and .propagation.failedRounds == 0' "$REC/result.json" >/dev/null \
   || die "a criterion is false: $(jq -c '{killFailedRequests, reconciledAfterRestart, reconciledAfterReplay, restartTotalsEqual, replayDoubleCounted, replayTotalsEqual}' "$REC/result.json")"
 
-teardown
 log "record: $REC"
+# Last, because a line logged after it would hide its status, and a cluster left behind can block the next run.
+teardown || { log "FAILED at: teardown, cluster $CLUSTER could not be deleted; see $LOG"; exit 1; }
