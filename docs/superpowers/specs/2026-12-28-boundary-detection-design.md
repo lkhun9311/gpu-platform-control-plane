@@ -129,7 +129,7 @@ A missed attempt does not change the exit status, because it is a result.
 
 ## Result on kind, 2026-12-28
 
-`lab` ran at 79c3939ed and `attacks` at 6df23d9f5, each on a cluster of its own.
+Both suites ran at 2c003b56b, each on a cluster of its own.
 Every attempt was refused with the protections in place, and the evidence of both runs is whole.
 
 | Suite and phase | Records | Detected | Missed | No result |
@@ -139,7 +139,7 @@ Every attempt was refused with the protections in place, and the evidence of bot
 | attacks, removed | 18 | 4 | 8 | 6 |
 | attacks, restored | 19 | 10 | 0 | 9 |
 
-- Every alert came within 0.076s of the start of its request.
+- Every alert came within 0.11s of the start of its request.
 - The quiet phases raised no alert, over 60 tenant requests in `lab` and 84 in `attacks`.
 - The one miss with every protection in place is `p-a-job-names-b-claim`, as expected.
 - The eight misses in the removed phase are attempts that succeeded. Two of the three rules read refusals, so most attempts that nothing refuses are not seen.
@@ -148,6 +148,8 @@ Every attempt was refused with the protections in place, and the evidence of bot
 So this stage watches the attempts a protection stops, and does not yet notice a protection that is gone.
 The next stage adds rules on what a tenant's accepted request changed, and the gateway's own record as a second source.
 
-The first `attacks` run, at 79c3939ed, is not counted.
-Its removal step left one ingress policy in place that the tenant bundle had gained since, so four removals opened nothing and the suite failed.
-The step now reads the policies to remove from the cluster.
+Earlier runs of the same day are not counted.
+In the first `attacks` run, at 79c3939ed, the removal step left one ingress policy in place that the tenant bundle had gained since.
+Four removals opened nothing and the suite failed, so the step now reads the policies to remove from the cluster.
+`lab` at 79c3939ed and `attacks` at 6df23d9f5 gave the same table as above.
+They were run again because the detector did not yet write how many alerts it raised, and without that count a cut file could pass for a whole one.
