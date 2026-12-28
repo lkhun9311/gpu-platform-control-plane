@@ -86,12 +86,17 @@ func setup(args []string) (string, http.Handler, error) {
 		"Send people's tokens to the control API over http on a network you trust.")
 	k8sURL := fs.String("kubernetes-url", "", "A read-only path to the apiserver, such as kubectl proxy; for administrators only.")
 	promURL := fs.String("prometheus-url", "", "Prometheus; for administrators only.")
+	gatewayURL := fs.String("gateway-url", "", "The gateway's user port, for the chat playground; empty leaves the playground out.")
+	gatewayKeys := fs.String("gateway-keys-dir", "",
+		"Directory with one file per tenant, named after the tenant and holding one of its API keys, such as a mounted Secret.")
+	gatewayPlaintext := fs.Bool("gateway-plaintext", false, "Send tenants' keys to the gateway over http on a network you trust.")
 	if err := fs.Parse(args); err != nil {
 		return "", nil, err
 	}
 	cfg := console.Config{
 		Provider: console.Google, ClientID: *clientID, PublicURL: *publicURL,
 		ControlAPIURL: *apiURL, ControlAPIPlaintext: *apiPlaintext, KubernetesURL: *k8sURL, PrometheusURL: *promURL,
+		GatewayURL: *gatewayURL, GatewayKeysDir: *gatewayKeys, GatewayPlaintext: *gatewayPlaintext,
 		Files: http.Dir(*files),
 	}
 	switch *signIn {

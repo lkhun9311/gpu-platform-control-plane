@@ -73,6 +73,12 @@ type Config struct {
 	// KubernetesURL and PrometheusURL are read for platform administrators only; empty leaves the screen without a source.
 	KubernetesURL string
 	PrometheusURL string
+	// GatewayURL is where the playground's chats go; empty leaves the playground out.
+	GatewayURL string
+	// GatewayPlaintext accepts http to a gateway that is not on this machine.
+	GatewayPlaintext bool
+	// GatewayKeysDir holds one file per tenant, named after it, with an API key of that tenant's.
+	GatewayKeysDir string
 	// Files is the built page.
 	Files http.FileSystem
 	// IssuerClient and ControlAPIClient are apart so that a private CA trusted for the control API is not trusted for the issuer.
@@ -94,17 +100,35 @@ func (c Config) Validate() error {
 	if err != nil || public.Host == "" || strings.TrimSuffix(c.PublicURL, "/") != public.Scheme+"://"+public.Host {
 		return errors.New("the public URL must be an origin such as https://console.example.com")
 	}
-	if public.Scheme != "https" && (public.Scheme != "http" || !loopback(public)) {
+	if !carriesSecrets(public, false) {
 		return errors.New("the public URL must be https, except on this machine: the session cookie is sent over https only")
 	}
 	api, err := url.Parse(c.ControlAPIURL)
 	if err != nil || api.Host == "" {
 		return errors.New("sign-in needs the control API's URL")
 	}
-	if api.Scheme != "https" && (api.Scheme != "http" || !loopback(api) && !c.ControlAPIPlaintext) {
+	if !carriesSecrets(api, c.ControlAPIPlaintext) {
 		return errors.New("the control API's URL must be https, because each request carries a person's token; plaintext has a setting of its own")
 	}
+	if c.GatewayURL == "" {
+		return nil
+	}
+	gateway, err := url.Parse(c.GatewayURL)
+	if err != nil || gateway.Host == "" {
+		return errors.New("the gateway's URL is not one")
+	}
+	if !carriesSecrets(gateway, c.GatewayPlaintext) {
+		return errors.New("the gateway's URL must be https, because each request carries a tenant's key; plaintext has a setting of its own")
+	}
+	if c.GatewayKeysDir == "" {
+		return errors.New("the playground needs a directory of tenants' gateway keys")
+	}
 	return nil
+}
+
+// carriesSecrets says whether a credential may travel to u: over https, or over http on this machine or where the operator accepted it.
+func carriesSecrets(u *url.URL, plaintext bool) bool {
+	return u.Scheme == "https" || u.Scheme == "http" && (plaintext || loopback(u))
 }
 
 func loopback(u *url.URL) bool {
@@ -124,6 +148,8 @@ type Server struct {
 	api       *http.Client
 	// source reads Kubernetes and Prometheus and carries no credential of the person's.
 	source *http.Client
+	// gateway carries a tenant's key and has no timeout of its own, because a reply streams for longer than a read may take.
+	gateway *http.Client
 }
 
 // NewServer checks the configuration and prepares an empty set of sessions.
@@ -146,11 +172,16 @@ func NewServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	stream := http.DefaultTransport.(*http.Transport).Clone()
+	// A compressed stream could arrive in blocks and not event by event.
+	stream.DisableCompression = true
+	gateway := credentialClient(&http.Client{Transport: stream})
+	gateway.Timeout = 0
 	return &Server{
 		cfg: cfg, now: cfg.Now, sessions: newSessions(cfg.Now), attempts: aead,
 		exchanges: make(chan struct{}, maxExchanges),
 		issuer:    credentialClient(cfg.IssuerClient), api: credentialClient(cfg.ControlAPIClient),
-		source: &http.Client{Timeout: upstreamTimeout},
+		source: &http.Client{Timeout: upstreamTimeout}, gateway: gateway,
 	}, nil
 }
 
@@ -186,6 +217,17 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.readControlAPI(w, r, "/api/v1/tenants/"+tenant+"/usage")
 	})
+	// How one request was counted, for the link beside a reply.
+	mux.HandleFunc("GET /api/v1/tenants/{tenant}/usage/requests", func(w http.ResponseWriter, r *http.Request) {
+		tenant := r.PathValue("tenant")
+		if !tenantName.MatchString(tenant) {
+			http.NotFound(w, r)
+			return
+		}
+		s.readControlAPI(w, r, "/api/v1/tenants/"+tenant+"/usage/requests")
+	})
+	mux.HandleFunc("GET /api/v1/playground/models", s.listModels)
+	mux.HandleFunc("POST /api/v1/playground/chat", s.chat)
 	mux.HandleFunc("GET /k8s"+inferenceDeploymentsPath, func(w http.ResponseWriter, r *http.Request) {
 		s.readAsAdmin(w, r, s.cfg.KubernetesURL, inferenceDeploymentsPath)
 	})
@@ -218,7 +260,7 @@ func (s *Server) requireCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if _, sess, ok := s.session(r); !ok || !fromItsPage(r, sess) {
-				http.Error(w, "the request does not carry its session's CSRF token", http.StatusForbidden)
+				(&fault{status: http.StatusForbidden, code: "session_ended", message: "the request does not carry its session's CSRF token"}).write(w)
 				return
 			}
 		}
@@ -253,6 +295,8 @@ type sessionAnswer struct {
 	Admin bool   `json:"admin"`
 	// Tenant is empty for an administrator.
 	Tenant string `json:"tenant,omitempty"`
+	// Chat says whether the page may offer the playground; the server decides again on every chat.
+	Chat bool `json:"chat"`
 	// Subject is given only to someone without access, who needs it to ask for a mapping.
 	Subject   string `json:"subject,omitempty"`
 	CSRFToken string `json:"csrfToken,omitempty"`
@@ -271,7 +315,8 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request) {
 	who, err := s.whoIs(r.Context(), sess)
 	switch {
 	case err == nil && (who.Admin || who.Tenant != ""):
-		writeJSON(w, sessionAnswer{State: stateSignedIn, Admin: who.Admin, Tenant: who.Tenant, CSRFToken: sess.csrf})
+		writeJSON(w, sessionAnswer{State: stateSignedIn, Admin: who.Admin, Tenant: who.Tenant,
+			Chat: who.Chat && s.cfg.GatewayURL != "", CSRFToken: sess.csrf})
 	case err == nil || refusedWith(err, http.StatusForbidden):
 		writeJSON(w, sessionAnswer{State: stateNoAccess, Subject: sess.subject, CSRFToken: sess.csrf})
 	case refusedWith(err, http.StatusUnauthorized):
@@ -286,6 +331,8 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	Admin  bool   `json:"admin"`
 	Tenant string `json:"tenant"`
+	// Chat is false when the control API does not say, so an older one opens nothing.
+	Chat bool `json:"chat"`
 }
 
 // whoIs asks the control API what this person is.
@@ -442,24 +489,36 @@ func (s *Server) readControlAPI(w http.ResponseWriter, r *http.Request, path str
 	relay(w, s.api, req, "the control API")
 }
 
+// identified answers the request itself and returns false unless the control API says now who is signed in.
+// Someone it refuses is an empty caller, who may do nothing.
+func (s *Server) identified(w http.ResponseWriter, r *http.Request) (session, caller, bool) {
+	sess, ok := s.signedIn(w, r)
+	if !ok {
+		return session{}, caller{}, false
+	}
+	who, err := s.whoIs(r.Context(), sess)
+	switch {
+	case refusedWith(err, http.StatusUnauthorized):
+		http.Error(w, "sign in again to read this", http.StatusUnauthorized)
+		return session{}, caller{}, false
+	case refusedWith(err, http.StatusForbidden):
+		return sess, caller{}, true
+	case err != nil:
+		slog.Error("the control API did not say who is signed in", "error", err)
+		http.Error(w, "the control API cannot be asked who you are", http.StatusBadGateway)
+		return session{}, caller{}, false
+	}
+	return sess, who, true
+}
+
 // readAsAdmin reads a source that knows nothing of tenants, for a platform administrator only.
 // Who is one is asked of the control API on every request, because such a source would answer anyone.
 func (s *Server) readAsAdmin(w http.ResponseWriter, r *http.Request, base, path string) {
-	sess, ok := s.signedIn(w, r)
+	_, who, ok := s.identified(w, r)
 	if !ok {
 		return
 	}
-	who, err := s.whoIs(r.Context(), sess)
-	if refusedWith(err, http.StatusUnauthorized) {
-		http.Error(w, "sign in again to read this", http.StatusUnauthorized)
-		return
-	}
-	if err != nil && !refusedWith(err, http.StatusForbidden) {
-		slog.Error("the control API did not say who is signed in", "error", err)
-		http.Error(w, "the control API cannot be asked who you are", http.StatusBadGateway)
-		return
-	}
-	if err != nil || !who.Admin {
+	if !who.Admin {
 		http.Error(w, "this shows every tenant, so only a platform administrator may read it", http.StatusForbidden)
 		return
 	}
