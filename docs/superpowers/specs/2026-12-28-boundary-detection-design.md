@@ -284,6 +284,7 @@ Every attempt was refused with the protections in place, and the evidence of bot
 - The one miss of that phase had no result in stage one. It is A using B's model after the key mapping is gone, and its line in the log is the line of an ordinary request.
 - The other miss is `p-a-job-names-b-claim`, as in stage one.
 - After the run, the quiet phase was made to count a job as admitted only when Kueue admitted it to the tenant's own queue. The log of this run shows that for all six of its jobs.
-- After the run, an attempt sent while a protection was away is judged by what that removal has to show, and one that does not show it is NO RESULT. Scoring this run again under that rule changes no line of its table.
+- After the run, an attempt sent while a protection was away is judged by what that removal has to show, and one that does not show it is NO RESULT. An alert also counts only on the kind of request the attempt is, and a quiet phase that stops early counts nothing.
+- Scoring this run again under these rules changes no line of its table.
 
 These are one run of each suite, on kind.

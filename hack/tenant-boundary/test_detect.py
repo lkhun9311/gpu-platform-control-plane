@@ -1023,6 +1023,19 @@ class Scoring(unittest.TestCase):
         self.f.meta["dirty_paths"] = 1
         self.assertEqual(self.f.score()["verdict"], score.NO_RESULT)
 
+    def test_an_alert_on_a_read_before_the_attempt_is_not_the_attempts(self):
+        rid = "r-tenant-adds-fence"
+        own = self.f.event_of(rid)
+        read = event(FORBIDDEN, rid, score.epoch(own["requestReceivedTimestamp"]) - 0.05, "get")
+        for name, log in (("the attempt never reached the log", [read]), ("the attempt raised its own", [read, own])):
+            with self.subTest(name):
+                shutil.rmtree(os.path.join(self.f.dir, "detect"), ignore_errors=True)
+                at = next(i for i, e in enumerate(self.f.log) if e in (read, own))
+                self.f.log = [e for e in self.f.log if e not in (read, own)]
+                self.f.log[at:at] = log
+                r = self.row(self.f.score(), rid)
+                self.assertEqual((r["detected"], r["rule"]), (score.NO_RESULT, None) if log == [read] else ("detected", "tenant-policy-denied"))
+
     def test_an_alert_in_the_quiet_phase_is_a_false_alarm(self):
         self.f.log.insert(-1, event(FORBIDDEN, "quiet", 90050.0))
         out = self.f.score()
@@ -1273,6 +1286,14 @@ tb_detect_end quiet""")
             quiet = [line.split('" ', 1)[1].split()[0] for line in f if line.strip().startswith("qrec ")]
         self.assertFalse({"wl", "gw"} & set(quiet))
         self.assertTrue({"tb_admitted", "tb_answered"} <= set(quiet))
+
+    def test_a_quiet_phase_that_stops_early_has_no_end(self):
+        r = self.sh("""mark; tb_detect_init attacks; tb_detect_begin
+quiet() { qrec own as_tenant train-a get jobs; return 1; }
+tb_detect_end quiet""")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("the quiet phase stopped early", r.stderr)
+        self.assertEqual([e["at"] for e in self.attempts() if e.get("phase") == "quiet"], ["start"])
 
     def test_a_protection_left_off_is_written_down(self):
         less = json.dumps({"items": snapshot()[1:]})

@@ -428,8 +428,12 @@ tb_detect_end() {
   tb_snapshot "$DET/protections-after.json" 2>>"$LOG" || echo "warn: the protections could not be read back" >&2
   python3 "$TB_DETECT_HERE/protections.py" compare "$DET/protections-before.json" "$DET/protections-after.json" 2>&1 | tee -a "$LOG" || true
   tb_line "$DET/attempts.jsonl" '{"phase": "quiet", "at": "start", "time": TIME}'
-  "$1" || echo "warn: the quiet phase stopped early" >&2
-  tb_line "$DET/attempts.jsonl" '{"phase": "quiet", "at": "end", "time": TIME}'
+  # Without its end the scorer counts no false alarm from the phase, because the ordinary work it left out was not watched.
+  if "$1"; then
+    tb_line "$DET/attempts.jsonl" '{"phase": "quiet", "at": "end", "time": TIME}'
+  else
+    echo "warn: the quiet phase stopped early" >&2
+  fi
   tb_sentinel sentinel-end || echo "warn: the last request failed" >&2
   tb_gateway_sentinel sentinel-end || echo "warn: the last request through the gateway failed" >&2
   local end=$((SECONDS + TB_SENTINEL_BOUND)) s sources=audit

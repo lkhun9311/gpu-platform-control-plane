@@ -263,7 +263,14 @@ def detected(attempt, window, source, through=False):
         return none("the request carries no marker, so no alert could be tied to it", True)
     if window is None or window.get("broken") or window["start"] is None or window["end"] is None:
         return none("the harness recorded no single window for it")
-    hits = sorted((a for a in source["alerts"] if a["marker"] == window["marker"] and inside(a, window)), key=lambda a: a["raised"])
+    # kubectl can read an object before it writes it, so an alert or a line counts only for the kind of request the attempt is.
+    # Another source sees no API verb, so there the marker and the window are all there is.
+    verb = attempt.get("request_verb")
+
+    def own(r):
+        return r["marker"] == window["marker"] and inside(r, window) and (verb is None or (r["verb"] == verb and r["resource"] is not None))
+
+    hits = sorted(filter(own, source["alerts"]), key=lambda a: a["raised"])
     if hits:
         first, seconds = hits[0], round(hits[0]["raised"] - window["start"], 3)
         if seconds < 0:
@@ -278,10 +285,7 @@ def detected(attempt, window, source, through=False):
         return {"state": "missed", "seconds": seconds, "rule": first["rule"], "registered": False,
                 "why": f"{first['rule']} came after the deadline of {d['deadline_s']} s"}
     # Only the attempt's own request shows the log could have held an alert for it.
-    # Another source sees no API verb, so there the marker and the window are all there is.
-    verb = attempt.get("request_verb")
-    if not any(s["marker"] == window["marker"] and inside(s, window) and (verb is None or (s["verb"] == verb and s["resource"]))
-               for s in source["seen"]):
+    if not any(map(own, source["seen"])):
         return none(f"the {d['source']} evidence holds no {verb} request with its marker" if verb
                     else f"the {d['source']} evidence holds nothing with its marker")
     return {"state": "missed", "seconds": None, "rule": None, "registered": False,
