@@ -381,6 +381,15 @@ func main() {
 		"PrefixAffinity: chunks hashed per request at most.")
 	flag.IntVar(&routing.StepBudgetTokens, "routing-step-budget-tokens", routing.StepBudgetTokens,
 		"PrefixAffinity: the engine's per-step token budget the load escape divides a match by.")
+	resends := gateway.DefaultResendConfig()
+	flag.DurationVar(&resends.After, "resend-unanswered-after", resends.After,
+		"send a request once more, to another InferenceDeployment of its model, when its engine gave no byte of an answer: a stream after this "+
+			"long, any request after a lost connection or the 30s header timeout. The first attempt is closed before the second is opened. "+
+			"Set it above the healthy first-token p99, and only where engines run no tools of their own. 0, the default, sends nothing again.")
+	flag.Float64Var(&resends.Share, "resend-share", resends.Share,
+		"the most of a model's requests that may be sent again, as a fraction, so that an outage cannot double the load.")
+	flag.IntVar(&resends.Burst, "resend-burst", resends.Burst,
+		"how many of a model's requests may be sent again at once on top of --resend-share.")
 	zapOpts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
@@ -475,8 +484,8 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	if err := s.SetRoutingConfig(routing); err != nil {
-		log.Error(err, "configure routing")
+	if err := errors.Join(s.SetRoutingConfig(routing), s.ResendUnanswered(resends)); err != nil {
+		log.Error(err, "configure routing and resends")
 		os.Exit(1)
 	}
 	// The token is loaded before anything listens, so a missing or empty file stops the process rather than leaving an open /metrics behind a flag that claims otherwise.

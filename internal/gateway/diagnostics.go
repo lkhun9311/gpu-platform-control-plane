@@ -39,6 +39,8 @@ type DiagnosticsEntry struct {
 	AdmissionWaitMs *float64 `json:"admissionWaitMs"`
 	FirstContentMs  *float64 `json:"firstContentMs"`
 	CutShort        string   `json:"cutShort,omitempty"`
+	ResendPhase     string   `json:"resendPhase,omitempty"`
+	ResendResult    string   `json:"resendResult,omitempty"`
 	TraceID         string   `json:"traceId,omitempty"`
 	EndedUnixNanos  int64    `json:"endedUnixNanos"`
 }
@@ -142,7 +144,7 @@ func (tr *requestTrace) diagnosticsEntry(l doneLine, h http.Header) DiagnosticsE
 		RoutingPolicy: h.Get(HeaderRoutingPolicy), Backend: h.Get(HeaderRoutingBackend), RoutingReason: h.Get(HeaderRoutingReason),
 		RoutingMatch: h.Get(HeaderRoutingMatch), RoutingLoad: h.Get(HeaderRoutingLoad),
 		AdmissionWaitMs: millisBetween(tr.t.deciding, tr.t.decided), FirstContentMs: millisBetween(tr.t.entered, tr.t.firstContent),
-		CutShort: l.CutShort, TraceID: tr.traceID, EndedUnixNanos: l.EndedUnixNanos,
+		CutShort: l.CutShort, ResendPhase: l.ResendPhase, ResendResult: l.ResendResult, TraceID: tr.traceID, EndedUnixNanos: l.EndedUnixNanos,
 	}
 }
 
