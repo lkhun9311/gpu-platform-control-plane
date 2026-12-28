@@ -39,7 +39,9 @@ const (
 
 	maxAlarms = 500
 	// graphStep is the least time between two points, and graphPoints about how many points a line has at most.
-	graphStep   = 5 * time.Minute
+	// A longer range has a point every wideStep, or every few of them.
+	graphStep   = time.Minute
+	wideStep    = 5 * time.Minute
 	graphPoints = 500
 	// maxSeries is how many lines a graph has at most; the highest are kept.
 	maxSeries = 40
@@ -388,7 +390,7 @@ func (s *Server) alarmGraph(ctx context.Context, _ session, r *http.Request) (an
 	}
 	step := graphStep
 	for to.Sub(from)/step > graphPoints {
-		step += graphStep
+		step = step.Truncate(wideStep) + wideStep
 	}
 	// Counted back from the end, so the last point holds what happened just now.
 	// Whole seconds, so that the times asked for are the times that come back.

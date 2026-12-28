@@ -1,7 +1,8 @@
 import { useId } from "react";
 import type { GraphPart, GraphSeries, GraphUnit } from "../api/types";
 import { HOUR, fmtDay, fmtSecond, fmtWhen, type Range } from "../time";
-import { Plot, type Stop } from "./Plot";
+import { Plot, type Box, type Stop } from "./Plot";
+import { stackOf, thick, type Edge } from "./curve";
 import { axisOf, fmtValue, timeTicks } from "./scale";
 
 // Mark is one moment that is worth seeing on the graph, such as when an alarm began.
@@ -12,8 +13,6 @@ export interface Mark {
 
 type Point = { t: number; v: number | null };
 
-type Known = { t: number; v: number };
-
 // The causes a server can name, from the bottom of the stack to its top, each with the one colour it has everywhere.
 const CAUSES: Record<string, { name: string; colour: number }> = {
   cut_after_content: { name: "Cut after the first text", colour: 1 },
@@ -22,39 +21,16 @@ const CAUSES: Record<string, { name: string; colour: number }> = {
   failed: { name: "Failed with no answer", colour: 4 },
 };
 
-// layersOf lays each cause on the ones under it.
-// A cause without a value at a time is left out there and never laid as zero.
+// layersOf puts the causes in the order of the stack, from its bottom to its top.
 export function layersOf(parts: GraphPart[]) {
   const order = Object.keys(CAUSES);
   const place = (p: GraphPart) => (order.includes(p.cause) ? order.indexOf(p.cause) : order.length);
-  const under = new Map<number, number>();
   return [...parts]
     .sort((a, b) => place(a) - place(b))
     .map((p, i) => {
       const { name, colour } = CAUSES[p.cause] ?? { name: p.cause.replaceAll("_", " "), colour: (i % 4) + 1 };
-      const points = p.points.map(([at, v]) => {
-        const t = Date.parse(at);
-        const floor = under.get(t) ?? 0;
-        if (v !== null) under.set(t, floor + v);
-        return { t, v, floor, top: v === null ? null : floor + v };
-      });
-      return { name, colour: `part-${colour}`, points };
+      return { name, colour: `part-${colour}`, points: p.points.map(([at, v]) => ({ t: Date.parse(at), v })) };
     });
-}
-
-// runs splits a series where a value is missing, because a line across a hole would show values nobody measured.
-export function runs(points: Point[]): { t: number; v: number }[][] {
-  const out: { t: number; v: number }[][] = [];
-  let open: { t: number; v: number }[] | undefined;
-  for (const { t, v } of points) {
-    if (v === null) {
-      open = undefined;
-      continue;
-    }
-    if (!open) out.push((open = []));
-    open.push({ t, v });
-  }
-  return out;
 }
 
 // spread moves labels apart until no two overlap, keeping their order.
@@ -87,6 +63,14 @@ export function limitsOf(series: GraphSeries[], shared: number | null): { value:
 
 // at is the value at one time, or null when it is not known.
 const at = (points: Point[], t: number) => points.find((p) => p.t === t)?.v ?? null;
+
+// area is the outline of one part between its two edges.
+// The gap above the part below is a little of the panel itself, and never more than the part is thick.
+function area(box: Box, edges: Edge[], px: (t: number) => string, gap: number) {
+  const top = edges.map((e, i) => `${i ? "L" : "M"}${px(e.t)} ${box.y(e.top).toFixed(1)}`);
+  const back = edges.map((e) => `L${px(e.t)} ${Math.max(box.y(e.floor) - gap, box.y(e.top)).toFixed(1)}`).reverse();
+  return `${top.join("")}${back.join("")}Z`;
+}
 
 // LineGraph draws one value over time: as a stack of its causes where they are known, and as one filled line where they are not.
 // Only the causes are stacked, because the same share over two windows adds up to nothing.
@@ -197,17 +181,19 @@ export function LineGraph({
         marginTop={24 + marks.length * 22}
       >
         {(box) => {
-          const spot = (t: number, v: number) => `${box.x(share(t)).toFixed(1)} ${box.y(v).toFixed(1)}`;
-          const path = (run: Known[]) => run.map((p, i) => `${i ? "L" : "M"}${spot(p.t, p.v)}`).join("");
+          // A piece of a curve no longer than two pixels looks smooth on a screen of any density.
+          const fine = Math.min(Math.max(Math.ceil((box.right - box.left) / Math.max(times.length - 1, 1) / 2), 1), 200);
+          const px = (t: number) => box.x(share(t)).toFixed(1);
+          const path = (edges: Edge[]) => edges.map((e, i) => `${i ? "L" : "M"}${px(e.t)} ${box.y(e.top).toFixed(1)}`).join("");
+          const line = (edges: Edge[], cls: string) => {
+            const [only] = edges;
+            if (!only) return null;
+            return edges.length === 1 ? <circle key={only.t} className={`dot ${cls}`} cx={px(only.t)} cy={box.y(only.top)} r="3" /> : <path key={only.t} className={`line ${cls}`} d={path(edges)} />;
+          };
+          const stack = stackOf(layers.map((l) => l.points), fine);
+          const bare = stackOf([alone], fine)[0] ?? [];
+          const besideIt = beside ? (stackOf([beside.points], fine)[0] ?? []) : [];
           const ends = spread([total, second].map((p) => (p ? box.y(p.v ?? 0) : box.bottom)), 38, box.bottom - 6);
-          const line = (points: Point[], cls: string) =>
-            runs(points).map((run) =>
-              run.length === 1 && run[0] ? (
-                <circle key={run[0].t} className={`dot ${cls}`} cx={box.x(share(run[0].t))} cy={box.y(run[0].v)} r="3" />
-              ) : (
-                <path key={run[0]?.t} className={`line ${cls}`} d={path(run)} />
-              ),
-            );
           return (
             <>
               <defs>
@@ -220,22 +206,17 @@ export function LineGraph({
               </defs>
               {layers.map((l, i) => (
                 <g key={l.name}>
-                  {runs(l.points.map((p) => ({ t: p.t, v: p.top }))).map((run) => {
-                    const floors = run.map((p) => ({ t: p.t, v: l.points.find((q) => q.t === p.t)?.floor ?? 0 }));
-                    // The gap above the part below is a little of the panel itself, and never more than the part is thick.
-                    const low = floors.map((f, k) => Math.max(box.y(f.v) - (i > 0 ? 2.5 : 0), box.y(run[k]?.v ?? 0)));
-                    const back = floors.map((f, k) => `L${box.x(share(f.t)).toFixed(1)} ${(low[k] ?? 0).toFixed(1)}`).reverse().join("");
-                    return <path key={run[0]?.t} d={`${path(run)}${back}Z`} fill={`url(#${id}-${l.colour})`} />;
-                  })}
-                  {/* A cause that counted nothing has no thickness, and its line would hide the colour of the one under it. */}
-                  {line(l.points.map((p, k, all) => ({ t: p.t, v: i === 0 || [all[k - 1], p, all[k + 1]].some((q) => (q?.v ?? 0) > 0) ? p.top : null })), l.colour)}
+                  {stack[i]?.map((edges) => (
+                    <path key={edges[0]?.t} d={area(box, edges, px, i > 0 ? 2.5 : 0)} fill={`url(#${id}-${l.colour})`} />
+                  ))}
+                  {stack[i]?.flatMap((edges) => (i === 0 ? [edges] : thick(edges))).map((edges) => line(edges, l.colour))}
                 </g>
               ))}
-              {runs(alone).map((run) => (
-                <path key={run[0]?.t} d={`${path(run)}L${spot(run.at(-1)?.t ?? from, 0)}L${spot(run[0]?.t ?? from, 0)}Z`} fill={`url(#${id}-${mainColour})`} />
+              {bare.map((edges) => (
+                <path key={edges[0]?.t} d={area(box, edges, px, 0)} fill={`url(#${id}-${mainColour})`} />
               ))}
-              {line(alone, mainColour)}
-              {beside && line(beside.points, "thin")}
+              {bare.map((edges) => line(edges, mainColour))}
+              {besideIt.map((edges) => line(edges, "thin"))}
               {limits.map((l) => (
                 <g key={l.value}>
                   <line className="limit" x1={box.left} x2={box.right} y1={box.y(l.value)} y2={box.y(l.value)} />
@@ -266,7 +247,7 @@ export function LineGraph({
                 ({ p, name }, i) =>
                   p && (
                     <g key={name}>
-                      <circle className={`dot end ${i === 0 ? "whole" : "thin"}`} cx={box.x(share(p.t))} cy={box.y(p.v ?? 0)} r="5" />
+                      <circle className={`dot end ${i === 0 ? "whole" : "thin"}`} cx={box.x(share(p.t))} cy={box.y(p.v ?? 0)} r="4.5" />
                       <text className="latest" x={box.right + 12} y={(ends[i] ?? 0) + 3}>
                         {fmtValue(p.v, unit)}
                       </text>

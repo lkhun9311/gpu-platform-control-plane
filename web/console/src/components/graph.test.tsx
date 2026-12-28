@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { AlarmGraph, GraphPart, GraphSeries } from "../api/types";
 import { everyBucket } from "./StackBars";
 import { partsOf, subjectsOf } from "./AlarmFigure";
-import { LineGraph, SeriesTable, layersOf, limitsOf, runs, spread } from "./LineGraph";
+import { LineGraph, SeriesTable, layersOf, limitsOf, spread } from "./LineGraph";
+import { runs } from "./curve";
 import { axisOf, fmtValue, niceTicks, timeTicks } from "./scale";
 
 const at = (m: number) => new Date(Date.UTC(2026, 11, 28, 6, m)).toISOString();
@@ -112,10 +113,9 @@ describe("LineGraph", () => {
   // Written in another order than the stack has.
   const PARTS = [cause("engine_error", [[at(0), null], [at(60), 0.04], [at(120), 0.036]]), cause("cut_after_content", [[at(0), null], [at(60), 0.2], [at(120), 0.2]])];
 
-  it("lays each cause on the ones under it, in one order and with one colour for a cause", () => {
+  it("puts the causes in one order, each with its own colour", () => {
     const layers = layersOf(PARTS);
     expect(layers.map((l) => [l.name, l.colour])).toEqual([["Cut after the first text", "part-1"], ["Engine error", "part-3"]]);
-    expect(layers[1]?.points.map((p) => p.top)).toEqual([null, expect.closeTo(0.24), expect.closeTo(0.236)]);
   });
 
   it("names the causes and draws the other windows nowhere but in the reading and the table", () => {

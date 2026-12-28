@@ -542,7 +542,7 @@ func TestAGraphSaysWhereThereIsNoData(t *testing.T) {
 		q := r.URL.Query()
 		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 		one := func(model, first string) string {
-			return fmt.Sprintf(`{"metric":{"model":%q},"values":[[%d,%q],[%d,"NaN"],[%d,"0"]]}`, model, start, first, start+300, start+900)
+			return fmt.Sprintf(`{"metric":{"model":%q},"values":[[%d,%q],[%d,"NaN"],[%d,"0"]]}`, model, start, first, start+60, start+180)
 		}
 		result := one("a", "0.5")
 		if strings.Contains(q.Get("query"), "rate5m") {
@@ -550,12 +550,12 @@ func TestAGraphSaysWhereThereIsNoData(t *testing.T) {
 		}
 		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, result)
 	}
-	_, body := r.do(http.MethodGet, opsGraph+"?from=2026-12-01T00:00:00Z&to=2026-12-01T00:22:00Z", nil)
-	points := `"points":[["2026-12-01T00:02:00Z",%s],["2026-12-01T00:07:00Z",null],["2026-12-01T00:12:00Z",null],["2026-12-01T00:17:00Z",0],["2026-12-01T00:22:00Z",null]]`
+	_, body := r.do(http.MethodGet, opsGraph+"?from=2026-12-01T00:00:00Z&to=2026-12-01T00:04:30Z", nil)
+	points := `"points":[["2026-12-01T00:00:30Z",%s],["2026-12-01T00:01:30Z",null],["2026-12-01T00:02:30Z",null],["2026-12-01T00:03:30Z",0],["2026-12-01T00:04:30Z",null]]`
 	line := func(name, model, limit, first string) string {
 		return fmt.Sprintf(`{"name":%q,"labels":{"model":%q},"limit":%s,`+points+`}`, name, model, limit, first)
 	}
-	want := `"stepSeconds":300,"limit":null,`
+	want := `"stepSeconds":60,"limit":null,`
 	lines := `"series":[` + strings.Join([]string{
 		line("5 minutes, model a", "a", "0.144", "0.5"), line("5 minutes, model b", "b", "0.144", "null"), line("1 hour", "a", "0.144", "0.5"),
 		line("30 minutes", "a", "0.06", "0.5"), line("6 hours", "a", "0.06", "0.5"),
@@ -563,7 +563,7 @@ func TestAGraphSaysWhereThereIsNoData(t *testing.T) {
 	if !strings.Contains(body, want) || !strings.Contains(body, lines) {
 		t.Errorf("the graph is\n%s\nwant\n%s\nand\n%s", body, want, lines)
 	}
-	if q := e.queries(); !slices.Contains(q, "max_over_time(gateway:stream_lost:ratio_rate5m[300s])") {
+	if q := e.queries(); !slices.Contains(q, "max_over_time(gateway:stream_lost:ratio_rate5m[60s])") {
 		t.Errorf("the questions are %q", q)
 	}
 	if a := get[graphAnswer2](r, strings.Replace(opsGraph, "Fast", "Slow", 1)); a.Limit == nil || *a.Limit != 0.01 {
@@ -580,8 +580,13 @@ func TestAGraphSaysWhereThereIsNoData(t *testing.T) {
 		t.Errorf("the windows without a value are told as %+v", a)
 	}
 	e.answers["/api/v1/query_range"] = says(`{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	for from, step := range map[string]int64{"07T22": 60, "07T18": 60, "05T00": 600, "01T00": 1500} {
+		if a := get[graphAnswer2](r, opsGraph+"?from=2026-12-"+from+":00:00Z&to=2026-12-08T00:00:00Z"); a.StepSeconds != step {
+			t.Errorf("from %s a point stands for %d seconds, want %d", from, a.StepSeconds, step)
+		}
+	}
 	a := get[graphAnswer2](r, opsGraph+"?from=2026-12-01T00:00:00Z&to=2026-12-08T00:00:00Z")
-	if a.StepSeconds != 1500 || len(a.Series) != 0 || !strings.Contains(a.Source.Detail, "not the same as zero") {
+	if len(a.Series) != 0 || !strings.Contains(a.Source.Detail, "not the same as zero") {
 		t.Errorf("a week without data is %+v", a)
 	}
 	many := make([]string, 0, maxSeries+1)
@@ -647,7 +652,8 @@ func partsAddUp(t *testing.T, g graphAnswer2) (times int) {
 // Mutations that turn it red: take each cause at its own highest value; leave the line at the recorded value; write a missing cause as zero.
 func TestTheCausesOfALossAddUpToIt(t *testing.T) {
 	r, e := opsRig(t, nil)
-	span := "?from=2026-12-01T00:00:00Z&to=2026-12-01T00:10:00Z"
+	// Long enough for a step of five minutes, which holds more than one reading of the causes.
+	span := "?from=2026-11-30T14:00:00Z&to=2026-12-01T00:10:00Z"
 	end := time.Date(2026, 12, 1, 0, 10, 0, 0, time.UTC).Unix()
 	matrix := func(result string) string {
 		return `{"status":"success","data":{"resultType":"matrix","result":[` + result + `]}}`
