@@ -24,6 +24,7 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.SettleUsageUseCase.Decision
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.Settlements
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageSourcesUseCase.Retirement
 import io.micrometer.observation.ObservationRegistry
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.aop.framework.ProxyFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
@@ -49,6 +51,8 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
+import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.transaction.support.TransactionTemplate
 
 /**
@@ -106,7 +110,7 @@ class UsageSourcesTest : PostgresTest() {
             ControlApiProperties.Usage(listOf(), listOf(ReplicatedSource(gw, replicas, "http://{replica}.invalid:8081", "/unused")), Duration.ofHours(1), 100),
         )
         val sources = UsageSources(props, registry) { ordinal(it) in running }
-        private val client = object : GatewayUsageClient(json, ObservationRegistry.NOOP) {
+        val client: GatewayUsageClient = object : GatewayUsageClient(json, ObservationRegistry.NOOP) {
             override fun page(source: Source, after: Long, limit: Int): GatewayLedger.Page {
                 val at = running[ordinal(source.url())] ?: error("${source.name()} has no address")
                 return super.page(at.source(source.name(), tmp), after, limit)
@@ -238,6 +242,31 @@ class UsageSourcesTest : PostgresTest() {
         api.puller.pullAll()
         assertThat(heldDuringTheRead).containsExactly("$gw-0", "$gw-1")
         assertThat(api.through(from, hour(4))).describedAs("the new replica was never read").isNull()
+    }
+
+    /** Mutation that turns this red: drop the transaction of markedUsage, or its isolation level. */
+    @Test
+    fun `a replica met while an invoice is read is not passed over`() {
+        start(0)
+        val api = Api(1)
+        api.puller.pullAll()
+        val before = api.through(from, hour(4))
+        var raced = false
+        // What a pull does between the read of the sources and the read of their marks, on a connection of its own.
+        val racing = object : IngestMarks by marks {
+            override fun ingestedThrough(sources: List<String>) = run {
+                Thread { registry.meet("$gw-1"); marks.markCaughtUp("$gw-0", hour(5)); raced = true }.apply { start(); join() }
+                marks.ingestedThrough(sources)
+            }
+        }
+        val target = UsageService(tenants, ledger, api.puller, api.client, api.sources, reader, racing, settlements)
+        val usage = ProxyFactory(target).apply {
+            addAdvice(TransactionInterceptor(tx.transactionManager!!, AnnotationTransactionAttributeSource()))
+        }.proxy as TenantUsageQuery
+
+        assertThat(usage.markedUsage(tenant, from, hour(4)).ingestedThrough()).isEqualTo(before)
+        assertThat(raced).isTrue()
+        assertThat(marks.caughtUp("$gw-0")).contains(hour(5))
     }
 
     @Test

@@ -298,6 +298,11 @@ class Score(unittest.TestCase):
         self.no_result(after("replace", "gateway-1", claim="other"), "not a new Pod")
         self.no_result(after("volume-lost", "gateway-2", claim="c-gateway-2"), "did not lose its volume")
         self.no_result(after("roll", "gateway-0", uid="u-gateway-0"), "not a new Pod")
+        # Naming a replica that stayed as the target would otherwise pass with nothing removed.
+        c = Cell("scale-down")
+        c.fault["target"] = "gateway-1"
+        c.fault["before"] = [r for r in c.fault["before"] if r["name"] in c.replicas]
+        self.no_result(c, "still there")
         c = Cell("roll")
         c.fault["marks_up"]["gateway-0"] = iso(BEGIN)
         self.no_result(c, "was to be down")

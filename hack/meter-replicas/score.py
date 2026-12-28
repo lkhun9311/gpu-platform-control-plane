@@ -127,6 +127,8 @@ def check_fault(name, fault, replicas):
     before, after = by_name(fault.get("before"), "before"), by_name(fault.get("after"), "after")
     target = fault.get("target")
     need(set(after) == set(replicas), "the replicas after the fault are not the ones the window ended with")
+    if name == "scale-down":
+        need(target and target not in after, "the replica that was to go is still there")
     need(set(before) == set(after) | ({target} if name == "scale-down" else set()), "the replicas before the fault are not the expected ones")
 
     def same(r, *keys):

@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The usage use cases behind the ports both front ends call.
@@ -51,11 +53,16 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
         return new TenantUsage(tenant, w.from(), w.to(), ledger.totals(tenant, w.from(), w.to()));
     }
 
+    /**
+     * One snapshot for the sources, their marks, the gaps and the rows.
+     * A pull records a new replica and then moves the marks of the others, so an answer that listed the sources before
+     * it and read the marks after it would call a window complete that the new replica may have rows in.
+     */
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MarkedUsage markedUsage(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
         // Every source, not only those that served this tenant before: any of them may hold its next row.
-        // The mark comes before the gaps, so a source retired in between is seen as holding, as a gap or as both.
         OffsetDateTime mark = marks.ingestedThrough(sources.holding()).orElse(null);
         List<String> known = sources.known();
         TenantUsage u = usage(tenant, from, to);
