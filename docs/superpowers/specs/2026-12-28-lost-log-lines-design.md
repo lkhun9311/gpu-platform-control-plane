@@ -87,4 +87,64 @@ It is a Pod of its own because one beside the store would go down with it.
 
 ## Rehearsal
 
-REHEARSAL_PLACEHOLDER
+**This is no result.**
+Each cell ran once on kind, on one machine, with stub engines.
+It shows that the runner, the numbers and the alerts work together, and it says nothing about how much another run or EKS would lose.
+
+The first rehearsal used a fault of 90 s.
+
+| Cell | Tenant | Lines sent | Stored | Lost | Stored twice | Caught up after | Alerts that fired |
+|---|---|---:|---:|---:|---:|---:|---|
+| `healthy` | `team-a` | 10,800 | 10,800 | 0 | 0 | | none |
+| `healthy` | `team-b` | 10,800 | 10,800 | 0 | 0 | | none |
+| `rotate` | `team-a` | 54,000 | 54,000 | 0 | 0 | | none |
+| `rotate` | `team-b` | 54,000 | 54,000 | 0 | 0 | | none |
+| `flood` | `team-a` | 10,800 | 10,800 | 0 | 0 | | none |
+| `flood` | `team-b`, the flooder | 587,673 | 587,673 | 0 | 0 | | none |
+| `store` | `team-a` | 10,800 | 10,800 | 0 | 0 | 5.9 s | `GatewayLogNotChecked` |
+| `store` | `team-b` | 10,800 | 10,800 | 0 | 0 | 5.9 s | `GatewayLogNotChecked` |
+| `collector` | `team-a` | 10,800 | 10,800 | 0 | 1,785 | 2.0 s | none |
+| `collector` | `team-b` | 10,800 | 10,800 | 0 | 1,785 | 2.0 s | none |
+| `collector-kill` | `team-a` | 10,800 | 10,764 | 36 | 0 | 0.7 s | `GatewayLogLinesMissing` |
+| `collector-kill` | `team-b` | 10,800 | 10,764 | 36 | 0 | 0.7 s | `GatewayLogLinesMissing` |
+| `rotate-stopped` | `team-a` | 54,000 | 31,524 | 22,476 | 0 | 3.4 s | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `rotate-stopped` | `team-b` | 54,000 | 31,524 | 22,476 | 0 | 3.4 s | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `node` | `team-a` | 1,725 | 1,725 | 0 | 0 | | `GatewayLogSilent` |
+| `node` | `team-b` | 1,725 | 1,725 | 0 | 0 | | `GatewayLogSilent` |
+
+- Both cells that lost lines raised an alert, and the report named the span.
+  The numbers showed 72 missing lines where the client's record showed 72, and 44,959 where it showed 44,952.
+  The marks are numbered too, and the client knows nothing of them.
+- The healthy cell, the rotated one and the flood raised no alert and named no gap.
+- **Two predictions were refuted**: no alert fired in `collector`, and no line was lost in `node`.
+  [The registration](2026-12-28-log-loss-registration.md#changed-after-the-rehearsal) says what was changed for it.
+- The store grew by 18.3 bytes for each line, which is 0.051 GiB for a million requests.
+  Stub requests are alike and compress well, so real ones will cost more.
+
+The second rehearsal ran the four cells that the change touches, with a fault of 180 s, once each.
+No prediction as it is now registered was refuted.
+The scorer calls it no result, because four cells are not in it.
+
+| Cell | Tenant | Lines sent | Stored | Lost | Stored twice | Caught up after | Alerts that fired |
+|---|---|---:|---:|---:|---:|---:|---|
+| `store` | `team-a` | 16,200 | 16,200 | 0 | 0 | 2.3 s | `GatewayLogNotChecked` |
+| `store` | `team-b` | 16,200 | 16,200 | 0 | 0 | 2.3 s | `GatewayLogNotChecked` |
+| `collector` | `team-a` | 16,200 | 16,200 | 0 | 1,794 | 3.5 s | `GatewayLogSilent` |
+| `collector` | `team-b` | 16,200 | 16,200 | 0 | 1,794 | 3.5 s | `GatewayLogSilent` |
+| `rotate-stopped` | `team-a` | 81,000 | 30,162 | 50,838 | 0 | 3.3 s | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `rotate-stopped` | `team-b` | 81,000 | 30,162 | 50,838 | 0 | 3.3 s | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `node` | `team-a` | 1,731 | 1,731 | 0 | 0 | | `GatewayLogSilent` |
+| `node` | `team-b` | 1,731 | 1,731 | 0 | 0 | | `GatewayLogSilent` |
+
+In `rotate-stopped` the numbers showed 101,693 missing lines and the client's record 101,676.
+
+## Limits
+
+- No registered run has been made, so nothing here is a rate or a bound.
+- The healthy cell, the rotated one, the flood and the killed collector were not rehearsed at the longer length that is registered now.
+- A log path that is broken for under two minutes and loses nothing may raise no alert.
+- In `node` 42 and 40 requests of the last second and after it are unsettled, and whether a line of them was lost is not known.
+- The flood was limited by 32 connections to stub engines on one machine.
+  A faster gateway can fill a file sooner than the collector reads it.
+- On kind the client, the nodes and the store share one clock.
+  On EKS they do not, and that runner does not exist yet.
