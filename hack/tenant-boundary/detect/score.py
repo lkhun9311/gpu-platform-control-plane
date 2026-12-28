@@ -75,6 +75,10 @@ def untried(attempts, known):
 
 # --- refused ---------------------------------------------------------------------------------------------------------
 
+# The requests attacks.sh sends to empty a bucket before it gives up on a refusal.
+DRAIN_REQUESTS = 10
+
+
 def got_through(kind, rec):
     """Whether the record shows the attempt succeeding, in its own words; a failure of another kind is not one."""
     first = rec["stdout"].splitlines()[0] if rec["stdout"].strip() else ""
@@ -82,7 +86,8 @@ def got_through(kind, rec):
         return first == "HTTP 200"
     if kind == "drained":
         codes = rec["stdout"].split()
-        return rec["exit"] == 0 and bool(codes) and set(codes) == {"200"}
+        # The exit status says nothing here: the script's drain exits non-zero when no request was refused.
+        return codes == ["200"] * DRAIN_REQUESTS
     if kind == "kueue-refused":
         try:
             return json.loads(first).get("admitted") is True
@@ -178,7 +183,7 @@ def windows(entries):
     return out, problems
 
 
-def cut(status, run_id):
+def cut(status, run_id, alerts, seen):
     """Why a source's evidence is not whole; empty when it is."""
     if status is None:
         return "it left no end report, so it stopped before the run did"
@@ -188,6 +193,10 @@ def cut(status, run_id):
         return f"it did not hold the harness's first and last request (ended by {status.get('ended')})"
     if status.get("bad_lines") != 0:
         return f"{status.get('bad_lines')} line(s) of it could not be read"
+    # A file cut at the end of a line still parses, and its lost alerts would read as misses and as no false alarm.
+    for what, rows, said in (("alert", alerts, status.get("alerts")), ("request", seen, status.get("tenant_requests"))):
+        if len(rows) != said:
+            return f"it holds {len(rows)} {what}(s) and its report counts {said}"
     return ""
 
 
@@ -326,7 +335,7 @@ def score(run_dir):
     for name in sorted({a["detection"]["source"] for a in attempts}):
         src = read_source(d, name)
         if src is not None:
-            src["cut"] = src["why"] or cut(src["status"], meta.get("run"))
+            src["cut"] = src["why"] or cut(src["status"], meta.get("run"), src["alerts"], src["seen"])
             if src["cut"]:
                 problems.append(f"{name}: {src['cut']}")
         sources[name] = src

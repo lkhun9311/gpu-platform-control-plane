@@ -88,7 +88,7 @@ def seen_record(event, tenant):
 
 def follow(lines, seen, alerts, run, now=time.time):
     """Read the log to the harness's last request; return the status record."""
-    status = {"source": "audit", "run": run, "started": now(), "lines": 0, "bad_lines": 0, "tenant_requests": 0,
+    status = {"source": "audit", "run": run, "started": now(), "lines": 0, "bad_lines": 0, "tenant_requests": 0, "alerts": 0,
               "began": False, "ended": "eof"}
     for line in lines:
         status["lines"] += 1
@@ -110,6 +110,7 @@ def follow(lines, seen, alerts, run, now=time.time):
         for rule in rules_for(event):
             alerts.write(json.dumps(dict(rec, source="audit", rule=rule, raised=now())) + "\n")
             alerts.flush()
+            status["alerts"] += 1
         seen.write(json.dumps(rec) + "\n")
         seen.flush()
         if rec["marker"] == f"{run}/{BEGIN}":

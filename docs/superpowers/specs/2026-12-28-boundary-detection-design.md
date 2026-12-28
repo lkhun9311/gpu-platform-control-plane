@@ -63,7 +63,7 @@ The API server writes the event as it finishes the request, so a detector that n
 | NO RESULT | anything else |
 
 Missing or cut evidence is NO RESULT, never "missed" and never "refused".
-The log is whole when the detector read the harness's first and last request, and every line between them.
+The log is whole when the detector read the harness's first and last request and every line between them, and its files hold as many alerts and requests as its end report counts.
 The API server writes each event itself (`blocking` mode) and drops none for a full buffer, and an attempt whose own request is not in the log is NO RESULT.
 An alert recorded before a cut still counts, because a cut cannot invent one.
 

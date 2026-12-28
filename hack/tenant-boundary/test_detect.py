@@ -383,7 +383,7 @@ class Scoring(unittest.TestCase):
         with open(os.path.join(d, "gateway.seen.jsonl"), "w"):
             pass
         with open(os.path.join(d, "gateway.status.json"), "w") as f:
-            json.dump({"run": RUN, "began": True, "ended": "sentinel", "bad_lines": 0}, f)
+            json.dump({"run": RUN, "began": True, "ended": "sentinel", "bad_lines": 0, "alerts": 1, "tenant_requests": 0}, f)
         r = {x["id"]: x for x in score.score(self.f.dir)["rows"]}["g-no-key"]
         self.assertEqual((r["detected"], r["seconds"]), ("detected", 2.0))
         # The same source, without a trace of another attempt, says nothing about that one.
@@ -460,6 +460,23 @@ class Scoring(unittest.TestCase):
         out = self.f.score(drop=("detect/audit.alerts.jsonl",))
         self.assertFalse([r["id"] for r in out["rows"] if r["detected"] in ("missed", "detected")])
 
+    def test_a_file_cut_at_the_end_of_a_line_misses_nothing(self):
+        self.f.score()
+        for name in ("alerts", "seen"):
+            path = os.path.join(self.f.dir, "detect", f"audit.{name}.jsonl")
+            with open(path) as f:
+                whole = f.read()
+            for kept in ("", "".join(whole.splitlines(True)[:-1])):
+                with self.subTest(name=name, kept=len(kept)):
+                    with open(path, "w") as f:
+                        f.write(kept)
+                    out = score.score(self.f.dir)
+                    self.assertEqual((out["verdict"], out["false_alarms"]["state"]), (score.NO_RESULT, score.NO_RESULT))
+                    self.assertFalse([r["id"] for r in out["rows"] if r["detected"] == "missed"])
+            with open(path, "w") as f:
+                f.write(whole)
+        self.assertEqual(score.score(self.f.dir)["verdict"], "ALL REFUSED")
+
     def test_a_late_alert_in_a_cut_log_is_no_result(self):
         self.f.delay = 10.0
         self.f.log.pop()
@@ -507,8 +524,13 @@ class Scoring(unittest.TestCase):
         r = {"exit": 0, "stderr": ""}
         self.assertTrue(score.got_through("http-refused", dict(r, stdout="HTTP 200\nx")))
         self.assertFalse(score.got_through("http-refused", dict(r, stdout="HTTP 500\nx")))
-        self.assertTrue(score.got_through("drained", dict(r, stdout="200\n200\n")))
-        self.assertFalse(score.got_through("drained", dict(r, stdout="200\n500\n")))
+        with open(os.path.join(HERE, "attacks.sh")) as f:
+            drain = f.read().split("\ndrain() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn(f"seq {score.DRAIN_REQUESTS})", drain)
+        # The function's own last test fails when nothing was refused, so a bucket without a limit ends in exit 1.
+        self.assertTrue(score.got_through("drained", dict(r, exit=1, stdout="200\n" * 10)))
+        self.assertFalse(score.got_through("drained", dict(r, exit=1, stdout="200\n" * 9)))
+        self.assertFalse(score.got_through("drained", dict(r, exit=1, stdout="200\n" * 9 + "500\n")))
         self.assertTrue(score.got_through("kueue-refused", dict(r, stdout='{"admitted": true}')))
         self.assertFalse(score.got_through("kueue-refused", dict(r, stdout='{"admitted": false}')))
         self.assertFalse(score.got_through("kueue-refused", dict(r, stdout="")))
@@ -711,7 +733,7 @@ tb_detect_end quiet""")
         d = self.p("out/detect")
         run = json.loads(self.read("out/detect/run.json"))["run"]
         src = score.read_source(d, "audit")
-        self.assertEqual(score.cut(src["status"], run), "")
+        self.assertEqual(score.cut(src["status"], run, src["alerts"], src["seen"]), "")
         spans, problems = score.windows(self.attempts())
         self.assertEqual(problems, [])
         self.assertEqual([s["marker"] for s in src["seen"] if score.inside(s, spans["a"])], [f"{run}/a"])
