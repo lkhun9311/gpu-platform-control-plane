@@ -10,6 +10,8 @@
 #     --from-file=writer=<(openssl rand -hex 24 | tr -d '\n') --from-file=reader=<(openssl rand -hex 24 | tr -d '\n')
 # An empty token, or the same one twice, keeps the store's front from starting.
 # Where NetworkPolicy is not enforced, or cannot be tested, the store does not start, and its init container's log says so.
+# The log-check Pod needs an image of this repository, built from Dockerfile.platformctl; set its name under images.
+# Its metrics are read by config/prometheus, whose alerts say that lines are missing.
 # Design of record: docs/superpowers/specs/2026-12-27-incident-reconstruction-design.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -18,6 +20,7 @@ resources:
   - namespace.yaml
   - store.yaml
   - collector.yaml
+  - log-check.yaml
   - network-policy.yaml
 configMapGenerator:
   - name: log-collector

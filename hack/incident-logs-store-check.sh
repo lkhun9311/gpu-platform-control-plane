@@ -4,6 +4,8 @@
 #   origin    only the platform's own Pods can store a request, a tenant or an entry; an engine stores four fixed facts
 #   volume    a line repeated within ten seconds is stored once, with how many it stands for
 #   question  the command's queries narrow by tenant and by entry in the store itself, and name what was withheld or not shown
+#   loss      the counts that platformctl log-check asks for name a hole in a gateway's numbers and an end nobody announced,
+#             and nothing of a gateway that lost no line, also when its lines are stored twice
 #   access    the reader's token only reads, the collector's only writes, and no token opens nothing
 #   refusal   the init container passes only where one address answers and one does not, and the store's front does not
 #             start with an empty token
@@ -64,6 +66,25 @@ BESIDE=60
 NEXT=()
 for i in $(seq $BESIDE); do NEXT+=("{\"level\":\"error\",\"msg\":\"a line beside the request, number $i\"}"); done
 put ${P}_gateway-2_$U/gateway "${NEXT[@]}"
+# Three gateways with numbered lines: one whole, one without its lines 21 to 27, and one that ends without a word.
+# Their times are in the past, because a line is missed only once it is half a minute old.
+numbered() {
+  python3 -I - "$WORK/pods/${P}_$1_$U/gateway" "$2" "$3" "$4" "$5" <<'PY'
+import datetime, json, os, sys
+d, last, closed, lost, ends_ago = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "closed", range(*map(int, sys.argv[4].split("-"))), int(sys.argv[5])
+os.makedirs(d)
+now = datetime.datetime.now(datetime.timezone.utc)
+with open(d + "/0.log", "w") as f:
+    for n in range(1, last + 1):
+        at = now - datetime.timedelta(seconds=ends_ago + (last - n) * 5)
+        msg = "request log opened" if n == 1 else "request log closed" if closed and n == last else "request log mark"
+        if n not in lost:
+            print(at.strftime("%Y-%m-%dT%H:%M:%S.%f000Z"), "stderr F", json.dumps({"level": "info", "msg": msg, "log_writer": d.split("_")[1], "line_no": n}), file=f)
+PY
+}
+numbered gateway-whole 40 closed 0-0 60
+numbered gateway-hole 40 closed 21-28 60
+numbered gateway-gone 40 open 0-0 120
 # An engine: plain text, a line in the gateway's own format, JSON with text under msg, and one fact many times.
 ENGINE_SAYS=("INFO Received request r1: prompt: 'PLANTED-PROMPT', params: ..." "INFO generated PLANTED-ANSWER"
   "INFO Shutting down PLANTED-ANSWER" "{\"msg\":\"PLANTED-PROMPT\",\"tenant\":\"PLANTED-TENANT\"}"
@@ -96,7 +117,8 @@ URL=http://$(docker port "$RUN-access" 9428/tcp | head -1)
 # Six records of the gateway beside the ones above, the engine's stop and out of memory, and the control API's refused and
 # unbound calls as one each.
 # A record that is stored twice, by two intervals of the collector, is one here as it is in the command.
-WANT=$((BESIDE + 10))
+NUMBERED=$((40 + 33 + 40))
+WANT=$((BESIDE + 10 + NUMBERED))
 read_store() {
   curl -sS -H "Authorization: Bearer $READER" "$URL/select/logsql/query" --data-urlencode 'query=*' 2>/dev/null |
     jq -cS 'del(._stream_id, .log_count)' 2>/dev/null | sort -u
@@ -182,6 +204,24 @@ init refuses 'does not answer although' --network "$RUN"
 
 printf '%s' "$READER" >"$WORK/reader"
 go build -o "$WORK/platformctl" ./cmd/platformctl
+gaps() { "$WORK/platformctl" log-check -logs-url "$URL" -logs-credentials "$WORK/reader" -gateway-namespace "$P" -window 10m; }
+lost_lines() {
+  local out
+  if out=$(gaps 2>"$WORK/gaps.err"); then fail "the lost lines were not found: $out"; fi
+  [ "$(grep -c . <<<"$out")" -eq 2 ] || fail "want two gaps: $out $(cat "$WORK/gaps.err")"
+  grep -q '^7 lines that gateway Pod "gateway-hole" wrote between' <<<"$out" || fail "the hole is not named: $out"
+  grep -q '^gateway Pod "gateway-gone" has no stored line after' <<<"$out" || fail "the silent gateway is not named: $out"
+}
+lost_lines
+# A new collector with no memory reads every file again, and lines stored twice must not fill a hole or make one.
+docker restart "$RUN-collector" >/dev/null
+for _ in $(seq 30); do
+  twice=$(curl -sS -H "Authorization: Bearer $READER" "$URL/select/logsql/query" --data-urlencode 'query=line_no:* | stats count() n' | jq -r .n)
+  [ "$twice" -ge $((2 * NUMBERED)) ] && break
+  sleep 1
+done
+[ "$twice" -eq $((2 * NUMBERED)) ] || fail "$twice numbered lines are stored after the second reading, want each twice"
+lost_lines
 explain() { "$WORK/platformctl" incident -request-id - -gateway-namespace "$P" -logs-url "$URL" -logs-credentials "$WORK/reader" "$@" <<<r1; }
 report=$(explain -tenant team-a)
 grep -q 'cut short by: "upstream"' <<<"$report" || fail "the command did not explain the request: $report"
@@ -198,5 +238,6 @@ grep -q '^charged: no verdict' <<<"$report" || fail "two tenants share the ID, s
 
 echo "ok: $WANT lines stored, no planted text and no request named by an engine among them; each token does its own part only;"
 [ -z "${SHOW:-}" ] || echo "$stored"
+echo "ok: a hole in a gateway's numbers and a gateway that went silent are named, also with every line stored twice"
 echo "ok: the store starts only where one address answers and one is blocked, and never on an empty token; and the command"
 echo "    explains the request from the store, and names what was withheld and what is not shown"

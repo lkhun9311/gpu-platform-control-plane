@@ -58,12 +58,13 @@ jobs:
         run: |
           docker build -f Dockerfile -t scan/operator:ci .
           docker build -f Dockerfile.gateway -t scan/gateway:ci .
+          docker build -f Dockerfile.platformctl -t scan/platformctl:ci .
 
       # Fixable CRITICAL and HIGH only: an unfixed finding cannot be acted on by a rebuild, and failing on it
       # would teach the job to be ignored. The OS packages and the Go binary are both scanned.
       - name: Scan the images
         run: |
-          for img in scan/operator:ci scan/gateway:ci; do
+          for img in scan/operator:ci scan/gateway:ci scan/platformctl:ci; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
               image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --no-progress "$img"
           done

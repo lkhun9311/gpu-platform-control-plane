@@ -1,0 +1,57 @@
+# Asks the store every 15 s whether the numbered lines of the gateway are all there, and serves the answer as metrics.
+#
+# A Pod of its own, because one beside the store would go down with it and say nothing of that.
+# config/prometheus holds its PodMonitor and the alerts.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-check
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-check
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: log-check}
+  template:
+    metadata:
+      labels: {app: log-check}
+    spec:
+      serviceAccountName: log-check
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: log-check
+          image: platformctl:latest
+          args:
+            - log-check
+            - -listen=:8080
+            - -logs-url=http://log-store:9428
+            - -logs-credentials=/token/reader
+          ports:
+            - {name: metrics, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: token, mountPath: /token, readOnly: true}
+      volumes:
+        - name: token
+          secret:
+            secretName: log-store-tokens
+            defaultMode: 0440
+            items: [{key: reader, path: reader}]

@@ -1,0 +1,25 @@
+# Builds platformctl, for what runs inside a cluster: config/incident-logs runs `platformctl log-check` from it.
+#
+# An image of its own, for the reason Dockerfile.gateway gives: neither the operator nor the gateway should be redeployed
+# when only this changes.
+# Both bases are pinned by digest, and Dependabot raises them, as in the other Dockerfiles.
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /workspace
+# go.mod and go.sum first, so the dependency layer survives a change of the source.
+COPY go.mod go.mod
+COPY go.sum go.sum
+RUN go mod download
+
+COPY . .
+# GOARCH has no default, so the build follows the host that runs it.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o platformctl ./cmd/platformctl
+
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+WORKDIR /
+COPY --from=builder /workspace/platformctl .
+USER 65532:65532
+
+ENTRYPOINT ["/platformctl"]

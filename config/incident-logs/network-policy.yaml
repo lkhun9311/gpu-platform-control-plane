@@ -14,6 +14,8 @@ spec:
     - from:
         - podSelector:
             matchLabels: {app: log-collector}
+        - podSelector:
+            matchLabels: {app: log-check}
         - namespaceSelector:
             matchLabels:
               incident-logs: reader  # Only from namespaces with this label
@@ -37,6 +39,36 @@ spec:
     matchLabels: {app: log-collector}
   policyTypes: [Ingress, Egress]
   ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: log-store}
+      ports:
+        - {port: 9428, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+# Its metrics name Pods and count lines, and are open to the namespaces config/network-policy opens metrics to.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: log-check
+spec:
+  podSelector:
+    matchLabels: {app: log-check}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {metrics: enabled}
+      ports:
+        - {port: 8080, protocol: TCP}
   egress:
     - to:
         - podSelector:
