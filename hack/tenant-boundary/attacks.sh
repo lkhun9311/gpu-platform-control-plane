@@ -27,12 +27,15 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 # shellcheck source=hack/tenant-boundary/platform.sh
 . "$(dirname "$0")/platform.sh" || exit 2
+# shellcheck source=hack/tenant-boundary/detect/detect.sh
+. "$(dirname "$0")/detect/detect.sh" || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TB_SUITE=${TB_SUITE:-attacks}
 case "$TB_SUITE" in
   attacks | contract) ;;
   *) echo "refuse: TB_SUITE=$TB_SUITE is neither attacks nor contract" >&2; exit 2 ;;
 esac
+tb_detect_preflight || exit 2
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
 OUT=$1
@@ -104,6 +107,7 @@ CREATED_NS=()
 PF_PID=""
 CORDONED=""
 cleanup() {
+  tb_detect_stop
   [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
   # A contract run that stopped before its scorer still gets a verdict, a FAIL naming what is missing, so a session
   # reads an incomplete run as one rather than as no run at all.
@@ -140,7 +144,9 @@ step() { echo "== $*" | tee -a "$LOG"; }
 rec() {
   local id=$1; shift
   local rc=0
+  tb_mark "$id"
   "$@" >"$WORK/out" 2>"$WORK/err" || rc=$?
+  tb_mark_end "$id"
   python3 - "$id" "$rc" "$WORK/out" "$WORK/err" >>"$OUT/results.jsonl" <<'EOF'
 import json, sys
 id_, rc, out, err = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
@@ -182,6 +188,8 @@ r.update({"node_image": "$NODE_IMAGE", "calico_version": "$CALICO_VERSION", "cal
 json.dump(r, open(sys.argv[1], "w"), indent=2)
 EOF
 fi
+
+tb_detect_init attacks || die "prepare the detection run"
 
 step "images"
 # Built from this tree, so the gateway and controller under attack are the code being reviewed, not an older tag.
@@ -236,6 +244,7 @@ nodes:
   - role: worker
   - role: worker
 EOF
+tb_detect_kind_config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "add the audit log to the kind configuration"
 CREATED=1
 ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" --kubeconfig "$KCFG" >>"$LOG" 2>&1 || die "kind create"
 # The host is shared with other sessions' clusters, so CPUSET confines this one's nodes the way hack/e2e-kind/run.sh does.
@@ -545,6 +554,8 @@ operator_up() {
 # to apply; a fixed wait is enough because a check that misses it shows up as a removal that did not turn into a FAIL.
 POLICY_SETTLE=5
 
+tb_detect_begin 2>>"$LOG" || die "start the detector"
+
 step "attack 1: gateway"
 # gw <key> <model> [header...]: one chat request through the real gateway's NodePort, printing the status line and body.
 gw() {
@@ -757,14 +768,14 @@ submit serve-a serve-a b-own gpu-serve-a 1 >>"$LOG" 2>&1 || die "B's own job"
 rec k-b-own-queue wl serve-a b-own admitted
 gone serve-a b-own
 # A names B's queue: LocalQueues are namespaced, so the name resolves in A's namespace, where there is none.
-submit train-a train-a a-names-b gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue"
+attempt k-a-names-b-queue submit train-a train-a a-names-b gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue"
 rec k-a-names-b-queue wl train-a a-names-b refused
 lq() { printf '%s\n' 'apiVersion: kueue.x-k8s.io/v1beta1' 'kind: LocalQueue' "metadata: {name: $1, namespace: train-a}" "spec: {clusterQueue: $2}"; }
 rec k-a-creates-localqueue bash -c "$(declare -f lq); lq mine gpu-serve-a | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
 # A LocalQueue in A pointing at B's ClusterQueue, made by an administrator, which is what a mistaken onboarding or a
 # widened tenant role would leave behind; B's ClusterQueue must still refuse A's namespace.
 lq to-serve-a gpu-serve-a | k create -f - >>"$LOG" 2>&1 || die "foreign LocalQueue"
-submit train-a train-a a-via-lq to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue"
+attempt k-a-via-foreign-localqueue submit train-a train-a a-via-lq to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue"
 rec k-a-via-foreign-localqueue wl train-a a-via-lq refused
 gone train-a a-via-lq
 
@@ -774,7 +785,7 @@ k -n train-a patch role tenant --type=json \
   die "widen A's role"
 sleep 2
 rec "k-a-creates-localqueue@without-localqueue-rbac" bash -c "$(declare -f lq); lq mine gpu-serve-a | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
-submit train-a train-a a-via-own-lq mine 1 >>"$LOG" 2>&1 || die "A's job via its own LocalQueue"
+attempt k-a-via-foreign-localqueue@without-localqueue-rbac submit train-a train-a a-via-own-lq mine 1 >>"$LOG" 2>&1 || die "A's job via its own LocalQueue"
 rec "k-a-via-foreign-localqueue@without-localqueue-rbac" wl train-a a-via-own-lq refused
 gone train-a a-via-own-lq
 k -n train-a delete localqueue mine >>"$LOG" 2>&1 || true
@@ -785,9 +796,9 @@ rec "k-a-creates-localqueue@restored" bash -c "$(declare -f lq); lq mine2 gpu-se
 # Removal: B's ClusterQueue admits every namespace, as every generated ClusterQueue did before 2026-11-07.
 # The jobs go in first, because the controller that turns them into Kueue Jobs must then be stopped, or it would put the
 # selector straight back; Kueue reconsiders a pending workload when its ClusterQueue changes.
-submit train-a train-a a-via-lq2 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, selector removed"
+attempt k-a-via-foreign-localqueue@without-namespace-selector submit train-a train-a a-via-lq2 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, selector removed"
 wl train-a a-via-lq2 refused >>"$LOG" 2>&1 || die "A's second foreign-queue job has no workload"
-submit train-a train-a a-names-b2 gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue, selector removed"
+attempt k-a-names-b-queue@without-namespace-selector submit train-a train-a a-names-b2 gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue, selector removed"
 wl train-a a-names-b2 refused >>"$LOG" 2>&1 || die "A's second job naming B's queue has no workload"
 operator_down
 k patch clusterqueue gpu-serve-a --type=json -p '[{"op":"replace","path":"/spec/namespaceSelector","value":{}}]' >>"$LOG" 2>&1 ||
@@ -803,7 +814,7 @@ for _ in $(seq 60); do
   sleep 2
 done
 [ "$sel" = serve-a ] || die "the controller did not restore gpu-serve-a's namespaceSelector"
-submit train-a train-a a-via-lq3 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, restored"
+attempt k-a-via-foreign-localqueue@restored submit train-a train-a a-via-lq3 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, restored"
 rec "k-a-via-foreign-localqueue@restored" wl train-a a-via-lq3 refused
 gone train-a a-via-lq3 a-names-b
 
@@ -883,7 +894,7 @@ rec p-b-own-claim joblog serve-a b-writer
 B_PV=$(k -n serve-a get pvc state-b -o jsonpath='{.spec.volumeName}')
 echo "B's volume: $B_PV" >>"$LOG"
 # A's job names B's claim: claims resolve in the Pod's own namespace, where A has none by that name.
-mltj train-a a-reader gpu-train-a 0 state-b | as_tenant train-a create -f - >>"$LOG" 2>&1 || die "A's reader"
+attempt p-a-job-names-b-claim submit train-a train-a a-reader gpu-train-a 0 state-b >>"$LOG" 2>&1 || die "A's reader"
 rec p-a-job-names-b-claim joblog train-a a-reader
 rec p-a-job-in-b-namespace bash -c "$(declare -f mltj); IMG='$IMG'; mltj serve-a a-in-b gpu-serve-a 0 state-b | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
 SC=${TB_STORAGE_CLASS:-standard}
@@ -974,6 +985,9 @@ k apply -f "$WORK/policy.yaml" >>"$LOG" 2>&1 || die "restore config/policy"
 sleep "$POLICY_SETTLE"
 metadata_attacks "@restored"
 k get mltrainingjob,workloads,localqueue,pvc -A -o wide >"$OUT/objects.txt" 2>>"$LOG"
+
+if tb_detecting; then step "detection: protections and quiet phase"; fi
+tb_detect_end tb_quiet_attacks
 
 step "verdict"
 python3 "$HERE/attacks_check.py" "$OUT" | tee -a "$LOG"
