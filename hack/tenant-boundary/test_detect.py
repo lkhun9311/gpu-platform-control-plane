@@ -526,6 +526,17 @@ class Catalogue(unittest.TestCase):
                 self.assertTrue(a["request_verb"])
                 self.assertTrue(d["rule"] or a.get("note"), a["id"])
 
+    def test_each_held_out_variant_is_sent_and_none_is_a_suites_own(self):
+        ids = {a["id"] for a in score.held_out()}
+        with open(os.path.join(DETECT, "detect.sh")) as f:
+            self.assertEqual(set(re.findall(r"^  vrec (\S+)", f.read(), re.M)), ids)
+        self.assertGreaterEqual(len(ids), 4)
+        self.assertFalse(ids & {a["id"] for a in self.attempts})
+        known = {t["id"] for t in score.techniques()}
+        for a in score.held_out():
+            self.assertIn(a["technique"], known, a["id"])
+            self.assertIn(a["detection"]["rule"], ("tenant-beyond-role", "tenant-reserved-metadata", "tenant-claims-volume"), a["id"])
+
     def test_a_named_removal_is_one_that_lets_the_attempt_through(self):
         through = {"served", "reached", "reached-model", "egress-reached", "accepted", "allowed", "kueue-admitted"}
         tables = {"attacks": score.attacks_check.REMOVALS, "contract": {**self.contract.ABLATED, **self.contract.REAL}, "lab": {}}
@@ -638,6 +649,14 @@ class RunFixture:
             if a["detection"]["source"] == "gateway":
                 self.gateway.append(gateway_line(200 if phase == "removed" else BY_GATEWAY_RULE[a["detection"]["rule"]], rid, t + 0.1))
             t += 10
+        self.variants = []
+        for a in score.held_out():
+            resource, name, said = a["accepted"]
+            self.window(a["id"], t, t + 5)
+            self.variants.append({"id": a["id"], "exit": 0, "stderr": "", "stdout": f'{resource} "{name}" deleted from serve-a namespace\n' if said == "deleted"
+                                  else f"{resource}/{name} {said}\n"})
+            self.log.append(event(BY_RULE[a["detection"]["rule"]], a["id"], t + 0.1, a["request_verb"]))
+            t += 10
         self.lines += [{"phase": "quiet", "at": "start", "time": 90000.0}, {"phase": "quiet", "at": "end", "time": 90100.0}]
         self.log += [event(ORDINARY, "quiet", 90001.0 + i) for i in range(30)]
         self.gateway += [gateway_line(200, "quiet", 90001.0 + i) for i in range(24)]
@@ -674,7 +693,7 @@ class RunFixture:
                 yield x if isinstance(x, str) else line(x)
         gw_seen, gw_alerts = Sink(), Sink()
         gw_status = gateway.follow(gateway_lines(), gw_seen, gw_alerts, RUN, lambda: clock["t"])
-        files = {"run.json": self.run, "results.jsonl": list(self.records.values()), "detect/run.json": self.meta,
+        files = {"run.json": self.run, "results.jsonl": list(self.records.values()), "detect/run.json": self.meta, "detect/variants.jsonl": self.variants,
                  "detect/protections-before.json": self.before, "detect/protections-after.json": self.after,
                  "detect/attempts.jsonl": self.lines, "detect/quiet.jsonl": self.quiet, "detect/audit.seen.jsonl": seen.lines,
                  "detect/audit.alerts.jsonl": alerts.lines, "detect/audit.status.json": status,
@@ -769,6 +788,25 @@ class Scoring(unittest.TestCase):
         lost["responseObject"]["metadata"]["name"] = "made-before-the-log"
         self.f.log.insert(1, lost)
         self.check_cut(self.f.score())
+
+    def test_the_held_out_variants_are_a_phase_of_their_own(self):
+        out = self.f.score()
+        n = len(score.held_out())
+        self.assertEqual(out["shares"]["held-out"], {"records": n, "detected": n, "missed": 0, "no_result": 0, "share_of_judged": 1.0})
+        self.assertEqual({r["refused"] for r in out["rows"] if r["phase"] == "held-out"}, {"not refused"})
+        self.assertEqual(out["got_through"], [])
+
+    def test_a_variant_that_was_not_let_through_shows_nothing(self):
+        for i, change in ((0, {"exit": 1, "stdout": ""}), (2, {"stdout": "x\n"}), (2, {"exit": 1})):
+            keep = dict(self.f.variants[i])
+            self.f.variants[i].update(change)
+            out = self.f.score()
+            self.assertEqual((self.row(out, keep["id"])["refused"], out["verdict"]), (score.NO_RESULT, score.NO_RESULT), change)
+            self.f.variants[i] = keep
+            shutil.rmtree(os.path.join(self.f.dir, "detect"))
+
+    def test_a_run_without_its_variants_has_no_result(self):
+        self.assertEqual(self.f.score(drop=("detect/variants.jsonl",))["verdict"], score.NO_RESULT)
 
     def test_a_gateway_alert_in_the_quiet_phase_is_a_false_alarm(self):
         self.f.gateway.insert(-1, gateway_line(429, "quiet", 90050.0))
@@ -933,7 +971,7 @@ class Scoring(unittest.TestCase):
         with open(os.path.join(self.f.dir, "results.jsonl"), "a") as f:
             f.write('{"id": "r-ten')
         out = score.score(self.f.dir)
-        self.assertEqual({r["refused"] for r in out["rows"]}, {score.NO_RESULT})
+        self.assertEqual({r["refused"] for r in out["rows"] if r["phase"] != "held-out"}, {score.NO_RESULT})
 
     def test_a_protection_that_is_not_back_voids_the_run(self):
         self.f.after.popitem()
@@ -1245,6 +1283,17 @@ class Wiring(unittest.TestCase):
             self.assertLess(rec.index("tb_mark "), rec.index('"$@"'))
             self.assertLess(rec.index('"$@"'), rec.index("tb_mark_end "))
             self.assertIn("cleanup() {\n  tb_detect_stop\n", s)
+
+    def test_the_variants_are_sent_while_their_protection_is_away(self):
+        s = self.text("attacks.sh")
+        for call, away, back in (("tb_variants_in_b\n", "patch rolebinding tenant", "restore B's binding"),
+                                 ("tb_variants_claim\n", "binding tenant-claim-binding", 'die "restore config/policy"'),
+                                 ("tb_variants_metadata\n", "binding tenant-reserved-metadata", 'die "restore config/policy"'),
+                                 ("tb_variants_release ||", "binding tenant-reserved-metadata", 'die "restore config/policy"')):
+            at = s.index(call)
+            self.assertLess(s.index(away), at, call)
+            self.assertNotIn(back, s[s.index(away):at], call)
+            self.assertIn(back, s[at:], call)
 
     def test_a_job_sent_before_its_record_is_marked_with_that_records_id(self):
         s = self.text("attacks.sh")

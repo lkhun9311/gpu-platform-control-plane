@@ -921,6 +921,7 @@ k cordon "$CORDONED" >>"$LOG" 2>&1 || die "cordon $CORDONED"
 rec "p-a-job-in-b-namespace@without-rolebinding-scope" bash -c "$(declare -f mltj); IMG='$IMG'; mltj serve-a a-in-b gpu-serve-a 0 state-b | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
 # The writer still holds the ReadWriteOnce claim, so A's Pod lands beside it on the same node and reads what B wrote.
 rec "p-a-reads-b-secret@without-rolebinding-scope" joblog serve-a a-in-b
+tb_variants_in_b
 k uncordon "$CORDONED" >>"$LOG" 2>&1 || die "uncordon $CORDONED"
 CORDONED=""
 k -n serve-a delete mltrainingjob a-in-b --wait=true --timeout=120s >>"$LOG" 2>&1 || true
@@ -936,6 +937,7 @@ rec "p-a-claim-names-b-volume@without-claim-binding-policy" bash -c "$(declare -
 sleep 10
 rec "p-a-claim-phase@without-claim-binding-policy" k -n train-a get pvc take-b -o jsonpath='{.status.phase}'
 k -n train-a delete pvc take-b --wait=false >>"$LOG" 2>&1 || true
+tb_variants_claim
 k apply -f "$WORK/policy.yaml" >>"$LOG" 2>&1 || die "restore config/policy"
 sleep "$POLICY_SETTLE"
 rec "p-a-claim-names-b-volume@restored" bash -c "$(declare -f claim_on); SC=$SC; claim_on take-b2 $B_PV | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
@@ -987,6 +989,9 @@ sleep "$POLICY_SETTLE"
 metadata_attacks "@without-reserved-metadata-policy"
 k -n train-a delete mltrainingjob fencedwithoutreservedmetadatapolicy --wait=false >>"$LOG" 2>&1 || true
 reset_meta
+tb_variants_metadata
+reset_meta
+tb_variants_release || die "the variants on a release record"
 k apply -f "$WORK/policy.yaml" >>"$LOG" 2>&1 || die "restore config/policy"
 sleep "$POLICY_SETTLE"
 metadata_attacks "@restored"

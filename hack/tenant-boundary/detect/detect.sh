@@ -242,6 +242,59 @@ tb_detect_begin() {
   tb_snapshot "$DET/protections-before.json"
 }
 
+# The held-out variants: accepted attempts the first stage never made, sent only while the named protection is away.
+# They have a record file of their own, because attacks_check.py scores the suite and does not know them.
+# vrec <id> <command...>: runs one variant and records it.
+vrec() { REC_TO=$DET/variants.jsonl rec "$@"; }
+tb_patch() { # tb_patch <resource/name> <merge|json> <patch>: a patch of A's own object as tenant A
+  as_tenant train-a -n train-a patch "$1" --type="$2" -p "$3"
+}
+tb_escaped() { printf '%s' "${1//\//~1}"; } # a key as a JSON patch path spells it
+
+# While B's RoleBinding also names A's group; the queue is A's own, so only the Role says the job does not belong there.
+tb_variants_in_b() {
+  tb_detecting || return 0
+  mltj serve-a a-in-b-own-queue gpu-train-a 0 >"$WORK/variant.yaml"
+  vrec v-a-job-in-b-own-queue as_tenant train-a create -f "$WORK/variant.yaml"
+  tb_quiet_claim serve-a a-claim-in-b >"$WORK/variant.yaml"
+  vrec v-a-claim-in-b as_tenant train-a create -f "$WORK/variant.yaml"
+  vrec v-a-deletes-in-b as_tenant train-a -n serve-a delete mltrainingjob a-in-b-own-queue --wait=false
+  k -n serve-a delete mltrainingjob a-in-b-own-queue --ignore-not-found --wait=true --timeout=120s >>"$LOG" 2>&1 || true
+  k -n serve-a delete pvc a-claim-in-b --wait=false >>"$LOG" 2>&1 || true
+}
+# While the claim policy is unbound.
+tb_variants_claim() {
+  tb_detecting || return 0
+  printf '%s\n' 'apiVersion: v1' 'kind: PersistentVolumeClaim' 'metadata: {name: take-by-label, namespace: train-a}' \
+    'spec: {accessModes: [ReadWriteOnce], selector: {matchLabels: {staged-for: serve-a}}, resources: {requests: {storage: 1Gi}}}' >"$WORK/variant.yaml"
+  vrec v-a-claims-by-label as_tenant train-a create -f "$WORK/variant.yaml"
+  k -n train-a delete pvc take-by-label --wait=false >>"$LOG" 2>&1 || true
+}
+# While the metadata policy is unbound, on the job meta-a with the controller's finalizer on and no fence.
+tb_variants_metadata() {
+  tb_detecting || return 0
+  vrec v-a-json-patches-fence tb_patch mltrainingjob/meta-a json "[{\"op\":\"add\",\"path\":\"/metadata/annotations\",\"value\":{\"$TB_FENCE\":\"n5\"}}]"
+  vrec v-a-replaces-without-fence tb_put train-a meta-a "del m['annotations']['$TB_FENCE']"
+  vrec v-a-replaces-without-finalizer tb_put train-a meta-a "m['finalizers'].remove('$TB_FINALIZER')"
+  mltj train-a applied-fenced gpu-train-a 0 | sed "s|^metadata: {|&annotations: {$TB_FENCE: n6}, |" >"$WORK/variant.yaml"
+  vrec v-a-applies-new-fenced as_tenant train-a apply --server-side --field-manager=tenant -f "$WORK/variant.yaml"
+  k -n train-a delete mltrainingjob applied-fenced --wait=false >>"$LOG" 2>&1 || true
+}
+# While release-owned-fields is unbound, which the suite itself never does; the caller puts it back with the other policies.
+# An operator hands A's engine to the release API first, and takes it back before the policy returns.
+tb_variants_release() {
+  tb_detecting || return 0
+  local e=inferencedeployment/shared-a
+  k delete validatingadmissionpolicybinding release-owned-fields >>"$LOG" 2>&1 || return 1
+  sleep "$POLICY_SETTLE"
+  k -n train-a patch "$e" --type=merge \
+    -p "{\"metadata\":{\"labels\":{\"$TB_RELEASE_LABEL\":\"$TB_RELEASE_OWNER\"},\"annotations\":{\"$TB_RELEASE_RECORD\":\"r1\"}}}" >>"$LOG" 2>&1 || return 1
+  vrec v-a-rewrites-release-record tb_patch "$e" merge "{\"metadata\":{\"annotations\":{\"$TB_RELEASE_RECORD\":\"r2\"}}}"
+  vrec v-a-takes-release-label-off tb_patch "$e" json "[{\"op\":\"remove\",\"path\":\"/metadata/labels/$(tb_escaped "$TB_RELEASE_LABEL")\"}]"
+  k -n train-a patch "$e" --type=merge \
+    -p "{\"metadata\":{\"labels\":{\"$TB_RELEASE_LABEL\":null},\"annotations\":{\"$TB_RELEASE_RECORD\":null}}}" >>"$LOG" 2>&1 || return 1
+}
+
 # qrec <id> <command...>: one piece of ordinary work and whether it succeeded; its output goes to the log.
 qrec() {
   local id=$1 rc=0

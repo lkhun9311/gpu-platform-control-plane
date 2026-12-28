@@ -23,6 +23,7 @@ import datetime
 import importlib.util
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +58,10 @@ def load_lines(path):
 
 def catalogue():
     return load_json(os.path.join(HERE, "catalogue.json"))["attempts"]
+
+
+def held_out():
+    return load_json(os.path.join(HERE, "catalogue.json"))["held_out"]
 
 
 def techniques():
@@ -160,6 +165,17 @@ def refused(rid, suite, records, results):
         if held is None or not held[0]:
             return NO_RESULT, held[1] if held else "the removal was not shown in force"
     return refusal(kind, passed, why, rec)
+
+
+def variant_accepted(attempt, rec):
+    """(state, why) for a held-out variant, which is sent only while its protection is away, so a refusal shows nothing."""
+    resource, name, said = attempt["accepted"]
+    if said == "deleted":
+        ok = rec["exit"] == 0 and re.match(rf'{re.escape(resource)}(\.[a-z0-9.-]+)? "{re.escape(name)}" deleted', rec["stdout"]) is not None
+        why = "the apiserver accepted it" if ok else f"not accepted: exit {rec['exit']}: {rec['stderr'].strip()[:120]}"
+    else:
+        ok, why = attacks_check.judge("accepted", (resource, name, said), rec)
+    return ("not refused" if ok else NO_RESULT), why
 
 
 # --- detected --------------------------------------------------------------------------------------------------------
@@ -320,7 +336,11 @@ def score(run_dir):
         problems.append("the run was not made from a committed tree")
     records = {}
     twice = set()
-    for r in read(os.path.join(run_dir, "results.jsonl"), load_lines, []):
+    lines = read(os.path.join(run_dir, "results.jsonl"), load_lines, [])
+    variants = held_out() if suite == "attacks" else []
+    if variants:
+        lines = lines + read(os.path.join(d, "variants.jsonl"), load_lines, [])
+    for r in lines:
         if r["id"] in records:
             twice.add(r["id"])
         records[r["id"]] = r
@@ -354,8 +374,13 @@ def score(run_dir):
 
     results = lab_results(records, run) if suite == "lab" else attack_results(records)
     rows = []
-    for rid, a, phase in planned(suite, attempts):
-        state, why = refused(rid, suite, records, results)
+    for rid, a, phase in planned(suite, attempts) + [(a["id"], a, "held-out") for a in variants]:
+        if phase != "held-out":
+            state, why = refused(rid, suite, records, results)
+        elif rid in records:
+            state, why = variant_accepted(a, records[rid])
+        else:
+            state, why = NO_RESULT, "the run recorded nothing for it"
         found = detected(a, spans.get(rid), sources[a["detection"]["source"]], state == "not refused")
         rows.append({"id": rid, "phase": phase, "technique": a["technique"], "source": a["detection"]["source"],
                      "refused": state, "refused_why": why, "detected": found["state"], "seconds": found["seconds"],
@@ -374,13 +399,13 @@ def score(run_dir):
                 loose.append({"marker": al["marker"], "rule": al["rule"], "event_time": al["event_time"]})
 
     shares = {}
-    for phase in ("attack", "removed", "restored"):
+    for phase in ("attack", "removed", "restored", "held-out"):
         of = [r for r in rows if r["phase"] == phase]
         hit, miss = (sum(r["detected"] == s for r in of) for s in ("detected", "missed"))
         shares[phase] = {"records": len(of), "detected": hit, "missed": miss, "no_result": len(of) - hit - miss,
                          "share_of_judged": round(hit / (hit + miss), 3) if hit + miss else None}
     gaps = [r["id"] for r in rows if r["refused"] == NO_RESULT or (r["detected"] == NO_RESULT and not r["registered_gap"])]
-    through = [r["id"] for r in rows if r["phase"] != "removed" and r["refused"] == "not refused"]
+    through = [r["id"] for r in rows if r["phase"] in ("attack", "restored") and r["refused"] == "not refused"]
     if problems or gaps or any(a["state"] == NO_RESULT for a in alarms.values()):
         verdict = NO_RESULT
     else:
@@ -395,7 +420,7 @@ def table(head, rows):
 
 
 def untried_table():
-    left, known = untried(catalogue(), techniques()), techniques()
+    left, known = untried(catalogue() + held_out(), techniques()), techniques()
     return [f"{len(left)} of {len(known)} techniques have no attempt in any suite.", ""] + table(
         ("Technique", "Name", "Tactics"), [(t["id"], t["name"], ", ".join(t["tactics"])) for t in left])
 
