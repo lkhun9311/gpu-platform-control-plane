@@ -1,5 +1,4 @@
 import type { ConsoleApi } from "../api/client";
-import type { AuditEventType } from "../api/types";
 import {
   EmptyState,
   ErrorState,
@@ -12,22 +11,24 @@ import {
 import { usePoll } from "../usePoll";
 
 export const AUDIT_POLL_MS = 30000;
-export const AUDIT_LIMIT = 100;
 
-// Event types read as plain verbs; the raw type stays beside them for anyone matching logs.
-const VERB: Record<AuditEventType, string> = {
-  "key.issued": "API key issued",
-  "key.revoked": "API key revoked",
-  "deployment.created": "Deployment created",
-  "deployment.updated": "Deployment changed",
-  "deployment.deleted": "Deployment deleted",
+// Actions read as plain words; the raw action stays beside them for anyone matching logs.
+const VERB: Record<string, string> = {
+  "tenant.create": "Tenant created",
+  "key.issue": "API key issued",
+  "key.revoke": "API key revoked",
+  "usage.settle": "Usage gap settled",
+  "usage.source.retire": "Usage source retired",
+  "release.intent": "Release started",
+  "release.outcome": "Release ended",
+  "release.unsettled": "Release outcome not known",
 };
 
 export function Audit({ api }: { api: ConsoleApi }) {
-  const poll = usePoll((signal) => api.listAuditEvents(AUDIT_LIMIT, signal), AUDIT_POLL_MS, "audit");
-  const items = poll.data?.data;
+  const poll = usePoll((signal) => api.listAuditEvents(undefined, signal), AUDIT_POLL_MS, "audit");
+  const items = poll.data?.data.entries;
   const sample = poll.data?.source.kind === "mock";
-  const count = (f: (t: AuditEventType) => boolean) => items?.filter((e) => f(e.type)).length ?? 0;
+  const count = (action: string) => String(items?.filter((e) => e.action === action).length ?? 0);
   return (
     <section aria-labelledby="audit-h" data-state={items ? "ready" : "loading"}>
       <PageHeader id="audit-h" title="Audit" headline="Who issued or revoked API keys, and who changed a model deployment.">
@@ -39,10 +40,10 @@ export function Audit({ api }: { api: ConsoleApi }) {
       {items !== undefined && (
         <KpiRow
           items={[
-            { label: "Events shown", value: String(items.length), hint: `newest ${AUDIT_LIMIT} at most` },
-            { label: "Keys issued", value: String(count((t) => t === "key.issued")) },
-            { label: "Keys revoked", value: String(count((t) => t === "key.revoked")) },
-            { label: "Deployment changes", value: String(count((t) => t.startsWith("deployment."))) },
+            { label: "Events shown", value: String(items.length), hint: poll.data?.data.next ? "the newest; older ones are not shown" : "all there are" },
+            { label: "Keys issued", value: count("key.issue") },
+            { label: "Keys revoked", value: count("key.revoke") },
+            { label: "Releases ended", value: count("release.outcome") },
           ]}
         />
       )}
@@ -59,6 +60,7 @@ export function Audit({ api }: { api: ConsoleApi }) {
               <tr>
                 <th scope="col">When</th>
                 <th scope="col">What happened</th>
+                <th scope="col">Tenant</th>
                 <th scope="col">Who</th>
                 <th scope="col">On what</th>
                 <th scope="col">Detail</th>
@@ -72,12 +74,13 @@ export function Audit({ api }: { api: ConsoleApi }) {
                     <time dateTime={e.at}>{new Date(e.at).toLocaleString()}</time>
                   </td>
                   <td>
-                    {VERB[e.type]}
-                    <div className="sub mono">{e.type}</div>
+                    {VERB[e.action] ?? "Another change"}
+                    <div className="sub mono">{e.action}</div>
                   </td>
+                  <td>{e.tenant ?? "—"}</td>
                   <td>{e.actor}</td>
                   <td className="mono">{e.target}</td>
-                  <td>{e.detail ?? "—"}</td>
+                  <td className="mono">{e.detail === "{}" ? "—" : e.detail}</td>
                 </tr>
               ))}
             </tbody>

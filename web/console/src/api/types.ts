@@ -71,20 +71,50 @@ export interface LatencySnapshot {
   histograms: Histogram[];
 }
 
-export type AuditEventType =
-  | "key.issued"
-  | "key.revoked"
-  | "deployment.created"
-  | "deployment.updated"
-  | "deployment.deleted";
+// A deployment as the control API shows it to the tenant's own people.
+export interface TenantDeployment {
+  name: string;
+  model: string;
+  // READY, STARTING, UPDATING, WAITING, FAILED, STOPPED, REMOVING or UNKNOWN; a newer server may say another.
+  state: string;
+  readyReplicas: number;
+  // Null when an autoscaler sets the target.
+  desiredReplicas: number | null;
+  // By the cluster's clock.
+  changedAt: string | null;
+  // Null when it is ready.
+  reason: { code: string; message: string; action: string } | null;
+}
 
-export interface AuditEvent {
-  id: string;
+// One change as the control API shows it to the tenant it is about.
+export interface TenantAuditEntry {
+  // Its number in this tenant's own log, which never changes.
+  position: number;
   at: string;
-  type: AuditEventType;
+  action: string;
+  actorKind: string;
+  // Null for an administrator, who is not named.
+  actor: string | null;
+  target: string | null;
+  detail: string | null;
+}
+
+// One entry of every tenant's log, as it was written.
+export interface AuditEvent {
+  id: number;
+  at: string;
+  action: string;
   actor: string;
+  tenant: string | null;
   target: string;
-  detail?: string;
+  // JSON.
+  detail: string;
+}
+
+export interface Page<T> {
+  entries: T[];
+  // Where the following page starts, or null at the end of the log.
+  next: number | null;
 }
 
 // PlaygroundModels is what the signed-in person can chat with, and the tenant that pays for it.

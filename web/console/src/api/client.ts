@@ -4,10 +4,13 @@ import type {
   Deployment,
   LatencySnapshot,
   LatencyWindow,
+  Page,
   PlaygroundModels,
   ReplyEnd,
   RequestUsage,
   Sourced,
+  TenantAuditEntry,
+  TenantDeployment,
   UsageReport,
 } from "./types";
 
@@ -17,7 +20,11 @@ export interface ConsoleApi {
   listDeployments(signal?: AbortSignal): Promise<Sourced<Deployment[]>>;
   getUsage(from: Date, to: Date, signal?: AbortSignal): Promise<Sourced<UsageReport>>;
   getLatency(window: LatencyWindow, signal?: AbortSignal): Promise<Sourced<LatencySnapshot>>;
-  listAuditEvents(limit: number, signal?: AbortSignal): Promise<Sourced<AuditEvent[]>>;
+  // Newest first, below the place a page's next names, or from the newest entry when before is undefined.
+  listAuditEvents(before: number | undefined, signal?: AbortSignal): Promise<Sourced<Page<AuditEvent>>>;
+  // The two reads of a signed-in tenant about itself.
+  listTenantDeployments(signal?: AbortSignal): Promise<Sourced<TenantDeployment[]>>;
+  listTenantAudit(before: number | undefined, signal?: AbortSignal): Promise<Sourced<Page<TenantAuditEntry>>>;
   listModels(signal?: AbortSignal): Promise<Sourced<PlaygroundModels>>;
   // text gets the seconds since sending beside each piece, by this browser's clock.
   // chat never rejects; aborting the signal ends the reply at the model server too.
@@ -51,8 +58,10 @@ export async function apiErrorOf(res: Response, url: string): Promise<ApiError> 
   const body = (await res.text().catch(() => "")).trim();
   let code: string | undefined;
   try {
-    const parsed = JSON.parse(body) as { error?: { code?: unknown } } | null;
-    if (typeof parsed?.error?.code === "string") code = parsed.error.code;
+    // The gateway and the console put the code in an error object, and the control API beside its problem's status.
+    const parsed = JSON.parse(body) as { code?: unknown; error?: { code?: unknown } } | null;
+    const said = parsed?.error?.code ?? parsed?.code;
+    if (typeof said === "string") code = said;
   } catch {
     // Not every source answers in JSON, and its text is kept below either way.
   }

@@ -1,5 +1,5 @@
 import type { ConsoleApi } from "./client";
-import { mockAuditEvents } from "./mock";
+import { MOCK_AUDIT } from "./mock";
 import { QUANTILES, LATENCY_METRICS } from "./prometheus";
 import type { DataSource, Deployment, Histogram, LatencyWindow, RequestRecord, UsageReport } from "./types";
 
@@ -153,9 +153,12 @@ export function createSampleApi(): ConsoleApi {
     async getLatency(window: LatencyWindow) {
       return { data: { window, histograms: LATENCY }, source: SAMPLE_SOURCE };
     },
-    async listAuditEvents(limit) {
-      return { data: mockAuditEvents(limit), source: SAMPLE_SOURCE };
+    async listAuditEvents() {
+      return { data: MOCK_AUDIT, source: SAMPLE_SOURCE };
     },
+    // Sample mode is an administrator's view, so no screen of it asks for one tenant's.
+    listTenantDeployments: () => Promise.reject(new Error("sample mode has no tenant's own screens")),
+    listTenantAudit: () => Promise.reject(new Error("sample mode has no tenant's own screens")),
     async listModels() {
       return { data: { tenant: "tenant-a", models: ["llama-3.1-8b-instruct", "summarize-8b"] }, source: SAMPLE_SOURCE };
     },

@@ -1,6 +1,6 @@
 import { ApiError, getJson, type ConsoleApi, type Fetch } from "./client";
 import { listInferenceDeployments } from "./kubernetes";
-import { MOCK_AUDIT_SOURCE, mockAuditEvents } from "./mock";
+import { MOCK_AUDIT, MOCK_AUDIT_SOURCE } from "./mock";
 import { readLatency } from "./prometheus";
 import type { UsageReport } from "./types";
 
@@ -32,10 +32,12 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
       const data = await readLatency(cfg.fetch, cfg.promBase, window, signal);
       return { data, source: { kind: "live", via: `Prometheus HTTP API (${cfg.promBase}/api/v1/query)` } };
     },
-    async listAuditEvents(limit) {
-      return { data: mockAuditEvents(limit), source: MOCK_AUDIT_SOURCE };
+    async listAuditEvents() {
+      return { data: MOCK_AUDIT, source: MOCK_AUDIT_SOURCE };
     },
-    // A chat needs a tenant to charge, and only a signed-in session has one.
+    // These are about one tenant, and only a signed-in session has one.
+    listTenantDeployments: () => Promise.reject(needsSession()),
+    listTenantAudit: () => Promise.reject(needsSession()),
     listModels: () => Promise.reject(needsSession()),
     chat: () => Promise.resolve({ kind: "failed", error: needsSession() }),
     getRequestUsage: () => Promise.reject(needsSession()),

@@ -15,6 +15,21 @@ const BY_CODE: Record<string, Problem> = {
     advice: "A chat is paid for by the tenant, so it takes the right to issue the tenant's API keys. An administrator can grant it.",
     retry: false,
   },
+  cluster_unreachable: {
+    title: "The cluster cannot be reached",
+    advice: "Nobody can say now what state your deployments are in. They may still be answering.",
+    retry: true,
+  },
+  deployments_unreadable: {
+    title: "The platform may not read your deployments",
+    advice: "An operator has to grant the control API that right. Your deployments may still be answering.",
+    retry: true,
+  },
+  no_namespace: {
+    title: "Nothing is set up for this tenant yet",
+    advice: "A tenant's deployments run in a namespace of its own, and this one has none. Ask a platform administrator to set it up.",
+    retry: true,
+  },
   no_policy: {
     title: "This tenant has no quota policy",
     advice: "The gateway serves no tenant without one. Ask a platform administrator to add it.",

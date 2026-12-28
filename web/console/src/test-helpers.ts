@@ -12,6 +12,8 @@ export function fakeApi(overrides: Partial<ConsoleApi>): ConsoleApi {
     getUsage: unexpected("getUsage"),
     getLatency: unexpected("getLatency"),
     listAuditEvents: unexpected("listAuditEvents"),
+    listTenantDeployments: unexpected("listTenantDeployments"),
+    listTenantAudit: unexpected("listTenantAudit"),
     listModels: unexpected("listModels"),
     chat: unexpected("chat"),
     getRequestUsage: unexpected("getRequestUsage"),

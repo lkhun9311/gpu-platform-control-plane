@@ -1,7 +1,7 @@
 # The contract the operations console is written against.
 # src/api/types.ts mirrors these schemas by hand, and src/api/client.ts names one method per operationId.
 # On an operator's machine the console fills it from kubectl proxy, Prometheus, the gateway's /usage and a labelled mock.
-# Signed in through cmd/console it fills getUsage from the control API (services/control-api/openapi.json), one tenant at a time.
+# Signed in through cmd/console it fills getUsage, the audit log and a tenant's own deployments from the control API (services/control-api/openapi.json).
 openapi: 3.0.3
 info:
   title: gpuaas operations console API
@@ -52,23 +52,57 @@ paths:
                   histograms:
                     type: array
                     items: { $ref: "#/components/schemas/Histogram" }
-  /api/v1/audit-events:
+  # The next three are served by the control API (services/control-api/openapi.json), which cmd/console asks as the signed-in person.
+  /api/v1/audit/recent:
     get:
       operationId: listAuditEvents
       parameters:
-        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 } }
       responses:
         "200":
-          description: Key issue and revoke events and deploy events, newest first.
+          description: Every tenant's entries as they were written, newest first, for an administrator.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next]
+                properties:
+                  entries: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+                  next: { type: integer, nullable: true }
+  /api/v1/tenants/{tenant}/deployments:
+    get:
+      operationId: listTenantDeployments
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The tenant's deployments in what its own people may see of them.
           content:
             application/json:
               schema:
                 type: object
                 required: [items]
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/AuditEvent" }
+                  items: { type: array, items: { $ref: "#/components/schemas/TenantDeployment" } }
+        "404": { description: "The tenant has no namespace of its own; code is no_namespace." }
+        "503": { description: "The cluster did not answer (code cluster_unreachable) or refused the control API (code deployments_unreadable)." }
+  /api/v1/tenants/{tenant}/audit:
+    get:
+      operationId: listTenantAudit
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The tenant's part of the audit log, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next]
+                properties:
+                  entries: { type: array, items: { $ref: "#/components/schemas/TenantAuditEntry" } }
+                  next: { type: integer, nullable: true }
   # The playground's three operations are served by cmd/console as they stand here, to a signed-in session with its X-CSRF-Token.
   /api/v1/playground/models:
     get:
@@ -231,13 +265,44 @@ components:
             properties:
               q: { type: number }
               seconds: { type: number, nullable: true }
+    # The page's own shape; the control API calls tenant tenantId and target targetId.
     AuditEvent:
       type: object
-      required: [id, at, type, actor, target]
+      required: [id, at, action, actor, tenant, target, detail]
       properties:
-        id: { type: string }
+        id: { type: integer }
         at: { type: string, format: date-time }
-        type: { type: string, enum: [key.issued, key.revoked, deployment.created, deployment.updated, deployment.deleted] }
+        action: { type: string }
         actor: { type: string }
+        tenant: { type: string, nullable: true }
         target: { type: string }
-        detail: { type: string }
+        detail: { type: string, description: JSON }
+    TenantDeployment:
+      type: object
+      required: [name, model, state, readyReplicas, desiredReplicas, changedAt, reason]
+      properties:
+        name: { type: string }
+        model: { type: string }
+        state: { type: string, enum: [READY, STARTING, UPDATING, WAITING, FAILED, STOPPED, REMOVING, UNKNOWN] }
+        readyReplicas: { type: integer }
+        desiredReplicas: { type: integer, nullable: true }
+        changedAt: { type: string, format: date-time, nullable: true }
+        reason:
+          type: object
+          nullable: true
+          required: [code, message, action]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            action: { type: string }
+    TenantAuditEntry:
+      type: object
+      required: [position, at, action, actorKind, actor, target, detail]
+      properties:
+        position: { type: integer }
+        at: { type: string, format: date-time }
+        action: { type: string }
+        actorKind: { type: string, enum: [YOU, MEMBER, ADMINISTRATOR] }
+        actor: { type: string, nullable: true }
+        target: { type: string, nullable: true }
+        detail: { type: string, nullable: true }
