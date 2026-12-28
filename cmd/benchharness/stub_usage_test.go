@@ -45,3 +45,32 @@ func TestStubUsageOnRequest(t *testing.T) {
 		t.Fatal("usage=always was accepted")
 	}
 }
+
+// With length=request a stub the operator started, which gets no flags, answers a one-token probe and a long stream alike.
+// Mutation that turns this red: accept the parameter and keep answering with tokens.
+func TestStubLengthOnRequest(t *testing.T) {
+	p := stubProfile{tokens: 3}
+	if err := p.applyModelPath("stub://profile?tokens=3&ttft-ms=0&itl-ms=0&length=request"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(stubMux(p, newStubStats()))
+	defer srv.Close()
+	for body, want := range map[string]int{
+		`{"messages":[{"content":"x"}],"stream":true,"max_tokens":1}`: 1,
+		`{"messages":[{"content":"x"}],"stream":true,"max_tokens":9}`: 9,
+		`{"messages":[{"content":"x"}],"stream":true}`:                3,
+	} {
+		resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if got := strings.Count(string(b), `"content":`); got != want {
+			t.Errorf("%s: %d tokens, want %d: %s", body, got, want, b)
+		}
+	}
+	if err := p.applyModelPath("stub://profile?length=always"); err == nil {
+		t.Fatal("length=always was accepted")
+	}
+}

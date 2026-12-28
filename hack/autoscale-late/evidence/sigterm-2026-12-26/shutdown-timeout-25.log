@@ -1,0 +1,18 @@
+(APIServer pid=1) INFO 12-26 13:11:31 [launcher.py:112] [shutdown] API server: shutdown triggered
+(APIServer pid=1) INFO 12-26 13:11:31 [launcher.py:128] [shutdown] API server: stopping engine client mode=drain timeout=25s
+(APIServer pid=1) INFO 12-26 13:11:31 [core_client.py:686] [shutdown] MPClient: start timeout=25s
+(APIServer pid=1) INFO 12-26 13:11:31 [core_client.py:688] [shutdown] MPClient: stopping engine manager
+(APIServer pid=1) INFO 12-26 13:11:31 [utils.py:612] [shutdown] Process manager: send sigterm to process EngineCore
+(EngineCore pid=206) INFO 12-26 13:11:31 [core.py:1332] [shutdown] EngineCore: trigger received signal=SIGTERM
+(EngineCore pid=206) INFO 12-26 13:11:31 [core.py:1468] [shutdown] EngineCore: start mode=drain timeout=25s
+(EngineCore pid=206) INFO 12-26 13:11:31 [core.py:1488] [shutdown] EngineCore: draining in-flight requests count=3 timeout=25s
+(EngineCore pid=206) INFO 12-26 13:11:49 [core.py:1499] [shutdown] EngineCore: request processing complete; starting resource teardown
+(EngineCore pid=206) INFO 12-26 13:11:49 [core.py:1345] [shutdown] EngineCore: exiting busy loop
+(EngineCore pid=206) INFO 12-26 13:11:49 [multiproc_executor.py:440] [shutdown] Executor: waiting for worker exit count=1
+(EngineCore pid=206) INFO 12-26 13:11:51 [multiproc_executor.py:447] [shutdown] Executor: all workers exited gracefully
+(APIServer pid=1) INFO 12-26 13:11:52 [core_client.py:690] [shutdown] MPClient: engine manager stopped
+(APIServer pid=1) INFO 12-26 13:11:52 [core_client.py:691] [shutdown] MPClient: cleaning up background resources
+(APIServer pid=1) INFO 12-26 13:11:52 [core_client.py:693] [shutdown] MPClient: complete
+(APIServer pid=1) INFO 12-26 13:11:52 [launcher.py:137] [shutdown] API server: engine client stopped
+(APIServer pid=1) INFO 12-26 13:11:52 [launcher.py:140] [shutdown] API server: signalling HTTP server shutdown
+(APIServer pid=1) INFO 12-26 13:11:52 [launcher.py:161] [shutdown] API server: shutting down FastAPI HTTP server

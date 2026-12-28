@@ -187,10 +187,16 @@ type Server struct {
 	// The connection pool lives inside the Transport, so it is only a pool at all while one Transport outlives many requests.
 	//
 	// Construction is deferred rather than done at assembly because responseHeaderTimeout is set on the struct after it is built (production leaves it zero, tests shorten it), and a Transport built too early would capture the wrong bound.
-	transport     http.RoundTripper
+	transport     *http.Transport
 	transportOnce sync.Once
+	// retiring sends over transport and leaves connections behind once an engine has left; nil unless RetireLeftEndpoints was called.
+	retiring *retiringTransport
+	// unpooledPlain is transport without reuse, for a backend with several engines, and unpooledOnce derives it on first use.
+	unpooledPlain *http.Transport
+	unpooledOnce  sync.Once
 	// engineTLS reaches the engines that require mutual TLS; nil refuses every request to one.
-	engineTLS *enginetls.Transport
+	// engineTLSUnpooled is the same without reuse, and UseEngineTLS sets both, so neither can be there without the other.
+	engineTLS, engineTLSUnpooled *enginetls.Transport
 	// routingConfig sizes the routing policies' state, and router is built from it on first use, so a gateway whose
 	// backends name no policy never builds one.
 	routingConfig RoutingConfig
@@ -228,10 +234,33 @@ func (s *Server) routerFor() *router {
 //
 // sync.Once rather than a plain nil check because chatCompletions runs concurrently, and two requests racing to build a Transport would leave one of them with a pool nobody else uses.
 func (s *Server) sharedTransport() http.RoundTripper {
+	pooled := engineRoundTripper{plain: s.plainTransport(), encrypted: s.engineTLS}
+	// Read after plainTransport, whose Once is what orders this with RetireLeftEndpoints.
+	if s.retiring != nil {
+		pooled.plain = s.retiring
+	}
+	return pooled
+}
+
+// plainTransport is the one pool of connections to engines that do not require mutual TLS.
+func (s *Server) plainTransport() *http.Transport {
 	s.transportOnce.Do(func() {
 		s.transport = newTransport(s.responseHeaderTimeout)
 	})
-	return engineRoundTripper{plain: s.transport, encrypted: s.engineTLS}
+	return s.transport
+}
+
+// unpooledTransport is the shared transport's twin that opens a connection for each request and keeps none.
+//
+// Both of its halves are cloned from the shared one's and not built beside them, so a timeout, a proxy or a certificate cannot differ between the two.
+// Each has a pool of its own that stays empty, so it can neither find an idle connection nor leave one behind.
+func (s *Server) unpooledTransport() http.RoundTripper {
+	s.unpooledOnce.Do(func() {
+		t := s.plainTransport().Clone()
+		t.DisableKeepAlives = true
+		s.unpooledPlain = t
+	})
+	return engineRoundTripper{plain: s.unpooledPlain, encrypted: s.engineTLSUnpooled}
 }
 
 // markReady marks the gateway ready to serve.

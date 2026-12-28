@@ -37,6 +37,9 @@ on:
       - hack/model-release/**
       - hack/ray-elastic/**
       - hack/serving-failover/**
+      - hack/autoscale-late/**
+      - internal/gateway/proxy.go
+      - experiments/gateway-sustained-capacity/**
       - hack/silent-node/**
       - hack/wrong-answers/**
       - hack/meter-replicas/**
@@ -82,6 +85,9 @@ on:
       - hack/model-release/**
       - hack/ray-elastic/**
       - hack/serving-failover/**
+      - hack/autoscale-late/**
+      - internal/gateway/proxy.go
+      - experiments/gateway-sustained-capacity/**
       - hack/silent-node/**
       - hack/wrong-answers/**
       - hack/meter-replicas/**

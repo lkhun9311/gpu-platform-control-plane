@@ -86,7 +86,12 @@ func OpenEngineTLS(dir string) (*enginetls.Transport, error) {
 }
 
 // UseEngineTLS installs what OpenEngineTLS returned.
-func (s *Server) UseEngineTLS(t *enginetls.Transport) { s.engineTLS = t }
+func (s *Server) UseEngineTLS(t *enginetls.Transport) {
+	s.engineTLS, s.engineTLSUnpooled = t, nil
+	if t != nil {
+		s.engineTLSUnpooled = t.Unpooled()
+	}
+}
 
 // refusedByGateway reports a refusal that is the gateway's own, which no engine was asked about and which is answered 503 rather than 502.
 func refusedByGateway(code string) bool {

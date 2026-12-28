@@ -153,7 +153,7 @@ func (s *Server) RetireLeftEndpoints(ctx context.Context, ca cache.Cache) error 
 		return fmt.Errorf("watch the engines' endpoints: %w", err)
 	}
 	// Through the same Once as the default, so a first request cannot put that one back.
-	s.transportOnce.Do(func() { s.transport = t })
+	s.transportOnce.Do(func() { s.transport, s.retiring = t.shared, t })
 	return nil
 }
 
