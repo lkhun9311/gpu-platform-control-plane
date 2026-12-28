@@ -296,6 +296,14 @@ class Accepted(unittest.TestCase):
                 p.learn(self.deployment(*before))
                 self.assertEqual(rules_for(self.deployment(*after, version="51"), p), ["tenant-reserved-metadata"] if named else [])
 
+    def test_the_route_annotation_is_the_platforms_on_every_deployment(self):
+        other, route = {"team": "x"}, RELEASE["route"]
+        for before, after, named in (({}, {route: "true"}, True), ({route: "true"}, {}, True), ({route: "true"}, {route: "true", "a": "b"}, False)):
+            with self.subTest(before=before, after=after):
+                p = detector.Platform(INVARIANTS)
+                p.learn(self.deployment(other, before))
+                self.assertEqual(rules_for(self.deployment(other, after, version="51"), p), ["tenant-reserved-metadata"] if named else [])
+
     def test_a_grant_is_read_with_its_verb_its_group_and_its_namespace(self):
         for field, value in (("resource", "configmaps"), ("apiGroup", "batch"), ("namespace", "serve-a"), ("subresource", "status")):
             e = sample("quiet", "delete")
@@ -387,7 +395,7 @@ class Invariants(unittest.TestCase):
             self.edit("policy/tenant-reserved-metadata.yaml", "  variables:\n", "  variables:\n    - name: other\n      expression: \"'platform.lkhun9311.github.io/other'\"\n")
 
     def test_a_new_policy_on_tenants_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "not the two the rules were written for"):
+        with self.assertRaisesRegex(ValueError, "not the three the rules were written for"):
             self.edit("policy/gpu-workload-static.yaml", "  validations:\n",
                       "  matchConditions:\n    - {name: t, expression: \"request.userInfo.groups.exists(g, g.startsWith('tenant:'))\"}\n  validations:\n")
 

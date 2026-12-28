@@ -157,7 +157,7 @@ class Platform:
         notes = meta.get("annotations") or {}
         if kind == "job":
             return {"fence": notes.get(inv["annotation"]) or "", "held": inv["finalizer"] in (meta.get("finalizers") or [])}
-        return {"owner": (meta.get("labels") or {}).get(inv["label"]) or "", "records": {k: notes[k] for k in inv["records"] if k in notes}}
+        return {"route": notes.get(inv["route"]) or "", "owner": (meta.get("labels") or {}).get(inv["label"]) or "", "records": {k: notes[k] for k in inv["records"] if k in notes}}
 
     def changed_reserved(self, event):
         found = self.written(event)
@@ -173,6 +173,8 @@ class Platform:
         if kind == "job":
             # Adding the finalizer holds the tenant's own object and nothing else, and the policy lets it.
             return before["fence"] != after["fence"] or (before["held"] and not after["held"])
+        if before["route"] != after["route"]:
+            return True
         owner = dict(self.metadata)[kind]["owner"]
         if before["owner"] == owner:
             return before != after
