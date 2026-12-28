@@ -3,7 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
-Two predictions and five rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
+Two predictions and six rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -70,7 +70,8 @@ A cell is no result, and never a zero, when:
 
 - a file of its record is missing or was cut short;
 - the client sent under 95% of its requests, or one was refused;
-- the usage ledger lacks a row for an answered request, or over 1% of the requests are unsettled;
+- the usage ledger lacks a row for an answered request, or over 1% of the requests have neither an answer nor a row;
+- in `node`, whose ledger is lost with it, the ledger was last read over 5 s before the kill, lacks a row for a request that was answered 1 s or more before that reading, or over 1% of the requests sent before the kill have neither;
 - the store holds a line of a request that the client did not send;
 - the fault did not happen: the store answered or lines arrived during it, the collector did not restart, the gateway went on after its node was lost, or the file was rotated too seldom;
 - the store was not asked for over 15 s after the fault, or never caught up;
@@ -120,9 +121,10 @@ So two things are known now and are not what the study will show:
 - **What a lost node costs in its last second is not measured.**
   Those requests are counted as unsettled.
 
-Later reviews found two more rules that could let something pass, and they were changed before a registered run as well.
+Later reviews found three more rules that could let something pass, and they were changed before a registered run as well.
 
 | First written | What it could hide | Now |
 |---|---|---|
 | `store` and `collector` count as a fault when one question to the store within it failed, or found nothing new | The fault may have ended early, or nobody may have looked for the rest of it | The fault lasts its 180 s, and from its tenth second to its end no two observations are more than 15 s apart |
 | The fault ends when Kubernetes reports the store or the collector ready again | Lines that arrive before that report counted against the fault, and the catch-up time could come out near zero | The fault ends when the runner begins to take it away |
+| `node` is judged on the requests that are proven, however few they are | A ledger that was not copied, or many requests without an answer, would leave only a few proven lines to judge | `node` has the ledger and the 1% rule too, up to the ledger's last reading before the kill |

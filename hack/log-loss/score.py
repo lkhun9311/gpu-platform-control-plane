@@ -26,6 +26,8 @@ MARK_S = 10
 # A request that ended this close before its gateway was killed may not have written its last line.
 EDGE_S = 1.0
 UNSETTLED_SHARE = 0.01
+# The ledger is read every second, so its last reading before its node was lost is not older than this.
+READ_S = 5
 WATCH_GAP_S = 15
 
 
@@ -92,8 +94,19 @@ def written(d, meta, cell, sent):
     done = {i for i, r in sent.items() if r["done"]}
     dies = cell["fault"] == "node"
     if dies:
+        # The ledger goes with the node, so what it had to hold is what was answered before its last reading.
+        read = max((r["pull"] for r in ledger if r.get("ok")), default=0.0)
+        if read < meta["fault"] - READ_S:
+            raise NoResult("the usage ledger was not read until its node was lost")
+        absent = {i for i in done - held if sent[i]["ended"] <= min(read, meta["fault"]) - EDGE_S}
+        if absent:
+            raise NoResult(f"the usage ledger has no row of {len(absent)} answered requests")
+        before = {i for i, r in sent.items() if r["sent"] <= meta["fault"]}
+        silent = before - done - held
+        if len(silent) > UNSETTLED_SHARE * len(before):
+            raise NoResult(f"{len(silent)} of {len(before)} requests have no answer and no row")
         sure = {i for i in done | held if sent[i]["ended"] <= meta["fault"] - EDGE_S}
-        unsettled = {i for i, r in sent.items() if r["sent"] <= meta["fault"]} - sure
+        unsettled = before - sure
     else:
         if done - held:
             raise NoResult(f"the usage ledger has no row of {len(done - held)} answered requests")

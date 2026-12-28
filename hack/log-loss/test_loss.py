@@ -49,6 +49,7 @@ class Cell:
                     n += 1
                     self.stored.append({"_time": iso(at + 0.01), "_msg": msg, "request_id": rid, "entry_id": "e", "tenant": t, "pod": POD, "namespace": "sys", "service": "gateway", "log_writer": "w", "line_no": str(n)})
         self.arrive = {}
+        self.pulls = [{"pull": FAULT - 0.4, "ok": True}, {"pull": END, "ok": False}] if name == "node" else [{"pull": END, "ok": True}]
         self.missing, self.alerts, self.gaps = 0, [c["alert"]] if c["alert"] else [], []
         if name == "rotate-stopped":
             self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
@@ -88,7 +89,7 @@ class Cell:
         files = {
             "meta.json": self.meta, "alerts.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
             "load.jsonl": [r for v in self.load.values() for r in ({k: v[k] for k in ("id", "tenant", "sent")}, {k: x for k, x in v.items() if k != "sent"})],
-            "ledger.jsonl": [*self.ledger.values(), {"pull": END, "ok": True}], "stored.jsonl": self.stored, "watch.jsonl": self.watch(),
+            "ledger.jsonl": [*self.ledger.values(), *self.pulls], "stored.jsonl": self.stored, "watch.jsonl": self.watch(),
         }
         for name, value in files.items():
             if name in self.edit:
@@ -317,6 +318,28 @@ class Refuses(unittest.TestCase):
             c = Cell("healthy")
             c.stored[0][k] = ""
             self.no_result(c, "no number or is not the gateway's")
+
+    def test_a_lost_node_is_judged_only_on_a_ledger_that_was_read_to_the_end(self):
+        c = Cell("node")
+        c.pulls = [{"pull": FAULT - 6, "ok": True}, {"pull": FAULT - 1, "ok": False}]
+        self.no_result(c, "not read until its node was lost")
+        c = Cell("node")
+        c.pulls = []
+        self.no_result(c, "not read until its node was lost")
+        early = [i for i, r in Cell("node").load.items() if r["ended"] < FAULT - 5]
+        c = Cell("node")
+        del c.ledger[early[0]]
+        self.no_result(c, "no row of 1 answered requests")
+        # What was answered after the last reading cannot be asked for.
+        c = Cell("node")
+        for i in [i for i, r in c.load.items() if FAULT - 1 < r["ended"] < FAULT]:
+            del c.ledger[i]
+        c.score()
+        c = Cell("node")
+        for i in early[:20]:
+            del c.ledger[i]
+            c.load[i] |= {"done": False, "status": None, "error": "timeout"}
+        self.no_result(c, "22 of 242 requests")
 
     def test_a_fault_that_did_not_happen(self):
         def answers(watch):
