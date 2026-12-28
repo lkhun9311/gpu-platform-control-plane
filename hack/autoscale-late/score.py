@@ -363,6 +363,10 @@ def drain(d):
     # Without readings from the removal to the last cut, its count of finished streams says nothing about them.
     if early and (not count or count[-1][0] < max(r["ended"] for r in early)):
         raise NoResult("drain: the finished streams of the engine that stays were not read from the removal to the last cut")
+    # A stream still running at the last reading has not finished yet, and the count would take it as one that broke here.
+    last = max((c for c in seen if "finished" in c), key=lambda c: c["t"], default={})
+    if early and (last.get("running"), last.get("waiting")) != (0, 0):
+        raise NoResult("drain: the engine that stays was still at work when its finished streams were last read")
     # The bound and the client's clock agree to within two seconds, so a cut that close to it is early for nobody to say.
     placed = [r for r in early if r["ended"] - at < head["bound_s"] - 2 and r["first"] is not None and r["first"] <= at]
     blamed = max(0, len(placed) - int(elsewhere))

@@ -151,7 +151,7 @@ paid_phase() { echo "phase $1" >>"$ORDER"; shift 2; "$@"; }
 with_kubectl_by() { shift; "$@"; }
 lease_set_gpu() { echo lease >>"$ORDER"; [[ -z "${NO_LEASE:-}" ]]; }
 train_qualify_nodes() { echo "qualify $3 nodes of $5" >>"$ORDER"; [[ -z "${NO_GPUS:-}" ]] || { echo "allocatable nvidia.com/gpu None"; return 1; }; echo "n1 i-1"; echo "n2 i-2"; }
-aws() { case "$1 $2" in "eks update-nodegroup-config") echo buy >>"$ORDER" ;; "ec2 describe-instances") echo spot >>"$ORDER" ;; esac; }
+aws() { case "$1 $2" in "eks update-nodegroup-config") echo buy >>"$ORDER" ;; "ec2 describe-instances") echo spot >>"$ORDER"; printf "${SPOT_SAYS:-}"; [[ -z "${NO_SPOT_ANSWER:-}" ]] ;; esac; }
 late_run
 echo "returned $? scaled=$SCALED_UP armed=$GPU_ARMED" >>"$ORDER"'
 }
@@ -181,6 +181,15 @@ purchase NO_TTL=1
 expect "a deadline that was not registered buys nothing" "runner prepare money rebalance-off arm 555 returned 1 scaled= armed="
 purchase NO_LEASE=1
 expect "a lease that was not written buys nothing and leaves its deadline to be removed" "runner prepare money rebalance-off arm 555 lease returned 1 scaled= armed=1"
+purchase SPOT_SAYS=i-1
+grep -q '^bad late: a Spot node was taken back during the run: i-1' "$work/p/said" && ok "a reclaimed node is named in the session's record" || bad "a reclaimed node was not named"
+purchase NO_SPOT_ANSWER=1
+grep -q '^bad late: whether a Spot node was taken back could not be asked' "$work/p/said" && ok "a Spot check that failed without a word is not read as no reclamation" || bad "a failed Spot check passed"
+# The study's own question comes before every measurement and after the last, or a verdict could rest on a node nobody asked about.
+asks=$(grep -c '^ *nodes_kept "' hack/autoscale-late/run.sh)
+last=$(grep -n 'nodes_kept "after the last measurement"' hack/autoscale-late/run.sh | cut -d: -f1)
+score=$(grep -n 'score.py" study' hack/autoscale-late/run.sh | cut -d: -f1)
+if [[ "$asks" == 4 && -n "$last" && "$last" -lt "$score" ]]; then ok "the study asks about its nodes before each measurement and before its verdict"; else bad "the study can score without asking about its nodes"; fi
 purchase FAIL_AT=run
 grep -q '^bad late stopped' "$work/p/said" && ok "a study that stopped is reported as stopped" || bad "a study that stopped was not reported"
 
@@ -202,6 +211,7 @@ nodes() {
   cat >"$work/nodes/aws" <<'EOF3'
 #!/usr/bin/env bash
 case "$*" in
+  "ec2 describe-instances --filters "*) [ -z "${NO_ANSWER:-}" ] || { echo denied >&2; exit 254; }; printf "${ROWS:-}" ;;
   "eks describe-nodegroup"*nodegroup.labels*) echo "${LABEL-true}" ;;
   "eks describe-nodegroup"*) echo "${GROUPS_NAMED-eks-gpu-1}" ;;
   "autoscaling describe-auto-scaling-groups"*MaxSize*) echo 2 ;;
@@ -214,12 +224,12 @@ EOF3
   printf '#!/usr/bin/env bash\necho aws:///z/%s\n' "${NODE_ID:-i-0b}" >"$work/nodes/kubectl"
   chmod +x "$work/nodes/aws" "$work/nodes/kubectl"
   : >"$work/writes"
-  : >"$work/seen"
+  tr ' ' '\n' <<<"${SEEN:-}" >"$work/seen"
   echo "$GROUP" >"$work/state"
   # shellcheck disable=SC2086 # the arguments are words
   out="$(env "$@" PATH="$work/nodes:$PATH" STATE="$work/state" WRITES="$work/writes" NODES_POLL=0 CONTEXT=c REGION=r NODE_GROUP=gpu GPU_INSTANCES_FILE="$work/seen" \
     bash hack/autoscale-late/eks-nodes.sh $args 2>&1)" || rc=$?
-  if [[ "$rc|$(paste -sd' ' "$work/writes")|$(sort -u "$work/seen" | paste -sd' ')" == "$want" ]]; then ok "$name"; else bad "$name: want '$want', got '$rc|$(paste -sd' ' "$work/writes")|$(sort -u "$work/seen" | paste -sd' ')': $out"; fi
+  if [[ "$rc|$(paste -sd' ' "$work/writes")|$(grep . "$work/seen" | sort -u | paste -sd' ')" == "$want" ]]; then ok "$name"; else bad "$name: want '$want', got '$rc|$(paste -sd' ' "$work/writes")|$(grep . "$work/seen" | sort -u | paste -sd' ')': $out"; fi
 }
 GROUP="i-0a i-0b" nodes "the named node is ended and the group's size goes down with it" "0|end i-0b|i-0a i-0b" "down n2"
 NODE_ID=i-0d GROUP="i-0a i-0b" nodes "a node of another group is not ended" "1||i-0a i-0b" "down n2"
@@ -228,6 +238,15 @@ GROUP="i-0a" nodes "a second node is asked for, seen and written down for the re
 GROUP="i-0a i-0b" nodes "a third node is never asked for" "1||" up
 GROUP="i-0a" nodes "a node that Spot does not give is a failure" "1|want 2|" up NO_SPOT=1
 GROUP="i-0a i-0b" nodes "a node group with two scaling groups is refused" "1||" "down n2" GROUPS_NAMED="g1 g2"
+
+both='i-0a\tNone\ni-0b\tNone\n'
+GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "two nodes that stayed are said to have" "0||i-0a i-0b" kept ROWS="$both"
+GROUP="i-0a i-0b" SEEN="i-09 i-0a i-0b" nodes "a node the study ended itself is not a reclaimed one" "0||i-09 i-0a i-0b" kept ROWS="${both}i-09\tClient.UserInitiatedShutdown\n"
+GROUP="i-0a i-0c" SEEN="i-0a i-0b" nodes "a node put in the place of another is refused and written down for the release" "1||i-0a i-0b i-0c" kept ROWS="${both}i-0c\tNone\n"
+GROUP="i-0a" SEEN="i-0a i-0b" nodes "a node that Spot took back is refused" "1||i-0a i-0b" kept ROWS='i-0a\tNone\ni-0b\tServer.SpotInstanceTermination\n'
+GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "a call that failed is not an answer" "1||i-0a i-0b" kept NO_ANSWER=1
+GROUP="i-0a i-0b" SEEN="i-0a i-0b" nodes "an empty answer is not an answer" "1||i-0a i-0b" kept ROWS=
+GROUP="" SEEN="i-0a i-0b" nodes "a group that cannot be read is refused" "1||i-0a i-0b" kept ROWS="$both"
 
 GROUP="" nodes "the check before the purchase changes nothing" "0||" check
 GROUP="" nodes "a group whose nodes the study would not find is refused before the purchase" "1||" check LABEL=None

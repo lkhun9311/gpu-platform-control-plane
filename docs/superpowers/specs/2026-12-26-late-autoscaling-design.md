@@ -151,6 +151,7 @@ The runner stops at the first of these and buys no further cell.
 - Nobody saw the removed engine being removed and gone, or the controller did not say for over 5 s whether it read the signals.
 - Nobody read the cluster for over 5 s, a request was never sent, or over 1% were sent more than 100 ms late.
 - Spot takes a node back, or gives no new one.
+  The study asks before each measurement and once after the last, and a question that got no answer counts as a node that is gone.
 - The time runs out before the last cell.
 
 ## Objections met beforehand

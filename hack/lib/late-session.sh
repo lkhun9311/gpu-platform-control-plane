@@ -210,10 +210,10 @@ late_run() {
   else
     bad "late stopped: $(cat "$EXDIR/late/STOPPED" 2>/dev/null || echo 'at its deadline'); the cells written are kept"
   fi
+  # The study asks before each measurement and refuses its own verdict, so this names the cause for the session's record.
   # A reclaimed Spot node is named as such whatever the study said, and is never replaced On-Demand.
   # Bounded like every call while the nodes bill, because a CLI that hangs here would hold them until their deadline.
-  # shellcheck disable=SC2046 # one argument per instance ID
-  why="$(paid_phase spot-check $(($(phase_mono) + SESSION_CALL)) aws ec2 describe-instances --region "$REGION" --instance-ids $(sort -u "$GPU_INSTANCES_FILE") \
-    --query 'Reservations[].Instances[?StateReason.Code==`Server.SpotInstanceTermination`].InstanceId' --output text 2>&1)"
-  [[ -z "${why//[[:space:]]/}" || "$why" == None ]] || bad "late: a Spot node was taken back during the run, or could not be asked about: ${why:0:200}"
+  why="$(paid_phase spot-check $(($(phase_mono) + SESSION_CALL)) aws ec2 describe-instances --region "$REGION" --filters "Name=instance-id,Values=$(sort -u "$GPU_INSTANCES_FILE" | paste -sd,)" \
+    --query 'Reservations[].Instances[?StateReason.Code==`Server.SpotInstanceTermination`].InstanceId' --output text 2>&1)" || { bad "late: whether a Spot node was taken back could not be asked: ${why:0:200}"; return 1; }
+  [[ -z "${why//[[:space:]]/}" || "$why" == None ]] || bad "late: a Spot node was taken back during the run: ${why:0:200}"
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Takes the second GPU node away and brings one back on EKS, for the starts that need a new node (issue 1125).
 #
-# Usage: CONTEXT=... REGION=... NODE_GROUP=... GPU_INSTANCES_FILE=... eks-nodes.sh check | down NODE | up
+# Usage: CONTEXT=... REGION=... NODE_GROUP=... GPU_INSTANCES_FILE=... eks-nodes.sh check | kept | down NODE | up
+# kept changes nothing and fails when a node was taken back or replaced since the last one, or when nobody can say.
 # check changes nothing and runs before the purchase: the group is one Auto Scaling group, can be read, and labels its nodes as the study looks for them.
 # It moves the Auto Scaling group's own capacity between one and two, as a cluster autoscaler does, and never above two.
 # Every instance it sees is written to GPU_INSTANCES_FILE before anything else, because the session releases what that file names.
@@ -19,6 +20,22 @@ check)
   [[ "$label" == true ]] || die "$NODE_GROUP does not label its nodes platform.lkhun9311.github.io/train=true, and the study would find none: $label"
   size=$(a autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$group" --query 'AutoScalingGroups[].MaxSize') || die "could not read $group"
   [[ "$size" =~ ^[0-9]+$ ]] || die "$group is not one Auto Scaling group: $size"
+  ;;
+kept)
+  now=$(members)
+  [[ -n "$now" ]] || die "the instances of $group could not be read"
+  known=$(grep -E '^i-[0-9a-f]+$' "$GPU_INSTANCES_FILE" | sort -u) || die "$GPU_INSTANCES_FILE names no instance"
+  # Written before it is judged, because the session releases a replacement only when that file names it.
+  printf '%s\n' "$now" >>"$GPU_INSTANCES_FILE"
+  new=$(grep -vxF "$known" <<<"$now") || true
+  [[ -z "$new" ]] || die "$group put another instance in the place of one it held: $new"
+  # Asked by filter, since naming an instance this study ended an hour ago would fail the whole call.
+  rows=$(a ec2 describe-instances --filters "Name=instance-id,Values=$(paste -sd, <<<"$known")" --query 'Reservations[].Instances[].[InstanceId,StateReason.Code]') || die "AWS could not be asked whether a Spot node was taken back"
+  while read -r id; do
+    grep -q "^$id[[:space:]]" <<<"$rows" || die "AWS did not answer for $id"
+  done <<<"$now"
+  lost=$(awk '$2 == "Server.SpotInstanceTermination" {print $1}' <<<"$rows")
+  [[ -z "$lost" ]] || die "Spot took back $lost"
   ;;
 down)
   id=$(kubectl --context "$CONTEXT" --request-timeout=30s get node "${2:?a node}" -o jsonpath='{.spec.providerID}') || die "could not read $2"
@@ -45,5 +62,5 @@ up)
   done
   die "no second instance was launched within $((60 * POLL)) s, so there may be no Spot capacity"
   ;;
-*) die "usage: eks-nodes.sh check | down NODE | up" ;;
+*) die "usage: eks-nodes.sh check | kept | down NODE | up" ;;
 esac

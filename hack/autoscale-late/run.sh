@@ -5,7 +5,8 @@
 # Usage: CONTEXT=... OUT=... DEADLINE=<epoch second> LATE_NODES=<script> hack/autoscale-late/run.sh prepare|run
 #   prepare  what needs no GPU: the operator's weight cache, the quota, the client, and the server's answer to every arm
 #   run      the nodes' check, the calibration, the starts, the plan, every cell and the score, stopping at the first that is no result
-# LATE_NODES is called as "down NODE" to remove that node, as "up" to bring one node more, and as "check" before anything is bought.
+# LATE_NODES is called as "down NODE" to remove that node, as "up" to bring one node more, as "check" before anything is bought,
+# and as "kept" while both nodes are there, to learn that neither was taken back or replaced.
 # It stands in for a cluster autoscaler, which this repository does not have, and "up" is called only once a Pod found no room.
 # hack/eks-gitops-session.sh STUDY=late calls both on EKS, and hack/autoscale-late/rehearse-kind.sh on a throwaway kind cluster.
 # OPERATOR_IMAGE and GATEWAY_IMAGE are the pinned images built from this study's source, and prepare refuses a cluster that runs others.
@@ -371,6 +372,7 @@ starts() {
   while read -r rep kind <&3; do
     id=start-r$rep-$kind d=$OUT/starts/start-r$rep-$kind seed=$((11200 + rep))
     time_left 1800 || no_result "the time ran out before $id"
+    nodes_kept "before $id"
     reach 1
     make_start "$kind" "$id"
     scale "$(spec queue)" || die "$id: could not set the scaling"
@@ -391,11 +393,18 @@ starts() {
   done 3< <(python3 -B "$HERE/cells.py" starts)
 }
 
+# nodes_kept WHEN: a node that was replaced holds no image and no weights, so what runs on it is another study.
+# Asked before each measurement and once after the last, because AWS forgets an ended instance within the hour.
+nodes_kept() {
+  timeout -k 10 120 bash "$LATE_NODES" kept >>"$LOG" 2>&1 || no_result "$1: the two nodes are not known to be the same ones: $(tail -n 1 "$LOG")"
+}
+
 run_cell() { # CELL_JSON
   local id arm segs seed burst d lo
   read -r id arm segs seed burst < <(python3 -I -c 'import json, sys; c = json.loads(sys.argv[1]); print(c["id"], c["arm"], c["segments"], c["seed"], c["burst_s"])' "$1")
   d=$OUT/cells/$id
   time_left $((burst + 900)) || no_result "the time ran out before $id"
+  nodes_kept "before $id"
   lo=1
   [ "$arm" != fixed-2 ] || lo=2
   reach "$lo"
@@ -454,7 +463,9 @@ run() {
     [ "$cell" != '{"done": true}' ] || break
     run_cell "$cell"
   done
+  nodes_kept "before the drain check"
   drain_check
+  nodes_kept "after the last measurement"
   [ "$(sha256sum "$OUT/plan.json" | cut -d' ' -f1)" = "$(cat "$OUT/plan.sha256")" ] || no_result "the plan changed after the cells began"
   python3 -B "$HERE/score.py" study "$OUT" >"$OUT/verdict.txt" 2>&1 || rc=$?
   cat "$OUT/verdict.txt"

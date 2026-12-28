@@ -399,7 +399,7 @@ class Study(unittest.TestCase):
             with tempfile.TemporaryDirectory() as t:
                 d = os.path.join(t, "drain")
                 make_drain(d, ends)
-                self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": held, "waiting": waiting, "finished": finished if c["t"] > T0 + 20 else 0}
+                self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": 0, "waiting": 0, "finished": finished} if c["t"] > T0 + 20 and c.get("pod") == "late-old" else {**c, "running": held, "waiting": waiting, "finished": 0}
                              if c.get("pod") == "late-old" else c)
                 if not first:
                     p = os.path.join(d, "long.json")
@@ -474,6 +474,18 @@ class Study(unittest.TestCase):
             self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": old[c["t"]][0], "finished": old[c["t"]][1]} if c.get("pod") == "late-old" else c)
             got = score.drain(d)
             self.assertEqual((got["blamed"], got["undecided"]), (1, 0))
+
+    def test_a_count_read_while_the_engine_that_stays_still_works_is_no_result(self):
+        # Its one stream would finish after the last reading, and would hide that the cut one was on the removed engine.
+        at = T0 + 10
+        for key in ("running", "waiting"):
+            with tempfile.TemporaryDirectory() as t:
+                d = os.path.join(t, "drain")
+                make_drain(d, ((30, False), (60, True), (60, True)))
+                old = {at - 1: (1, 0), at + 1: (1, 0), at + 190: (0, 0)}
+                self.rewrite(os.path.join(d, "client.jsonl"), lambda c: {**c, "running": old[c["t"]][0], "finished": old[c["t"]][1], **({key: 1} if c["t"] == at + 190 else {})} if c.get("pod") == "late-old" else c)
+                with self.assertRaisesRegex(score.NoResult, "still at work"):
+                    score.drain(d)
 
     def test_a_stream_this_engine_dropped_right_after_the_removal_is_not_blamed_on_the_other(self):
         at = T0 + 10
