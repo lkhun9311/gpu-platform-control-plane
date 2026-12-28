@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { streamChat } from "./chat";
 import type { Fetch } from "./client";
 
-const REQUEST = { model: "small", messages: [{ role: "user" as const, content: "hello" }] };
+const REQUEST = { tenant: "team-a", model: "small", messages: [{ role: "user" as const, content: "hello" }] };
 const piece = (text: string, finish: string | null = null) =>
   `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: finish }] })}\n\n`;
 const DONE = "data: [DONE]\n\n";

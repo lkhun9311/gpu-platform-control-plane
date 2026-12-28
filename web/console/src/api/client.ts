@@ -4,6 +4,7 @@ import type {
   Deployment,
   LatencySnapshot,
   LatencyWindow,
+  PlaygroundModels,
   ReplyEnd,
   RequestUsage,
   Sourced,
@@ -17,7 +18,7 @@ export interface ConsoleApi {
   getUsage(from: Date, to: Date, signal?: AbortSignal): Promise<Sourced<UsageReport>>;
   getLatency(window: LatencyWindow, signal?: AbortSignal): Promise<Sourced<LatencySnapshot>>;
   listAuditEvents(limit: number, signal?: AbortSignal): Promise<Sourced<AuditEvent[]>>;
-  listModels(signal?: AbortSignal): Promise<Sourced<string[]>>;
+  listModels(signal?: AbortSignal): Promise<Sourced<PlaygroundModels>>;
   // text gets the seconds since sending beside each piece, by this browser's clock.
   // chat never rejects; aborting the signal ends the reply at the model server too.
   chat(

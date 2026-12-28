@@ -1,7 +1,7 @@
 import { streamChat } from "./chat";
 import { ApiError, getJson, type ConsoleApi } from "./client";
 import { createSourcesApi, type SourcesConfig } from "./sources";
-import type { RequestUsage, TenantUsage } from "./types";
+import type { PlaygroundModels, RequestUsage, TenantUsage } from "./types";
 
 // The rows of GET /api/v1/tenants and GET /api/v1/tenants/{tenant}/usage in services/control-api/openapi.json that the console reads.
 interface ControlApiTenant {
@@ -74,7 +74,7 @@ export function createControlApi(cfg: SourcesConfig, tenant?: string): ConsoleAp
   return {
     ...createSourcesApi(cfg),
     async listModels(signal) {
-      const { models } = await getJson<{ models: string[] }>(cfg.fetch, "/api/v1/playground/models", { signal });
+      const models = await getJson<PlaygroundModels>(cfg.fetch, "/api/v1/playground/models", { signal });
       return { data: models, source: { kind: "live", via: "gateway, as your tenant (/v1/models)" } };
     },
     chat: (request, on, signal) => streamChat(cfg.fetch, "/api/v1/playground/chat", request, on, signal),

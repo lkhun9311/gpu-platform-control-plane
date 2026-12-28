@@ -157,7 +157,7 @@ export function createSampleApi(): ConsoleApi {
       return { data: mockAuditEvents(limit), source: SAMPLE_SOURCE };
     },
     async listModels() {
-      return { data: ["llama-3.1-8b-instruct", "summarize-8b"], source: SAMPLE_SOURCE };
+      return { data: { tenant: "tenant-a", models: ["llama-3.1-8b-instruct", "summarize-8b"] }, source: SAMPLE_SOURCE };
     },
     async chat(_request, on, signal) {
       on.start(SAMPLE_REQUEST);

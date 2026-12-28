@@ -33,6 +33,11 @@ const BY_CODE: Record<string, Problem> = {
     advice: "The key for this tenant was revoked or replaced. An operator has to give the console the current one.",
     retry: false,
   },
+  tenant_changed: {
+    title: "Your account belongs to another tenant now",
+    advice: "Nothing was sent. Reload the page to start a conversation for that tenant.",
+    retry: false,
+  },
   too_many_chats: { title: "Too many replies at once", advice: "This account has other replies running. Stop one or wait for it.", retry: true },
   upstream_aborted: { title: "The model server stopped", advice: "It ended before the answer was complete.", retry: true },
   idle_timeout: { title: "The model server went silent", advice: "The gateway ended the answer after waiting for more.", retry: true },

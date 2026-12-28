@@ -33,7 +33,7 @@ const (
 	chatPath   = "/api/v1/playground/chat"
 	modelsPath = "/api/v1/playground/models"
 	teamKey    = "gateway-key-of-team-a"
-	aChat      = `{"model":"small","messages":[{"role":"user","content":"hello"}]}`
+	aChat      = `{"tenant":"team-a","model":"small","messages":[{"role":"user","content":"hello"}]}`
 	aPiece     = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
 	theEnd     = "data: [DONE]\n\n"
 	waitAtMost = 5 * time.Second
@@ -172,7 +172,7 @@ func TestAChatIsSentAsTheTenantAndCarriesNothingElseOfTheBrowser(t *testing.T) {
 	if s := r.session(); !s.Chat {
 		t.Errorf("the session is %+v, want the playground offered", s)
 	}
-	if _, body := r.do(http.MethodGet, modelsPath, nil); strings.TrimSpace(body) != `{"models":["small"]}` {
+	if _, body := r.do(http.MethodGet, modelsPath, nil); strings.TrimSpace(body) != `{"tenant":"team-a","models":["small"]}` {
 		t.Errorf("the models are %s", body)
 	}
 	res := r.open(t.Context(), aChat, map[string]string{"Authorization": "Bearer of-the-browser", requestIDHeader: "chosen-by-the-browser"})
@@ -238,6 +238,12 @@ func TestAChatOfAnotherSessionsPageIsRefused(t *testing.T) {
 	g.expectNoChat(t)
 }
 
+func TestAConversationIsNotSentAsAnotherTenantThanItWasHeldUnder(t *testing.T) {
+	r, g, _ := newChatRig(t)
+	r.expectFault(strings.Replace(aChat, "team-a", "team-b", 1), http.StatusConflict, "tenant_changed")
+	g.expectNoChat(t)
+}
+
 func TestTheModelIsCheckedOnEveryChat(t *testing.T) {
 	r, g, _ := newChatRig(t)
 	r.expectFault(strings.Replace(aChat, "small", "of-another-tenant", 1), http.StatusNotFound, "model_not_found")
@@ -285,11 +291,12 @@ func TestAChatThatIsNoChatIsRefused(t *testing.T) {
 	r, g, _ := newChatRig(t)
 	for name, body := range map[string]string{
 		"no JSON":             `hello`,
-		"no message":          `{"model":"small","messages":[]}`,
-		"a blank message":     `{"model":"small","messages":[{"role":"user","content":" "}]}`,
-		"a system message":    `{"model":"small","messages":[{"role":"system","content":"x"},{"role":"user","content":"x"}]}`,
-		"the model's turn":    `{"model":"small","messages":[{"role":"assistant","content":"x"}]}`,
-		"a field of its own":  `{"model":"small","max_tokens":100000,"messages":[{"role":"user","content":"x"}]}`,
+		"no tenant":           strings.Replace(aChat, `"tenant":"team-a",`, "", 1),
+		"no message":          `{"tenant":"team-a","model":"small","messages":[]}`,
+		"a blank message":     `{"tenant":"team-a","model":"small","messages":[{"role":"user","content":" "}]}`,
+		"a system message":    `{"tenant":"team-a","model":"small","messages":[{"role":"system","content":"x"},{"role":"user","content":"x"}]}`,
+		"the model's turn":    `{"tenant":"team-a","model":"small","messages":[{"role":"assistant","content":"x"}]}`,
+		"a field of its own":  `{"tenant":"team-a","model":"small","max_tokens":100000,"messages":[{"role":"user","content":"x"}]}`,
 		"a second one behind": aChat + aChat,
 	} {
 		t.Log(name)

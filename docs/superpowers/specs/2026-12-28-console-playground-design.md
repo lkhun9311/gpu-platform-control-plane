@@ -46,9 +46,10 @@ An administrator is bound to no tenant, so there is none to charge.
 | a live session, and its CSRF token | `requireCSRF`, `signedIn` |
 | the tenant and the right to chat, asked of the control API | `payerOf` |
 | the key is read from its file again, so a replaced one counts at once | `payerOf` |
+| the conversation was held under that tenant, so an account that moved does not send one tenant's words to another's model | `chat` |
 | the key belongs to that tenant, by the owner the gateway names | `modelsOf` |
 | the model is one this tenant can call | `chat`, and again by the gateway |
-| the body holds a model and user and assistant messages, and nothing else | `readChat` |
+| the body holds a tenant to compare, a model and user and assistant messages, and nothing else | `readChat` |
 
 The request to the gateway is built anew.
 The page chooses the model and the messages; the server sets the stream, the length limit and the request id.

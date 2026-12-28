@@ -137,7 +137,10 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		f.write(w)
 		return
 	}
-	writeJSON(w, map[string][]string{"models": models})
+	writeJSON(w, struct {
+		Tenant string   `json:"tenant"`
+		Models []string `json:"models"`
+	}{p.tenant, models})
 }
 
 func (s *Server) gatewayRequest(ctx context.Context, method, path string, p payer, body []byte) (*http.Request, error) {
@@ -215,7 +218,10 @@ type chatMessage struct {
 }
 
 // chatRequest is all a browser may choose.
+//
+// Tenant chooses nothing: it is the tenant the page showed the conversation under, and a chat whose tenant is another one by now is refused.
 type chatRequest struct {
+	Tenant   string        `json:"tenant"`
 	Model    string        `json:"model"`
 	Messages []chatMessage `json:"messages"`
 }
@@ -235,12 +241,12 @@ func readChat(w http.ResponseWriter, r *http.Request) (chatRequest, *fault) {
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 		return c, &fault{status: http.StatusRequestEntityTooLarge, code: "payload_too_large", message: "the conversation is too long; start a new one"}
 	}
-	valid := err == nil && c.Model != "" && len(c.Messages) > 0 && c.Messages[len(c.Messages)-1].Role == "user"
+	valid := err == nil && c.Tenant != "" && c.Model != "" && len(c.Messages) > 0 && c.Messages[len(c.Messages)-1].Role == "user"
 	for _, m := range c.Messages {
 		valid = valid && (m.Role == "user" || m.Role == "assistant") && strings.TrimSpace(m.Content) != ""
 	}
 	if !valid {
-		return c, &fault{status: http.StatusBadRequest, code: "bad_request", message: "a chat needs a model and messages that end with the person's"}
+		return c, &fault{status: http.StatusBadRequest, code: "bad_request", message: "a chat needs its tenant, a model and messages that end with the person's"}
 	}
 	return c, nil
 }
@@ -256,6 +262,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	in, f := readChat(w, r)
 	if f != nil {
 		f.write(w)
+		return
+	}
+	// An account can move to another tenant while its page stays open, and the conversation belongs to the one it was held under.
+	if in.Tenant != p.tenant {
+		(&fault{status: http.StatusConflict, code: "tenant_changed", message: "this account belongs to another tenant now; the conversation was not sent"}).write(w)
 		return
 	}
 	if !s.sessions.startChat(sess.subject) {

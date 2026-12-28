@@ -75,13 +75,14 @@ paths:
       operationId: listModels
       responses:
         "200":
-          description: The models the session's tenant can call through the gateway.
+          description: The tenant that pays for a chat now, and the models it can call through the gateway.
           content:
             application/json:
               schema:
                 type: object
-                required: [models]
+                required: [tenant, models]
                 properties:
+                  tenant: { type: string }
                   models: { type: array, items: { type: string } }
         "403": { $ref: "#/components/responses/Refused" }
         "502": { $ref: "#/components/responses/Refused" }
@@ -96,8 +97,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [model, messages]
+              required: [tenant, model, messages]
               properties:
+                tenant:
+                  type: string
+                  description: >-
+                    The tenant the conversation was held under, as the model list named it.
+                    It chooses nothing: 409 tenant_changed answers a chat whose account belongs to another tenant now.
                 model: { type: string }
                 messages:
                   type: array
@@ -114,7 +120,7 @@ paths:
         "200":
           description: >-
             The gateway's event stream as it comes.
-            Only [DONE] marks a whole reply; a data event with an error object, or an end without either, is an incomplete one.
+            Only [DONE] after a finish_reason other than "abort" marks a whole reply; a data event with an error object, or an end without either, is an incomplete one.
           headers:
             X-Request-Id: { schema: { type: string }, description: "The id the reply's usage record is kept under." }
           content:

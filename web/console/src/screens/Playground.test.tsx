@@ -18,7 +18,7 @@ function driver(over: Partial<ConsoleApi> = {}) {
   let finish: (end: ReplyEnd) => void = () => undefined;
   const signals: AbortSignal[] = [];
   const api = fakeApi({
-    listModels: () => Promise.resolve({ data: ["small", "large"], source: LIVE }),
+    listModels: () => Promise.resolve({ data: { tenant: "team-a", models: ["small", "large"] }, source: LIVE }),
     chat: vi.fn((request, handlers, signal) => {
       requests.push(request);
       on = handlers;
@@ -59,7 +59,7 @@ describe("Playground", () => {
     render(<Playground api={d.api} />);
     await userEvent.selectOptions(await screen.findByLabelText("Model"), "large");
     await say("hello");
-    expect(d.requests).toEqual([{ model: "large", messages: [{ role: "user", content: "hello" }] }]);
+    expect(d.requests).toEqual([{ tenant: "team-a", model: "large", messages: [{ role: "user", content: "hello" }] }]);
     d.start();
     d.text("Hel");
     d.text("lo", 0.9);
@@ -230,7 +230,7 @@ describe("Playground", () => {
     const { unmount } = render(<Playground api={fakeApi({ listModels: () => never() })} />);
     expect(screen.getByRole("status", { name: "Loading the models" })).toBeInTheDocument();
     unmount();
-    const none = render(<Playground api={fakeApi({ listModels: () => Promise.resolve({ data: [], source: LIVE }) })} />);
+    const none = render(<Playground api={fakeApi({ listModels: () => Promise.resolve({ data: { tenant: "team-a", models: [] }, source: LIVE }) })} />);
     expect(await screen.findByText("No model to chat with")).toBeInTheDocument();
     none.unmount();
     const error = new ApiError(503, "no key", { code: "no_tenant_key" });
@@ -242,7 +242,7 @@ describe("Playground", () => {
     ["keeps the conversation when the gateway refuses the tenant for having no quota policy", "no_policy", true],
     ["drops the conversation when the account lost its right to chat", "chat_not_permitted", false],
   ])("%s", async (_, code, kept) => {
-    let answer: () => Promise<{ data: string[]; source: typeof LIVE }> = () => Promise.resolve({ data: ["small"], source: LIVE });
+    let answer: ConsoleApi["listModels"] = () => Promise.resolve({ data: { tenant: "team-a", models: ["small"] }, source: LIVE });
     const d = driver({ listModels: () => answer() });
     render(<Playground api={d.api} />);
     await userEvent.type(await screen.findByLabelText("Message"), "hello{Enter}");
@@ -255,9 +255,25 @@ describe("Playground", () => {
     expect(d.signals[0]?.aborted).toBe(!kept);
   });
 
+  it("starts over when the account moves to another tenant, and sends nothing of the first one's conversation", async () => {
+    let tenant = "team-a";
+    const d = driver({ listModels: () => Promise.resolve({ data: { tenant, models: ["small"] }, source: LIVE }) });
+    render(<Playground api={d.api} />);
+    await userEvent.type(await screen.findByLabelText("Message"), "hello{Enter}");
+    d.start();
+    d.text("half an answer");
+    tenant = "team-b";
+    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    expect(await screen.findByText(/Tenant team-b pays/)).toBeInTheDocument();
+    expect(screen.queryByText("half an answer")).toBeNull();
+    expect(d.signals[0]?.aborted).toBe(true);
+    await userEvent.type(screen.getByLabelText("Message"), "next{Enter}");
+    expect(d.requests[1]).toEqual({ tenant: "team-b", model: "small", messages: [{ role: "user", content: "next" }] });
+  });
+
   it("keeps a running reply, its Stop button and the draft when the last model goes away", async () => {
     let models = ["small"];
-    const d = driver({ listModels: () => Promise.resolve({ data: models, source: LIVE }) });
+    const d = driver({ listModels: () => Promise.resolve({ data: { tenant: "team-a", models }, source: LIVE }) });
     render(<Playground api={d.api} />);
     const message = await screen.findByLabelText("Message");
     await userEvent.type(message, "hello{Enter}");

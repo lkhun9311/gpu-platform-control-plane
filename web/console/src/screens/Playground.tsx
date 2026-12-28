@@ -147,7 +147,7 @@ function history(turns: Turn[]): ChatRequest["messages"] {
     ]);
 }
 
-function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
+function Conversation({ api, tenant, models }: { api: ConsoleApi; tenant: string; models: string[] }) {
   const [picked, setPicked] = useState<string>();
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -173,7 +173,7 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
     setTurns((all) => [...all, { id, model, prompt, text: "", requestId: null, firstText: null, end: null }]);
     void api
       .chat(
-        { model, messages },
+        { tenant, model, messages },
         {
           start: (requestId) => change((t) => ({ ...t, requestId })),
           text: (piece, seconds) => change((t) => ({ ...t, text: t.text + piece, firstText: t.firstText ?? seconds })),
@@ -242,7 +242,7 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
         />
         <div className="toolbar">
           <span className="sub" id={`${ids}-hint`}>
-            Enter sends, Shift+Enter starts a line. Your tenant pays for each answer.
+            Enter sends, Shift+Enter starts a line. Tenant {tenant} pays for each answer.
           </span>
           <span className="gate-actions">
             <button type="button" className="btn btn-quiet" onClick={() => setTurns([])} disabled={busy || turns.length === 0}>
@@ -263,19 +263,20 @@ function Conversation({ api, models }: { api: ConsoleApi; models: string[] }) {
 
 export function Playground({ api }: { api: ConsoleApi }) {
   const poll = usePoll((signal) => api.listModels(signal), MODELS_POLL_MS, "models");
-  const models = poll.data?.data;
+  const offer = poll.data?.data;
   // A removed right to chat ends the screen; any other failure leaves the conversation where it is.
   // The status alone does not say so, because the gateway also answers 403 to a tenant that has no quota policy.
   const refused = poll.error instanceof ApiError && poll.error.code === "chat_not_permitted";
   return (
-    <section aria-labelledby="playground-h" data-state={models ? "ready" : "loading"}>
+    <section aria-labelledby="playground-h" data-state={offer ? "ready" : "loading"}>
       <PageHeader id="playground-h" title="Playground" headline="Try a model, and see what each answer took and cost.">
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
       </PageHeader>
       <SourceBadge source={poll.data?.source} />
       {poll.error && <ErrorState error={poll.error} staleSince={refused ? undefined : poll.updatedAt} onRetry={poll.refresh} />}
-      {models === undefined && poll.loading && <LoadingState label="Loading the models" tiles={0} />}
-      {models !== undefined && !refused && <Conversation api={api} models={models} />}
+      {offer === undefined && poll.loading && <LoadingState label="Loading the models" tiles={0} />}
+      {/* The key ends a conversation when the account moves to another tenant, so no tenant reads or pays for another's. */}
+      {offer !== undefined && !refused && <Conversation key={offer.tenant} api={api} tenant={offer.tenant} models={offer.models} />}
     </section>
   );
 }

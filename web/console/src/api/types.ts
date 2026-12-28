@@ -87,7 +87,15 @@ export interface AuditEvent {
   detail?: string;
 }
 
+// PlaygroundModels is what the signed-in person can chat with, and the tenant that pays for it.
+export interface PlaygroundModels {
+  tenant: string;
+  models: string[];
+}
+
 export interface ChatRequest {
+  // The tenant the conversation was held under; the server refuses the chat when the account belongs to another one by now.
+  tenant: string;
   model: string;
   messages: { role: "user" | "assistant"; content: string }[];
 }
