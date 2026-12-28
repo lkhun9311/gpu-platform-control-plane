@@ -36,6 +36,10 @@ Old addresses `#/playground` and `#/latency` open the renamed pages.
 - Every time is in UTC, because the logs, the alarms and the ledger are.
 - A graph has a unit and numbers on both axes, a number on its latest value and on its limit, a reading of every point by pointer or keyboard, and a table.
 - A line is broken where a value is missing.
+- Only parts that add up to their total are stacked: the causes of a loss, the ends of requests, log lines, tokens and cost.
+- The windows of one alarm are the same share over different times, so they are never stacked; percentiles are not either.
+- A cause has one colour in every graph.
+- When the causes are not known the total is drawn alone and the page says so.
 - Red is for a bad state only; a client that left is not one.
 
 ## Look
@@ -58,7 +62,9 @@ There is no page and no tile for them.
 
 ## Limits
 
-- The operations pages were written against the server's contract and tested with example answers, not against a running platform.
+- The operations pages were run with the real console server, Prometheus with our rules and VictoriaLogs.
+- The metrics and log lines in them were generated, and sign-in, the control API, the cluster, traces and billing were stand-ins.
+- They have not been run against a whole platform in a cluster.
 - The audit log cannot be asked for a time, so the hour before an alarm is read back from the newest entry, at most five pages; the page says when that was not enough.
 - An alarm that began long ago can therefore show no changes.
 - A request's report quotes its sources in their own words, and only the parts needed to draw it are read from that text.

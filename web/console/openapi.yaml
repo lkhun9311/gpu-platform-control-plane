@@ -309,6 +309,25 @@ components:
                 type: array
                 description: "[time, value], and a null value is no data."
                 items: { type: array, minItems: 2, maxItems: 2, items: {} }
+        parts:
+          type: object
+          description: The causes of the series named in "of", which add up to it at every time where one of them is known. Left out when it has none.
+          required: [source, of, series]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            of: { type: string }
+            series:
+              type: array
+              items:
+                type: object
+                required: [cause, labels, points]
+                properties:
+                  cause: { type: string }
+                  labels: { type: object, additionalProperties: { type: string } }
+                  points:
+                    type: array
+                    description: "[time, value], and a null value is no data."
+                    items: { type: array, minItems: 2, maxItems: 2, items: {} }
     LogAnswer:
       type: object
       required: [source, truncated, bucketSeconds, buckets, lines]
@@ -340,10 +359,23 @@ components:
               fields: { type: object, additionalProperties: { type: string } }
     RequestList:
       type: object
-      required: [source, truncated, requests]
+      required: [source, truncated, bucketSeconds, buckets, requests]
       properties:
         source: { $ref: "#/components/schemas/SourceState" }
         truncated: { type: boolean }
+        bucketSeconds: { type: integer }
+        buckets:
+          type: array
+          description: Counts of every outcome, whichever one is listed. A bucket nothing ended in is left out.
+          items:
+            type: object
+            required: [at, cut, refused, failed, ended]
+            properties:
+              at: { type: string, format: date-time }
+              cut: { type: integer }
+              refused: { type: integer }
+              failed: { type: integer }
+              ended: { type: integer }
         requests:
           type: array
           items:
