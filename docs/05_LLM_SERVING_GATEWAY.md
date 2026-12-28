@@ -292,6 +292,15 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
   Correction, 2026-12-23: $0.1661 counts the tokens of the requests that arrived in that window; by an estimate of the tokens emitted inside it the figure is $0.1624, and the price file keeps the registered $0.1661.
 - The capture in `hack/usage-ledger-kind/20261202T143311Z/` predates schema version 2: its counts are the version 1 fields, with counted events summed into output tokens.
 
+#### Where the ledger file has to live
+
+The control API can vouch only for time after a ledger file was created, so a replaced file leaves a gap, and billing keeps every invoice that overlaps the gap open.
+Put `--usage-ledger-path`, and `--usage-spool-dir` with it, on a volume that outlives the Pod: a PersistentVolumeClaim that the Deployment names and that a rollout does not delete.
+An `emptyDir` survives a container restart and not a new Pod, so every rollout replaces the file.
+SQLite needs a volume that one gateway process writes, so give each replica a claim of its own, and keep the `Recreate` strategy that `config/gateway/deployment.yaml` sets, because a surging Pod would wait for the claim or open the same file.
+Create the volume before the first billing window a tenant is invoiced for, because time before the file is a gap too.
+A gap that happened anyway is closed by an administrator's decision: `services/control-api/README.md`, "Settling usage the ledger cannot establish".
+
 #### Durable spool
 
 `--usage-spool-dir` (empty by default, needs `--usage-ledger-path`) keeps the writer's queue in append-only, CRC-checked segment files instead of memory (`internal/usage/spool.go`; design and loss table: `docs/superpowers/specs/2026-12-09-usage-spool-design.md`).

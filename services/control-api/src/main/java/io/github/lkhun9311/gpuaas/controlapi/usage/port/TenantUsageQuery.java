@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.port;
 
+import io.github.lkhun9311.gpuaas.controlapi.usage.Settlement;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord;
@@ -16,8 +17,12 @@ public interface TenantUsageQuery {
      * Totals with the ledger's completeness mark beside them.
      *
      * @param ingestedThrough rows that ended before this are all in the ledger; null when that is not known
+     * @param settledThrough what ingestedThrough would be if the gaps that settlements name counted as complete, which is
+     *     a decision and not evidence; null when no settled gap holds ingestedThrough back
+     * @param settlements every decision settledThrough needs, and every one on uncounted requests of this window
      */
-    record MarkedUsage(TenantUsage usage, OffsetDateTime ingestedThrough) {}
+    record MarkedUsage(TenantUsage usage, OffsetDateTime ingestedThrough, OffsetDateTime settledThrough,
+            List<Settlement> settlements) {}
 
     /**
      * Totals of the tenant's rows that ended in [from, to).

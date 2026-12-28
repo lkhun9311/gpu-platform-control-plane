@@ -413,9 +413,15 @@ def judge_acted(c, answers):
     removed = next((r["t"] for r in did if r["action"] == "removed" and r["podUid"] == uid), None)
     numbers["detected_s"] = round(max(mismatch["t"] - t0, 0), 1)
     refuted = []
+    # Taking out the right replica does not make up for a word against a right one, so every mismatch in the cell is read.
+    for m in messages:
+        beside = set(mismatch_names(m)) - {c["stray_pod"]}
+        if m["state"] == "SERVED_MISMATCH" and beside - leaving(seen, m["t"], beside):
+            refuted.append("the check also named a replica that answered with the released model and was not on its way out")
+            break
     if removed is None:
         stray_held(c, inside)
-        return ["the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
+        return [*refuted, "the stray replica was not taken out: " + ", ".join(r["action"] for r in did)], numbers
     # One sent after the removal is what the removal did not end, and not what called for it.
     if not any(r["sent"] < removed for r in wrong):
         raise NoResult("no client was seen to get a wrong answer between the release's Ready and the removal, so there was no exposure to end")
@@ -564,8 +570,12 @@ def judge_cut(c, answers):
     gone = min(r["ended"] for r in cut)
     if any((r["done"] or r["finish"]) and (r in cut or r["ended"] > gone) for r in mine):
         refuted.append("a cut stream was told to its client as finished")
+    # The replica was ended somewhere between the call and the first cut a client saw, and a whole answer from in between may be its own or not.
+    late = sum(r not in cut and ended - c["clock_bound_s"] < r["ended"] <= gone for r in mine)
     if not all(done and whole for done, whole in stayed):
         refuted.append("a stream of the replica that stayed was cut as well")
+    if late and not refuted:
+        raise NoResult(f"{late} streams of the ended replica came to a whole end between its removal and the first cut, so nobody can say what finished them")
     return refuted, {"streams": len(rows), "on_the_ended_replica": len(mine), "cut": len(cut)}
 
 

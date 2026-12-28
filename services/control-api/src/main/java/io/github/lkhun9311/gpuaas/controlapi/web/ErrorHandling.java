@@ -4,6 +4,7 @@ import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimitException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException;
+import io.github.lkhun9311.gpuaas.controlapi.usage.SettlementConflictException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
@@ -36,6 +37,11 @@ public class ErrorHandling extends ResponseEntityExceptionHandler {
     /** The key set is full for now; revoking a key makes room, so it is a conflict with the current state. */
     @ExceptionHandler(KeyLimitException.class)
     ProblemDetail keyLimit(KeyLimitException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    @ExceptionHandler(SettlementConflictException.class)
+    ProblemDetail settlement(SettlementConflictException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 

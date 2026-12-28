@@ -65,6 +65,10 @@ public record ControlApiProperties(
                         "control-api.usage.page-size is " + pageSize + "; the gateway serves at most " + MAX_PAGE_SIZE);
             }
         }
+
+        public List<String> sourceNames() {
+            return sources.stream().map(Source::name).toList();
+        }
     }
 
     /**

@@ -37,6 +37,7 @@ SUITES=(
   hack/ray-elastic
   hack/serving-failover
   hack/autoscale-late
+  hack/silent-node
   hack/wrong-answers
 )
 LOG=$(mktemp -d)

@@ -5,6 +5,7 @@ import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.PullUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReconcileUsageUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.Settlements;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader;
 import java.time.OffsetDateTime;
@@ -29,9 +30,11 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     private final ControlApiProperties props;
     private final UsageRecordReader reader;
     private final IngestMarks marks;
+    private final Settlements settlements;
 
     public UsageService(TenantService tenants, UsageLedger ledger, UsagePuller puller, GatewayUsageClient gateway,
-            ControlApiProperties props, UsageRecordReader reader, IngestMarks marks) {
+            ControlApiProperties props, UsageRecordReader reader, IngestMarks marks, Settlements settlements) {
+        this.settlements = settlements;
         this.reader = reader;
         this.marks = marks;
         this.tenants = tenants;
@@ -52,16 +55,38 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     public MarkedUsage markedUsage(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
         // Every configured source, not only those that served this tenant before: any of them may hold its next row.
-        List<String> sources = props.usage().sources().stream().map(ControlApiProperties.Source::name).toList();
+        List<String> sources = props.usage().sourceNames();
         OffsetDateTime mark = marks.ingestedThrough(sources).orElse(null);
         TenantUsage u = usage(tenant, from, to);
         // A gap overlapping the window holds the answer at its start: rows of that span may be missing, and no later
         // mark brings them back.
         OffsetDateTime gap = marks.gapStart(sources, u.from(), u.to()).orElse(null);
         if (mark != null && gap != null && gap.isBefore(mark)) {
-            mark = gap;
+            return settled(u, gap, mark, sources);
         }
-        return new MarkedUsage(u, mark);
+        return new MarkedUsage(u, mark, null, decisions(u).stream().filter(s -> s.gapKey() == null).toList());
+    }
+
+    /**
+     * The answer for a window a gap holds at {@code held}, with how far it reaches once the settled gaps are passed over.
+     * The gap still sets the ingested-through time, so a reader that knows no settlements finds the window as incomplete
+     * as it was.
+     */
+    private MarkedUsage settled(TenantUsage u, OffsetDateTime held, OffsetDateTime mark, List<String> sources) {
+        List<Settlement> decisions = decisions(u);
+        List<UsageGap> gaps = marks.gaps(sources, u.from(), u.to());
+        OffsetDateTime through = gaps.stream()
+                .filter(g -> decisions.stream().noneMatch(s -> s.settles(g)))
+                .map(UsageGap::from).findFirst().filter(mark::isAfter).orElse(mark);
+        List<UsageGap> passed = gaps.stream().filter(g -> g.from().isBefore(through)).toList();
+        List<Settlement> used = decisions.stream()
+                .filter(s -> s.gapKey() == null || passed.stream().anyMatch(s::settles))
+                .toList();
+        return new MarkedUsage(u, held, passed.isEmpty() ? null : through, used);
+    }
+
+    private List<Settlement> decisions(TenantUsage u) {
+        return settlements.of(u.tenant(), new UsageWindow(u.from(), u.to()));
     }
 
     @Override

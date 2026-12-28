@@ -40,6 +40,7 @@ on:
       - hack/autoscale-late/**
       - internal/gateway/proxy.go
       - experiments/gateway-sustained-capacity/**
+      - hack/silent-node/**
       - hack/wrong-answers/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
@@ -85,6 +86,7 @@ on:
       - hack/autoscale-late/**
       - internal/gateway/proxy.go
       - experiments/gateway-sustained-capacity/**
+      - hack/silent-node/**
       - hack/wrong-answers/**
       - config/model-release/**
       - hack/eks-gitops-session.sh

@@ -262,16 +262,16 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 		{Name: "dshm", EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &shm}},
 		cache.volume(),
 	}
-	placeEngine(dep, p.instanceTypes)
+	placeEngine(infd, dep, p.instanceTypes)
 	return true
 }
 
-// placeEngine keeps an engine on whole cards of the instance types its profile was measured on.
-func placeEngine(dep *appsv1.Deployment, instanceTypes []string) {
+// placeEngine keeps an engine on whole cards of the instance types its profile was measured on, and says how long it stays on a node that stopped answering.
+func placeEngine(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, instanceTypes []string) {
 	// Matches the taint infra/aws/cluster/eks.tf puts on the GPU node groups.
-	dep.Spec.Template.Spec.Tolerations = []corev1.Toleration{{
+	dep.Spec.Template.Spec.Tolerations = append([]corev1.Toleration{{
 		Key: "nvidia.com/gpu", Operator: corev1.TolerationOpEqual, Value: "present", Effect: corev1.TaintEffectNoSchedule,
-	}}
+	}}, silentNodeTolerations(infd)...)
 	dep.Spec.Template.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
 		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
 			MatchExpressions: []corev1.NodeSelectorRequirement{
@@ -282,6 +282,20 @@ func placeEngine(dep *appsv1.Deployment, instanceTypes []string) {
 			},
 		}}},
 	}}
+}
+
+// silentNodeTolerations is how long the engine stays on a node Kubernetes marked for eviction.
+// Without the field nothing is rendered, and the API server gives the Pod its own 300 s.
+// Both taints get the wait, because a node whose kubelet answers that it is not Ready serves no better than a silent one.
+func silentNodeTolerations(infd *platformv1.InferenceDeployment) []corev1.Toleration {
+	if infd.Spec.Engine.SilentNodeSeconds == 0 {
+		return nil
+	}
+	wait := func(key string) corev1.Toleration {
+		return corev1.Toleration{Key: key, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoExecute,
+			TolerationSeconds: new(int64(infd.Spec.Engine.SilentNodeSeconds))}
+	}
+	return []corev1.Toleration{wait(corev1.TaintNodeNotReady), wait(corev1.TaintNodeUnreachable)}
 }
 
 // engineLivenessFailures is how many unanswered calls in a row restart an engine; it is the readiness probe's own count.

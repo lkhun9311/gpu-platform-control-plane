@@ -496,6 +496,7 @@ With `upstream_aborted`, look at the engine Pod's restarts first.
 
 The gateway's process ended and the kubelet started it again in the same Pod.
 Requests in flight were cut, and the usage ledger holds a gap over them, so billing leaves the window open.
+An administrator closes it as `services/control-api/README.md`, "Settling usage the ledger cannot establish", says.
 Read the last state of the container for the reason, and `platformctl incident` for one request.
 
 #### GatewayUsageNotCollected
