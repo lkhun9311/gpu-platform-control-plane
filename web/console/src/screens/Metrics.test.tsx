@@ -5,7 +5,7 @@ import { ApiError } from "../api/client";
 import type { Histogram, LatencySnapshot } from "../api/types";
 import { markerX } from "../components/HistogramChart";
 import { LIVE, fakeApi, never } from "../test-helpers";
-import { Latency, perBucket } from "./Latency";
+import { Metrics, perBucket } from "./Metrics";
 
 const TTFC = "gpuaas_gateway_time_to_first_content_seconds";
 const GAP = "gpuaas_gateway_inter_chunk_gap_seconds";
@@ -50,22 +50,21 @@ describe("markerX", () => {
   });
 });
 
-describe("Latency screen", () => {
+describe("Metrics page", () => {
   it("states what it measures without claiming an objective", () => {
-    render(<Latency api={fakeApi({ getLatency: () => never() })} />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
-      "p50/p95/p99 of gateway first content, inter-event gap and admission wait",
-    );
+    render(<Metrics api={fakeApi({ getLatency: () => never() })} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Metrics");
+    expect(screen.getByText(/p50, p95 and p99 of first content/)).toBeInTheDocument();
     expect(screen.queryByText(/SLO/)).toBeNull();
   });
 
   it("shows a loading state", () => {
-    render(<Latency api={fakeApi({ getLatency: () => never() })} />);
+    render(<Metrics api={fakeApi({ getLatency: () => never() })} />);
     expect(screen.getByRole("status", { name: "Querying Prometheus" })).toBeInTheDocument();
   });
 
   it("shows an error", async () => {
-    render(<Latency api={fakeApi({ getLatency: () => Promise.reject(new ApiError(502, "/prom answered 502")) })} />);
+    render(<Metrics api={fakeApi({ getLatency: () => Promise.reject(new ApiError(502, "/prom answered 502")) })} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("/prom answered 502");
   });
 
@@ -75,7 +74,7 @@ describe("Latency screen", () => {
       hist(GAP, { count: 0, buckets: [], quantiles: [{ q: 0.5, seconds: null }] }),
       hist(WAIT, {}),
     ]);
-    render(<Latency api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
+    render(<Metrics api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
     const ttfc = await screen.findByRole("article", { name: /Time to first content/ });
     expect(ttfc).toHaveTextContent("No samples in this window");
     expect(ttfc).toHaveTextContent("or it was not scraped in that time");
@@ -86,7 +85,7 @@ describe("Latency screen", () => {
 
   it("shows p95 KPI tiles with units and labelled percentile markers", async () => {
     const data = snap([hist(TTFC, {}), hist(GAP, {}), hist(WAIT, {})]);
-    render(<Latency api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
+    render(<Metrics api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
     const kpis = await screen.findByRole("list", { name: "Key figures" });
     const first = within(kpis).getAllByRole("listitem")[0];
     expect(first).toHaveTextContent(/^p95 time to first content/);
@@ -98,7 +97,7 @@ describe("Latency screen", () => {
 
   it("shows per-bucket counts in the table view", async () => {
     const data = snap([hist(TTFC, {}), hist(GAP, {}), hist(WAIT, {})]);
-    render(<Latency api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
+    render(<Metrics api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
     const ttfc = await screen.findByRole("article", { name: /Time to first content/ });
     await userEvent.click(within(ttfc).getByRole("button", { name: "Table" }));
     const row = within(ttfc).getByRole("rowheader", { name: "≤ 500ms" }).closest("tr");

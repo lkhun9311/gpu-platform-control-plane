@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ConsoleApi } from "../api/client";
 import type { ChatRequest, ReplyEnd, RequestRecord } from "../api/types";
 import { LIVE, fakeApi, never } from "../test-helpers";
-import { Playground } from "./Playground";
+import { Chat, greeting } from "./Chat";
 
 const RECORD: RequestRecord = {
   id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 1234, costUSD: 0.0000123,
@@ -53,10 +53,10 @@ async function say(text: string) {
 
 afterEach(() => vi.useRealTimers());
 
-describe("Playground", () => {
+describe("Chat", () => {
   it("streams an answer from the picked model and takes the counted figures from the usage record", async () => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await userEvent.selectOptions(await screen.findByLabelText("Model"), "large");
     await say("hello");
     expect(d.requests).toEqual([{ tenant: "team-a", model: "large", messages: [{ role: "user", content: "hello" }] }]);
@@ -80,7 +80,7 @@ describe("Playground", () => {
     vi.useFakeTimers();
     const getRequestUsage = vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [] }, source: LIVE }));
     const d = driver({ getRequestUsage });
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -100,7 +100,7 @@ describe("Playground", () => {
   it("says that tokens were not counted and that a model has no price, and shows no zero", async () => {
     const uncounted = { ...RECORD, inputTokens: null, outputTokens: null, costUSD: null };
     const d = driver({ getRequestUsage: (requestId) => Promise.resolve({ data: { requestId, records: [uncounted] }, source: LIVE }) });
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await say("hello");
     d.start();
     await d.end(COMPLETE);
@@ -110,7 +110,7 @@ describe("Playground", () => {
 
   it("stops an answer at the server, keeps it marked as incomplete and leaves it out of the next message", async () => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await say("first");
     d.start();
     d.text("half an ans");
@@ -133,7 +133,7 @@ describe("Playground", () => {
 
   it("stops the answer when the screen is left", async () => {
     const d = driver();
-    const { unmount } = render(<Playground api={d.api} />);
+    const { unmount } = render(<Chat api={d.api} />);
     await say("hello");
     unmount();
     expect(d.signals[0]?.aborted).toBe(true);
@@ -149,7 +149,7 @@ describe("Playground", () => {
     ["a server fault", failed(503, "gateway_unavailable"), "The source failed with 503", "Retry"],
   ])("shows %s as its own state, with the partial answer marked", async (_, end, title, button) => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await say("hello");
     d.start();
     d.text("half");
@@ -166,7 +166,7 @@ describe("Playground", () => {
 
   it("offers a sign-in when the session ends in the middle of an answer, and asks for no record", async () => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await say("hello");
     d.start();
     d.text("half");
@@ -179,7 +179,7 @@ describe("Playground", () => {
   it("holds the retry back for as long as a 429 asks", async () => {
     vi.useFakeTimers();
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -195,7 +195,7 @@ describe("Playground", () => {
 
   it("renders markup in an answer as text", async () => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await say("hello");
     d.start();
     const markup = '<img src="x" onerror="alert(1)"><a href="javascript:alert(1)">link</a>';
@@ -207,7 +207,7 @@ describe("Playground", () => {
 
   it("says when an answer was cut at the length limit", async () => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await say("hello");
     d.start();
     d.text("long");
@@ -217,7 +217,7 @@ describe("Playground", () => {
 
   it("does not send on the Enter that confirms a word in an input method", async () => {
     const d = driver();
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     const box = await screen.findByLabelText("Message");
     fireEvent.change(box, { target: { value: "안녕" } });
     fireEvent.keyDown(box, { key: "Enter", isComposing: true });
@@ -227,14 +227,14 @@ describe("Playground", () => {
   });
 
   it("shows loading, no model, and a failure to list them", async () => {
-    const { unmount } = render(<Playground api={fakeApi({ listModels: () => never() })} />);
+    const { unmount } = render(<Chat api={fakeApi({ listModels: () => never() })} />);
     expect(screen.getByRole("status", { name: "Loading the models" })).toBeInTheDocument();
     unmount();
-    const none = render(<Playground api={fakeApi({ listModels: () => Promise.resolve({ data: { tenant: "team-a", models: [] }, source: LIVE }) })} />);
+    const none = render(<Chat api={fakeApi({ listModels: () => Promise.resolve({ data: { tenant: "team-a", models: [] }, source: LIVE }) })} />);
     expect(await screen.findByText("No model to chat with")).toBeInTheDocument();
     none.unmount();
     const error = new ApiError(503, "no key", { code: "no_tenant_key" });
-    render(<Playground api={fakeApi({ listModels: () => Promise.reject(error) })} />);
+    render(<Chat api={fakeApi({ listModels: () => Promise.reject(error) })} />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The console cannot call the gateway for this tenant"));
   });
 
@@ -244,7 +244,7 @@ describe("Playground", () => {
   ])("%s", async (_, code, kept) => {
     let answer: ConsoleApi["listModels"] = () => Promise.resolve({ data: { tenant: "team-a", models: ["small"] }, source: LIVE });
     const d = driver({ listModels: () => answer() });
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await userEvent.type(await screen.findByLabelText("Message"), "hello{Enter}");
     d.start();
     d.text("half an answer");
@@ -258,7 +258,7 @@ describe("Playground", () => {
   it("starts over when the account moves to another tenant, and sends nothing of the first one's conversation", async () => {
     let tenant = "team-a";
     const d = driver({ listModels: () => Promise.resolve({ data: { tenant, models: ["small"] }, source: LIVE }) });
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     await userEvent.type(await screen.findByLabelText("Message"), "hello{Enter}");
     d.start();
     d.text("half an answer");
@@ -274,7 +274,7 @@ describe("Playground", () => {
   it("keeps a running reply, its Stop button and the draft when the last model goes away", async () => {
     let models = ["small"];
     const d = driver({ listModels: () => Promise.resolve({ data: { tenant: "team-a", models }, source: LIVE }) });
-    render(<Playground api={d.api} />);
+    render(<Chat api={d.api} />);
     const message = await screen.findByLabelText("Message");
     await userEvent.type(message, "hello{Enter}");
     d.start();
@@ -290,5 +290,24 @@ describe("Playground", () => {
     expect(d.requests).toHaveLength(1);
     expect(screen.getByLabelText("Message")).toHaveValue("next");
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("greets the tenant, fills the box from an example without sending, and has no button that does nothing", async () => {
+    const d = driver();
+    render(<Chat api={d.api} />);
+    expect(await screen.findByRole("heading", { level: 1, name: /^Good \w+, team-a$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "What does a prefix cache do?" }));
+    expect(screen.getByLabelText("Message")).toHaveValue("What does a prefix cache do?");
+    expect(screen.getByLabelText("Message")).toHaveFocus();
+    expect(d.requests).toHaveLength(0);
+    // Refresh, Send and the three examples: a button more would be one nobody has explained.
+    expect(screen.getAllByRole("button")).toHaveLength(5);
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(d.requests).toHaveLength(1);
+  });
+
+  it("greets by the hour", () => {
+    expect([2, 9, 14, 21].map(greeting)).toEqual(["Good night", "Good morning", "Good afternoon", "Good evening"]);
   });
 });
