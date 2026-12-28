@@ -237,4 +237,21 @@ describe("Playground", () => {
     render(<Playground api={fakeApi({ listModels: () => Promise.reject(error) })} />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The console cannot call the gateway for this tenant"));
   });
+
+  it.each([
+    ["keeps the conversation when the gateway refuses the tenant for having no quota policy", "no_policy", true],
+    ["drops the conversation when the account lost its right to chat", "chat_not_permitted", false],
+  ])("%s", async (_, code, kept) => {
+    let answer: () => Promise<{ data: string[]; source: typeof LIVE }> = () => Promise.resolve({ data: ["small"], source: LIVE });
+    const d = driver({ listModels: () => answer() });
+    render(<Playground api={d.api} />);
+    await userEvent.type(await screen.findByLabelText("Message"), "hello{Enter}");
+    d.start();
+    d.text("half an answer");
+    answer = () => Promise.reject(new ApiError(403, "refused", { code }));
+    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await screen.findByRole("alert");
+    expect(screen.queryByText("half an answer") !== null).toBe(kept);
+    expect(d.signals[0]?.aborted).toBe(!kept);
+  });
 });

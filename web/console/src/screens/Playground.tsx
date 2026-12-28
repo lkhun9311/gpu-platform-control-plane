@@ -260,7 +260,8 @@ export function Playground({ api }: { api: ConsoleApi }) {
   const poll = usePoll((signal) => api.listModels(signal), MODELS_POLL_MS, "models");
   const models = poll.data?.data;
   // A removed right to chat ends the screen; any other failure leaves the conversation where it is.
-  const refused = poll.error instanceof ApiError && poll.error.status === 403;
+  // The status alone does not say so, because the gateway also answers 403 to a tenant that has no quota policy.
+  const refused = poll.error instanceof ApiError && poll.error.code === "chat_not_permitted";
   return (
     <section aria-labelledby="playground-h" data-state={models ? "ready" : "loading"}>
       <PageHeader id="playground-h" title="Playground" headline="Try a model, and see what each answer took and cost.">
