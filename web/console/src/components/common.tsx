@@ -1,7 +1,8 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import type { DataSource } from "../api/types";
 import { GLOSSARY, type GlossaryKey } from "../glossary";
+import { problemOf } from "../problem";
 
 export type Tone = "ok" | "progress" | "warn" | "bad" | "neutral";
 
@@ -61,12 +62,15 @@ export function Term({ k, children }: { k: GlossaryKey; children?: ReactNode }) 
   );
 }
 
-export function PageHeader({ title, headline, children }: { title: string; headline: string; children?: ReactNode }) {
+// PageHeader names its screen: the section around it points at id with aria-labelledby.
+export function PageHeader({ id, title, headline, children }: { id: string; title: string; headline: string; children?: ReactNode }) {
   return (
     <div className="page-header">
       <div>
         <p className="eyebrow">{title}</p>
-        <h2 className="headline">{headline}</h2>
+        <h2 className="headline" id={id}>
+          {headline}
+        </h2>
       </div>
       <div className="page-header-side">{children}</div>
     </div>
@@ -153,38 +157,73 @@ export function LoadingState({ label, tiles = 4 }: { label: string; tiles?: numb
   );
 }
 
-function errorAdvice(error: Error): { title: string; advice: string } {
-  if (error instanceof ApiError) {
-    if (error.status === 401 || error.status === 403)
-      return { title: "The source refused the request", advice: "Your account may not read this, or the credential the server holds for it is missing or wrong." };
-    if (error.status === 0)
-      return { title: "The source is unreachable", advice: "Check that the proxy to it is running." };
-    return { title: `The source answered ${error.status}`, advice: "The details below are what it said." };
+// RetryButton waits as long as the server asked before it can be pressed, because an earlier try would only be refused again.
+export function RetryButton({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const after = (error instanceof ApiError && error.retryAfter) || 0;
+  const [left, setLeft] = useState(after);
+  const [waitingFor, setWaitingFor] = useState(error);
+  // A new failure starts a new wait, even when it asks for as many seconds as the last one.
+  if (waitingFor !== error) {
+    setWaitingFor(error);
+    setLeft(after);
   }
-  return { title: "Something failed while loading", advice: "The details below say what." };
+  useEffect(() => {
+    if (after <= 0) return;
+    // Counted from the clock and not by ticks, because a browser slows the timers of a hidden tab.
+    const until = Date.now() + after * 1000;
+    const timer = setInterval(() => {
+      const rest = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      setLeft(rest);
+      if (rest === 0) clearInterval(timer);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [error, after]);
+  return (
+    <button type="button" className="btn" onClick={onRetry} disabled={left > 0}>
+      <Icon name="retry" />
+      {left > 0 ? `Retry in ${left}s` : "Retry"}
+    </button>
+  );
 }
 
-// ErrorState explains a failure in terms of what the operator can do about it.
-// When older data is still on screen it says so, because a stale table must not pass for a current one.
-export function ErrorState({ error, stale, onRetry }: { error: Error; stale: boolean; onRetry: () => void }) {
-  const { title, advice } = errorAdvice(error);
+// ErrorState explains a failure in terms of what the person can do about it.
+// staleSince is when the figures still on screen were loaded; it is said here because a stale table must not pass for a current one.
+export function ErrorState({ error, staleSince, onRetry }: { error: Error; staleSince?: Date; onRetry: () => void }) {
+  const { title, advice, retry } = problemOf(error);
   return (
     <div className="state state-error" role="alert">
       <Icon name="bad" />
       <div>
         <p className="state-title">{title}</p>
         <p>{advice}</p>
-        {stale && <p>The figures below are from the last successful load and may be out of date.</p>}
+        {staleSince && (
+          <p className="stale">
+            <StatusPill tone="warn">Stale</StatusPill> The figures below are from the last successful load, at{" "}
+            {staleSince.toLocaleTimeString()}, and may be out of date.
+          </p>
+        )}
         <details>
           <summary>Details</summary>
           <p className="mono">{error.message}</p>
         </details>
       </div>
-      <button type="button" className="btn" onClick={onRetry}>
-        <Icon name="retry" />
-        Retry
-      </button>
+      {retry && <RetryButton error={error} onRetry={onRetry} />}
     </div>
+  );
+}
+
+// Facts is a short row of named figures, each with where it comes from.
+export function Facts({ items }: { items: { label: string; value: ReactNode; hint?: ReactNode }[] }) {
+  return (
+    <dl className="facts">
+      {items.map((f) => (
+        <div key={f.label}>
+          <dt>{f.label}</dt>
+          <dd>{f.value}</dd>
+          {f.hint && <dd className="sub">{f.hint}</dd>}
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -226,6 +265,13 @@ export function fmtInt(n: number): string {
 // fmtCompact is for KPI tiles, where 1.2M reads faster than 1,234,567.
 export function fmtCompact(n: number): string {
   return compact.format(n);
+}
+
+const smallUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumSignificantDigits: 3 });
+
+// fmtSmallUsd is for one request, whose cost is a fraction of a cent and would round to $0.00.
+export function fmtSmallUsd(n: number): string {
+  return smallUsd.format(n);
 }
 
 // fmtSeconds keeps three significant figures and switches to milliseconds below one second.

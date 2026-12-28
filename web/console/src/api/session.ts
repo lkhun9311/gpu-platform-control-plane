@@ -10,7 +10,7 @@ export type Session =
   | { state: "disabled" }
   | { state: "signedOut" }
   | { state: "noAccess"; subject: string; csrfToken: string }
-  | { state: "signedIn"; admin: boolean; tenant?: string; csrfToken: string };
+  | { state: "signedIn"; admin: boolean; tenant?: string; chat: boolean; csrfToken: string };
 
 // "sample" is missing because a server must not be able to say it; see main.tsx.
 const FROM_SERVER = ["local", "disabled", "signedOut", "noAccess", "signedIn"];

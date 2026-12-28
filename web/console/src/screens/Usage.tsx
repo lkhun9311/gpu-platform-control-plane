@@ -4,6 +4,7 @@ import type { TenantUsage, UsageReport } from "../api/types";
 import {
   EmptyState,
   ErrorState,
+  Facts,
   KpiRow,
   LoadingState,
   PageHeader,
@@ -13,10 +14,13 @@ import {
   Updated,
   fmtCompact,
   fmtInt,
+  fmtSeconds,
+  fmtSmallUsd,
   useViewToggle,
 } from "../components/common";
 import { TokenChart } from "../components/TokenChart";
 import { usePoll } from "../usePoll";
+import { useRequestUsage } from "../useRequestUsage";
 
 export const USAGE_POLL_MS = 60000;
 
@@ -127,7 +131,7 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
         <SourceBadge source={poll.data?.source} />
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
       </div>
-      {poll.error && <ErrorState error={poll.error} stale={report !== undefined} onRetry={poll.refresh} />}
+      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {report === undefined && poll.loading && <LoadingState label="Loading the usage report" />}
       {report && t && (
         <>
@@ -183,11 +187,55 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
   );
 }
 
-export function Usage({ api }: { api: ConsoleApi }) {
+// OneRequest is where a reply's link leads: every time the ledger counted that request id.
+function OneRequest({ api, requestId }: { api: ConsoleApi; requestId: string }) {
+  const { state, again } = useRequestUsage(api, requestId);
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h3>One request</h3>
+        <a href="#/usage">Close</a>
+      </div>
+      <p className="sub mono">{requestId}</p>
+      {state.kind === "waiting" && <p role="status">Looking for its usage record…</p>}
+      {state.kind === "missing" && (
+        <EmptyState title="No usage record of this request">
+          The ledger&apos;s copy is a few seconds behind the gateway, and a record can be lost.{" "}
+          <button type="button" className="link" onClick={again}>
+            Check again
+          </button>
+        </EmptyState>
+      )}
+      {state.kind === "error" && <ErrorState error={state.error} onRetry={again} />}
+      {state.kind === "found" &&
+        state.usage.records.map((r) => (
+          <Facts
+            key={r.id}
+            items={[
+              { label: "Outcome", value: r.outcome.replaceAll("_", " "), hint: `HTTP ${r.status}` },
+              { label: "Model", value: r.model },
+              { label: "Input tokens", value: r.inputTokens === null ? "not counted" : fmtInt(r.inputTokens) },
+              { label: "Output tokens", value: r.outputTokens === null ? "not counted" : fmtInt(r.outputTokens) },
+              { label: "Cost", value: r.costUSD === null ? "no price" : fmtSmallUsd(r.costUSD), hint: "at the model's price then, not an invoice" },
+              {
+                label: "At the gateway",
+                value: fmtSeconds((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000),
+                hint: `from ${new Date(r.startedAt).toLocaleString()}`,
+              },
+              ...(r.traceId ? [{ label: "Trace", value: <span className="mono">{r.traceId}</span> }] : []),
+            ]}
+          />
+        ))}
+    </div>
+  );
+}
+
+// requestId is the one request a link asked for, if any.
+export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string }) {
   const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
   return (
     <section aria-labelledby="usage-h">
-      <PageHeader title="Usage" headline="How much each tenant used, counted request by request at the gateway.">
+      <PageHeader id="usage-h" title="Usage" headline="How much each tenant used, counted request by request at the gateway.">
         <fieldset className="segmented">
           <legend className="visually-hidden">Window</legend>
           {WINDOWS.map((w) => (
@@ -198,6 +246,7 @@ export function Usage({ api }: { api: ConsoleApi }) {
           ))}
         </fieldset>
       </PageHeader>
+      {requestId && <OneRequest key={requestId} api={api} requestId={requestId} />}
       <Report api={api} windowMs={win.ms} windowLabel={win.label} />
     </section>
   );

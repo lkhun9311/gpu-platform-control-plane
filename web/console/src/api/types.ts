@@ -1,5 +1,7 @@
+import type { ApiError } from "./client";
+
 // These types mirror components.schemas in openapi.yaml.
-// They are kept by hand because the contract is four read operations, and a generator would be the larger dependency.
+// They are kept by hand because the contract is a handful of operations, and a generator would be the larger dependency.
 
 export interface Condition {
   type: string;
@@ -83,6 +85,47 @@ export interface AuditEvent {
   actor: string;
   target: string;
   detail?: string;
+}
+
+// PlaygroundModels is what the signed-in person can chat with, and the tenant that pays for it.
+export interface PlaygroundModels {
+  tenant: string;
+  models: string[];
+}
+
+export interface ChatRequest {
+  // The tenant the conversation was held under; the server refuses the chat when the account belongs to another one by now.
+  tenant: string;
+  model: string;
+  messages: { role: "user" | "assistant"; content: string }[];
+}
+
+// How a reply ended; only "complete" is a whole answer.
+export type ReplyEnd =
+  | { kind: "complete"; finish: string | null }
+  | { kind: "stopped" }
+  | { kind: "failed"; error: ApiError };
+
+// One handling of a request, as the usage ledger counted it.
+export interface RequestRecord {
+  id: string;
+  model: string;
+  status: number;
+  outcome: string;
+  // Null when the engine did not report them, which is not zero tokens.
+  inputTokens: number | null;
+  outputTokens: number | null;
+  // Null when the model had no price or the tokens are not known.
+  costUSD: number | null;
+  startedAt: string;
+  endedAt: string;
+  traceId: string | null;
+}
+
+export interface RequestUsage {
+  requestId: string;
+  // Empty until the ledger's copy has the request, and also when it never will.
+  records: RequestRecord[];
 }
 
 // Where a screen's numbers came from.

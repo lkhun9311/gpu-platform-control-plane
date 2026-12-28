@@ -142,8 +142,10 @@ func (f *fakeIssuer) sign(t *testing.T, c claims) string {
 type fakeControlAPI struct {
 	*httptest.Server
 	// me overrides the status of the identity answer.
-	me   int
-	seen []*http.Request
+	me int
+	// viewer makes the tenant's user one who may not chat.
+	viewer bool
+	seen   []*http.Request
 }
 
 func newFakeControlAPI(t *testing.T) *fakeControlAPI {
@@ -167,7 +169,7 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 		case subject(r) == adminUser:
 			writeJSON(w, map[string]any{"admin": true, "tenant": nil})
 		case subject(r) == tenantUser:
-			writeJSON(w, map[string]any{"admin": false, "tenant": "team-a"})
+			writeJSON(w, map[string]any{"admin": false, "tenant": "team-a", "chat": !f.viewer})
 		default:
 			w.WriteHeader(http.StatusForbidden)
 		}
@@ -180,6 +182,13 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 		}
 		http.SetCookie(w, &http.Cookie{Name: "planted", Value: "x"})
 		writeJSON(w, map[string]any{"tenant": tenant})
+	})
+	mux.HandleFunc("GET /api/v1/tenants/{tenant}/usage/requests", func(w http.ResponseWriter, r *http.Request) {
+		if subject(r) != tenantUser || r.PathValue("tenant") != "team-a" {
+			http.Error(w, "not permitted for this caller", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, map[string]any{"requestId": r.URL.Query().Get("requestId")})
 	})
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.seen = append(f.seen, r.Clone(r.Context()))

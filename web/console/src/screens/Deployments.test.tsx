@@ -120,8 +120,12 @@ describe("Deployments screen", () => {
       .mockResolvedValueOnce({ data: [dep({ readyReplicas: 1 })], source: LIVE })
       .mockRejectedValue(new ApiError(503, "/k8s answered 503"));
     render(<Deployments api={fakeApi({ listDeployments: list })} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const loaded = new Date().toLocaleTimeString();
     await act(() => vi.advanceTimersByTimeAsync(ROLLOUT_POLL_MS));
-    expect(screen.getByRole("alert")).toHaveTextContent("may be out of date");
+    expect(screen.getByRole("alert")).toHaveTextContent("Stale");
+    // The time is the last good load's and not the failed one's.
+    expect(screen.getByRole("alert")).toHaveTextContent(`at ${loaded}, and may be out of date`);
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
   });
 

@@ -1,18 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConsoleApi } from "./api/client";
 import type { Session } from "./api/session";
 import { ErrorState, LoadingState } from "./components/common";
 import { Audit } from "./screens/Audit";
 import { Deployments } from "./screens/Deployments";
 import { Latency } from "./screens/Latency";
+import { Playground } from "./screens/Playground";
 import { NoAccess, SignInDisabled, SignedOut } from "./screens/SignIn";
 import { Usage } from "./screens/Usage";
 
+// needs says who a screen is for: "admin" sees every tenant, "chat" may spend its tenant's budget, and "none" is for everyone.
 const SCREENS = [
-  { id: "deployments", label: "Deployments", blurb: "Rollouts and replicas", everyTenant: true },
-  { id: "usage", label: "Usage", blurb: "Tokens per tenant", everyTenant: false },
-  { id: "latency", label: "Latency", blurb: "Percentiles at the gateway", everyTenant: true },
-  { id: "audit", label: "Audit", blurb: "Keys and changes", everyTenant: true },
+  { id: "deployments", label: "Deployments", blurb: "Rollouts and replicas", needs: "admin" },
+  { id: "usage", label: "Usage", blurb: "Tokens per tenant", needs: "none" },
+  { id: "latency", label: "Latency", blurb: "Percentiles at the gateway", needs: "admin" },
+  { id: "audit", label: "Audit", blurb: "Keys and changes", needs: "admin" },
+  { id: "playground", label: "Playground", blurb: "Try a model", needs: "chat" },
 ] as const;
 
 type ScreenId = (typeof SCREENS)[number]["id"];
@@ -29,6 +32,18 @@ function useHash(): string {
 
 type Viewer = Extract<Session, { state: "local" | "sample" | "signedIn" }>;
 
+function mayOpen(viewer: Viewer, needs: (typeof SCREENS)[number]["needs"]): boolean {
+  switch (viewer.state) {
+    case "sample":
+      return true;
+    case "local":
+      // The dev server holds no tenant's key, so it has nothing to chat with.
+      return needs !== "chat";
+    case "signedIn":
+      return needs === "none" || (needs === "admin" ? viewer.admin : viewer.chat);
+  }
+}
+
 function whoLine(viewer: Viewer): string {
   switch (viewer.state) {
     case "sample":
@@ -41,12 +56,35 @@ function whoLine(viewer: Viewer): string {
 }
 
 function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: ConsoleApi; onSignOut: () => void }) {
-  const hash = useHash();
+  const [path, query] = useHash().split("?");
+  const requestId = new URLSearchParams(query).get("request") ?? undefined;
   // Leaving a screen out only spares a tenant user its refusal; the server is what refuses it.
-  const screens = SCREENS.filter((s) => viewer.state !== "signedIn" || viewer.admin || !s.everyTenant);
-  const screen: ScreenId | undefined = (screens.find((s) => s.id === hash) ?? screens[0])?.id;
+  const screens = SCREENS.filter((s) => mayOpen(viewer, s.needs));
+  const current = screens.find((s) => s.id === path) ?? screens[0];
+  const screen: ScreenId | undefined = current?.id;
+  const label = current?.label;
+  const main = useRef<HTMLElement>(null);
+  const shown = useRef(screen);
+  useEffect(() => {
+    if (shown.current === screen) return;
+    shown.current = screen;
+    // The link that was pressed stays in the menu, so without this a keyboard user would tab through the menu again on every screen.
+    main.current?.focus();
+  }, [screen]);
   return (
     <div className="app">
+      <title>{label ? `${label} · GPU platform` : "GPU platform"}</title>
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          // The address holds the screen, so the link moves the focus and leaves the address alone.
+          e.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <aside className="sidebar">
         <p className="product">
           GPU platform
@@ -76,11 +114,12 @@ function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: ConsoleApi; 
             </button>
           )}
         </header>
-        <main>
+        <main id="main" ref={main} tabIndex={-1} aria-label={label}>
           {screen === "deployments" && <Deployments api={api} />}
-          {screen === "usage" && <Usage api={api} />}
+          {screen === "usage" && <Usage api={api} requestId={viewer.state === "signedIn" && !viewer.tenant ? undefined : requestId} />}
           {screen === "latency" && <Latency api={api} />}
           {screen === "audit" && <Audit api={api} />}
+          {screen === "playground" && <Playground api={api} />}
         </main>
       </div>
     </div>
@@ -103,6 +142,9 @@ export function App({
   const [tick, setTick] = useState(0);
   // Set from a refused read until the session has been asked again, however long that takes.
   const [refused, setRefused] = useState(false);
+  const [expired, setExpired] = useState(false);
+  // Whether this page last knew somebody to be signed in, and has not signed them out itself.
+  const signedIn = useRef(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -110,6 +152,8 @@ export function App({
       (s) => {
         if (ctrl.signal.aborted) return;
         setSession(s);
+        setExpired(s.state === "signedOut" && signedIn.current);
+        signedIn.current = s.state === "signedIn";
         setError(undefined);
         setRefused(false);
       },
@@ -147,6 +191,7 @@ export function App({
 
   const reload = () => setTick((t) => t + 1);
   const leave = (csrfToken: string) => {
+    signedIn.current = false;
     signOut(csrfToken).then(reload, (e: unknown) => {
       setSession(undefined);
       setError(e instanceof Error ? e : new Error(String(e)));
@@ -156,7 +201,7 @@ export function App({
   if (error)
     return (
       <main className="gate">
-        <ErrorState error={error} stale={false} onRetry={reload} />
+        <ErrorState error={error} onRetry={reload} />
       </main>
     );
   if (!session)
@@ -169,7 +214,7 @@ export function App({
     case "disabled":
       return <SignInDisabled />;
     case "signedOut":
-      return <SignedOut />;
+      return <SignedOut expired={expired} />;
     case "noAccess":
       return <NoAccess subject={session.subject} onSignOut={() => leave(session.csrfToken)} />;
     default:

@@ -136,6 +136,26 @@ class RequestEvidenceTest extends PostgresTest {
         assertThat(lineWith(out, entry).path("request_id").asText()).isEqualTo(hash);
     }
 
+    /**
+     * Two tenants can choose one request id, and each may see its own handling only.
+     *
+     * <p>Mutations that turn this red: leave the tenant out of the query; let any caller ask for any tenant.
+     */
+    @Test
+    void aTenantsPeopleReadTheirOwnHandlingOfARequestIdAndNoOther() throws Exception {
+        String rid = UUID.randomUUID().toString();
+        String own = UUID.randomUUID().toString();
+        GatewayLedger.Row theirs = new GatewayLedger.Row(2, UUID.randomUUID().toString(), rid, "team-b", "m", 200,
+                "completed", "", "engine_final", 5, 9, 1, null, "", "2026-12-20T10:00:02Z", "2026-12-20T10:00:09Z", TRACE);
+        ledger.append("gw-evidence", "L", List.of(row(own, rid, 1, 7), theirs));
+        mvc.perform(get("/api/v1/tenants/team-a/usage/requests").param("requestId", rid).with(httpBasic("victor", "victor-pw")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(1))
+                .andExpect(jsonPath("$.entries[0].entryId").value(own));
+        mvc.perform(get("/api/v1/tenants/team-b/usage/requests").param("requestId", rid).with(httpBasic("victor", "victor-pw")))
+                .andExpect(status().isForbidden());
+    }
+
     @Test
     void onlyAnAdministratorMayAskAcrossTenants() throws Exception {
         for (String user : List.of("alice", "billing")) {

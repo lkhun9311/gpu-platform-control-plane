@@ -13,7 +13,7 @@ The gateway is not the main feature; it is the runtime boundary that makes the G
 | token bucket         | per-tenant `rateLimit{requestsPerMinute,burst}` from the policy → 429                                                                |
 | model routing        | body `model` → `InferenceDeployment` with `spec.model.name == model` in the policy's `targetNamespace` (cache field index) → Service |
 | proxy                | `httputil.ReverseProxy`, streaming-safe (`FlushInterval`), 502/504 mapping, upstream 5xx passthrough                                 |
-| OpenAI compatibility | `POST /v1/chat/completions` only (ADR-3); `/v1/embeddings` deferred                                                                  |
+| OpenAI compatibility | `POST /v1/chat/completions` (ADR-3) and `GET /v1/models` for the key's tenant; `/v1/embeddings` deferred                             |
 | metrics              | 23 `gpuaas_gateway_*` series on a separate `:8081` (`internal/gateway/metrics.go`, `holdcap.go` for the per-backend mode, `routing.go` for routing) |
 | audit                | structured logs with tenant, model, `request_id` (generated if absent, forwarded + echoed)                                           |
 

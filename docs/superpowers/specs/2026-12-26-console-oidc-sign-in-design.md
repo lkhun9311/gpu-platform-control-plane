@@ -65,7 +65,7 @@ The server uses the standard library only, so this adds no dependency.
 | Kubernetes and Prometheus reads need `admin` from `/api/v1/me`, asked for each request | `readAsAdmin` |
 | REST accepts tokens of a `PERSON` issuer only, so a release pipeline cannot issue API keys | `PersonTokenFilter` |
 
-The only write today is signing out.
+The writes today are signing out and sending a chat ([the playground](2026-12-28-console-playground-design.md)).
 The CSRF check wraps the whole server so that a later write, such as issuing a key, is covered from its first day.
 
 **Sessions.**
@@ -86,7 +86,8 @@ The page asks for the scope `openid email` because Google's documentation wants 
 ## What happens to the shared usage token
 
 The page no longer has a field for it, holds it or sends it, in any mode.
-Signed in, usage comes from the control API per tenant, and the console's server has no gateway route at all.
+Signed in, usage comes from the control API per tenant, and the console's server never asks the gateway for usage.
+Its one use of the gateway is the playground, with a tenant's own API key and only when `--gateway-url` is set.
 The control API reads the gateway with that token as before, from its own file.
 
 | How the console runs | What it does |
@@ -99,11 +100,12 @@ The mode is what the server answers and not something a URL or the page chooses.
 
 ## What each person sees
 
-| | Usage | Deployments, Latency | Audit |
-|---|---|---|---|
-| Tenant user (`VIEWER`, `TENANT_ADMIN`) | own tenant | refused, and not in the menu | not in the menu |
-| Platform administrator (`ADMIN`) | every tenant | yes | sample rows, labelled as before |
-| `USAGE_READER`, or no mapping | no access | no access | no access |
+| | Usage | Deployments, Latency | Audit | Playground |
+|---|---|---|---|---|
+| `TENANT_ADMIN` | own tenant | refused, and not in the menu | not in the menu | at the own tenant's cost |
+| `VIEWER` | own tenant | refused, and not in the menu | not in the menu | refused, and not in the menu |
+| Platform administrator (`ADMIN`) | every tenant | yes | sample rows, labelled as before | refused: it has no tenant to charge |
+| `USAGE_READER`, or no mapping | no access | no access | no access | no access |
 
 Deployments and Latency read sources that know nothing of tenants, so they stay with administrators until the control API or Kubernetes RBAC (#1091) can answer per tenant.
 

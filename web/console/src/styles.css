@@ -245,7 +245,9 @@ section,
 
 /* Controls */
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -301,6 +303,47 @@ input {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
+}
+
+.btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Out of sight until the keyboard reaches it, which it does first. */
+.skip-link {
+  position: absolute;
+  left: var(--sp-3);
+  top: -100px;
+  z-index: 20;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.skip-link:focus {
+  top: var(--sp-3);
+}
+
+/* The screen gets the focus from a script when it changes, and a ring around the whole page would say nothing. */
+main:focus {
+  outline: none;
 }
 
 .segmented {
@@ -565,6 +608,11 @@ input {
   border: 1px dashed var(--sample-border);
 }
 
+/* A metric's name is one long word, which would otherwise be wider than a phone. */
+.panel .sub.mono {
+  overflow-wrap: anywhere;
+}
+
 .panels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
@@ -814,6 +862,10 @@ progress::-moz-progress-bar {
   font-size: var(--fs-sm);
 }
 
+.stale {
+  margin-top: var(--sp-2);
+}
+
 .state-loading {
   flex-direction: column;
   align-items: stretch;
@@ -860,6 +912,95 @@ progress::-moz-progress-bar {
   .skeleton {
     animation: none;
   }
+}
+
+/* Playground: the conversation, and below it where the next message is written. */
+.turns {
+  list-style: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.turn + .turn {
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-5);
+}
+
+.turn-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.turn-text {
+  max-width: 75ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.turn-incomplete {
+  border-left: 3px solid var(--warn);
+  padding-left: var(--sp-3);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-5);
+  margin: var(--sp-2) 0 0;
+}
+
+.facts dt {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.composer label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.composer select,
+.composer textarea {
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.composer select {
+  max-width: 420px;
+  min-height: 36px;
+}
+
+.composer textarea {
+  resize: vertical;
 }
 
 /* Glossary tooltip */
@@ -909,11 +1050,14 @@ progress::-moz-progress-bar {
 
 /* Phone width: the sidebar becomes a top bar and the content keeps a 16px gutter. */
 @media (max-width: 760px) {
+  /* A plain 1fr would grow to its widest content and take the page with it. */
   .app {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
 
   .sidebar {
+    min-width: 0;
     border-right: 0;
     border-bottom: 1px solid var(--border);
     padding: var(--sp-3) var(--sp-4);
@@ -925,7 +1069,7 @@ progress::-moz-progress-bar {
 
   nav ul {
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
   }
 
   .nav-blurb {
@@ -938,12 +1082,31 @@ progress::-moz-progress-bar {
     padding-right: var(--sp-4);
   }
 
+  /* Beside its word an explanation can run off a narrow screen, so it is shown along the bottom edge. */
+  .term-tip {
+    position: fixed;
+    left: var(--sp-4);
+    right: var(--sp-4);
+    top: auto;
+    bottom: var(--sp-4);
+    width: auto;
+    max-width: none;
+  }
+
   .topbar {
     justify-content: flex-start;
   }
 
   .headline {
     font-size: var(--fs-lg);
+  }
+
+  .state-error {
+    flex-wrap: wrap;
+  }
+
+  .state-error > div {
+    flex-basis: 70%;
   }
 
   .kpis {

@@ -53,11 +53,16 @@ func TestSetupNamesWhatIsMissing(t *testing.T) {
 		args []string
 		want string
 	}{
-		"disabled by default":      {[]string{page}, ""},
-		"google":                   {append(slices.Clip(withClient), "--google-client-secret-file="+secret), ""},
-		"no secret file":           {withClient, "--google-client-secret-file"},
-		"an empty secret file":     {append(slices.Clip(withClient), "--google-client-secret-file="+empty), "is empty"},
-		"no client ID":             {append(slices.Clip(google), "--google-client-secret-file="+secret), "client ID"},
+		"disabled by default":    {[]string{page}, ""},
+		"google":                 {append(slices.Clip(withClient), "--google-client-secret-file="+secret), ""},
+		"no secret file":         {withClient, "--google-client-secret-file"},
+		"an empty secret file":   {append(slices.Clip(withClient), "--google-client-secret-file="+empty), "is empty"},
+		"no client ID":           {append(slices.Clip(google), "--google-client-secret-file="+secret), "client ID"},
+		"a gateway without keys": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--gateway-url=https://gateway.example.com"), "keys"},
+		"a gateway in plaintext": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--gateway-keys-dir="+dir,
+			"--gateway-url=http://gateway.example.com"), "must be https"},
+		"a gateway in plaintext, allowed": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--gateway-keys-dir="+dir,
+			"--gateway-url=http://gateway.example.com", "--gateway-plaintext"), ""},
 		"another word for sign-in": {[]string{page, "--sign-in=on"}, "google or disabled"},
 		"no built page":            {[]string{"--files=" + dir + "/none"}, "no built page"},
 		"a CA file without a CA":   {[]string{page, "--control-api-ca-file=" + empty}, "no certificate"},
