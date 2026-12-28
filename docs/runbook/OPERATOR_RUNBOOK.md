@@ -278,6 +278,8 @@ The two serving alerts are in `config/prometheus/gateway_rules.yaml`:
 What happens, in order:
 - New requests reach a Service with no ready endpoint: the connection fails and the gateway answers 502 (504 on a timeout).
   If the model has a second `InferenceDeployment`, the gateway tries it once; the failed attempt counts in `upstream_errors_total` and a rescue in `backend_fallbacks_total`, and the client gets the spare's answer.
+- A request that an engine accepted and never answered waits up to 30 s and gets a 504, although a second `InferenceDeployment` is healthy.
+  With `--resend-unanswered-after` it is sent there once instead, and `backend_resends_total` counts it by phase and result; `no_budget` rising means more requests go unanswered than the budget allows, so take the engine out of its Service.
 - Streams that were already answering are cut: the client had a 200 and its connection is aborted.
   They count under 200 in `requests_total`, so only the cut-short panel (`cause="upstream_aborted"`) and the request record's `cutShort` field show them.
 - The `InferenceDeployment` controller replaces the Pod.
