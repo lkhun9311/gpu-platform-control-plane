@@ -41,6 +41,7 @@ SUITES=(
   hack/wrong-answers
   hack/meter-replicas
   hack/triton-rollout
+  hack/log-loss
 )
 LOG=$(mktemp -d)
 fails=0
@@ -111,6 +112,18 @@ else
   echo "FAIL wrong-answers mutants (exit $rc)"
   grep -E 'SURVIVED|STALE' "$LOG/wrong-mutants.log"
   tail -1 "$LOG/wrong-mutants.log"
+  fails=$((fails + 1))
+fi
+
+# Each mutant takes one rule of the lost log line scorer away, so a loss that nobody was told of would pass.
+"$PY" -B hack/log-loss/mutate.py > "$LOG/loss-mutants.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "ok   log-loss mutants: $(tail -1 "$LOG/loss-mutants.log")"
+else
+  echo "FAIL log-loss mutants (exit $rc)"
+  grep -E 'SURVIVED|STALE|BROKEN' "$LOG/loss-mutants.log"
+  tail -1 "$LOG/loss-mutants.log"
   fails=$((fails + 1))
 fi
 

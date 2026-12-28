@@ -1,0 +1,90 @@
+"""Takes the rules of the lost log line scorer away one at a time; the run fails unless the tests catch every one.
+
+A rule that nothing catches would let missing evidence, or a loss that nobody was told of, read as a pass.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MUTANTS = (
+    ("a cut file is accepted", 'if not out or out[-1] != {"closed": len(out) - 1}:', "if not out:"),
+    ("the last record of a cut file is dropped unseen", '{"closed": len(out) - 1}', 'out[-1]'),
+    ("a request without an end is accepted", 'if any("sent" not in r or "ended" not in r for r in out.values()):', "if False:"),
+    ("refused requests are accepted", "    if refused:", "    if False:"),
+    ("a load that sent too little is accepted", "if n < 0.95 * owed:", "if False:"),
+    ("the ledger may hold strangers", "if held - sent.keys():", "if False:"),
+    ("the ledger proves nothing", "sure = done | held\n", "sure = done\n"),
+    ("the last second of a killed gateway is expected", 'if sent[i]["ended"] <= meta["fault"] - EDGE_S}', "}"),
+    ("an answer without a row is accepted", "if done - held:", "if False:"),
+    ("many unsettled requests are accepted", "if len(unsettled) > UNSETTLED_SHARE * len(sent):", "if False:"),
+    ("the store may hold strangers", 'if r["request_id"] not in sent:', "if False:"),
+    ("a line without a number is accepted", 'if r["service"] != "gateway" or not r["log_writer"] or not r["line_no"]:', "if False:"),
+    ("a store that answered was down", 'if kind == "store" and (not inside or any("held" in w for w in inside)):', "if False:"),
+    ("a collector that read on was stopped", "if len(counts) != 1:", "if False:"),
+    ("a collector that lived was killed", 'if kind == "collector-kill" and meta["collector_restarts"] < 1:', "if False:"),
+    ("a gateway that went on was lost", 'if kind == "node" and any(', "if False and any("),
+    ("a file that was not rotated was", 'if "rotations" in cell and meta["rotations"] < cell["rotations"]:', "if False:"),
+    ("the store need not be asked", 'if w["t"] - last > WATCH_GAP_S:', "if False:"),
+    ("the first answer is the catch-up", 'if "held" in w and sum(w["held"].values()) >=', 'if "held" in w or sum(w["held"].values()) >='),
+    ("Prometheus need not answer", 'if answer.get("status") != "success":', 'if False:'),
+    ("silence nobody evaluated is quiet", "if not all(mine.values()):", "if False:"),
+    ("another gateway's alert counts", '(s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")', "True"),
+    ("another gateway's gap counts", "if f'gateway Pod \"{pod}\"' in x]", "]"),
+    ("a failed report is a quiet one", '    if r["exit"] != 0:\n        raise NoResult(f"the report failed: {r[\'stderr\']}")\n    left = r["report"]["leftOut"] or []', '    left = (r["report"] or {}).get("leftOut") or []'),
+    ("a report that could not read is a quiet one", 'if any("could not be read" in x for x in left):', "if False:"),
+    ("the flooder's loss is the other's", "if not (cell.get(\"flood\") and name == FLOODER))", ")"),
+    ("a loss where none may be is fine", 'if cell["loses"] == "none" and others:', "if False:"),
+    ("no loss where one must be is fine", 'if cell["loses"] == "some" and not lost:', "if False:"),
+    ("a kill may cost anything", 'if cell["loses"] == "little" and lost >', "if False and lost >"),
+    ("a loss without an alert is fine", "if lost and not alerts:", "if False:"),
+    ("a loss the report hides is fine", "if lost and not named:", "if False:"),
+    ("the alert of the fault need not fire", 'if cell["alert"] and cell["alert"] not in alerts:', "if False:"),
+    ("a false alert is fine", 'if not lost and not cell["fault"] and alerts:', "if False:"),
+    ("a false gap is fine", 'if not lost and not cell["fault"] and named:', "if False:"),
+    ("the numbers may show less", "        if missing < lost:", "        if False:"),
+    ("the numbers may show more", "if missing > lost + 3 * unsettled + length_s / MARK_S + 1:", "if False:"),
+    ("the silent gap must have a number", '    if cell["fault"] != "node":\n        if missing', "    if True:\n        if missing"),
+    ("a line stored twice is one more", '"twice": records[t] - len(distinct[t])', '"twice": 0'),
+    ("another cell's record is accepted", 'if meta["cell"] != name:', "if False:"),
+    ("a cell without a result is left out", '                open_.append(f"{key}: {e}")', "                pass"),
+    ("a small store has a cost", "if lines < 10000 or size <= 0:", "if False:"),
+    ("a refutation is hidden by a missing cell", 'return 1 if refuted else 2 if open_ else 0', 'return 2 if open_ else 1 if refuted else 0'),
+    ("a rehearsal is a result", "if a.reps < REPS else", "if False else"),
+)
+
+
+def main():
+    with open(os.path.join(HERE, "score.py"), encoding="utf-8") as f:
+        source = f.read()
+    left = 0
+    # First without a mutant: tests that already fail would catch every one of them and show nothing.
+    for name, old, new in (("nothing", "", ""), *MUTANTS):
+        if old and source.count(old) != 1:
+            print(f"STALE    {name}: its text is in score.py {source.count(old)} times")
+            left += 1
+            continue
+        with tempfile.TemporaryDirectory() as d:
+            for f in ("cells.py", "test_loss.py"):
+                shutil.copy(os.path.join(HERE, f), d)
+            with open(os.path.join(d, "score.py"), "w", encoding="utf-8") as f:
+                f.write(source.replace(old, new) if old else source)
+            r = subprocess.run([sys.executable, "-B", "-m", "unittest", "-f", "test_loss"], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, check=False)
+        if not old:
+            if r.returncode != 0:
+                print(f"BROKEN   test_loss fails without a mutant: {r.stderr[-300:]}")
+                return 1
+            continue
+        # A mutant that does not even import is caught by nothing in particular, so it proves nothing.
+        if r.returncode == 0 or "SyntaxError" in r.stderr or "FAILED" not in r.stderr:
+            print(f"SURVIVED {name}")
+            left += 1
+    print(f"{len(MUTANTS) - left} of {len(MUTANTS)} mutants caught")
+    return 1 if left else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

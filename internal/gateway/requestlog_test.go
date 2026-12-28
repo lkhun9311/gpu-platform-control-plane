@@ -406,6 +406,8 @@ var _ = Describe("the numbers of the request lines", func() {
 		Eventually(func() int { return len(parse(buf)) }).Should(BeNumerically(">=", 5))
 		s.requestLines.close()
 		n := len(parse(buf))
+		// A mark that was due just then and waited for the lock.
+		s.requestLines.say(LogMark, time.Hour)
 		Consistently(func() int { return len(parse(buf)) }, "50ms").Should(Equal(n))
 		Expect(parse(buf)[n-1]).To(HaveKeyWithValue("msg", LogClosed))
 	})

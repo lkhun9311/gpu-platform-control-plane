@@ -52,6 +52,7 @@ func TestGapsIn(t *testing.T) {
 		{"it is between two marks", []span{sp("a", 5, 570, 1, 20, 20)}, nil},
 		{"it ended and said so", []span{sp("a", 5, 9, 11, 20, 10), ended}, nil},
 		{"the Pod's next process counts from one", []span{ended, sp("b", 40, 595, 1, 50, 50)}, nil},
+		{"killed, and the Pod's next process lives", []span{sp("a", 5, 9, 11, 20, 10), sp("b", 40, 595, 1, 50, 50)}, []LineGap{{"p", "a", at(9), time.Time{}, 0}}},
 	} {
 		if got := gapsIn(c.spans, start, end); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
