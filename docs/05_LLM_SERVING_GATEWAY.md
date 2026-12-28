@@ -82,6 +82,16 @@ A response whose upstream has sent its headers and then nothing for five minutes
 
 `rate_limited` carries `Retry-After` set to the seconds until the tenant's next token, rounded up, plus 0 or 1 at random so clients refused together do not return together; an admission 429 carries a fixed `Retry-After: 5`, since the gateway cannot compute when pressure clears.
 
+### Sending an unanswered request again
+
+By default the gateway tries a second `InferenceDeployment` of the model only when it could not connect to the first.
+`--resend-unanswered-after`, off by default, adds one more try for a request that an engine may have received and gave no byte of an answer to.
+The first attempt's connection is closed before the second is opened, so only one of them can reach the client and the usage ledger.
+A stream that has begun is never sent again.
+`--resend-share` (0.1) and `--resend-burst` (10) bound how many requests of a model that may be.
+A request that admission charged to one backend, or whose engine an endpoint picker chose, is never sent again.
+[The design](superpowers/specs/2026-12-28-fence-and-resend-design.md) gives every phase and the limits.
+
 ## M5 extension — KV-cache-aware admission guard
 
 The token bucket is static; it cannot protect a premium tenant's p99 from a *within-limit* long-context noisy neighbor on a shared vLLM instance. The guard scrapes the backend's KV-cache usage and waiting-queue depth (pinned vLLM image, golden `/metrics` fixture), and while pressure is engaged (hysteresis-guarded) selectively rejects standard-tier long-context requests. Design, thresholds, tier model, and pre-registered success criteria: the guard spec. Flagship experiment protocol: doc 04.
