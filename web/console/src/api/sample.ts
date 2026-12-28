@@ -1,7 +1,7 @@
 import type { ConsoleApi } from "./client";
 import { mockAuditEvents } from "./mock";
 import { QUANTILES, LATENCY_METRICS } from "./prometheus";
-import type { DataSource, Deployment, Histogram, LatencyWindow, UsageReport } from "./types";
+import type { DataSource, Deployment, Histogram, LatencyWindow, RequestRecord, UsageReport } from "./types";
 
 // Sample mode feeds every screen from these fixtures, for screenshots and for a demo with no cluster behind it.
 // Every result carries kind "mock", so each screen shows the Sample data badge and nothing here can pass for a measurement.
@@ -126,6 +126,22 @@ const LATENCY = [
   histogram(LATENCY_METRICS[2], [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25, 30, INF], [7300, 420, 260, 190, 150, 96, 41, 12, 3, 0, 0, 0, 0]),
 ];
 
+const SAMPLE_REQUEST = "console-SAMPLE0000000000000000000";
+const SAMPLE_REPLY =
+  "A prefix cache keeps the computed start of recent prompts.\n\nWhen a new request begins with the same text, the model server skips that part and starts answering sooner.";
+const SAMPLE_RECORD: RequestRecord = {
+  id: "sample-1",
+  model: "llama-3.1-8b-instruct",
+  status: 200,
+  outcome: "completed",
+  inputTokens: 21,
+  outputTokens: 34,
+  costUSD: 0.0000089,
+  startedAt: "2026-12-04T09:59:58Z",
+  endedAt: "2026-12-04T10:00:00Z",
+  traceId: null,
+};
+
 export function createSampleApi(): ConsoleApi {
   return {
     async listDeployments() {
@@ -139,6 +155,21 @@ export function createSampleApi(): ConsoleApi {
     },
     async listAuditEvents(limit) {
       return { data: mockAuditEvents(limit), source: SAMPLE_SOURCE };
+    },
+    async listModels() {
+      return { data: ["llama-3.1-8b-instruct", "summarize-8b"], source: SAMPLE_SOURCE };
+    },
+    async chat(_request, on, signal) {
+      on.start(SAMPLE_REQUEST);
+      for (const word of SAMPLE_REPLY.split(/(?<= )/)) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        if (signal.aborted) return { kind: "stopped" };
+        on.text(word, 0.21);
+      }
+      return { kind: "complete", finish: "stop" };
+    },
+    async getRequestUsage(requestId) {
+      return { data: { requestId, records: [SAMPLE_RECORD] }, source: SAMPLE_SOURCE };
     },
   };
 }

@@ -1,15 +1,17 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { Session } from "./api/session";
 import { LIVE, fakeApi, never } from "./test-helpers";
 
-const ADMIN: Session = { state: "signedIn", admin: true, csrfToken: "csrf-admin" };
-const TENANT: Session = { state: "signedIn", admin: false, tenant: "team-a", csrfToken: "csrf-tenant" };
+const ADMIN: Session = { state: "signedIn", admin: true, chat: false, csrfToken: "csrf-admin" };
+const TENANT: Session = { state: "signedIn", admin: false, tenant: "team-a", chat: false, csrfToken: "csrf-tenant" };
 
 function labels() {
-  return screen.getAllByRole("link").map((a) => a.querySelector(".nav-label")?.textContent);
+  return within(screen.getByRole("navigation"))
+    .getAllByRole("link")
+    .map((a) => a.querySelector(".nav-label")?.textContent);
 }
 
 function renderApp(session: Session | (() => Promise<Session>), over: Partial<Parameters<typeof App>[0]> = {}) {
@@ -141,7 +143,7 @@ describe("App", () => {
     window.location.hash = "#/usage";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     await screen.findByText("No requests in this window");
-    session = { state: "signedIn", admin: false, tenant: "team-a", csrfToken: "csrf-admin" };
+    session = { state: "signedIn", admin: false, tenant: "team-a", chat: false, csrfToken: "csrf-admin" };
     refused();
     await screen.findByText("Tenant team-a");
     expect(labels()).toEqual(["Usage"]);
@@ -166,6 +168,52 @@ describe("App", () => {
     settle(ADMIN);
     await waitFor(() => expect(screen.getByText("Platform administrator, every tenant")).toBeVisible());
     expect(screen.queryByText("Checking who is signed in")).toBeNull();
+  });
+
+  it("offers the playground to who may chat, and to nobody else by its address", async () => {
+    const listModels = vi.fn(() => never<never>());
+    const makeApi = () => fakeApi({ getUsage: () => never(), listModels });
+    renderApp({ ...TENANT, chat: true }, { makeApi });
+    await screen.findByText("Tenant team-a");
+    expect(labels()).toEqual(["Usage", "Playground"]);
+    cleanup();
+    renderApp(TENANT, { makeApi });
+    await screen.findByText("Tenant team-a");
+    window.location.hash = "#/playground";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(screen.getByRole("status", { name: "Loading the usage report" })).toBeInTheDocument();
+    expect(listModels).not.toHaveBeenCalled();
+  });
+
+  it("says that a session ended, and does not say so to who signed out", async () => {
+    let session: Session = TENANT;
+    renderApp(() => Promise.resolve(session));
+    await screen.findByText("Tenant team-a");
+    session = { state: "signedOut" };
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("Your session has ended")).toBeInTheDocument();
+    cleanup();
+    session = TENANT;
+    renderApp(() => Promise.resolve(session));
+    await screen.findByText("Tenant team-a");
+    session = { state: "signedOut" };
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("Sign in to the console")).toBeInTheDocument();
+  });
+
+  it("moves the focus to a new screen, names it in the title, and has a way past the menu", async () => {
+    renderApp({ ...TENANT, chat: true }, { makeApi: () => fakeApi({ getUsage: () => never(), listModels: () => never() }) });
+    await screen.findByText("Tenant team-a");
+    expect(document.title).toBe("Usage · GPU platform");
+    await userEvent.tab();
+    expect(screen.getByRole("link", { name: "Skip to content" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("main")).toHaveFocus();
+    (document.activeElement as HTMLElement).blur();
+    window.location.hash = "#/playground";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(screen.getByRole("main", { name: "Playground" })).toHaveFocus());
+    expect(document.title).toBe("Playground · GPU platform");
   });
 
   it("shows an error, and no screen, when nobody can say who is signed in", async () => {

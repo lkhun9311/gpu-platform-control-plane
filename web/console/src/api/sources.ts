@@ -1,4 +1,4 @@
-import { getJson, type ConsoleApi, type Fetch } from "./client";
+import { ApiError, getJson, type ConsoleApi, type Fetch } from "./client";
 import { listInferenceDeployments } from "./kubernetes";
 import { MOCK_AUDIT_SOURCE, mockAuditEvents } from "./mock";
 import { readLatency } from "./prometheus";
@@ -13,6 +13,8 @@ export interface SourcesConfig {
 }
 
 export const DEFAULT_BASES = { k8sBase: "/k8s", promBase: "/prom", gatewayBase: "/gateway" } as const;
+
+const needsSession = () => new ApiError(403, "this needs a signed-in session of a tenant");
 
 // createSourcesApi serves the console contract from the operator's own sources, whose credentials the proxy holds and this page never sees.
 export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
@@ -33,5 +35,9 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
     async listAuditEvents(limit) {
       return { data: mockAuditEvents(limit), source: MOCK_AUDIT_SOURCE };
     },
+    // A chat needs a tenant to charge, and only a signed-in session has one.
+    listModels: () => Promise.reject(needsSession()),
+    chat: () => Promise.resolve({ kind: "failed", error: needsSession() }),
+    getRequestUsage: () => Promise.reject(needsSession()),
   };
 }

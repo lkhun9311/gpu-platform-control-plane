@@ -1,4 +1,14 @@
-import type { AuditEvent, Deployment, Sourced, LatencySnapshot, LatencyWindow, UsageReport } from "./types";
+import type {
+  AuditEvent,
+  ChatRequest,
+  Deployment,
+  LatencySnapshot,
+  LatencyWindow,
+  ReplyEnd,
+  RequestUsage,
+  Sourced,
+  UsageReport,
+} from "./types";
 
 // ConsoleApi has one method per operationId in openapi.yaml.
 // Screens depend on this interface only, so swapping the per-source adapters for the Spring management API changes one constructor.
@@ -7,16 +17,49 @@ export interface ConsoleApi {
   getUsage(from: Date, to: Date, signal?: AbortSignal): Promise<Sourced<UsageReport>>;
   getLatency(window: LatencyWindow, signal?: AbortSignal): Promise<Sourced<LatencySnapshot>>;
   listAuditEvents(limit: number, signal?: AbortSignal): Promise<Sourced<AuditEvent[]>>;
+  listModels(signal?: AbortSignal): Promise<Sourced<string[]>>;
+  // text gets the seconds since sending beside each piece, by this browser's clock.
+  // chat never rejects; aborting the signal ends the reply at the model server too.
+  chat(
+    request: ChatRequest,
+    on: { start: (requestId: string | null) => void; text: (text: string, seconds: number) => void },
+    signal: AbortSignal,
+  ): Promise<ReplyEnd>;
+  getRequestUsage(requestId: string, signal?: AbortSignal): Promise<Sourced<RequestUsage>>;
 }
 
 export class ApiError extends Error {
+  // 0 when no answer came at all.
   readonly status: number;
+  // The server's own word for the cause, when it gave one.
+  readonly code: string | undefined;
+  // Seconds the server asked to wait.
+  readonly retryAfter: number | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, more: { code?: string; retryAfter?: number } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = more.code;
+    this.retryAfter = more.retryAfter;
   }
+}
+
+// apiErrorOf keeps what a refusal says: its status, the code of the servers' error shape and the time to wait.
+export async function apiErrorOf(res: Response, url: string): Promise<ApiError> {
+  const body = (await res.text().catch(() => "")).trim();
+  let code: string | undefined;
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: unknown } } | null;
+    if (typeof parsed?.error?.code === "string") code = parsed.error.code;
+  } catch {
+    // Not every source answers in JSON, and its text is kept below either way.
+  }
+  const after = res.headers.get("Retry-After") ?? "";
+  return new ApiError(res.status, `${url} answered ${res.status}${body ? `: ${body.slice(0, 300)}` : ""}`, {
+    code,
+    retryAfter: /^\d{1,5}$/.test(after) ? Number(after) : undefined,
+  });
 }
 
 export type Fetch = typeof fetch;
@@ -35,9 +78,6 @@ export async function getJson<T>(
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new ApiError(0, `could not reach ${url}: ${String(err)}`);
   }
-  if (!res.ok) {
-    const body = (await res.text().catch(() => "")).trim();
-    throw new ApiError(res.status, `${url} answered ${res.status}${body ? `: ${body.slice(0, 300)}` : ""}`);
-  }
+  if (!res.ok) throw await apiErrorOf(res, url);
   return (await res.json()) as T;
 }

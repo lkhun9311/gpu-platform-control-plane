@@ -41,6 +41,33 @@ describe("createControlApi", () => {
   });
 });
 
+describe("the playground's reads", () => {
+  const entry = {
+    entryId: "e1", model: "small", status: 200, outcome: "cut_short", accuracy: "engine_partial", inputTokens: 5, outputTokens: 9,
+    costUsd: 0.001, startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01Z", traceId: "",
+  };
+
+  it("asks for a request's record as its own tenant, and takes no count the engine did not give", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      return json({ requestId: "r/1", entries: [entry, { ...entry, accuracy: "unknown", inputTokens: 0, outputTokens: 0, costUsd: null }] });
+    }) as unknown as Fetch;
+    const { data } = await createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }, "team-a").getRequestUsage("r/1");
+    expect(urls).toEqual(["/api/v1/tenants/team-a/usage/requests?requestId=r%2F1"]);
+    expect(data.records.map((r) => [r.outputTokens, r.costUSD, r.traceId])).toEqual([
+      [9, 0.001, null],
+      [null, null, null],
+    ]);
+  });
+
+  it("asks nothing for an administrator, who has no tenant", async () => {
+    const fetchFn = vi.fn() as unknown as Fetch;
+    await expect(createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }).getRequestUsage("r1")).rejects.toMatchObject({ status: 403 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
+
 describe("session", () => {
   it("passes on what the server says", async () => {
     const answer = { state: "signedIn", admin: false, tenant: "team-a", csrfToken: "c" };

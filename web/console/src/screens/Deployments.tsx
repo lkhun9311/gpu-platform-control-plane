@@ -135,11 +135,11 @@ export function Deployments({ api }: { api: ConsoleApi }) {
   }
   return (
     <section aria-labelledby="deployments-h" data-state={items ? "ready" : "loading"}>
-      <PageHeader title="Deployments" headline="Every model deployment, and whether its rollout has finished.">
+      <PageHeader id="deployments-h" title="Deployments" headline="Every model deployment, and whether its rollout has finished.">
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
       </PageHeader>
       <SourceBadge source={poll.data?.source} />
-      {poll.error && <ErrorState error={poll.error} stale={items !== undefined} onRetry={poll.refresh} />}
+      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {items === undefined && poll.loading && <LoadingState label="Loading deployments" />}
       {items !== undefined && (
         <KpiRow
