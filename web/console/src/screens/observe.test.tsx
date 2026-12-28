@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ConsoleApi } from "../api/client";
@@ -102,6 +102,29 @@ describe("Alarms", () => {
 describe("AlarmDetail", () => {
   const draw: Draw = (p) => <AlarmDetail {...p} />;
   const PAGE = "#/alarms/GatewayStreamLossBurnFast";
+
+  it("does not say that an alarm is gone when the list it is not in was cut", async () => {
+    const first = open("#/alarms/NoSuchAlarm", draw, { listAlarms: () => live({ ...sampleAlarms(NOW), truncated: true }) });
+    expect(await screen.findByText("This alarm is not among those listed")).toBeInTheDocument();
+    expect(first.getAlarmGraph).toHaveBeenCalled();
+    cleanup();
+    open("#/alarms/NoSuchAlarm", draw);
+    expect(await screen.findByText("Prometheus has no alarm of this name")).toBeInTheDocument();
+  });
+
+  it("counts firing alarms as at least so many only when the list was cut within them", async () => {
+    const all = sampleAlarms(NOW);
+    const firing = all.alarms.filter((a) => a.state === "firing");
+    for (const [list, want] of [
+      [{ ...all, alarms: firing, truncated: true }, `${firing.length}+`],
+      [{ ...all, alarms: firing, truncated: false }, String(firing.length)],
+      [{ ...all, truncated: true }, String(firing.length)],
+    ] as const) {
+      open("#/alarms", ({ alarms }) => <output>{alarms.firingText}</output>, { listAlarms: () => live(list) });
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(new RegExp(`^${want.replace("+", "\\+")}$`)));
+      cleanup();
+    }
+  });
 
   it("shows the graph, what was cut short, and the change before it as a place to look and not the cause", async () => {
     open(PAGE, draw);

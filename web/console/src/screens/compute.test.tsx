@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 describe("GPU nodes", () => {
-  const kinds = (n: GpuNode) => cellsOf(n, (t) => `colour of ${t}`).map((c) => c.kind);
+  const kinds = (n: GpuNode, watched = true) => cellsOf(n, (t) => `colour of ${t}`, watched).map((c) => c.kind);
 
   it("gives each GPU a cell, by who holds it", () => {
     expect(kinds(NODE)).toEqual(["colour of team-a", "colour of team-a", "free", "free"]);
@@ -45,6 +45,8 @@ describe("GPU nodes", () => {
 
   it("does not call the cards of a node that is out of use free, nor those whose use nobody knows", () => {
     expect(kinds({ ...NODE, holders: [], gpusHeld: 0, health: { phase: "Quarantine", since: null } })).toEqual(["off", "off", "off", "off"]);
+    expect(kinds(NODE, false)).toEqual(["colour of team-a", "colour of team-a", "unknown", "unknown"]);
+    expect(kinds({ ...NODE, schedulable: false }, false)).toEqual(["colour of team-a", "colour of team-a", "off", "off"]);
     expect(kinds({ ...NODE, holders: [], gpusHeld: null })).toEqual(["unknown", "unknown", "unknown", "unknown"]);
   });
 
@@ -105,6 +107,7 @@ describe("Queues and quotas", () => {
     expect(await screen.findByText(/^Without a bar.*team-c\.$/)).toBeInTheDocument();
     expect(await figure("GPUs in use")).toHaveTextContent("—");
     expect(screen.getByRole("row", { name: /team-c/ })).toHaveTextContent("it exists already");
+    expect(await figure("At their limit")).toHaveTextContent("At their limit—at least 1 with no room left");
   });
 });
 
@@ -226,6 +229,13 @@ describe("Tenants, keys and invoices", () => {
     expect(screen.queryByText(/complete until/)).toBeNull();
   });
 
+  it("does not call every invoice final when the list was cut", async () => {
+    const { data } = await createSampleApi().listInvoices("tenant-a");
+    const listInvoices = () => live({ ...data, truncated: true, invoices: data.invoices.map((i) => ({ ...i, final: true })) }) as never;
+    render(<Invoices api={{ ...createSampleApi(), listInvoices }} own="tenant-a" route={parseRoute("#/invoices")} />);
+    expect((await screen.findByText("Not final")).closest("li")).toHaveTextContent("Not final—the rest is not in this answer");
+  });
+
   it("tells how far a gateway was read apart from when it stopped, and counts one that is configured again", async () => {
     const back = { source: "gw-0", configured: true, holdsInvoices: true, caughtUp: "2026-12-28T09:00:00Z", stoppedAt: "2026-12-28T11:00:00Z" };
     const gone = { source: "gw-1", configured: false, holdsInvoices: false, caughtUp: null, stoppedAt: "2026-12-28T12:00:00Z" };
@@ -298,7 +308,7 @@ describe("Models and deployments", () => {
 });
 
 describe("The GPU side of Home", () => {
-  const alarms = { list: undefined, data: undefined, error: undefined, updatedAt: undefined, loading: false, firing: undefined, refresh: () => undefined };
+  const alarms = { list: undefined, data: undefined, error: undefined, updatedAt: undefined, loading: false, firing: undefined, firingText: undefined, refresh: () => undefined };
 
   it("links each figure to its page", async () => {
     render(<Home api={createSampleApi()} alarms={alarms} tenant={undefined} />);

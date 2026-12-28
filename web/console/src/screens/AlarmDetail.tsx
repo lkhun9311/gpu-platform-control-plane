@@ -144,9 +144,11 @@ export function AlarmDetail({ api, alarms: state, route }: { api: ConsoleApi; al
       <SourceBadge source={graph.data?.source ?? state.data?.source} />
       {state.error && <ErrorState error={state.error} staleSince={state.updatedAt} onRetry={state.refresh} />}
       {state.list && !known && <NotKnown what="The alarm's state is" source={state.list.source} />}
-      {known && !alarm && !state.error && (
+      {known && !alarm && !state.error && (state.list?.truncated ? (
+        <EmptyState title="This alarm is not among those listed">There are more alarms than the list holds, so its state is not known.</EmptyState>
+      ) : (
         <EmptyState title="Prometheus has no alarm of this name">It may have been renamed or removed. What was measured can still be there below.</EmptyState>
-      )}
+      ))}
       {alarm?.description && <p>{words(alarm.description)}</p>}
       <section className="panel" aria-labelledby="graph-h">
         <div className="panel-head">

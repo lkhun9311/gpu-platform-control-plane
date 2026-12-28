@@ -95,7 +95,7 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
       <header className="topbar">
         <PageBoundary>
           <Suspense fallback={<BarFrame />}>
-            <TopBar viewer={viewer} pages={pages} alarms={alarms.list?.alarms ?? []} firing={alarms.firing} onSignOut={onSignOut} />
+            <TopBar viewer={viewer} pages={pages} alarms={alarms.list?.alarms ?? []} firing={alarms.firingText} onSignOut={onSignOut} />
           </Suspense>
         </PageBoundary>
       </header>
@@ -111,7 +111,7 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
             <Icon name="angle-left" />
             <span className="visually-hidden">Hide the menu</span>
           </button>
-          <Menu groups={groups} current={page} firing={alarms.firing} onFollow={() => setMenu((m) => (m === "open" ? "auto" : m))} />
+          <Menu groups={groups} current={page} firing={alarms.firingText} onFollow={() => setMenu((m) => (m === "open" ? "auto" : m))} />
           <p className="who" aria-label="signed in as">
             {whoLine(viewer)}
           </p>

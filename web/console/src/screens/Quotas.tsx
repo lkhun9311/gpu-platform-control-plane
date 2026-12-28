@@ -30,6 +30,8 @@ export function Quotas({ api }: { api: ConsoleApi }) {
         const rows = quotas.flatMap((q) => quotaRow(q.tenant, q.gpusUsed, q.gpuLimit) ?? []);
         const silent = quotas.filter((q) => q.gpusUsed === null).map((q) => q.tenant);
         const full = quotas.filter((q) => q.gpusUsed !== null && q.gpuLimit > 0 && q.gpusUsed >= q.gpuLimit).length;
+        // A tenant whose use nobody knows can be at its limit too, so then the ones seen are only some of them.
+        const counted = !truncated && silent.length === 0;
         const bad = quotas.filter((q) => q.phase === "Degraded").length;
         const used = sumAll(quotas, (q) => q.gpusUsed, truncated);
         return (
@@ -40,7 +42,7 @@ export function Quotas({ api }: { api: ConsoleApi }) {
                 <KpiRow
                   items={[
                     { label: "GPUs in use", value: orDash(used), unit: truncated ? undefined : `of ${sumAll(quotas, (q) => q.gpuLimit)}`, hint: used === null ? "not known for every tenant" : "of what all tenants may use" },
-                    { label: "At their limit", value: truncated ? "—" : String(full), unit: full === 1 ? "tenant" : "tenants", tone: full > 0 ? "warn" : undefined, hint: "no room for more GPU work" },
+                    { label: "At their limit", value: counted ? String(full) : "—", unit: !counted ? undefined : full === 1 ? "tenant" : "tenants", tone: full > 0 ? "warn" : undefined, hint: counted ? "no room for more GPU work" : full > 0 ? `at least ${full} with no room left` : "not known for every tenant" },
                     { label: "Quotas", value: truncated ? "—" : String(quotas.length), tone: bad > 0 ? "bad" : undefined, hint: bad > 0 ? `${bad} not fully set up` : restOf(truncated, "all of them in force") },
                   ]}
                 />

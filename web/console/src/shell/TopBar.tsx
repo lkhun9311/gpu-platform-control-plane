@@ -61,7 +61,7 @@ export function TopBar({
   pages: readonly Page[];
   alarms: Alarm[];
   // Undefined while nobody knows how many alarms are firing.
-  firing: number | undefined;
+  firing: string | undefined;
   onSignOut: () => void;
 }) {
   const [theme, setTheme] = useState(readTheme);
@@ -71,7 +71,7 @@ export function TopBar({
       type: "button",
       iconName: "notification",
       ariaLabel: firing === undefined ? "Alarms, state not known" : `Alarms, ${firing} firing`,
-      badge: firing !== undefined && firing > 0,
+      badge: firing !== undefined && firing !== "0",
       href: link("alarms"),
     });
   utilities.push({

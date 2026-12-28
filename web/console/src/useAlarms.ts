@@ -11,7 +11,10 @@ export function useAlarms(api: ConsoleApi, may: boolean) {
   const list = poll.data?.data;
   // A count from an answer that could not be renewed, or from a source that did not speak, would be read as the count now.
   const known = list?.source.state === "answered" && !poll.error;
-  return { ...poll, list, firing: known ? list.alarms.filter((a) => a.state === "firing").length : undefined };
+  const firing = known ? list.alarms.filter((a) => a.state === "firing").length : undefined;
+  // The firing ones come first, so a list that was cut within them holds only some of them.
+  const more = known && list.truncated && firing === list.alarms.length;
+  return { ...poll, list, firing, firingText: firing === undefined ? undefined : `${firing}${more ? "+" : ""}` };
 }
 
 export type Alarms = ReturnType<typeof useAlarms>;

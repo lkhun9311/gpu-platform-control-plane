@@ -53,14 +53,14 @@ const api: ConsoleApi = fakeApi(createComputeApi((url) => server(String(url)), (
 const at = (hash: string) => parseRoute(hash);
 const window = "from=2026-12-25T00%3A00%3A00Z&to=2026-12-26T00%3A00%3A00Z";
 
-const NO_ALARMS = { list: undefined, data: undefined, error: undefined, updatedAt: undefined, loading: false, firing: undefined, refresh: () => undefined };
+const NO_ALARMS = { list: undefined, data: undefined, error: undefined, updatedAt: undefined, loading: false, firing: undefined, firingText: undefined, refresh: () => undefined };
 
 describe("the pages, on what the server really answers", () => {
   const PAGES: [string, ReactElement, string, string][] = [
     ["GPU nodes", <GpuNodes api={api} />, "GPUs in use", "13 of 17"],
     ["queues", <Queues api={api} />, "GPUs in use", "10 of 14"],
     ["training jobs", <TrainingJobs api={api} />, "Running", "3"],
-    ["quotas", <Quotas api={api} />, "At their limit", "1"],
+    ["quotas", <Quotas api={api} />, "At their limit", "—at least 1"],
     ["recovery tests", <RecoveryTests api={api} />, "Recovered", "1 of 4"],
     ["one deployment", <DeploymentDetail api={api} item="serve-a/chat" />, "Copies ready", "2"],
     ["tenants", <Tenants api={api} />, "Tenants", "3"],
@@ -96,6 +96,9 @@ describe("the pages, on what the server really answers", () => {
     const fault = async () => (await screen.findByText("Nodes with a fault")).closest("li") as HTMLElement;
     const { unmount } = render(<GpuNodes api={fakeApi({ listNodes })} />);
     expect(await fault()).toHaveTextContent("Nodes with a fault—");
+    expect(screen.getByText("Free on ready nodes").closest("li")).toHaveTextContent("Free on ready nodes—not known without the faults");
+    expect(screen.queryByText("Ready")).toBeNull();
+    expect(screen.getAllByText("Ready, faults not known").length).toBeGreaterThan(0);
     unmount();
     render(<Home api={{ ...createSampleApi(), listNodes }} alarms={NO_ALARMS} tenant={undefined} />);
     const tile = await fault();

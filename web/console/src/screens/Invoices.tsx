@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ConsoleApi } from "../api/client";
 import type { InvoiceRow } from "../api/compute-types";
 import { DataTable } from "../components/DataTable";
-import { Cut, Reading, orDash, whenOr } from "../components/Reading";
+import { Cut, Reading, orDash, restOf, whenOr } from "../components/Reading";
 import { ShareBar } from "../components/ShareBar";
 import { TenantPick, TenantTrouble, useTenant } from "../components/TenantPick";
 import { EmptyState, Facts, KpiRow, NotKnown, PageHeader, StatusPill, answered, fmtCompact, fmtInt, type Tone } from "../components/common";
@@ -45,7 +45,7 @@ function List({ api, tenant, side }: { api: ConsoleApi; tenant: string; side: Re
               items={[
                 { label: "Last final invoice", value: last ? fmtUsdText(last.totalUsd) : "—", hint: last ? windowText(last) : "none is final yet" },
                 { label: "In won", value: last ? fmtKrwText(last.totalKrw) : "—", hint: "at the rate written on the invoice" },
-                { label: "Not final", value: truncated ? "—" : String(open), hint: open > 0 ? "their totals are not set yet" : "every invoice is final" },
+                { label: "Not final", value: truncated ? "—" : String(open), hint: open > 0 ? "their totals are not set yet" : restOf(truncated, "every invoice is final") },
               ]}
             />
             {newest.length === 0 ? (

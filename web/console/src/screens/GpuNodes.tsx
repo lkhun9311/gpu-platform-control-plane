@@ -14,13 +14,14 @@ export const NO_TENANT = "No tenant known";
 // isFaulty is a node that the platform took out of use for a fault, or that does not answer the cluster.
 export const isFaulty = (n: GpuNode): boolean => n.health?.phase === "Quarantine" || n.ready === false;
 
-export function nodeState(n: GpuNode): { label: string; tone: Tone } {
+// Without the health records a node with a bad GPU looks like any other, so watched says whether they were read.
+export function nodeState(n: GpuNode, watched: boolean): { label: string; tone: Tone } {
   if (n.health?.phase === "Quarantine") return { label: "Out of use, GPU fault", tone: "bad" };
   if (n.ready === false) return { label: "Not ready", tone: "bad" };
   if (n.ready === null) return { label: "State not known", tone: "warn" };
   if (!n.schedulable) return { label: "Closed to new work", tone: "warn" };
   if (n.health?.phase === "Pending") return { label: "Being checked", tone: "progress" };
-  return { label: "Ready", tone: "ok" };
+  return watched ? { label: "Ready", tone: "ok" } : { label: "Ready, faults not known", tone: "warn" };
 }
 
 interface Cell {
@@ -29,14 +30,16 @@ interface Cell {
 }
 
 // cellsOf gives one cell to each GPU of a node; who holds which card is not known, so the cells are only counted per tenant.
-export function cellsOf(n: GpuNode, colour: (tenant: string) => string): Cell[] {
+export function cellsOf(n: GpuNode, colour: (tenant: string) => string, watched: boolean): Cell[] {
   const all = n.gpus ?? 0;
   if (n.gpusHeld === null) return Array.from({ length: all }, () => ({ kind: "unknown", name: "use not known" }));
   const held = n.holders.flatMap((h) => Array.from({ length: h.gpus }, () => (h.tenant === null ? { kind: "whole", name: NO_TENANT } : { kind: colour(h.tenant), name: h.tenant })));
   const free = Math.max((n.gpusAllocatable ?? all) - held.length, 0);
   // A free card on a node that takes no new work is not to be had, and must not be counted as room.
-  const open = nodeState(n).tone === "ok";
-  const cells = [...held, ...Array.from({ length: free }, () => (open ? { kind: "free", name: "free" } : { kind: "off", name: "not offered" }))];
+  const open = nodeState(n, watched).tone === "ok";
+  // The same node would be open if its health were known to be good, so nobody can say what its free cards are.
+  const spare = open ? { kind: "free", name: "free" } : nodeState(n, true).tone === "ok" ? { kind: "unknown", name: "not held, faults not known" } : { kind: "off", name: "not offered" };
+  const cells = [...held, ...Array.from({ length: free }, () => spare)];
   return [...cells, ...Array.from({ length: Math.max(all - cells.length, 0) }, () => ({ kind: "off", name: "not offered" }))];
 }
 
@@ -48,9 +51,9 @@ function countOf(cells: Cell[]): string {
 
 const signalOf = (n: GpuNode) => [n.health?.signalSource, n.health?.signalCode].filter(Boolean).join(" ");
 
-function NodeCard({ n, colour }: { n: GpuNode; colour: (tenant: string) => string }) {
-  const { label, tone } = nodeState(n);
-  const cells = cellsOf(n, colour);
+function NodeCard({ n, colour, watched }: { n: GpuNode; colour: (tenant: string) => string; watched: boolean }) {
+  const { label, tone } = nodeState(n, watched);
+  const cells = cellsOf(n, colour, watched);
   return (
     <li className={`panel node${isFaulty(n) ? " node-bad" : ""}`}>
       <div className="node-head">
@@ -93,15 +96,15 @@ function Nodes({ data }: { data: NodeList }) {
   const faulty = nodes.filter(isFaulty);
   // Without the health records a count would call a node with a bad GPU sound.
   const watched = answered(sources.nodeHealth);
-  const free = sumAll(nodes.filter((n) => nodeState(n).tone === "ok"), (n) => (n.gpusAllocatable === null || n.gpusHeld === null ? null : Math.max(n.gpusAllocatable - n.gpusHeld, 0)), truncated);
-  const legend = [...[...new Set(names)].sort().map((t) => [colour(t), t]), ...(nodes.some((n) => n.holders.some((h) => h.tenant === null)) ? [["whole", NO_TENANT]] : []), ["free", "Free"], ...(nodes.some((n) => cellsOf(n, colour).some((c) => c.kind === "off")) ? [["off", "Not offered to work"]] : [])];
+  const free = sumAll(nodes.filter((n) => nodeState(n, true).tone === "ok"), (n) => (n.gpusAllocatable === null || n.gpusHeld === null ? null : Math.max(n.gpusAllocatable - n.gpusHeld, 0)), truncated || !watched);
+  const legend = [...[...new Set(names)].sort().map((t) => [colour(t), t]), ...(nodes.some((n) => n.holders.some((h) => h.tenant === null)) ? [["whole", NO_TENANT]] : []), ["free", "Free"], ...(nodes.some((n) => cellsOf(n, colour, watched).some((c) => c.kind === "off")) ? [["off", "Not offered to work"]] : [])];
   return (
     <>
       <Missing sources={sources} />
       <KpiRow
         items={[
           { label: "GPUs in use", value: orDash(held), unit: all === null ? undefined : `of ${all}`, hint: held === null ? "not known for every node, so there is no total" : "held by a workload, busy or not" },
-          { label: "Free on ready nodes", value: orDash(free), hint: "can be given to work now" },
+          { label: "Free on ready nodes", value: orDash(free), hint: watched ? "can be given to work now" : "not known without the faults" },
           { label: "Nodes", value: truncated ? "—" : String(nodes.length), hint: "that have GPUs" },
           watched
             ? { label: "Nodes with a fault", value: truncated ? "—" : String(faulty.length), tone: faulty.length > 0 ? "bad" : undefined, hint: faulty.length > 0 ? "no new work goes there" : restOf(truncated, "none is out of use") }
@@ -131,7 +134,7 @@ function Nodes({ data }: { data: NodeList }) {
                 keyOf={(n) => n.name}
                 columns={[
                   { name: "Node", cell: (n) => n.name },
-                  { name: "State", cell: (n) => <StatusPill tone={nodeState(n).tone}>{nodeState(n).label}</StatusPill> },
+                  { name: "State", cell: (n) => <StatusPill tone={nodeState(n, watched).tone}>{nodeState(n, watched).label}</StatusPill> },
                   { name: "GPU class", cell: (n) => n.gpuClass ?? n.gpuProduct ?? "—" },
                   { name: "Machine", cell: (n) => n.machineType ?? "—" },
                   { name: "In use", num: true, cell: (n) => `${orDash(n.gpusHeld)} of ${orDash(n.gpus)}` },
@@ -143,7 +146,7 @@ function Nodes({ data }: { data: NodeList }) {
           ) : (
             <ul className="node-grid" aria-label="GPU nodes">
               {[...nodes].sort((a, b) => Number(isFaulty(b)) - Number(isFaulty(a)) || a.name.localeCompare(b.name)).map((n) => (
-                <NodeCard key={n.name} n={n} colour={colour} />
+                <NodeCard key={n.name} n={n} colour={colour} watched={watched} />
               ))}
             </ul>
           )}
@@ -154,11 +157,11 @@ function Nodes({ data }: { data: NodeList }) {
   );
 }
 
-// GpuNodes shows every GPU of the cluster, who holds it, and the nodes that are out of use.
+// GpuNodes shows the GPUs of each node, how many each tenant holds, and the nodes that are out of use.
 export function GpuNodes({ api }: { api: ConsoleApi }) {
   const poll = usePoll((signal) => api.listNodes(signal), NODES_POLL_MS, "nodes");
   return (
-    <Reading id="nodes-h" title="GPU nodes" headline="Every GPU in the cluster and the tenant that holds it." poll={poll}>
+    <Reading id="nodes-h" title="GPU nodes" headline="The GPUs of each node and how many of them each tenant holds." poll={poll}>
       {(data) => <Nodes data={data} />}
     </Reading>
   );
