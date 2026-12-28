@@ -22,7 +22,7 @@ final class EngineCommandLine {
         VLLM("--model", "--served-model-name", true,
                 Set.of("--model", "--served-model-name", "--revision", "--tokenizer-revision", "--port", "--host", "--dtype",
                         "--max-model-len", "--max-num-seqs", "--gpu-memory-utilization", "--max-num-batched-tokens",
-                        "--scheduling-policy", "--long-prefill-token-threshold"),
+                        "--scheduling-policy", "--long-prefill-token-threshold", "--shutdown-timeout"),
                 Set.of("--enable-prefix-caching", "--no-enable-prefix-caching", "--async-scheduling", "--no-async-scheduling")),
         /** The container of a deployment without spec.engine; the controller renders no revision for it. */
         GENERIC("--model-path", "--model", false, Set.of("--model", "--model-path", "--revision", "--host"), Set.of());

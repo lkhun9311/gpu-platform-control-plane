@@ -1,0 +1,30 @@
+{
+ "case": "shutdown-timeout-25",
+ "streams": 3,
+ "whole": 3,
+ "cut": 0,
+ "exit_code": "0",
+ "each": [
+  {
+   "chunks": 300,
+   "finish": "length",
+   "done": true,
+   "error": null,
+   "ended_after_signal_s": 17.9
+  },
+  {
+   "chunks": 300,
+   "finish": "length",
+   "done": true,
+   "error": null,
+   "ended_after_signal_s": 17.8
+  },
+  {
+   "chunks": 300,
+   "finish": "length",
+   "done": true,
+   "error": null,
+   "ended_after_signal_s": 17.9
+  }
+ ]
+}
