@@ -476,11 +476,13 @@ case "$STUDY" in
     # Open WebUI runs on the routing engines, which the pool and Triton phases delete to free both cards.
     # Restoring them would be a fresh first start of up to 1,500 s on paid cards that no budget counts, so the order is
     # refused here, before any purchase, instead.
+    # A routing phase in between starts them again on its own budget, so it clears the refusal.
     cleared=""
     for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$phase" == owui && -n "$cleared" ]] &&
         die "STUDY=gpucase: GPUCASE_PHASES runs owui after $cleared, which deletes the routing engines owui runs on"
       [[ "$phase" == pool || "$phase" == triton ]] && cleared="${cleared:-$phase}"
+      [[ "$phase" == routing || "$phase" == routing2x2 ]] && cleared=""
     done
     ;;
   # The release gate on the one card: its GitOps engine is removed before the purchase, so the card's budget is the

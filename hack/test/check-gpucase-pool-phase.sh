@@ -635,6 +635,24 @@ done
 ROUTING_STOPS=1 run_case replay-stopped-owui "routing owui" >/dev/null
 [[ -e "$WORK/replay-stopped-owui/owui-saw" ]] && ok "after a confirmed stop Open WebUI started" ||
 	bad "after a confirmed stop Open WebUI did not start: $(cat "$WORK/replay-stopped-owui/ex/gpu-case/verdict.txt")"
+say "Open WebUI starts after a pool or Triton phase only when a routing phase between them brought the engines back"
+# Mutations that turn these red: drop engines_gone's check from the owui phase, or clear it whatever the routing phase did.
+for phases in "pool routing owui" "triton routing owui" "pool routing2x2 owui"; do
+	run_case "back-${phases// /-}" "$phases" >/dev/null
+	[[ -e "$WORK/back-${phases// /-}/owui-saw" ]] && ok "$phases: Open WebUI started" ||
+		bad "$phases: Open WebUI did not start: $(cat "$WORK/back-${phases// /-}/ex/gpu-case/verdict.txt")"
+done
+gone() {
+	local d="$WORK/$1"
+	[[ ! -e "$d/owui-saw" ]] && grep -q "owui: not started, the $2 phase deleted the routing engines" "$d/ex/gpu-case/verdict.txt" &&
+		ok "$3" || bad "$3: $(cat "$d/ex/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict')"
+}
+POOL_PODS_STUCK=1 run_case gone-held "pool routing owui" >/dev/null
+gone gone-held pool "a routing phase skipped after a pool cleanup failure leaves Open WebUI unstarted"
+ROUTING_STOPS=1 run_case gone-stopped "triton routing owui" >/dev/null
+gone gone-stopped triton "a routing phase that stopped did not bring the engines back, so Open WebUI does not start"
+run_case gone-order "routing pool owui" >/dev/null
+gone gone-order pool "a pool phase after the routing phase leaves Open WebUI unstarted"
 # The rule is pinned once over every phase run.sh knows: each guards first, or is named here with why it need not.
 # Triton runs its own engines in its own namespace, reaches them without the gateway, and deletes the routing engines
 # and waits for their Pods to go before it starts, so a replay left running reaches no engine of its.
@@ -753,7 +771,8 @@ case_deadline_lines="$(grep -E '^ +GPUCASE_DEADLINE=' "$session" | sed 's/^ *//'
 case_deadline_expr="$(grep -B1 'bash hack/eks-serve/gpu-case/run.sh' "$session" | sed -nE 's/.*STUDY_DEADLINE="([^"]+)".*/\1/p')"
 [[ -n "$session_waits" && -n "$gpu_min_line" && -n "$case_deadline_expr" ]] ||
 	bad "the session's waits, GPU deadline or case deadline were not found in $session"
-# Every order the session admits: routing and routing2x2 never together, and owui never after pool or Triton.
+# Every order the session admits: routing and routing2x2 never together, and owui after pool or Triton only with a
+# routing phase between them.
 orders=()
 perm() {
 	local pre=$1 rest=$2 p
@@ -764,7 +783,9 @@ perm "" "routing routing2x2 owui triton pool"
 admitted=0 refused=0
 for o in "${orders[@]}"; do
 	[[ " $o " == *" routing "* && " $o " == *" routing2x2 "* ]] && continue
-	[[ "$o" =~ (pool|triton).*owui ]] && continue
+	# What stands before owui, from the last routing phase on, must hold no phase that deletes the routing engines.
+	before="${o%%owui*}"
+	[[ "$o" == *owui* && "${before##*routing}" =~ (pool|triton) ]] && continue
 	admitted=$((admitted + 1))
 	# Each phase starts the second the one before reaches its hard deadline, the case starting as late as the session
 	# allows, and spends every term of its allowance; the internal deadlines must nest inside it.
