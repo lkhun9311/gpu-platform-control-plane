@@ -82,7 +82,8 @@ Three moves show whether it works and roughly how long it takes, and they are to
 - The reader is one process with two watches that stay open: the gateway's Pods, and every volume attachment.
   It starts no process per reading.
   It writes when it saw each change beside the time the cluster gave, and its delay is reported with each move.
-  A reader that is late or cut takes away the times of that move and stops nothing.
+  A reader whose watch of the Pods is cut before the new Pod is ready takes away the times of that move.
+  One that missed a step of the volume takes away the volume's steps only, and neither stops anything.
 - The runner's clock and the cluster's are compared at the start and the end of every cell.
   If they may be more than one second apart, the cell is no result.
 - An invoice is judged by the kind run's own scorer from the clients' own record of the requests that ended whole.

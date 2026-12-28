@@ -161,6 +161,7 @@ def move_times(cell_dir, before, after):
     """How long a moved replica took, from the API server's and the kubelet's own times, which are in whole seconds.
 
     The volume's steps have no such time, so they are the reader's, and the reader's delay is reported with them.
+    They are left out when the reader missed one, because the prediction is about the replica's readiness and the Pods' own times carry that.
     """
     events = load_lines(os.path.join(cell_dir, "watch.ndjson"))
     old = [e for e in events if e.get("kind") == "pod" and e.get("uid") == before["uid"]]
@@ -170,17 +171,19 @@ def move_times(cell_dir, before, after):
     ready = next((e for e in new if (e.get("ready") or [None])[0] == "True"), None)
     need(ready is not None, "the reader did not see the new Pod ready")
     # A Pod that was ready while a watch was closed may be seen ready only for the second time, which is later than it was.
-    need(not any(e.get("kind") == "gap" and e["seen"] <= ready["seen"] for e in events), "a watch of the reader ended before the new Pod was seen ready")
+    need(not any(e.get("kind") == "gap" and e.get("of") != "attachment" and e["seen"] <= ready["seen"] for e in events),
+         "the reader's watch of the Pods ended before the new Pod was seen ready")
     need(ready.get("created") and ready.get("scheduled") and ready.get("started"), "the new Pod's own times are missing")
     volumes = [e for e in events if e.get("kind") == "attachment" and e.get("volume") == after["volume"]]
     gone = next((e["seen"] for e in volumes if e["type"] == "DELETED" and e["node"] == before["node"]), None)
     there = next((e["seen"] for e in volumes if e.get("attached") and e["node"] == after["node"]), None)
-    need(gone is not None and there is not None, "the reader did not see the volume leave one node and reach the other")
     times = {
         "ready_s": when(ready["ready"][1]) - asked, "created_s": when(ready["created"]) - asked, "scheduled_s": when(ready["scheduled"]) - asked,
-        "started_s": when(ready["started"]) - asked, "detached_seen_s": round(gone - asked, 1), "attached_seen_s": round(there - asked, 1),
-        "reader_delay_s": round(ready["seen"] - when(ready["ready"][1]), 1),
+        "started_s": when(ready["started"]) - asked, "reader_delay_s": round(ready["seen"] - when(ready["ready"][1]), 1),
     }
+    # After a cut watch a step may be seen later than it was.
+    if gone is not None and there is not None and not any(e.get("kind") == "gap" and e["seen"] <= max(gone, there) for e in events):
+        times |= {"detached_seen_s": round(gone - asked, 1), "attached_seen_s": round(there - asked, 1)}
     need(times["ready_s"] >= times["started_s"] >= times["scheduled_s"] >= times["created_s"] >= 0, f"the new Pod's times are out of order: {times}")
     return times
 
@@ -232,6 +235,8 @@ def score_cell(cell_dir, name, where="kind"):
         # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
         # It counts only when the other node was open and Ready to take the Pod.
         need(fault.get("other_ready") is True and number(fault.get("waited_s")), "no other node was shown ready to take the replica")
+        old = by_name(fault.get("before"), "before", where).get(fault.get("target"))
+        need(old and old["node"] == fault.get("closed"), "the replica was not shown on the node that was closed")
         return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
     rep = load(os.path.join(cell_dir, "rep.json"))
     need(rep.get("cell") == name and rep.get("replicas"), "rep.json is of another cell")
@@ -450,6 +455,8 @@ def main():
                     print(f"            unaccounted: {n} {what}")
         if "times" in v:
             print("            " + ", ".join(f"{k} {t:g}" for k, t in v["times"].items()))
+            if "detached_seen_s" not in v["times"]:
+                print("            when its volume left and arrived is NO RESULT: the reader did not see both steps")
         if "times_no_result" in v:
             print(f"            its times are NO RESULT: {v['times_no_result']}")
     for i, said in enumerate(out.get("predictions", []), 1):

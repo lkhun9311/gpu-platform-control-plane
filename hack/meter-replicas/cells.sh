@@ -173,7 +173,9 @@ fault_move() {
   run k cordon "$node" || return 1
   fact closed "\"$node\""
   fault_begin
-  uid=$(jq -r '.before[] | select(.name == "gateway-1") | .uid' "$CD/fault.json")
+  # Without the old Pod's own UID any gateway-1 would look like the new one, so nothing is deleted.
+  uid=$(jq -er '.before[] | select(.name == "gateway-1") | .uid' "$CD/fault.json" 2>>"$LOG") && [ -n "$uid" ] ||
+    { log "gateway-1 could not be read before its deletion"; return 1; }
   # Not waited for here, because a Pod that does not go is one of the ways in which a replica does not come back.
   run k -n "$NS" delete pod gateway-1 --grace-period=1 --wait=false || return 1
   end=$((SECONDS + MOVE_WAIT_S))

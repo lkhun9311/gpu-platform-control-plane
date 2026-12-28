@@ -503,7 +503,8 @@ class Eks(unittest.TestCase):
 
     def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
         c = on_eks("move-1")
-        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "returned": False, "waited_s": 600, "other_ready": True}
+        before = c.fault["before"]
+        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "returned": False, "waited_s": 600, "other_ready": True}
         got = self.judge(c)
         self.assertEqual((got["verdict"], got["came_back"]), ("FAIL", False))
         self.assertIn("within 600 s", got["why"][0])
@@ -511,6 +512,13 @@ class Eks(unittest.TestCase):
             c.fault["other_ready"] = unready
             self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
         c.fault["other_ready"] = True
+        # A replica that was never read, or was read on another node, was not shown to have been sent away from this one.
+        for state in (None, [r for r in before if r["name"] != "gateway-1"], [r | {"node": "n2"} for r in before]):
+            c.fault["before"] = state
+            got = self.judge(c)
+            self.assertEqual(got["verdict"], "NO RESULT")
+            self.assertNotIn("came_back", got)
+        c.fault["before"] = before
         for clock in (None, {"open": [0, 0.1]}, {"open": [-0.1, 1.2], "close": [0, 0]}):
             c.clock = clock
             got = self.judge(c)
@@ -545,7 +553,7 @@ class Eks(unittest.TestCase):
                 self.assertIn(want, got["why"][0])
 
     def test_a_reader_that_missed_a_step_takes_away_the_time_and_not_the_verdict(self):
-        for i in range(4):
+        for i in (0, 3):
             with self.subTest(i):
                 c = on_eks("move-1")
                 del c.watch[i]
@@ -553,10 +561,22 @@ class Eks(unittest.TestCase):
                 self.assertEqual(got["verdict"], "PASS")
                 self.assertNotIn("times", got)
                 self.assertIn("did not see", got["times_no_result"])
-        for kind in ("pod", "attachment"):
+        def cut(kind, seen):
             c = on_eks("move-1")
-            c.watch.insert(2, {"seen": BEGIN + 8, "kind": "gap", "of": kind, "why": "it ended"})
-            self.assertIn("a watch of the reader ended", self.judge(c)["times_no_result"])
+            c.watch.insert(2, {"seen": BEGIN + seen, "kind": "gap", "of": kind, "why": "it ended"})
+            return self.judge(c)
+
+        self.assertIn("watch of the Pods ended", cut("pod", 8)["times_no_result"])
+        # The volume's steps are the reader's alone, so missing one takes them away and leaves the readiness.
+        whole = self.judge(on_eks("move-1"))["times"]
+        rest = {k: v for k, v in whole.items() if k not in ("detached_seen_s", "attached_seen_s")}
+        self.assertEqual(len(rest), len(whole) - 2)
+        for i in (1, 2):
+            c = on_eks("move-1")
+            del c.watch[i]
+            self.assertEqual(self.judge(c)["times"], rest)
+        self.assertEqual(cut("attachment", 8)["times"], rest)
+        self.assertEqual(cut("attachment", 9.5)["times"], whole)
         c = on_eks("move-1")
         c.watch.append({"seen": BEGIN + 60, "kind": "gap", "of": "pod", "why": "it ended"})
         self.assertIn("times", self.judge(c))
@@ -591,6 +611,11 @@ class Eks(unittest.TestCase):
             if c.name == "move-3":
                 c.watch[3]["ready"][1] = iso(BEGIN + 121)
 
+        def slow_and_volume_unseen(c):
+            slow(c)
+            if c.name == "move-3":
+                del c.watch[1]
+
         def unbilled(c):
             if c.name == "move-3":
                 c.last["lines"].pop()
@@ -601,6 +626,7 @@ class Eks(unittest.TestCase):
 
         self.assertEqual(said(), ["holds"] * 4)
         self.assertEqual(said(slow), ["holds", "refuted", "holds", "holds"])
+        self.assertEqual(said(slow_and_volume_unseen), ["holds", "refuted", "holds", "holds"])
         self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(twice), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])
