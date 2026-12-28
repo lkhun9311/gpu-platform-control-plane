@@ -21,7 +21,7 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
   return {
     async listDeployments(signal) {
       const data = await listInferenceDeployments(cfg.fetch, cfg.k8sBase, signal);
-      return { data, source: { kind: "live", via: `Kubernetes API (${cfg.k8sBase} -> kubectl proxy)` } };
+      return { data, source: { kind: "live", via: `Kubernetes API (${cfg.k8sBase})` } };
     },
     async getUsage(from, to, signal) {
       const q = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
@@ -41,5 +41,11 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
     listModels: () => Promise.reject(needsSession()),
     chat: () => Promise.resolve({ kind: "failed", error: needsSession() }),
     getRequestUsage: () => Promise.reject(needsSession()),
+    // The console's server answers these, and the dev server has none behind it.
+    listAlarms: () => Promise.reject(needsSession()),
+    getAlarmGraph: () => Promise.reject(needsSession()),
+    searchLogs: () => Promise.reject(needsSession()),
+    listRequests: () => Promise.reject(needsSession()),
+    explainRequest: () => Promise.reject(needsSession()),
   };
 }

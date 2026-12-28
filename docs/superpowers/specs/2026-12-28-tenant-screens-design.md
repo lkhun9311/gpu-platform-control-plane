@@ -12,8 +12,7 @@ What may a tenant's people see of the models that run for them and of the change
 
 **The control API answers two new reads for one tenant, each written field by field for that tenant, and the console's server passes them on.**
 
-The two screens are not built yet, because the console's layout is being decided.
-What this document says of the page is what they have to keep; the administrator's Audit screen already shows the real log.
+The two screens are the Deployments and Audit log pages of [the platform console](2026-12-28-platform-console-design.md), which a tenant's people see in place of the administrator's.
 
 | Route | Answers |
 |---|---|
@@ -134,7 +133,7 @@ A position needs a count of the tenant's entries on each read.
 The present index on `(tenant_id, at)` finds them, so no migration is needed.
 On one laptop with a million entries, ten thousand of them the tenant's, a page took 19 ms, and 15 ms with a further index on `(tenant_id, id)`, which the page's query did not use.
 
-On the screen the newest page has to reload by itself.
+On the screen the newest page reloads by itself.
 An older page is asked for by its fixed cursor, so its rows never move.
 A release is told as asked for, because the detail says whether it was applied.
 Times are shown as dates and never as "today" or "two minutes ago", because a browser's clock can differ from the server's.
@@ -142,8 +141,8 @@ Times are shown as dates and never as "today" or "two minutes ago", because a br
 ## When the cluster cannot be reached
 
 The deployments answer 503 with the code `cluster_unreachable`, and never an empty list.
-The page has to say that the state is unknown and that the models may well be answering.
-What was loaded before has to stay, marked stale with its time.
+The page says that the state is unknown and that the models may well be answering.
+What was loaded before stays, marked stale with its time.
 Each read of the cluster gives up after 2.5 seconds and is not repeated, so the answer comes before the console's own limit of 15 seconds.
 
 503 with `deployments_unreadable` means that the cluster refused the control API itself, which an operator has to grant.

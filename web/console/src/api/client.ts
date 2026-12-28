@@ -1,12 +1,19 @@
 import type {
+  AlarmGraph,
+  AlarmList,
   AuditEvent,
   ChatRequest,
   Deployment,
+  Incident,
   LatencySnapshot,
   LatencyWindow,
+  LogAnswer,
+  LogFilter,
   Page,
   PlaygroundModels,
   ReplyEnd,
+  RequestFilter,
+  RequestList,
   RequestUsage,
   Sourced,
   TenantAuditEntry,
@@ -34,6 +41,13 @@ export interface ConsoleApi {
     signal: AbortSignal,
   ): Promise<ReplyEnd>;
   getRequestUsage(requestId: string, signal?: AbortSignal): Promise<Sourced<RequestUsage>>;
+  // The operations pages' reads, which the server answers to administrators only.
+  listAlarms(signal?: AbortSignal): Promise<Sourced<AlarmList>>;
+  getAlarmGraph(name: string, range: { from: Date; to: Date }, signal?: AbortSignal): Promise<Sourced<AlarmGraph>>;
+  searchLogs(filter: LogFilter, signal?: AbortSignal): Promise<Sourced<LogAnswer>>;
+  listRequests(filter: RequestFilter, signal?: AbortSignal): Promise<Sourced<RequestList>>;
+  // tenant and entryId narrow a request ID that several requests carry.
+  explainRequest(ask: { requestId: string; tenant?: string; entryId?: string }, signal?: AbortSignal): Promise<Sourced<Incident>>;
 }
 
 export class ApiError extends Error {

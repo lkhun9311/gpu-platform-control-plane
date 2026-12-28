@@ -9,15 +9,26 @@ const ADMIN: Session = { state: "signedIn", admin: true, chat: false, csrfToken:
 const TENANT: Session = { state: "signedIn", admin: false, tenant: "team-a", chat: false, csrfToken: "csrf-tenant" };
 
 function labels() {
-  return within(screen.getByRole("navigation"))
+  return within(screen.getByRole("navigation", { name: "Console" }))
     .getAllByRole("link")
     .map((a) => a.querySelector(".nav-label")?.textContent);
+}
+
+// The sign-out is in the menu of the account, at the end of the bar.
+async function signOutByMenu(account: string) {
+  await userEvent.click(screen.getByRole("button", { name: account }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+}
+
+function goTo(hash: string) {
+  window.location.hash = hash;
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
 function renderApp(session: Session | (() => Promise<Session>), over: Partial<Parameters<typeof App>[0]> = {}) {
   window.location.hash = "";
   const makeApi = vi.fn(() =>
-    fakeApi({ listDeployments: () => Promise.resolve({ data: [], source: LIVE }), getUsage: () => never() }),
+    fakeApi({ listDeployments: () => Promise.resolve({ data: [], source: LIVE }), getUsage: () => never(), listAlarms: () => never() }),
   );
   const props = {
     loadSession: typeof session === "function" ? session : () => Promise.resolve(session),
@@ -59,32 +70,55 @@ describe("App", () => {
     expect(makeApi).not.toHaveBeenCalled();
   });
 
-  it("shows a tenant user its tenant and only the screen that is about one tenant", async () => {
+  it("shows a tenant user its tenant and only the pages that are about one tenant", async () => {
     renderApp(TENANT);
     expect(await screen.findByText("Tenant team-a")).toBeInTheDocument();
-    expect(labels()).toEqual(["Usage"]);
+    expect(labels()).toEqual(["Home", "Deployments", "Usage and cost", "Audit log"]);
   });
 
-  it("does not open a screen left out for a tenant user by its address", async () => {
-    renderApp(TENANT);
+  it("does not open a page left out for a tenant user by its address, and asks nothing for it", async () => {
+    const api = fakeApi({ listTenantDeployments: () => never(), listTenantAudit: () => never(), getUsage: () => never() });
+    renderApp(TENANT, { makeApi: () => api });
     await screen.findByText("Tenant team-a");
-    window.location.hash = "#/deployments";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    expect(screen.getByRole("status", { name: "Loading the usage report" })).toBeInTheDocument();
+    for (const page of ["alarms", "alarms/GatewayDown", "logs", "requests", "requests/abc", "metrics"]) {
+      goTo(`#/${page}`);
+      expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+    }
+    for (const call of [api.listAlarms, api.getAlarmGraph, api.searchLogs, api.listRequests, api.explainRequest, api.getLatency, api.listDeployments, api.listAuditEvents])
+      expect(call).not.toHaveBeenCalled();
   });
 
-  it("shows an administrator every screen", async () => {
+  it("reads a tenant user's deployments and audit log from the tenant's own reads", async () => {
+    const api = fakeApi({ listTenantDeployments: () => never(), listTenantAudit: () => never(), getUsage: () => never() });
+    renderApp(TENANT, { makeApi: () => api });
+    await screen.findByText("Tenant team-a");
+    goTo("#/deployments");
+    expect(await screen.findByRole("status", { name: /Loading/ })).toBeInTheDocument();
+    goTo("#/audit");
+    expect(await screen.findByRole("heading", { level: 1, name: "Audit log" })).toBeInTheDocument();
+    expect(api.listDeployments).not.toHaveBeenCalled();
+    expect(api.listAuditEvents).not.toHaveBeenCalled();
+  });
+
+  it("shows somebody who only reads usage that page alone", async () => {
+    renderApp({ state: "signedIn", admin: false, chat: false, csrfToken: "csrf-reader" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Usage and cost" })).toBeInTheDocument();
+    expect(labels()).toEqual(["Usage and cost"]);
+  });
+
+  it("shows an administrator every page", async () => {
     renderApp(ADMIN);
     expect(await screen.findByText("Platform administrator, every tenant")).toBeInTheDocument();
-    expect(labels()).toEqual(["Deployments", "Usage", "Latency", "Audit"]);
+    expect(labels()).toEqual(["Home", "Deployments", "Alarms", "Metrics", "Logs", "Requests", "Usage and cost", "Audit log"]);
   });
 
   it("has no field for a token in local mode, and no sign-out", async () => {
     renderApp({ state: "local" });
     expect(await screen.findByText(/^Local mode/)).toBeInTheDocument();
-    expect(labels()).toEqual(["Deployments", "Usage", "Latency", "Audit"]);
+    expect(labels()).toEqual(["Deployments", "Metrics", "Usage and cost", "Audit log"]);
     expect(document.querySelector("input[type=password]")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    // Settings is the only menu, because there is no account to leave.
+    expect(screen.queryByRole("button", { name: /Administrator|Account|team-a/ })).toBeNull();
   });
 
   it("signs out with its session's CSRF token and then asks again who is there", async () => {
@@ -92,7 +126,7 @@ describe("App", () => {
     const { signOut } = renderApp(() => Promise.resolve(session));
     await screen.findByText("Tenant team-a");
     session = { state: "signedOut" };
-    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutByMenu("team-a");
     expect(signOut).toHaveBeenCalledWith("csrf-tenant");
     expect(await screen.findByRole("link", { name: "Sign in with Google" })).toBeInTheDocument();
   });
@@ -119,7 +153,7 @@ describe("App", () => {
     session = TENANT;
     document.dispatchEvent(new Event("visibilitychange"));
     expect(await screen.findByText("Tenant team-a")).toBeInTheDocument();
-    expect(labels()).toEqual(["Usage"]);
+    expect(labels()).toEqual(["Home", "Deployments", "Usage and cost", "Audit log"]);
   });
 
   it("drops an administrator's screens and figures when the same session loses that role", async () => {
@@ -139,14 +173,12 @@ describe("App", () => {
       },
     });
     await screen.findByText("Platform administrator, every tenant");
-    await userEvent.click(screen.getByRole("link", { name: /Usage/ }));
-    window.location.hash = "#/usage";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    goTo("#/usage");
     await screen.findByText("No requests in this window");
     session = { state: "signedIn", admin: false, tenant: "team-a", chat: false, csrfToken: "csrf-admin" };
     refused();
     await screen.findByText("Tenant team-a");
-    expect(labels()).toEqual(["Usage"]);
+    expect(labels()).toEqual(["Home", "Deployments", "Usage and cost", "Audit log"]);
     expect(screen.queryByText("No requests in this window")).toBeNull();
   });
 
@@ -170,18 +202,17 @@ describe("App", () => {
     expect(screen.queryByText("Checking who is signed in")).toBeNull();
   });
 
-  it("offers the playground to who may chat, and to nobody else by its address", async () => {
+  it("offers the chat to who may chat, and to nobody else by its address", async () => {
     const listModels = vi.fn(() => never<never>());
     const makeApi = () => fakeApi({ getUsage: () => never(), listModels });
     renderApp({ ...TENANT, chat: true }, { makeApi });
     await screen.findByText("Tenant team-a");
-    expect(labels()).toEqual(["Usage", "Playground"]);
+    expect(labels()).toEqual(["Home", "Chat", "Deployments", "Usage and cost", "Audit log"]);
     cleanup();
     renderApp(TENANT, { makeApi });
     await screen.findByText("Tenant team-a");
-    window.location.hash = "#/playground";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    expect(screen.getByRole("status", { name: "Loading the usage report" })).toBeInTheDocument();
+    goTo("#/playground");
+    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
     expect(listModels).not.toHaveBeenCalled();
   });
 
@@ -197,23 +228,22 @@ describe("App", () => {
     renderApp(() => Promise.resolve(session));
     await screen.findByText("Tenant team-a");
     session = { state: "signedOut" };
-    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutByMenu("team-a");
     expect(await screen.findByText("Sign in to the console")).toBeInTheDocument();
   });
 
   it("moves the focus to a new screen, names it in the title, and has a way past the menu", async () => {
     renderApp({ ...TENANT, chat: true }, { makeApi: () => fakeApi({ getUsage: () => never(), listModels: () => never() }) });
     await screen.findByText("Tenant team-a");
-    expect(document.title).toBe("Usage · GPU platform");
+    expect(document.title).toBe("Home · GPU Platform");
     await userEvent.tab();
     expect(screen.getByRole("link", { name: "Skip to content" })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(screen.getByRole("main")).toHaveFocus();
     (document.activeElement as HTMLElement).blur();
-    window.location.hash = "#/playground";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    await waitFor(() => expect(screen.getByRole("main", { name: "Playground" })).toHaveFocus());
-    expect(document.title).toBe("Playground · GPU platform");
+    goTo("#/playground");
+    await waitFor(() => expect(screen.getByRole("main", { name: "Chat" })).toHaveFocus());
+    expect(document.title).toBe("Chat · GPU Platform");
   });
 
   it("shows an error, and no screen, when nobody can say who is signed in", async () => {

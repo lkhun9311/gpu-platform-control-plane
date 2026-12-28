@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ConsoleApi } from "../api/client";
 import type { TenantUsage, UsageReport } from "../api/types";
 import {
+  Choice,
   EmptyState,
   ErrorState,
   Facts,
@@ -9,6 +10,7 @@ import {
   LoadingState,
   PageHeader,
   SourceBadge,
+  SourceLine,
   StatusPill,
   Term,
   Updated,
@@ -19,15 +21,16 @@ import {
   useViewToggle,
 } from "../components/common";
 import { TokenChart } from "../components/TokenChart";
+import { fmtWhen } from "../time";
 import { usePoll } from "../usePoll";
 import { useRequestUsage } from "../useRequestUsage";
 
 export const USAGE_POLL_MS = 60000;
 
 const WINDOWS = [
-  { label: "1h", ms: 3600e3 },
-  { label: "24h", ms: 24 * 3600e3 },
-  { label: "7d", ms: 7 * 24 * 3600e3 },
+  { id: "1h", text: "1h", ms: 3600e3 },
+  { id: "24h", text: "24h", ms: 24 * 3600e3 },
+  { id: "7d", text: "7d", ms: 7 * 24 * 3600e3 },
 ] as const;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
@@ -64,13 +67,13 @@ function Table({ tenants }: { tenants: TenantUsage[] }) {
         <thead>
           <tr>
             <th scope="col">Tenant</th>
-            <th scope="col">Requests</th>
-            <th scope="col">Input tokens</th>
-            <th scope="col">Output tokens</th>
-            <th scope="col">
+            <th scope="col" className="num">Requests</th>
+            <th scope="col" className="num">Input tokens</th>
+            <th scope="col" className="num">Output tokens</th>
+            <th scope="col" className="num">
               <Term k="tokenCoverage" />
             </th>
-            <th scope="col">Cost (USD)</th>
+            <th scope="col" className="num">Cost (USD)</th>
           </tr>
         </thead>
         <tbody>
@@ -112,7 +115,10 @@ function totals(r: UsageReport) {
   };
 }
 
-function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: number; windowLabel: string }) {
+// requestId is the one request a link asked for, if any.
+export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string }) {
+  const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
+  const { ms: windowMs, text: windowLabel } = win;
   const [asTable, toggle] = useViewToggle();
   const poll = usePoll(
     (signal) => {
@@ -126,11 +132,13 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
   const t = report ? totals(report) : undefined;
   const missingPrices = (t?.unpricedRecords ?? 0) > 0;
   return (
-    <div className="stack" data-state={report ? "ready" : "loading"}>
-      <div className="toolbar">
-        <SourceBadge source={poll.data?.source} />
+    <section aria-labelledby="usage-h" data-state={report ? "ready" : "loading"}>
+      <PageHeader id="usage-h" title="Usage and cost" headline="What each tenant used, counted request by request at the gateway.">
+        <Choice legend="Window" options={WINDOWS} value={win.id} onChange={(id) => setWin(WINDOWS.find((w) => w.id === id) ?? WINDOWS[1])} />
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
-      </div>
+      </PageHeader>
+      {requestId && <OneRequest key={requestId} api={api} requestId={requestId} />}
+      <SourceBadge source={poll.data?.source} />
       {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {report === undefined && poll.loading && <LoadingState label="Loading the usage report" />}
       {report && t && (
@@ -166,13 +174,13 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
           )}
           {report.tenants.length === 0 ? (
             <EmptyState title="No requests in this window">
-              The ledger recorded no request between {new Date(report.from).toLocaleString()} and{" "}
-              {new Date(report.to).toLocaleString()}.
+              The ledger recorded no request between {fmtWhen(report.from)} and{" "}
+              {fmtWhen(report.to)}.
             </EmptyState>
           ) : (
             <div className="panel">
               <div className="panel-head">
-                <h3>Tokens per tenant</h3>
+                <h2>Tokens per tenant</h2>
                 {toggle}
               </div>
               {asTable ? <Table tenants={report.tenants} /> : <TokenChart tenants={report.tenants} />}
@@ -181,9 +189,10 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
               </p>
             </div>
           )}
+          <SourceLine source={poll.data?.source} />
         </>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -193,7 +202,7 @@ function OneRequest({ api, requestId }: { api: ConsoleApi; requestId: string }) 
   return (
     <div className="panel">
       <div className="panel-head">
-        <h3>One request</h3>
+        <h2>One request</h2>
         <a href="#/usage">Close</a>
       </div>
       <p className="sub mono">{requestId}</p>
@@ -220,34 +229,12 @@ function OneRequest({ api, requestId }: { api: ConsoleApi; requestId: string }) 
               {
                 label: "At the gateway",
                 value: fmtSeconds((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000),
-                hint: `from ${new Date(r.startedAt).toLocaleString()}`,
+                hint: `from ${fmtWhen(r.startedAt)}`,
               },
               ...(r.traceId ? [{ label: "Trace", value: <span className="mono">{r.traceId}</span> }] : []),
             ]}
           />
         ))}
     </div>
-  );
-}
-
-// requestId is the one request a link asked for, if any.
-export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string }) {
-  const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
-  return (
-    <section aria-labelledby="usage-h">
-      <PageHeader id="usage-h" title="Usage" headline="How much each tenant used, counted request by request at the gateway.">
-        <fieldset className="segmented">
-          <legend className="visually-hidden">Window</legend>
-          {WINDOWS.map((w) => (
-            <label key={w.label}>
-              <input type="radio" name="usage-window" checked={win.ms === w.ms} onChange={() => setWin(w)} />
-              {w.label}
-            </label>
-          ))}
-        </fieldset>
-      </PageHeader>
-      {requestId && <OneRequest key={requestId} api={api} requestId={requestId} />}
-      <Report api={api} windowMs={win.ms} windowLabel={win.label} />
-    </section>
   );
 }

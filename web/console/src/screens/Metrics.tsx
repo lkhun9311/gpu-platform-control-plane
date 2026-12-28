@@ -3,12 +3,14 @@ import type { ConsoleApi } from "../api/client";
 import { LATENCY_METRICS } from "../api/prometheus";
 import { LATENCY_WINDOWS, type Histogram, type LatencyWindow } from "../api/types";
 import {
+  Choice,
   EmptyState,
   ErrorState,
   KpiRow,
   LoadingState,
   PageHeader,
   SourceBadge,
+  SourceLine,
   Term,
   Updated,
   fmtCompact,
@@ -107,9 +109,9 @@ function HistogramPanel({ h }: { h: Histogram }) {
   return (
     <article className="panel" aria-labelledby={headingId}>
       <div className="panel-head">
-        <h3 id={headingId}>
+        <h2 id={headingId}>
           <Term k={m.term}>{m.title}</Term>
-        </h3>
+        </h2>
         {h.sampled && h.count > 0 && toggle}
       </div>
       <p className="sub mono">{h.metric}</p>
@@ -137,28 +139,18 @@ function kpis(hs: Histogram[]): Kpi[] {
   ];
 }
 
-export function Latency({ api }: { api: ConsoleApi }) {
+export function Metrics({ api }: { api: ConsoleApi }) {
   const [window, setWindow] = useState<LatencyWindow>("1h");
   const poll = usePoll((signal) => api.getLatency(window, signal), LATENCY_POLL_MS, `latency:${window}`);
   const snap = poll.data?.data;
   return (
     <section aria-labelledby="latency-h" data-state={snap ? "ready" : "loading"}>
       {/* The repository defines no objective, so the screen reports percentiles and does not call them an SLO. */}
-      <PageHeader id="latency-h" title="Latency" headline="p50/p95/p99 of gateway first content, inter-event gap and admission wait.">
-        <fieldset className="segmented">
-          <legend className="visually-hidden">Window</legend>
-          {LATENCY_WINDOWS.map((w) => (
-            <label key={w}>
-              <input type="radio" name="latency-window" checked={window === w} onChange={() => setWindow(w)} />
-              {w}
-            </label>
-          ))}
-        </fieldset>
-      </PageHeader>
-      <div className="toolbar">
-        <SourceBadge source={poll.data?.source} />
+      <PageHeader id="latency-h" title="Metrics" headline="How long the gateway took: p50, p95 and p99 of first content, of the gaps in a stream and of admission.">
+        <Choice legend="Window" options={LATENCY_WINDOWS.map((w) => ({ id: w, text: w }))} value={window} onChange={setWindow} />
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
-      </div>
+      </PageHeader>
+      <SourceBadge source={poll.data?.source} />
       {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {snap === undefined && poll.loading && <LoadingState label="Querying Prometheus" />}
       {snap && (
@@ -173,6 +165,7 @@ export function Latency({ api }: { api: ConsoleApi }) {
             <Term k="percentile" /> are histogram_quantile estimates interpolated inside a bucket; bucket counts come from
             increase() over {snap.window}, which extrapolates to the window edges.
           </p>
+          <SourceLine source={poll.data?.source} />
         </>
       )}
     </section>

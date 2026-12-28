@@ -1,13 +1,14 @@
+import Button from "@cloudscape-design/components/button";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, type ConsoleApi } from "../api/client";
 import { LOGIN_PATH } from "../api/session";
 import type { ChatRequest, ReplyEnd } from "../api/types";
 import {
+  CopyButton,
   EmptyState,
   ErrorState,
   Facts,
   LoadingState,
-  PageHeader,
   RetryButton,
   SourceBadge,
   StatusPill,
@@ -58,6 +59,7 @@ function Counted({ api, requestId, firstText }: { api: ConsoleApi; requestId: st
   return (
     <>
       <Facts
+        small
         items={[
           { label: "First text", value: fmtSeconds(firstText), hint: "measured in this browser" },
           {
@@ -101,13 +103,20 @@ function Reply({ api, turn, onRetry }: { api: ConsoleApi; turn: Turn; onRetry: (
   const ended = error?.code === "session_ended" || error?.status === 401;
   return (
     <li className="turn">
-      <div className="turn-who">You</div>
-      <p className="turn-text">{turn.prompt}</p>
+      <div className="you">
+        <span className="visually-hidden">You: </span>
+        <p>{turn.prompt}</p>
+      </div>
       <div className="turn-who">
         {turn.model}{" "}
         <span role="status">
           <StatusPill tone={tone}>{label}</StatusPill>
         </span>
+        {turn.text !== "" && turn.end && (
+          <CopyButton small text={() => turn.text}>
+            Copy answer
+          </CopyButton>
+        )}
       </div>
       {/* Text and never HTML: a model repeats what others wrote, and markup in it must not run here. */}
       {turn.text !== "" && <p className={`turn-text${turn.end && turn.end.kind !== "complete" ? " turn-incomplete" : ""}`}>{turn.text}</p>}
@@ -123,11 +132,7 @@ function Reply({ api, turn, onRetry }: { api: ConsoleApi; turn: Turn; onRetry: (
               <p className="mono">{error.message}</p>
             </details>
           </div>
-          {ended && (
-            <a className="btn" href={LOGIN_PATH}>
-              Sign in again
-            </a>
-          )}
+          {ended && <Button href={LOGIN_PATH}>Sign in again</Button>}
           {!ended && problem.retry && onRetry && <RetryButton error={error} onRetry={onRetry} />}
         </div>
       )}
@@ -147,7 +152,17 @@ function history(turns: Turn[]): ChatRequest["messages"] {
     ]);
 }
 
-function Conversation({ api, tenant, models }: { api: ConsoleApi; tenant: string; models: string[] }) {
+// Whole questions, so that one press and Enter gives an answer.
+const EXAMPLES = ["What does a prefix cache do?", "Write a SQL query that counts orders per day", "Explain what a p99 latency is"];
+
+// greeting goes by the clock of whoever is reading, because it is only a greeting.
+export function greeting(hour: number): string {
+  if (hour < 5) return "Good night";
+  if (hour < 12) return "Good morning";
+  return hour < 18 ? "Good afternoon" : "Good evening";
+}
+
+function Conversation({ api, tenant, models, headingId }: { api: ConsoleApi; tenant: string; models: string[]; headingId: string }) {
   const [picked, setPicked] = useState<string>();
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -191,7 +206,7 @@ function Conversation({ api, tenant, models }: { api: ConsoleApi; tenant: string
   };
   const stop = () => {
     running.current?.abort();
-    // The button is disabled from here on, and focus left on it would be lost.
+    // The button goes away from here on, and focus left on it would be lost.
     input.current?.focus();
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -204,79 +219,126 @@ function Conversation({ api, tenant, models }: { api: ConsoleApi; tenant: string
     <EmptyState title="No model to chat with">Your tenant has no model deployment the gateway can send a chat to.</EmptyState>
   );
   // A list that empties later leaves the rest in place: a reply may still be running, and only Stop ends what it costs.
-  if (noModel && turns.length === 0 && draft === "") return noModel;
+  if (noModel && turns.length === 0 && draft === "") return <div className="chat-col">{noModel}</div>;
+  const fresh = turns.length === 0;
   return (
-    <>
-      {turns.length === 0 ? (
-        <EmptyState title="No message yet">Each answer shows how long it took to start, and what the usage record counted for it.</EmptyState>
+    <div className={`chat-col${fresh ? " chat-fresh" : ""}`}>
+      {fresh ? (
+        <h1 className="greeting" id={headingId}>
+          {greeting(new Date().getHours())}, {tenant}
+        </h1>
       ) : (
-        <ol className="panel turns" aria-label="Conversation">
-          {turns.map((t) => (
-            <Reply key={t.id} api={api} turn={t} onRetry={t === last && !noModel ? () => send(t.prompt) : undefined} />
-          ))}
-        </ol>
+        <>
+          <h1 className="visually-hidden" id={headingId}>
+            Chat
+          </h1>
+          <ol className="turns" aria-label="Conversation">
+            {turns.map((t) => (
+              <Reply key={t.id} api={api} turn={t} onRetry={t === last && !noModel ? () => send(t.prompt) : undefined} />
+            ))}
+          </ol>
+        </>
       )}
       {noModel}
       <form
-        className="panel composer"
+        className="composer"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <label htmlFor={`${ids}-model`}>Model</label>
-        <select id={`${ids}-model`} value={model ?? ""} disabled={model === undefined} onChange={(e) => setPicked(e.target.value)}>
-          {models.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-        <label htmlFor={`${ids}-draft`}>Message</label>
-        <textarea
-          id={`${ids}-draft`}
-          ref={input}
-          rows={3}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          aria-describedby={`${ids}-hint`}
-        />
-        <div className="toolbar">
-          <span className="sub" id={`${ids}-hint`}>
-            Enter sends, Shift+Enter starts a line. Tenant {tenant} pays for each answer.
+        <div className="composer-box">
+          <label className="visually-hidden" htmlFor={`${ids}-draft`}>
+            Message
+          </label>
+          <textarea
+            id={`${ids}-draft`}
+            ref={input}
+            rows={fresh ? 2 : 1}
+            placeholder={fresh ? "How can I help you today?" : "Reply"}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            aria-describedby={`${ids}-hint`}
+          />
+          <div className="composer-row">
+            {!fresh && (
+              <button type="button" className="link" onClick={() => setTurns([])} disabled={busy}>
+                New chat
+              </button>
+            )}
+            {busy ? (
+              <button type="button" className="send" onClick={stop} aria-label="Stop">
+                <i aria-hidden="true" />
+              </button>
+            ) : (
+              <button type="submit" className="send" aria-label="Send" disabled={model === undefined || draft.trim() === ""}>
+                <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+                  <path d="M8 14V2M3 7l5-5 5 5" />
+                </svg>
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="composer-under">
+          <span>
+            Tenant: <b>{tenant}</b>
           </span>
-          <span className="gate-actions">
-            <button type="button" className="btn btn-quiet" onClick={() => setTurns([])} disabled={busy || turns.length === 0}>
-              Clear
-            </button>
-            <button type="button" className="btn" onClick={stop} disabled={!busy}>
-              Stop
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={busy || model === undefined || draft.trim() === ""}>
-              Send
-            </button>
+          <span className="pick">
+            <label className="visually-hidden" htmlFor={`${ids}-model`}>
+              Model
+            </label>
+            <select id={`${ids}-model`} value={model ?? ""} disabled={model === undefined} onChange={(e) => setPicked(e.target.value)}>
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
           </span>
         </div>
       </form>
-    </>
+      {fresh && (
+        <ul className="examples" aria-label="Examples">
+          {EXAMPLES.map((text) => (
+            <li key={text}>
+              {/* It fills the box and does not send, because sending costs the tenant money. */}
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(text);
+                  input.current?.focus();
+                }}
+              >
+                {text}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="sub chat-hint" id={`${ids}-hint`}>
+        Tenant {tenant} pays for each answer. This conversation is not saved. Enter sends, Shift+Enter starts a line.
+      </p>
+    </div>
   );
 }
 
-export function Playground({ api }: { api: ConsoleApi }) {
+export function Chat({ api }: { api: ConsoleApi }) {
   const poll = usePoll((signal) => api.listModels(signal), MODELS_POLL_MS, "models");
   const offer = poll.data?.data;
-  // A removed right to chat ends the screen; any other failure leaves the conversation where it is.
+  // A removed right to chat ends the page; any other failure leaves the conversation where it is.
   // The status alone does not say so, because the gateway also answers 403 to a tenant that has no quota policy.
   const refused = poll.error instanceof ApiError && poll.error.code === "chat_not_permitted";
+  const talking = offer !== undefined && !refused;
   return (
-    <section aria-labelledby="playground-h" data-state={offer ? "ready" : "loading"}>
-      <PageHeader id="playground-h" title="Playground" headline="Try a model, and see what each answer took and cost.">
+    <section className="chat" aria-labelledby="chat-h" data-state={offer ? "ready" : "loading"}>
+      <div className="chat-top">
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
-      </PageHeader>
+      </div>
       <SourceBadge source={poll.data?.source} />
+      {!talking && <h1 id="chat-h">Chat</h1>}
       {poll.error && <ErrorState error={poll.error} staleSince={refused ? undefined : poll.updatedAt} onRetry={poll.refresh} />}
       {offer === undefined && poll.loading && <LoadingState label="Loading the models" tiles={0} />}
       {/* The key ends a conversation when the account moves to another tenant, so no tenant reads or pays for another's. */}
-      {offer !== undefined && !refused && <Conversation key={offer.tenant} api={api} tenant={offer.tenant} models={offer.models} />}
+      {talking && <Conversation key={offer.tenant} api={api} tenant={offer.tenant} models={offer.models} headingId="chat-h" />}
     </section>
   );
 }
