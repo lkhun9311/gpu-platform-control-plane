@@ -906,7 +906,7 @@ func (r *MLTrainingJobReconciler) deleteAttemptService(ctx context.Context, mltj
 	return err
 }
 
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;patch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list;patch
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get
 
 // attemptPods lists this attempt's Pods.

@@ -203,12 +203,14 @@ class GrpcTransportTest {
     fun aKeyReplacedOnItsOwnIsReported(output: CapturedOutput) {
         val cert = TestPki.issue()
         TestPki.write(dir, cert)
+        // Named by this test's own folder, because the reload thread of an earlier test's server can still write to the captured output.
+        val refused = "${dir.resolve("tls.crt")} was not reloaded"
         val port = start(GrpcProperties(port = 0, tls = tls())).port
         Thread.sleep(500)
-        assertThat(output.all).doesNotContain("was not reloaded")
+        assertThat(output.all).doesNotContain(refused)
         TestPki.write(dir, cert, key = TestPki.issue())
         Thread.sleep(500)
-        assertThat(output.all).contains("was not reloaded")
+        assertThat(output.all).contains(refused)
         assertThat(statusOver(trusted(port))).isEqualTo(Status.Code.UNIMPLEMENTED)
     }
 
