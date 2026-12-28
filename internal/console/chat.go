@@ -17,6 +17,7 @@ limitations under the License.
 package console
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -322,7 +323,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	_ = rc.Flush()
-	relayStream(ctx, w, rc, res.Body)
+	relayStream(ctx, w, rc, bufio.NewReader(res.Body))
 }
 
 // orCause names why this server itself ended the request, when it did, and otherwise returns f.
@@ -341,7 +342,8 @@ func orCause(ctx context.Context, f *fault) *fault {
 // The gateway ends a stream it can no longer finish with an error event, which passes through like any other.
 // When this server's own reading breaks it writes such an event itself, on an event boundary only, because after half an event it would complete that one.
 // Either way the connection is aborted, so a page that reads neither still sees no clean end.
-func relayStream(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, from io.Reader) {
+// The reader is a concrete type, so code analysis follows the gateway's reply and not every Read of the program; it still hands on each piece as it comes.
+func relayStream(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, from *bufio.Reader) {
 	buf := make([]byte, 8<<10)
 	tail := []byte("\n\n")
 	for {
