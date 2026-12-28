@@ -15,6 +15,11 @@
 KO_RUN_ID=${KO_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM}
 # KO_MARK is where a caller with one cluster keeps its marker; the run ID in the path keeps runs apart.
 KO_MARK=${KO_MARK:-${TMPDIR:-/tmp}/kind-owned-$KO_RUN_ID}
+# KO_EKS_NODE_IMAGE is the node a rehearsal of an EKS cell passes to ko_create as --image.
+# It has the minor of infra/aws/cluster's cluster_version, because a pass on kind's own default minor says nothing about
+# the one the paid run uses; hack/test/check-eks-rehearsal-node.sh holds the two together.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+KO_EKS_NODE_IMAGE=kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
 
 # ko_listed NAME: 0 when kind lists NAME, 1 when it lists clusters and not NAME, 2 when the list cannot be read.
 ko_listed() {

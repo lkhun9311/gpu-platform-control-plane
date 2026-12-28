@@ -73,7 +73,7 @@ docker build --provenance=false -t fakevllm:$TAG "$HERE/fake-vllm" >>"$LOG" 2>&1
 docker pull -q python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 >>"$LOG" 2>&1 || die "client image"
 
 log "cluster $CLUSTER"
-ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 # On a shared machine CPUSET keeps the kind nodes off CPUs another session holds.
 if [[ -n "${CPUSET:-}" ]]; then
   for node in $(kind get nodes --name "$CLUSTER"); do

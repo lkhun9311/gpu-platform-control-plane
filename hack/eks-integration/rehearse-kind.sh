@@ -67,7 +67,7 @@ mem_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
 [ "${mem_kb:-0}" -ge $((MIN_AVAIL_GIB * 1024 * 1024)) ] || die "MemAvailable $((mem_kb / 1024)) MiB, under $MIN_AVAIL_GIB GiB"
 
 log "kind cluster $CLUSTER"
-ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" >>"$LOG" 2>&1 || die "kind create"
 CREATED=1
 
 log "images from $(git rev-parse --short HEAD)"
