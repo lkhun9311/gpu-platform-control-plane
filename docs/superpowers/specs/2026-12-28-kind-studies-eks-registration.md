@@ -68,6 +68,8 @@ A cell that could not end before the session's own limit is not started.
 
 One counterexample refutes a prediction.
 A prediction holds only when every cell it speaks about has a result.
+The run fails when a cell fails or a prediction is refuted.
+Otherwise it is no result when a cell or a prediction has none, and it passes only when all four predictions hold.
 **The 120 s are a guess made before any run**, from the expectation that a volume which was unmounted cleanly moves in tens of seconds.
 The wait is 600 s because Kubernetes takes a volume away from a node that did not unmount it only after six minutes.
 Three moves show whether it works and roughly how long it takes, and they are too few for a percentile.

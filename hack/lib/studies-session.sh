@@ -283,19 +283,21 @@ EOF
   echo "a claim that names no class got a volume from $why, and a Pod wrote to it"
 }
 
-# studies_volumes_gone LABEL NS...: the namespaces are deleted, and every volume of their claims is shown to be gone.
+# studies_volumes_gone LABEL NS...: the namespaces are deleted, and every volume of their claims is shown to be gone; 1 when either stays.
 studies_volumes_gone() {
-  local label="$1" expect=expected
+  local label="$1" expect=expected left=0
   shift
   studies_note_volumes
   # A volume that a study deleted on purpose is on the study's own list and on no claim any more.
   cat "$STUDIES_DIR"/*/run/volumes.tsv >>"$STUDIES_DIR/owned.tsv" 2>/dev/null || true
   cut -f1 "$STUDIES_DIR/owned.tsv" >>"$STUDIES_DIR/volumes.txt.raw" 2>/dev/null || true
   kc delete namespace "$@" --ignore-not-found --wait=false >>"$STUDIES_DIR/clear.log" 2>&1 || true
-  e2e_wait 300 kc get namespace "$@" --ignore-not-found -o name || log "$label: its namespaces are still deleting"
+  e2e_wait 300 kc get namespace "$@" --ignore-not-found -o name || { bad "$label: a namespace it made is still there after 300 s"; left=1; }
   # A study stopped before its first claim has no volume to show, and the CSI tag scan then has to come back empty.
   grep -q '^vol-' "$STUDIES_DIR/volumes.txt.raw" 2>/dev/null || expect=not-expected
-  release_claim_volumes "$label" "$STUDIES_DIR" "$STUDIES_STARTED" "$expect" "$@"
+  # The volumes are looked at either way, because they are what costs money after the cluster.
+  release_claim_volumes "$label" "$STUDIES_DIR" "$STUDIES_STARTED" "$expect" "$@" || left=1
+  return $left
 }
 
 # studies_one ISSUE: one study within its own time, its evidence sealed, and its stack and volumes gone; 1 when the next

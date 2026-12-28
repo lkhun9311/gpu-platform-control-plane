@@ -205,7 +205,7 @@ kc() {
       for n in "$@"; do
         [[ "$n" != --* && -e "$C/ns/$n" ]] || continue
         echo "delete $n" >>"$ORDER"
-        rm -f "$C/ns/$n"
+        [[ "$n" == "${NS_STUCK:-}" ]] || rm -f "$C/ns/$n"
         for f in "$C"/vol/vol-[ab]*; do [[ -z "${STUCK:-}" && -e "$f" && "$(cat "$f")" == "$n "* ]] && rm -f "$f"; done
       done; return 0 ;;
     "get namespace "*) shift 2; for n in "$@"; do [[ ! -e "$C/ns/$n" ]] || echo "namespace/$n"; done ;;
@@ -338,6 +338,12 @@ expect "a session told to stop in the middle of a study releases its volumes fir
 run NO_KUEUE=1
 expect "a Kueue that does not clear" "$start $gone clear-kueue destroy failures 2"
 says "a Kueue that does not clear" "no study runs after 1145"
+
+# The volumes are gone and a namespace is not, which is still a stack that did not clear.
+run NS_STUCK=billing
+expect "a namespace that stays" "$start $gone delete billing destroy failures 3"
+says "a namespace that stays" "bad study 1145: a namespace it made is still there after 300 s"
+says "a namespace that stays and its volumes" "ok study 1145: volume vol-a3 "
 
 # The driver never deletes the volumes, so they outlive the cluster and the sweep has to.
 sweeps="delete-volume vol-a1 delete-volume vol-a2 delete-volume vol-a3 delete-volume vol-b0"

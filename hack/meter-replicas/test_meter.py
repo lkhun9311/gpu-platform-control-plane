@@ -565,7 +565,7 @@ class Eks(unittest.TestCase):
         self.assertIn("out of order", self.judge(c)["times_no_result"])
 
     def test_the_predictions_hold_fall_or_have_no_result(self):
-        def said(change=None, without=()):
+        def judged(change=None, without=()):
             with tempfile.TemporaryDirectory() as root:
                 for name in score.CELLS:
                     if name in without:
@@ -577,7 +577,11 @@ class Eks(unittest.TestCase):
                     d = os.path.join(root, "cells", name)
                     Cell.write(d, "clock.json", json.dumps(c.clock))
                     Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
-                return [p["is"] for p in score.score(root, "eks")["predictions"]]
+                out = score.score(root, "eks")
+                return [p["is"] for p in out["predictions"]], out["verdict"], {v["verdict"] for v in out["cells"].values()}
+
+        def said(*args, **kw):
+            return judged(*args, **kw)[0]
 
         def twice(c):
             if c.name == "move-3":
@@ -602,6 +606,26 @@ class Eks(unittest.TestCase):
         self.assertEqual(said(broken), ["holds", "holds", "holds", "refuted"])
         self.assertEqual(said(without=("move-2",)), ["no result", "no result", "no result", "holds"])
         self.assertEqual(said(slow, without=("move-2",))[1], "refuted")
+
+        def untimed(c):
+            if c.name == "move-3":
+                c.watch[3]["started"] = iso(BEGIN + 1)
+
+        # Every cell passes here, so only the predictions can keep the run from passing.
+        self.assertEqual(judged()[1:], ("PASS", {"PASS"}))
+        self.assertEqual(judged(slow)[1:], ("FAIL", {"PASS"}))
+        self.assertEqual(judged(untimed)[1:], ("NO RESULT", {"PASS"}))
+        self.assertEqual(judged(slow, without=("move-2",))[1], "FAIL")
+        self.assertEqual(judged(broken, without=("move-2",))[1], "FAIL")
+
+        def open_after_a_move(c):
+            if c.name == "move-3":
+                c.last["invoice"] |= {"status": "OPEN", "final": False}
+
+        # A failed move that refutes no prediction stays a failure beside a cell that has no result.
+        got = judged(open_after_a_move, without=("move-2",))
+        self.assertNotIn("refuted", got[0])
+        self.assertEqual(got[1], "FAIL")
 
 
 class Readers(unittest.TestCase):

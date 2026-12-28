@@ -410,6 +410,12 @@ def score(root, target="kind"):
     out = {"verdict": "FAIL" if "FAIL" in got else "NO RESULT" if "NO RESULT" in got else "PASS", "cells": verdicts}
     if target == "eks":
         out["predictions"] = predictions(verdicts)
+        # Every cell can pass while a move was too slow or could not be timed, and the run then did not show what it was registered for.
+        said = {p["is"] for p in out["predictions"]}
+        if "refuted" in said:
+            out["verdict"] = "FAIL"
+        elif "no result" in said and out["verdict"] == "PASS":
+            out["verdict"] = "NO RESULT"
     return out
 
 
