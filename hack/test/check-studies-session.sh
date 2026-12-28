@@ -250,6 +250,7 @@ case "${NODE_CASE:-}" in zones) NODES="$(node n1 a) $(node n2 b)" ;; one) NODES=
 block
 echo destroy >>"$ORDER"
 [[ -z "${LOSE_RECORD:-}" ]] || rm -f "$STUDIES_DIR/owned.tsv"
+[[ -z "${OTHER_PV:-}" ]] || sed -i "s/pv-a2/pv-x/" "$C/vol/vol-a2"
 [[ -z "${LOSE_ID:-}" ]] || rm -f "$STUDIES_DIR/cluster-id"
 for f in "$C"/vol/*; do sed -i s/in-use/available/ "$f"; done
 studies_sweep || true
@@ -369,6 +370,8 @@ survives "a volume of a cluster with the same name that this one never held" vol
 want_deleted "and the session's own are still deleted beside it" 4
 run STUCK=1 VOLUME_TAG=other
 survives "a recorded volume without the tag that the driver writes" vol-a1 vol-a2 vol-a3 vol-b0
+run STUCK=1 OTHER_PV=1
+survives "a recorded volume that carries another PersistentVolume's name" vol-a2
 run STUCK=1 VOLUME_TAG=none DRIVER_ID=
 expect "a driver that writes no tag of its cluster" "$start $gone destroy $sweeps failures 3"
 run STUCK=1 LOSE_RECORD=1
