@@ -58,7 +58,8 @@ Can usage from every gateway replica reach one correct invoice while replicas ar
 | Written to the spool less than `--usage-spool-fsync-interval` before a node or power loss | The page cache went with the node. A killed process alone loses nothing it had written. | Held: the exit was unclean. |
 | Refused before it reached a replica, or sent to one that was already gone | No gateway saw it. | Nothing: it was not served. |
 | Served by a gateway without a ledger | It was never recorded. | **Nothing.** Only the start-up line says so, so a leftover Deployment has to be deleted when this profile is applied. |
-| Served by a replica that is more than four names above the last one known | Its name is never asked for. | **Nothing**, until the count is raised. |
+| Served by a Pod behind the replicas' Service that has no replica's name | Its ledger cannot be told from another's. | Held: no source is read until the Pod is gone or its name is found, up to 100 names above the last one known. |
+| Served by a replica that started during a pass, before the next pass meets it | The pass had already listed the replicas. | Held from the next pass on. An invoice that closes in between, for a window that ends in the same moment, misses it. |
 
 The gap says which replica and which span, and not how many requests or whose, so every tenant's invoice for the window is
 held and an administrator decides for each.

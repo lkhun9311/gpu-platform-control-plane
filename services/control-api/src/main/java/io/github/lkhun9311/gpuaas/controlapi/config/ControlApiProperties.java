@@ -114,17 +114,25 @@ public record ControlApiProperties(
     public record ReplicatedSource(@NotBlank String name, @Min(1) int replicas, @NotBlank String url, @NotBlank String tokenFile) {
 
         private static final String REPLICA = "{replica}";
+        /** The replica's name is the first label, so that the rest is the Service whose addresses are all replicas. */
+        private static final String REPLICA_LABEL = "://" + REPLICA + ".";
 
         public ReplicatedSource {
             // Without it every replica would be read at one address, and a Service there answers with any one's ledger.
-            if (url != null && !url.contains(REPLICA)) {
-                throw new IllegalArgumentException("control-api.usage.replicated-sources url " + url + " has no " + REPLICA);
+            if (url != null && !url.contains(REPLICA_LABEL)) {
+                throw new IllegalArgumentException(
+                        "control-api.usage.replicated-sources url " + url + " has no host of the form " + REPLICA + ".service");
             }
         }
 
         public Source replica(int ordinal) {
             String pod = name + "-" + ordinal;
             return new Source(pod, url == null ? null : url.replace(REPLICA, pod), tokenFile);
+        }
+
+        /** The Service in front of every replica, only to be asked for its addresses. */
+        public String service() {
+            return url.replace(REPLICA_LABEL, "://");
         }
 
         /** The replica whose source is called source, or empty when that is not a name this StatefulSet gives. */

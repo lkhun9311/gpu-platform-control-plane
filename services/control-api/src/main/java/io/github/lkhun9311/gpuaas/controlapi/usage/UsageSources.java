@@ -5,6 +5,7 @@ import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties.Source;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReplicaNames;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,8 +33,11 @@ public class UsageSources {
     /**
      * How many names past the last replica found are asked for.
      * It is more than one because a replica that waits for a node has no name yet while one above it may be serving.
+     * The Service's addresses say when that was not enough.
      */
     static final int NAMES_AHEAD = 4;
+    /** How many names past the last replica found are asked for while the Service has an address nobody has named. */
+    static final int NAMES_AT_MOST = 100;
 
     private final ControlApiProperties.Usage usage;
     private final SourceRegistry registry;
@@ -71,15 +75,11 @@ public class UsageSources {
     /** What one pass reads, with every replica found recorded before any is read. */
     public synchronized List<Source> toPull() {
         Map<String, Source> found = new LinkedHashMap<>();
+        List<String> unnamed = new ArrayList<>();
         usage.sources().forEach(s -> found.put(s.name(), s));
         for (ControlApiProperties.ReplicatedSource group : usage.replicatedSources()) {
-            int last = group.replicas() - 1;
-            for (int i = group.replicas(); i <= last + NAMES_AHEAD; i++) {
-                Source s = group.replica(i);
-                if (!found.containsKey(s.name()) && replicas.exists(s.url())) {
-                    found.put(s.name(), s);
-                    last = i;
-                }
+            if (!find(group, found)) {
+                unnamed.add(group.name());
             }
         }
         // All of them first: a pass that moved the other replicas' marks before it recorded a new one would vouch for a
@@ -92,7 +92,38 @@ public class UsageSources {
             }
         }
         report(left);
+        // Reading the others would move their marks past rows that only the unnamed replica has.
+        if (!unnamed.isEmpty()) {
+            throw new IllegalStateException("the Service of " + unnamed + " has a Pod that is none of its replicas found, so no "
+                    + "usage is read and every invoice waits");
+        }
         return List.copyOf(found.values());
+    }
+
+    /** Puts every replica of group that has an address into found; false when the Service has an address of none of them. */
+    private boolean find(ControlApiProperties.ReplicatedSource group, Map<String, Source> found) {
+        Set<String> named = new HashSet<>();
+        int last = group.replicas() - 1;
+        int i = 0;
+        for (; i <= last + NAMES_AHEAD; i++) {
+            last = look(group.replica(i), i, last, named, found);
+        }
+        // Asked after the names, so a replica that starts in between is an address without a name and not the reverse.
+        Set<String> all = replicas.addresses(group.service());
+        for (; i <= last + NAMES_AT_MOST && !named.containsAll(all); i++) {
+            last = look(group.replica(i), i, last, named, found);
+        }
+        return named.containsAll(all) && (named.isEmpty() || !all.isEmpty());
+    }
+
+    private int look(Source s, int ordinal, int last, Set<String> named, Map<String, Source> found) {
+        Set<String> at = replicas.addresses(s.url());
+        if (at.isEmpty()) {
+            return last;
+        }
+        named.addAll(at);
+        found.putIfAbsent(s.name(), s);
+        return Math.max(last, ordinal);
     }
 
     /** The source called name, when it is one that is read. */
@@ -103,7 +134,7 @@ public class UsageSources {
 
     /** Whether a replica of this name has an address now; a source with a fixed address is never known to. */
     public boolean stillExists(String name) {
-        return replica(name).filter(s -> replicas.exists(s.url())).isPresent();
+        return replica(name).filter(s -> !replicas.addresses(s.url()).isEmpty()).isPresent();
     }
 
     private List<String> unretired() {

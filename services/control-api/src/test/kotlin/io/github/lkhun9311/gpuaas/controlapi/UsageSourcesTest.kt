@@ -103,13 +103,20 @@ class UsageSourcesTest : PostgresTest() {
 
     private fun ordinal(url: String) = Regex("$gw-(\\d+)").find(url)!!.groupValues[1].toInt()
 
+    /** Pods the Service selects that are no replica, such as what is left of the Deployment before the StatefulSet. */
+    private val strangers = mutableSetOf<String>()
+
+    /** The cluster's DNS: a name for each running replica, and all of them behind the Service. */
+    private fun addresses(url: String): Set<String> =
+        if (gw in url) setOf(ordinal(url)).filter { it in running }.map { "pod-$it" }.toSet() else running.keys.map { "pod-$it" }.toSet() + strangers
+
     /** The service as it is after a start with this many replicas configured. */
     private inner class Api(replicas: Int) {
         val props = ControlApiProperties(
             listOf(), ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
             ControlApiProperties.Usage(listOf(), listOf(ReplicatedSource(gw, replicas, "http://{replica}.invalid:8081", "/unused")), Duration.ofHours(1), 100),
         )
-        val sources = UsageSources(props, registry) { ordinal(it) in running }
+        val sources = UsageSources(props, registry, ::addresses)
         val client: GatewayUsageClient = object : GatewayUsageClient(json, ObservationRegistry.NOOP) {
             override fun page(source: Source, after: Long, limit: Int): GatewayLedger.Page {
                 val at = running[ordinal(source.url())] ?: error("${source.name()} has no address")
@@ -226,6 +233,49 @@ class UsageSourcesTest : PostgresTest() {
         api.puller.pullAll()
         assertThat(api.usage.usage(tenant, from, hour(2)).totals().requests()).isEqualTo(3)
         assertThat(api.held()).containsExactly("$gw-0", "$gw-1", "$gw-3")
+    }
+
+    /** Mutation that turns this red: stop at the names that are always asked for. */
+    @Test
+    fun `a replica far above the others is found because the service has its address`() {
+        start(0, 12)
+        val api = Api(1)
+        running.values.forEach { it.add(tenant, 1, 1, hour(1)) }
+        clock(hour(2))
+        api.puller.pullAll()
+        assertThat(api.held()).containsExactly("$gw-0", "$gw-12")
+        assertThat(api.usage.usage(tenant, from, hour(2)).totals().requests()).isEqualTo(2)
+    }
+
+    /** Mutation that turns this red: read the replicas that were found although the Service has a Pod that is none of them. */
+    @Test
+    fun `no invoice moves on while a pod behind the service has no name`() {
+        start(0)
+        val api = Api(1)
+        api.puller.pullAll()
+        val before = api.through(from, hour(4))
+        strangers += "pod-of-the-old-deployment"
+        clock(hour(5))
+        assertThatThrownBy { api.puller.pullAll() }.isInstanceOf(IllegalStateException::class.java).hasMessageContaining(gw)
+        assertThatThrownBy { api.usage.pull("$gw-0") }.isInstanceOf(IllegalStateException::class.java)
+        assertThat(api.through(from, hour(4))).isEqualTo(before)
+
+        strangers.clear()
+        api.puller.pullAll()
+        assertThat(api.through(from, hour(4))).isEqualTo(hour(5))
+    }
+
+    /** Mutation that turns this red: read the source asked for without looking for new replicas. */
+    @Test
+    fun `reading one source by hand records a new replica first`() {
+        start(0)
+        val api = Api(1)
+        api.puller.pullAll()
+        start(1)
+        clock(hour(5))
+        api.usage.pull("$gw-0")
+        assertThat(api.held()).containsExactly("$gw-0", "$gw-1")
+        assertThat(api.through(from, hour(4))).describedAs("the new replica was never read").isNull()
     }
 
     /** Mutation that turns this red: meet each source as it is read rather than all of them before the first read. */

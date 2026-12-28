@@ -4,6 +4,9 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReplicaNames;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,12 +17,12 @@ import org.springframework.stereotype.Component;
 class DnsReplicaNames implements ReplicaNames {
 
     @Override
-    public boolean exists(String url) {
+    public Set<String> addresses(String url) {
         try {
-            InetAddress.getByName(URI.create(url).getHost());
-            return true;
+            return Arrays.stream(InetAddress.getAllByName(URI.create(url).getHost())).map(InetAddress::getHostAddress)
+                    .collect(Collectors.toUnmodifiableSet());
         } catch (UnknownHostException e) {
-            return false;
+            return Set.of();
         }
     }
 }

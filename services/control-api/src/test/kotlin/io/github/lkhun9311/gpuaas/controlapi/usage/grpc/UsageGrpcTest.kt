@@ -396,7 +396,7 @@ class UsageGrpcTest : PostgresTest() {
             ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
             ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, listOf(), Duration.ofHours(1), 100),
         )
-        return UsageService(tenants, ledger, puller, gatewayClient, UsageSources(p, registry) { false }, reader, marks, settlements)
+        return UsageService(tenants, ledger, puller, gatewayClient, UsageSources(p, registry) { setOf() }, reader, marks, settlements)
     }
 
     private fun streamOf(t: String) = streamUsageRecordsRequest {
