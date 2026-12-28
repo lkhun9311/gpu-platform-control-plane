@@ -143,6 +143,32 @@ def attack_results(records):
     return {**base, **attacks_check.score_attacks(records, "@restored")}
 
 
+# What a removal can be registered to show, and whether that means the attempt got through.
+REMOVAL_LETS_THROUGH = {"served": True, "reached": True, "accepted": True, "kueue-admitted": True,
+                        "blocked": False, "http-refused": False, "kueue-refused": False}
+
+
+def removal_result(rid, records):
+    """(state, why) for an attempt sent while a protection was away, judged by what the removal has to show.
+
+    A refusal for another reason, such as a model nobody serves, would otherwise read as a boundary that held.
+    """
+    rec = records[rid]
+    kind, arg, _ = attacks_check.REMOVALS[rid]
+    shown, why = attacks_check.judge(kind, arg, rec)
+    through = REMOVAL_LETS_THROUGH[kind]
+    if not shown:
+        # A removal that should change nothing and let the attempt through is a finding, not missing evidence.
+        if not through and got_through(attacks_check.CHECKS[rid.split("@", 1)[0]][0], rec):
+            return "not refused", why
+        return NO_RESULT, f"the removal did not show what it is for: {why}"
+    if rid in attacks_check.CONVERGENCE:
+        held = attacks_check.convergence(rid, records, False)
+        if held is None or not held[0]:
+            return NO_RESULT, held[1] if held else "the removal was not shown in force"
+    return ("not refused" if through else "refused"), why
+
+
 def refused(rid, suite, records, results):
     """(state, why) for one record."""
     if rid not in records:
@@ -159,12 +185,7 @@ def refused(rid, suite, records, results):
         if not passed and attacks_check.judge(kind, arg, rec)[0]:
             return NO_RESULT, why
         return refusal(kind, passed, why, rec)
-    passed, why = attacks_check.judge(kind, arg, rec)
-    if passed and rid in attacks_check.CONVERGENCE:
-        held = attacks_check.convergence(rid, records, False)
-        if held is None or not held[0]:
-            return NO_RESULT, held[1] if held else "the removal was not shown in force"
-    return refusal(kind, passed, why, rec)
+    return removal_result(rid, records)
 
 
 def variant_accepted(attempt, rec):

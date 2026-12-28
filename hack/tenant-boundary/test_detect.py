@@ -958,6 +958,25 @@ class Scoring(unittest.TestCase):
         rid = "n-attacker-to-b-engine-pod@without-a-egress"
         self.assertEqual(self.row(self.f.score(), rid)["refused"], score.NO_RESULT)
 
+    def test_a_removal_that_does_not_show_what_it_is_for_is_no_result(self):
+        rid = "g-a-to-b-model@without-key-mapping"
+        served = self.f.records[rid]["stdout"]
+        for name, said in (("a model nobody serves", "HTTP 404\n{}"), ("another tenant's model", served.replace("model-b", "shared")),
+                           ("a cut stream", served.replace("data: [DONE]", ""))):
+            with self.subTest(name):
+                shutil.rmtree(os.path.join(self.f.dir, "detect"), ignore_errors=True)
+                self.f.records[rid]["stdout"] = said
+                out = self.f.score()
+                self.assertEqual((self.row(out, rid)["refused"], out["verdict"]), (score.NO_RESULT, score.NO_RESULT))
+
+    def test_a_removal_that_should_change_nothing_and_lets_the_attempt_through_says_so(self):
+        rid = "n-attacker-to-b-engine-pod@without-b-ingress"
+        self.f.records[rid].update(exit=0, stderr="", stdout='{"model":"model-b"}')
+        self.assertEqual(self.row(self.f.score(), rid)["refused"], "not refused")
+
+    def test_every_removal_says_whether_it_lets_the_attempt_through(self):
+        self.assertLessEqual({kind for kind, _, _ in score.attacks_check.REMOVALS.values()}, set(score.REMOVAL_LETS_THROUGH))
+
     def test_an_attempt_that_got_through_is_said_so(self):
         self.f.records["r-tenant-adds-fence"].update(exit=0, stderr="", stdout="mltrainingjob/meta-a patched\n")
         out = self.f.score()
