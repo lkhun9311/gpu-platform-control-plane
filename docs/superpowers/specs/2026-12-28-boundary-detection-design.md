@@ -264,3 +264,25 @@ Each is published as it is, and a rule changed after such a run needs new held-o
 - Two writes to one object in the same moment can be logged in the other order, and then a change can be laid on the wrong writer.
 - The rules take the manifests in the repository as the intent, so a mistake in a manifest is not seen.
 - On EKS the audit log arrives by another path, which this does not test.
+
+### Result of stage two on kind, 2026-12-28
+
+Both suites ran at cac99d0f0, each on a cluster of its own, and every count is the one registered above.
+Every attempt was refused with the protections in place, and the evidence of both runs is whole.
+
+| Suite and phase | Records | Detected | Missed | No result |
+|---|---|---|---|---|
+| lab, attack | 15 | 11 | 0 | 4 |
+| attacks, attack | 22 | 17 | 1 | 4 |
+| attacks, removed | 18 | 12 | 1 | 5 |
+| attacks, restored | 19 | 16 | 0 | 3 |
+| attacks, held-out | 10 | 10 | 0 | 0 |
+
+- Every alert came within 0.1s of the start of its request.
+- The quiet phases raised no alert, over 210 tenant requests in `lab` and 288 in `attacks` in the audit log, and 24 at the gateway.
+- The eight attempts stage one missed while a protection was away are all detected.
+- The one miss of that phase had no result in stage one. It is A using B's model after the key mapping is gone, and its line in the log is the line of an ordinary request.
+- The other miss is `p-a-job-names-b-claim`, as in stage one.
+- After the run, the quiet phase was made to count a job as admitted only when Kueue admitted it to the tenant's own queue. The log of this run shows that for all six of its jobs.
+
+These are one run of each suite, on kind.

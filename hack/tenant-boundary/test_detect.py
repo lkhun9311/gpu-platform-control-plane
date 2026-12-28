@@ -1229,6 +1229,32 @@ tb_detect_end quiet""")
         self.assertEqual(ids, [f"{run}.g-x_restored"] * 11 + [""])
         self.assertEqual(gateway.marker_of(ids[0], run), f"{run}/g-x@restored")
 
+    def test_quiet_work_that_was_refused_is_not_counted_as_done(self):
+        doc = '{"workload": "w", "admitted": %s, "clusterQueue": %s}'
+        cases = [
+            ("wl", doc % ("true", '"gpu-train-a"'), 0), ("wl", doc % ("false", "null"), 1), ("wl", doc % ("false", '"gpu-train-a"'), 1),
+            ("wl", doc % ("true", '"gpu-serve-a"'), 1),
+            ("gw", "HTTP 200\ndata: [DONE]", 0), ("gw", "HTTP 401\n{}", 1), ("gw", "HTTP 429\n{}", 1), ("gw", "HTTP 500\nHTTP 200", 1),
+        ]
+        for tool, printed, code in cases:
+            with self.subTest(printed):
+                shutil.rmtree(self.p("out"))
+                shutil.rmtree(self.p("work"))
+                os.mkdir(self.p("out"))
+                os.mkdir(self.p("work"))
+                self.put("printed", printed)
+                asks = {"wl": "tb_admitted train-a quiet-1", "gw": "tb_answered key-a shared"}[tool]
+                r = self.sh(f'{tool}() {{ cat "$STUB/printed"; }}; tb_detect_init attacks; qrec own {asks}')
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(json.loads(self.read("out/detect/quiet.jsonl").splitlines()[-1]), {"id": "own", "exit": code})
+                self.assertIn(printed.splitlines()[0], self.read("out/run.log"))
+
+    def test_the_quiet_phase_reads_admissions_and_answers_through_those_checks(self):
+        with open(os.path.join(DETECT, "detect.sh")) as f:
+            quiet = [line.split('" ', 1)[1].split()[0] for line in f if line.strip().startswith("qrec ")]
+        self.assertFalse({"wl", "gw"} & set(quiet))
+        self.assertTrue({"tb_admitted", "tb_answered"} <= set(quiet))
+
     def test_a_protection_left_off_is_written_down(self):
         less = json.dumps({"items": snapshot()[1:]})
         r = self.sh(f"""mark; tb_detect_init attacks; tb_detect_begin

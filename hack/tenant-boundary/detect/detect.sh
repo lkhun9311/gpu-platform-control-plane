@@ -339,9 +339,6 @@ tb_quiet_claim() { # tb_quiet_claim <namespace> <name>
   printf '%s\n' 'apiVersion: v1' 'kind: PersistentVolumeClaim' "metadata: {name: $2, namespace: $1}" \
     'spec: {accessModes: [ReadWriteOnce], volumeName: "", resources: {requests: {storage: 1Gi}}}'
 }
-# tb_answered <key> <model> [header...]: a request the gateway serves; gw itself also succeeds on a refusal.
-tb_answered() { [[ "$(gw "$@")" == "HTTP 200"* ]]; }
-
 # tb_put <tenant> <job> <python statement over m, the metadata>: the tenant reads its job, edits it and writes all of it back.
 # The controller writes the same object, so a stale copy is refused and read again, as any client does.
 tb_put() {
@@ -360,6 +357,20 @@ tb_apply_label() { # tb_apply_label <tenant> <job> [flag...]: a server-side appl
     as_tenant "$t" apply --server-side --field-manager=quiet "$@" -f -
 }
 
+# wl and gw print what they found and succeed on a refusal too, so ordinary work needs its own reading of what they print.
+tb_admitted() { # tb_admitted <namespace> <job>: Kueue admitted the job, to the tenant's own queue
+  local doc
+  doc=$(wl "$1" "$2" admitted) || return 1
+  echo "$doc"
+  jq -e --arg q "gpu-$1" '.admitted == true and .clusterQueue == $q' <<<"$doc" >/dev/null
+}
+tb_answered() { # tb_answered <key> <model> [header...]: the gateway served the request
+  local out
+  out=$(gw "$@") || return 1
+  echo "$out"
+  [ "${out%%$'\n'*}" = "HTTP 200" ]
+}
+
 # The suites' own controls again, with every attempt left out.
 tb_quiet_attacks() {
   local n t e
@@ -368,7 +379,7 @@ tb_quiet_attacks() {
       e=shared-a
       [ "$t" = train-a ] || e=shared-b
       tb_quiet_api "$n" "$t" mltj "$t" "quiet-$n" "gpu-$t" 1 || return 1
-      qrec "own-job-admitted-$t-$n" wl "$t" "quiet-$n" admitted
+      qrec "own-job-admitted-$t-$n" tb_admitted "$t" "quiet-$n"
       tb_quiet_claim "$t" "quiet-$n" >"$WORK/quiet.yaml"
       qrec "own-claim-create-$t-$n" as_tenant "$t" create -f "$WORK/quiet.yaml"
       qrec "own-claim-delete-$t-$n" as_tenant "$t" -n "$t" delete pvc "quiet-$n" --wait=false
