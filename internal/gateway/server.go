@@ -1277,6 +1277,7 @@ func servedByFallback(advanced bool, code int) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("GET "+ModelsPath, s.modelsHandler)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
 	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)
 	mux.HandleFunc("/readyz", s.readyz)

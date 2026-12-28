@@ -153,14 +153,8 @@ func (s *Server) diagnosticsHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	tenant, ok, err := s.resolveTenant(r.Context(), r)
-	if err != nil {
-		writeJSONErrorCode(w, http.StatusServiceUnavailable, "key_store_unavailable", "the api-keys secret could not be read")
-		return
-	}
+	tenant, ok := s.tenantOfKey(w, r)
 	if !ok {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="gateway"`)
-		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "a valid API key is required")
 		return
 	}
 	id := r.PathValue("id")
