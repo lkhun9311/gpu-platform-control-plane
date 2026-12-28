@@ -102,9 +102,9 @@ keep() {
   mkdir -p "$d"
   bpsql "SELECT coalesce((SELECT row_to_json(i) FROM invoices i WHERE $W), 'null')" >"$d/invoice.json" 2>>"$LOG" || log "could not read the invoice"
   bpsql "SELECT coalesce(json_agg(l ORDER BY entry_id), '[]') FROM invoice_lines l WHERE $W" >"$d/lines.json" 2>>"$LOG" || log "could not read the lines"
-  # Every invoice of the tenant that has a line of this window's rows, so a row on two invoices shows.
-  bpsql "SELECT coalesce(json_agg(l), '[]') FROM (SELECT entry_id, window_from, window_to FROM invoice_lines WHERE tenant_id = '$TENANT'
-    AND ended_at >= TIMESTAMPTZ '$FROM' AND ended_at < TIMESTAMPTZ '$TO') l" >"$d/all-lines.json" 2>>"$LOG" || log "could not read every line"
+  # Every line of the tenant whatever its time, so a row that a second invoice bills under another time shows.
+  # The scorer takes those of this cell's rows.
+  bpsql "SELECT coalesce(json_agg(l), '[]') FROM (SELECT entry_id, window_from, window_to FROM invoice_lines WHERE tenant_id = '$TENANT') l" >"$d/all-lines.json" 2>>"$LOG" || log "could not read every line"
   cpsql "SELECT coalesce(json_agg(u ORDER BY ended_at), '[]') FROM (SELECT source, entry_id, request_id, outcome, accuracy, input_tokens, output_tokens,
     ended_at FROM usage_ledger WHERE tenant_id = '$TENANT' AND ended_at >= TIMESTAMPTZ '$FROM' AND ended_at < TIMESTAMPTZ '$TO') u" >"$d/copy.json" 2>>"$LOG" ||
     log "could not read the control API's copy"
@@ -159,6 +159,14 @@ other_node_ready() {
   jq -r --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
     any(.status.conditions[]; .type == "Ready" and .status == "True"))' <<<"$nodes" 2>>"$LOG"
 }
+# pod_has_no_room POD: prints whether the scheduler left POD waiting because a node lacks what it asks for, and fails when that could not be read.
+# A Pod that waits for its volume is not that case, because then the move itself is what failed.
+pod_has_no_room() {
+  local pod
+  pod=$(k -n "$NS" get pod "$1" --ignore-not-found -o json 2>>"$LOG") || return 1
+  [ -n "$pod" ] || { echo false; return; }
+  jq -r '[.status.conditions[]? | select(.type == "PodScheduled" and .status == "False") | .message // ""] | any(test("Insufficient |Too many pods"))' <<<"$pod" 2>>"$LOG"
+}
 # The closed node is written down before it is closed, so whatever ends the cell the runner can open it again.
 reopen_node() {
   [ -s "$OUT/closed-node" ] || return 0
@@ -166,7 +174,7 @@ reopen_node() {
 }
 # fault_move is `replace` with the replica's own node closed, so the new Pod and its volume have to go to the other one.
 fault_move() {
-  local node uid look other end
+  local node uid look other full end
   fact target '"gateway-1"'
   node=$(node_of gateway-1) && [ -n "$node" ] || return 1
   printf '%s\n' "$node" >"$OUT/closed-node"
@@ -198,6 +206,7 @@ fault_move() {
     if [ "$look" = no ]; then
       fact waited_s "$MOVE_WAIT_S"
       other=$(other_node_ready "$node") && fact other_ready "$other"
+      full=$(pod_has_no_room gateway-1) && fact no_room "$full"
       fact returned false
     fi
     k -n "$NS" describe pod gateway-1 >"$CD/not-back.txt" 2>&1
@@ -374,8 +383,12 @@ bounded_cell() {
   reopen_node || log "could not open $(cat "$OUT/closed-node") again"
   [ "$TARGET" = kind ] || note_volumes
   # Sealed at once, so a later cell or a stop cannot change what this one left without it showing.
-  sums=$(cd "$OUT/cells/$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) || log "could not seal $name"
-  printf '%s\n' "$sums" >"$OUT/cells/$name/SHA256SUMS"
+  # A cell without its whole seal has not ended well, or what it left could change unseen.
+  if ! sums=$(set -o pipefail; cd "$OUT/cells/$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) ||
+    ! printf '%s\n' "$sums" >"$OUT/cells/$name/SHA256SUMS"; then
+    log "could not seal $name"
+    [ "$rc" != 0 ] || rc=unsealed
+  fi
   printf '%s\t%s\t%s\t%s\n' "$name" "$began" "$(date +%s)" "$rc" >>"$OUT/cells.tsv"
   [ "$rc" = 0 ]
 }

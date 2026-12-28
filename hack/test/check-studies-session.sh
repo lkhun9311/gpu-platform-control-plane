@@ -86,6 +86,7 @@ session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with a higher cost cap" "is not a lower one" STUDIES_COST_CAP=3.5
 session "with a cap the deadlines exceed" "above the cap of" STUDIES_COST_CAP=1
 session "with a TTL that costs more than the cap" "above the cap of" TTL_MINUTES=600
+session "with a TTL that costs a fraction of a cent more than the cap" "above the cap of" TTL_MINUTES=297 STUDIES_COST_CAP=2.50
 for v in CELLS=kill METER_CELLS=kill METER_LIMITS=x AFTER_SETUP=x; do
   session "with the rehearsal's ${v%%=*}" "refuses ${v%%=*}: it belongs to the kind rehearsal" "$v"
 done
@@ -397,7 +398,7 @@ if [[ -n "$sweep" && "$sweep" -lt "$census" ]]; then ok "the volumes are swept b
 
 # --- 4. a move of one replica, and a cell that ends at its limit ---------------------------------------------------------
 {
-  for f in until_true fact node_of moved_look other_node_ready reopen_node fault_move cell_kill note_volumes one_cell bounded_cell; do
+  for f in until_true fact node_of moved_look other_node_ready pod_has_no_room reopen_node fault_move cell_kill note_volumes one_cell bounded_cell; do
     if [[ "$f" == fact ]]; then file=hack/billing-e2e-kind.sh; else file=hack/meter-replicas/cells.sh; fi
     awk -v f="$f() {" 'index($0, f) == 1 { on = 1 } on { print } on && ($0 == "}" || /}$/ && index($0, f) == 1) { exit }' "$file"
   done
@@ -426,6 +427,8 @@ k() {
     *"get pod gateway-1 -o jsonpath"*) echo n1 ;;
     cordon* | uncordon*) echo "$*" >>"$ORDER" ;;
     *"delete pod"*) echo delete >>"$ORDER"; touch "$OUT/deleted" ;;
+    *"get pod gateway-1 --ignore-not-found -o json"*) [[ -z "${NO_POD:-}" ]] || return 1
+      [[ -z "${WAITS:-}" ]] || echo "{\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
     "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
       echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"},\"spec\":{\"unschedulable\":true},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}},{\"metadata\":{\"name\":\"n2\"},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"${OTHER:-True}\"}]}}]}" ;;
     "get pv -o json") echo "{\"items\":[{\"metadata\":{\"name\":\"pv-1\"},\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
@@ -445,6 +448,14 @@ want "a replica that does not come back leaves its node open again" "$cells $(or
 want "and says how long was waited and that the other node could take it" "$(fault '[.returned, .waited_s, .other_ready]')" '[false,2,true]'
 cells "$move" LOST=1 OTHER=False
 want "or that no other node could" "$(fault .other_ready)" false
+cells "$move" LOST=1
+want "a Pod that is not there is not one without room" "$(fault .no_room)" false
+cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 Insufficient cpu, 1 node(s) were unschedulable."
+want "a replica that finds no room on the other node says so" "$(fault .no_room)" true
+cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 node(s) had volume node affinity conflict."
+want "one that waits for its volume does not" "$(fault .no_room)" false
+cells "$move" LOST=1 NO_POD=1
+want "and one that could not be read says neither" "$(fault .no_room)" null
 cells "$move" FIRST=false
 want "a replica that came back while another one is missing is not one that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 cells "$move" UNREAD=1
@@ -467,6 +478,10 @@ if (cd "$work/m/cells/move-1" && sha256sum --quiet -c SHA256SUMS && grep -q ' ./
 else
   bad "a cell at its limit did not keep what it had: $(cat "$work/m/cells.tsv")"
 fi
+cells 'sort() { return 1; }; one_cell() { :; }; bounded_cell move-1'
+want "a cell whose files could not be sealed has not ended well" "$cells $(cut -f4 "$work/m/cells.tsv")" "1 unsealed"
+cells 'one_cell() { mkdir "$CD/SHA256SUMS"; }; bounded_cell move-1'
+want "nor has one whose seal could not be written" "$cells $(cut -f4 "$work/m/cells.tsv")" "1 unsealed"
 cells 'one_cell() { echo ran >>"$ORDER"; }; bounded_cell move-1' DEADLINE=$(($(date +%s) + 10))
 want "a cell that cannot end in time is not started" "$cells $(order)" "1 "
 cells 'one_cell() { echo ran >>"$ORDER"; }; bounded_cell move-1' DEADLINE=$(($(date +%s) + 60))
@@ -487,7 +502,7 @@ runner "the runner refuses a tree that is no commit" "uncommitted changes"
 git -C "$work/repo" checkout -q -- hack
 
 # --- 5. what the owner approves: the registered time and the bounded cost ----------------------------------------------
-got="$least $(studies_cost $((least + KILL_DESTROY_MINUTES)))"
+got="$least $(printf '%.2f' "$(studies_cost $((least + KILL_DESTROY_MINUTES)))")"
 if [[ "$got" == "296 2.50" ]]; then
   ok "the least time and the bounded cost are the registered ones"
 else

@@ -504,7 +504,7 @@ class Eks(unittest.TestCase):
     def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
         c = on_eks("move-1")
         before = c.fault["before"]
-        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "returned": False, "waited_s": 600, "other_ready": True}
+        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "returned": False, "waited_s": 600, "other_ready": True, "no_room": False}
         got = self.judge(c)
         self.assertEqual((got["verdict"], got["came_back"]), ("FAIL", False))
         self.assertIn("within 600 s", got["why"][0])
@@ -512,6 +512,13 @@ class Eks(unittest.TestCase):
             c.fault["other_ready"] = unready
             self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
         c.fault["other_ready"] = True
+        for change in ({"no_room": True}, {"no_room": None}, {"waited_s": 599}, {"waited_s": None}):
+            was = dict(c.fault)
+            c.fault |= change
+            got = self.judge(c)
+            self.assertEqual(got["verdict"], "NO RESULT", change)
+            self.assertNotIn("came_back", got)
+            c.fault = was
         # A replica that was never read, or was read on another node, was not shown to have been sent away from this one.
         for state in (None, [r for r in before if r["name"] != "gateway-1"], [r | {"node": "n2"} for r in before]):
             c.fault["before"] = state
@@ -626,6 +633,10 @@ class Eks(unittest.TestCase):
             if c.name == "move-3":
                 c.last["lines"].pop()
 
+        def beside_another_cell(c):
+            # The tenant's other windows are read too, and what is wrong in them is judged in their own cells.
+            c.last["all-lines"] += [{"entry_id": "other-cell", "window_from": iso(T0 - 500)}, {"entry_id": "other-cell", "window_from": iso(T0 - 900)}]
+
         def copied_twice(c):
             # Two rows of one request, of which one is billed.
             if c.name == "move-3":
@@ -660,6 +671,7 @@ class Eks(unittest.TestCase):
         self.assertEqual(said(slow_and_volume_unseen), ["holds", "refuted", "holds", "holds"])
         for change in (other_count, in_another_window, copied_twice, on_one_invoice_twice, billed_and_not_copied):
             self.assertEqual(judged(change)[:2], (["holds"] * 4, "FAIL"), change.__name__)
+        self.assertEqual(judged(beside_another_cell), judged())
         self.assertEqual(said(unbilled), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(twice), ["holds", "holds", "refuted", "holds"])
         self.assertEqual(said(on_two_invoices_as_two_rows), ["holds", "holds", "refuted", "holds"])

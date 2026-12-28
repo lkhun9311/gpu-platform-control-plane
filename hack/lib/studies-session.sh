@@ -78,9 +78,9 @@ studies_settings() {
   STUDIES_MIN_TTL=$(((STUDIES_BASE_S + STUDIES_RUN_S + 59) / 60))
 }
 
-# studies_cost MINUTES: the dollars of a session whose cluster stands for so long.
+# studies_cost MINUTES: the dollars of a session whose cluster stands for so long, not rounded, because a cap is compared with it.
 studies_cost() {
-  awk -v m="$1" -v h="$STUDIES_CLUSTER_HOUR" -v x="$STUDIES_EXTRA_HOUR" -v gb="$STUDIES_NAT_GB" 'BEGIN { printf "%.2f\n", (h + x) * m / 60 + gb * 0.059 }'
+  awk -v m="$1" -v h="$STUDIES_CLUSTER_HOUR" -v x="$STUDIES_EXTRA_HOUR" -v gb="$STUDIES_NAT_GB" 'BEGIN { printf "%.6f\n", (h + x) * m / 60 + gb * 0.059 }'
 }
 
 # studies_gates: everything that can refuse before the cluster is built; it ends the session through die.
@@ -106,7 +106,7 @@ studies_gates() {
   total="$(studies_cost $((TTL_MINUTES + KILL_DESTROY_MINUTES)))"
   studies_below "$total" "$STUDIES_COST_CAP" ||
     die "STUDY=kindstudies: every deadline reached costs \$$total, above the cap of \$$STUDIES_COST_CAP; lower TTL_MINUTES"
-  log "STUDY=kindstudies: ${STUDIES_BUILT[*]} on $STUDIES_NODES x $STUDIES_TYPE and no GPU; bounded cost \$$total, cap \$$STUDIES_COST_CAP"
+  log "STUDY=kindstudies: ${STUDIES_BUILT[*]} on $STUDIES_NODES x $STUDIES_TYPE and no GPU; bounded cost \$$(printf '%.4f' "$total"), cap \$$STUDIES_COST_CAP"
   for t in python3 git timeout gh java docker jq openssl make; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=kindstudies needs $t"
   done

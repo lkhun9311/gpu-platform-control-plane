@@ -60,6 +60,8 @@ CLOCK_S = 1.0
 MAX_OFFSET_S = 1.0
 # A guess made before any run on EKS: detaching and attaching a volume that was unmounted cleanly takes tens of seconds.
 MOVED_BACK_S = 120
+# How long the runner waits for a moved replica, so a look before it says nothing about whether the replica comes back.
+MOVE_WAIT_S = 600
 
 
 def moves(name):
@@ -246,8 +248,9 @@ def score_cell(cell_dir, name, where="kind", moved=None):
         check_clock(cell_dir)
     if moves(name) and fault.get("returned") is False:
         # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
-        # It counts only when the other node was open and Ready to take the Pod.
-        need(fault.get("other_ready") is True and number(fault.get("waited_s")), "no other node was shown ready to take the replica")
+        # It counts only when the other node was open and Ready to take the Pod and the scheduler did not find it full.
+        need(fault.get("other_ready") is True and fault.get("no_room") is False, "no other node was shown ready and with room to take the replica")
+        need(number(fault.get("waited_s")) and fault["waited_s"] >= MOVE_WAIT_S, f"the replica was not waited for {MOVE_WAIT_S} s")
         old = by_name(fault.get("before"), "before", where).get(fault.get("target"))
         need(old and old["node"] == fault.get("closed"), "the replica was not shown on the node that was closed")
         return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
@@ -311,7 +314,9 @@ def score_cell(cell_dir, name, where="kind", moved=None):
         rows_of[r["request_id"]].append(r)
     lines = collections.Counter(ln["entry_id"] for ln in last["lines"])
     # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
-    billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
+    # Those lines are of every cell of the tenant, and only the ones of this cell's rows are judged here.
+    ours = set(lines) | {r["entry_id"] for r in last["copy"]} | {e for ledger in ledgers.values() for e in ledger}
+    billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"] if ln["entry_id"] in ours)
     held = {r.get("requestId") for ledger in ledgers.values() for r in ledger.values()}
     # The invoices each request is on, because the prediction is about bills and not about how many rows or lines there are.
     # A ledger names a request's entries too, so a row the copy misses does not hide a bill.
