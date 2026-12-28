@@ -28,6 +28,8 @@ MUTANTS = (
     ("an answer without a row is fine where the node is lost", "        if absent:\n", "        if False:\n"),
     ("any number may be silent before the kill", "if len(silent) > UNSETTLED_SHARE * len(before):", "if False:"),
     ("a failed reading counts as one", 'for r in ledger if r.get("ok")', 'for r in ledger if "pull" in r'),
+    ("one scrape is enough", "any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:]))", "False"),
+    ("what was sent after the kill is not counted", "unsettled = sent.keys() - sure\n    else:", "unsettled = before - sure\n    else:"),
     ("a fault may end early", "if restored - fault < FAULT_S:", "if False:"),
     ("the fault need not be watched", "if any(b - a > WATCH_GAP_S for a, b in zip(seen, seen[1:])):", "if False:"),
     ("the end of the fault need not be watched", 'if kind == "store" or "held" in w), restored]', 'if kind == "store" or "held" in w)]'),

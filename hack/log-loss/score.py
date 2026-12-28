@@ -29,6 +29,8 @@ UNSETTLED_SHARE = 0.01
 # The ledger is read every second, so its last reading before its node was lost is not older than this.
 READ_S = 5
 WATCH_GAP_S = 15
+# Prometheus scrapes every 15 s, so one scrape may fail; a new Pod is found within the first minute.
+SCRAPE_GAP_S, FOUND_S = 31, 60
 
 
 class NoResult(Exception):
@@ -106,7 +108,7 @@ def written(d, meta, cell, sent):
         if len(silent) > UNSETTLED_SHARE * len(before):
             raise NoResult(f"{len(silent)} of {len(before)} requests have no answer and no row")
         sure = {i for i in done | held if sent[i]["ended"] <= meta["fault"] - EDGE_S}
-        unsettled = before - sure
+        unsettled = sent.keys() - sure
     else:
         if done - held:
             raise NoResult(f"the usage ledger has no row of {len(done - held)} answered requests")
@@ -178,7 +180,7 @@ def catch_up(meta, lines, watch):
     raise NoResult("the store never caught up with what it held in the end")
 
 
-def told(d, meta):
+def told(d, meta, cell):
     """What an operator was told of this gateway: the alerts, the lines missing by number, and the report's words."""
     pod = meta["pod"]
     prom = whole(os.path.join(d, "alerts.json"))
@@ -191,6 +193,15 @@ def told(d, meta):
     mine = {name: [s for s in series[name] if s["metric"].get("pod") == pod] for name in ("written", "newest", "missing")}
     if not all(mine.values()):
         raise NoResult("Prometheus has no series of this gateway, so its silence says nothing")
+    # Its own series end with the gateway: with its node, or when the healthy cell stops it in good order after the load.
+    gone = meta["fault"] if cell["fault"] == "node" else meta["begin"] + BEFORE_S + FAULT_S + AFTER_S if not cell["fault"] else meta["end"]
+    for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"])):
+        at = sorted(v[0] for s in mine[name] for v in s["values"])
+        seen = [meta["begin"] + FOUND_S - SCRAPE_GAP_S, *(t for t in at if t <= until), until]
+        if name == "written" and until < meta["begin"] + FOUND_S:
+            seen = [until - SCRAPE_GAP_S, *seen[1:]]
+        if at[0] > max(seen[0] + SCRAPE_GAP_S, meta["begin"]) or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
+            raise NoResult(f"Prometheus did not read {name!r} of this gateway for the whole cell, so its silence says nothing")
     alerts = sorted({s["metric"]["alertname"] for s in series["alerts"]
                      if s["metric"]["alertname"].startswith("GatewayLog") and (s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")})
     r = whole(os.path.join(d, "report.json"))
@@ -255,7 +266,7 @@ def score(d, name):
         want = [(i, w) for i in sure if sent[i]["tenant"] == t for w in WRITES]
         lost = sum(x not in have for x in want)
         tenants[t] = {"sent": len(want), "stored": len(want) - lost, "lost": lost, "twice": records[t] - len(distinct[t])}
-    alerts, missing, named = told(d, meta)
+    alerts, missing, named = told(d, meta, cell)
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
     return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": catch, "alerts": alerts,

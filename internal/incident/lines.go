@@ -231,7 +231,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 				gaps = append(gaps, g)
 			}
 		}
-		gaps = append(gaps, silentOver(lives, spans, start, judged)...)
+		gaps = append(gaps, silentOver(lives, spans, gaps, start, judged)...)
 		for i, g := range gaps {
 			for _, l := range lives {
 				if l.pod != g.Pod || l.writer != g.Writer {
@@ -264,13 +264,19 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 
 // silentOver finds the processes that lived, or may have lived, between start and end and have no stored line from then.
 // Each of lives covers a process as a whole, so its numbers say nothing about a gap.
-func silentOver(lives, spans []span, start, end time.Time) []LineGap {
+//
+// The spans reach beyond that time, so a process can have lines on both sides of it and consecutive numbers.
+// It writes a mark every gateway.LogMarkEvery all the same, so its silence is a gap; named holds the ones that are found already.
+func silentOver(lives, spans []span, named []LineGap, start, end time.Time) []LineGap {
 	var out []LineGap
 	for _, of := range byProcess(lives) {
 		first, last := of[0], of[len(of)-1]
 		closed := slices.ContainsFunc(of, func(l span) bool { return l.closed })
+		its := func(sp span) bool { return sp.writer == last.writer && sp.pod == last.pod }
+		within := func(sp span) bool { return its(sp) && !sp.since.After(end) && !sp.until.Before(start) }
+		known := slices.ContainsFunc(named, func(g LineGap) bool { return g.Writer == last.writer && g.Pod == last.pod })
 		switch {
-		case slices.ContainsFunc(spans, func(sp span) bool { return sp.writer == last.writer && sp.pod == last.pod }):
+		case slices.ContainsFunc(spans, within), slices.ContainsFunc(spans, its) && (known || end.Sub(start) < quiet):
 		case first.since.Before(start) && last.until.After(end):
 			out = append(out, LineGap{Pod: last.pod, Writer: last.writer, From: start, To: end})
 		case !closed && last.until.Before(start) && last.until.After(start.Add(-forgotten)):

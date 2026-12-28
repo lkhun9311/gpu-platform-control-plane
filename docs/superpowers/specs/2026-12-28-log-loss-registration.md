@@ -3,7 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
-Two predictions and six rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
+Two predictions and seven rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -75,7 +75,7 @@ A cell is no result, and never a zero, when:
 - the store holds a line of a request that the client did not send;
 - the fault did not happen: the store answered or lines arrived during it, the collector did not restart, the gateway went on after its node was lost, or the file was rotated too seldom;
 - the store was not asked for over 15 s after the fault, or never caught up;
-- Prometheus has no series of that gateway, because an alert nobody evaluated is not a quiet one.
+- Prometheus did not read that gateway's series from the cell's first minute to the end with at most one scrape missing in a row, because an alert nobody evaluated is not a quiet one.
 
 The study needs all 24 cells.
 
@@ -121,10 +121,11 @@ So two things are known now and are not what the study will show:
 - **What a lost node costs in its last second is not measured.**
   Those requests are counted as unsettled.
 
-Later reviews found three more rules that could let something pass, and they were changed before a registered run as well.
+Later reviews found four more rules that could let something pass, and they were changed before a registered run as well.
 
 | First written | What it could hide | Now |
 |---|---|---|
 | `store` and `collector` count as a fault when one question to the store within it failed, or found nothing new | The fault may have ended early, or nobody may have looked for the rest of it | The fault lasts its 180 s, and from its tenth second to its end no two observations are more than 15 s apart |
 | The fault ends when Kubernetes reports the store or the collector ready again | Lines that arrive before that report counted against the fault, and the catch-up time could come out near zero | The fault ends when the runner begins to take it away |
 | `node` is judged on the requests that are proven, however few they are | A ledger that was not copied, or many requests without an answer, would leave only a few proven lines to judge | `node` has the ledger and the 1% rule too, up to the ledger's last reading before the kill |
+| One sample of each of the gateway's series in a cell is enough to believe that no alert fired | Prometheus may have lost the gateway before the fault, and then its silence says nothing | The series are there from the first minute to the end, or to the gateway's own end, with at most one scrape missing in a row |

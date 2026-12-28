@@ -89,6 +89,9 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 			`no line of gateway Pod "gw-0" is stored between 2026-12-27T00:00:01Z and 2026-12-27T00:01:02Z, although it ran then`},
 		{"another replica has no line from then", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0), Unknown,
 			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
+		{"another replica wrote nothing in all that time and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
+			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 1), lived + counted("gw-1", "2026-12-26T00:00:00Z", "00:01:12Z", 1, 10, 9, 1), Unknown,
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
 		{"another replica went silent shortly before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:40:00Z", 1, 900, 9, 0), Unknown,
 			`gateway Pod "gw-1" has no stored line after 2026-12-26T23:40:00Z`},
 		{"another replica died long before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T20:00:00Z", 1, 900, 9, 0), NotCharged, ""},

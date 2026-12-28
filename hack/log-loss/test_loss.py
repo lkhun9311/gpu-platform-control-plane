@@ -54,6 +54,7 @@ class Cell:
         if name == "rotate-stopped":
             self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
         self.edit = {}
+        self.unscraped = lambda series, t: False
 
     def lose(self, when, tenant=None):
         """Takes the lines of a time away, and lets the numbers, an alert and the report say so."""
@@ -84,8 +85,11 @@ class Cell:
 
     def write(self, d):
         alerts = [{"metric": {"alertname": a, **({} if a == "GatewayLogNotChecked" else {"pod": POD})}, "values": [[END, "1"]]} for a in self.alerts]
-        one = [{"metric": {"pod": POD}, "values": [[T0, "1"], [END, str(self.missing)]]}]
-        prom = {name: {"status": "success", "data": {"result": r}} for name, r in (("alerts", alerts), ("written", one), ("newest", one), ("missing", one))}
+        # The gateway's own series ends with it, and the check's go on.
+        gone = FAULT if self.name == "node" else END if self.cell["fault"] else T0 + 270
+        scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
+                   for k, to in (("written", gone), ("newest", END), ("missing", END))}
+        prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
             "meta.json": self.meta, "alerts.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
             "load.jsonl": [r for v in self.load.values() for r in ({k: v[k] for k in ("id", "tenant", "sent")}, {k: x for k, x in v.items() if k != "sent"})],
@@ -340,6 +344,26 @@ class Refuses(unittest.TestCase):
             del c.ledger[i]
             c.load[i] |= {"done": False, "status": None, "error": "timeout"}
         self.no_result(c, "22 of 242 requests")
+
+    def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
+        for name in ("store", "healthy", "node"):
+            for series in ("written", "newest", "missing"):
+                for lo, hi in ((0, 70), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
+                    if series == "written" and (name == "node" or name == "healthy" and lo > 270):
+                        continue
+                    with self.subTest(cell=name, series=series, hole=lo):
+                        c = Cell(name)
+                        c.unscraped = lambda s_, t, series=series, lo=lo, hi=hi: s_ == series and lo <= t - T0 <= hi
+                        self.no_result(c, f"did not read '{series}'")
+        # One failed scrape is no hole.
+        c = Cell("store")
+        c.unscraped = lambda s_, t: t == T0 + 120
+        self.assertEqual(c.score()["refuted"], [])
+
+    def test_every_request_after_the_kill_is_counted_as_unsettled(self):
+        c = Cell("node")
+        got = c.score()
+        self.assertGreater(got["unsettled_requests"], sum(r["sent"] > FAULT for r in c.load.values()) - 1)
 
     def test_a_fault_that_did_not_happen(self):
         def answers(watch):
