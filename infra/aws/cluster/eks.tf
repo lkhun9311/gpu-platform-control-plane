@@ -376,9 +376,9 @@ module "eks" {
       subnet_ids     = local.gpu_shared_subnets
       instance_types = [var.gpu_shared_node_instance_type]
 
-      # ON_DEMAND for the same reason as gpu_single: the G-family Spot quota is 0 on this account, so a Spot
-      # group would create cleanly and then fail at the first scale-up of a paid session. The measurement
-      # argument for Spot is unchanged and is written out beside gpu_single.
+      # ON_DEMAND, and vpc.tf says why beside gpu_capacity: nothing refuses a sharing matrix that an
+      # interruption left short of a cell.
+      # The Spot quota is not the reason, and placement.tf reads it.
       capacity_type = local.gpu_capacity["gpu_shared"]
       min_size      = 0
       max_size      = 1
