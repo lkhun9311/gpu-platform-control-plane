@@ -93,7 +93,7 @@ class Cell:
         invoice = {"status": status, "final": final, "requests": None, "input_tokens": None, "output_tokens": None}
         if final:
             invoice |= {"requests": len(self.copy), "input_tokens": sum(r["input_tokens"] for r in self.copy), "output_tokens": sum(r["output_tokens"] for r in self.copy)}
-        lines = [{"entry_id": r["entry_id"]} for r in self.copy]
+        lines = [{k: r[k] for k in ("entry_id", "input_tokens", "output_tokens")} for r in self.copy]
         return {"invoice": invoice, "lines": lines, "all-lines": [{**ln, "window_from": iso(T0)} for ln in lines],
                 "copy": [dict(r) for r in self.copy], "gaps": [dict(g) for g in self.gaps], "sources": []}
 
@@ -209,6 +209,14 @@ class Score(unittest.TestCase):
         c = Cell("steady")
         c.ledgers["gateway-0"][2]["outputTokens"] = 61
         self.fails(c, "not in the control API's copy as they are")
+        # The entries and the totals stay the same, so only a comparison line by line sees it.
+        c = Cell("steady")
+        x, y = c.last["lines"][:2]
+        x["input_tokens"], y["input_tokens"] = y["input_tokens"], x["input_tokens"]
+        self.fails(c, "2 lines are billed for other tokens")
+        c = Cell("steady")
+        c.last["lines"][0]["output_tokens"] += 1
+        self.fails(c, "1 lines are billed for other tokens")
         c = Cell("steady")
         c.last["invoice"]["output_tokens"] += 1
         self.fails(c, "totals")

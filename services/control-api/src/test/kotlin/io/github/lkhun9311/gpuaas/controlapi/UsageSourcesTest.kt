@@ -369,6 +369,10 @@ class UsageSourcesTest : PostgresTest() {
         assertThatThrownBy {
             ControlApiProperties.Usage(listOf(Source("g-1", "http://a", "/t")), listOf(ReplicatedSource("g", 2, "http://{replica}.r:8081", "/t")), Duration.ofSeconds(1), 100)
         }.hasMessageContaining("g-1 twice")
+        // Replica 2 does not run yet, and once it did this source would be read in its place.
+        assertThatThrownBy {
+            ControlApiProperties.Usage(listOf(Source("g-2", "http://a", "/t")), listOf(ReplicatedSource("g", 2, "http://{replica}.r:8081", "/t")), Duration.ofSeconds(1), 100)
+        }.hasMessageContaining("g-2, which is a replica of g")
         // Bound as an application.yaml is, because a key the binder does not know is dropped without a word.
         val bound = Binder(MapConfigurationPropertySource(mapOf(
             "u.pull-interval" to "5s", "u.replicated-sources[0].name" to "g", "u.replicated-sources[0].replicas" to "2",

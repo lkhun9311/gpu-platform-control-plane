@@ -76,6 +76,15 @@ public record ControlApiProperties(
                     throw new IllegalArgumentException("control-api.usage names the source " + s.name() + " twice");
                 }
             }
+            // The same holds for a replica that does not run yet: scaled up into a taken name, it would never be read.
+            for (ReplicatedSource r : replicatedSources) {
+                for (Source s : each) {
+                    if (s.name() != null && r.replicaNamed(s.name()).filter(own -> !own.equals(s)).isPresent()) {
+                        throw new IllegalArgumentException("control-api.usage names the source " + s.name() + ", which is a replica of "
+                                + r.name());
+                    }
+                }
+            }
             sources = List.copyOf(each);
             if (pageSize <= 0) {
                 pageSize = 1000;

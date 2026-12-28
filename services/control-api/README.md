@@ -100,6 +100,7 @@ once.
 Moving from a single `sources` entry to `replicated-sources` leaves the old name behind, and it is retired the same way.
 A source whose URL is a Service in front of several replicas would mix their ledgers, so an entry without `{replica}` in
 its URL, or two sources of one name, stops the start.
+So does a source that has the name of any replica, even of one that does not run yet.
 
 ### Settling usage the ledger cannot establish
 

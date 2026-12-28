@@ -10,7 +10,9 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.UsageGap;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePageAppender;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSources;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -21,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,6 +46,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired GatewayUsageClient client;
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
+    @Autowired SourceRegistry registry;
     @Autowired UsagePageAppender appender;
     @Autowired PlatformTransactionManager transactions;
     @TempDir Path tmp;
@@ -767,7 +771,9 @@ class UsageLedgerTest extends PostgresTest {
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
                 new ControlApiProperties.Usage(List.of(), List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, null, client, ledger, marks, appender);
+        // No replicas are configured here, so looking for them has no name to ask for.
+        UsageSources sources = new UsageSources(props, registry, url -> Set.of());
+        return new UsagePuller(props, sources, client, ledger, marks, appender);
     }
 
     /**

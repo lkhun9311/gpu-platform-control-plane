@@ -239,6 +239,9 @@ def score_cell(cell_dir, name):
     strangers = {r["source"] for r in copy.values()} - set(rep["replicas"]) - {target}
     check(not strangers, f"rows came from {sorted(strangers)}, which is no replica")
     check(set(lines) == set(copy) and all(n == 1 for n in lines.values()), "the invoice's lines are not the copied rows, each once")
+    # Two lines that swapped their counts keep the same entries and the same totals.
+    other = [ln["entry_id"] for ln in last["lines"] if ln["entry_id"] in copy and any(ln.get(k) != copy[ln["entry_id"]][k] for k in ("input_tokens", "output_tokens"))]
+    check(not other, f"{len(other)} lines are billed for other tokens than their copied row: {'; '.join(other[:3])}")
     billed = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     check(all(n == 1 for n in billed.values()), "a row is on two invoices")
     money = tuple(sum(r[k] for r in last["copy"]) for k in ("input_tokens", "output_tokens"))
