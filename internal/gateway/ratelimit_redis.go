@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"strconv"
@@ -64,6 +65,8 @@ type RedisRateLimitConfig struct {
 	KeyPrefix     string
 	Timeout       time.Duration
 	FailurePolicy RedisFailurePolicy
+	// TLS, when set, is how every connection is made; nil speaks plaintext.
+	TLS *tls.Config
 }
 
 // Validate refuses a configuration that could not mean what it says.
@@ -182,6 +185,7 @@ func newRedisLimiter(cfg RedisRateLimitConfig) (*redisLimiter, error) {
 	client := redis.NewClient(&redis.Options{
 		Addr:         cfg.Addr,
 		Password:     cfg.Password,
+		TLSConfig:    cfg.TLS,
 		DialTimeout:  cfg.Timeout,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,

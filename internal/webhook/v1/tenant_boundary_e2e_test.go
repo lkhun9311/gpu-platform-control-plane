@@ -85,6 +85,10 @@ func startTenantBoundaryEnv(t *testing.T) (context.Context, client.Client, clien
 		j := boundaryJob("policy-liveness-probe", map[string]string{fencedNodesKey: "n1"})
 		return j, tenant.Create(ctx, j)
 	}, func(o client.Object) { _ = admin.Delete(ctx, o) })
+	waitUntilRefused(t, platformv1.RouteToUnownedServiceAnnotation, func() (client.Object, error) {
+		d := boundaryDeployment("policy-liveness-probe", map[string]string{platformv1.RouteToUnownedServiceAnnotation: "true"})
+		return d, tenant.Create(ctx, d)
+	}, func(o client.Object) { _ = admin.Delete(ctx, o) })
 	waitUntilRefused(t, "spec.volumeName", func() (client.Object, error) {
 		c := boundaryClaim("policy-liveness-probe", func(c *corev1.PersistentVolumeClaim) { c.Spec.VolumeName = "staged" })
 		return c, tenant.Create(ctx, c)
@@ -175,6 +179,16 @@ func boundaryJob(name string, annotations map[string]string) *platformv1.MLTrain
 		j.Namespace = boundaryTenant
 		j.Annotations = annotations
 	})
+}
+
+func boundaryDeployment(name string, annotations map[string]string) *platformv1.InferenceDeployment {
+	return &platformv1.InferenceDeployment{
+		Name: name, Namespace: boundaryTenant, Annotations: annotations,
+		Spec: platformv1.InferenceDeploymentSpec{
+			Image: "stub:1", Replicas: 1,
+			Model: platformv1.InferenceModel{Name: "m", StorageURI: "stub://m"},
+		},
+	}
 }
 
 func TestTheTenantSubmitsATrainingJobInItsNamespace(t *testing.T) {
@@ -310,4 +324,39 @@ func TestAnOperatorFencesAndTheTenantCannotUndoIt(t *testing.T) {
 				name, err)
 		}
 	}
+}
+
+// The gateway routes to a Service the deployment does not own only on an operator's word, so only an operator may write it.
+//
+// Mutation that turns this red: match mltrainingjobs in the tenant-reserved-route policy.
+func TestOnlyAnOperatorRoutesToAnUnownedService(t *testing.T) {
+	ctx, admin, tenant := startTenantBoundaryEnv(t)
+	const key = platformv1.RouteToUnownedServiceAnnotation
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("a tenant that %s: want a refusal naming the key, got %v", what, err)
+		}
+	}
+	annotate := func(k, v string) client.Patch {
+		return client.RawPatch("application/merge-patch+json", []byte(`{"metadata":{"annotations":{"`+k+`":`+v+`}}}`))
+	}
+
+	refused("creates a deployment with the annotation",
+		tenant.Create(ctx, boundaryDeployment("routed-at-create", map[string]string{key: "true"})))
+
+	d := boundaryDeployment("record", nil)
+	if err := tenant.Create(ctx, d); err != nil {
+		t.Fatalf("the tenant could not create its own deployment: %v", err)
+	}
+	d.Annotations = map[string]string{key: "true"}
+	refused("adds the annotation by an update", tenant.Update(ctx, d))
+
+	if err := admin.Patch(ctx, d, annotate(key, `"true"`)); err != nil {
+		t.Fatalf("the operator could not set the annotation: %v", err)
+	}
+	if err := tenant.Patch(ctx, d, annotate("example.com/note", `"x"`)); err != nil {
+		t.Fatalf("a tenant's unrelated annotation on a routing record was refused: %v", err)
+	}
+	refused("removes the operator's annotation", tenant.Patch(ctx, d, annotate(key, "null")))
 }

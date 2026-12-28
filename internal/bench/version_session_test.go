@@ -110,19 +110,32 @@ func TestRunBlocksReplacesInvalidBlocksAfterThePlannedOnes(t *testing.T) {
 
 // TestRunBlocksStopRules: each rule that ends the campaign early leaves a ledger the analysis still reads.
 func TestRunBlocksStopRules(t *testing.T) {
-	t.Run("a third invalid block has no replacement", func(t *testing.T) {
-		res, l, _ := blocksRun(t, 0, func(block int, _ string) (VisitOutcome, error) {
+	// Mutation that turns this red: compare needed with left+1 in RunBlocks.
+	t.Run("a third invalid block ends the campaign before the next block", func(t *testing.T) {
+		res, l, visits := blocksRun(t, 0, func(block int, _ string) (VisitOutcome, error) {
 			if block <= 3 {
 				return VisitOutcome{Invalid: "incomplete accounting"}, nil
 			}
 			return VisitOutcome{}, nil
 		}, nil)
-		if res.Valid != 5 || !strings.Contains(res.Stop, "no replacement remains") || len(l.Attempts) != 8 {
-			t.Fatalf("result %+v with %d attempts", res, len(l.Attempts))
+		if res.Valid != 0 || !strings.Contains(res.Stop, "before block 4: 6 valid blocks are still needed and at most 5 can still run") ||
+			len(l.Attempts) != 3 || len(visits) != 9 {
+			t.Fatalf("result %+v with %d attempts and %d visits, want a stop before block 4", res, len(l.Attempts), len(visits))
 		}
 		// The ledger is one the analysis reads; it reads it as the incomplete pilot the stop made.
 		if _, err := versionAsyncDesign().AnalysisSet(l); err == nil || !strings.Contains(err.Error(), "incomplete pilot") {
 			t.Fatalf("analysis: %v, want an incomplete pilot", err)
+		}
+	})
+	t.Run("an invalid replacement ends the campaign before the second one", func(t *testing.T) {
+		res, l, _ := blocksRun(t, 0, func(block int, _ string) (VisitOutcome, error) {
+			if block == 1 || block == 2 || block == 7 {
+				return VisitOutcome{Invalid: "incomplete accounting"}, nil
+			}
+			return VisitOutcome{}, nil
+		}, nil)
+		if res.Valid != 4 || !strings.Contains(res.Stop, "before block 8") || len(l.Attempts) != 7 {
+			t.Fatalf("result %+v with %d attempts, want a stop before block 8", res, len(l.Attempts))
 		}
 	})
 	t.Run("lag in two blocks of one treatment", func(t *testing.T) {

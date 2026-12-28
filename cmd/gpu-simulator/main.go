@@ -142,6 +142,9 @@ type pluginConfig struct {
 	pollInterval time.Duration
 }
 
+// errOwnSocketGone says the plugin's socket was removed before its registration succeeded, which a restarting kubelet does.
+var errOwnSocketGone = errors.New("the plugin's own socket is gone")
+
 // run serves the plugin and registers it, and does both again each time the kubelet restarts, until ctx ends.
 //
 // A starting kubelet deletes every socket in the device-plugin directory, this plugin's included, and keeps no
@@ -197,6 +200,10 @@ func serveOnce(ctx context.Context, cfg pluginConfig) (bool, error) {
 		// A SIGTERM that arrives while a registration is retried is a shutdown, not a failed registration.
 		if ctx.Err() != nil {
 			return false, nil
+		}
+		// A kubelet that restarted during the registration removed the socket, so it has to be served again first.
+		if errors.Is(err, errOwnSocketGone) {
+			return true, nil
 		}
 		return false, err
 	}
@@ -311,6 +318,9 @@ const registerRetryBackoff = 1 * time.Second
 // rather than leaving recovery to the pod's much slower restart backoff.
 //
 // It takes the caller's context so that a SIGTERM during a re-registration ends the wait at once.
+//
+// It returns errOwnSocketGone when the plugin's socket is no longer there, because a registration then succeeds and
+// names an endpoint the kubelet cannot dial.
 func registerWithKubeletRetry(parent context.Context, pluginPath, endpoint, resource string) error {
 	log := logr.FromContextOrDiscard(parent)
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
@@ -318,6 +328,9 @@ func registerWithKubeletRetry(parent context.Context, pluginPath, endpoint, reso
 
 	var lastErr error
 	for {
+		if _, err := os.Stat(filepath.Join(pluginPath, endpoint)); errors.Is(err, fs.ErrNotExist) {
+			return errOwnSocketGone
+		}
 		err := registerWithKubelet(ctx, pluginPath, endpoint, resource)
 		if err == nil {
 			return nil
