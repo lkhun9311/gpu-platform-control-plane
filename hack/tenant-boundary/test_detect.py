@@ -166,6 +166,25 @@ class Accepted(unittest.TestCase):
         self.assertEqual(set(want) | {"quiet", "quiet-label", "quiet-empty", "can-i", "own-put-fenced"}, {m for m, _ in out})
         self.assertEqual(p.unjudged, 0)
 
+    def test_the_reader_itself_remembers_what_each_writer_left(self):
+        # Whether the loop learns from tenants and from everybody else is a different question from whether a rule can compare.
+        _, by_hand = replay()
+        status, _, alerts = follow([line(e) for e in SAMPLE])
+        self.assertEqual([(a["marker"].split("/")[-1], a["rule"]) for a in alerts], [(m, r) for m, rules in by_hand for r in rules])
+        self.assertEqual(status["unjudged"], 0)
+        # The tenant's own write repeats a fence, once laid by an operator and once, with the policy away, by the tenant itself.
+        own = sample("own-put-fenced", "update")
+        fence = own["responseObject"]["metadata"]["annotations"][FENCE]
+        for writer in ("operator", "tenant"):
+            first = copy.deepcopy(own)
+            first["responseObject"]["metadata"]["resourceVersion"] = "1"
+            first["responseStatus"]["code"] = 201
+            if writer == "operator":
+                del first["impersonatedUser"]
+            status, _, alerts = follow([line(first), line(own)])
+            self.assertTrue(fence)
+            self.assertEqual((len(alerts), status["unjudged"]), (0 if writer == "operator" else 1, 0), writer)
+
     def after(self, marker, change, verb=None, name="strips-finalizer"):
         """The rules on a write that leaves the job as change makes it, sent after the named request."""
         p, _ = replay(marker)
@@ -313,6 +332,8 @@ class Accepted(unittest.TestCase):
     def test_a_claim_that_picks_its_volume_by_labels_is_named(self):
         e = copy.deepcopy(TAKEN)
         del e["requestObject"]["spec"]["volumeName"]
+        self.assertEqual(rules_for(e), [])
+        e["requestObject"]["spec"]["volumeName"] = ""
         self.assertEqual(rules_for(e), [])
         e["requestObject"]["spec"]["selector"] = {}
         self.assertEqual(rules_for(e), ["tenant-claims-volume"])
