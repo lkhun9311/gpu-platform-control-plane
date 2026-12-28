@@ -247,7 +247,11 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 			}
 		}
 	}
-	if len(spans) == 0 && len(gaps) == 0 {
+	// What a process wrote only before or after the time says nothing about whether lines from within it are kept.
+	kept := slices.ContainsFunc(spans, func(sp span) bool {
+		return from.IsZero() || !sp.since.After(to.Add(around)) && !sp.until.Before(from.Add(-around))
+	})
+	if !kept && len(gaps) == 0 {
 		r.LeftOut = append(r.LeftOut, "the log store holds no numbered line of a gateway from that time, so lost lines would not show")
 	}
 	for _, g := range gaps[:min(len(gaps), mostNamed)] {

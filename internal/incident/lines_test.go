@@ -112,6 +112,8 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 		{"another replica started after the time", whole, lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},
 		{"another replica is stored only from long after the time", whole, lived + counted("gw-1", "02:20:00Z", "02:59:25Z", 40, 900, 9, 0), NotCharged, ""},
 		{"no line has a number", none, none, Unknown, "holds no numbered line of a gateway from that time"},
+		{"a gateway wrote its first line only after the time", counted("gw-0", "00:01:20Z", "00:01:30Z", 1, 3, 3, 0), none, Unknown, "holds no numbered line of a gateway from that time"},
+		{"a gateway ended before the time", counted("gw-0", "2026-12-26T23:58:35Z", "2026-12-26T23:58:45Z", 80, 85, 6, 1), none, Unknown, "holds no numbered line of a gateway from that time"},
 		{"a count that cannot be read", `{"pod":"gw-0"}`, lived, Unknown, "whether lines of a gateway were lost could not be read"},
 	} {
 		f := oneCut()

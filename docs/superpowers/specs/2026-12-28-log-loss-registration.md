@@ -3,7 +3,7 @@
 Issue #1144.
 Status: **registered, not run.** A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
-Two predictions and four rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
+Two predictions and five rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
 ## The question
 
@@ -81,7 +81,7 @@ The study needs all 24 cells.
 ## Catch-up and cost
 
 The store is asked every two seconds how many different lines of the cell it holds, and how many of them are over five seconds old.
-The catch-up time runs from the end of the fault to the first answer whose old lines are as many as those the store holds from before that same moment in the end.
+The catch-up time runs from the moment the runner begins to take the fault away, so it includes the start of the Pod, to the first answer whose old lines are as many as those the store holds from before that same moment in the end.
 Only old lines are compared with old ones, so a line that has just come cannot stand for one that is still missing.
 It has the two seconds and the five in it.
 
@@ -120,8 +120,9 @@ So two things are known now and are not what the study will show:
 - **What a lost node costs in its last second is not measured.**
   Those requests are counted as unsettled.
 
-A later review found one rule of the scorer that took too little for proof, and it was changed before a registered run as well.
+Later reviews found two more rules that could let something pass, and they were changed before a registered run as well.
 
 | First written | What it could hide | Now |
 |---|---|---|
 | `store` and `collector` count as a fault when one question to the store within it failed, or found nothing new | The fault may have ended early, or nobody may have looked for the rest of it | The fault lasts its 180 s, and from its tenth second to its end no two observations are more than 15 s apart |
+| The fault ends when Kubernetes reports the store or the collector ready again | Lines that arrive before that report counted against the fault, and the catch-up time could come out near zero | The fault ends when the runner begins to take it away |

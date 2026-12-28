@@ -405,15 +405,12 @@ one_cell() {
   [ "$fault" != node ] && [ "$fault" != collector-kill ] || at=$(clock)
   break_it "$fault" "$node" || { log "  the fault of $name could not be made"; return 1; }
   at=${at:-$(clock)}
-  if [ "$fault" = collector-kill ]; then
-    mend_it "$fault" "$node" "$before" || return 1
-    restored=$(clock)
-    after_kill=$(collector_restarts "$node")
-  else
-    until_time "$at" "$FAULT_S"
-    mend_it "$fault" "$node" "$before" || return 1
-    restored=$(clock)
-  fi
+  # The fault ends when it is taken away and not when Kubernetes reports the Pod ready, since lines can arrive in between.
+  # A kill is over at once.
+  [ "$fault" = collector-kill ] || until_time "$at" "$FAULT_S"
+  restored=$(clock)
+  mend_it "$fault" "$node" "$before" || return 1
+  [ "$fault" != collector-kill ] || after_kill=$(collector_restarts "$node")
   wait_for "the load to end" $((length + 60)) in_client grep -q '"closed"' "$w/load.jsonl" 2>>"$LOG" || return 1
   # The end of a gateway that stops in good order is part of the healthy cell: it must raise nothing either.
   if [ "$name" = healthy ]; then
