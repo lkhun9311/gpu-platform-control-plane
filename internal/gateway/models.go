@@ -85,7 +85,8 @@ func (s *Server) modelsOf(ctx context.Context, policy *platformv1.GPUQuotaPolicy
 	seen := map[string]bool{}
 	for i := range list.Items {
 		name := backendRefOf(&list.Items[i]).Model
-		if seen[name] {
+		// A request must name a model, so an empty name is one nobody can call.
+		if name == "" || seen[name] {
 			continue
 		}
 		seen[name] = true

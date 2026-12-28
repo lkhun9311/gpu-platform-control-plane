@@ -34,6 +34,7 @@ var _ = Describe("the model list", func() {
 			newInfD("b-old", testTenantNS, "model-b", 8000, born),
 			newInfD("a", testTenantNS, "model-a", 8000, born),
 			newInfD("theirs", "other-ns", "model-of-other", 8000, born),
+			newInfD("unnamed", testTenantNS, "", 8000, born),
 			conflicted,
 		)}
 	}
@@ -47,7 +48,7 @@ var _ = Describe("the model list", func() {
 		return rr.Code, l
 	}
 
-	// Mutation that turns this red: offer each name without resolving it.
+	// Mutations that turn this red: offer each name without resolving it, or offer the empty one.
 	It("lists each model of the key's tenant once, and none it would be refused for", func() {
 		s := server(testTenantNS)
 		code, l := list(s, testKey)
