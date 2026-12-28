@@ -115,7 +115,7 @@ The second attempt has today's limits: 30 s to its header, then the idle bound o
 
 | Where | What |
 |---|---|
-| `gpuaas_gateway_backend_resends_total` | requests for which a resend was due, by tenant, model, phase and result |
+| `backend_resends_total` | requests for which a resend was due, by tenant, model, phase and result |
 | request span | `gateway.resend.phase` and `gateway.resend.result`; each attempt is its own `gateway.upstream` span |
 | request record and diagnostics | the same two words |
 | `upstream_errors_total`, `backend_fallbacks_total` | the fenced attempt counts as one error, and an answered resend as one fallback |
