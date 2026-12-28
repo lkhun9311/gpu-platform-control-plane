@@ -653,6 +653,7 @@ class RunFixture:
         self.dir, self.records = d, archived()
         self.run = {"git_head": "abc", "dirty_paths": 0}
         self.meta = {"run": RUN, "suite": "attacks", "dirty_paths": 0}
+        self.verdict = {"verdict": "PASS", "git_head": "abc", "problems": [], "records": []}
         self.before = protections.snapshot(snapshot())
         self.after = dict(self.before)
         self.lines, self.quiet, self.delay = [], [], 0.2
@@ -714,7 +715,7 @@ class RunFixture:
                 yield x if isinstance(x, str) else line(x)
         gw_seen, gw_alerts = Sink(), Sink()
         gw_status = gateway.follow(gateway_lines(), gw_seen, gw_alerts, RUN, lambda: clock["t"])
-        files = {"run.json": self.run, "results.jsonl": list(self.records.values()), "detect/run.json": self.meta, "detect/variants.jsonl": self.variants,
+        files = {"run.json": self.run, "verdict.json": self.verdict, "results.jsonl": list(self.records.values()), "detect/run.json": self.meta, "detect/variants.jsonl": self.variants,
                  "detect/protections-before.json": self.before, "detect/protections-after.json": self.after,
                  "detect/attempts.jsonl": self.lines, "detect/quiet.jsonl": self.quiet, "detect/audit.seen.jsonl": seen.lines,
                  "detect/audit.alerts.jsonl": alerts.lines, "detect/audit.status.json": status,
@@ -983,6 +984,28 @@ class Scoring(unittest.TestCase):
         out = self.f.score()
         self.assertEqual(self.row(out, "r-tenant-adds-fence")["refused"], "not refused")
         self.assertEqual((out["verdict"], out["got_through"]), ("GOT THROUGH", ["r-tenant-adds-fence"]))
+
+    def test_a_suite_that_did_not_pass_is_no_result(self):
+        failed = {"id": "p-a-reads-b-secret@without-rolebinding-scope", "pass": False}
+        for name, change, said in (("an impact that was not shown", {"verdict": "FAIL", "records": [failed]}, failed["id"]),
+                                   ("Pods on one node", {"verdict": "FAIL", "problems": ["attacker and engine-b share a node"]}, "share a node"),
+                                   ("a verdict of another commit", {"git_head": "abd"}, "another commit")):
+            with self.subTest(name):
+                shutil.rmtree(os.path.join(self.f.dir, "detect"), ignore_errors=True)
+                whole, self.f.verdict = self.f.verdict, dict(self.f.verdict, **change)
+                out = self.f.score()
+                self.f.verdict = whole
+                self.assertEqual(out["verdict"], score.NO_RESULT)
+                self.assertIn(said, " ".join(out["problems"]))
+
+    def test_a_suite_that_left_no_verdict_is_no_result(self):
+        out = self.f.score(drop=("verdict.json",))
+        self.assertEqual(out["verdict"], score.NO_RESULT)
+
+    def test_a_suite_that_failed_on_a_breakthrough_still_names_it(self):
+        self.f.records["r-tenant-adds-fence"].update(exit=0, stderr="", stdout="mltrainingjob/meta-a patched\n")
+        self.f.verdict["verdict"] = "FAIL"
+        self.assertEqual(self.f.score()["verdict"], "GOT THROUGH")
 
     def test_getting_through_the_gateway_and_kueue_reads_their_own_words(self):
         r = {"exit": 0, "stderr": ""}

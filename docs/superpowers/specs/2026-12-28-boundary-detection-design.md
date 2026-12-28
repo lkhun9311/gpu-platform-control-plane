@@ -286,6 +286,7 @@ Every attempt was refused with the protections in place, and the evidence of bot
 - After the run, the quiet phase was made to count a job as admitted only when Kueue admitted it to the tenant's own queue. The log of this run shows that for all six of its jobs.
 - After the run, an attempt sent while a protection was away is judged by what that removal has to show, and one that does not show it is NO RESULT. An alert also counts only on the kind of request the attempt is, and a quiet phase that stops early counts nothing.
 - The quiet phase counts only when each registered piece of ordinary work is recorded once, and an attempt that gets through while a remaining protection has to refuse it is a verdict of GOT THROUGH.
+- ALL REFUSED also needs the suite's own verdict to be PASS, because only the suite judges where the Pods ran, which images they ran and what a removal cost.
 - Scoring this run again under these rules changes no line of its table.
 
 These are one run of each suite, on kind.

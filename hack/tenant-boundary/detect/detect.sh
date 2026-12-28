@@ -58,7 +58,8 @@ EOF
   # A discovery cache of its own, so what this run asks the API server does not depend on an earlier cluster.
   export KUBECACHEDIR=$WORK/kubecache
   dirty=$(git -C "$REPO" status --porcelain -- hack/tenant-boundary/detect hack/tenant-boundary/attacks.sh hack/tenant-boundary/run.sh \
-    hack/tenant-boundary/attacks_check.py hack/tenant-boundary/check.py hack/lib/kind-owned.sh config/policy config/tenants | wc -l) || return 1
+    hack/tenant-boundary/attacks_check.py hack/tenant-boundary/check.py hack/tenant-boundary/provenance.py \
+    hack/tenant-boundary/engine_ingress.py hack/tenant-boundary/platform.sh hack/lib/kind-owned.sh config/policy config/tenants | wc -l) || return 1
   # Kept with the evidence, so a reader sees which keys, fields and grants the rules of this run were given.
   python3 "$TB_DETECT_HERE/invariants.py" >"$DET/invariants.json" || return 1
   TB_FENCE=$(jq -er .metadata.job.annotation "$DET/invariants.json") || return 1

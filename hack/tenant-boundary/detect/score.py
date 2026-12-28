@@ -395,6 +395,9 @@ def score(run_dir):
         return {"verdict": NO_RESULT, "problems": problems + [f"the run names no suite this scorer reads: {suite!r}"], "rows": []}
     if run.get("dirty_paths") != 0 or meta.get("dirty_paths") != 0 or not run.get("git_head"):
         problems.append("the run was not made from a committed tree")
+    own = read(os.path.join(run_dir, "verdict.json"), load_json, {})
+    if own and own.get("git_head") != run.get("git_head"):
+        problems.append("the suite's own verdict is of another commit")
     records = {}
     twice = set()
     lines = read(os.path.join(run_dir, "results.jsonl"), load_lines, [])
@@ -467,6 +470,11 @@ def score(run_dir):
                          "share_of_judged": round(hit / (hit + miss), 3) if hit + miss else None}
     gaps = [r["id"] for r in rows if r["refused"] == NO_RESULT or (r["detected"] == NO_RESULT and not r["registered_gap"])]
     through = [r["id"] for r in rows if r["refused"] == "not refused" and must_refuse(r["id"], r["phase"])]
+    # The suite judges what no attempt here shows: where the Pods ran, which images they ran and what a removal cost.
+    # One that failed because an attempt got through is told by that attempt, and any other failure leaves nothing to conclude.
+    if own.get("verdict") != "PASS" and not through:
+        failed = own.get("problems", []) + [r["id"] for r in own.get("records", own.get("checks", [])) if not r["pass"]]
+        problems.append("the suite did not pass: " + ("; ".join(failed) or "it left no verdict"))
     if problems or gaps or any(a["state"] == NO_RESULT for a in alarms.values()):
         verdict = NO_RESULT
     else:
