@@ -219,7 +219,7 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
   does not read the window again.
 - `ModelReleaseService.CreateRelease`, `StreamRollout`, `RollbackRelease`: a release is a write of
-  `spec.model.storageUri` (and optionally `spec.image`, `spec.engine.vllm.modelRevision`) that the InferenceDeployment
+  `spec.model.storageUri` (and optionally `spec.image`, `modelRevision` of `spec.engine.vllm` or `spec.engine.triton`) that the InferenceDeployment
   controller rolls out as it does any spec change; the replaced release is kept in an annotation as the one rollback
   target, and the stream reports the controller's own phase and `Available` condition for one generation.
   A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, whose
@@ -238,6 +238,8 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   Use an `https` URL where others can read the network to the gateway, because the key crosses it; the server warns at
   start about an `http` one.
   `docs/superpowers/specs/2026-12-26-served-revision-check-design.md` has what is compared and its limits.
+  A Triton engine names no address and no revision, so its replica is read from the `model.json` its Pod was created with
+  (`docs/superpowers/specs/2026-12-28-triton-served-revision-design.md`).
   Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
   and the API never does; label the objects the API already releases before upgrading to this version, because an
   unlabelled one is refused, its rollback included.
@@ -413,10 +415,12 @@ release, operation IDs over restarts and two replicas, and how long they are rem
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
 `EngineCommandLineTest` (38, which model, revision and served name a container was started with, and the lines nobody can
-read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (32, a
+read), `ServedEvidenceTest` (53, the two served revision designs' tables of evidence, row by row), `ServedRevisionTest` (32, a
 rollout that is `READY` only once every replica serves the release),
-`KubernetesAdaptersTest` (10, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
-the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (10, the rehearsal client's own
+`TritonRepositoryTest` (13, what a Triton replica was given to serve, and what is not read), `TritonReleaseTest` (6, a release and a rollback of a Triton
+deployment held to that, and the records from before),
+`KubernetesAdaptersTest` (12, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
+the client does not retry, a cancelled write that sends nothing, a Pod this API may not read or whose name is none, and which mounted annotations count as files), `ReleaseCliTest` (10, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
