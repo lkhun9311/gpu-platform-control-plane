@@ -39,6 +39,7 @@ SUITES=(
   hack/autoscale-late
   hack/silent-node
   hack/wrong-answers
+  hack/meter-replicas
   hack/triton-rollout
 )
 LOG=$(mktemp -d)

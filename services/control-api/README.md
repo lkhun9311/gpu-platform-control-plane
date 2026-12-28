@@ -55,10 +55,57 @@ rows in rowid order, the file's random `ledgerId`, and `maxSeq`.
 
 The gateway never calls the API, so the API being down only delays its copy.
 
+### Reading every gateway replica
+
+Replicas do not share a ledger, so each one is a source with a cursor, a watermark and gaps of its own.
+`config/gateway-ha-metered` runs them as a StatefulSet, whose Pods keep their names, addresses and volumes, and one entry
+here reads them all:
+
+```yaml
+control-api:
+  usage:
+    replicated-sources:
+      - name: gateway            # the StatefulSet's name; replica i is the source gateway-<i>
+        replicas: 3
+        url: "http://{replica}.gateway-replicas.gpu-platform-control-plane-system.svc:8081"
+        token-file: /etc/usage-token/token
+```
+
+A window is complete only once every source has been read past its end, so what matters is what happens when the number of
+replicas changes:
+
+- **More replicas than `replicas` says.** Each pass asks the cluster's DNS for the next few names, records what it finds
+  before it reads anything, and reads it.
+  A new replica's file was created inside some billing window, and nothing before it can be vouched for, so an invoice
+  whose window is open then needs a settlement for the gap `before:<ledger>`.
+- **Fewer replicas.** The one that is gone still holds every window after its last read, because its volume may have rows
+  that nobody read.
+  Scaling back up reads them.
+  To let it go for good, an administrator says when it stopped:
+
+```
+POST /api/v1/usage/sources/gateway-2/retire   {"stoppedAt": "2026-11-03T10:15:00Z", "reason": "scaled to two"}
+```
+
+  Windows after `stoppedAt` are free of it at once.
+  The span from its last read to `stoppedAt` becomes a gap, which holds the invoices it overlaps until it is settled.
+  A source is refused with 409 while it is configured or its name has an address, and when it gave a row that ended at
+  `stoppedAt` or later.
+  A `stoppedAt` before 1970 or at it says that the source never served, as for a name that was a mistake, and leaves no gap.
+- **A replica that comes back** is read from where it was, and its retirement is taken back.
+  Its gap stays, so a window it overlaps still needs the decision.
+
+`GET /api/v1/usage/sources` lists every source with whether it holds invoices, and the log names each unconfigured one
+once.
+Moving from a single `sources` entry to `replicated-sources` leaves the old name behind, and it is retired the same way.
+A source whose URL is a Service in front of several replicas would mix their ledgers, so an entry without `{replica}` in
+its URL, or two sources of one name, stops the start.
+So does a source that has the name of any replica, even of one that does not run yet.
+
 ### Settling usage the ledger cannot establish
 
 A gap (`ingest_gaps`) is a span in which rows of one gateway may be missing: time before its ledger file was created, a
-replaced file, rows pruned unread, or records the gateway counted lost.
+replaced file, rows pruned unread, records the gateway counted lost, or a replica retired with rows unread.
 An invoice that overlaps one stays open, because nothing can bring the rows back.
 An administrator can decide to close it as it is:
 
@@ -93,7 +140,7 @@ applies it.
 | | admin | tenant-admin | viewer | usage-reader |
 |---|---|---|---|---|
 | Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
-| Settle a usage gap | yes | no | no | no |
+| Settle a usage gap, list and retire usage sources | yes | no | no | no |
 | Issue and revoke keys | any tenant | own tenant | no | no |
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
 | Chat in the console's playground, which the tenant pays for | no | own tenant | no | no |
@@ -164,7 +211,7 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
 - `KeyService.ResolveKey`: whose key a secret is.
   It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
 - `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`, plus `ingested_through`: the
-  earliest of the watermarks each configured gateway sent with the last page that read its ledger to its end, unset
+  earliest of the watermarks each source that is not retired sent with the last page that read its ledger to its end, unset
   while any has never sent one.
   A gateway's watermark stays below every record still queued in its recorder, so a record that lands in its ledger
   after the read cannot end before it.
@@ -358,7 +405,7 @@ spec:
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-526 tests: `UsageSettlementTest` (11, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (40), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+545 tests: `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (11, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (43), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),

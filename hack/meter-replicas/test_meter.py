@@ -1,0 +1,491 @@
+"""Tests of the metered replicas rehearsal: the scorer on evidence made here, and load.sh against a server of its own.
+
+Each cell starts from evidence that passes, and a test changes one thing in it.
+"""
+
+import datetime
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import score  # noqa: E402
+
+T0 = 1_800_000_000
+BEGIN, END, TO = T0 + 30, T0 + 50, T0 + 90
+
+
+def iso(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
+
+
+class Cell:
+    """The evidence of one cell as the runner leaves it, in memory until save() writes it."""
+
+    def __init__(self, name):
+        want = score.CELLS[name]
+        n = 2 if name in ("scale-down", "after") else 3
+        self.name, self.replicas = name, [f"gateway-{i}" for i in range(n)]
+        self.target = {"kill": "gateway-1", "replace": "gateway-1", "volume-lost": "gateway-2", "scale-down": "gateway-2"}.get(name)
+        self.rep = {"cell": name, "from": iso(T0), "to": iso(TO), "prefix": "p", "replicas": self.replicas, "workers": 2}
+        names = sorted({*self.replicas, *([self.target] if self.target else [])})
+        before = [{"name": r, "uid": f"u-{r}", "claim": f"c-{r}", "restarts": 0, "ready": True} for r in names]
+        after = [dict(r) for r in before if r["name"] in self.replicas]
+        for r in after:
+            if r["name"] == self.target and name == "kill":
+                r["restarts"] = 1
+            if name == "roll" or (r["name"] == self.target and name in ("replace", "volume-lost")):
+                r["uid"] += "-new"
+            if r["name"] == self.target and name == "volume-lost":
+                r["claim"] += "-new"
+        self.fault = {"begin": BEGIN, "end": END, "before": before, "after": after}
+        if self.target:
+            self.fault["target"] = self.target
+        if want["api_down"]:
+            marks = {r: iso(BEGIN - 12) for r in names}
+            self.fault |= {"down_at": BEGIN - 11, "up_at": END + 1, "marks_down": marks, "marks_up": dict(marks)}
+        self.client, self.ledgers, self.copy = {}, {r: [] for r in names}, []
+        for i in range(150):
+            start = T0 + 1 + i // 2
+            self.client[f"p-{i % 2}-{i}"] = {"rid": f"p-{i % 2}-{i}", "start": start, "end": start + 1, "exit": 0, "status": 200, "done": 1, "input": i, "output": 60}
+            self.row(names[i % len(names)], i, start + 1)
+        # Requests in flight at the fault, one of which ends with no row.
+        if name in ("kill", "volume-lost"):
+            self.client["p-0-cut"] = {"rid": "p-0-cut", "start": BEGIN, "end": BEGIN + 1, "exit": 1, "status": 200, "done": 0, "input": None, "output": None}
+        self.client["p-0-refused"] = {"rid": "p-0-refused", "start": BEGIN + 1, "end": BEGIN + 1, "exit": 1, "status": 0, "done": 0, "input": None, "output": None}
+        if want["lost"]:
+            # Read to BEGIN - 12, so the target's later rows went with the volume.
+            self.copy = [r for r in self.copy if r["source"] != self.target or score.when(r["ended_at"]) < BEGIN - 12 or score.when(r["ended_at"]) > END]
+            self.ledgers[self.target] = [r for r in self.ledgers[self.target] if score.when(r["endedAt"]) > END]
+        if name == "scale-down":
+            gone = {r["request_id"] for r in self.copy}
+            self.copy = [r for r in self.copy if r["source"] != self.target or score.when(r["ended_at"]) < BEGIN]
+            # Nobody could be served by it after it stopped, so those requests were never sent.
+            for rid in gone - {r["request_id"] for r in self.copy}:
+                del self.client[rid]
+            del self.ledgers[self.target]
+            self.fault["lowered_at"] = BEGIN - 25
+            self.fault["sources_lowered"] = [{"source": self.target, "configured": False, "holdsInvoices": True, "caughtUp": iso(BEGIN - 13)}]
+        self.gaps = []
+        if want["gap"] == "needed":
+            key = {"kill": "file:1", "volume-lost": "replaced:a->b:0", "scale-down": "retired:x"}[name]
+            self.gaps = [{"source": self.target, "key": key, "from": iso(BEGIN - (12 if want["lost"] else 1)), "to": iso(END + 1), "records": None}]
+        self.first = self.state("OPEN" if self.gaps else "RECONCILED")
+        self.last = self.state({"either": "RECONCILED"}.get(want["last"], want["last"]))
+        if name == "scale-down":
+            self.first["sources"] = [{"source": self.target, "holdsInvoices": True}]
+            self.last["sources"] = [{"source": self.target, "holdsInvoices": False}]
+
+    def row(self, replica, i, ended):
+        self.ledgers[replica].append({"seq": len(self.ledgers[replica]) + 1, "entryId": f"e{i}", "requestId": f"p-{i % 2}-{i}", "endedAt": iso(ended), "inputTokens": i, "outputTokens": 60})
+        self.copy.append({"source": replica, "entry_id": f"e{i}", "request_id": f"p-{i % 2}-{i}", "outcome": "completed", "accuracy": "engine_final",
+                          "input_tokens": i, "output_tokens": 60, "ended_at": iso(ended)})
+
+    def state(self, status):
+        final = status in ("RECONCILED", "SETTLED")
+        invoice = {"status": status, "final": final, "requests": None, "input_tokens": None, "output_tokens": None}
+        if final:
+            invoice |= {"requests": len(self.copy), "input_tokens": sum(r["input_tokens"] for r in self.copy), "output_tokens": sum(r["output_tokens"] for r in self.copy)}
+        lines = [{k: r[k] for k in ("entry_id", "input_tokens", "output_tokens")} for r in self.copy]
+        return {"invoice": invoice, "lines": lines, "all-lines": [{**ln, "window_from": iso(T0)} for ln in lines],
+                "copy": [dict(r) for r in self.copy], "gaps": [dict(g) for g in self.gaps], "sources": []}
+
+    def save(self, root):
+        d = os.path.join(root, "cells", self.name)
+        for part in ("first", "last"):
+            os.makedirs(os.path.join(d, part))
+            for k, v in getattr(self, part).items():
+                self.write(d, os.path.join(part, k + ".json"), json.dumps(v))
+        self.write(d, "rep.json", json.dumps(self.rep))
+        self.write(d, "fault.json", json.dumps(self.fault))
+        sent = [{"rid": r["rid"], "sent": r["start"]} for r in self.client.values()]
+        self.write(d, "client.jsonl", "".join(json.dumps(r) + "\n" for r in [*sent, *self.client.values(), {"end": TO - 5, "workers": 2}]))
+        for r, rows in self.ledgers.items():
+            self.write(d, f"ledger-{r}.jsonl", "".join(json.dumps(x) + "\n" for x in rows))
+            self.write(d, f"ledger-{r}-file.json", json.dumps({"ledgerId": "L" + r, "maxSeq": max(x["seq"] for x in rows)}))
+        return d
+
+    @staticmethod
+    def write(d, name, text):
+        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+class Score(unittest.TestCase):
+    def judge(self, cell, after_save=None):
+        with tempfile.TemporaryDirectory() as root:
+            d = cell.save(root)
+            if after_save:
+                after_save(d)
+            return score.score(root)["cells"][cell.name]
+
+    def fails(self, cell, why):
+        v = self.judge(cell)
+        self.assertEqual(v["verdict"], "FAIL", v)
+        self.assertIn(why, " ".join(v["why"]))
+
+    def no_result(self, cell, why, after_save=None):
+        v = self.judge(cell, after_save)
+        self.assertEqual(v["verdict"], "NO RESULT", v)
+        self.assertIn(why, " ".join(v["why"]))
+
+    def test_every_registered_cell_passes_on_whole_evidence(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in score.CELLS:
+                Cell(name).save(root)
+            out = score.score(root)
+        self.assertEqual({n: v["why"] for n, v in out["cells"].items()}, {n: [] for n in score.CELLS})
+        self.assertEqual(out["verdict"], "PASS")
+        cut = "cut when the process died, before the gateway could record them"
+        self.assertEqual(out["cells"]["kill"]["unaccounted"][cut], 1)
+        self.assertGreater(out["cells"]["volume-lost"]["unaccounted"]["recorded on a volume that nobody can read"], 0)
+
+    def test_a_missing_cell_leaves_the_rehearsal_without_a_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in score.CELLS:
+                if name != "after":
+                    Cell(name).save(root)
+            self.assertEqual(score.score(root)["verdict"], "NO RESULT")
+            bad = Cell("after")
+            bad.last["invoice"]["final"] = False
+            bad.save(root)
+            self.assertEqual(score.score(root)["verdict"], "FAIL")
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(score.score(root)["verdict"], "NO RESULT")
+
+    def test_each_missing_file_is_no_result_and_never_a_zero(self):
+        for name in ("steady", "volume-lost"):
+            with tempfile.TemporaryDirectory() as root:
+                d = Cell(name).save(root)
+                files = [os.path.relpath(os.path.join(at, f), d) for at, _, fs in os.walk(d) for f in fs]
+            self.assertGreater(len(files), 15)
+            for f in files:
+                with self.subTest(cell=name, file=f):
+                    self.no_result(Cell(name), "cannot be read", lambda d, f=f: os.remove(os.path.join(d, f)))
+                    # An answer that was lost leaves an empty file, which is not an empty list.
+                    v = self.judge(Cell(name), lambda d, f=f: Cell.write(d, f, ""))
+                    self.assertEqual(v["verdict"], "NO RESULT", (f, v))
+
+    def test_a_completed_request_without_a_row_fails_where_nothing_may_be_lost(self):
+        for name in ("steady", "kill", "roll", "after"):
+            with self.subTest(name):
+                c = Cell(name)
+                gone = c.last["copy"].pop(3)
+                c.last["lines"] = [x for x in c.last["lines"] if x["entry_id"] != gone["entry_id"]]
+                self.fails(c, "not billed exactly once")
+
+    def test_a_lost_request_outside_the_gap_fails(self):
+        for name in ("volume-lost", "scale-down"):
+            with self.subTest(name):
+                c = Cell(name)
+                gone = next(r for r in c.last["copy"] if r["source"] == "gateway-0" and score.when(r["ended_at"]) < BEGIN - 20)
+                c.last["copy"].remove(gone)
+                c.last["lines"] = [x for x in c.last["lines"] if x["entry_id"] != gone["entry_id"]]
+                self.fails(c, "not billed exactly once")
+
+    def test_a_request_billed_twice_fails(self):
+        c = Cell("steady")
+        c.last["lines"].append(dict(c.last["lines"][0]))
+        self.fails(c, "2 line(s)")
+        c = Cell("steady")
+        c.last["copy"].append({**c.last["copy"][0], "entry_id": "again"})
+        c.last["lines"].append({"entry_id": "again"})
+        self.fails(c, "2 row(s)")
+        c = Cell("steady")
+        c.last["all-lines"].append({**c.last["all-lines"][0], "window_from": iso(T0 - 500)})
+        self.fails(c, "two invoices")
+
+    def test_tokens_that_differ_from_the_clients_or_the_ledgers_fail(self):
+        c = Cell("steady")
+        c.client["p-0-4"]["output"] = 61
+        self.fails(c, "other tokens than its client counted")
+        c = Cell("steady")
+        c.ledgers["gateway-0"][2]["outputTokens"] = 61
+        self.fails(c, "not in the control API's copy as they are")
+        # Two requests of one size that swapped their ids keep every count, so only the replica's own row shows it.
+        c = Cell("steady")
+        x, y = [r for r in c.last["copy"] if r["source"] == "gateway-0"][:2]
+        for r in c.ledgers["gateway-0"]:
+            if r["entryId"] in (x["entry_id"], y["entry_id"]):
+                r["inputTokens"] = 7
+        for r in c.last["copy"] + c.last["lines"]:
+            if r["entry_id"] in (x["entry_id"], y["entry_id"]):
+                r["input_tokens"] = 7
+        for rid in (x["request_id"], y["request_id"]):
+            c.client[rid]["input"] = 7
+        c.last["invoice"]["input_tokens"] = sum(r["input_tokens"] for r in c.last["copy"])
+        x["request_id"], y["request_id"] = y["request_id"], x["request_id"]
+        self.fails(c, "2 rows of gateway-0's ledger are not in the control API's copy")
+        # The entries and the totals stay the same, so only a comparison line by line sees it.
+        c = Cell("steady")
+        x, y = c.last["lines"][:2]
+        x["input_tokens"], y["input_tokens"] = y["input_tokens"], x["input_tokens"]
+        self.fails(c, "2 lines are billed for other tokens")
+        c = Cell("steady")
+        c.last["lines"][0]["output_tokens"] += 1
+        self.fails(c, "1 lines are billed for other tokens")
+        c = Cell("steady")
+        c.last["invoice"]["output_tokens"] += 1
+        self.fails(c, "totals")
+
+    def test_a_row_only_one_side_holds_fails(self):
+        c = Cell("steady")
+        c.ledgers["gateway-0"].append({"seq": 51, "entryId": "unread", "endedAt": iso(T0 + 60), "inputTokens": 1, "outputTokens": 1})
+        self.fails(c, "not in the control API's copy as they are")
+        c = Cell("kill")
+        c.ledgers["gateway-1"].pop(0)
+        self.fails(c, "not in its ledger")
+        c = Cell("steady")
+        c.last["copy"][0]["source"] = "gateway"
+        self.fails(c, "which is no replica")
+
+    def test_a_volume_loss_that_no_gap_names_fails(self):
+        for name in ("kill", "volume-lost", "scale-down"):
+            with self.subTest(name):
+                c = Cell(name)
+                c.first["gaps"], c.last["gaps"] = [], []
+                self.fails(c, "no gap names the span")
+        c = Cell("kill")
+        c.last["gaps"][0]["from"], c.last["gaps"][0]["to"] = iso(T0 + 1), iso(T0 + 5)
+        self.fails(c, "no gap covers the time of the fault")
+        c = Cell("volume-lost")
+        c.last["gaps"][0]["key"] = "before:x"
+        self.fails(c, "no gap says replaced")
+        c = Cell("volume-lost")
+        c.last["gaps"][0]["to"] = None
+        self.fails(c, "a gap has no end")
+        c = Cell("kill")
+        c.last["gaps"][0]["source"] = "gateway-0"
+        self.fails(c, "nothing happened to")
+
+    def test_an_invoice_that_closed_over_a_gap_or_stayed_open_without_one_fails(self):
+        c = Cell("volume-lost")
+        c.first["invoice"] |= {"status": "RECONCILED", "final": True}
+        self.fails(c, "before anyone decided")
+        c = Cell("volume-lost")
+        c.last["invoice"] |= {"status": "RECONCILED", "final": True}
+        self.fails(c, "ended RECONCILED, not OPEN")
+        c = Cell("roll")
+        c.first["invoice"] |= {"status": "OPEN", "final": False}
+        self.fails(c, "although nothing was missing")
+        c = Cell("roll")
+        c.first["gaps"] = c.last["gaps"] = [{"source": "gateway-0", "key": "k", "from": iso(BEGIN), "to": iso(END)}]
+        self.fails(c, "a window in which nothing was lost")
+
+    def test_a_replica_that_closed_in_time_or_not_is_judged_by_its_own_gap(self):
+        self.assertEqual(self.judge(Cell("replace"))["verdict"], "PASS")
+        c = Cell("replace")
+        gap = {"source": "gateway-1", "key": "f:1", "from": iso(BEGIN), "to": iso(END)}
+        c.first["gaps"], c.last["gaps"] = [gap], [gap]
+        self.fails(c, "was RECONCILED before anyone decided")
+        c.first["invoice"] |= {"status": "OPEN", "final": False}
+        c.last["invoice"]["status"] = "SETTLED"
+        self.assertEqual(self.judge(c)["verdict"], "PASS")
+
+    def test_an_answer_cut_without_a_row_needs_a_gap(self):
+        cut = {"rid": "p-0-x", "start": T0 + 70, "end": T0 + 71, "exit": 1, "status": 200, "done": 0, "input": None, "output": None}
+        for name in ("steady", "roll", "kill"):
+            with self.subTest(name):
+                c = Cell(name)
+                c.client["p-0-x"] = dict(cut)
+                self.fails(c, "no gap covers them")
+
+    def test_a_scale_down_is_followed_from_the_lowered_count_to_the_retirement(self):
+        c = Cell("scale-down")
+        c.fault["sources_lowered"][0]["caughtUp"] = iso(BEGIN - 26)
+        self.fails(c, "above the configured count was not read")
+        c = Cell("scale-down")
+        c.first["sources"][0]["holdsInvoices"] = False
+        self.fails(c, "did not hold the invoice")
+        c = Cell("scale-down")
+        c.last["sources"][0]["holdsInvoices"] = True
+        self.fails(c, "still holds")
+
+    def test_a_fault_that_did_not_happen_as_registered_is_no_result(self):
+        def after(name, replica, **change):
+            c = Cell(name)
+            next(r for r in c.fault["after"] if r["name"] == replica).update(change)
+            return c
+
+        self.no_result(after("kill", "gateway-1", restarts=0), "not killed in place")
+        self.no_result(after("kill", "gateway-0", restarts=1), "the cell is not about it")
+        self.no_result(after("replace", "gateway-1", uid="u-gateway-1"), "not a new Pod")
+        self.no_result(after("replace", "gateway-1", claim="other"), "not a new Pod")
+        self.no_result(after("volume-lost", "gateway-2", claim="c-gateway-2"), "did not lose its volume")
+        self.no_result(after("roll", "gateway-0", uid="u-gateway-0"), "not a new Pod")
+        # Naming a replica that stayed as the target would otherwise pass with nothing removed.
+        c = Cell("scale-down")
+        c.fault["target"] = "gateway-1"
+        c.fault["before"] = [r for r in c.fault["before"] if r["name"] in c.replicas]
+        self.no_result(c, "still there")
+        c = Cell("roll")
+        c.fault["marks_up"]["gateway-0"] = iso(BEGIN)
+        self.no_result(c, "was to be down")
+        c = Cell("roll")
+        c.fault["up_at"] = END - 1
+        self.no_result(c, "not down for the whole fault")
+        c = Cell("kill")
+        del c.fault["end"]
+        self.no_result(c, "did not complete")
+        c = Cell("volume-lost")
+        c.last |= {k: Cell("steady").last[k] for k in ("copy", "lines", "all-lines")}
+        self.no_result(c, "shows no loss")
+
+    def test_a_load_that_shows_nothing_is_no_result(self):
+        c = Cell("steady")
+        c.client = dict(list(c.client.items())[:90])
+        self.no_result(c, "only 90 requests completed")
+        c = Cell("steady")
+        c.fault["end"] = TO - 1
+        self.no_result(c, "both sides")
+        c = Cell("steady")
+        c.ledgers["gateway-2"] = [{"seq": 1, "entryId": "old", "endedAt": iso(T0 - 9), "inputTokens": 1, "outputTokens": 1}]
+        self.no_result(c, "did not reach every replica")
+        c = Cell("steady")
+        c.client["p-0-0"]["start"] = T0 - 1
+        self.no_result(c, "outside the window")
+
+    def test_a_record_cut_short_is_no_result(self):
+        def drop_last(name):
+            def change(d):
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    lines = f.readlines()[:-1]
+                Cell.write(d, name, "".join(lines))
+            return change
+
+        self.no_result(Cell("steady"), "cut short", drop_last("client.jsonl"))
+        self.no_result(Cell("steady"), "not whole", drop_last("ledger-gateway-1.jsonl"))
+        self.no_result(Cell("steady"), "one ledger file",
+                       lambda d: Cell.write(d, "ledger-gateway-1-file.json", json.dumps({"ledgerId": "Lgateway-0", "maxSeq": 50})))
+        c = Cell("steady")
+        c.last["invoice"] = None
+        self.no_result(c, "no invoice")
+
+    def test_a_client_record_that_does_not_add_up_is_no_result(self):
+        def edit(change):
+            def go(d):
+                path = os.path.join(d, "client.jsonl")
+                with open(path, encoding="utf-8") as f:
+                    rows = [json.loads(line) for line in f]
+                Cell.write(d, "client.jsonl", "".join(json.dumps(r) + "\n" for r in change(rows)))
+            return go
+
+        # A worker that died in its request leaves the line before it and none after.
+        self.no_result(Cell("kill"), "has no end", edit(lambda rows: [r for r in rows if not (r.get("rid") == "p-0-cut" and "exit" in r)]))
+        self.no_result(Cell("steady"), "not this cell's own", edit(lambda rows: [rows[0], *rows]))
+        self.no_result(Cell("steady"), "lacks a figure", edit(lambda rows: [{k: v for k, v in r.items() if k != "status"} for r in rows]))
+        c = Cell("steady")
+        c.rep["prefix"] = "other"
+        self.no_result(c, "not this cell's own")
+
+    def test_evidence_of_another_cell_or_shape_is_no_result(self):
+        c = Cell("steady")
+        c.rep["cell"] = "after"
+        self.no_result(c, "another cell")
+        c = Cell("steady")
+        c.last["copy"] = {}
+        self.no_result(c, "another shape")
+        c = Cell("steady")
+        c.last["copy"], c.last["lines"] = [], []
+        self.no_result(c, "copy is empty")
+        c = Cell("steady")
+        c.fault["before"] = []
+        self.no_result(c, "before the fault were not recorded")
+        c = Cell("steady")
+        c.fault["before"].pop()
+        self.no_result(c, "before the fault are not the expected")
+        c = Cell("scale-down")
+        c.fault["after"] = c.fault["before"]
+        self.no_result(c, "not the ones the window ended with")
+        c = Cell("kill")
+        c.fault["target"] = "gateway-9"
+        self.no_result(c, "cell is not about it")
+        c = Cell("steady")
+        c.fault["begin"], c.fault["end"] = T0 + 40.2, T0 + 40.4
+        c.client = {k: r for k, r in c.client.items() if r["end"] < T0 + 40 or r["start"] > T0 + 41}
+        self.no_result(c, "in flight during the fault")
+        c = Cell("steady")
+        c.last["copy"][0]["ended_at"] = c.ledgers["gateway-0"][0]["endedAt"] = "2027-01-15T08:00:02"
+        self.no_result(c, "has no zone")
+
+    def test_a_line_that_no_row_explains_fails(self):
+        c = Cell("steady")
+        c.last["lines"].append({"entry_id": "nobody"})
+        self.fails(c, "not the copied rows")
+
+    def test_a_cell_has_to_end_in_its_registered_state(self):
+        c = Cell("kill")
+        c.first["gaps"], c.last["gaps"] = [], []
+        for part in (c.first, c.last):
+            part["invoice"] = c.state("RECONCILED")["invoice"]
+        self.fails(c, "has to end SETTLED")
+
+    def test_the_command_exits_by_the_verdict(self):
+        run = [sys.executable, "-I", "-B", os.path.join(HERE, "score.py")]
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(subprocess.run([*run, root], capture_output=True).returncode, 2)
+            for name in score.CELLS:
+                Cell(name).save(root)
+            self.assertEqual(subprocess.run([*run, root], capture_output=True).returncode, 0)
+        listed = subprocess.run([*run, "--cells"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(listed, list(score.CELLS))
+        with open(os.path.join(HERE, "cells.sh"), encoding="utf-8") as f:
+            runner = f.read()
+        for name in listed:
+            self.assertIn(f"fault_{name.replace('-', '_')}() {{", runner)
+
+
+class Engine(http.server.BaseHTTPRequestHandler):
+    """Streams like the gateway in front of the stub, and cuts or refuses the requests it is told to."""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        n = int(self.headers["X-Request-Id"].rsplit("-", 1)[1])
+        self.send_response(503 if n == 1 else 200)
+        self.end_headers()
+        if n == 1:
+            return
+        self.wfile.write(b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n')
+        if n != 2:
+            self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":60}}\n\ndata: [DONE]\n\n')
+
+    def log_message(self, *args):
+        pass
+
+
+class Load(unittest.TestCase):
+    def test_the_client_records_what_each_request_came_to(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "cell")
+            p = subprocess.Popen(["sh", os.path.join(HERE, "load.sh"), out, "2", "p", "key", "m",
+                                  f"http://127.0.0.1:{server.server_port}/v1/chat/completions", str(int(time.time()) + 60)])
+            time.sleep(3)
+            Cell.write(out, "stop", "")
+            self.assertEqual(p.wait(timeout=60), 0)
+            with open(os.path.join(d, "client.jsonl"), "w", encoding="utf-8") as f:
+                for name in ("worker.0", "worker.1", "done"):
+                    with open(os.path.join(out, name), encoding="utf-8") as part:
+                        f.write(part.read())
+            got = score.read_client(os.path.join(d, "client.jsonl"), "p", 2)
+        self.assertGreater(len(got), 8)
+        for rid, r in got.items():
+            n = int(rid.rsplit("-", 1)[1])
+            with self.subTest(rid=rid):
+                self.assertEqual(r["status"], 503 if n == 1 else 200)
+                self.assertEqual(score.whole(r), n not in (1, 2))
+                self.assertEqual((r["input"], r["output"]), (None, None) if n in (1, 2) else (7, 60))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,12 +11,14 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.Settlements
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord as LedgerRow
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageService
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSources
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageWindow
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
@@ -79,6 +81,7 @@ class UsageGrpcTest : PostgresTest() {
     @Autowired lateinit var calls: DomainCalls
     @Autowired lateinit var marks: IngestMarks
     @Autowired lateinit var settlements: Settlements
+    @Autowired lateinit var registry: SourceRegistry
     @Autowired lateinit var jdbc: JdbcClient
     @Autowired lateinit var puller: UsagePuller
     @Autowired lateinit var gatewayClient: GatewayUsageClient
@@ -92,6 +95,8 @@ class UsageGrpcTest : PostgresTest() {
 
     @BeforeEach
     fun start() {
+        // The suite shares one database, and a source another test met would hold every window here.
+        jdbc.sql("DELETE FROM usage_sources").update()
         tx.executeWithoutResult { tenants.create(ROOT, tenant, tenant) }
         if (tenants.find("team-b").isEmpty) {
             tx.executeWithoutResult { tenants.create(ROOT, "team-b", "team-b") }
@@ -389,9 +394,9 @@ class UsageGrpcTest : PostgresTest() {
         val p = ControlApiProperties(
             listOf(),
             ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
-            ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, Duration.ofHours(1), 100),
+            ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, listOf(), Duration.ofHours(1), 100),
         )
-        return UsageService(tenants, ledger, puller, gatewayClient, p, reader, marks, settlements)
+        return UsageService(tenants, ledger, puller, gatewayClient, UsageSources(p, registry) { setOf() }, reader, marks, settlements)
     }
 
     private fun streamOf(t: String) = streamUsageRecordsRequest {

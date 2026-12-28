@@ -1,0 +1,26 @@
+# Gives each replica the address gateway-<n>.gateway-replicas, which the control API reads its ledger at.
+# It is headless, so no address of its own spreads a reader over the replicas: one ledger's cursor would then be applied
+# to another's rows.
+# The port is the metrics port that config/gateway/service.yaml leaves out on purpose.
+# A headless name gives no access a Pod address does not already give, and /usage and /usage/records demand a token.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-replicas
+  namespace: system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  clusterIP: None
+  # A replica that is not ready yet still has a ledger to read, and it may hold the last rows of the process before it.
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway
+  ports:
+  - name: metrics
+    port: 8081
+    targetPort: metrics
+    protocol: TCP

@@ -94,7 +94,6 @@ Established crd/gpuquotapolicies.platform.lkhun9311.github.io
 - namespace/$NS
 - gpuquotapolicy/serve-a-quota
 - resourcequota/gpuquota-serve-a-quota -n $NS
-- role/control-api-served-revision -n $NS
 - secret/gateway-api-keys -n $SYS
 - validatingwebhookconfigurations
 - clusterrolebinding/inferencedeployment-release-writer
@@ -120,9 +119,17 @@ if not items:
 if want != "-" and not all(any(c["type"] == want and c["status"] == "True" for c in i.get("status", {}).get("conditions", [])) for i in items):
     sys.exit("not " + want)' "$want" 2>&1) || missing="$missing $object: $(tail -n 1 <<<"${why:-unreadable}");"
   done < <(objects)
-  why=$(k get namespace "$NS" -o jsonpath='{.metadata.labels.platform\.lkhun9311\.github\.io/tenant}' 2>>"$LOG") || why=""
-  [ "$why" = serve-a ] || missing="$missing namespace/$NS carries tenant label '${why}' and not serve-a;"
   [ -z "$missing" ]
+}
+# tenant_boundary: the tenant's own bundle, with the label the control API finds the tenant by and its right to read an engine Pod.
+# No Argo CD application holds it, and only this step applies it, so the rehearsal cannot pass on a bundle the paid run lacks.
+# Applied by the server under its own name, so Argo CD does not see its last-applied note replaced and take the label off again.
+tenant_boundary() {
+  local label
+  k apply --server-side --force-conflicts --field-manager=wrong-answers -k "config/tenants/$NS" >>"$LOG" 2>&1 || { why="it was not applied"; return 1; }
+  label=$(k get namespace "$NS" -o jsonpath='{.metadata.labels.platform\.lkhun9311\.github\.io/tenant}' 2>>"$LOG") || label=""
+  [ "$label" = "$NS" ] || { why="namespace/$NS carries tenant label '$label' and not $NS"; return 1; }
+  k -n "$NS" get role/control-api-served-revision rolebinding/control-api-served-revision >>"$LOG" 2>&1 || { why="the control API's right to read an engine Pod is not there"; return 1; }
 }
 
 # engine_manifest NAME MODEL URI REVISION: one replica of a model behind its own Service.
@@ -288,7 +295,7 @@ api_answers() {
 }
 
 prepare() {
-  local app missing="" jwks f want got
+  local app missing="" why="" jwks f want got
   [ ! -e "$OUT/provenance.txt" ] || die "$OUT already holds a prepared study"
   wait_until "$OBJECT_WAIT_S" present || die "after $OBJECT_WAIT_S s the cluster lacks what this study works on:$missing"
   if [ "$TARGET" = eks ]; then
@@ -298,6 +305,7 @@ prepare() {
       [ -z "$(k -n argocd get application "$app" -o jsonpath='{.spec.syncPolicy.automated}')" ] || die "$app still syncs by itself"
     done
   fi
+  wait_until 60 tenant_boundary || die "$NS's boundary is not in force: $why"
   kl 330 -n "$NS" delete inferencedeployment --all --wait=true --timeout=300s >>"$LOG" 2>&1 || die "could not remove the engine that holds $NS's GPU"
   k patch gpuquotapolicy serve-a-quota --type merge -p '{"spec":{"limits":{"gpuCount":2},"rateLimit":{"requestsPerMinute":6000,"burst":100}}}' >>"$LOG" 2>&1 ||
     die "could not raise $NS to two GPUs and the load's rate"

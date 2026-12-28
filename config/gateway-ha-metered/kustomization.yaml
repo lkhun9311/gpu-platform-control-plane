@@ -1,0 +1,25 @@
+# The metered form of config/gateway-ha: the same three replicas, each with its own name, address and ledger volume.
+#
+# The control API copies each replica's ledger as a source of its own, so a replica has to come back under the name and
+# with the file it had; a Deployment's Pods keep neither.
+# docs/superpowers/specs/2026-12-28-meter-every-replica-design.md says what else was considered.
+#
+# What the overlay needs before it is applied:
+# - a Secret named gateway-usage-token with the key token, which /usage/records demands;
+# - the matching entry in the control API's configuration, one per StatefulSet (services/control-api/README.md);
+# - a default StorageClass, because every replica claims a volume.
+# A namespace that runs config/gateway or config/gateway-ha has a Deployment of the same name, and it has to be deleted,
+# or its Pods stay behind the same Service and serve requests that nothing records.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gpu-platform-control-plane-system
+resources:
+- ../gateway-ha
+- replicas-service.yaml
+patches:
+- path: statefulset-patch.yaml
+  target:
+    kind: Deployment
+    name: gateway
+  options:
+    allowKindChange: true

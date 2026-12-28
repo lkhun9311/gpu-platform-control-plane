@@ -68,6 +68,8 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("alice", post("/api/v1/key-snapshot/publish")),
                 Arguments.of("alice", get("/api/v1/usage/reconciliation").param("source", "gw")),
                 Arguments.of("alice", post("/api/v1/usage/sources/gw/pull")),
+                Arguments.of("alice", get("/api/v1/usage/sources")),
+                Arguments.of("alice", post("/api/v1/usage/sources/gw/retire").content("{\"stoppedAt\":\"2026-01-01T00:00:00Z\",\"reason\":\"r\"}")),
                 // viewer: reads its own tenant and changes nothing, not even there.
                 Arguments.of("victor", post("/api/v1/tenants").content("{\"id\":\"t-y\",\"displayName\":\"y\"}")),
                 Arguments.of("victor", post("/api/v1/tenants/team-a/keys")),
@@ -86,6 +88,7 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("billing", post(someKey)),
                 Arguments.of("billing", post("/api/v1/key-snapshot/publish")),
                 Arguments.of("billing", post("/api/v1/usage/sources/gw/pull")),
+                Arguments.of("billing", post("/api/v1/usage/sources/gw/retire").content("{\"stoppedAt\":\"2026-01-01T00:00:00Z\",\"reason\":\"r\"}")),
                 Arguments.of("billing", get("/api/v1/tenants/team-a/keys")),
                 Arguments.of("billing", get("/api/v1/tenants/team-a")),
                 Arguments.of("billing", get("/api/v1/audit")),
@@ -139,7 +142,7 @@ class PermissionTest extends PostgresTest {
     @Test
     void aPageSizeTheGatewayRefusesIsRefusedAtStartup() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> new io.github.lkhun9311.gpuaas.controlapi.config
-                        .ControlApiProperties.Usage(java.util.List.of(), java.time.Duration.ofSeconds(1), 5001))
+                        .ControlApiProperties.Usage(java.util.List.of(), java.util.List.of(), java.time.Duration.ofSeconds(1), 5001))
                 .hasMessageContaining("at most 5000");
     }
 

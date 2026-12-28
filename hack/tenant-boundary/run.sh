@@ -16,6 +16,9 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 # shellcheck source=hack/tenant-boundary/platform.sh
 . "$(dirname "$0")/platform.sh" || exit 2
+# shellcheck source=hack/tenant-boundary/detect/detect.sh
+. "$(dirname "$0")/detect/detect.sh" || exit 2
+tb_detect_preflight || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
@@ -62,6 +65,7 @@ LOG=$OUT/run.log
 WORK=$(mktemp -d)
 CREATED_NS=()
 cleanup() {
+  tb_detect_stop
   rm -rf "$WORK"
   [ "${KEEP:-0}" != 1 ] || return 0
   if [ "$TB_PLATFORM" = kind ]; then
@@ -84,7 +88,9 @@ die() { echo "run: $*; see $LOG" >&2; tail -20 "$LOG" >&2; exit 1; }
 rec() {
   local id=$1; shift
   local rc=0
+  tb_mark "$id"
   "$@" >"$WORK/out" 2>"$WORK/err" || rc=$?
+  tb_mark_end "$id"
   python3 - "$id" "$rc" "$WORK/out" "$WORK/err" >>"$OUT/results.jsonl" <<'EOF'
 import json, sys
 id_, rc, out, err = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
@@ -124,6 +130,8 @@ json.dump(r, open(sys.argv[1], "w"), indent=2)
 EOF
 fi
 
+tb_detect_init lab || die "prepare the detection run"
+
 echo "== cluster" | tee -a "$LOG"
 if [ "$TB_PLATFORM" = kind ]; then
 cat >"$WORK/kind.yaml" <<EOF
@@ -137,6 +145,7 @@ nodes:
   - role: worker
   - role: worker
 EOF
+tb_detect_kind_config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "add the audit log to the kind configuration"
 ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 # The host is shared with other sessions' clusters, so CPUSET confines this one's nodes the way hack/e2e-kind/run.sh does.
 if [ -n "${CPUSET:-}" ]; then
@@ -260,6 +269,8 @@ fi
 printf '%s\n' "${TB_ENROLLED[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' >"$WORK/enrolled.json"
 tb_record "$OUT/run.json" enrolled_namespaces "$WORK/enrolled.json" || die "record the enrolled namespaces"
 
+tb_detect_begin 2>>"$LOG" || die "start the detector"
+
 echo "== api checks" | tee -a "$LOG"
 job() { # job <ns> <name>
   cat <<EOF
@@ -309,6 +320,8 @@ rec tenant-to-other-engine get train-a rank-0 "http://$ENGINE_B:8000/"
 rec tenant-to-gateway-metrics get train-a rank-0 "http://$GATEWAY:9090/"
 rec trainer-to-own-engine get train-a rank-0 "http://$ENGINE_A:8000/"
 k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG"
+
+tb_detect_end tb_quiet_lab
 
 echo "== verdict" | tee -a "$LOG"
 python3 "$HERE/check.py" "$OUT" | tee -a "$LOG"

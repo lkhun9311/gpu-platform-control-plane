@@ -38,10 +38,12 @@ public class UsagePuller {
 
     private final UsagePageAppender appender;
     private final IngestMarks marks;
+    private final UsageSources sources;
 
-    public UsagePuller(ControlApiProperties props, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks,
+    public UsagePuller(ControlApiProperties props, UsageSources sources, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks,
             UsagePageAppender appender) {
         this.props = props;
+        this.sources = sources;
         this.gateway = gateway;
         this.ledger = ledger;
         this.marks = marks;
@@ -50,9 +52,9 @@ public class UsagePuller {
 
     @Scheduled(fixedDelayString = "${control-api.usage.pull-interval}")
     public void pullAll() {
-        for (ControlApiProperties.Source s : props.usage().sources()) {
+        for (ControlApiProperties.Source s : sources.toPull()) {
             try {
-                pull(s);
+                read(s);
             } catch (RuntimeException e) {
                 log.warn("usage pull from {} failed; the next pass resumes from the same cursor", s.name(), e);
             }
@@ -60,11 +62,20 @@ public class UsagePuller {
     }
 
     /**
+     * Reads one source now, with every replica found recorded first as a scheduled pass does.
+     * Asking for each configured source by hand would otherwise move all their marks past a replica nobody has met.
+     */
+    public Pass pull(ControlApiProperties.Source source) {
+        sources.toPull();
+        return read(source);
+    }
+
+    /**
      * Reads a source until it has nothing new or the pass is spent.
      * One source is pulled by one pass at a time in this process; a second replica is kept honest by the cursor check
      * in {@link UsageLedger#appendPage}, which also decides whether the gaps this pass inferred are recorded.
      */
-    public synchronized Pass pull(ControlApiProperties.Source source) {
+    private synchronized Pass read(ControlApiProperties.Source source) {
         int pages = 0;
         int inserted = 0;
         int duplicates = 0;
