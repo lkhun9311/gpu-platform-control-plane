@@ -351,7 +351,7 @@ class KubernetesAdaptersTest {
 
     /**
      * A Pod's annotation can be edited while the file made from it keeps what the engine read.
-     * So its content counts only when the apiserver's note of its last writer is no younger than the Pod.
+     * So its content counts only when the apiserver's note of its last writer is no younger than the Pod and is its creator's.
      */
     @Test
     fun anAnnotationMountedAsAFileCountsOnlyAsThePodWasCreatedWithIt() {
@@ -359,6 +359,8 @@ class KubernetesAdaptersTest {
         assertThat(doubts[0]).isEmpty()
         assertThat(doubts[1]).contains("written after the Pod was created")
         assertThat(doubts[2]).contains("does not say when")
+        // An edit in the second of the creation carries the same time, and only its author tells it apart.
+        assertThat(given("2026-12-28T00:00:00Z", "model.json", byCreator = false).doubt).contains("not written by whoever created the Pod")
         assertThat(given("2026-12-28T00:00:00Z", "model.json").content).isEqualTo("{}")
     }
 
@@ -368,13 +370,16 @@ class KubernetesAdaptersTest {
         assertThatThrownBy { given("2026-12-28T00:00:00Z", null) }.isInstanceOf(NoSuchElementException::class.java)
     }
 
-    private fun given(at: String?, mountedAlone: String?): EnginePods.GivenFile {
+    private fun given(at: String?, mountedAlone: String?, byCreator: Boolean = true): EnginePods.GivenFile {
         val apiserver = KubernetesMockServer(false)
         apiserver.init()
         try {
             val notes = at?.let {
                 ManagedFieldsEntryBuilder().withTime(it).withFieldsV1(
-                    FieldsV1().apply { setAdditionalProperty("f:metadata", mapOf("f:annotations" to mapOf("f:example/m" to emptyMap<String, Any>()))) },
+                    FieldsV1().apply {
+                        setAdditionalProperty("f:metadata", mapOf("f:annotations" to mapOf("f:example/m" to emptyMap<String, Any>())))
+                        if (byCreator) setAdditionalProperty("f:spec", mapOf("f:containers" to emptyMap<String, Any>()))
+                    },
                 ).build()
             }
             val pod = PodBuilder().withNewMetadata().withName("chat-a").withNamespace("serving-a").withUid("u")

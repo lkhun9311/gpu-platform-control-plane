@@ -158,6 +158,8 @@ class TritonReleaseTest : PostgresTest() {
         ManagedFieldsEntryBuilder().withManager(manager).withOperation("Update").withTime(at).withFieldsV1(
             FieldsV1().apply {
                 setAdditionalProperty("f:metadata", mapOf("f:annotations" to annotations.associate { "f:$it" to emptyMap<String, Any>() }))
+                // Only the note of whoever created the Pod holds its containers.
+                if (manager == "kube-controller-manager") setAdditionalProperty("f:spec", mapOf("f:containers" to emptyMap<String, Any>()))
             },
         ).build()
 
@@ -265,6 +267,12 @@ class TritonReleaseTest : PostgresTest() {
             "was written after the Pod was created" to { p ->
                 p.metadata.managedFields = listOf(
                     wrote("kube-controller-manager", BEFORE, CONFIG), wrote("kubectl-annotate", AFTER, MODEL_JSON),
+                )
+            },
+            // Both times are whole seconds, so an edit right after the creation can carry the same one.
+            "not written by whoever created the Pod" to { p ->
+                p.metadata.managedFields = listOf(
+                    wrote("kube-controller-manager", BEFORE, CONFIG), wrote("kubectl-annotate", BEFORE, MODEL_JSON),
                 )
             },
             "does not say when" to { p -> p.metadata.managedFields = listOf(wrote("kube-controller-manager", BEFORE, CONFIG)) },

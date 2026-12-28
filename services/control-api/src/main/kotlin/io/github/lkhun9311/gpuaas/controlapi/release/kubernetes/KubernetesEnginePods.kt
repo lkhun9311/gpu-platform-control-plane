@@ -78,17 +78,21 @@ class KubernetesEnginePods(private val client: KubernetesClient) : EnginePods {
      * Why an annotation may not be what the Pod was created with, or empty.
      * The apiserver notes who set each field last and when, which is the only trace an edit leaves on the object.
      * It takes the note before it gives the object its creation time, so a later note is a later write.
+     * Both times are whole seconds, so an edit in the second of the creation is told by its author instead:
+     * the note of whoever created the Pod holds its containers too, which nobody else's does.
      */
     private fun doubt(pod: Pod, annotation: String): String {
         val written = pod.metadata.managedFields.orEmpty().filter { entry ->
             val metadata = entry.fieldsV1?.additionalProperties?.get("f:metadata") as? Map<*, *>
             (metadata?.get("f:annotations") as? Map<*, *>)?.containsKey("f:$annotation") == true
-        }.map { it.time }
+        }
         return try {
             val created = Instant.parse(pod.metadata.creationTimestamp)
             when {
                 written.isEmpty() -> "the Pod's object does not say when the annotation behind it was written"
-                written.any { Instant.parse(it).isAfter(created) } -> "the annotation behind it was written after the Pod was created"
+                written.any { Instant.parse(it.time).isAfter(created) } -> "the annotation behind it was written after the Pod was created"
+                written.any { (it.fieldsV1.additionalProperties["f:spec"] as? Map<*, *>)?.containsKey("f:containers") != true } ->
+                    "the annotation behind it was not written by whoever created the Pod"
                 else -> ""
             }
         } catch (e: RuntimeException) {

@@ -30,7 +30,7 @@ The mounted file does not follow such an edit, so an edited annotation shows som
    `release-owned-fields` holds the field for the release API, as it holds vLLM's.
 2. The control API reads the serving container's mounts and the annotations that are mounted as single files (`KubernetesEnginePods`).
    It needs no right it does not have.
-3. An annotation counts only when the apiserver's note of its last writer (`metadata.managedFields`) is no younger than the Pod.
+3. An annotation counts only when the apiserver's note of its last writer (`metadata.managedFields`) is no younger than the Pod and is the creator's, which is the one note that holds the Pod's containers. Both times are whole seconds, so the time alone would miss an edit in the second of the creation.
 4. `TritonRepository` reads the container by exactly the shape the operator renders and leaves everything else unread.
 5. The comparison with the release is the one vLLM goes through, for a release and for a rollback alike.
 
@@ -128,7 +128,7 @@ Each rule was then taken away by hand, one at a time, and a test went red for ea
 | Suite | Rules taken away |
 |---|---|
 | `TritonReleaseTest` | the revision written into the Triton block; read from it; an old record's release, kept release, operation, kept release in the history and standing name read with their revision; the revision compared; a missing revision refused |
-| `KubernetesAdaptersTest` | an annotation edited after the Pod was created, or with no known writer, refused; only a file mounted by itself read |
+| `KubernetesAdaptersTest` | an annotation edited after the Pod was created, in the same second by somebody else, or with no known writer, refused; only a file mounted by itself read |
 | `TritonRepositoryTest` and `ServedEvidenceTest` | Triton's own reading; a doubtful file refused; the command, the program and every flag known; nothing else in or above the repository; every key known and given once; no second value; `config.pbtxt`, the tokenizer and the served name compared |
 | `internal/webhook/v1`, release owned fields | the admission rule on `spec.engine.triton.modelRevision` |
 | `hack/triton-rollout/mutate.py` | 25 rules of the judgement, run by `hack/python-ci.sh` |
@@ -137,3 +137,4 @@ A test in `internal/controller` asks a real apiserver for the order of the two t
 The kind rehearsal ran once on 2026-12-28 at 2f700c1da and passed all four checks, beside the six of the rollout that were there before.
 The wrong replica and the edited one were each named alone, and the rollback was `READY` on the first revision once the wrong replica was gone.
 A run before it, at 5177056a5, stopped at the wrong replica because the script gave that Pod a drain longer than its grace, so it says nothing about the check.
+The rule for an edit in the second of the creation came after the run and is covered by the control API's tests only.
