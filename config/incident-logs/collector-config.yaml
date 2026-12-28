@@ -56,7 +56,7 @@ processors:
           - set(attributes["pod"], resource.attributes["k8s.pod.name"])
           - set(attributes["namespace"], resource.attributes["k8s.namespace.name"])
           - set(body, attributes["msg"]) where attributes["msg"] != nil
-          - keep_keys(attributes, ["service", "pod", "namespace", "level", "request_id", "trace_id", "tenant", "entry_id", "status", "forwarded", "cut_short", "reason", "model", "backend", "duration_ms", "error", "code", "lines_left_out"])
+          - keep_keys(attributes, ["service", "pod", "namespace", "level", "request_id", "trace_id", "tenant", "entry_id", "status", "forwarded", "cut_short", "reason", "model", "backend", "duration_ms", "error", "code", "lines_left_out", "log_writer", "line_no"])
           # The control API writes one line for each call it refuses or whose identity it knows for no caller, and nothing
           # bounds those calls.
           # So the line loses what differs between two of them, and the repeats of ten seconds are stored as one with

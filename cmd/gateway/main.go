@@ -540,8 +540,9 @@ func main() {
 	s.ReportBackendState(admissionReportBackendState)
 	s.EnforceBenchmarkProfile(enforceBenchmarkProfile)
 	s.BindPriority(bindPriority)
+	closeRequestLog := func() {}
 	if requestLog {
-		s.LogRequests(os.Stderr)
+		closeRequestLog = s.LogRequests(os.Stderr)
 	}
 	if requestRecordPath != "" {
 		rec, err := gateway.OpenRequestRecorder(requestRecordPath)
@@ -620,6 +621,8 @@ func main() {
 	// The usage ledger's steps come ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
 	runExitSteps(exitCtx, append(usageExit, exitStep{name: "flush traces", run: shutdownTracing})...)
 	cancel()
+	// After the drain, because the requests that finished during it still wrote their lines.
+	closeRequestLog()
 	if serveErr != nil {
 		log.Error(serveErr, "serving stopped")
 		os.Exit(1)

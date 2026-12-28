@@ -64,7 +64,10 @@ func (l *lineBuffer) lines() (string, []map[string]any) {
 	for line := range strings.Lines(raw) {
 		m := map[string]any{}
 		ExpectWithOffset(1, json.Unmarshal([]byte(line), &m)).To(Succeed(), line)
-		out = append(out, m)
+		// The one line of the process itself; "the numbers of the request lines" below reads it.
+		if m["msg"] != LogOpened {
+			out = append(out, m)
+		}
 	}
 	return raw, out
 }
@@ -346,6 +349,65 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		}).Should(Equal(10.0))
 		_, _, told := byMessage(buf)
 		Expect(told).To(HaveLen(2))
+	})
+})
+
+var _ = Describe("the numbers of the request lines", func() {
+	parse := func(buf *lineBuffer) (out []map[string]any) {
+		raw, _ := buf.lines()
+		for line := range strings.Lines(raw) {
+			m := map[string]any{}
+			ExpectWithOffset(1, json.Unmarshal([]byte(line), &m)).To(Succeed(), line)
+			out = append(out, m)
+		}
+		return out
+	}
+
+	// Mutations that turn this red: count outside the lock; leave the number off the notice; write no line at the start
+	// or at the end; give every process the same writer.
+	It("counts every line from one without a break, in the order they are in the file", func() {
+		buf, other := &lineBuffer{}, &lineBuffer{}
+		s := &Server{}
+		before := testutil.ToFloat64(requestLogLines.WithLabelValues())
+		end := s.LogRequests(buf)
+		var all sync.WaitGroup
+		for i := range 50 {
+			all.Go(func() {
+				for range 20 {
+					handleOnce(s, testTenant, i%2 == 0)
+				}
+			})
+		}
+		all.Wait()
+		end()
+		end()
+		lines := parse(buf)
+		for i, l := range lines {
+			Expect(l).To(HaveKeyWithValue(LogLineNo, float64(i+1)))
+			Expect(l).To(HaveKeyWithValue(LogWriter, lines[0][LogWriter]))
+		}
+		Expect(lines[0]).To(HaveKeyWithValue("msg", LogOpened))
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
+		Expect(testutil.ToFloat64(requestLogLines.WithLabelValues()) - before).To(Equal(float64(len(lines))))
+		// By the name the alert reads.
+		Expect(testutil.GatherAndCount(metrics.Registry, "gpuaas_gateway_request_log_lines_total")).To(Equal(1))
+
+		(&Server{}).LogRequests(other)
+		Expect(parse(other)[0][LogWriter]).NotTo(Equal(lines[0][LogWriter]))
+	})
+
+	// Mutations that turn this red: write one mark only; go on after the end.
+	It("shows that a process with no requests lives, until it says that it ended", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		s.LogRequests(buf)
+		s.requestLines.mark.Stop()
+		s.requestLines.say(LogMark, 5*time.Millisecond)
+		Eventually(func() int { return len(parse(buf)) }).Should(BeNumerically(">=", 5))
+		s.requestLines.close()
+		n := len(parse(buf))
+		Consistently(func() int { return len(parse(buf)) }, "50ms").Should(Equal(n))
+		Expect(parse(buf)[n-1]).To(HaveKeyWithValue("msg", LogClosed))
 	})
 })
 

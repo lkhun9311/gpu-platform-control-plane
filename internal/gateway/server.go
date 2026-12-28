@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -82,7 +81,7 @@ type Server struct {
 	// diagnostics keeps the last finished requests for their own tenant to read back; nil, the default, keeps nothing.
 	diagnostics *diagnosticsRing
 	// requestLines takes the three lines per request LogRequests turns on; nil, the default, writes none.
-	requestLines *slog.Logger
+	requestLines *numberedLines
 	// lineBudget bounds the ones of requests that ask no backend; it is set together with requestLines.
 	lineBudget *lineBudget
 	// metricsTokenDigest is the SHA-256 of the bearer token /metrics demands, or nil for no authentication.
