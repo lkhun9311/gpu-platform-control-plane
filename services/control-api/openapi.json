@@ -170,6 +170,21 @@
         },
         "type" : "object"
       },
+      "JobReason" : {
+        "properties" : {
+          "action" : {
+            "type" : "string"
+          },
+          "code" : {
+            "enum" : [ "NOT_PICKED_UP", "WAITING_FOR_QUOTA", "STARTING", "JOB_FAILED", "NAME_TAKEN", "NOT_ACCEPTED", "RESTARTS_USED_UP", "BEING_REMOVED", "UNKNOWN" ],
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "KeyChange" : {
         "properties" : {
           "key" : {
@@ -547,6 +562,79 @@
         },
         "type" : "object"
       },
+      "TenantQueue" : {
+        "properties" : {
+          "admitted" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gpusUsed" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "state" : {
+            "enum" : [ "OPEN", "CLOSED", "UNKNOWN" ],
+            "type" : "string"
+          },
+          "waiting" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TenantQueueList" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TenantQueue"
+            },
+            "type" : "array"
+          },
+          "truncated" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "TenantQuota" : {
+        "properties" : {
+          "burst" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gpuLimit" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gpusUsed" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "requestsPerMinute" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "state" : {
+            "enum" : [ "ACTIVE", "PENDING", "PROBLEM" ],
+            "type" : "string"
+          },
+          "usedFrom" : {
+            "enum" : [ "TRAINING_QUEUE", "NAMESPACE" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "TenantUsage" : {
         "properties" : {
           "from" : {
@@ -582,6 +670,81 @@
           "requests" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TrainingJob" : {
+        "properties" : {
+          "admittedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "attempts" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "changedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "gpus" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "gpusPerPod" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "maxRestarts" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "pods" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "queue" : {
+            "type" : "string"
+          },
+          "readyRanks" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "reason" : {
+            "$ref" : "#/components/schemas/JobReason"
+          },
+          "runningAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "secondsToStart" : {
+            "type" : "string"
+          },
+          "state" : {
+            "enum" : [ "WAITING", "STARTING", "RUNNING", "SUCCEEDED", "FAILED", "REMOVING", "UNKNOWN" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TrainingJobList" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TrainingJob"
+            },
+            "type" : "array"
+          },
+          "truncated" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -1015,6 +1178,84 @@
           }
         },
         "tags" : [ "api-key-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/queues" : {
+      "get" : {
+        "operationId" : "queues",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TenantQueueList"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "tenant-compute-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/quota" : {
+      "get" : {
+        "operationId" : "quota",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TenantQuota"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "tenant-compute-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/training-jobs" : {
+      "get" : {
+        "operationId" : "trainingJobs",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TrainingJobList"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "tenant-compute-controller" ]
       }
     },
     "/api/v1/tenants/{tenant}/usage" : {

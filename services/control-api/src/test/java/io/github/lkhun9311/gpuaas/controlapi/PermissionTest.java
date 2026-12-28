@@ -70,6 +70,12 @@ class PermissionTest extends PostgresTest {
                 // A tenant that does not exist is refused as one that does.
                 Arguments.of("alice", get("/api/v1/tenants/no-such-tenant/audit")),
                 Arguments.of("alice", get("/api/v1/tenants/no-such-tenant/deployments")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/training-jobs")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/queues")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/quota")),
+                Arguments.of("alice", get("/api/v1/tenants/no-such-tenant/quota")),
+                // The refusal comes before the one of a parameter, so it says nothing of the tenant either.
+                Arguments.of("alice", get("/api/v1/tenants/team-b/quota").param("tenant", "team-a")),
                 Arguments.of("alice", get("/api/v1/key-snapshot")),
                 Arguments.of("alice", post("/api/v1/key-snapshot/publish")),
                 Arguments.of("alice", get("/api/v1/usage/reconciliation").param("source", "gw")),
@@ -86,6 +92,9 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("victor", get("/api/v1/audit/recent")),
                 Arguments.of("victor", get("/api/v1/tenants/team-b/audit")),
                 Arguments.of("victor", get("/api/v1/tenants/team-b/deployments")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/training-jobs")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/queues")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/quota")),
                 Arguments.of("victor", post("/api/v1/key-snapshot/publish")),
                 Arguments.of("victor", get("/api/v1/usage/reconciliation").param("source", "gw")),
                 // A tenant-admin of another tenant cannot reach team-a's keys through team-a's path.
@@ -104,6 +113,9 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("billing", get("/api/v1/audit/recent")),
                 Arguments.of("billing", get("/api/v1/tenants/team-a/audit")),
                 Arguments.of("billing", get("/api/v1/tenants/team-a/deployments")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/training-jobs")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/queues")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/quota")),
                 Arguments.of("billing", get("/api/v1/key-snapshot")),
                 Arguments.of("billing", get("/api/v1/usage/reconciliation").param("source", "gw")));
     }
