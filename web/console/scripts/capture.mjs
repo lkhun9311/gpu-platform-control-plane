@@ -20,6 +20,16 @@ const PAGES = {
   request: "requests/446de20d27a7dbf7?tenant=load&entryId=e-446de2",
   usage: "usage",
   audit: "audit",
+  deployment: "deployments/tenant-c%2Fembed-small",
+  nodes: "nodes",
+  queues: "queues",
+  training: "training",
+  quotas: "quotas",
+  recovery: "recovery",
+  tenants: "tenants",
+  keys: "keys",
+  invoices: "invoices",
+  records: "records",
 };
 const SAVED = { dark: Object.keys(PAGES), light: ["home", "alarm"] };
 

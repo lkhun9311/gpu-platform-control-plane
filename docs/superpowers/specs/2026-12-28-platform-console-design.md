@@ -13,15 +13,27 @@ How does an administrator get from an alarm to the request that failed, and to t
 
 | Page | Who | What it answers |
 |---|---|---|
-| Home | administrators, a tenant's people | the most urgent alarm and its graph, four figures, recent changes; for a tenant its own deployments, usage and changes |
+| Home | administrators, a tenant's people | the most urgent alarm and its graph, figures of the served models and of the GPUs, recent changes; for a tenant its own |
 | Chat | who may spend the tenant's budget | the playground, under its new name |
-| Deployments | administrators, a tenant's people | every deployment, or the tenant's own through the tenant's own read |
+| Models | a tenant's people | the model names a request can use, and what answers them |
+| Deployments, one deployment | administrators, a tenant's people | every deployment, or the tenant's own through the tenant's own read; one deployment's engine, release and scaling for an administrator |
+| GPU nodes | administrators | every GPU, the tenant that holds it, and the nodes with a fault |
+| Queues | administrators, a tenant's people | use against quota, what is borrowed, and what waits and why |
+| Training jobs | administrators, a tenant's people | how far each job has come, and what holds it up |
+| Quotas, Quota | administrators, a tenant's people | the GPUs and the request rate each tenant may use |
 | Alarms, one alarm | administrators | what needs somebody now, its graph against its limits, requests cut short and changes in the hour before |
 | Metrics | administrators | the former Latency screen |
 | Logs | administrators | stored lines, and how many there were over time |
 | Requests, one request | administrators | why it ended, whether it was charged and what changed before it |
+| Recovery tests | administrators | whether the platform came back from a fault caused on purpose |
+| Tenants | administrators | who is registered, with links to what belongs to each |
+| API keys | administrators, a tenant's people | which keys work; it changes none |
 | Usage and cost | everyone | the former Usage screen |
+| Invoices, one invoice | administrators, a tenant's people | what was charged for a time window, and whether it can still change |
+| Usage records | administrators | whether the records behind the invoices are complete |
 | Audit log | administrators, a tenant's people | every entry, or the tenant's own |
+
+The menu is in groups, and an item has the same place and icon for every role that has it.
 
 The menu shows a page only to those the server would answer.
 The server is what refuses; the menu only spares a person a refused page.
@@ -36,6 +48,13 @@ Old addresses `#/playground` and `#/latency` open the renamed pages.
 - Every time is in UTC, because the logs, the alarms and the ledger are.
 - A graph has a unit and numbers on both axes, a number on its latest value and on its limit, a reading of every point by pointer or keyboard, and a table.
 - A line is broken where a value is missing.
+- A line is a smooth curve through every reading, and between two readings it stays between their values, so it shows no peak that was not measured.
+- Each part of a stack has its own curve and the curves are added, so no part can have less than no thickness.
+- The tooltip and the table hold the readings and never a value of the curve.
+- A graph has a point a minute for up to 500 minutes, which covers 2 and 6 hours, and a point every 10 minutes for 3 days.
+- A total needs every value it adds, so a list that was cut or a value that is missing leaves it unknown.
+- A card on a node that takes no new work is not counted as free.
+- Money is shown as the decimal text the server sent, because a number in the browser would round it.
 - Only parts that add up to their total are stacked: the causes of a loss, the ends of requests, log lines, tokens and cost.
 - The windows of one alarm are the same share over different times, so they are never stacked; percentiles are not either.
 - A cause has one colour in every graph.
@@ -57,14 +76,17 @@ Old addresses `#/playground` and `#/latency` open the renamed pages.
 
 ## Left out, because nothing answers it yet
 
-GPUs in use, requests per second, a history behind each figure on Home, a "charged" column in the request list, queues and API keys.
-There is no page and no tile for them.
+Requests per second, a history behind each figure on Home and a "charged" column in the request list.
+For each deployment of a tenant: the time to the first text, the engine, the GPUs, the requests, the cost and the price.
+The price of a model.
+There is no page, no column and no tile for them.
 
 ## Limits
 
 - The operations pages were run with the real console server, Prometheus with our rules and VictoriaLogs.
 - The metrics and log lines in them were generated, and sign-in, the control API, the cluster, traces and billing were stand-ins.
 - They have not been run against a whole platform in a cluster.
+- The GPU, queue, training, quota, recovery, tenant, key, invoice and record pages were run with sample data only, and need the server routes they read.
 - The audit log cannot be asked for a time, so the hour before an alarm is read back from the newest entry, at most five pages; the page says when that was not enough.
 - An alarm that began long ago can therefore show no changes.
 - A request's report quotes its sources in their own words, and only the parts needed to draw it are read from that text.
