@@ -2,7 +2,7 @@
 #
 # Chooses the git log options the secret scan reads: a pull request's own commits, or the whole history.
 #
-#   EVENT_NAME=pull_request BASE_REF=dev HEAD_SHA=<40 hex> hack/secret-scan-range.sh
+#   EVENT_NAME=pull_request BASE_REF=dev HEAD_SHA=<40 hex> MERGE_SHA=<40 hex> hack/secret-scan-range.sh
 #
 # Prints mode=range or mode=full, the reason, and log_opts=..., and appends mode and log_opts to $GITHUB_OUTPUT when it is set.
 # .github/workflows/secret-scan.yml passes log_opts to gitleaks, and hack/test/check-secret-scan-range.sh runs every case below.
@@ -13,10 +13,11 @@
 #   - dev too, unless the pull request is into main. dev requires no check, so a pull request into main does not rely on it:
 #     it reads everything dev brings, including commits that reached dev unread.
 # The base of the pull request is not what is left out, so a branch stacked on another branch is read down to dev and main.
+# GitHub's own merge of the head into the base is read too: two edits that merge cleanly can form a key that neither side holds.
 # -m is kept from the whole-history scan: a key written while resolving a merge exists only in the merge commit's diffs.
 #
 # Every doubt reads the whole history instead: another event, a shallow clone, a head or a branch that does not resolve,
-# an empty range, a git error, and a head whose scan rules differ from those of a branch it leaves out.
+# a merge commit that is not of this head, an empty range, a git error, and a head whose scan rules differ from those of a branch it leaves out.
 # The last is because a ranged scan cannot see a finding that a changed rule or a removed exception newly reports in old commits.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -42,6 +43,10 @@ head=${HEAD_SHA:-}
 shallow=$(git rev-parse --is-shallow-repository 2>&1) || full "git could not say whether the clone is shallow: $shallow"
 [ "$shallow" = false ] || full "the clone is shallow, so the range cannot be trusted"
 git cat-file -e "$head^{commit}" 2>/dev/null || full "the head commit $head is not in the clone"
+merge=${MERGE_SHA:-}
+[[ $merge =~ ^[0-9a-f]{40}$ ]] || full "the merge commit of the pull request is not a full commit id"
+# The head is the merge's second parent, or this merge belongs to another push of the branch.
+[ "$(git rev-parse --verify --quiet "$merge^2")" = "$head" ] || full "the merge commit $merge is not in the clone or does not merge the head"
 
 if [ "${BASE_REF:-}" = main ]; then held=(main); else held=(main dev); fi
 tips=()
@@ -57,4 +62,4 @@ for b in "${held[@]}"; do
 done
 count=$(git rev-list --count "$head" --not "${tips[@]}" 2>/dev/null) || full "git could not count the commits of the range"
 [[ $count =~ ^[0-9]+$ ]] && [ "$count" -gt 0 ] || full "the head holds no commit that ${held[*]} lack"
-emit range "-m $head --not ${tips[*]}" "$count commit(s) of the head are not on ${held[*]}"
+emit range "-m $merge --not ${tips[*]}" "the merge commit and $count commit(s) of the head are not on ${held[*]}"

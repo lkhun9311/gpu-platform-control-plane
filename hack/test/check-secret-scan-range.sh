@@ -39,10 +39,16 @@ commit() {
 plant() { commit "$1" "{ \"api_key\": \"$TOK\" }" "$2"; }
 # publish: what a runner's clone holds after its fetch: every branch of the remote, at its tip.
 publish() { g push -q origin --all && g fetch -q origin; }
-# choose EVENT BASE HEAD: runs the range script of the scratch repository; leaves $mode, $opts and $why.
+# merged BASE HEAD: the merge commit GitHub makes of a pull request, or nothing when one side does not resolve.
+merged() {
+  local tree
+  tree=$(g merge-tree --write-tree "origin/$1" "$2" 2>/dev/null) && g commit-tree "$tree" -p "origin/$1" -p "$2" -m "merge $2 into $1"
+}
+# choose EVENT BASE HEAD [MERGE]: runs the range script of the scratch repository; leaves $mode, $opts, $merge and $why.
 choose() {
   local out
-  out=$(cd "$W/r" && EVENT_NAME="$1" BASE_REF="$2" HEAD_SHA="$3" GITHUB_OUTPUT="$W/github-output" bash hack/secret-scan-range.sh 2>&1)
+  merge=${4-$(merged "$2" "$3")}
+  out=$(cd "$W/r" && EVENT_NAME="$1" BASE_REF="$2" HEAD_SHA="$3" MERGE_SHA="$merge" GITHUB_OUTPUT="$W/github-output" bash hack/secret-scan-range.sh 2>&1)
   rc=$?
   mode=$(sed -n 's/^mode=//p' <<<"$out")
   opts=$(sed -n 's/^log_opts=//p' <<<"$out")
@@ -82,12 +88,12 @@ MAIN=$(g rev-parse main)
 g checkout -q -b clean dev && commit c1.txt one "clean 1" && commit c2.txt two "clean 2"
 publish
 choose pull_request dev "$(g rev-parse clean)"
-[[ $mode == range && $opts == "-m $(g rev-parse clean) --not $MAIN $(g rev-parse origin/dev)" ]] &&
+[[ $mode == range && $opts == "-m $merge --not $MAIN $(g rev-parse origin/dev)" ]] &&
   ok "a pull request into dev reads the head's commits that main and dev lack: $why" || bad "clean branch: mode=$mode opts=$opts ($why)"
 grep -qx "mode=range" "$W/github-output" && grep -qx "log_opts=$opts" "$W/github-output" &&
   ok "the choice reaches the workflow's next step through GITHUB_OUTPUT" || bad "GITHUB_OUTPUT holds: $(tr '\n' ' ' <"$W/github-output")"
 scan "$opts"
-[[ $scan_rc == 0 && $scanned == 2 ]] && ok "the ranged scan of a clean branch passes and read its 2 commits" ||
+[[ $scan_rc == 0 && $scanned == 3 ]] && ok "the ranged scan of a clean branch passes and read its 2 commits and the merge" ||
   bad "clean branch: gitleaks exit $scan_rc, $scanned commits scanned, $leaks leaks"
 
 # 2. A key that exists only in a merge commit: written while merging dev into the branch, in no parent.
@@ -101,13 +107,23 @@ publish
 choose pull_request dev "$MERGE"
 [[ $mode == range ]] && in_range "$MERGE" && ok "the merge commit is in the range" || bad "merge: mode=$mode opts=$opts ($why)"
 scan "$opts"
-# Two findings for one key: -m shows the merge against each parent, and the file is new against both.
-[[ $scan_rc == 1 && $leaks == 2 ]] && ok "a key added in a merge commit fails the ranged scan" ||
+# Three findings for one key: -m shows the branch's merge against each parent, and GitHub's merge against the base.
+[[ $scan_rc == 1 && $leaks == 3 ]] && ok "a key added in a merge commit fails the ranged scan" ||
   bad "the key in the merge commit was not reported: exit $scan_rc, leaks=$leaks"
 # What -m is for: the same range without it reads no diff of the merge, and passes.
 scan "${opts#-m }"
 [[ $scan_rc == 0 ]] && ok "the same range without -m passes, so -m is what reads the merge" ||
   bad "the range without -m still reported the key, so this case does not show what -m adds (exit $scan_rc)"
+
+# A key that only GitHub's merge holds: both sides are clean, and the scan reads the merge itself.
+g checkout -q -b evil dev && commit evil.txt x "clean side" && EVIL=$(g rev-parse evil)
+publish
+blob=$(printf '{ "api_key": "%s" }\n' "$TOK" | g hash-object -w --stdin)
+tree=$({ g ls-tree evil; printf '100644 blob %s\tformed.json\n' "$blob"; } | g mktree)
+choose pull_request dev "$EVIL" "$(g commit-tree "$tree" -p origin/dev -p "$EVIL" -m "merge")"
+scan "$opts"
+[[ $mode == range && $scan_rc == 1 && $leaks == 2 ]] && ok "a key only the merge commit holds fails the ranged scan" ||
+  bad "a key formed by the merge: mode=$mode exit $scan_rc leaks=$leaks ($why)"
 
 # 3. A key added and then removed inside the branch is still in its history.
 g checkout -q -b removed dev && plant gone.json "add a key" && g rm -q gone.json && g commit -q -m "remove it" && commit after.txt x "after"
@@ -133,10 +149,11 @@ g checkout -q dev && plant direct.json "pushed to dev directly"
 publish
 DEV=$(g rev-parse dev)
 choose pull_request main "$DEV"
-[[ $mode == range && $opts == "-m $DEV --not $MAIN" ]] && ok "a pull request into main leaves out only what main holds: $why" ||
+[[ $mode == range && $opts == "-m $merge --not $MAIN" ]] && ok "a pull request into main leaves out only what main holds: $why" ||
   bad "dev into main: mode=$mode opts=$opts ($why)"
 scan "$opts"
-[[ $scan_rc == 1 && $leaks == 1 ]] && ok "a key that is already on dev fails the scan of the pull request into main" ||
+# Once in the commit that added it and once in the merge.
+[[ $scan_rc == 1 && $leaks == 2 ]] && ok "a key that is already on dev fails the scan of the pull request into main" ||
   bad "dev into main: exit $scan_rc leaks=$leaks"
 # The whole history, as a push to dev scans it, reports every planted key of every branch.
 scan "$FULL"
@@ -158,7 +175,9 @@ choose pull_request dev ""; expect_full "a pull request with no head" 'not a ful
 choose pull_request dev "${CLEAN:0:12}"; expect_full "a short head" 'not a full commit id'
 choose pull_request dev "clean"; expect_full "a branch name in place of the head" 'not a full commit id'
 choose pull_request dev "$(printf '%040d' 0)"; expect_full "a head that is not in the clone" 'is not in the clone'
-choose pull_request dev "$DEV"; expect_full "a head with nothing new" 'holds no commit'
+choose pull_request dev "$DEV" "$(g commit-tree dev^{tree} -p origin/main -p "$DEV" -m "merge")"; expect_full "a head with nothing new" 'holds no commit'
+choose pull_request dev "$CLEAN" ""; expect_full "a pull request with no merge commit" 'merge commit of the pull request is not a full commit id'
+choose pull_request dev "$CLEAN" "$(merged dev "$EVIL")"; expect_full "a merge commit of another head" 'does not merge the head'
 # The rules: each file that decides a finding, changed on the branch.
 for f in .gitleaks.toml .gitleaksignore "$WF" hack/secret-scan-range.sh; do
   g checkout -q -b "policy-$(basename "$f")" dev && printf '# changed\n' >>"$W/r/$f" && g add -- "$f" && g commit -q -m "change $f"
@@ -170,11 +189,12 @@ publish
 choose pull_request dev "$CLEAN"; expect_full "a branch behind a rule change on dev" 'differ from those of dev'
 g checkout -q dev && g reset -q --hard "$DEV" && g push -q -f origin dev && g fetch -q origin
 # A branch the clone does not hold.
+MERGED=$(merged dev "$CLEAN")
 g update-ref -d refs/remotes/origin/dev
-choose pull_request dev "$CLEAN"; expect_full "a clone without dev" 'dev of origin does not resolve'
+choose pull_request dev "$CLEAN" "$MERGED"; expect_full "a clone without dev" 'dev of origin does not resolve'
 g fetch -q origin
 g update-ref -d refs/remotes/origin/main
-choose pull_request main "$CLEAN"; expect_full "a clone without main" 'main of origin does not resolve'
+choose pull_request main "$CLEAN" "$MERGED"; expect_full "a clone without main" 'main of origin does not resolve'
 g fetch -q origin
 # A shallow clone, which is what the checkout makes without fetch-depth: 0.
 git clone -q --depth 1 --branch clean "file://$W/origin.git" "$W/shallow" 2>/dev/null && git -C "$W/shallow" fetch -q --depth 1 origin main dev 2>/dev/null
