@@ -12,7 +12,8 @@ Nothing here names a workflow or a job, so a workflow added tomorrow is held to 
   pin          an action or a reusable workflow of another repository is not named by a full commit SHA, or a container
                a workflow names (in uses, container or services) has no sha256 digest
   trigger      pull_request_target or workflow_run, which run with the base repository's rights on another's change
-  cancel       a job with a write right can be cancelled half way by a newer run that is not a pull request's
+  cancel       a job with a write right can be cancelled half way: by a newer run that is not a pull request's, or by a
+               pull request's run that shares its concurrency group
 
 An exception is a line of hack/workflow-limits.allow: rule, workflow file, job (or - for the workflow), and the reason.
 An exception that no longer matches anything fails too, so the file cannot keep a hole open after its cause is gone.
@@ -30,6 +31,7 @@ PRIVILEGED_TRIGGERS = ("pull_request_target", "workflow_run")
 # A newer run may stop an older one only when both belong to a pull request, where the older result is moot.
 # On a push, a schedule or a dispatch the same setting could stop a job between two writes.
 PR_ONLY = "${{ github.event_name == 'pull_request' }}"
+PER_REF = "${{ github.ref }}"
 MAX_TIMEOUT = 360
 
 
@@ -62,7 +64,11 @@ def cancels(block):
     value = block.get("cancel-in-progress", False)
     if value is False or value == "false":
         return False
-    return not (isinstance(value, str) and value.strip() == PR_ONLY)
+    if not (isinstance(value, str) and value.strip() == PR_ONLY):
+        return True
+    # The newer run decides, so a pull request's run must not share a group with a push's run.
+    # github.ref is refs/pull/N/merge for a pull request and a branch or tag for everything else, so a group that holds it keeps them apart.
+    return PER_REF not in str(block.get("group", ""))
 
 
 def uses_problem(ref):
@@ -142,7 +148,8 @@ def check_workflow(name, wf):
             for level, block in (("workflow", wf.get("concurrency")), ("job", job.get("concurrency"))):
                 if cancels(block):
                     out.append(("cancel", job_id, f"holds {', '.join(held)} and the {level}'s concurrency cancels runs in progress "
-                                f"(cancel-in-progress: {block.get('cancel-in-progress')!r}); only {PR_ONLY} or false is accepted"))
+                                f"(cancel-in-progress: {block.get('cancel-in-progress')!r}, group: {block.get('group')!r}); "
+                                f"only false, or {PR_ONLY} in a group that holds {PER_REF}, is accepted"))
     return out
 
 

@@ -76,13 +76,20 @@ for shown, expected in REQUIRED.items():
 py = os.path.join(root, ".github/workflows/python.yml")
 job = ((yaml.safe_load(open(py, encoding="utf-8")) or {}).get("jobs") or {}).get("python") or {}
 strategy = job.get("strategy") or {}
-legs = (strategy.get("matrix") or {}).get("part") or []
+matrix = strategy.get("matrix") or {}
+legs = matrix.get("part") or []
+# The legs are compared by name, so nothing may take one away, multiply them or let one fail unseen.
+if set(matrix) - {"part"}:
+    problems.append(f"python.yml: the matrix sets {sorted(set(matrix) - {'part'})}, and only the list of parts is read")
+for key in ("if", "continue-on-error"):
+    if key in job:
+        problems.append(f"python.yml: the job sets {key}, so a part could be skipped or fail without turning red")
 if sorted(legs) != sorted(parts):
     problems.append(f"python.yml runs the parts {sorted(legs)}, and hack/python-ci.sh has {sorted(parts)}")
 if strategy.get("fail-fast") is not False:
     problems.append("python.yml: the matrix does not set fail-fast: false, so one failing part cancels the others")
 steps = [s for s in job.get("steps") or [] if 'hack/python-ci.sh "$PART"' in s.get("run", "")]
-if len(steps) != 1 or (steps[0].get("env") or {}).get("PART") != "${{ matrix.part }}":
+if len(steps) != 1 or (steps[0].get("env") or {}).get("PART") != "${{ matrix.part }}" or {"if", "continue-on-error"} & set(steps[0]):
     problems.append("python.yml: no step runs hack/python-ci.sh with the part of its matrix leg")
 for p in problems:
     print(p)
@@ -132,6 +139,9 @@ mutant vuln-matrix lint.yml 's.replace("    name: Reachable Go vulnerabilities\n
 mutant vuln-branches lint.yml 's.replace("  pull_request:\n", "  pull_request:\n    branches: [main]\n")' "pull_request trigger is narrowed by \['branches'\]" "a vulnerability check only for pull requests into main"
 mutant part-missing python.yml 's.replace(", triton-rollout-mutants]", "]")' '^python.yml runs the parts' "a Python part with no leg"
 mutant part-unknown python.yml 's.replace("part: [units,", "part: [units, extra,")' '^python.yml runs the parts' "a leg for a part the script does not have"
+mutant part-excluded python.yml 's.replace("triton-rollout-mutants]\n", "triton-rollout-mutants]\n        exclude:\n          - part: units\n")' "python.yml: the matrix sets \['exclude'\]" "a Python matrix that excludes a part"
+mutant part-if python.yml 's.replace("    name: Python (${{ matrix.part }})\n", "    name: Python (${{ matrix.part }})\n    if: matrix.part != '"'"'units'"'"'\n")' 'python.yml: the job sets if' "a Python job that skips a part by a condition"
+mutant part-soft python.yml 's.replace("      - name: Run this part of the Python checks\n", "      - name: Run this part of the Python checks\n        continue-on-error: true\n")' 'no step runs hack/python-ci.sh with the part' "a Python step that may fail without failing its leg"
 mutant part-all python.yml 's.replace("bash hack/python-ci.sh \"$PART\"", "bash hack/python-ci.sh")' 'no step runs hack/python-ci.sh with the part' "legs that each run every part"
 
 # The script's own side: a name it does not know runs nothing and must not pass.

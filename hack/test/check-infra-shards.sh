@@ -94,6 +94,18 @@ expect failfast 'does not set fail-fast: false' "a matrix that cancels its other
 copy entry
 edit entry .github/workflows/ci.yml 's.replace("make infra-shard INFRA_SHARD=", "make infra-validate #")'
 expect entry 'no step of job infra-validate runs make infra-shard' "a job that does not run its shard"
+copy exclude
+edit exclude .github/workflows/ci.yml 's.replace("harness-3, harness-4]\n", "harness-3, harness-4]\n        exclude:\n          - shard: harness-4\n")'
+expect exclude "the matrix of job infra-validate sets \['exclude'\]" "a matrix that excludes one of its legs"
+copy second
+edit second .github/workflows/ci.yml 's.replace("harness-3, harness-4]\n", "harness-3, harness-4]\n        os: [a, b]\n")'
+expect second "the matrix of job infra-validate sets \['os'\]" "a matrix with a second dimension"
+copy jobif
+edit jobif .github/workflows/ci.yml 's.replace("    name: Infra validate (${{ matrix.shard }})\n", "    name: Infra validate (${{ matrix.shard }})\n    if: matrix.shard != '"'"'harness-4'"'"'\n")'
+expect jobif 'job infra-validate sets if' "a job that skips a leg by a condition"
+copy stepif
+edit stepif .github/workflows/ci.yml 's.replace("      - name: Run this shard of make infra-validate\n", "      - name: Run this shard of make infra-validate\n        continue-on-error: true\n")'
+expect stepif 'runs make infra-shard with the shard of its own matrix leg' "a shard step that may fail without failing the leg"
 copy onename
 edit onename .github/workflows/ci.yml 's.replace("LEG: ${{ matrix.shard }}", "LEG: static")'
 expect onename 'runs make infra-shard with the shard of its own matrix leg' "a job whose every leg runs the same shard"

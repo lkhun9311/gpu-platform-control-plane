@@ -235,8 +235,15 @@ def matrix_problems(root, shards):
     wf = yaml.safe_load(open(os.path.join(root, WORKFLOW), encoding="utf-8"))
     job = (wf.get("jobs") or {}).get(JOB) or {}
     strategy = job.get("strategy") or {}
-    legs = (strategy.get("matrix") or {}).get("shard")
+    matrix = strategy.get("matrix") or {}
+    legs = matrix.get("shard") if isinstance(matrix, dict) else None
     problems = []
+    # The legs GitHub runs are compared by name, so nothing may take a leg away, multiply the legs or let one fail unseen.
+    if isinstance(matrix, dict) and set(matrix) - {"shard"}:
+        problems.append(f"{WORKFLOW}: the matrix of job {JOB} sets {sorted(set(matrix) - {'shard'})}, and only the list of shards is read")
+    for key in ("if", "continue-on-error"):
+        if key in job:
+            problems.append(f"{WORKFLOW}: job {JOB} sets {key}, so a leg could be skipped or fail without turning red")
     if not isinstance(legs, list) or not legs:
         return [f"{WORKFLOW}: job {JOB} has no matrix of shards"]
     for leg in legs:
@@ -253,7 +260,7 @@ def matrix_problems(root, shards):
     bound = False
     for step in job.get("steps") or []:
         m = re.fullmatch(r'make infra-shard INFRA_SHARD="\$([A-Za-z_][A-Za-z0-9_]*)"', str(step.get("run", "")).strip())
-        if m and (step.get("env") or {}).get(m.group(1)) == "${{ matrix.shard }}":
+        if m and (step.get("env") or {}).get(m.group(1)) == "${{ matrix.shard }}" and not {"if", "continue-on-error"} & set(step):
             bound = True
     if not bound:
         problems.append(f"{WORKFLOW}: no step of job {JOB} runs make infra-shard with the shard of its own matrix leg")
