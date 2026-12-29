@@ -1,9 +1,10 @@
 # Keeps the pinned versions moving on purpose.
 #
-# Go modules, the Dockerfiles' digest-pinned bases and the SHA-pinned actions each get at most one grouped PR a
-# week, against dev (feat/* -> dev -> main). Grouped and weekly because a pipeline that opens its own PRs on
-# every change is one this repository has already had to stop.
-# govulncheck and the image scan in CI are the gates; this file only proposes the upgrades they would ask for.
+# Go modules, the Dockerfiles' digest-pinned bases, the SHA-pinned actions, the two JVM services' Gradle builds and
+# the console's npm packages each get at most one grouped PR a week, against dev (feat/* -> dev -> main).
+# Grouped and weekly because a pipeline that opens its own PRs on every change is one this repository has already
+# had to stop.
+# govulncheck, the image and jar scans and the console's npm audit in CI are the gates; this file only proposes the upgrades they would ask for.
 #
 # Every version update carries kind/cleanup, since pr-checks requires a kind/* label, and commits as "chore: bump ...".
 # The default "chore(deps):" put a parenthesised scope in the history, which this repository's commit format does not use.
@@ -28,8 +29,12 @@ updates:
     ignore:
       - dependency-name: "k8s.io/*"
         update-types: ["version-update:semver-minor"]
+  # The two JVM services keep their Dockerfile beside their build, so each directory is named.
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /services/control-api
+      - /services/billing
     target-branch: dev
     schedule:
       interval: weekly
@@ -51,4 +56,36 @@ updates:
       prefix: chore
     groups:
       actions:
+        patterns: ["*"]
+  # Both services in one group, because billing is generated from the control API's .proto and the two pin one
+  # protoc and one grpc-java: a pull request that moved only one of them would leave the ends on different versions.
+  - package-ecosystem: gradle
+    directories:
+      - /services/control-api
+      - /services/billing
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    labels: [dependencies, kind/cleanup]
+    commit-message:
+      prefix: chore
+    groups:
+      jvm-services:
+        patterns: ["*"]
+    # A new major line of Spring Boot is a migration with its own plan, not a version bump.
+    ignore:
+      - dependency-name: "org.springframework.boot*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /web/console
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    labels: [dependencies, kind/cleanup]
+    commit-message:
+      prefix: chore
+    groups:
+      console:
         patterns: ["*"]
