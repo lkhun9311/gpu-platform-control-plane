@@ -2,7 +2,7 @@
 #
 # It runs as the release API's ServiceAccount, because the weight and the record it writes are held for that identity by config/policy/release-owned-fields.yaml.
 # A ServiceAccount of its own would have to be named in that policy's binding, and would then be a second identity that may write what a deployment serves.
-# So the rights below are added to the one identity, and each is one the driver uses: internal/releasedriver/rbac_envtest_test.go takes each verb away in turn and sees the driver stop.
+# So the rights below are added to the one identity, and each is one the driver uses: internal/releasedriver/run_envtest_test.go takes each verb away in turn and sees the driver stop.
 #
 # The namespaces are the ones services/control-api/deploy and config/default use; a cluster that runs either elsewhere changes them here.
 apiVersion: rbac.authorization.k8s.io/v1

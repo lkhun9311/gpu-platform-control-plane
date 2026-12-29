@@ -200,7 +200,7 @@ The other choice is to serve an artifact nobody evaluated, and #1016 asks that i
 - Evidence reader: a replica unread, restarted, replaced, unlisted, and a count that went back, each ending without a pass.
 - Prover: every way an answer falls short of a proof, and the gateway's answer for weight 0 read by the driver's own code.
 - Driver on a real API server under the shipped rights: start, a release finished by a second process, abort with and without a proven old revision, close, and a second release refused in each of its three shapes.
-- `hack/weighted-release/rehearse-kind.sh`: the five scenarios on kind, with the client's rows as the measure.
+- `hack/weighted-release/rehearse-kind.sh` runs five scenarios on kind and judges each from the client's rows, the record and the weight as the API server had it; its checks have their own tests.
 
 ## What a kind and an EKS run would have to show
 
@@ -257,6 +257,7 @@ The design and the diff were each read by a second engine that was asked to refu
 - A candidate that cannot be proven before a higher weight is held, not rolled back; its requests are judged by the counts only.
 - The control API does not call the driver yet: a release in steps is started and aborted with `platformctl` under the release identity.
 - The budget is a file the driver reads; the calculator that writes it is #1018.
+- No run of the kind rehearsal is recorded yet, so every claim above rests on the unit tests, the model check and the tests on a real API server.
 - The share bound is per gateway process, and a fallback is not a pick.
 - A client that sends a failed request again is a second request.
 - The weight splits the backends a request can reach; when the old revision cannot serve a request at all, the candidate takes it whatever its weight.
