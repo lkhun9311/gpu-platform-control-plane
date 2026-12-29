@@ -83,36 +83,42 @@ studies_source_id() {
   sha256sum <<<"$trees" | cut -d' ' -f1
 }
 
-# studies_seed_apps COMMIT DIR: one line for each Application that COMMIT's config/argocd declares, read from a copy in DIR.
-# The fields are its name, its file, cascade or orphan, automated or manual, the branch and the path it deploys from this
-# repository, its namespace, whether Argo CD makes that namespace, and how it applies what it deploys.
-# The last is "server-side" when the rehearsal's apply does the same thing, else what it cannot do, and a digest of the
-# sync options and the ignored differences.
+# studies_seed_apps COMMIT DIR: one line for each Application that COMMIT's config/argocd declares, rendered from a copy in DIR.
+# It is rendered because Argo CD renders it: a file that the kustomization does not list declares nothing.
+# The fields are its name, a file in DIR that holds it alone, cascade or orphan, automated or manual, the branch and the path
+# it deploys from this repository, its namespace, whether Argo CD makes that namespace, and how it applies what it deploys.
+# The last is "server-side" when the rehearsal does the same thing, else what it cannot do, and a digest of the whole
+# Application.
+# A field that nobody has taught the rehearsal, such as images set in the Application, counts as what it cannot do.
 # An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
 studies_seed_apps() {
-  mkdir -p "$2" && git archive -o "$2/argocd.tar" "$1" config/argocd && tar -x -f "$2/argocd.tar" -C "$2" || return 1
-  python3 -I - "$2/config/argocd" <<'EOF'
-import glob, hashlib, json, sys, yaml
+  mkdir -p "$2/apps" && git archive -o "$2/argocd.tar" "$1" config/argocd && tar -x -f "$2/argocd.tar" -C "$2" || return 1
+  kubectl kustomize "$2/config/argocd" >"$2/argocd.yaml" || return 1
+  python3 -I - "$2/argocd.yaml" "$2/apps" <<'EOF'
+import hashlib, json, os, sys, yaml
 # The options that the rehearsal reproduces, or that change nothing about the objects a first sync leaves.
 plain = {"CreateNamespace=true", "ServerSideApply=true", "RespectIgnoreDifferences=true", "Prune=false", "Replace=false"}
-for path in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
-    for doc in yaml.safe_load_all(open(path)):
-        if not doc or doc.get("kind") != "Application":
-            continue
-        spec, meta = doc["spec"], doc["metadata"]
-        source = spec.get("source") or {}
-        own = "gpu-platform-control-plane" in source.get("repoURL", "") and source.get("path")
-        sync = spec.get("syncPolicy") or {}
-        options = sync.get("syncOptions") or []
-        print("\t".join([
-            meta["name"], path,
-            "cascade" if "resources-finalizer.argocd.argoproj.io" in (meta.get("finalizers") or []) else "orphan",
-            "automated" if "automated" in sync else "manual",
-            source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
-            (spec.get("destination") or {}).get("namespace", "-"),
-            "makes-namespace" if "CreateNamespace=true" in options else "-",
-            ("client-side" if "ServerSideApply=true" not in options else ",".join(sorted(set(options) - plain)) or "server-side")
-            + ":" + hashlib.sha256(json.dumps([options, spec.get("ignoreDifferences")], sort_keys=True).encode()).hexdigest()[:12]]))
+known = {"project", "source", "destination", "syncPolicy", "ignoreDifferences", "revisionHistoryLimit"}
+rendered = {"repoURL", "targetRevision", "path"}
+for doc in sorted((d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "Application"), key=lambda d: d["metadata"]["name"]):
+    spec, meta = doc["spec"], doc["metadata"]
+    path = os.path.join(sys.argv[2], meta["name"] + ".yaml")
+    with open(path, "x") as f:
+        yaml.safe_dump(doc, f)
+    source = spec.get("source") or {}
+    own = "gpu-platform-control-plane" in source.get("repoURL", "") and source.get("path")
+    sync = spec.get("syncPolicy") or {}
+    options = sync.get("syncOptions") or []
+    other = sorted(spec.keys() - known) + ["source." + k for k in sorted(source.keys() - rendered)]
+    how = ",".join(other) or ("client-side" if "ServerSideApply=true" not in options else ",".join(sorted(set(options) - plain)) or "server-side")
+    print("\t".join([
+        meta["name"], path,
+        "cascade" if "resources-finalizer.argocd.argoproj.io" in (meta.get("finalizers") or []) else "orphan",
+        "automated" if "automated" in sync else "manual",
+        source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
+        (spec.get("destination") or {}).get("namespace", "-"),
+        "makes-namespace" if "CreateNamespace=true" in options else "-",
+        how + ":" + hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:16]]))
 EOF
 }
 
@@ -132,7 +138,13 @@ studies_seed_lines() {
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
   while IFS=$'\t' read -r name file cascade automated rev path ns makes how; do
     printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes" "$how"
-    [[ "$cascade" == orphan && "$automated" == automated && "$rev" != - ]] || continue
+    # The root's own source decides which Applications there are, so it has to be what was rendered above.
+    if [[ "$name" == gpu-platform-root ]] && [[ "$rev" != main || "$path" != config/argocd || "$how" == source.* || "$how" == sources* ]]; then
+      echo "$name does not deploy config/argocd of main as it is, so its Applications are not the ones that were read"
+      return 1
+    fi
+    [[ "$cascade" == orphan && "$automated" == automated ]] || continue
+    [[ "$rev" != - ]] || { echo "$name leaves what it deployed and does not deploy a path of this repository, which the rehearsal does not reproduce"; return 1; }
     # The rehearsal applies on the server's side, so what Argo CD applies in another way it has not rehearsed.
     [[ "$how" == server-side:* ]] || { echo "$name is applied in a way the rehearsal does not reproduce (${how%:*}); teach hack/meter-replicas/rehearse-eks-path.sh to seed it so"; return 1; }
     if [[ "$fetch" == fetch ]]; then

@@ -31,7 +31,8 @@ case "$tool $*" in
   "gh api --paginate "*) echo 0 ;;
   "docker login"*) cat >/dev/null ;;
   "aws ecr get-login-password"*) echo stub ;;
-  "kubectl kustomize "*) cat "$2"/*.yaml ;;
+  # A kustomization that lists files gives those alone, as the real one does.
+  "kubectl kustomize "*) if [[ -f "$2/kustomization.yaml" ]]; then cd "$2" && sed -n 's/^- //p' kustomization.yaml | while read -r f; do echo ---; cat "$f"; done; else cat "$2"/*.yaml; fi ;;
   "aws ec2 describe-spot-price-history"*"--instance-types t3.large"*) [[ "${STUB_SPOT:-}" != none ]] || exit 1
     echo "[[\"z1\",\"0.0163\"],[\"z2\",\"${STUB_SPOT:-0.0400}\"]]" ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
@@ -216,6 +217,29 @@ for options in "client-side:CreateNamespace=true" "Force=true:ServerSideApply=tr
 done
 sed -i 's/syncOptions: \[.*\]/syncOptions: [ServerSideApply=true]/' "$apps"
 gt -C "$work/remote" commit -qam "the sync options as rehearsed"
+# Fields of an Application that change what it renders: nothing on the branch moves, so only the Application says so.
+sed -i 's|, path: config/crd}|, path: config/crd, kustomize: {images: [a=b]}}|' "$apps"
+gt -C "$work/remote" commit -qam "an image set in the Application"
+session "with an image set in the Application" "gpu-platform-crds is applied in a way the rehearsal does not reproduce (source.kustomize)"
+sed -i 's|, kustomize: {images: \[a=b\]}}|}|; s|path: config/argocd}|path: config/argocd, directory: {recurse: true}}|' "$apps"
+gt -C "$work/remote" commit -qam "a root that reads more"
+session "with a root that reads its directory in another way" "gpu-platform-root does not deploy config/argocd of main as it is"
+sed -i 's|, directory: {recurse: true}}|}|; s|plane.git", targetRevision: deploy, path: config/crd|plane-chart", targetRevision: deploy, chart: crd|' "$apps"
+gt -C "$work/remote" commit -qam "a chart that stays"
+session "with a chart whose objects stay" "gpu-platform-crds leaves what it deployed and does not deploy a path of this repository"
+sed -i 's|plane-chart", targetRevision: deploy, chart: crd|plane.git", targetRevision: deploy, path: config/crd|' "$apps"
+# A file that the kustomization no longer lists is still there and declares nothing.
+gt -C "$work/remote" mv config/argocd/applications.yaml config/argocd/root.yaml
+sed -n '/^---$/,$p' "$work/remote/config/argocd/root.yaml" | sed 1d >"$work/remote/config/argocd/crds.yaml"
+sed -i '/^---$/,$d' "$work/remote/config/argocd/root.yaml"
+printf 'resources:\n- root.yaml\n- crds.yaml\n' >"$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm "one file each"
+rehearsal PASS
+sed -i '/crds.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "the kustomization drops the definitions"
+session "with an Application that the kustomization no longer lists" "what Argo CD leaves has changed since"
+echo "- crds.yaml" >>"$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "the definitions again"
 gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
 session "with a remote that cannot be read" "what Argo CD would leave could not be read"
 gt -C "$work/repo" remote set-url origin "$work/remote"
