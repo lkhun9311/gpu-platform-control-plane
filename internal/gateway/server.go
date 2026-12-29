@@ -1032,7 +1032,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	clientCtx := r.Context()
 	// Derived from ctx rather than from the client's context directly, so the upstream span is a child of the request span.
 	// ctx is itself derived from the client's context, so a client that leaves still cancels the attempt.
-	attemptCtx, cancelAttempt := context.WithCancel(ctx)
+	// The cause says which of the gateway's own endings it was, for an attempt that had not been answered yet.
+	attemptCtx, endAttempt := context.WithCancelCause(ctx)
+	cancelAttempt := func() { endAttempt(nil) }
 	defer cancelAttempt()
 	r = r.WithContext(attemptCtx)
 	// Logged, because the client then sees its stream end with the 200 it already had, and nothing else says why.
@@ -1050,7 +1052,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
-	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); wc.cut(); cancelAttempt() })
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); wc.cut(); endAttempt(errLeaseLost) })
 	defer stopLeaseWatch()
 	tw := &eventTailWriter{ResponseWriter: w, stall: wc}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,

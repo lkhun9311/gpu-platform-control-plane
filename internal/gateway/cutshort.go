@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"mime"
 	"net/http"
 	"strings"
@@ -27,6 +28,17 @@ const (
 	// cutShortLease is the tenant in-flight cap ending a response whose reservation could no longer be shown held.
 	cutShortLease = "inflight_lease_lost"
 )
+
+// errLeaseLost is the cause an attempt is cancelled with when its in-flight lease is lost.
+// A response that had started is cut short and counted by cause above.
+// One that had not is answered by the gateway itself, and the cause is how the proxy tells that from an upstream
+// that could not be reached.
+var errLeaseLost = errors.New("the in-flight lease was lost")
+
+// leaseEnded reports whether the request's attempt was ended by its lost lease.
+func leaseEnded(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errLeaseLost)
+}
 
 // responsesCutShort counts started responses that ended before their upstream finished them, by cause.
 // requests_total cannot carry this: the status line was already sent, so those requests count under the 200 they had.

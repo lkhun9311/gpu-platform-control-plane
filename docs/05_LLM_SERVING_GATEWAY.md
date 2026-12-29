@@ -58,6 +58,7 @@ policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged +
 | input larger than the bucket can ever hold      | 413         | `payload_too_large`         |
 | no InferenceDeployment for model                | 404         | `model_not_found`           |
 | upstream connect/refused/DNS                    | 502         | `bad_gateway`               |
+| in-flight lease lost before the answer began    | 503         | `inflight_lease_lost`       |
 
 > ⚠️ **The two 413 rows share a status AND a code**, and they are different refusals: a body over the size cap
 > is turned away before admission runs, while an input larger than the bucket can ever hold IS an admission

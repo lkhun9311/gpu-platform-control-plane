@@ -780,6 +780,11 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		if refusedByGateway(tlsCode) {
 			code = http.StatusServiceUnavailable
 		}
+		// The gateway ended this attempt itself, so it is not an upstream that could not be reached.
+		leaseLost := leaseEnded(r.Context())
+		if leaseLost {
+			code = http.StatusServiceUnavailable
+		}
 		onErr(code, err)
 		// The error goes to the LOG; the client gets a fixed sentence.
 		//
@@ -796,6 +801,11 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		if grantEnded(err) {
 			w.Header().Set("Retry-After", "1")
 			writeJSONErrorCode(w, http.StatusServiceUnavailable, codeGrantEnded, grantEndedMessage)
+			return
+		}
+		if leaseLost {
+			w.Header().Set("Retry-After", "1")
+			writeJSONErrorCode(w, http.StatusServiceUnavailable, cutShortLease, cutShortMessages[cutShortLease])
 			return
 		}
 		if tlsCode != "" {
@@ -1118,7 +1128,7 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 			att.failed, failure = true, err
 			att.replayable = neverReachedBackend(err)
 			// No upstream failed: the gateway did not open the request.
-			if onFailure != nil && !grantEnded(err) {
+			if onFailure != nil && !grantEnded(err) && !leaseEnded(r.Context()) {
 				onFailure(c, last)
 			}
 		})
