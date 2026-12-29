@@ -129,5 +129,6 @@ The only high-availability profile measured under faults is the gateway's three-
 | [What quota, weighted sharing and rack placement each give up](2026-12-24-scheduling-policies/README.md) (no chart) | kind, simulated cards |
 | [One A10G held 7 requests a second for 15 minutes and did not hold 8, directly and through the gateway](2026-12-26-observe-eks/README.md) (no chart) | EKS + A10G |
 | [Where Kueue's reclaim ends jobs it should not, or none when it could](2026-12-26-reclaim-oracle/README.md) (no chart) | no cluster, Kueue's code |
+| [An engine behind mutual TLS answered the gateway and refused everyone else, and a renewal cut no stream](2026-12-29-engine-mtls-kind/README.md) (no chart) | kind, stub engine |
 
 The charts on those pages are drawn by [make_charts.py](make_charts.py) from the values in its comments; run `python3 results/make_charts.py` from the repository root to redraw them.

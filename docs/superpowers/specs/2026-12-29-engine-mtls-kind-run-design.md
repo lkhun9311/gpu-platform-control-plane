@@ -32,10 +32,23 @@ The script has nine checks, and three of them are controls that must fail: `open
 | `ready` advertised a health call it never made | the comment was wrong and is corrected |
 | a failed lookup read as "the Certificate is gone" | fixed |
 
+A review of the committed script added four more.
+
+| Finding | Verdict |
+|---|---|
+| a Pod that replaced the engine would hold the new certificate with no restart | fixed: the engine Pod's UID must be the same before and after |
+| a `git status` that failed read as a clean tree | fixed: the run stops |
+| two `[DONE]` lines, or an error object written with spaces, were still judged whole | fixed |
+| the stream's start and end are whole seconds of the client's clock | kept as a limit: with 600 tokens 400 ms apart the stream lasts four minutes, and the renewal and the new pair fall more than a second inside it |
+
 ## Decision
 
 Fix these, run once on a clean checkout of the commit with the fixes, on a cluster named `mtls`, under the kind lock and a memory claim.
-Raw results go to `hack/engine-mtls/runs/<stamp>/` and the result page to `results/2026-12-29-engine-mtls-kind/`.
+Raw results go to `hack/engine-mtls/runs/20261229T112537Z/` and the result page to `results/2026-12-29-engine-mtls-kind/`.
+
+## Result
+
+The run at `e9ac3cd2f` passed its ten checks, and the result page says what each saw.
 
 ## Rejected
 
