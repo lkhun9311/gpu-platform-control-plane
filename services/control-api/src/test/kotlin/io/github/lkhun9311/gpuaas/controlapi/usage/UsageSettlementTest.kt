@@ -6,7 +6,9 @@ import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
 import io.github.lkhun9311.gpuaas.controlapi.grpc.signedIn
+import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.TenantUsage
@@ -18,6 +20,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.window
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
+import io.grpc.Status
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CyclicBarrier
@@ -95,8 +98,8 @@ class UsageSettlementTest : PostgresTest() {
             .contentType(MediaType.APPLICATION_JSON).content(body),
     ).andReturn().response
 
-    private fun read(what: String, user: String = "root", tenant: String = "team-a"): MockHttpServletResponse = mvc.perform(
-        get("/api/v1/tenants/$tenant/usage/$what").param("from", from.toString()).param("to", to.toString())
+    private fun read(what: String, user: String = "root", tenant: String = "team-a", end: OffsetDateTime = to): MockHttpServletResponse = mvc.perform(
+        get("/api/v1/tenants/$tenant/usage/$what").param("from", from.toString()).param("to", end.toString())
             .with(httpBasic(user, "$user-pw")),
     ).andReturn().response
 
@@ -337,10 +340,10 @@ class UsageSettlementTest : PostgresTest() {
     }
 
     /**
-     * Mutations that turn this red: drop the check in the service, or the one in the lookup.
+     * Mutation that turns this red: drop the check in UsageWindow.
      */
     @Test
-    fun `a window finer than the database keeps is not taken for the one it rounds to`() {
+    fun `a window finer than the database keeps is refused to a decision and to its readers`() {
         val key = gap()
         assertThat(settle(body("gapKey" to key, "to" to to.plusNanos(100).toString())).status).isEqualTo(400)
         assertThat(settle(body("gapKey" to key, "from" to from.plusNanos(100).toString())).status).isEqualTo(400)
@@ -348,8 +351,12 @@ class UsageSettlementTest : PostgresTest() {
 
         assertThat(settle(body("gapKey" to key)).status).isEqualTo(201)
         assertThat(marked().settlementsList).hasSize(1)
-        assertThat(marked(end = to.plusNanos(100)).settlementsList).isEmpty()
-        assertThat(marked(start = from.plusNanos(100)).hasSettledThrough()).isFalse()
+        assertCode(statusOf { marked(end = to.plusNanos(100)) }, Status.Code.INVALID_ARGUMENT)
+        assertCode(statusOf { marked(start = from.plusNanos(100)) }, Status.Code.INVALID_ARGUMENT)
+        for (what in listOf("gaps", "settlements")) {
+            assertThat(read(what).status).describedAs(what).isEqualTo(200)
+            assertThat(read(what, end = to.plusNanos(100)).status).describedAs(what).isEqualTo(400)
+        }
     }
 
     /**

@@ -15,5 +15,9 @@ public record UsagePosition(OffsetDateTime endedAt, String entryId) {
         if (endedAt == null || entryId == null) {
             throw new InvalidPositionException("a position needs both an end time and an entry id");
         }
+        // Every row's end time is whole microseconds, so a finer one is no row's, and rounded it would name another place.
+        if (!UsageWindow.isKept(endedAt)) {
+            throw new InvalidPositionException("the end time of a position has at most 6 decimal places in its seconds");
+        }
     }
 }

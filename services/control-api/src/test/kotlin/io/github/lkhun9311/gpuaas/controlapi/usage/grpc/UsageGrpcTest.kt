@@ -445,6 +445,89 @@ class UsageGrpcTest : PostgresTest() {
         assertThat(rest).isEqualTo(400)
     }
 
+    private fun restStatus(from: OffsetDateTime, to: OffsetDateTime): Int = mvc.perform(
+        get("/api/v1/tenants/$tenant/usage").param("from", from.toString()).param("to", to.toString())
+            .with(httpBasic("root", "root-pw")),
+    ).andReturn().response.status
+
+    private fun rowsBetween(from: OffsetDateTime, to: OffsetDateTime) = runBlocking {
+        val request = streamUsageRecordsRequest {
+            tenantId = tenant
+            window = window {
+                this.from = from.toTimestamp()
+                this.to = to.toTimestamp()
+            }
+        }
+        stub.streamUsageRecords(request, signedIn("root")).toList()
+    }
+
+    private fun totalsBetween(from: OffsetDateTime, to: OffsetDateTime) = runBlocking {
+        val request = getTenantUsageRequest {
+            tenantId = tenant
+            window = window {
+                this.from = from.toTimestamp()
+                this.to = to.toTimestamp()
+            }
+        }
+        stub.getTenantUsage(request, signedIn("root"))
+    }
+
+    /**
+     * Postgres rounds a bound to the microsecond, so a window that starts 100 ns after a row would count that row.
+     *
+     * Mutation that turns this red: drop the check in UsageWindow.
+     */
+    @Test
+    fun aWindowFinerThanAMicrosecondIsRefusedOnBothFrontEnds() {
+        // Two rows, both ending at T0.
+        append(2, priced = false)
+        val hourBefore = T0.minusHours(1)
+        val hourAfter = T0.plusHours(1)
+        for ((from, to) in listOf(T0.plusNanos(100) to hourAfter, hourBefore to T0.plusNanos(100))) {
+            assertThat(restStatus(from, to)).describedAs("REST $from $to").isEqualTo(400)
+            assertCode(statusOf { totalsBetween(from, to) }, Status.Code.INVALID_ARGUMENT)
+            assertCode(statusOf { rowsBetween(from, to) }, Status.Code.INVALID_ARGUMENT)
+        }
+        // The exact microsecond is answered, and answered right: the start is in the window and the end is not.
+        val next = T0.plusNanos(1_000)
+        for ((window, rows) in listOf((T0 to hourAfter) to 2, (next to hourAfter) to 0, (hourBefore to T0) to 0, (hourBefore to next) to 2)) {
+            assertThat(restStatus(window.first, window.second)).isEqualTo(200)
+            assertThat(totalsBetween(window.first, window.second).requests).describedAs("$window").isEqualTo(rows.toLong())
+            assertThat(rowsBetween(window.first, window.second)).hasSize(rows)
+        }
+    }
+
+    /**
+     * The caller did not choose the clock's digits, so a bound this service makes is cut to what the database keeps.
+     *
+     * Mutation that turns this red: take the time as the clock gives it.
+     */
+    @Test
+    fun aWindowTheServiceMakesIsWholeMicroseconds() {
+        // The clock ends on a whole microsecond one time in a thousand, so one answer could be right by chance.
+        repeat(5) {
+            val u = usage.usage(tenant, null, null)
+            assertThat(listOf(u.from().nano % 1_000, u.to().nano % 1_000)).containsOnly(0)
+        }
+    }
+
+    /**
+     * A finer resume position would be rounded to another place in the order, so rows would be sent twice or left out.
+     *
+     * Mutation that turns this red: drop the check in UsagePosition.
+     */
+    @Test
+    fun aPositionFinerThanAMicrosecondIsInvalidArgument() {
+        append(4, priced = false)
+        fun after(at: OffsetDateTime) = streamOf(tenant).toBuilder()
+            .setAfter(StreamPosition.newBuilder().setEndedAt(at.toTimestamp())).build()
+        val status = statusOf { runBlocking { stub.streamUsageRecords(after(T0.plusNanos(100)), signedIn("root")).toList() } }
+        assertCode(status, Status.Code.INVALID_ARGUMENT)
+        // Rows three and four end a second after the first two.
+        val rest = runBlocking { stub.streamUsageRecords(after(T0.plusNanos(1_000)), signedIn("root")).toList() }
+        assertThat(rest).hasSize(2)
+    }
+
     /** Nanos of a whole second or more are refused, not carried into the seconds as if the caller meant them. */
     @Test
     fun anOutOfRangeNanosIsInvalidArgument() {
