@@ -77,7 +77,7 @@
 #                     comes too late; it needs LATE_CONFIRM, and hack/lib/late-session.sh documents its settings.
 #                     STUDY=wronganswers buys two g5.xlarge on Spot in the `gpu` group and counts the answers a rollout sends
 #                     from the wrong model; it needs WRONG_CONFIRM, and hack/lib/wrong-session.sh documents its settings.
-#                     STUDY=kindstudies repeats on two t3.large, without a GPU, the studies that have run only on kind,
+#                     STUDY=kindstudies repeats on two t3.large, On-Demand or Spot and without a GPU, the studies that have run only on kind,
 #                     first the metering of three gateway replicas; it needs STUDIES_CONFIRM, and hack/lib/studies-session.sh documents its settings.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
