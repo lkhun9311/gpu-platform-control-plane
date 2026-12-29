@@ -1,6 +1,6 @@
 {
   "weight": 10,
-  "epoch": "evidence.1",
+  "epoch": "evidence-8b93397a.1",
   "affected": 0,
   "record": {
     "release": "evidence",
@@ -26,12 +26,12 @@
     },
     "candidate": {
       "name": "m-evidence-c",
-      "uid": "9e9ac76b-833f-491d-b952-b47cfef13387",
+      "uid": "c0eb2c9a-2a76-4430-a19c-9ba1e9be7ad3",
       "digest": "92ae4b94d4a5ca86"
     },
     "stable": {
       "name": "m-evidence",
-      "uid": "5e695c75-7855-48c9-8ef2-4f82ac3f106a",
+      "uid": "654ddf23-8f5a-4e8e-84a9-461817989e71",
       "digest": "cb32b71943c24bc0"
     },
     "candidateArtifact": "stub://profile/m-evidence/r2?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=candidate",
@@ -41,10 +41,10 @@
     "step": 0,
     "seq": 1,
     "gateways": [
-      "c24dc189-1895-4f2c-9308-bd1885ba5496@1798565958.8",
-      "d9387a93-e8c3-46fb-9dfd-f3a0e381c071@1798565958.81"
+      "67f58a74-cc24-4bb5-9bf8-4141b9b25fc7@1798569956.44",
+      "f8519fea-3dd7-4e87-96ff-8170176d1b8f@1798569956.45"
     ],
-    "stepSince": "2026-12-29T17:43:46.825045683Z",
-    "since": "2026-12-29T17:43:46.825045683Z"
+    "stepSince": "2026-12-29T18:50:24.878455761Z",
+    "since": "2026-12-29T18:50:24.878455761Z"
   }
 }

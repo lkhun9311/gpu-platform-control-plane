@@ -6,8 +6,8 @@
    "check": "a gateway replica of the cohort was replaced",
    "ok": true,
    "found": {
-    "at": 1798566234.9832633,
-    "pod": "gateway-bd5799b5d-dlfss",
+    "at": 1798570233.1470652,
+    "pod": "gateway-bd5799b5d-gzvnp",
     "podGone": true,
     "phaseAtKill": "observing"
    }
@@ -36,8 +36,8 @@
    "check": "the weight stayed at the first step from the replacement until the hold ended",
    "ok": true,
    "found": [
-    "10/92ae4b94d4a5ca86/evidence.1",
-    "10/92ae4b94d4a5ca86/evidence.2"
+    "10/92ae4b94d4a5ca86/evidence-8b93397a.1",
+    "10/92ae4b94d4a5ca86/evidence-8b93397a.2"
    ]
   },
   {
@@ -57,17 +57,17 @@
   }
  ],
  "figures": {
-  "requests": 1555,
+  "requests": 1594,
   "phase": "rolled-back",
   "weight": 0,
   "decisionsWritten": [
-   "witness evidence.1",
-   "close-epoch evidence.2",
-   "freeze evidence.2"
+   "witness evidence-8b93397a.1",
+   "close-epoch evidence-8b93397a.2",
+   "freeze evidence-8b93397a.2"
   ],
   "gatewayReplaced": {
-   "at": 1798566234.9832633,
-   "pod": "gateway-bd5799b5d-dlfss",
+   "at": 1798570233.1470652,
+   "pod": "gateway-bd5799b5d-gzvnp",
    "podGone": true,
    "phaseAtKill": "observing"
   },

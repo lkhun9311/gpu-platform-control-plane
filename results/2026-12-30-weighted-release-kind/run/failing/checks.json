@@ -25,8 +25,8 @@
    "check": "the weight never went above the first step",
    "ok": true,
    "found": [
-    "0/37071c50ee7cbb9e/failing.2",
-    "10/37071c50ee7cbb9e/failing.1"
+    "0/37071c50ee7cbb9e/failing-3fba2f74.2",
+    "10/37071c50ee7cbb9e/failing-3fba2f74.1"
    ]
   },
   {
@@ -34,8 +34,8 @@
    "ok": true,
    "found": [
     2,
-    4.8,
-    28
+    4.9,
+    29
    ]
   },
   {
@@ -48,7 +48,7 @@
    "ok": true,
    "found": {
     "share": 0.0,
-    "of": 268
+    "of": 263
    }
   },
   {
@@ -61,23 +61,23 @@
   }
  ],
  "figures": {
-  "requests": 460,
+  "requests": 454,
   "phase": "rolled-back",
   "weight": 0,
   "decisionsWritten": [
-   "roll-back failing.2"
+   "roll-back failing-3fba2f74.2"
   ],
   "failedShareBeforeRollback": {
-   "share": 0.07142857142857142,
-   "of": 28,
+   "share": 0.06896551724137931,
+   "of": 29,
    "failed": 2,
    "seconds": 1.4
   },
-  "failedAllowedBeforeRollback": 4.8,
+  "failedAllowedBeforeRollback": 4.9,
   "secondsFromFirstFailureToRollback": 0.7,
   "requestsNotStableAfterRollback": {
    "share": 0.0,
-   "of": 268
+   "of": 263
   },
   "clientFailures": 2,
   "recordAffected": 2

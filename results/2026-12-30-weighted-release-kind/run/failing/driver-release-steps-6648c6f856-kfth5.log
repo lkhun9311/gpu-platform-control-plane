@@ -1,0 +1,5 @@
+{"time":"2026-12-29T18:48:10.31892707Z","namespace":"serving","candidate":"m-failing-c","action":"roll-back","verdict":"fail","reason":"error-rate","phase":"rolled-back","step":0,"weight":0,"epoch":"failing-3fba2f74.2","affected":2}
+{"time":"2026-12-29T18:48:38.305783206Z","namespace":"serving","candidate":"m-resume-c","action":"wait","reason":"observing","phase":"observing","step":0,"weight":10,"epoch":"resume-53775347.1","affected":0}
+{"time":"2026-12-29T18:49:04.312689717Z","namespace":"serving","candidate":"m-resume-c","action":"close-epoch","reason":"settling","phase":"settling","step":0,"weight":10,"epoch":"resume-53775347.2","affected":0}
+{"time":"2026-12-29T18:49:06.320004527Z","namespace":"serving","candidate":"m-resume-c","action":"advance","verdict":"pass","phase":"observing","step":1,"weight":50,"epoch":"resume-53775347.3","affected":0}
+{"time":"2026-12-29T18:49:08.305369586Z","namespace":"serving","candidate":"m-resume-c","action":"wait","reason":"observing","phase":"observing","step":1,"weight":50,"epoch":"resume-53775347.3","affected":0}

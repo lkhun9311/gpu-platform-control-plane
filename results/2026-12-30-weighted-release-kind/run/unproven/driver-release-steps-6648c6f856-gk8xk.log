@@ -1,4 +1,0 @@
-{"time":"2026-12-29T17:45:06.729419681Z","namespace":"serving","candidate":"m-unproven-c","action":"wait","reason":"observing","phase":"observing","step":0,"weight":10,"epoch":"unproven.1","affected":0}
-{"time":"2026-12-29T17:45:08.739994701Z","namespace":"serving","candidate":"m-unproven-c","action":"freeze","verdict":"fail","reason":"rollback-target-unproven","phase":"frozen","step":0,"weight":10,"epoch":"unproven.1","affected":4}
-{"time":"2026-12-29T17:45:10.732264363Z","namespace":"serving","candidate":"m-unproven-c","action":"wait","reason":"rollback-target-unproven","phase":"frozen","step":0,"weight":10,"epoch":"unproven.1","affected":4}
-{"time":"2026-12-29T17:45:30.748286702Z","namespace":"serving","candidate":"m-unproven-c","action":"roll-back","reason":"error-rate","phase":"rolled-back","step":0,"weight":0,"epoch":"unproven.2","affected":4}

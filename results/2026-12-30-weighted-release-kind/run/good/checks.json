@@ -18,17 +18,17 @@
    "found": [
     [
      0,
-     "good.1",
+     "good-968f65e9.1",
      "pass"
     ],
     [
      1,
-     "good.3",
+     "good-968f65e9.3",
      "pass"
     ],
     [
      2,
-     "good.5",
+     "good-968f65e9.5",
      "pass"
     ]
    ]
@@ -37,12 +37,12 @@
    "check": "no decision was written twice",
    "ok": true,
    "found": [
-    "close-epoch good.2",
-    "advance good.3",
-    "close-epoch good.4",
-    "advance good.5",
-    "close-epoch good.6",
-    "complete good.6"
+    "close-epoch good-968f65e9.2",
+    "advance good-968f65e9.3",
+    "close-epoch good-968f65e9.4",
+    "advance good-968f65e9.5",
+    "close-epoch good-968f65e9.6",
+    "complete good-968f65e9.6"
    ]
   },
   {
@@ -55,7 +55,7 @@
    "ok": true,
    "found": {
     "share": 1.0,
-    "of": 156
+    "of": 161
    }
   },
   {
@@ -68,8 +68,8 @@
    "ok": true,
    "found": {
     "weight": 10,
-    "share": 0.09782608695652174,
-    "of": 460
+    "share": 0.10087719298245613,
+    "of": 456
    }
   },
   {
@@ -77,8 +77,8 @@
    "ok": true,
    "found": {
     "weight": 50,
-    "share": 0.49760765550239233,
-    "of": 418
+    "share": 0.5010989010989011,
+    "of": 455
    }
   },
   {
@@ -87,42 +87,42 @@
    "found": {
     "weight": 100,
     "share": 1.0,
-    "of": 450
+    "of": 454
    }
   }
  ],
  "figures": {
-  "requests": 1970,
+  "requests": 2008,
   "phase": "completed",
   "weight": 100,
   "decisionsWritten": [
-   "close-epoch good.2",
-   "advance good.3",
-   "close-epoch good.4",
-   "advance good.5",
-   "close-epoch good.6",
-   "complete good.6"
+   "close-epoch good-968f65e9.2",
+   "advance good-968f65e9.3",
+   "close-epoch good-968f65e9.4",
+   "advance good-968f65e9.5",
+   "close-epoch good-968f65e9.6",
+   "complete good-968f65e9.6"
   ],
   "candidateShareAfterCompletion": {
    "share": 1.0,
-   "of": 156
+   "of": 161
   },
   "failedRequests": 0,
   "candidateShareByStep": [
    {
     "weight": 10,
-    "share": 0.09782608695652174,
-    "of": 460
+    "share": 0.10087719298245613,
+    "of": 456
    },
    {
     "weight": 50,
-    "share": 0.49760765550239233,
-    "of": 418
+    "share": 0.5010989010989011,
+    "of": 455
    },
    {
     "weight": 100,
     "share": 1.0,
-    "of": 450
+    "of": 454
    }
   ]
  }
