@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,8 +55,18 @@ func with(s State, change func(*State)) State {
 }
 
 // counts is evidence of the candidate that every gateway covered from before the release and has left.
+// cohort is the full name of an epoch the tests write in short, "r1.2" for the second of release r1, of one candidate object.
+func cohort(uid, short string) string {
+	release, seq, _ := strings.Cut(short, ".")
+	n, err := strconv.Atoi(seq)
+	if err != nil {
+		panic(err)
+	}
+	return State{Release: release, Candidate: Identity{UID: uid}}.Epoch(n)
+}
+
 func counts(epoch string, started, ok, failed, unjudged int64) Evidence {
-	return Evidence{Epoch: epoch, Backend: cand.UID, Started: started, OK: ok, Failed: failed, Unjudged: unjudged,
+	return Evidence{Epoch: cohort(cand.UID, epoch), Backend: cand.UID, Started: started, OK: ok, Failed: failed, Unjudged: unjudged,
 		Left: true, CoveredSince: t0.Add(-time.Hour)}
 }
 
@@ -87,7 +99,7 @@ func TestDecide(t *testing.T) {
 	good := counts("r1.1", 100, 100, 0, 0)
 	held := with(settling(), func(s *State) {
 		s.Phase, s.Reason = PhaseHeld, ReasonBudgetSpent
-		s.Verdicts = []VerdictRecord{{Step: 0, Weight: 10, Epoch: "r1.1", Verdict: VerdictPass, Started: 100, OK: 95, Failed: 5}}
+		s.Verdicts = []VerdictRecord{{Step: 0, Weight: 10, Epoch: cohort(cand.UID, "r1.1"), Verdict: VerdictPass, Started: 100, OK: 95, Failed: 5}}
 	})
 	due := with(observing(), func(s *State) {
 		s.Phase, s.RollbackDue, s.Cause, s.Reason = PhaseFrozen, true, ReasonErrorRate, ReasonUnproven
@@ -139,7 +151,7 @@ func TestDecide(t *testing.T) {
 
 		{"settling: a closed cohort that passes moves to the next weight", settling(), in(judge, BudgetOK, nil, good), ActionAdvance, VerdictPass, "",
 			func(t *testing.T, n State) {
-				if n.Phase != PhaseObserving || n.Step != 1 || n.Weight() != 50 || n.Seq != 3 || n.Judged != 0 || !n.StepSince.Equal(judge) || len(n.Verdicts) != 1 || n.Verdicts[0].Verdict != VerdictPass || n.Verdicts[0].Epoch != "r1.1" {
+				if n.Phase != PhaseObserving || n.Step != 1 || n.Weight() != 50 || n.Seq != 3 || n.Judged != 0 || !n.StepSince.Equal(judge) || len(n.Verdicts) != 1 || n.Verdicts[0].Verdict != VerdictPass || n.Verdicts[0].Epoch != cohort(cand.UID, "r1.1") {
 					t.Errorf("next = %+v", n)
 				}
 			}},
@@ -270,7 +282,7 @@ func TestBeginNeedsAProvenCandidateAndAPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Phase != PhaseObserving || s.Step != 0 || s.Seq != 1 || s.Weight() != 10 || !s.StepSince.Equal(t0) || s.Share().String() != "10/dc/r1.1" || s.StableReplicas != 2 || s.StableArtifact != "rev-old" {
+	if s.Phase != PhaseObserving || s.Step != 0 || s.Seq != 1 || s.Weight() != 10 || !s.StepSince.Equal(t0) || s.Share().String() != "10/dc/"+cohort(cand.UID, "r1.1") || s.StableReplicas != 2 || s.StableArtifact != "rev-old" {
 		t.Errorf("Begin = %+v, share %s", s, s.Share())
 	}
 	noWatch := plan3
@@ -464,5 +476,26 @@ func TestAWeightGoesUpOnlyForACandidateThatStillAnswersWithItsArtifact(t *testin
 	done.Evidence = []Evidence{counts("r1.5", 100, 100, 0, 0)}
 	if d := Decide(last, done); d.Action != ActionComplete {
 		t.Errorf("the end of the watch with no proof: %s (%s)", d.Action, d.Reason)
+	}
+}
+
+// Mutation that turns this red: leave the candidate out of the epoch's name.
+func TestAReleaseIDUsedAgainForAnotherObjectNamesOtherEpochs(t *testing.T) {
+	first := State{Release: "r1", Candidate: Identity{Name: "m-canary", UID: "uid-c"}}
+	again := State{Release: "r1", Candidate: Identity{Name: "m-canary", UID: "uid-later"}}
+	if first.Epoch(1) == again.Epoch(1) {
+		t.Fatalf("both objects' first cohort is %s", first.Epoch(1))
+	}
+	// A gateway that still credits the first release's last epoch has not left the second's first.
+	if laterOf(first.Epoch(3), again.Epoch(1)) {
+		t.Fatalf("%s closes %s, a cohort of another object", first.Epoch(3), again.Epoch(1))
+	}
+	if !laterOf(again.Epoch(2), again.Epoch(1)) {
+		t.Fatalf("%s does not close %s", again.Epoch(2), again.Epoch(1))
+	}
+	// The longest release id still gives a name the gateway reads.
+	long := State{Release: strings.Repeat("a", 40), Candidate: first.Candidate}
+	if _, ok := ParseShare(Share{Weight: 10, Digest: "d", Epoch: long.Epoch(999999999)}.String()); !ok {
+		t.Fatalf("the gateway does not read %s", long.Epoch(999999999))
 	}
 }

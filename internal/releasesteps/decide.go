@@ -17,6 +17,7 @@ limitations under the License.
 package releasesteps
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -167,7 +168,13 @@ type State struct {
 }
 
 // Epoch names the cohort of one sequence number of this release.
-func (s State) Epoch(seq int) string { return fmt.Sprintf("%s.%d", s.Release, seq) }
+//
+// The candidate object is part of the name.
+// A deployment that is made again after a rollback can be released under the same id, and a gateway that remembers the first release's epochs must not take the second's for them.
+func (s State) Epoch(seq int) string {
+	sum := sha256.Sum256([]byte(s.Candidate.UID))
+	return fmt.Sprintf("%s-%x.%d", s.Release, sum[:4], seq)
+}
 
 // Weight is the candidate's percent under this record.
 func (s State) Weight() int {

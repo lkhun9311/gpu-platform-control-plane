@@ -41,10 +41,10 @@ const (
 	OwnerValue = "control-api"
 )
 
-// epochName is what State.Epoch writes: a release id, a dot and a sequence number.
+// epochName is what State.Epoch writes: a release id, a dash with eight characters for the candidate object, a dot and a sequence number.
 // The gateway reports each epoch it reads as a label of its counts, so a name is short and made of what a label can hold.
 // The \z keeps a trailing newline out, which $ would let through.
-var epochName = regexp.MustCompile(`\A[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\.[1-9][0-9]{0,8}\z`)
+var epochName = regexp.MustCompile(`\A[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?\.[1-9][0-9]{0,8}\z`)
 
 // Share is one value of WeightAnnotation.
 type Share struct {

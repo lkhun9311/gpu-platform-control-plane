@@ -273,6 +273,15 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 		}
 		return d.Annotations[releasesteps.WeightAnnotation]
 	}
+	// epoch is the full name of the release's n-th epoch, read from what the driver wrote: everything before the number stays the same.
+	epoch := func(n int) string {
+		t.Helper()
+		sh, ok := releasesteps.ParseShare(weight())
+		if !ok || !strings.HasPrefix(sh.Epoch, "r1-") {
+			t.Fatalf("the weight %q names no epoch of r1", weight())
+		}
+		return sh.Epoch[:strings.LastIndexByte(sh.Epoch, '.')+1] + strconv.Itoa(n)
+	}
 
 	// Each right is one the driver uses: without it the start is refused by the API server and nothing is written.
 	for _, verb := range []string{"get", "list", "update"} {
@@ -346,7 +355,7 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 	// The driver dies here, between closing the cohort and judging it, and another process goes on from the record.
 	second := runner(shipped)
 	now = now.Add(time.Second)
-	if a := round(second); a != releasesteps.ActionAdvance || !strings.HasPrefix(weight(), "100/") || !strings.HasSuffix(weight(), "/r1.3") {
+	if a := round(second); a != releasesteps.ActionAdvance || !strings.HasPrefix(weight(), "100/") || !strings.HasSuffix(weight(), "/"+epoch(3)) {
 		t.Fatalf("the second driver did %s, weight %q", a, weight())
 	}
 	follow(40, 0)
@@ -379,7 +388,7 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 			wrote = append(wrote, fmt.Sprintf("%s %d %s", e.Action, e.Weight, e.Epoch))
 		}
 	}
-	want := []string{"close-epoch 10 r1.2", "advance 100 r1.3", "close-epoch 100 r1.4", "complete 100 r1.4"}
+	want := []string{"close-epoch 10 " + epoch(2), "advance 100 " + epoch(3), "close-epoch 100 " + epoch(4), "complete 100 " + epoch(4)}
 	if strings.Join(wrote, ", ") != strings.Join(want, ", ") {
 		t.Fatalf("the loop wrote %v, want %v", wrote, want)
 	}

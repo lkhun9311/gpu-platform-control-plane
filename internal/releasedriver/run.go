@@ -69,7 +69,13 @@ func PodReplicas(c client.Reader, namespace string, selector map[string]string, 
 }
 
 // HTTPScrape reads one replica's metrics, with the bearer token in tokenFile when one is named.
+//
+// An answer longer than scrapeLimit fails the read.
 func HTTPScrape(hc *http.Client, tokenFile string) func(context.Context, releasesteps.GatewayReplica) (io.ReadCloser, error) {
+	return httpScrape(hc, tokenFile, scrapeLimit)
+}
+
+func httpScrape(hc *http.Client, tokenFile string, limit int64) func(context.Context, releasesteps.GatewayReplica) (io.ReadCloser, error) {
 	return func(ctx context.Context, r releasesteps.GatewayReplica) (io.ReadCloser, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
 		if err != nil {
@@ -91,10 +97,8 @@ func HTTPScrape(hc *http.Client, tokenFile string) func(context.Context, release
 			_ = resp.Body.Close()
 			return nil, fmt.Errorf("gateway replica %s answered %d for its metrics", r.Pod, resp.StatusCode)
 		}
-		return struct {
-			io.Reader
-			io.Closer
-		}{io.LimitReader(resp.Body, scrapeLimit), resp.Body}, nil
+		// A reader that ended quietly at the limit could end between two lines, and the rest of the counts would then be missing from a reading that looks whole.
+		return http.MaxBytesReader(nil, resp.Body, limit), nil
 	}
 }
 

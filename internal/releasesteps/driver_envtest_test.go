@@ -212,7 +212,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatalf("the first cohort was opened before %v", s.Gateways)
 	}
 	uid, digest := string(obj.UID), ArtifactDigest(&obj.Spec)
-	if got, want := obj.Annotations[WeightAnnotation], "10/"+digest+"/r1.1"; got != want || s.Seq != 1 || s.StableReplicas != 2 || begun.Release != "r1" {
+	if got, want := obj.Annotations[WeightAnnotation], "10/"+digest+"/"+cohort(uid, "r1.1"); got != want || s.Seq != 1 || s.StableReplicas != 2 || begun.Release != "r1" {
 		t.Fatalf("after Begin the weight is %q, want %q; record %+v", got, want, s)
 	}
 	if _, err := driver(cl).Begin(ctx, key, "m", "r2", plan, "rev-new", "rev-old"); err == nil {
@@ -233,7 +233,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	}
 	// A restart in the middle of a step neither loses the step nor ends it early.
 	now = t0.Add(59 * time.Second)
-	ev.rows = []Evidence{good("r1.1")}
+	ev.rows = []Evidence{good(cohort(uid, "r1.1"))}
 	askedBefore := prover.asked["m"]
 	step(ActionWait)
 	// Asking costs a request to every replica, so nobody is asked while no rollback is owed.
@@ -252,7 +252,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if again, _ := read(); again.ResourceVersion != obj.ResourceVersion {
 		t.Fatal("the lost decision reached the object")
 	}
-	ev.rows = []Evidence{{Epoch: "r0.1", Backend: uid, Started: 100, Failed: 100}, good("r1.1")}
+	ev.rows = []Evidence{{Epoch: cohort(uid, "r0.1"), Backend: uid, Started: 100, Failed: 100}, good(cohort(uid, "r1.1"))}
 	// The reading takes five seconds, and the next phase begins when it is written and not when the reading began.
 	ev.takes = func() { now = now.Add(5 * time.Second) }
 	step(ActionCloseEpoch)
@@ -261,7 +261,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if !s.Since.Equal(t0.Add(65 * time.Second)) {
 		t.Fatalf("the phase is stamped %s, want the time after the slow reading", s.Since.Sub(t0))
 	}
-	if obj.Annotations[WeightAnnotation] != "10/"+digest+"/r1.2" || s.Phase != PhaseSettling || s.Judged != 1 || len(s.Verdicts) != 0 {
+	if obj.Annotations[WeightAnnotation] != "10/"+digest+"/"+cohort(string(obj.UID), "r1.2") || s.Phase != PhaseSettling || s.Judged != 1 || len(s.Verdicts) != 0 {
 		t.Fatalf("after the close: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
 	}
 
@@ -277,7 +277,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if d := step(ActionHold); d.Reason != ReasonCandidateUnproven || d.Verdict != VerdictPass {
 		t.Fatalf("an unproven candidate = %s (%s)", d.Action, d.Reason)
 	}
-	if obj, s = read(); obj.Annotations[WeightAnnotation] != "10/"+digest+"/r1.2" || s.Phase != PhaseHeld || prover.asked["m-canary"] != candidateAsked+1 {
+	if obj, s = read(); obj.Annotations[WeightAnnotation] != "10/"+digest+"/"+cohort(string(obj.UID), "r1.2") || s.Phase != PhaseHeld || prover.asked["m-canary"] != candidateAsked+1 {
 		t.Fatalf("held: weight %q, record %+v, asked %d times", obj.Annotations[WeightAnnotation], s, prover.asked["m-canary"]-candidateAsked)
 	}
 	step(ActionWait)
@@ -290,7 +290,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatalf("the writer that lost the race got %v, want a conflict", err)
 	}
 	obj, s = read()
-	if s.Seq != 3 || s.Step != 1 || len(s.Verdicts) != 1 || inner.Next.Seq != 3 || obj.Annotations[WeightAnnotation] != "100/"+digest+"/r1.3" {
+	if s.Seq != 3 || s.Step != 1 || len(s.Verdicts) != 1 || inner.Next.Seq != 3 || obj.Annotations[WeightAnnotation] != "100/"+digest+"/"+cohort(string(obj.UID), "r1.3") {
 		t.Fatalf("after the race: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
 	}
 
@@ -300,12 +300,12 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if err := cl.Update(ctx, foreign); err != nil {
 		t.Fatal(err)
 	}
-	ev.rows = []Evidence{{Epoch: "r1.3", Backend: uid, Started: 100, OK: 50, Failed: 50}}
+	ev.rows = []Evidence{{Epoch: cohort(uid, "r1.3"), Backend: uid, Started: 100, OK: 50, Failed: 50}}
 	if d, err := driver(cl).Step(ctx, key); !errors.Is(err, ErrForeignWeight) || d.Action != ActionWait {
 		t.Fatalf("Step on a foreign weight = %s, %v", d.Action, err)
 	}
 	obj, _ = read()
-	obj.Annotations[WeightAnnotation] = "100/" + digest + "/r1.3"
+	obj.Annotations[WeightAnnotation] = "100/" + digest + "/" + cohort(string(obj.UID), "r1.3")
 	if err := cl.Update(ctx, obj); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	asked := prover.asked["m"]
 	d := step(ActionFreeze)
 	obj, s = read()
-	if d.Verdict != VerdictFail || s.Phase != PhaseFrozen || !s.RollbackDue || obj.Annotations[WeightAnnotation] != "100/"+digest+"/r1.3" || prover.asked["m"] != asked+1 {
+	if d.Verdict != VerdictFail || s.Phase != PhaseFrozen || !s.RollbackDue || obj.Annotations[WeightAnnotation] != "100/"+digest+"/"+cohort(string(obj.UID), "r1.3") || prover.asked["m"] != asked+1 {
 		t.Fatalf("with the old revision unproven: %s, weight %q, record %+v", d.Action, obj.Annotations[WeightAnnotation], s)
 	}
 	step(ActionWait)
@@ -327,7 +327,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	prover.takes = func() { now = now.Add(2 * time.Second) }
 	step(ActionRollBack)
 	obj, s = read()
-	if obj.Annotations[WeightAnnotation] != "0/"+digest+"/r1.4" || s.Phase != PhaseRolledBack || s.Affected() != 50 {
+	if obj.Annotations[WeightAnnotation] != "0/"+digest+"/"+cohort(string(obj.UID), "r1.4") || s.Phase != PhaseRolledBack || s.Affected() != 50 {
 		t.Fatalf("after the rollback: weight %q, affected %d, record %+v", obj.Annotations[WeightAnnotation], s.Affected(), s)
 	}
 	step(ActionWait)
@@ -429,7 +429,7 @@ func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
 	}
 	obj, s := state("a-2")
 	digest := ArtifactDigest(&obj.Spec)
-	if obj.Annotations[WeightAnnotation] != "10/"+digest+"/r1.1" || s.Phase != PhaseFrozen || !s.RollbackDue || s.Cause != ReasonAborted {
+	if obj.Annotations[WeightAnnotation] != "10/"+digest+"/"+cohort(string(obj.UID), "r1.1") || s.Phase != PhaseFrozen || !s.RollbackDue || s.Cause != ReasonAborted {
 		t.Fatalf("after the abort: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
 	}
 	// The loop, started again or not, pays it once the old revision answers from all it had.
@@ -438,7 +438,7 @@ func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
 	if d, err := dr.Step(ctx, key("a-2")); err != nil || d.Action != ActionRollBack || d.Reason != ReasonAborted {
 		t.Fatalf("the owed rollback = %s (%s), %v", d.Action, d.Reason, err)
 	}
-	if obj, s = state("a-2"); obj.Annotations[WeightAnnotation] != "0/"+digest+"/r1.2" || s.Phase != PhaseRolledBack || s.Cause != ReasonAborted {
+	if obj, s = state("a-2"); obj.Annotations[WeightAnnotation] != "0/"+digest+"/"+cohort(string(obj.UID), "r1.2") || s.Phase != PhaseRolledBack || s.Cause != ReasonAborted {
 		t.Fatalf("after the rollback: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
 	}
 	// A release that is over is not aborted again, and one that was rolled back is not closed.

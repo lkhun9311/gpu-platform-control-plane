@@ -745,3 +745,20 @@ func TestSentNothingFollowsTheWeightedPick(t *testing.T) {
 		}
 	}
 }
+
+// Mutation that turns this red: count a pick whose weight names no epoch.
+func TestAWeightThatCannotBeReadIsCountedInNoEpoch(t *testing.T) {
+	r := newRouter(DefaultRoutingConfig())
+	stable, candidate := weightedPair("")
+	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: "ten percent"}
+	ordered, dec, ok := r.routeByWeight([]*BackendRef{backendRefOf(stable), backendRefOf(candidate)}, "model-m", nil)
+	if !ok || len(ordered) != 1 || ordered[0].Name != stable.Name {
+		t.Fatalf("routeByWeight = %v, %v, want the old revision alone", ordered, ok)
+	}
+	dec.step.failed(context.Background(), nil)
+	dec.step.finish(context.Background(), nil, http.StatusOK, true, "", false)
+	dec.done()
+	if len(r.steps) != 0 {
+		t.Fatalf("counts = %v, want none, because a reader refuses a scrape that holds a count of no epoch", r.steps)
+	}
+}

@@ -21,7 +21,7 @@ With replies in flight and observations arriving late, what may promote, freeze 
 
 **The weight lives on the candidate and the gateway applies it.**
 The annotation `platform.lkhun9311.github.io/traffic-weight` on the candidate `InferenceDeployment` is `<percent>/<artifact digest>/<epoch>`.
-The digest is over `spec.model`, `spec.image` and `spec.engine`, and the epoch is `<release id>.<number>`, so no two releases share one.
+The digest is over `spec.model`, `spec.image` and `spec.engine`, and the epoch is `<release id>-<candidate>.<number>`, where the middle part is eight characters made from the candidate object's UID, so no two releases share one.
 A backend that declares a weight is picked for that percent of the model's requests, and the backends that declare none take the rest in their old order.
 The pick is a credit counter per model and epoch, so the candidate's picks differ from `n × weight / 100` by less than one request per gateway process and epoch.
 A weight that cannot be read, or whose digest is not the object's own, is 0.
@@ -90,7 +90,7 @@ Both annotations are held by the admission policy `release-owned-fields` (`confi
 On an object that carries `platform.lkhun9311.github.io/release-owner=control-api`, only the release identity adds, changes or removes either of them.
 No object is created with them, or given the label while it carries them, by anybody: a weight that was there before the hand-over says nothing of who wrote it.
 A release starts only when the candidate and the old revision both carry the label, so every weight the gateway applies in a release was written under the rule.
-The gateway reads an epoch only in the form the driver writes, `<release id>.<number>`, and a weight with any other epoch is 0.
+The gateway reads an epoch only in the form the driver writes, `<release id>-<candidate>.<number>`, and a weight with any other epoch is 0. A pick made under such a weight is counted nowhere.
 
 **The evidence is read from every gateway process, and a cohort is held to the processes on its record.**
 The driver lists the gateway's Pods whose container runs and reads each one's metrics port.
@@ -216,7 +216,7 @@ The design and the diff were each read by a second engine that was asked to refu
 | The old Pods of an unfinished rollout pass the candidate's gate | fixed: a release starts only with a proof of the candidate |
 | A gateway that lags keeps adding to a judged cohort; a request waiting in admission is not counted yet | fixed: a process leaves an epoch for good, and a pick is counted when it is made |
 | A proof with an endpoint nobody asked; a third backend takes the rest | fixed: `Covered`, and no rollback or start with a third backend |
-| Two releases share an epoch name | fixed: the release id is part of it |
+| Two releases share an epoch name | fixed: the release id and the candidate object are part of it |
 | A changed candidate returns traffic without a proof | kept, and named above |
 | A proof stamped after the driver read its clock is refused for ever | fixed: the clock is read again after asking |
 | Rows returned beside a reader's error could pass | fixed: an error drops them |

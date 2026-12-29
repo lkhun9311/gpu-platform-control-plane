@@ -313,9 +313,14 @@ func (r *router) routeByWeight(targets []*BackendRef, model string, fresh func()
 			ordered = append(ordered, t)
 		}
 	}
-	tally := &stepTally{r: r,
-		key: stepKey{set: key, namespace: pick.Namespace, name: pick.Name, uid: pick.UID, epoch: epoch}}
-	r.countsOf(tally.key).started++
+	// A weight that cannot be read names no epoch, and a count of no epoch is nobody's evidence.
+	// A reader refuses a scrape that holds one, which would keep every other release of this gateway from being judged.
+	var tally *stepTally
+	if epoch != "" {
+		tally = &stepTally{r: r,
+			key: stepKey{set: key, namespace: pick.Namespace, name: pick.Name, uid: pick.UID, epoch: epoch}}
+		r.countsOf(tally.key).started++
+	}
 	routingDecisions.WithLabelValues(routingWeighted, pick.Namespace, pick.Name, routeWeighted).Inc()
 	return ordered, routingDecision{policy: routingWeighted, backend: pick, reason: routeWeighted, step: tally,
 		done: tally.close, move: func(*BackendRef) {}, firstContent: func() {}}, true

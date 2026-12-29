@@ -183,7 +183,7 @@ func randomEvidence(r *rand.Rand, s State, m mood) []Evidence {
 		case k < 17:
 			e.Epoch = s.Epoch(max(0, s.Seq-2-r.IntN(3)))
 		case k < 19:
-			e.Epoch = "r0." + s.Epoch(s.Seq)[len(s.Release)+1:]
+			e.Epoch = State{Release: "r0", Candidate: s.Candidate}.Epoch(s.Seq)
 		default:
 			e.Epoch = s.Epoch(s.Seq + 1)
 		}
