@@ -109,6 +109,31 @@ func asGranted(b BackendRef) BackendRef {
 	return b
 }
 
+// The refusal the served revision check gives for a deployment the weights send nothing to.
+const (
+	codeWeightZero    = "traffic_weight_zero"
+	weightZeroMessage = "the deployment declares a traffic weight of zero, so no request is sent to it while another deployment of the model serves"
+)
+
+// sentNothing reports whether the weights keep every request from b while its model has these backends.
+// It follows routeByWeight: a HoldCap backend sets the weights aside, and so does a model with nothing else to serve.
+func sentNothing(refs []*BackendRef, b *BackendRef) bool {
+	if !b.Traffic.Declared() || b.Traffic.Weight() > 0 {
+		return false
+	}
+	another := false
+	for _, r := range refs {
+		if r.Admission == AdmissionHoldCap {
+			return false
+		}
+		// b is not one of these itself, because it declares a weight of zero.
+		if !r.Traffic.Declared() || r.Traffic.Weight() > 0 {
+			another = true
+		}
+	}
+	return another
+}
+
 // stepKey names the picks of one backend in one epoch.
 type stepKey struct {
 	set, namespace, name string

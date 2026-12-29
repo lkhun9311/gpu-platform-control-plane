@@ -36,7 +36,7 @@ var (
 
 // observing is a release in its first step, begun at t0.
 func observing() State {
-	return State{Release: "r1", Plan: plan3, Candidate: cand, Stable: stab, StableArtifact: "rev-old", StableReplicas: 2,
+	return State{Release: "r1", Plan: plan3, Candidate: cand, Stable: stab, CandidateArtifact: "rev-new", StableArtifact: "rev-old", StableReplicas: 2,
 		Phase: PhaseObserving, Step: 0, Seq: 1, StepSince: t0, Since: t0}
 }
 
@@ -68,6 +68,11 @@ func proven(now time.Time) *Proof {
 	return &Proof{Target: stab, Artifact: "rev-old", Answering: 2, Covered: true, CheckedAt: now.Add(-time.Second)}
 }
 
+// candProven is a proof that the candidate still answers with what it was released as.
+func candProven(now time.Time) *Proof {
+	return &Proof{Target: cand, Artifact: "rev-new", Answering: 1, Covered: true, CheckedAt: now.Add(-time.Second)}
+}
+
 func proofWith(now time.Time, change func(*Proof)) *Proof {
 	p := proven(now)
 	change(p)
@@ -89,7 +94,7 @@ func TestDecide(t *testing.T) {
 	})
 	lastStep := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
 	in := func(now time.Time, budget BudgetState, proof *Proof, ev ...Evidence) Inputs {
-		return Inputs{Now: now, Candidate: cand, Evidence: ev, Budget: budget, StableProof: proof}
+		return Inputs{Now: now, Candidate: cand, Evidence: ev, Budget: budget, StableProof: proof, CandidateProof: candProven(now)}
 	}
 	rows := []struct {
 		name    string
@@ -386,7 +391,7 @@ func TestTheRecordNamesTheGatewayProcessesOfItsCohort(t *testing.T) {
 	// A closed cohort takes no new names: a process that began after it counts none of its picks.
 	closed := with(settling(), func(s *State) { s.Gateways = []string{"a@1"} })
 	in = Inputs{Now: t0.Add(70 * time.Second), Candidate: cand, Budget: BudgetOK, Gateways: []string{"a@1", "z@9"},
-		Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}}
+		Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}, CandidateProof: candProven(t0.Add(70 * time.Second))}
 	d = Decide(closed, in)
 	if d.Action != ActionAdvance || !slices.Equal(d.Next.Gateways, []string{"a@1", "z@9"}) {
 		t.Fatalf("the next cohort = %s, opened before %v", d.Action, d.Next.Gateways)
@@ -402,5 +407,55 @@ func TestTheRecordNamesTheGatewayProcessesOfItsCohort(t *testing.T) {
 	}
 	if d := Decide(d.Next, Inputs{Now: mid, Candidate: cand, Budget: BudgetOK, Gateways: many}); d.Action != ActionWait {
 		t.Fatalf("a full record was written again: %s", d.Action)
+	}
+}
+
+// A weight goes up only for a candidate whose replicas were just asked and answered with what the release began with.
+func TestAWeightGoesUpOnlyForACandidateThatStillAnswersWithItsArtifact(t *testing.T) {
+	judge := t0.Add(70 * time.Second)
+	good := counts("r1.1", 100, 100, 0, 0)
+	in := func(p *Proof) Inputs {
+		return Inputs{Now: judge, Candidate: cand, Budget: BudgetOK, Evidence: []Evidence{good}, CandidateProof: p}
+	}
+	if d := Decide(settling(), in(candProven(judge))); d.Action != ActionAdvance || d.Next.Weight() != 50 {
+		t.Fatalf("with a proof = %s at weight %d", d.Action, d.Next.Weight())
+	}
+	short := map[string]*Proof{
+		"nobody asked":                      nil,
+		"another artifact":                  {Target: cand, Artifact: "rev-other", Answering: 1, Covered: true, CheckedAt: judge},
+		"a replica that answers otherwise":  {Target: cand, Artifact: "rev-new", Answering: 1, Others: 1, Covered: true, CheckedAt: judge},
+		"no replica answering":              {Target: cand, Artifact: "rev-new", Covered: true, CheckedAt: judge},
+		"a way to it nobody asked":          {Target: cand, Artifact: "rev-new", Answering: 1, CheckedAt: judge},
+		"an old answer":                     {Target: cand, Artifact: "rev-new", Answering: 1, Covered: true, CheckedAt: judge.Add(-plan3.ProofMaxAge - time.Second)},
+		"an answer from the future":         {Target: cand, Artifact: "rev-new", Answering: 1, Covered: true, CheckedAt: judge.Add(time.Second)},
+		"the answer of the old revision":    proven(judge),
+		"the answer of an object since new": {Target: Identity{Name: cand.Name, UID: "uid-later", Digest: cand.Digest}, Artifact: "rev-new", Answering: 1, Covered: true, CheckedAt: judge},
+	}
+	for name, p := range short {
+		d := Decide(settling(), in(p))
+		// The pass is kept on record, and the weight stays where it was judged.
+		if d.Action != ActionHold || d.Reason != ReasonCandidateUnproven || d.Verdict != VerdictPass || d.Next.Phase != PhaseHeld || d.Next.Weight() != 10 || d.Next.Seq != 2 {
+			t.Errorf("%s: %s (%s), next %+v", name, d.Action, d.Reason, d.Next)
+			continue
+		}
+		if again := Decide(d.Next, in(p)); again.Action != ActionWait || again.Reason != ReasonCandidateUnproven {
+			t.Errorf("%s, held: %s (%s)", name, again.Action, again.Reason)
+		}
+		if then := Decide(d.Next, in(candProven(judge))); then.Action != ActionAdvance || then.Next.Weight() != 50 {
+			t.Errorf("%s, then proven: %s", name, then.Action)
+		}
+	}
+	// A budget that holds is named first, because nobody is asked while the weight could not go up anyway.
+	spent := in(nil)
+	spent.Budget = BudgetSpent
+	if d := Decide(settling(), spent); d.Action != ActionHold || d.Reason != ReasonBudgetSpent {
+		t.Errorf("a spent budget and no proof: %s (%s)", d.Action, d.Reason)
+	}
+	// The watch at full weight ends without one: no weight goes up there.
+	last := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
+	done := in(nil)
+	done.Evidence = []Evidence{counts("r1.5", 100, 100, 0, 0)}
+	if d := Decide(last, done); d.Action != ActionComplete {
+		t.Errorf("the end of the watch with no proof: %s (%s)", d.Action, d.Reason)
 	}
 }

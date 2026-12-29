@@ -718,3 +718,30 @@ func TestTheStepCountsAreReadBackByTheEvidenceReader(t *testing.T) {
 		t.Errorf("after the epoch was closed: %+v", p)
 	}
 }
+
+// The served revision check names a weight of zero only where the weights are applied, which routeByWeight decides.
+func TestSentNothingFollowsTheWeightedPick(t *testing.T) {
+	for _, weight := range []int{0, 30} {
+		refs := refsAt(weight, "r1.1")
+		ordered, _, weighted := newRouter(DefaultRoutingConfig()).routeByWeight(refs, "model-m", nil)
+		reached := slices.ContainsFunc(ordered, func(b *BackendRef) bool { return b.Name == refs[1].Name })
+		if got := sentNothing(refs, refs[1]); got != (weighted && !reached) {
+			t.Errorf("weight %d: sentNothing = %v, and the pick reaches the candidate = %v", weight, got, reached)
+		}
+		if sentNothing(refs, refs[0]) {
+			t.Errorf("weight %d: the old revision, which declares nothing, is said to get nothing", weight)
+		}
+	}
+	// With a HoldCap backend, or nothing else to serve, the weights are set aside and the old ordering reaches the candidate.
+	held := refsAt(0, "r1.1")
+	held[0].Admission = AdmissionHoldCap
+	alone := refsAt(0, "r1.1")[1:]
+	for name, refs := range map[string][]*BackendRef{"a HoldCap backend": held, "nothing else to serve": alone} {
+		if _, _, weighted := newRouter(DefaultRoutingConfig()).routeByWeight(refs, "model-m", nil); weighted {
+			t.Fatalf("%s: routed by weight", name)
+		}
+		if sentNothing(refs, refs[len(refs)-1]) {
+			t.Errorf("%s: the candidate is said to get nothing", name)
+		}
+	}
+}

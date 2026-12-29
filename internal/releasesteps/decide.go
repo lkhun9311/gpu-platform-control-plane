@@ -107,10 +107,12 @@ const (
 	ReasonUnproven         = "rollback-target-unproven"
 	ReasonBudgetSpent      = "budget-spent"
 	ReasonBudgetUnknown    = "budget-unknown"
-	ReasonObserving        = "observing"
-	ReasonSettling         = "settling"
-	ReasonClockBehind      = "clock-behind-record"
-	ReasonOver             = "over"
+	// ReasonCandidateUnproven holds a passed step whose candidate was not shown to answer with its artifact still.
+	ReasonCandidateUnproven = "candidate-unproven"
+	ReasonObserving         = "observing"
+	ReasonSettling          = "settling"
+	ReasonClockBehind       = "clock-behind-record"
+	ReasonOver              = "over"
 	// ReasonSeen marks a reading that was put on record beside another cohort's failure.
 	ReasonSeen = "seen-at-failure"
 )
@@ -136,6 +138,8 @@ type State struct {
 	Plan      Plan     `json:"plan"`
 	Candidate Identity `json:"candidate"`
 	Stable    Identity `json:"stable"`
+	// CandidateArtifact is what the candidate's replicas answered with when the release began, and must answer with before each higher weight.
+	CandidateArtifact string `json:"candidateArtifact"`
 	// StableArtifact is what the old revision's replicas answered with before the release began.
 	StableArtifact string `json:"stableArtifact"`
 	// StableReplicas is how many of them served then, which is what a rollback needs to answer again.
@@ -240,6 +244,8 @@ type Inputs struct {
 	Budget    BudgetState
 	// StableProof is nil until somebody asked.
 	StableProof *Proof
+	// CandidateProof is nil until somebody asked, which is before a weight goes up.
+	CandidateProof *Proof
 	// OtherBackends counts the model's backends that are neither the candidate nor the old revision.
 	OtherBackends int
 	// Gateways names every gateway process the evidence was read from.
@@ -326,7 +332,7 @@ func Begin(release string, plan Plan, candidate, stable Identity, candidateArtif
 	if !candidateProof.holds(candidate, candidateArtifact, 1, now, plan.ProofMaxAge) {
 		return State{}, errors.New("no proof that every replica of the candidate answers with the candidate's artifact")
 	}
-	return State{Release: release, Plan: plan, Candidate: candidate, Stable: stable, StableArtifact: stableArtifact,
+	return State{Release: release, Plan: plan, Candidate: candidate, Stable: stable, CandidateArtifact: candidateArtifact, StableArtifact: stableArtifact,
 		StableReplicas: stableReplicas, Phase: PhaseObserving, Step: 0, Seq: 1, StepSince: now, Since: now}, nil
 }
 
@@ -421,11 +427,18 @@ func (s State) rollBackOrFreeze(in Inputs, cause string, v Verdict) Decision {
 
 // goOn moves a passed step to the next weight, or ends the release after the watch.
 func (s State) goOn(in Inputs, v Verdict) Decision {
-	if in.Budget != BudgetOK {
-		reason := ReasonBudgetUnknown
-		if in.Budget == BudgetSpent {
-			reason = ReasonBudgetSpent
-		}
+	reason, last := "", s.Step == len(s.Plan.Steps)-1
+	switch {
+	case in.Budget == BudgetSpent:
+		reason = ReasonBudgetSpent
+	case in.Budget != BudgetOK:
+		reason = ReasonBudgetUnknown
+	// The cohort says how the requests went, and not what answered them.
+	// A replica that came up since with another artifact would take the larger share unjudged, so each replica is asked again before the weight goes up.
+	case !last && !in.CandidateProof.holds(s.Candidate, s.CandidateArtifact, 1, in.Now, s.Plan.ProofMaxAge):
+		reason = ReasonCandidateUnproven
+	}
+	if reason != "" {
 		if s.Phase == PhaseHeld {
 			return Decision{Action: ActionWait, Reason: reason, Next: s}
 		}
@@ -433,7 +446,7 @@ func (s State) goOn(in Inputs, v Verdict) Decision {
 		return Decision{Action: ActionHold, Verdict: v, Reason: reason, Next: s}
 	}
 	s.Reason, s.Judged, s.Since = "", 0, in.Now
-	if s.Step == len(s.Plan.Steps)-1 {
+	if last {
 		s.Phase = PhaseCompleted
 		return Decision{Action: ActionComplete, Verdict: v, Next: s}
 	}

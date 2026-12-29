@@ -247,6 +247,13 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 			}
 		}
 	}
+	// The candidate's replicas are asked only when nothing else keeps the weight from going up.
+	if d.Reason == ReasonCandidateUnproven && dr.Prover != nil {
+		if proof, err := dr.Prover.Prove(ctx, &cand); err == nil {
+			in.CandidateProof, in.Now = proof, dr.Now()
+			d = Decide(s, in)
+		}
+	}
 	if d.Action == ActionWait {
 		return d, nil
 	}

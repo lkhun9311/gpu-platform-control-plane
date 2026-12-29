@@ -295,6 +295,10 @@ func (s *Server) servedRevisionOf(ctx context.Context, policy *platformv1.GPUQuo
 		// Without the cause, which is for the log and can name an address.
 		log.FromContext(ctx).Info("the deployment's picker refuses requests", "deployment", b.Name, "error", refused.Error())
 		answer.Refusal = refused.code + ": " + refused.msg
+	} else if sentNothing(refs, last) {
+		// The replicas were asked all the same, because their answer is what a release reads before it gives the deployment a weight.
+		// With the refusal beside it nobody takes that answer for a deployment that serves.
+		answer.Refusal = codeWeightZero + ": " + weightZeroMessage
 	}
 	return answer, nil
 }

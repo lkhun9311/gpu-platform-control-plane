@@ -259,6 +259,18 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	step(ActionWait)
 	ev.err = nil
 
+	// The cohort passed, and a replica of the candidate now answers with something nobody judged: the weight stays.
+	prover.artifact["m-canary"] = "rev-other"
+	candidateAsked := prover.asked["m-canary"]
+	if d := step(ActionHold); d.Reason != ReasonCandidateUnproven || d.Verdict != VerdictPass {
+		t.Fatalf("an unproven candidate = %s (%s)", d.Action, d.Reason)
+	}
+	if obj, s = read(); obj.Annotations[WeightAnnotation] != "10/"+digest+"/r1.2" || s.Phase != PhaseHeld || prover.asked["m-canary"] != candidateAsked+1 {
+		t.Fatalf("held: weight %q, record %+v, asked %d times", obj.Annotations[WeightAnnotation], s, prover.asked["m-canary"]-candidateAsked)
+	}
+	step(ActionWait)
+	prover.artifact["m-canary"] = "rev-new"
+
 	// Two controllers decide on the same record: one update is taken and the other is refused.
 	var inner Decision
 	racer := racingClient{Client: cl, between: func() { inner = step(ActionAdvance) }}

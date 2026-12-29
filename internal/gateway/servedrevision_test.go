@@ -24,6 +24,8 @@ import (
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/enginetls/enginetlstest"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/releasedriver"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/releasesteps"
 )
 
 // What a release waits for: what each engine the gateway routes to says it serves, asked for with the tenant's own key.
@@ -92,6 +94,56 @@ var _ = Describe("the served revision of a deployment", func() {
 			}}))
 		Expect(a.hits()).To(HaveLen(1))
 		Expect(a.hits()[0].auth).To(BeEmpty(), "the tenant's key reached an engine")
+	})
+
+	// A candidate at weight zero is asked like any other, and its answer is no proof that it serves.
+	// Mutation: leave the weight out of the refusal.
+	DescribeTable("says when the weights keep every request from the deployment", func(weight string, others int, refused bool) {
+		if weight != "" {
+			infd.Annotations = map[string]string{releasesteps.WeightAnnotation: strings.Replace(weight, "DIGEST", releasesteps.ArtifactDigest(&infd.Spec), 1)}
+		}
+		objs := both()
+		for i := range others {
+			objs = append(objs, newInfD("chat-old-"+strconv.Itoa(i), testTenantNS, testModel, 8091, time.Now().Add(-time.Hour)))
+		}
+		start(objs...)
+		rr, got := ask(testKey)
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		Expect(got.Replicas).To(HaveLen(2))
+		Expect(got.Replicas[0].Answered && got.Replicas[1].Answered).To(BeTrue(), "the replicas are asked whatever the weight")
+		if refused {
+			Expect(got.Refusal).To(HavePrefix("traffic_weight_zero: "))
+		} else {
+			Expect(got.Refusal).To(BeEmpty())
+		}
+	},
+		Entry("a weight of zero beside the old revision", "0/DIGEST/r1.3", 1, true),
+		Entry("a weight nobody can read", "half", 1, true),
+		Entry("a weight given to another spec", "50/0000000000000000/r1.3", 1, true),
+		Entry("a weight above zero", "5/DIGEST/r1.3", 1, false),
+		Entry("no weight", "", 1, false),
+		Entry("a weight of zero with nothing else to serve", "0/DIGEST/r1.3", 0, false),
+	)
+
+	// The release driver reads this answer, so the two are held to each other here.
+	It("is read as a proof by the release driver, and as none at weight zero", func() {
+		older := newInfD("chat-old", testTenantNS, testModel, 8091, time.Now().Add(-time.Hour))
+		start(append(both(), older)...)
+		srv := httptest.NewServer(s.Handler())
+		defer srv.Close()
+		prover := &releasedriver.ServedProver{URL: srv.URL, HTTP: srv.Client(), Now: time.Now,
+			Key: func(string) (string, error) { return testKey, nil }}
+		proof, err := prover.Prove(context.Background(), infd)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*proof).To(Equal(releasesteps.Proof{Target: releasesteps.IdentityOf(infd), Artifact: "stub://chat/r2", Answering: 2, Covered: true,
+			CheckedAt: proof.CheckedAt}))
+		now := infd.DeepCopy()
+		now.Annotations = map[string]string{releasesteps.WeightAnnotation: "0/" + releasesteps.ArtifactDigest(&infd.Spec) + "/r1.3"}
+		Expect(s.Client.Update(context.Background(), now)).To(Succeed())
+		proof, err = prover.Prove(context.Background(), now)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(proof.Answering).To(Equal(2))
+		Expect(proof.Covered).To(BeFalse(), "a deployment no request is sent to was proven to serve")
 	})
 
 	It("reports a revision the engine sends", func() {

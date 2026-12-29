@@ -76,15 +76,23 @@ func witnessProof(s State, in Inputs) bool {
 		p.Answering >= s.StableReplicas && !in.Now.Before(p.CheckedAt) && in.Now.Sub(p.CheckedAt) <= s.Plan.ProofMaxAge
 }
 
+// witnessCandidate says whether the inputs prove that the candidate's replicas answer with what the release began with.
+func witnessCandidate(s State, in Inputs) bool {
+	p := in.CandidateProof
+	return p != nil && p.Target.UID == s.Candidate.UID && p.Target.Digest == s.Candidate.Digest && p.Target.Name == s.Candidate.Name &&
+		p.Artifact == s.CandidateArtifact && p.Others == 0 && p.Covered && p.Answering >= 1 && !in.Now.Before(p.CheckedAt) &&
+		in.Now.Sub(p.CheckedAt) <= s.Plan.ProofMaxAge
+}
+
 // oracle is the decision as a flat list of questions.
 func oracle(s State, in Inputs) Action {
 	over := s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)
 	if over || in.Now.Before(s.Since) {
 		return ActionWait
 	}
-	next := ActionAdvance
+	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && witnessCandidate(s, in)
 	if s.Step == len(s.Plan.Steps)-1 {
-		next = ActionComplete
+		next, mayGoOn = ActionComplete, in.Budget == BudgetOK
 	}
 	switch {
 	case s.Phase == PhaseFrozen && witnessProof(s, in):
@@ -101,7 +109,7 @@ func oracle(s State, in Inputs) Action {
 		return ActionCloseEpoch
 	case s.Phase == PhaseObserving:
 		return ActionWait
-	case s.Phase == PhaseSettling && witnessPass(s, in) && in.Budget == BudgetOK:
+	case s.Phase == PhaseSettling && witnessPass(s, in) && mayGoOn:
 		return next
 	case s.Phase == PhaseSettling && witnessPass(s, in):
 		return ActionHold
@@ -109,7 +117,7 @@ func oracle(s State, in Inputs) Action {
 		return ActionFreeze
 	case s.Phase == PhaseSettling:
 		return ActionWait
-	case in.Budget == BudgetOK:
+	case mayGoOn:
 		return next
 	}
 	return ActionWait
@@ -303,6 +311,25 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if m == chaotic && r.IntN(30) == 0 {
 				in.OtherBackends = 1
 			}
+			// The candidate is asked most of the time, and its answer falls short in one part now and then.
+			if r.IntN(6) > 0 {
+				in.CandidateProof = &Proof{Target: s.Candidate, Artifact: s.CandidateArtifact, Answering: 1 + r.IntN(2), Covered: true,
+					CheckedAt: in.Now.Add(-time.Duration(r.IntN(int(s.Plan.ProofMaxAge/time.Second))) * time.Second)}
+				switch r.IntN(40) {
+				case 0:
+					in.CandidateProof.Artifact = "rev-old"
+				case 1:
+					in.CandidateProof.Others = 1
+				case 2:
+					in.CandidateProof.Covered = false
+				case 3:
+					in.CandidateProof.Answering = 0
+				case 4:
+					in.CandidateProof.CheckedAt = in.Now.Add(-s.Plan.ProofMaxAge - time.Second)
+				case 5:
+					in.CandidateProof.Target = s.Stable
+				}
+			}
 			// The gateways are replaced now and then, so a new process shows up in the middle of a step.
 			if r.IntN(3) > 0 {
 				in.Gateways = []string{"gw-a@1", "gw-b@" + string(rune('1'+len(s.Verdicts)%3+r.IntN(2)))}
@@ -343,8 +370,8 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if d.Action == ActionCloseEpoch && unwitnessed(s, in) {
 				fail("a step ended with a process off the record")
 			}
-			if asJSON(t, State{Plan: n.Plan, Candidate: n.Candidate, Stable: n.Stable, StableArtifact: n.StableArtifact, StableReplicas: n.StableReplicas, Release: n.Release}) !=
-				asJSON(t, State{Plan: s.Plan, Candidate: s.Candidate, Stable: s.Stable, StableArtifact: s.StableArtifact, StableReplicas: s.StableReplicas, Release: s.Release}) {
+			if asJSON(t, State{Plan: n.Plan, Candidate: n.Candidate, Stable: n.Stable, CandidateArtifact: n.CandidateArtifact, StableArtifact: n.StableArtifact, StableReplicas: n.StableReplicas, Release: n.Release}) !=
+				asJSON(t, State{Plan: s.Plan, Candidate: s.Candidate, Stable: s.Stable, CandidateArtifact: s.CandidateArtifact, StableArtifact: s.StableArtifact, StableReplicas: s.StableReplicas, Release: s.Release}) {
 				fail("what the release began with changed")
 			}
 			if s.Phase == PhaseSettling && (d.Action == ActionHold || d.Action == ActionAdvance || d.Action == ActionComplete) {
@@ -354,6 +381,9 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if n.Weight() > s.Weight() || (n.Phase == PhaseCompleted && s.Phase != PhaseCompleted) {
 				if !passWritten[s.Step] || in.Budget != BudgetOK || (s.Phase != PhaseSettling && s.Phase != PhaseHeld) {
 					fail("promoted without a pass on a closed cohort and an ok budget")
+				}
+				if n.Weight() > s.Weight() && !witnessCandidate(s, in) {
+					fail("the weight went up for a candidate nobody proved")
 				}
 				last := n.Verdicts[len(n.Verdicts)-1]
 				if last.Verdict != VerdictPass || last.Step != s.Step || last.OK+last.Failed < s.Plan.MinSamples {
