@@ -181,12 +181,15 @@ choose pull_request dev "$CLEAN" "$(merged dev "$EVIL")"; expect_full "a merge c
 # The rules: each file that decides a finding, changed on the branch.
 for f in .gitleaks.toml .gitleaksignore "$WF" hack/secret-scan-range.sh; do
   g checkout -q -b "policy-$(basename "$f")" dev && printf '# changed\n' >>"$W/r/$f" && g add -- "$f" && g commit -q -m "change $f"
-  choose pull_request dev "$(g rev-parse HEAD)"; expect_full "a branch that changes $f" 'rules at the head differ'
+  choose pull_request dev "$(g rev-parse HEAD)"; expect_full "a branch that changes $f" 'rules at the merge differ'
 done
+# A branch stacked on one that changed the rules: its head holds dev's rules, and the merge that is scanned does not.
+g checkout -q -b stacked-base dev && printf '# changed below\n' >>"$W/r/.gitleaks.toml" && g add .gitleaks.toml && g commit -q -m "the base changes the rules" && g push -q origin stacked-base
+choose pull_request stacked-base "$CLEAN" "$(merged stacked-base "$CLEAN")"; expect_full "a branch whose base changes the rules" 'rules at the merge differ'
 # The rules changed on dev after the branch was cut: the branch does not hold what dev's commits were read with.
 g checkout -q dev && printf '# newer\n' >>"$W/r/.gitleaks.toml" && g add .gitleaks.toml && g commit -q -m "dev changes the rules"
 publish
-choose pull_request dev "$CLEAN"; expect_full "a branch behind a rule change on dev" 'differ from those of dev'
+choose pull_request dev "$CLEAN"; expect_full "a branch behind a rule change on dev" 'differ from those of main'
 g checkout -q dev && g reset -q --hard "$DEV" && g push -q -f origin dev && g fetch -q origin
 # A branch the clone does not hold.
 MERGED=$(merged dev "$CLEAN")

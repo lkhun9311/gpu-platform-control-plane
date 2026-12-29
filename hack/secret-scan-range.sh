@@ -17,7 +17,8 @@
 # -m is kept from the whole-history scan: a key written while resolving a merge exists only in the merge commit's diffs.
 #
 # Every doubt reads the whole history instead: another event, a shallow clone, a head or a branch that does not resolve,
-# a merge commit that is not of this head, an empty range, a git error, and a head whose scan rules differ from those of a branch it leaves out.
+# a merge commit that is not of this head, an empty range, a git error, and a merge whose scan rules differ from those of a branch it leaves out.
+# The rules are the merge's and not the head's, because the scan runs in the checked-out merge: a base can change them where the head did not.
 # The last is because a ranged scan cannot see a finding that a changed rule or a removed exception newly reports in old commits.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -52,10 +53,10 @@ if [ "${BASE_REF:-}" = main ]; then held=(main); else held=(main dev); fi
 tips=()
 for b in "${held[@]}"; do
   tip=$(git rev-parse --verify --quiet "refs/remotes/$REMOTE/$b^{commit}") || full "the branch $b of $REMOTE does not resolve"
-  git diff --quiet "$tip" "$head" -- "${POLICY[@]}"
+  git diff --quiet "$tip" "$merge" -- "${POLICY[@]}"
   case $? in
     0) ;;
-    1) full "the scan's rules at the head differ from those of $b" ;;
+    1) full "the scan's rules at the merge differ from those of $b" ;;
     *) full "git could not compare the scan's rules with those of $b" ;;
   esac
   tips+=("$tip")
