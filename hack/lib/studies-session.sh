@@ -293,12 +293,18 @@ EOF
 
 # studies_volumes_gone LABEL NS...: the namespaces are deleted, and every volume of their claims is shown to be gone; 1 when either stays.
 studies_volumes_gone() {
-  local label="$1" expect=expected left=0
+  local label="$1" expect=expected left=0 list
   shift
   studies_note_volumes
   # A volume that a study deleted on purpose is on the study's own list and on no claim any more.
-  cat "$STUDIES_DIR"/*/run/volumes.tsv >>"$STUDIES_DIR/owned.tsv" 2>/dev/null || true
-  cut -f1 "$STUDIES_DIR/owned.tsv" >>"$STUDIES_DIR/volumes.txt.raw" 2>/dev/null || true
+  # One that did not reach the list would not be looked for, so a list that could not be joined is not a clean result.
+  for list in "$STUDIES_DIR"/*/run/volumes.tsv; do
+    [[ ! -e "$list" ]] || cat "$list" >>"$STUDIES_DIR/owned.tsv" 2>>"$STUDIES_DIR/clear.log" || { bad "$label: $list could not be read, so a volume on it may be left"; left=1; }
+  done
+  if [[ -e "$STUDIES_DIR/owned.tsv" ]] && ! cut -f1 "$STUDIES_DIR/owned.tsv" >>"$STUDIES_DIR/volumes.txt.raw" 2>>"$STUDIES_DIR/clear.log"; then
+    bad "$label: the record of this cluster's volumes could not be read, so a volume on it may be left"
+    left=1
+  fi
   kc delete namespace "$@" --ignore-not-found --wait=false >>"$STUDIES_DIR/clear.log" 2>&1 || true
   e2e_wait 300 kc get namespace "$@" --ignore-not-found -o name || { bad "$label: a namespace it made is still there after 300 s"; left=1; }
   # A study stopped before its first claim has no volume to show, and the CSI tag scan then has to come back empty.
@@ -387,6 +393,8 @@ studies_sweep() {
     ns+=("${one[@]}")
   done
   id="$(cat "$STUDIES_DIR/cluster-id" 2>&1)" || why="the note of the driver's tag could not be read (${id:0:200})"
+  # The note is one line even when the driver writes no tag, so an empty file is one that was cut and not that answer.
+  [[ -n "$why" || "$(wc -l <"$STUDIES_DIR/cluster-id")" == 1 ]] || why="the note of the driver's tag is not whole"
   [[ -n "$why" ]] || rows="$(cat "$STUDIES_DIR/owned.tsv" 2>&1)" || why="the record of this cluster's volumes could not be read (${rows:0:200})"
   if ! found="$(aws ec2 describe-volumes --region "$REGION" --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$(IFS=,; echo "${ns[*]}")" \
     --output json 2>&1)" ||

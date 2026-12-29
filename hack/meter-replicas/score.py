@@ -269,7 +269,7 @@ def what_every_cell_saw(root, names):
 
     A later job can put a row of an earlier cell on a second invoice, or copy a request again, and only a later cell's record shows that.
     A cell whose files are not as they were sealed shows nothing, here or for itself.
-    One whose clocks were apart still counts, because neither a line nor a row depends on the runner's clock.
+    One whose clocks were apart still counts, because neither a line nor a row depends on the runner's clock, and dropping it would hide a second bill.
     """
     lines, rows, recorded = [], [], []
     for name in names:
@@ -315,8 +315,12 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), (), ())):
         need(number(fault.get("waited_s")) and fault["waited_s"] >= MOVE_WAIT_S, f"the replica was not waited for {MOVE_WAIT_S} s")
         need(number(fault.get("begin")) and number(fault.get("deletion_asked")) and fault["begin"] <= fault["deletion_asked"],
              "the replica's deletion was not shown to have been asked for")
+        need(number(fault.get("last_look")) and fault["last_look"] - fault["deletion_asked"] >= MOVE_WAIT_S - CLOCK_S, f"the last look was not shown to be {MOVE_WAIT_S} s after the deletion")
         old = by_name(fault.get("before"), "before", where).get(fault.get("target"))
         need(old and old["node"] == fault.get("closed"), "the replica was not shown on the node that was closed")
+        # The reader sees a readiness that came and went between two looks.
+        need(not any(e.get("kind") == "pod" and e.get("name") == fault["target"] and e.get("uid") != old["uid"] and (e.get("ready") or [None])[0] == "True"
+                     for e in load_lines(os.path.join(cell_dir, "watch.ndjson"))), "the reader saw the new Pod ready before the deadline")
         return [f"the replica did not come back on another node within {fault['waited_s']} s"], {"came_back": False}
     if moves(name):
         # Before anything about the other replicas, because a peer that changed or stayed away says nothing about how this one moved.
@@ -389,6 +393,8 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), (), ())):
     # The lines of the tenant's every invoice, because the cell's own cannot show that another one bills the row too.
     # Those lines are of every cell of the tenant, and only the ones of this cell's rows are judged here.
     ours = set(lines) | {r["entry_id"] for r in last["copy"]} | {e for ledger in ledgers.values() for e in ledger}
+    # A line without a window is from a record whose runner had already chosen this cell's lines, so all of those are judged.
+    ours |= {ln["entry_id"] for ln in last["all-lines"] if "window_from" not in ln}
     seen_lines = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
     held = {r.get("requestId") for r in recorded}
     # The invoices each request is on, because the prediction is about bills and not about how many rows or lines there are.

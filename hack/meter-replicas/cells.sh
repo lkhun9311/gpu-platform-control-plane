@@ -151,9 +151,12 @@ node_of() { k -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}' 2>>"$LOG"; }
 # moved_look UID: says yes when three replicas are ready and gateway-1 is a new Pod, no when gateway-1 is not back, and others when only another replica is missing.
 # It fails when the cluster could not be read, because that is not the same as a replica that is not there.
 # What it saw is kept in look.json, so what follows is about the same replicas and not about those of a later read.
+# The first look that saw the new Pod ready is kept in back.json, because the Pod may be unready again at the deadline.
 moved_look() {
   local now
   now=$(replicas) && [ -n "$now" ] && printf '%s\n' "$now" >"$CD/look.json" || return 1
+  [ -e "$CD/back.json" ] || ! jq -e --arg u "$1" 'any(.[]; .name == "gateway-1" and .uid != $u and .ready)' <<<"$now" >/dev/null 2>>"$LOG" ||
+    printf '%s\n' "$now" >"$CD/back.json" || return 1
   jq -er --arg u "$1" 'if any(.[]; .name == "gateway-1" and .uid != $u and .ready) | not then "no"
     elif length == 3 and all(.[]; .ready) then "yes" else "others" end' <<<"$now" 2>>"$LOG"
 }
@@ -164,10 +167,11 @@ other_node_ready() {
   jq -r --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
     any(.status.conditions[]; .type == "Ready" and .status == "True"))' <<<"$nodes" 2>>"$LOG"
 }
-# only_the_volume_held POD UID VOLUME SEEN: prints whether nothing but its VOLUME kept the new POD, which the last look saw as SEEN, from the other node.
+# only_the_volume_held POD UID VOLUME SEEN CLOSED: prints whether nothing but its VOLUME kept the new POD, which the last look saw as SEEN, from a node other than CLOSED.
 # That is so when the scheduler placed it and the volume is not attached to its node, because no container starts before that.
 # With the volume attached something else kept it, such as its image or its probe.
-# So did it when a container of it has started, because the volume was there then, whatever its attachment says now.
+# So did it when a container of it has started or was being set up, because the volume was there then, whatever its attachment says now.
+# A Pod that was given the closed node was not sent to the other one at all.
 # It is so too when every node the scheduler names was closed or refused for the volume and at least one for the volume.
 # Any other reason, such as a full node, a taint or a spread rule, is not the move failing.
 # It fails when nothing says so: the Pod could not be read, it is not SEEN, it is still the one with UID, or the scheduler has not decided on it.
@@ -176,14 +180,16 @@ only_the_volume_held() {
   local pod held
   held=$(k get volumeattachments -o json 2>>"$LOG") || return 1
   pod=$(k -n "$NS" get pod "$1" --ignore-not-found -o json 2>>"$LOG") || return 1
-  [ -n "$pod" ] && [ -n "$held" ] && [ -n "$3" ] && [ -n "$4" ] || return 1
-  jq -er --arg u "$2" --arg v "$3" --arg seen "$4" --argjson held "$held" '
+  [ -n "$pod" ] && [ -n "$held" ] && [ -n "$3" ] && [ -n "$4" ] && [ -n "$5" ] || return 1
+  jq -er --arg u "$2" --arg v "$3" --arg seen "$4" --arg closed "$5" --argjson held "$held" '
     def started: any(.status.initContainerStatuses[]?, .status.containerStatuses[]?;
-      (.restartCount // 0) > 0 or any(.state, .lastState; .running != null or .terminated != null));
+      (.restartCount // 0) > 0 or any(.state, .lastState; .running != null or .terminated != null) or
+      (.state.waiting.reason // "ContainerCreating" | . != "ContainerCreating" and . != "PodInitializing")) or
+      any(.status.conditions[]?; .type == "PodReadyToStartContainers" and .status == "True");
     def reasons: (.message // "") | (capture("nodes are available: (?<r>[^.]*)").r // "") | split(", ");
     .spec.nodeName as $on | started as $ran | if .metadata.uid == $u or .metadata.uid != $seen then error("not the Pod that was seen") else [.status.conditions[]? | select(.type == "PodScheduled")] end |
     if length == 0 then error("not decided on") else .[0] end |
-    (if $ran then false elif .status == "True" then $on | . != null and (. as $n | any($held.items[]; .spec.source.persistentVolumeName == $v and .spec.nodeName == $n and .status.attached == true) | not)
+    (if $ran then false elif .status == "True" then $on | . != null and . != $closed and (. as $n | any($held.items[]; .spec.source.persistentVolumeName == $v and .spec.nodeName == $n and .status.attached == true) | not)
       else reasons | any(.[]; test("volume"; "i")) and
       all(.[]; test("^[0-9]+ node\\(s\\) (were unschedulable|had volume node affinity conflict|didn.t match PersistentVolume.s node affinity)$")) end) |
     tostring' <<<"$pod" 2>>"$LOG"
@@ -201,7 +207,7 @@ reopen_node() {
 }
 # fault_move is `replace` with the replica's own node closed, so the new Pod and its volume have to go to the other one.
 fault_move() {
-  local node uid volume look other held asked waited seen
+  local node uid volume look other held asked waited seen began
   fact target '"gateway-1"'
   node=$(node_of gateway-1) && [ -n "$node" ] || return 1
   printf '%s\n' "$node" >"$OUT/closed-node"
@@ -219,11 +225,13 @@ fault_move() {
   while :; do
     # The time is taken before the look, so the last look is one that began at the deadline or after it.
     look=late
+    began=$(clock)
     waited=$(($(up_cs) - asked))
     [ "$waited" -ge $((MOVE_WAIT_S * 100)) ] || look=early
     case $look:$(moved_look "$uid" || echo unread) in
       *:yes) look=yes && break ;;
-      late:no) look=no && break ;;
+      late:no) look=no && [ ! -e "$CD/back.json" ] || look=again
+        break ;;
       late:others) look=others && break ;;
       late:*) look=unread && break ;;
     esac
@@ -234,13 +242,17 @@ fault_move() {
     # Only a look that worked may say that the replica was not there; without one the cell has no result.
     # A replica that came back while another one is missing did move, so what it showed is kept although the cell has no result.
     if [ "$look" = no ]; then
+      fact last_look "$began"
       fact waited_s "$((waited / 100)).$(printf %02d $((waited % 100)))"
       other=$(other_node_ready "$node") && fact other_ready "$other"
       seen=$(jq -r '.[] | select(.name == "gateway-1") | .uid' "$CD/look.json" 2>>"$LOG")
-      held=$(only_the_volume_held gateway-1 "$uid" "$volume" "$seen") && fact only_volume_held "$held"
+      held=$(only_the_volume_held gateway-1 "$uid" "$volume" "$seen" "$node") && fact only_volume_held "$held"
       fact returned false
     elif [ "$look" = others ]; then
       fault_end "$(cat "$CD/look.json")"
+    elif [ "$look" = again ]; then
+      # It was ready within the time and is not any more, so neither "came back" nor "never came back" is what happened to the cell.
+      fault_end "$(cat "$CD/back.json")"
     fi
     k -n "$NS" describe pod gateway-1 >"$CD/not-back.txt" 2>&1
     k get volumeattachments,pvc,events -A -o wide >>"$CD/not-back.txt" 2>&1

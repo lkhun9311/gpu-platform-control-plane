@@ -157,5 +157,9 @@ No cell had run on EKS, so no result was known when the rules changed.
 | Prediction 2 | the replicas were read again after the look that ended the wait | what that look saw is kept | a late move was lost when the second read failed |
 | Prediction 3 | only a cell's last look at the lines and the copy counted | its first look stands in when the last could not be read | the first one can hold a second bill already |
 | Prediction 3 | a ledger named only the requests of its own cell | every sealed cell's ledgers name theirs | a second entry that the copy lacks could be billed without being seen |
+| Prediction 1 | a placed Pod counted as held back by its volume whatever its containers waited for | it does not when one could not pull its image or was being set up, or when it was given the closed node | its volume was there, or it was not sent to the other node |
+| Predictions 1 and 2 | only the look at the deadline said whether the replica had come back | one that was ready before and is not any more leaves the cell without a result | it did come back in time, and the cell does not say why it went |
+| Prediction 1 | the measured wait was the only sign of the deadline | the time of the last look is written down too and has to agree with it | one number alone could not be checked |
+| The cells of the kind run | a line that no row of the cell explains was left out | in a record whose lines carry no window it still counts | that record's runner had already chosen the cell's lines |
 | The cost cap | the cost was rounded to a millionth of a dollar, sometimes down | it is rounded up | a session could cost a fraction of a cent more than the cap |
 | Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |

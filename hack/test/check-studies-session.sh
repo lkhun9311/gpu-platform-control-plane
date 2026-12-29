@@ -256,6 +256,7 @@ echo destroy >>"$ORDER"
 [[ -z "${LOSE_RECORD:-}" ]] || rm -f "$STUDIES_DIR/owned.tsv"
 [[ -z "${OTHER_PV:-}" ]] || sed -i "s/pv-a2/pv-x/" "$C/vol/vol-a2"
 [[ -z "${LOSE_ID:-}" ]] || rm -f "$STUDIES_DIR/cluster-id"
+[[ -z "${CUT_ID:-}" ]] || : >"$STUDIES_DIR/cluster-id"
 for f in "$C"/vol/*; do sed -i s/in-use/available/ "$f"; done
 studies_sweep || true
 echo "failures $failures" >>"$ORDER"' >"$work/out" 2>&1
@@ -400,6 +401,8 @@ expect "a driver that writes no tag of its cluster" "$start $gone destroy $sweep
 run STUCK=1 LOSE_RECORD=1
 survives "a lost record" vol-a1 vol-b0
 says "a lost record is said loudly" "bad kindstudies: NOTHING was deleted"
+run STUCK=1 CUT_ID=1 VOLUME_TAG=none
+survives "a note of the driver's tag that was cut" vol-a1 vol-b0
 run STUCK=1 LOSE_ID=1
 survives "a lost note of the driver's tag" vol-a1 vol-b0
 run STUCK=1 NO_PV=1
@@ -440,14 +443,15 @@ fault_begin() { echo begin >>"$ORDER"; fact before "$(replicas)"; }
 fault_end() { echo end >>"$ORDER"; fact after "${1:-$(replicas)}"; }
 replicas() { local u=old up=true; [[ -z "${BLIND:-}" ]] || return 1; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new
   [[ ! -e "$OUT/deleted" || -z "${ONCE:-}" ]] || { [[ ! -e "$OUT/looked" ]] || return 1; : >"$OUT/looked"; }
-  [[ ! -e "$OUT/deleted" || "${PLACED:-}" != new && -z "${WAITS:-}${UNDECIDED:-}" ]] || { u=${SAW:-new}; up=false; }; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"volume\":\"pv-1\",\"ready\":$up},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
+  [[ ! -e "$OUT/deleted" || "${PLACED:-}" != new && -z "${WAITS:-}${UNDECIDED:-}" ]] || { u=${SAW:-new}; up=false; }
+  [[ ! -e "$OUT/deleted" || -z "${FLASH:-}" ]] || { [[ ! -e "$OUT/looked" ]] || up=false; [[ -e "$OUT/looked" ]] || { : >"$OUT/looked"; FIRST=false; }; }; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"volume\":\"pv-1\",\"ready\":$up},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
 k() {
   case "$*" in
     *"get pod gateway-1 -o jsonpath"*) echo n1 ;;
     cordon* | uncordon*) echo "$*" >>"$ORDER" ;;
     *"delete pod"*) echo delete >>"$ORDER"; touch "$OUT/deleted" ;;
     *"get pod gateway-1 --ignore-not-found -o json"*) [[ -z "${NO_POD:-}" ]] || return 1
-      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"spec\":{\"nodeName\":\"n2\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}],\"containerStatuses\":[${RAN:-}]}}"
+      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"spec\":{\"nodeName\":\"${ON:-n2}\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}],\"containerStatuses\":[${RAN:-}]}}"
       [[ -z "${UNDECIDED:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{}}"
       [[ -z "${WAITS:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
     "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
@@ -490,6 +494,14 @@ for ran in '{"restartCount":0,"state":{"running":{}}}' '{"restartCount":1,"state
   cells "$move" LOST=1 PLACED=new HELD_ON=n2 ATTACHED=false RAN="$ran"
   want "and one whose container had started, whatever its attachment says now: $ran" "$(fault .only_volume_held)" false
 done
+cells "$move" LOST=1 PLACED=new HELD_ON=n2 ATTACHED=false RAN='{"restartCount":0,"state":{"waiting":{"reason":"ImagePullBackOff"}}}'
+want "and one whose image could not be pulled" "$(fault .only_volume_held)" false
+cells "$move" LOST=1 PLACED=new RAN='{"restartCount":0,"state":{"waiting":{"reason":"ContainerCreating"}}}'
+want "while one that still waits to be set up was held by its volume" "$(fault .only_volume_held)" true
+cells "$move" LOST=1 PLACED=new ON=n1
+want "and one that was given the closed node was not sent to the other one" "$(fault .only_volume_held)" false
+cells "$move" FLASH=1
+want "a replica that was ready and is not any more did not stay away" "$cells $(fault '[.returned, .waited_s]') $(fault '.after[] | select(.name == "gateway-1") | [.uid, .ready]')" '1 [null,null] ["new",true]'
 cells "$move" LOST=1 PLACED=new SAW=another
 want "a Pod that is not the one the last look saw says nothing" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 PLACED=new NO_HELD=1

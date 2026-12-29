@@ -562,7 +562,12 @@ class Eks(unittest.TestCase):
     def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
         c = on_eks("move-1")
         before = c.fault["before"]
-        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "deletion_asked": BEGIN + 1, "returned": False, "waited_s": 600, "other_ready": True, "only_volume_held": True}
+        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "deletion_asked": BEGIN + 1, "returned": False, "waited_s": 600, "last_look": BEGIN + 601, "other_ready": True, "only_volume_held": True}
+        # The reader saw the new Pod ready, so it did come back and went away again.
+        got = self.judge(c)
+        self.assertEqual(got["verdict"], "NO RESULT")
+        self.assertIn("saw the new Pod ready", got["why"][0])
+        c.watch = c.watch[:1]
         got = self.judge(c)
         self.assertEqual((got["verdict"], got["came_back"]), ("FAIL", False))
         self.assertIn("within 600 s", got["why"][0])
@@ -570,7 +575,7 @@ class Eks(unittest.TestCase):
             c.fault["other_ready"] = unready
             self.assertEqual(self.judge(c)["verdict"], "NO RESULT")
         c.fault["other_ready"] = True
-        for change in ({"only_volume_held": False}, {"only_volume_held": None}, {"waited_s": 599}, {"waited_s": None}, {"begin": None}, {"deletion_asked": None}, {"deletion_asked": BEGIN - 1}):
+        for change in ({"only_volume_held": False}, {"only_volume_held": None}, {"waited_s": 599}, {"waited_s": None}, {"last_look": None}, {"last_look": BEGIN + 500}, {"begin": None}, {"deletion_asked": None}, {"deletion_asked": BEGIN - 1}):
             was = dict(c.fault)
             c.fault |= change
             got = self.judge(c)
