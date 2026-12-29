@@ -139,8 +139,8 @@ func TestALongerLatchWhoseWriteFailedIsNotLostToTheOneAlreadyWritten(t *testing.
 // Mutation that must turn this red: remember by name alone, or keep the entry when the NodeHealth is deleted.
 func TestARememberedLatchDoesNotOutliveItsNodeHealth(t *testing.T) {
 	cfg := &GPUFaultConfig{}
-	first := &platformv1.NodeHealth{ObjectMeta: metav1.ObjectMeta{Name: "nh-1", UID: "uid-1"}}
-	again := &platformv1.NodeHealth{ObjectMeta: metav1.ObjectMeta{Name: "nh-1", UID: "uid-2"}}
+	first := &platformv1.NodeHealth{Name: "nh-1", UID: "uid-1"}
+	again := &platformv1.NodeHealth{Name: "nh-1", UID: "uid-2"}
 	cfg.remember(first, gpuFaultDecision{latch: xidA})
 	if _, ok := cfg.remembered(again); ok {
 		t.Fatal("a NodeHealth made again under the same name was given the latch of the one before it")
