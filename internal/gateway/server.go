@@ -1089,7 +1089,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.transportFor(ctx, w, pl), tracer: s.tracer()}, func(code int, final bool) {
 			upstreamErrors.WithLabelValues(tenant, meta.Model).Inc()
 			lastFailure = code
-			routed.step.failed()
+			routed.step.failed(clientCtx, leaseLost)
 			if final {
 				rec.code = code
 			}
@@ -1108,7 +1108,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
-	routed.step.finish(rec.code, rec.answered, cut, pl.grant.ended.Load())
+	routed.step.finish(clientCtx, rec.code, rec.answered, cut, pl.grant.ended.Load())
 	s.resent(re, rs, tr, tenant, meta.Model, rec.code, cut)
 	pl.pick.finish(rec.code, cut == "")
 	so.proxied()

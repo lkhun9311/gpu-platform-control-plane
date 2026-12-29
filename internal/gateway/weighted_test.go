@@ -17,11 +17,13 @@ limitations under the License.
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +72,9 @@ func weightedClient(t *testing.T, objs ...client.Object) client.Client {
 			return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
 		}).Build()
 }
+
+// here is the context of a client that is still there.
+var here = context.Background()
 
 func shareOf(d *platformv1.InferenceDeployment, weight int, epoch string) string {
 	return releasesteps.Share{Weight: weight, Digest: releasesteps.ArtifactDigest(&d.Spec), Epoch: epoch}.String()
@@ -212,33 +217,51 @@ func pickCandidate(t *testing.T, r *router, epoch string) ([]*BackendRef, routin
 }
 
 func TestEveryPickIsJudgedOnceAndInTheEpochThatRoutedIt(t *testing.T) {
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	lost := &atomic.Bool{}
+	lost.Store(true)
 	ended := map[string]struct {
 		run  func(targets []*BackendRef, s *stepTally)
 		want stepCounts
 	}{
-		"answered":                             {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusOK, true, "", false) }, stepCounts{started: 1, ok: 1}},
-		"answered with the client's own error": {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusBadRequest, true, "", false) }, stepCounts{started: 1, ok: 1}},
-		"answered 503 itself, which no failure callback reports": {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusServiceUnavailable, true, "", false) }, stepCounts{started: 1, failed: 1}},
+		"answered":                             {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, "", false) }, stepCounts{started: 1, ok: 1}},
+		"answered with the client's own error": {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusBadRequest, true, "", false) }, stepCounts{started: 1, ok: 1}},
+		"answered 503 itself, which no failure callback reports": {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusServiceUnavailable, true, "", false) }, stepCounts{started: 1, failed: 1}},
 		"failed, and the final code is seen again at the end": {func(_ []*BackendRef, s *stepTally) {
-			s.failed()
-			s.finish(http.StatusBadGateway, true, "", false)
+			s.failed(here, nil)
+			s.finish(here, http.StatusBadGateway, true, "", false)
 		}, stepCounts{started: 1, failed: 1}},
 		"failed and rescued by the old revision": {func(_ []*BackendRef, s *stepTally) {
-			s.failed()
-			s.finish(http.StatusOK, true, "", false)
+			s.failed(here, nil)
+			s.finish(here, http.StatusOK, true, "", false)
 		}, stepCounts{started: 1, failed: 1}},
 		"failed, and the fallback failed as well": {func(_ []*BackendRef, s *stepTally) {
-			s.failed()
-			s.failed()
-			s.finish(http.StatusBadGateway, true, "", false)
+			s.failed(here, nil)
+			s.failed(here, nil)
+			s.finish(here, http.StatusBadGateway, true, "", false)
 		}, stepCounts{started: 1, failed: 1}},
-		"cut by the engine after it began":    {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusOK, true, cutShortUpstream, false) }, stepCounts{started: 1, failed: 1}},
-		"left idle by the engine":             {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusOK, true, cutShortIdle, false) }, stepCounts{started: 1, failed: 1}},
-		"left by the client":                  {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusOK, true, cutShortClient, false) }, stepCounts{started: 1, unjudged: 1}},
-		"cut by the gateway's own lease":      {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusOK, true, cutShortLease, false) }, stepCounts{started: 1, unjudged: 1}},
-		"refused by the gateway, not opened":  {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusServiceUnavailable, true, "", true) }, stepCounts{started: 1, unjudged: 1}},
-		"never answered and never failed":     {func(_ []*BackendRef, s *stepTally) { s.finish(http.StatusOK, false, "", false) }, stepCounts{started: 1, unjudged: 1}},
+		"cut by the engine after it began":    {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortUpstream, false) }, stepCounts{started: 1, failed: 1}},
+		"left idle by the engine":             {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortIdle, false) }, stepCounts{started: 1, failed: 1}},
+		"left by the client":                  {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortClient, false) }, stepCounts{started: 1, unjudged: 1}},
+		"cut by the gateway's own lease":      {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortLease, false) }, stepCounts{started: 1, unjudged: 1}},
+		"refused by the gateway, not opened":  {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusServiceUnavailable, true, "", true) }, stepCounts{started: 1, unjudged: 1}},
+		"never answered and never failed":     {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, false, "", false) }, stepCounts{started: 1, unjudged: 1}},
 		"refused in admission, so never sent": {func([]*BackendRef, *stepTally) {}, stepCounts{started: 1, unjudged: 1}},
+		"failed because the client left before the headers": {func(_ []*BackendRef, s *stepTally) {
+			s.failed(gone, nil)
+			s.finish(gone, http.StatusBadGateway, false, "", false)
+		}, stepCounts{started: 1, unjudged: 1}},
+		"failed because the gateway's lease was lost": {func(_ []*BackendRef, s *stepTally) {
+			s.failed(here, lost)
+			s.finish(here, http.StatusOK, true, cutShortLease, false)
+		}, stepCounts{started: 1, unjudged: 1}},
+		"failed with the lease still held": {func(_ []*BackendRef, s *stepTally) {
+			s.failed(here, &atomic.Bool{})
+		}, stepCounts{started: 1, failed: 1}},
+		"cut by the engine, and the client left on seeing it": {func(_ []*BackendRef, s *stepTally) {
+			s.finish(gone, http.StatusOK, true, cutShortUpstream, false)
+		}, stepCounts{started: 1, failed: 1}},
 	}
 	for name, c := range ended {
 		r := newRouter(DefaultRoutingConfig())
@@ -258,8 +281,8 @@ func TestEveryPickIsJudgedOnceAndInTheEpochThatRoutedIt(t *testing.T) {
 		}
 	}
 	var none *stepTally
-	none.failed()
-	none.finish(http.StatusOK, true, "", false)
+	none.failed(here, nil)
+	none.finish(here, http.StatusOK, true, "", false)
 	none.close()
 }
 
@@ -268,16 +291,16 @@ func TestALateReplyAndAStaleViewNeverReachAnEpochThatWasLeft(t *testing.T) {
 	targets, slow := pickCandidate(t, r, "r1.1")
 	// The step ends while the reply is still streaming.
 	_, next := pickCandidate(t, r, "r1.2")
-	next.step.finish(http.StatusOK, true, "", false)
+	next.step.finish(here, http.StatusOK, true, "", false)
 	next.done()
 	// A request that looked at the cache before the new epoch arrived is routed now: it is a pick of the new epoch.
 	_, stale := pickCandidate(t, r, "r1.1")
-	stale.step.finish(http.StatusOK, true, "", false)
+	stale.step.finish(here, http.StatusOK, true, "", false)
 	stale.done()
 	if got := r.counts(targets[0], "model-m", "r1.1"); got != (stepCounts{started: 1}) {
 		t.Fatalf("the closed epoch has %+v, want only its one open pick", got)
 	}
-	slow.step.finish(http.StatusBadGateway, true, "", false)
+	slow.step.finish(here, http.StatusBadGateway, true, "", false)
 	slow.done()
 	if got := r.counts(targets[0], "model-m", "r1.1"); got != (stepCounts{started: 1, failed: 1}) {
 		t.Errorf("the late reply left the closed epoch at %+v, want its failure there", got)
@@ -322,7 +345,7 @@ func TestAScrapeLeavesTheEpochBeforeItReportsItsCounts(t *testing.T) {
 	s := &Server{Client: cl}
 	c := &releaseStepCollector{reader: cl, router: s.routerFor()}
 	targets, dec := pickCandidate(t, s.routerFor(), "r1.1")
-	dec.step.finish(http.StatusOK, true, "", false)
+	dec.step.finish(here, http.StatusOK, true, "", false)
 	dec.done()
 	has := func(lines []string, want string) bool {
 		for _, l := range lines {
@@ -421,8 +444,17 @@ func TestAWeightStepDoesNotEndAnAdmittedRequestAndARollbackDoes(t *testing.T) {
 // Mutation that turns it red: remove routed.step.failed or routed.step.finish from server.go.
 func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	answer := http.StatusOK
+	release := make(chan struct{})
 	engine := func(status *int) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Status zero is an engine that never answers.
+			if *status == 0 {
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(*status)
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"x"}}]}`))
@@ -450,9 +482,11 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	// Only the addresses are swapped, for ones this process can reach; the weights are read as in production.
 	s.refsOverride = func(string) []*BackendRef { return []*BackendRef{at(stable, old), at(candidate, canary)} }
 	s.markReady()
+	client := context.Background()
 	send := func() int {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+testModel+`","messages":[{"role":"user","content":"hello"}]}`))
+		r = r.WithContext(client)
 		r.Header.Set("Authorization", "Bearer "+testKey)
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, r)
@@ -469,9 +503,20 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	if code := send(); code != http.StatusServiceUnavailable || counts(candidate, "r1.1") != (stepCounts{started: 2, ok: 1, failed: 1}) {
 		t.Fatalf("a 503 from the candidate: client got %d, counts %+v", code, counts(candidate, "r1.1"))
 	}
+	// The client gives up while the candidate has not answered: the attempt fails, and that is no finding about the candidate.
+	answer = 0
+	var leave context.CancelFunc
+	client, leave = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	send()
+	leave()
+	client = context.Background()
+	if got := counts(candidate, "r1.1"); got != (stepCounts{started: 3, ok: 1, failed: 1, unjudged: 1}) {
+		t.Fatalf("a client that left: counts %+v", got)
+	}
 	// The candidate refuses the connection and the old revision answers: the client is served and the candidate failed, once.
+	close(release)
 	canary.Close()
-	if code := send(); code != http.StatusOK || counts(candidate, "r1.1") != (stepCounts{started: 3, ok: 1, failed: 2}) {
+	if code := send(); code != http.StatusOK || counts(candidate, "r1.1") != (stepCounts{started: 4, ok: 1, failed: 2, unjudged: 1}) {
 		t.Fatalf("a rescued pick: client got %d, counts %+v", code, counts(candidate, "r1.1"))
 	}
 	if got := counts(stable, "r1.1"); got != (stepCounts{}) {
@@ -481,5 +526,71 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	weight(0, "r1.2")
 	if code := send(); code != http.StatusOK || counts(stable, "r1.2") != (stepCounts{started: 1, ok: 1}) || counts(candidate, "r1.2") != (stepCounts{}) {
 		t.Fatalf("after the rollback: client got %d, old revision %+v, candidate %+v", code, counts(stable, "r1.2"), counts(candidate, "r1.2"))
+	}
+}
+
+// A request that looked at the cache at 10 percent is routed after the model moved on to 100 percent.
+// It is a pick of the new epoch, so it is made at the new weight, or that epoch's share would be off by it.
+func TestAStaleViewIsPickedAtTheCurrentWeight(t *testing.T) {
+	r := newRouter(DefaultRoutingConfig())
+	stale := refsAt(10, "r1.1")
+	if _, dec, _ := r.routeByWeight(stale, "model-m"); dec.step == nil {
+		t.Fatal("not routed by weight")
+	}
+	if _, dec, _ := r.routeByWeight(refsAt(100, "r1.2"), "model-m"); dec.backend.Name != "m-canary" {
+		t.Fatal("the candidate was not picked at full weight")
+	}
+	ordered, _, _ := r.routeByWeight(stale, "model-m")
+	if ordered[0].Name != "m-canary" {
+		t.Fatalf("a stale view was picked at the weight it saw: %s", ordered[0].Name)
+	}
+	if got := r.counts(stale[1], "model-m", "r1.2"); got.started != 2 {
+		t.Errorf("the new epoch has %+v, want both picks", got)
+	}
+}
+
+// The counts of an old epoch are dropped long before its name is, so a request that still carries it cannot open it again.
+func TestAnEpochWhoseCountsWereDroppedStaysLeft(t *testing.T) {
+	r := newRouter(DefaultRoutingConfig())
+	first := refsAt(100, "r1.first")
+	if _, dec, _ := r.routeByWeight(first, "model-m"); dec.step == nil {
+		t.Fatal("not routed by weight")
+	}
+	for i := range keptEpochs + 5 {
+		r.routeByWeight(refsAt(100, "r1."+strconv.Itoa(i)), "model-m")
+	}
+	last := "r1." + strconv.Itoa(keptEpochs+4)
+	r.routeByWeight(first, "model-m")
+	if got := r.counts(first[1], "model-m", "r1.first"); got != (stepCounts{}) {
+		t.Errorf("the dropped epoch was opened again: %+v", got)
+	}
+	if got := r.counts(first[1], "model-m", last); got.started != 2 {
+		t.Errorf("the current epoch has %+v, want the late pick too", got)
+	}
+}
+
+// lockCheckingReader notes whether the router's lock is held while it lists.
+type lockCheckingReader struct {
+	client.Reader
+	r        *router
+	unlocked bool
+}
+
+func (c *lockCheckingReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if c.r.mu.TryLock() {
+		c.unlocked = true
+		c.r.mu.Unlock()
+	}
+	return c.Reader.List(ctx, list, opts...)
+}
+
+// A list read before the lock could be from before a release began, and the scrape would then drop counts that requests added meanwhile.
+func TestAScrapeListsUnderTheRoutersLock(t *testing.T) {
+	stable, candidate := weightedPair("")
+	r := newRouter(DefaultRoutingConfig())
+	reader := &lockCheckingReader{Reader: weightedClient(t, stable, candidate), r: r}
+	collected(t, &releaseStepCollector{reader: reader, router: r})
+	if reader.unlocked {
+		t.Error("the scrape listed the deployments without holding the router's lock")
 	}
 }

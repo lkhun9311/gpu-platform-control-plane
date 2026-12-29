@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -42,6 +43,9 @@ const (
 	// keptEpochs is how many epochs a model's counts are kept for after it left them.
 	// A release reads the epoch it closed and the one it is in, so a handful is enough, and the bound keeps a long release from growing the map.
 	keptEpochs = 8
+	// rememberedEpochs is how many epochs a model is known to have left, which is far more than it keeps counts for.
+	// A name costs a few bytes, and forgetting one would let a request that still carries it open that epoch again.
+	rememberedEpochs = 512
 )
 
 // trafficShare is the weight a backend declares, as the gateway applies it: "" for none, else "<percent>/<epoch>".
@@ -124,6 +128,9 @@ type weightedSet struct {
 	left []string
 	// credit is each weighted backend's share not yet picked, in percent of one request.
 	credit map[string]int
+	// weights is each weighted backend's percent in the current epoch.
+	// A pick whose view is of an epoch already left is made by these, so the share of the current epoch holds for it too.
+	weights map[string]int
 }
 
 // stepTally follows one pick to its outcome.
@@ -135,12 +142,12 @@ type stepTally struct {
 	once   sync.Once
 }
 
-// creditEpoch returns the epoch a pick is credited to when its view of the cache names seen.
+// creditEpoch returns the set a pick is made in when its view of the cache names seen and gives the weights.
 //
 // An epoch that was left is never credited again, so the counts of a closed cohort only settle.
-// A pick that still carries one saw the cache before the change, and is a pick of the epoch that followed.
+// A pick that still carries one saw the cache before the change, and is a pick of the epoch that followed, at that epoch's weights.
 // The caller holds the lock.
-func (r *router) creditEpoch(key string, seen string) string {
+func (r *router) creditEpoch(key string, seen string, weights map[string]int) *weightedSet {
 	set := r.sets[key]
 	if set == nil {
 		set = &weightedSet{}
@@ -148,18 +155,35 @@ func (r *router) creditEpoch(key string, seen string) string {
 	}
 	switch {
 	case !set.known:
-		set.current, set.known, set.credit = seen, true, map[string]int{}
-	case seen == set.current, slices.Contains(set.left, seen):
+		set.current, set.known, set.credit, set.weights = seen, true, map[string]int{}, weights
+	case seen == set.current:
+		// The same epoch is the same weights for the driver, which never changes one without the other.
+		// Whoever else writes a weight inside an epoch is followed, because the annotation is what the owner sees.
+		set.weights = weights
+	case slices.Contains(set.left, seen):
 	default:
 		set.left = append(set.left, set.current)
-		if len(set.left) > keptEpochs {
-			r.forget(key, set.left[0])
+		if n := len(set.left); n > keptEpochs {
+			r.forget(key, set.left[n-keptEpochs-1])
+		}
+		if len(set.left) > rememberedEpochs {
 			set.left = set.left[1:]
 		}
 		// The share starts again with the epoch, so each cohort holds its weight by itself.
-		set.current, set.credit = seen, map[string]int{}
+		set.current, set.credit, set.weights = seen, map[string]int{}, weights
 	}
-	return set.current
+	return set
+}
+
+// weightsOf is the percent of each backend that declares one.
+func weightsOf(targets []*BackendRef) map[string]int {
+	out := map[string]int{}
+	for _, t := range targets {
+		if t.Traffic.Declared() {
+			out[routeKey(t)] = t.Traffic.Weight()
+		}
+	}
+	return out
 }
 
 // forget drops the counts of one epoch of a set, or of all of them when epoch is nil; the caller holds the lock.
@@ -208,8 +232,8 @@ func (r *router) routeByWeight(targets []*BackendRef, model string) ([]*BackendR
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := targets[declared].Namespace + "/" + model
-	epoch := r.creditEpoch(key, targets[declared].Traffic.Epoch())
-	set := r.sets[key]
+	set := r.creditEpoch(key, targets[declared].Traffic.Epoch(), weightsOf(targets))
+	epoch := set.current
 	// Each weighted backend earns its percent of every request and is picked when a whole request has come together.
 	// After n requests it has been picked for the whole part of n times its weight over 100, which is where the bound of one request comes from.
 	var pick, rest *BackendRef
@@ -221,7 +245,7 @@ func (r *router) routeByWeight(targets []*BackendRef, model string) ([]*BackendR
 			}
 			continue
 		}
-		earned := min(t.Traffic.Weight(), left)
+		earned := min(set.weights[routeKey(t)], left)
 		left -= earned
 		set.credit[routeKey(t)] += earned
 		if set.credit[routeKey(t)] >= 100 && (pick == nil || set.credit[routeKey(t)] > set.credit[routeKey(pick)]) {
@@ -273,7 +297,11 @@ func (t *stepTally) judge(how func(*stepCounts)) {
 //
 // The picked backend is always attempted first, so the first failure is its own, also when a fallback then rescues the request.
 // A later one is the fallback's, and finds the pick judged already.
-func (t *stepTally) failed() {
+// An attempt the client or the gateway's own lease ended is reported as a failure too, and is no finding about the backend.
+func (t *stepTally) failed(client context.Context, leaseLost *atomic.Bool) {
+	if client.Err() != nil || (leaseLost != nil && leaseLost.Load()) {
+		return
+	}
 	t.judge(func(c *stepCounts) { c.failed++ })
 }
 
@@ -283,9 +311,10 @@ func (t *stepTally) failed() {
 // A reply the client left or the gateway's own lease cut is none either.
 // A 5xx counts although no failure was reported for it, because an engine's own 503 is passed on as an answer.
 // After a failure was counted this changes nothing, so a fallback's answer is never taken for the pick's.
-func (t *stepTally) finish(code int, answered bool, cut string, refused bool) {
+func (t *stepTally) finish(client context.Context, code int, answered bool, cut string, refused bool) {
 	switch {
-	case refused, cut == cutShortClient, cut == cutShortLease:
+	// With no cause named, a client that is gone is the cause: its leaving is what ended the attempt.
+	case refused, cut == cutShortClient, cut == cutShortLease, cut == "" && client.Err() != nil:
 		t.judge(func(c *stepCounts) { c.unjudged++ })
 	case cut != "":
 		t.judge(func(c *stepCounts) { c.failed++ })
@@ -345,7 +374,14 @@ func (c *releaseStepCollector) Describe(ch chan<- *prometheus.Desc) {
 // A reader takes the epoch gauge as this process's word that it credits an older epoch no more.
 // That is true from the moment the lock is taken here, and the counts in the same reading are the ones the word is about.
 // A gateway that gets no request would otherwise never learn of a new epoch, and its closed cohort could never be judged.
+//
+// The list is read under the lock as well.
+// The cache only moves forward, so what is listed here is no older than what any pick already counted saw, and a model is never forgotten on a view from before its release began.
+// The reader is the informer cache, which answers from memory.
 func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
+	r := c.router
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepListTimeout)
 	defer cancel()
 	var list platformv1.InferenceDeploymentList
@@ -365,22 +401,21 @@ func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
 		return 0
 	})
 	// The epoch of a model is its oldest weighted backend's, as routeByWeight reads it.
-	seen := map[string]string{}
+	byModel := map[string][]*BackendRef{}
 	for i := range list.Items {
 		ref := backendRefOf(&list.Items[i])
-		if _, has := seen[ref.Namespace+"/"+ref.Model]; ref.Traffic.Declared() && !has {
-			seen[ref.Namespace+"/"+ref.Model] = ref.Traffic.Epoch()
-		}
+		byModel[ref.Namespace+"/"+ref.Model] = append(byModel[ref.Namespace+"/"+ref.Model], ref)
 	}
-	r := c.router
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for key, epoch := range seen {
-		r.creditEpoch(key, epoch)
+	seen := map[string]bool{}
+	for key, refs := range byModel {
+		if i := slices.IndexFunc(refs, func(t *BackendRef) bool { return t.Traffic.Declared() }); i >= 0 {
+			seen[key] = true
+			r.creditEpoch(key, refs[i].Traffic.Epoch(), weightsOf(refs))
+		}
 	}
 	for key, set := range r.sets {
 		// A model whose weight is gone has no release, and its counts would otherwise stay for the life of the process.
-		if _, weighted := seen[key]; listed && !weighted {
+		if listed && !seen[key] {
 			r.forget(key)
 			delete(r.sets, key)
 			continue
