@@ -428,6 +428,9 @@ type stubProfile struct {
 	// A stub that always ran to its full count let the billing fault cells pass on kind with streams that, on
 	// vLLM, had finished before the fault landed.
 	eosAfter int
+	// failStatus, when set, is the status every chat request is refused with, while the model list and the health route answer.
+	// It is the candidate a release in steps exists for: Ready by every probe, and of no use to a request.
+	failStatus int
 }
 
 // stubPromptTokens is the token count a stub reports for a prompt of n characters.
@@ -629,7 +632,7 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	// something.
 	for key := range q {
 		switch key {
-		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after", "max-running":
+		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after", "max-running", "fail-status":
 		// finish-reasons and max-running exist so a stub behind the gateway can saturate like an engine and end its
 		// streams as vLLM does, which the capacity study's scorer requires of every completed row.
 		case "finish-reasons":
@@ -663,7 +666,7 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 			p.say = v
 		default:
 			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
-				"max-running, finish-reasons, metrics, usage, length and say", modelPath, key)
+				"max-running, fail-status, finish-reasons, metrics, usage, length and say", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
@@ -711,6 +714,16 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 			return fmt.Errorf("model path %q: max-running is %d; it must be at least 1", modelPath, n)
 		}
 		p.capacity = newStubCapacity(n)
+	}
+	if q.Has("fail-status") {
+		n, err := intParam("fail-status", 0)
+		if err != nil {
+			return err
+		}
+		if n < 500 || n > 599 {
+			return fmt.Errorf("model path %q: fail-status is %d; it must be a server error, 500 to 599", modelPath, n)
+		}
+		p.failStatus = n
 	}
 	p.tokens = tokens
 	p.ttft = time.Duration(ttftMs) * time.Millisecond
@@ -1175,6 +1188,10 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			return
 		}
 		stats.notePriority(stubPriorityLabel(raw))
+		if profile.failStatus != 0 {
+			http.Error(w, "the stub was told to fail every chat request", profile.failStatus)
+			return
+		}
 		sendUsage := profile.usage || profile.usageOnRequest && stubAsksUsage(raw)
 		// The pilot's step log records each request's prompt whether or not usage is reported, so it needs the
 		// count too; without it a length outside the frozen table logged a zero-token prompt (review of 60f3674).

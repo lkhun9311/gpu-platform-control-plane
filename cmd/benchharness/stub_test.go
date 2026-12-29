@@ -675,3 +675,39 @@ func TestApplyModelPathRefusesBadCapacityAndFinishReasons(t *testing.T) {
 		}
 	}
 }
+
+// A stub told to fail refuses every chat request with the status it was given, and still answers what it serves and that it is ready.
+// A release rehearsal needs exactly that candidate: one every probe calls healthy and no request is answered by.
+func TestStubFailStatusFailsChatAndNothingElse(t *testing.T) {
+	p := stubProfile{model: "m", tokens: 1}
+	if err := p.applyModelPath("stub://candidate?fail-status=503"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(stubMux(p, newStubStats()))
+	defer srv.Close()
+	post, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = post.Body.Close()
+	if post.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("a chat request was answered %d, want 503", post.StatusCode)
+	}
+	for _, path := range []string{"/v1/models", "/health"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s answered %d, want 200", path, resp.StatusCode)
+		}
+	}
+	// Only a server error is a failure of the engine, so any other number is a typing mistake and is refused.
+	for _, bad := range []string{"200", "404", "499", "600", "5xx", ""} {
+		q := stubProfile{tokens: 1}
+		if err := q.applyModelPath("stub://candidate?fail-status=" + bad); err == nil {
+			t.Errorf("fail-status=%q was accepted", bad)
+		}
+	}
+}
