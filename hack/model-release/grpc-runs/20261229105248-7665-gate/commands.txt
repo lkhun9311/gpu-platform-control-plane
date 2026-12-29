@@ -1,0 +1,4 @@
++ env -i RELEASE_GATE_RUN=20261229105248-7665-pass RELEASE_GATE_CANDIDATE_SECONDS=300 <java> io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseGateKt <api> relrh-serving chat-rh r2 stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
+exit 0
++ env -i RELEASE_GATE_RUN=20261229105248-7665-fail RELEASE_GATE_CANDIDATE_SECONDS=90 RELEASE_GATE_IMAGE=benchharness:absent-20261229105248-7665 <java> io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseGateKt <api> relrh-serving chat-rh r3 stub://profile/r3?tokens=8&ttft-ms=5&itl-ms=2
+exit 10
