@@ -1,0 +1,447 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package releasesteps
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"time"
+)
+
+// Step is one weight and the fixed time it is observed for.
+type Step struct {
+	Weight  int           `json:"weight"`
+	Observe time.Duration `json:"observe"`
+}
+
+// Plan is fixed when a release begins and is never changed by a verdict.
+type Plan struct {
+	// Steps rise strictly and end at 100, whose observation time is the watch period.
+	Steps []Step `json:"steps"`
+	// MinSamples is the fewest judged picks a pass needs.
+	MinSamples int64 `json:"minSamples"`
+	// MaxErrorPermille is the highest share of failed picks a pass allows, in thousandths.
+	MaxErrorPermille int64 `json:"maxErrorPermille"`
+	// Grace is how long after a step ends its cohort may still become a pass.
+	Grace time.Duration `json:"grace"`
+	// ProofMaxAge is how old a proof of a revision may be when it is used.
+	ProofMaxAge time.Duration `json:"proofMaxAge"`
+}
+
+// Validate refuses a plan under which a rule would be empty.
+func (p Plan) Validate() error {
+	if len(p.Steps) == 0 || p.Steps[len(p.Steps)-1].Weight != 100 {
+		return errors.New("the steps must end at weight 100")
+	}
+	last := 0
+	for _, s := range p.Steps {
+		if s.Weight <= last || s.Weight > 100 || s.Observe <= 0 {
+			return fmt.Errorf("step %+v: weights rise strictly from 1 to 100 and every step is observed for some time", s)
+		}
+		last = s.Weight
+	}
+	if p.MinSamples < 1 || p.MaxErrorPermille < 0 || p.MaxErrorPermille >= 1000 || p.Grace <= 0 || p.ProofMaxAge <= 0 {
+		return fmt.Errorf("minSamples, grace and proofMaxAge must be positive and maxErrorPermille in 0..999, got %+v", p)
+	}
+	return nil
+}
+
+// Identity tells an object and what it serves from a later one of the same name.
+type Identity struct {
+	Name   string `json:"name"`
+	UID    string `json:"uid"`
+	Digest string `json:"digest"`
+}
+
+// Phase is where a release stands.
+type Phase string
+
+// The phases of a release.
+const (
+	// PhaseObserving has the step's cohort open.
+	PhaseObserving Phase = "observing"
+	// PhaseSettling has closed the cohort and waits for its replies and for every gateway to leave it.
+	PhaseSettling Phase = "settling"
+	// PhaseHeld has a passed cohort and a budget that does not allow the next weight.
+	PhaseHeld Phase = "held"
+	// PhaseFrozen keeps the weight until a person acts, or until the old revision is proven when RollbackDue is set.
+	PhaseFrozen Phase = "frozen"
+	// PhaseRolledBack has given the candidate weight zero.
+	PhaseRolledBack Phase = "rolled-back"
+	// PhaseCompleted has passed the watch at 100.
+	PhaseCompleted Phase = "completed"
+)
+
+// Verdict is what a cohort showed.
+type Verdict string
+
+// The verdicts.
+const (
+	VerdictNone      Verdict = ""
+	VerdictPass      Verdict = "pass"
+	VerdictFail      Verdict = "fail"
+	VerdictNotEnough Verdict = "not-enough-evidence"
+)
+
+// The reasons a record and a decision carry.
+const (
+	ReasonErrorRate        = "error-rate"
+	ReasonCandidateChanged = "candidate-changed"
+	ReasonNotEnough        = "not-enough-evidence"
+	ReasonUnproven         = "rollback-target-unproven"
+	ReasonBudgetSpent      = "budget-spent"
+	ReasonBudgetUnknown    = "budget-unknown"
+	ReasonObserving        = "observing"
+	ReasonSettling         = "settling"
+	ReasonClockBehind      = "clock-behind-record"
+	ReasonOver             = "over"
+)
+
+// VerdictRecord is one verdict with the counts it was read from.
+type VerdictRecord struct {
+	Step     int       `json:"step"`
+	Weight   int       `json:"weight"`
+	Epoch    string    `json:"epoch,omitempty"`
+	Verdict  Verdict   `json:"verdict"`
+	Reason   string    `json:"reason,omitempty"`
+	Started  int64     `json:"started"`
+	OK       int64     `json:"ok"`
+	Failed   int64     `json:"failed"`
+	Unjudged int64     `json:"unjudged"`
+	At       time.Time `json:"at"`
+}
+
+// State is the whole record of a release.
+// Decide reads nothing else of the past, so a restart loses nothing that is in it.
+type State struct {
+	Release   string   `json:"release"`
+	Plan      Plan     `json:"plan"`
+	Candidate Identity `json:"candidate"`
+	Stable    Identity `json:"stable"`
+	// StableArtifact is what the old revision's replicas answered with before the release began.
+	StableArtifact string `json:"stableArtifact"`
+	// StableReplicas is how many of them served then, which is what a rollback needs to answer again.
+	StableReplicas int   `json:"stableReplicas"`
+	Phase          Phase `json:"phase"`
+	Step           int   `json:"step"`
+	// Seq numbers the epoch picks are credited to now.
+	Seq int `json:"seq"`
+	// Judged numbers the closed epoch of this step, while settling or held.
+	Judged int `json:"judged,omitempty"`
+	// StepSince is when this step's cohort was opened, and Since when the phase began.
+	StepSince time.Time `json:"stepSince"`
+	Since     time.Time `json:"since"`
+	Reason    string    `json:"reason,omitempty"`
+	// RollbackDue says a failure was found and the old revision was not proven yet.
+	RollbackDue bool `json:"rollbackDue,omitempty"`
+	// Cause is the failure a due rollback answers.
+	Cause    string          `json:"cause,omitempty"`
+	Verdicts []VerdictRecord `json:"verdicts,omitempty"`
+}
+
+// Epoch names the cohort of one sequence number of this release.
+func (s State) Epoch(seq int) string { return fmt.Sprintf("%s.%d", s.Release, seq) }
+
+// Weight is the candidate's percent under this record.
+func (s State) Weight() int {
+	if s.Phase == PhaseRolledBack {
+		return 0
+	}
+	return s.Plan.Steps[s.Step].Weight
+}
+
+// Share is the weight annotation that belongs to this record.
+func (s State) Share() Share {
+	return Share{Weight: s.Weight(), Digest: s.Candidate.Digest, Epoch: s.Epoch(s.Seq)}
+}
+
+// Affected is the picks of the candidate that failed, and those still open when a failure was found.
+func (s State) Affected() int64 {
+	var n int64
+	for _, v := range s.Verdicts {
+		n += v.Failed
+		if v.Verdict == VerdictFail {
+			n += v.Started - v.OK - v.Failed - v.Unjudged
+		}
+	}
+	return n
+}
+
+// Evidence is the gateway's counts of the picks of one backend in one epoch.
+type Evidence struct {
+	Epoch   string
+	Backend string
+	// Started counts picks, and the other three how they ended.
+	Started, OK, Failed, Unjudged int64
+	// Left says every gateway process reported, in the reading that carried these counts, that it credits this epoch no more.
+	Left bool
+	// Partial says a process did not answer or a count went back.
+	Partial bool
+	// CoveredSince is the latest start of a process that contributed, and zero when that is not known.
+	CoveredSince time.Time
+}
+
+// BudgetState is the error budget of the service objective, as its calculator reports it.
+type BudgetState string
+
+// The budget states; anything but BudgetOK holds a release.
+const (
+	BudgetOK      BudgetState = "ok"
+	BudgetSpent   BudgetState = "spent"
+	BudgetUnknown BudgetState = "unknown"
+)
+
+// Proof is what the replicas of one object answered when each was asked what it serves.
+// It has no field for a condition, because a Ready object says nothing of what it serves or how many serve it.
+type Proof struct {
+	Target Identity
+	// Artifact is what the Answering replicas reported.
+	Artifact  string
+	Answering int
+	// Others counts replicas that reported something else or could not be asked.
+	Others int
+	// Covered says every way a request can reach the object was asked.
+	Covered   bool
+	CheckedAt time.Time
+}
+
+// Inputs is everything Decide reads besides the record.
+type Inputs struct {
+	Now time.Time
+	// Candidate is the candidate object as it is now, and zero when it is gone.
+	Candidate Identity
+	Evidence  []Evidence
+	Budget    BudgetState
+	// StableProof is nil until somebody asked.
+	StableProof *Proof
+	// OtherBackends counts the model's backends that are neither the candidate nor the old revision.
+	OtherBackends int
+}
+
+// Action is what a decision writes.
+type Action string
+
+// The actions; only ActionWait writes nothing.
+const (
+	ActionWait       Action = "wait"
+	ActionCloseEpoch Action = "close-epoch"
+	ActionAdvance    Action = "advance"
+	ActionHold       Action = "hold"
+	ActionComplete   Action = "complete"
+	ActionFreeze     Action = "freeze"
+	ActionRollBack   Action = "roll-back"
+)
+
+// Decision is one step of the record.
+type Decision struct {
+	Action  Action
+	Verdict Verdict
+	Reason  string
+	// Next is the record to write, and the record read when the action is ActionWait.
+	Next State
+}
+
+var releaseID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+
+// Begin is the record of a release that starts now at its first weight.
+//
+// It needs a proof that the candidate's own replicas answer with the candidate's artifact.
+// Without it a rollout that has not finished would be judged by what the old Pods answer.
+func Begin(release string, plan Plan, candidate, stable Identity, candidateArtifact, stableArtifact string,
+	stableReplicas int, candidateProof *Proof, otherBackends int, now time.Time) (State, error) {
+	if !releaseID.MatchString(release) {
+		return State{}, fmt.Errorf("release id %q: lower-case letters, digits and dashes, at most 40", release)
+	}
+	if err := plan.Validate(); err != nil {
+		return State{}, err
+	}
+	if candidate.UID == "" || stable.UID == "" || candidate.UID == stable.UID {
+		return State{}, errors.New("the candidate and the old revision must be two objects that exist")
+	}
+	if stableReplicas < 1 {
+		return State{}, errors.New("the old revision serves with no replica, so nothing could be rolled back to")
+	}
+	if otherBackends != 0 {
+		return State{}, fmt.Errorf("%d other backends serve the model, and the traffic the candidate does not get would go to them unjudged", otherBackends)
+	}
+	if !candidateProof.holds(candidate, candidateArtifact, 1, now, plan.ProofMaxAge) {
+		return State{}, errors.New("no proof that every replica of the candidate answers with the candidate's artifact")
+	}
+	return State{Release: release, Plan: plan, Candidate: candidate, Stable: stable, StableArtifact: stableArtifact,
+		StableReplicas: stableReplicas, Phase: PhaseObserving, Step: 0, Seq: 1, StepSince: now, Since: now}, nil
+}
+
+// holds reports whether the proof says that target answers with artifact from at least need replicas.
+func (p *Proof) holds(target Identity, artifact string, need int, now time.Time, maxAge time.Duration) bool {
+	if p == nil || p.Target != target || target.UID == "" || p.Artifact != artifact {
+		return false
+	}
+	if p.Others != 0 || !p.Covered || p.Answering < need {
+		return false
+	}
+	// A proof from the future is a clock nobody can reason about, so it is refused like an old one.
+	return !p.CheckedAt.After(now) && now.Sub(p.CheckedAt) <= maxAge
+}
+
+// readings returns the counts of the candidate in one epoch of this release that can be counts at all.
+// There can be more than one, when two readers answered, and then no one of them is preferred.
+func (s State) readings(in Inputs, seq int) []Evidence {
+	var out []Evidence
+	for _, e := range in.Evidence {
+		if e.Epoch != s.Epoch(seq) || e.Backend != s.Candidate.UID {
+			continue
+		}
+		if e.Started < 0 || e.OK < 0 || e.Failed < 0 || e.Unjudged < 0 || e.OK+e.Failed+e.Unjudged > e.Started {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// failed reports whether the failures already exceed what any cohort that could still pass may hold.
+// The smallest passing cohort is the divisor until more than that have finished, so a few picks that all fail do not have to wait for a sample that never comes.
+func (p Plan) failed(e Evidence) bool {
+	return e.Failed*1000 > p.MaxErrorPermille*max(e.OK+e.Failed, p.MinSamples)
+}
+
+// passed reports whether a closed cohort shows enough, with every pick still open counted as a failure.
+func (s State) passed(e Evidence) bool {
+	if !e.Left || e.Partial || e.CoveredSince.IsZero() || e.CoveredSince.After(s.StepSince) {
+		return false
+	}
+	finished := e.OK + e.Failed
+	open := e.Started - finished - e.Unjudged
+	return finished >= s.Plan.MinSamples && (e.Failed+open)*1000 <= s.Plan.MaxErrorPermille*(finished+open)
+}
+
+// failure looks for a reason to take the candidate's traffic away, in everything that can show one.
+func (s State) failure(in Inputs) (string, Evidence, bool) {
+	if in.Candidate.UID != s.Candidate.UID || in.Candidate.Digest != s.Candidate.Digest {
+		return ReasonCandidateChanged, Evidence{}, true
+	}
+	seqs := []int{s.Seq}
+	if s.Phase == PhaseSettling || s.Phase == PhaseHeld {
+		seqs = append(seqs, s.Judged)
+	}
+	for _, seq := range seqs {
+		// Any reading that shows a failure is one, because a second reading does not take the failed requests back.
+		for _, e := range s.readings(in, seq) {
+			if s.Plan.failed(e) {
+				return ReasonErrorRate, e, true
+			}
+		}
+	}
+	return "", Evidence{}, false
+}
+
+func (s State) record(v Verdict, reason string, e Evidence, now time.Time) State {
+	// Copied, so a decision never writes into the record it was given.
+	s.Verdicts = append(append([]VerdictRecord(nil), s.Verdicts...), VerdictRecord{Step: s.Step, Weight: s.Weight(),
+		Epoch: e.Epoch, Verdict: v, Reason: reason, Started: e.Started, OK: e.OK, Failed: e.Failed, Unjudged: e.Unjudged, At: now})
+	return s
+}
+
+// rollBackOrFreeze is the only place a weight goes down.
+func (s State) rollBackOrFreeze(in Inputs, cause string, v Verdict) Decision {
+	if in.OtherBackends == 0 && in.StableProof.holds(s.Stable, s.StableArtifact, s.StableReplicas, in.Now, s.Plan.ProofMaxAge) {
+		s.Phase, s.Seq, s.Since, s.Reason, s.RollbackDue, s.Cause = PhaseRolledBack, s.Seq+1, in.Now, cause, false, cause
+		return Decision{Action: ActionRollBack, Verdict: v, Reason: cause, Next: s}
+	}
+	if s.Phase == PhaseFrozen {
+		return Decision{Action: ActionWait, Reason: ReasonUnproven, Next: s}
+	}
+	s.Phase, s.Since, s.Reason, s.RollbackDue, s.Cause = PhaseFrozen, in.Now, ReasonUnproven, true, cause
+	return Decision{Action: ActionFreeze, Verdict: v, Reason: ReasonUnproven, Next: s}
+}
+
+// goOn moves a passed step to the next weight, or ends the release after the watch.
+func (s State) goOn(in Inputs, v Verdict) Decision {
+	if in.Budget != BudgetOK {
+		reason := ReasonBudgetUnknown
+		if in.Budget == BudgetSpent {
+			reason = ReasonBudgetSpent
+		}
+		if s.Phase == PhaseHeld {
+			return Decision{Action: ActionWait, Reason: reason, Next: s}
+		}
+		s.Phase, s.Since, s.Reason = PhaseHeld, in.Now, reason
+		return Decision{Action: ActionHold, Verdict: v, Reason: reason, Next: s}
+	}
+	s.Reason, s.Judged, s.Since = "", 0, in.Now
+	if s.Step == len(s.Plan.Steps)-1 {
+		s.Phase = PhaseCompleted
+		return Decision{Action: ActionComplete, Verdict: v, Next: s}
+	}
+	s.Phase, s.Step, s.Seq, s.StepSince = PhaseObserving, s.Step+1, s.Seq+1, in.Now
+	return Decision{Action: ActionAdvance, Verdict: v, Next: s}
+}
+
+// Decide is the one rule of what a release does next.
+//
+// It reads the record and the inputs and nothing else, so the same call after a restart gives the same answer.
+// A failure is looked for first in every phase that still moves, because it is the only finding that may follow a pass.
+func Decide(s State, in Inputs) Decision {
+	switch s.Phase {
+	case PhaseObserving, PhaseSettling, PhaseHeld:
+	case PhaseFrozen:
+		if !s.RollbackDue || in.Now.Before(s.Since) {
+			return Decision{Action: ActionWait, Reason: ReasonOver, Next: s}
+		}
+		return s.rollBackOrFreeze(in, s.Cause, VerdictNone)
+	default:
+		return Decision{Action: ActionWait, Reason: ReasonOver, Next: s}
+	}
+	// Every deadline below is counted from a time in the record, and a clock behind it would put them all in the future or the past at once.
+	if in.Now.Before(s.Since) {
+		return Decision{Action: ActionWait, Reason: ReasonClockBehind, Next: s}
+	}
+	if cause, e, found := s.failure(in); found {
+		return s.record(VerdictFail, cause, e, in.Now).rollBackOrFreeze(in, cause, VerdictFail)
+	}
+	switch s.Phase {
+	case PhaseObserving:
+		if in.Now.Sub(s.Since) < s.Plan.Steps[s.Step].Observe {
+			return Decision{Action: ActionWait, Reason: ReasonObserving, Next: s}
+		}
+		// The cohort is closed by giving the next picks another epoch at the same weight.
+		// Only then can its last reply be waited for, because nothing new joins it.
+		s.Phase, s.Judged, s.Seq, s.Since, s.Reason = PhaseSettling, s.Seq, s.Seq+1, in.Now, ""
+		return Decision{Action: ActionCloseEpoch, Reason: ReasonSettling, Next: s}
+	case PhaseSettling:
+		// Every reading of the cohort has to pass, so two readers that disagree are not enough evidence.
+		read := s.readings(in, s.Judged)
+		e := Evidence{Epoch: s.Epoch(s.Judged)}
+		if len(read) > 0 {
+			e = read[0]
+		}
+		if len(read) > 0 && !slices.ContainsFunc(read, func(e Evidence) bool { return !s.passed(e) }) {
+			return s.record(VerdictPass, "", e, in.Now).goOn(in, VerdictPass)
+		}
+		if in.Now.Sub(s.Since) <= s.Plan.Grace {
+			return Decision{Action: ActionWait, Reason: ReasonSettling, Next: s}
+		}
+		// Not a failure: nothing showed the candidate to be bad, so its traffic is not moved, and nothing showed it to be good either.
+		s = s.record(VerdictNotEnough, ReasonNotEnough, e, in.Now)
+		s.Phase, s.Since, s.Reason = PhaseFrozen, in.Now, ReasonNotEnough
+		return Decision{Action: ActionFreeze, Verdict: VerdictNotEnough, Reason: ReasonNotEnough, Next: s}
+	default:
+		return s.goOn(in, VerdictNone)
+	}
+}

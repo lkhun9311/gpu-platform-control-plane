@@ -1,0 +1,380 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package releasesteps
+
+import (
+	"encoding/json"
+	"math/rand/v2"
+	"testing"
+	"time"
+)
+
+// The model check drives Decide with inputs no gateway would send in that order: counts of other epochs and releases,
+// readings that disagree, clocks that step back, proofs that fall short in one part, decisions that are thrown away
+// before they are written, and a record that goes through JSON as it does across a restart.
+// Each decision is compared with the oracle below, and each change of the record with the safety properties.
+
+// witnessPass says, in its own arithmetic, whether the inputs hold a closed cohort that allows the next weight.
+func witnessPass(s State, in Inputs) bool {
+	seen := false
+	for _, e := range in.Evidence {
+		if e.Epoch != s.Epoch(s.Judged) || e.Backend != s.Candidate.UID || !countsCanBe(e) {
+			continue
+		}
+		open := e.Started - e.OK - e.Failed - e.Unjudged
+		judged := e.OK + e.Failed + open
+		allowed := s.Plan.MaxErrorPermille * judged / 1000
+		if !e.Left || e.Partial || e.CoveredSince.IsZero() || s.StepSince.Before(e.CoveredSince) ||
+			e.OK+e.Failed < s.Plan.MinSamples || e.Failed+open > allowed {
+			return false
+		}
+		seen = true
+	}
+	return seen
+}
+
+func countsCanBe(e Evidence) bool {
+	return min(e.Started, e.OK, e.Failed, e.Unjudged) >= 0 && e.Started >= e.OK+e.Failed+e.Unjudged
+}
+
+// witnessFail says whether the inputs show the candidate failing.
+func witnessFail(s State, in Inputs) bool {
+	if in.Candidate.UID != s.Candidate.UID || in.Candidate.Digest != s.Candidate.Digest {
+		return true
+	}
+	for _, e := range in.Evidence {
+		ours := e.Epoch == s.Epoch(s.Seq) || ((s.Phase == PhaseSettling || s.Phase == PhaseHeld) && e.Epoch == s.Epoch(s.Judged))
+		if !ours || e.Backend != s.Candidate.UID || !countsCanBe(e) {
+			continue
+		}
+		// As a rate: more failures than the allowed share of the larger of what finished and the smallest cohort.
+		if float64(e.Failed) > float64(s.Plan.MaxErrorPermille)/1000*float64(max(e.OK+e.Failed, s.Plan.MinSamples))+1e-9 {
+			return true
+		}
+	}
+	return false
+}
+
+func witnessProof(s State, in Inputs) bool {
+	p := in.StableProof
+	return p != nil && in.OtherBackends == 0 && p.Target.UID == s.Stable.UID && p.Target.Digest == s.Stable.Digest &&
+		p.Target.Name == s.Stable.Name && p.Artifact == s.StableArtifact && p.Others == 0 && p.Covered &&
+		p.Answering >= s.StableReplicas && !in.Now.Before(p.CheckedAt) && in.Now.Sub(p.CheckedAt) <= s.Plan.ProofMaxAge
+}
+
+// oracle is the decision as a flat list of questions.
+func oracle(s State, in Inputs) Action {
+	over := s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)
+	if over || in.Now.Before(s.Since) {
+		return ActionWait
+	}
+	next := ActionAdvance
+	if s.Step == len(s.Plan.Steps)-1 {
+		next = ActionComplete
+	}
+	switch {
+	case s.Phase == PhaseFrozen && witnessProof(s, in):
+		return ActionRollBack
+	case s.Phase == PhaseFrozen:
+		return ActionWait
+	case witnessFail(s, in) && witnessProof(s, in):
+		return ActionRollBack
+	case witnessFail(s, in):
+		return ActionFreeze
+	case s.Phase == PhaseObserving && in.Now.Sub(s.Since) >= s.Plan.Steps[s.Step].Observe:
+		return ActionCloseEpoch
+	case s.Phase == PhaseObserving:
+		return ActionWait
+	case s.Phase == PhaseSettling && witnessPass(s, in) && in.Budget == BudgetOK:
+		return next
+	case s.Phase == PhaseSettling && witnessPass(s, in):
+		return ActionHold
+	case s.Phase == PhaseSettling && in.Now.Sub(s.Since) > s.Plan.Grace:
+		return ActionFreeze
+	case s.Phase == PhaseSettling:
+		return ActionWait
+	case in.Budget == BudgetOK:
+		return next
+	}
+	return ActionWait
+}
+
+func randomPlan(r *rand.Rand) Plan {
+	n := 1 + r.IntN(4)
+	weights := map[int]bool{100: true}
+	for len(weights) < n {
+		weights[1+r.IntN(99)] = true
+	}
+	var steps []Step
+	for w := 1; w <= 100; w++ {
+		if weights[w] {
+			steps = append(steps, Step{Weight: w, Observe: time.Duration(10+r.IntN(90)) * time.Second})
+		}
+	}
+	return Plan{Steps: steps, MinSamples: int64(1 + r.IntN(30)), MaxErrorPermille: int64(r.IntN(200)),
+		Grace: time.Duration(5+r.IntN(40)) * time.Second, ProofMaxAge: time.Duration(30+r.IntN(60)) * time.Second}
+}
+
+// mood steers a trace, so that enough of them reach each end.
+type mood int
+
+const (
+	healthy mood = iota
+	failing
+	starved
+	chaotic
+)
+
+func randomEvidence(r *rand.Rand, s State, m mood) []Evidence {
+	var out []Evidence
+	for range r.IntN(4) {
+		e := Evidence{Backend: s.Candidate.UID, Left: true, CoveredSince: s.StepSince.Add(-time.Duration(1+r.IntN(100)) * time.Second)}
+		// Which cohort the reading claims to be of: mostly one that matters now, sometimes one that must be refused.
+		switch k := r.IntN(20); {
+		case k < 8:
+			e.Epoch = s.Epoch(s.Judged)
+		case k < 15:
+			e.Epoch = s.Epoch(s.Seq)
+		case k < 17:
+			e.Epoch = s.Epoch(max(0, s.Seq-2-r.IntN(3)))
+		case k < 19:
+			e.Epoch = "r0." + s.Epoch(s.Seq)[len(s.Release)+1:]
+		default:
+			e.Epoch = s.Epoch(s.Seq + 1)
+		}
+		total := int64(r.IntN(400))
+		if m == starved {
+			total = int64(r.IntN(int(s.Plan.MinSamples) + 1))
+		}
+		var bad int64
+		switch {
+		case m == failing && r.IntN(3) > 0, m == chaotic && r.IntN(3) == 0:
+			bad = total / int64(1+r.IntN(4))
+		case r.IntN(4) == 0:
+			bad = total * s.Plan.MaxErrorPermille / 1000
+		}
+		open := int64(0)
+		if r.IntN(4) == 0 {
+			open = int64(r.IntN(6))
+		}
+		unjudged := int64(r.IntN(3))
+		e.Started, e.Failed, e.Unjudged = total+open+unjudged, bad, unjudged
+		e.OK = total - bad
+		odd := 12
+		if m == chaotic {
+			odd = 3
+		}
+		switch r.IntN(odd * 6) {
+		case 0:
+			e.Left = false
+		case 1:
+			e.Partial = true
+		case 2:
+			e.CoveredSince = s.StepSince.Add(time.Duration(1+r.IntN(30)) * time.Second)
+		case 3:
+			e.CoveredSince = time.Time{}
+		case 4:
+			e.Backend = s.Stable.UID
+		case 5:
+			e.OK = e.Started + 1
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func randomProof(r *rand.Rand, s State, now time.Time, m mood) *Proof {
+	p := &Proof{Target: s.Stable, Artifact: s.StableArtifact, Answering: s.StableReplicas + r.IntN(2), Covered: true,
+		CheckedAt: now.Add(-time.Duration(r.IntN(int(s.Plan.ProofMaxAge/time.Second))) * time.Second)}
+	// Nine of these are a proof that falls short in one part.
+	odd := 27
+	if m == chaotic {
+		odd = 13
+	}
+	switch r.IntN(odd) {
+	case 0:
+		return nil
+	case 1:
+		p.Target.UID = "uid-other"
+	case 2:
+		p.Target.Digest = "d-other"
+	case 3:
+		p.Artifact = "rev-other"
+	case 4:
+		p.Others = 1
+	case 5:
+		p.Covered = false
+	case 6:
+		p.Answering = s.StableReplicas - 1
+	case 7:
+		p.CheckedAt = now.Add(-s.Plan.ProofMaxAge - time.Second)
+	case 8:
+		p.CheckedAt = now.Add(time.Second)
+	}
+	return p
+}
+
+func throughJSON(t *testing.T, s State) State {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back State
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	return back
+}
+
+func asJSON(t *testing.T, s State) string {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestModelCheckAgainstTheOracle(t *testing.T) {
+	const traces = 4000
+	ends := map[string]int{}
+	for seed := range uint64(traces) {
+		r := rand.New(rand.NewPCG(seed, 1016))
+		m := mood(r.IntN(4))
+		plan := randomPlan(r)
+		now := t0
+		s, err := Begin("r1", plan, cand, stab, "rev-new", "rev-old", 1+r.IntN(3),
+			&Proof{Target: cand, Artifact: "rev-new", Answering: 1, Covered: true, CheckedAt: now}, 0, now)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		// passWritten is set by the check itself when it saw the evidence for the pass that the record then carried.
+		passWritten := map[int]bool{}
+		// A release that is over is asked a few more times, to see that it stays over.
+		for over := 0; over < 4; {
+			if s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue) || now.Sub(t0) > 30*time.Minute {
+				over++
+			}
+			now = now.Add(time.Duration(r.IntN(25)) * time.Second)
+			in := Inputs{Now: now, Candidate: s.Candidate, Budget: BudgetOK, Evidence: randomEvidence(r, s, m)}
+			if r.IntN(12) == 0 {
+				in.Now = now.Add(-time.Duration(r.IntN(200)) * time.Second)
+			}
+			if m != healthy || r.IntN(3) == 0 {
+				in.StableProof = randomProof(r, s, in.Now, m)
+			}
+			if r.IntN(5) == 0 || (m == chaotic && r.IntN(2) == 0) {
+				in.Budget = []BudgetState{BudgetSpent, BudgetUnknown, "", "fine"}[r.IntN(4)]
+			}
+			if m == chaotic && r.IntN(12) == 0 {
+				in.Candidate = [...]Identity{{}, {Name: cand.Name, UID: cand.UID, Digest: "d-new"}, {Name: cand.Name, UID: "uid-new", Digest: cand.Digest}}[r.IntN(3)]
+			}
+			if m == chaotic && r.IntN(30) == 0 {
+				in.OtherBackends = 1
+			}
+
+			before := asJSON(t, s)
+			d := Decide(s, in)
+			if after := asJSON(t, s); after != before {
+				t.Fatalf("seed %d: Decide wrote into the record it was given", seed)
+			}
+			// A restart: the record as the annotation carries it gives the same decision.
+			if again := Decide(throughJSON(t, s), in); again.Action != d.Action || asJSON(t, again.Next) != asJSON(t, d.Next) {
+				t.Fatalf("seed %d: after a restart %s, before it %s", seed, again.Action, d.Action)
+			}
+			if want := oracle(s, in); d.Action != want {
+				t.Fatalf("seed %d: Decide = %s (%s), the oracle says %s\nrecord %s\ninputs %+v", seed, d.Action, d.Reason, want, before, in)
+			}
+			n := d.Next
+			fail := func(format string, args ...any) {
+				t.Helper()
+				t.Fatalf("seed %d: "+format+"\nrecord %s\nnext %s\ninputs %+v", append(append([]any{seed}, args...), before, asJSON(t, n), in)...)
+			}
+			if d.Action == ActionWait && asJSON(t, n) != before {
+				fail("a wait changed the record")
+			}
+			if asJSON(t, State{Plan: n.Plan, Candidate: n.Candidate, Stable: n.Stable, StableArtifact: n.StableArtifact, StableReplicas: n.StableReplicas, Release: n.Release}) !=
+				asJSON(t, State{Plan: s.Plan, Candidate: s.Candidate, Stable: s.Stable, StableArtifact: s.StableArtifact, StableReplicas: s.StableReplicas, Release: s.Release}) {
+				fail("what the release began with changed")
+			}
+			if s.Phase == PhaseSettling && (d.Action == ActionHold || d.Action == ActionAdvance || d.Action == ActionComplete) {
+				passWritten[s.Step] = witnessPass(s, in)
+			}
+			// Never promote without enough evidence.
+			if n.Weight() > s.Weight() || (n.Phase == PhaseCompleted && s.Phase != PhaseCompleted) {
+				if !passWritten[s.Step] || in.Budget != BudgetOK || (s.Phase != PhaseSettling && s.Phase != PhaseHeld) {
+					fail("promoted without a pass on a closed cohort and an ok budget")
+				}
+				last := n.Verdicts[len(n.Verdicts)-1]
+				if last.Verdict != VerdictPass || last.Step != s.Step || last.OK+last.Failed < s.Plan.MinSamples {
+					fail("promoted on the record %+v", last)
+				}
+			}
+			// Never skip a step.
+			if n.Step != s.Step && (n.Step != s.Step+1 || d.Action != ActionAdvance || n.Weight() != s.Plan.Steps[s.Step+1].Weight) {
+				fail("step %d followed step %d", n.Step, s.Step)
+			}
+			if n.Seq < s.Seq || n.Seq > s.Seq+1 || len(n.Verdicts) < len(s.Verdicts) || len(n.Verdicts) > len(s.Verdicts)+1 {
+				fail("the epoch or the verdicts moved by more than one")
+			}
+			// A weight that changes always takes a new epoch, so no cohort spans two weights.
+			if n.Weight() != s.Weight() && n.Seq == s.Seq {
+				fail("the weight moved inside one epoch")
+			}
+			// Never roll back to an unproven revision, and never lower a weight any other way.
+			if n.Weight() < s.Weight() || (n.Phase == PhaseRolledBack && s.Phase != PhaseRolledBack) {
+				if n.Phase != PhaseRolledBack || n.Weight() != 0 || !witnessProof(s, in) {
+					fail("the weight went down without a proof of the old revision")
+				}
+				if !s.RollbackDue && !witnessFail(s, in) {
+					fail("rolled back with no failure")
+				}
+			}
+			if d.Verdict == VerdictNotEnough && (n.Weight() != s.Weight() || n.Phase != PhaseFrozen || n.RollbackDue) {
+				fail("not enough evidence did more than freeze")
+			}
+			if (s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)) && d.Action != ActionWait {
+				fail("a release that was over moved")
+			}
+			if d.Action != ActionWait {
+				ends["action "+string(d.Action)]++
+			}
+			if d.Action == ActionFreeze && n.RollbackDue {
+				ends["freeze that owes a rollback"]++
+			}
+			if d.Action == ActionRollBack && s.RollbackDue {
+				ends["rollback that was owed"]++
+			}
+			// The controller dies between the decision and the write: the record stays, and the next round decides again.
+			if r.IntN(6) == 0 {
+				ends["decision lost"]++
+				continue
+			}
+			s = n
+		}
+		ends[string(s.Phase)+" "+s.Reason]++
+	}
+	// A check that never reached an end would pass on anything.
+	for _, want := range []string{"completed ", "rolled-back " + ReasonErrorRate, "rolled-back " + ReasonCandidateChanged, "frozen " + ReasonNotEnough,
+		"freeze that owes a rollback", "rollback that was owed", "action " + string(ActionHold), "action " + string(ActionAdvance), "action " + string(ActionCloseEpoch), "decision lost"} {
+		if ends[want] < 20 {
+			t.Errorf("only %d traces reached %q of %v", ends[want], want, ends)
+		}
+	}
+	t.Logf("%d traces: %v", traces, ends)
+}

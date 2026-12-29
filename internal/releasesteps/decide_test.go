@@ -1,0 +1,288 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package releasesteps
+
+import (
+	"testing"
+	"time"
+)
+
+var (
+	t0    = time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	cand  = Identity{Name: "m-canary", UID: "uid-c", Digest: "dc"}
+	stab  = Identity{Name: "m", UID: "uid-s", Digest: "ds"}
+	plan3 = Plan{Steps: []Step{{10, time.Minute}, {50, time.Minute}, {100, 5 * time.Minute}},
+		MinSamples: 20, MaxErrorPermille: 50, Grace: 30 * time.Second, ProofMaxAge: time.Minute}
+)
+
+// observing is a release in its first step, begun at t0.
+func observing() State {
+	return State{Release: "r1", Plan: plan3, Candidate: cand, Stable: stab, StableArtifact: "rev-old", StableReplicas: 2,
+		Phase: PhaseObserving, Step: 0, Seq: 1, StepSince: t0, Since: t0}
+}
+
+// settling is the same release with its first cohort closed a minute after t0.
+func settling() State {
+	s := observing()
+	s.Phase, s.Judged, s.Seq, s.Since = PhaseSettling, 1, 2, t0.Add(time.Minute)
+	return s
+}
+
+func with(s State, change func(*State)) State {
+	change(&s)
+	return s
+}
+
+// counts is evidence of the candidate that every gateway covered from before the release and has left.
+func counts(epoch string, started, ok, failed, unjudged int64) Evidence {
+	return Evidence{Epoch: epoch, Backend: cand.UID, Started: started, OK: ok, Failed: failed, Unjudged: unjudged,
+		Left: true, CoveredSince: t0.Add(-time.Hour)}
+}
+
+func evWith(e Evidence, change func(*Evidence)) Evidence {
+	change(&e)
+	return e
+}
+
+// proven is a proof of the old revision that holds at now.
+func proven(now time.Time) *Proof {
+	return &Proof{Target: stab, Artifact: "rev-old", Answering: 2, Covered: true, CheckedAt: now.Add(-time.Second)}
+}
+
+func proofWith(now time.Time, change func(*Proof)) *Proof {
+	p := proven(now)
+	change(p)
+	return p
+}
+
+func TestDecide(t *testing.T) {
+	mid, end := t0.Add(30*time.Second), t0.Add(time.Minute)
+	judge := t0.Add(70 * time.Second)
+	late := t0.Add(time.Minute + 31*time.Second)
+	bad := counts("r1.1", 40, 30, 10, 0)
+	good := counts("r1.1", 100, 100, 0, 0)
+	held := with(settling(), func(s *State) { s.Phase, s.Reason = PhaseHeld, ReasonBudgetSpent })
+	due := with(observing(), func(s *State) {
+		s.Phase, s.RollbackDue, s.Cause, s.Reason = PhaseFrozen, true, ReasonErrorRate, ReasonUnproven
+	})
+	lastStep := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
+	in := func(now time.Time, budget BudgetState, proof *Proof, ev ...Evidence) Inputs {
+		return Inputs{Now: now, Candidate: cand, Evidence: ev, Budget: budget, StableProof: proof}
+	}
+	rows := []struct {
+		name    string
+		s       State
+		in      Inputs
+		action  Action
+		verdict Verdict
+		reason  string
+		check   func(*testing.T, State)
+	}{
+		{"observing: healthy counts before the step ends change nothing", observing(), in(mid, BudgetOK, nil, good), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: a pass is not read from an open cohort, however long it lasted", observing(), in(end.Add(-time.Nanosecond), BudgetOK, nil, good), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: the step ends by closing its cohort at the same weight", observing(), in(end, BudgetOK, nil, good), ActionCloseEpoch, VerdictNone, ReasonSettling,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseSettling || n.Judged != 1 || n.Seq != 2 || n.Step != 0 || n.Weight() != 10 || !n.Since.Equal(end) || !n.StepSince.Equal(t0) {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"observing: a failure with the old revision proven rolls back", observing(), in(mid, BudgetOK, proven(mid), bad), ActionRollBack, VerdictFail, ReasonErrorRate,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseRolledBack || n.Weight() != 0 || n.Seq != 2 || n.Affected() != 10 || len(n.Verdicts) != 1 || n.Verdicts[0].Failed != 10 {
+					t.Errorf("next = %+v, affected %d", n, n.Affected())
+				}
+			}},
+		{"observing: a failure with no proof freezes at the weight and owes a rollback", observing(), in(mid, BudgetOK, nil, bad), ActionFreeze, VerdictFail, ReasonUnproven,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseFrozen || !n.RollbackDue || n.Cause != ReasonErrorRate || n.Weight() != 10 || n.Seq != 1 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"observing: a spent budget does not stop a rollback", observing(), in(mid, BudgetSpent, proven(mid), bad), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"observing: two failures of three already exceed what the smallest passing cohort allows", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 3, 1, 2, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"observing: one failure of three does not", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 3, 2, 1, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: failures of an earlier release's epoch are refused", observing(), in(mid, BudgetOK, proven(mid), counts("r0.1", 40, 30, 10, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: failures of another backend are refused", observing(), in(mid, BudgetOK, proven(mid), evWith(bad, func(e *Evidence) { e.Backend = stab.UID })), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: counts that cannot be are refused", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 5, 0, 10, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: negative counts are refused", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 40, -10, 50, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: a partial reading can still show a failure", observing(), in(mid, BudgetOK, proven(mid), evWith(bad, func(e *Evidence) { e.Partial, e.Left = true, false })), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"observing: a candidate with another digest has failed", observing(), Inputs{Now: mid, Candidate: Identity{Name: cand.Name, UID: cand.UID, Digest: "other"}, Budget: BudgetOK, StableProof: proven(mid), Evidence: []Evidence{good}}, ActionRollBack, VerdictFail, ReasonCandidateChanged, nil},
+		{"observing: a candidate that is gone has failed", observing(), Inputs{Now: mid, Budget: BudgetOK, Evidence: []Evidence{good}}, ActionFreeze, VerdictFail, ReasonUnproven, nil},
+		{"observing: a clock behind the record decides nothing", observing(), in(t0.Add(-time.Second), BudgetOK, proven(mid), bad), ActionWait, VerdictNone, ReasonClockBehind, nil},
+
+		{"settling: a closed cohort that passes moves to the next weight", settling(), in(judge, BudgetOK, nil, good), ActionAdvance, VerdictPass, "",
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseObserving || n.Step != 1 || n.Weight() != 50 || n.Seq != 3 || n.Judged != 0 || !n.StepSince.Equal(judge) || len(n.Verdicts) != 1 || n.Verdicts[0].Verdict != VerdictPass || n.Verdicts[0].Epoch != "r1.1" {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"settling: exactly the allowed share of failures passes", settling(), in(judge, BudgetOK, nil, counts("r1.1", 100, 95, 5, 0)), ActionAdvance, VerdictPass, "", nil},
+		{"settling: one more failure fails", settling(), in(judge, BudgetOK, proven(judge), counts("r1.1", 100, 94, 6, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"settling: unjudged picks are in neither side", settling(), in(judge, BudgetOK, nil, counts("r1.1", 100, 20, 0, 80)), ActionAdvance, VerdictPass, "", nil},
+		{"settling: a pass with the budget spent is held at the weight", settling(), in(judge, BudgetSpent, nil, good), ActionHold, VerdictPass, ReasonBudgetSpent,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseHeld || n.Step != 0 || n.Seq != 2 || n.Weight() != 10 || len(n.Verdicts) != 1 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"settling: a pass with the budget unknown is held", settling(), in(judge, BudgetUnknown, nil, good), ActionHold, VerdictPass, ReasonBudgetUnknown, nil},
+		{"settling: a budget state nobody defined is unknown", settling(), in(judge, BudgetState("fine"), nil, good), ActionHold, VerdictPass, ReasonBudgetUnknown, nil},
+		{"settling: no pass while a gateway has not left the cohort", settling(), in(judge, BudgetOK, nil, evWith(good, func(e *Evidence) { e.Left = false })), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: no pass from a partial reading", settling(), in(judge, BudgetOK, nil, evWith(good, func(e *Evidence) { e.Partial = true })), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: no pass from a gateway that started after the cohort opened", settling(), in(judge, BudgetOK, nil, evWith(good, func(e *Evidence) { e.CoveredSince = t0.Add(time.Second) })), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: no pass when nobody knows since when the counts run", settling(), in(judge, BudgetOK, nil, evWith(good, func(e *Evidence) { e.CoveredSince = time.Time{} })), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: no pass below the smallest cohort", settling(), in(judge, BudgetOK, nil, counts("r1.1", 19, 19, 0, 0)), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: open requests count against the pass", settling(), in(judge, BudgetOK, nil, counts("r1.1", 100, 90, 0, 0)), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: a few open requests within the allowed share pass", settling(), in(judge, BudgetOK, nil, counts("r1.1", 100, 97, 0, 0)), ActionAdvance, VerdictPass, "", nil},
+		{"settling: the next epoch's counts are not the cohort's", settling(), in(judge, BudgetOK, nil, counts("r1.2", 100, 100, 0, 0)), ActionWait, VerdictNone, ReasonSettling, nil},
+		{"settling: open requests at the end of the grace freeze and do not roll back", settling(), in(late, BudgetOK, proven(late), counts("r1.1", 100, 90, 0, 0)), ActionFreeze, VerdictNotEnough, ReasonNotEnough,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseFrozen || n.RollbackDue || n.Weight() != 10 || n.Seq != 2 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"settling: metrics that disappeared freeze at the end of the grace", settling(), in(late, BudgetOK, proven(late)), ActionFreeze, VerdictNotEnough, ReasonNotEnough, nil},
+		{"settling: a small cohort freezes at the end of the grace", settling(), in(late, BudgetOK, proven(late), counts("r1.1", 19, 19, 0, 0)), ActionFreeze, VerdictNotEnough, ReasonNotEnough, nil},
+		{"settling: a pass that arrives in the last moment of the grace still counts", settling(), in(late.Add(-time.Second), BudgetOK, nil, good), ActionAdvance, VerdictPass, "", nil},
+		{"settling: a failure in the epoch that followed the cohort rolls back", settling(), in(judge, BudgetOK, proven(judge), good, counts("r1.2", 40, 30, 10, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"settling: the watch at 100 completes on a pass", lastStep, in(judge, BudgetOK, nil, counts("r1.5", 100, 100, 0, 0)), ActionComplete, VerdictPass, "",
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseCompleted || n.Weight() != 100 || n.Step != 2 || n.Seq != 6 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"settling: a failure after 100 rolls back", lastStep, in(judge, BudgetOK, proven(judge), counts("r1.5", 100, 80, 20, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"settling: the watch does not complete while the budget is spent", lastStep, in(judge, BudgetSpent, nil, counts("r1.5", 100, 100, 0, 0)), ActionHold, VerdictPass, ReasonBudgetSpent, nil},
+
+		{"held: goes on when the budget is ok, without a second verdict", held, in(late.Add(time.Hour), BudgetOK, nil), ActionAdvance, VerdictNone, "",
+			func(t *testing.T, n State) {
+				if n.Step != 1 || n.Seq != 3 || n.Phase != PhaseObserving || len(n.Verdicts) != 0 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"held: stays while the budget is spent, also with no evidence left", held, in(late.Add(time.Hour), BudgetSpent, nil), ActionWait, VerdictNone, ReasonBudgetSpent, nil},
+		{"held: reports the budget as it is now", held, in(late, BudgetUnknown, nil), ActionWait, VerdictNone, ReasonBudgetUnknown, nil},
+		{"held: a failure in the open epoch still rolls back", held, in(late, BudgetOK, proven(late), counts("r1.2", 40, 30, 10, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+
+		{"frozen, rollback due: rolls back once the proof arrives", due, in(late, BudgetOK, proven(late)), ActionRollBack, VerdictNone, ReasonErrorRate,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseRolledBack || n.RollbackDue || n.Weight() != 0 || n.Seq != 2 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
+		{"frozen, rollback due: waits without it", due, in(late, BudgetOK, nil, good), ActionWait, VerdictNone, ReasonUnproven, nil},
+		{"frozen for want of evidence: nothing moves it, not a failure with a proof either", with(settling(), func(s *State) { s.Phase, s.Reason = PhaseFrozen, ReasonNotEnough }), in(late, BudgetOK, proven(late), bad, good), ActionWait, VerdictNone, ReasonOver, nil},
+		{"rolled back: nothing moves it", with(observing(), func(s *State) { s.Phase = PhaseRolledBack }), in(late, BudgetOK, proven(late), good), ActionWait, VerdictNone, ReasonOver, nil},
+		{"completed: nothing moves it", with(lastStep, func(s *State) { s.Phase = PhaseCompleted }), in(late, BudgetOK, proven(late), counts("r1.6", 40, 0, 40, 0)), ActionWait, VerdictNone, ReasonOver, nil},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			before := r.s
+			d := Decide(r.s, r.in)
+			if d.Action != r.action || d.Verdict != r.verdict || d.Reason != r.reason {
+				t.Fatalf("Decide = %s, verdict %q, reason %q; want %s, %q, %q", d.Action, d.Verdict, d.Reason, r.action, r.verdict, r.reason)
+			}
+			if d.Action == ActionWait && !sameState(d.Next, before) {
+				t.Errorf("a wait changed the record: %+v", d.Next)
+			}
+			if r.check != nil {
+				r.check(t, d.Next)
+			}
+		})
+	}
+}
+
+// sameState compares what Decide may change.
+func sameState(a, b State) bool {
+	return a.Phase == b.Phase && a.Step == b.Step && a.Seq == b.Seq && a.Judged == b.Judged && a.Since.Equal(b.Since) &&
+		a.StepSince.Equal(b.StepSince) && a.Reason == b.Reason && a.RollbackDue == b.RollbackDue && a.Cause == b.Cause && len(a.Verdicts) == len(b.Verdicts)
+}
+
+// Every way a proof can fall short is one row, and each must leave the weight where it is.
+func TestARollbackNeedsEveryPartOfTheProof(t *testing.T) {
+	now := t0.Add(30 * time.Second)
+	bad := counts("r1.1", 40, 30, 10, 0)
+	short := map[string]Inputs{
+		"another object":            {StableProof: proofWith(now, func(p *Proof) { p.Target.UID = "uid-new" })},
+		"another spec":              {StableProof: proofWith(now, func(p *Proof) { p.Target.Digest = "dx" })},
+		"another artifact answered": {StableProof: proofWith(now, func(p *Proof) { p.Artifact = "rev-other" })},
+		"a replica differed":        {StableProof: proofWith(now, func(p *Proof) { p.Others = 1 })},
+		"a way was not asked":       {StableProof: proofWith(now, func(p *Proof) { p.Covered = false })},
+		"fewer replicas than served before, as after a scale down with the object still Ready": {StableProof: proofWith(now, func(p *Proof) { p.Answering = 1 })},
+		"too old":                {StableProof: proofWith(now, func(p *Proof) { p.CheckedAt = now.Add(-time.Minute - time.Second) })},
+		"from the future":        {StableProof: proofWith(now, func(p *Proof) { p.CheckedAt = now.Add(time.Second) })},
+		"a third backend serves": {StableProof: proven(now), OtherBackends: 1},
+		"nobody asked":           {},
+	}
+	for name, in := range short {
+		in.Now, in.Candidate, in.Evidence, in.Budget = now, cand, []Evidence{bad}, BudgetOK
+		d := Decide(observing(), in)
+		if d.Action != ActionFreeze || d.Next.Weight() != 10 || !d.Next.RollbackDue || d.Reason != ReasonUnproven {
+			t.Errorf("%s: Decide = %s, weight %d, reason %q; want a freeze at 10", name, d.Action, d.Next.Weight(), d.Reason)
+		}
+	}
+	if d := Decide(observing(), Inputs{Now: now, Candidate: cand, Evidence: []Evidence{bad}, Budget: BudgetOK, StableProof: proven(now)}); d.Action != ActionRollBack {
+		t.Fatalf("the whole proof did not roll back: %s", d.Action)
+	}
+}
+
+func TestBeginNeedsAProvenCandidateAndAPlan(t *testing.T) {
+	candProof := &Proof{Target: cand, Artifact: "rev-new", Answering: 1, Covered: true, CheckedAt: t0.Add(-time.Second)}
+	s, err := Begin("r1", plan3, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Phase != PhaseObserving || s.Step != 0 || s.Seq != 1 || s.Weight() != 10 || !s.StepSince.Equal(t0) || s.Share().String() != "10/dc/r1.1" || s.StableReplicas != 2 || s.StableArtifact != "rev-old" {
+		t.Errorf("Begin = %+v, share %s", s, s.Share())
+	}
+	noWatch := plan3
+	noWatch.Steps = plan3.Steps[:2]
+	falling := plan3
+	falling.Steps = []Step{{50, time.Minute}, {10, time.Minute}, {100, time.Minute}}
+	refused := map[string]func() (State, error){
+		"no proof of the candidate": func() (State, error) { return Begin("r1", plan3, cand, stab, "rev-new", "rev-old", 2, nil, 0, t0) },
+		"the candidate answers with something else": func() (State, error) {
+			return Begin("r1", plan3, cand, stab, "rev-newer", "rev-old", 2, candProof, 0, t0)
+		},
+		"a proof of another object": func() (State, error) {
+			return Begin("r1", plan3, Identity{Name: cand.Name, UID: "x", Digest: cand.Digest}, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
+		},
+		"a plan that stops before 100": func() (State, error) {
+			return Begin("r1", noWatch, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
+		},
+		"a plan whose weights fall": func() (State, error) {
+			return Begin("r1", falling, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
+		},
+		"a third backend": func() (State, error) {
+			return Begin("r1", plan3, cand, stab, "rev-new", "rev-old", 2, candProof, 1, t0)
+		},
+		"an old revision that served with nothing": func() (State, error) {
+			return Begin("r1", plan3, cand, stab, "rev-new", "rev-old", 0, candProof, 0, t0)
+		},
+		"a release id the annotation cannot carry": func() (State, error) {
+			return Begin("r/1", plan3, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
+		},
+		"the same object twice": func() (State, error) {
+			return Begin("r1", plan3, cand, cand, "rev-new", "rev-old", 2, candProof, 0, t0)
+		},
+	}
+	for name, begin := range refused {
+		if s, err := begin(); err == nil {
+			t.Errorf("%s: Begin gave %+v", name, s)
+		}
+	}
+}
