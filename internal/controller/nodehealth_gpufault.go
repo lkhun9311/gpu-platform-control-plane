@@ -260,7 +260,7 @@ func decideGPUFault(obs GPUFaultObservation, hasObs bool, now time.Time, staleAf
 	case len(obs.Assessment.Missing) > 0:
 		// No fault among the fields that were read, and a fault field not read: health cannot be judged.
 		keepLatch(gpuHealthyReasonFieldMissing, fmt.Sprintf("no readable value for %v", obs.Assessment.Missing))
-	case latched != "" && latched == acknowledged:
+	case latched != "" && sameParts(latched, acknowledged):
 		// No fault now, and the operator has taken the one that is latched.
 		// The case above ran only while the reading still carried that fault, so an application Xid replacing
 		// it left the acknowledgement with nothing to match, and the registration's "only an operator's
@@ -305,6 +305,10 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 	if latched == "" || latched == fp {
 		return fp
 	}
+	// The same faults in another order are the same state, and writing them again would latch a fault that is not new.
+	if sameParts(latched, fp) {
+		return latched
+	}
 	var carried []string
 	overflow := false
 	for part := range strings.SplitSeq(latched, ",") {
@@ -326,8 +330,7 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 		return fp
 	}
 	parts := append(carried, strings.Split(fp, ",")...)
-	// The same faults in another order are the same state, and writing them again would latch a fault that is not new.
-	if sameParts(parts, strings.Split(latched, ",")) {
+	if sameParts(strings.Join(parts, ","), latched) {
 		return latched
 	}
 	card := func(part string) string { uuid, _, _ := strings.Cut(part, "/"); return uuid }
@@ -336,8 +339,8 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 }
 
 // sameParts reports whether two fingerprints hold the same parts, in any order.
-func sameParts(a, b []string) bool {
-	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+func sameParts(a, b string) bool {
+	return slices.Equal(slices.Sorted(strings.SplitSeq(a, ",")), slices.Sorted(strings.SplitSeq(b, ",")))
 }
 
 // acknowledges reports whether an operator's acknowledgement takes the held fault state.
@@ -350,7 +353,7 @@ func sameParts(a, b []string) bool {
 // A held or acknowledged part whose card is in the scrape without that part's field is not judged at all: the next
 // whole reading decides, as it does when the reading carries no fault.
 // The acknowledged parts count after the latch is released too, when nothing is held and they alone name the fault.
-// When every acknowledged card is in the scrape this is the plain comparison of the two strings that it always was.
+// The order of the parts says nothing, because a part carried over from an earlier reading can stand before the others.
 func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	if acknowledged == "" {
 		return false
@@ -368,7 +371,7 @@ func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	read := slices.DeleteFunc(slices.Clone(taken), func(part string) bool {
 		return isFaultPart(part) && notRead(part, a)
 	})
-	if strings.Join(read, ",") != fp {
+	if !sameParts(strings.Join(read, ","), fp) {
 		return false
 	}
 	for part := range strings.SplitSeq(held, ",") {
