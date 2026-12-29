@@ -80,7 +80,7 @@ class Cell:
         times = sorted(s.seconds(r["_time"]) for r in {(r["log_writer"], r["line_no"]): r for r in self.stored}.values())
 
         def answer(t, reach):
-            return {"t": t, "held": {"team-a": sum(x <= reach for x in times)}, "cutoff": t - s.FRESH_S, "old": {"team-a": sum(x <= reach and x < t - s.FRESH_S for x in times)}}
+            return {"t": t, "until": t + 0.1, "held": {"team-a": sum(x <= reach for x in times)}, "cutoff": t - s.FRESH_S, "old": {"team-a": sum(x <= reach and x < t - s.FRESH_S for x in times)}}
         out, t = [], T0
         while t < END:
             broken = self.cell["fault"] in ("store", "collector") and FAULT <= t < RESTORED + 4
@@ -96,7 +96,7 @@ class Cell:
         # The gateway's own series ends with it, and the check's go on.
         gone = FAULT if self.name == "node" else T0 + 270 if self.name == "healthy" else END
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
-                   for k, to in (("written", gone), ("newest", END), ("missing", END))}
+                   for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
         ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
         scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[self.last, self.failures]]}],
                     "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"]]}]}
@@ -186,6 +186,24 @@ class Holds(unittest.TestCase):
                 c.meta["store_started"] = END - 40
                 with self.assertRaisesRegex(s.NoResult, "started again"):
                     c.score()
+
+    def test_an_answer_that_was_long_on_its_way_counts_from_its_end(self):
+        """What it holds can have come until the answer was complete."""
+        c = Cell("store")
+        first = c.score()["catch_up_s"]
+        c.edit["watch.jsonl"] = lambda w: [{**x, "until": x["t"] + 9} if "until" in x else x for x in w]
+        self.assertAlmostEqual(c.score()["catch_up_s"], first + 8.9, places=1)
+
+    def test_lines_that_come_after_a_first_match_move_the_catch_up(self):
+        c = Cell("store")
+
+        def late(watch):
+            for w in watch:
+                if RESTORED + 20 <= w["t"] < RESTORED + 30:
+                    w["old"] = {"team-a": w["old"]["team-a"] - 1}
+            return watch
+        c.edit["watch.jsonl"] = late
+        self.assertTrue(30 <= c.score()["catch_up_s"] <= 32.2)
 
     def test_a_store_that_lost_what_it_held_has_not_caught_up(self):
         c = Cell("store")
@@ -413,7 +431,7 @@ class Refuses(unittest.TestCase):
 
     def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
         for name in ("store", "healthy", "node", "rotate", "flood"):
-            for series in ("written", "newest", "missing"):
+            for series in ("written", "newest", "missing", "silent"):
                 for lo, hi in ((0, 70), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
                     if series == "written" and (name == "node" or name == "healthy" and lo > 270):
                         continue
@@ -503,7 +521,7 @@ class Refuses(unittest.TestCase):
         self.no_result(c, "did not count the old lines apart")
 
     def test_silence_that_nobody_evaluated(self):
-        for name in ("written", "newest", "missing"):
+        for name in ("written", "newest", "missing", "silent"):
             c = Cell("healthy")
             def drop(prom, name=name):
                 prom[name]["data"]["result"] = []

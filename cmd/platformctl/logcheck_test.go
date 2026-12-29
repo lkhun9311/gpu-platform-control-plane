@@ -25,7 +25,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,11 +106,74 @@ gpuaas_log_check_silent{namespace="gw",pod="b"} 1
 # TYPE gpuaas_log_check_newest_line_timestamp_seconds gauge
 gpuaas_log_check_newest_line_timestamp_seconds{namespace="gw",pod="a"} 1000
 gpuaas_log_check_newest_line_timestamp_seconds{namespace="gw",pod="b"} 1000
-# HELP gpuaas_log_check_last_success_timestamp_seconds When the log store last answered, and 0 if it never did.
+# HELP gpuaas_log_check_last_success_timestamp_seconds When the last question was asked that the log store answered, and 0 if it never did.
 # TYPE gpuaas_log_check_last_success_timestamp_seconds gauge
 gpuaas_log_check_last_success_timestamp_seconds 1000
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want)); err != nil {
+		t.Error(err)
+	}
+}
+
+// Mutation that turns this red: take the time after the answer.
+func TestLogCheckShowsWhenItAsked(t *testing.T) {
+	const slow = 300 * time.Millisecond
+	store := storeWith(t, 90)
+	var answered atomic.Int64
+	delayed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(slow)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		req, err := http.NewRequest(r.Method, store+r.URL.RequestURI(), bytes.NewReader(body))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		req.Header = r.Header
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		answered.CompareAndSwap(0, time.Now().UnixMilli())
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer delayed.Close()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	// One question only, so the metric is of the answer that is timed here.
+	go func() {
+		done <- checkLogs(ctx, io.Discard, []string{"-logs-url", delayed.URL, "-listen", addr, "-interval", "1h"})
+	}()
+	shown := 0.0
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && shown == 0; time.Sleep(20 * time.Millisecond) {
+		resp, err := http.Get("http://" + addr + "/metrics")
+		if err != nil {
+			continue
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		for line := range strings.Lines(string(b)) {
+			if v, ok := strings.CutPrefix(line, "gpuaas_log_check_last_success_timestamp_seconds "); ok {
+				shown, _ = strconv.ParseFloat(strings.TrimSpace(v), 64)
+			}
+		}
+	}
+	if late := float64(answered.Load())/1000 - shown; shown == 0 || late < slow.Seconds()*0.9 {
+		t.Errorf("the check shows a time %.3f s before the answer, want at least %v", late, slow)
+	}
+	stop()
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
 }

@@ -60,7 +60,7 @@ func newLogCheck(reg prometheus.Registerer, namespace string) *logCheck {
 		missing:   vec("lines_missing", "Gateway request lines whose numbers show that they were written and that the log store does not hold, in the window that is looked at."),
 		silent:    vec("silent", "1 when a process of this gateway Pod stopped appearing in the log store without saying that it ended."),
 		newest:    vec("newest_line_timestamp_seconds", "Time of the newest numbered line the log store holds of this gateway Pod."),
-		answered:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "gpuaas_log_check_last_success_timestamp_seconds", Help: "When the log store last answered, and 0 if it never did."}),
+		answered:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "gpuaas_log_check_last_success_timestamp_seconds", Help: "When the last question was asked that the log store answered, and 0 if it never did."}),
 	}
 	reg.MustRegister(c.answered)
 	return c
@@ -68,7 +68,8 @@ func newLogCheck(reg prometheus.Registerer, namespace string) *logCheck {
 
 // take replaces what the metrics say.
 // A failed question is not passed here, so the last answer stays and only its age grows.
-func (c *logCheck) take(pods map[string]incident.PodLines, now time.Time) {
+// asked is when the question began: a slow answer says nothing about the lines that came while it was on its way.
+func (c *logCheck) take(pods map[string]incident.PodLines, asked time.Time) {
 	for _, g := range []*prometheus.GaugeVec{c.missing, c.silent, c.newest} {
 		g.Reset()
 	}
@@ -87,7 +88,7 @@ func (c *logCheck) take(pods map[string]incident.PodLines, now time.Time) {
 		c.silent.WithLabelValues(c.namespace, pod).Set(silent)
 		c.newest.WithLabelValues(c.namespace, pod).Set(float64(p.Newest.UnixMilli()) / 1000)
 	}
-	c.answered.Set(float64(now.UnixMilli()) / 1000)
+	c.answered.Set(float64(asked.UnixMilli()) / 1000)
 }
 
 func checkLogs(ctx context.Context, out io.Writer, args []string) error {
@@ -136,10 +137,11 @@ func checkLogs(ctx context.Context, out io.Writer, args []string) error {
 	tick := time.NewTicker(*interval)
 	defer tick.Stop()
 	for {
+		asked := time.Now()
 		if pods, err := ask(); err != nil {
 			_, _ = fmt.Fprintf(out, "%s the log store did not answer: %v\n", time.Now().UTC().Format(time.RFC3339), err)
 		} else {
-			c.take(pods, time.Now())
+			c.take(pods, asked)
 		}
 		select {
 		case <-ctx.Done():

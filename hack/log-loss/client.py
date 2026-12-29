@@ -152,7 +152,7 @@ def watch(a):
         try:
             got = list(store(f'request_id:="{a.cell}-"* | stats by (tenant) {count} held, '
                              f'{count} if (_time:[1970-01-01T00:00:00Z, {before})) old', 10))
-            out.write({"t": t, "cutoff": cutoff, **{k: {r["tenant"]: int(r[k]) for r in got} for k in ("held", "old")}})
+            out.write({"t": t, "cutoff": cutoff, "until": time.time(), **{k: {r["tenant"]: int(r[k]) for r in got} for k in ("held", "old")}})
         except (OSError, ValueError, KeyError) as e:
             out.write({"t": t, "error": f"{type(e).__name__}: {e}"[:200]})
         time.sleep(max(0.0, t + 2 - time.time()))

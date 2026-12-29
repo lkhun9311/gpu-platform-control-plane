@@ -422,12 +422,12 @@ one_cell() {
   fi
   sleep "$DRAIN_S"
   end=$(clock)
-  # The last start of the store: score.py must know that it did not start again while it caught up.
-  store_started=$(k -n "$LOGS" get pod log-store-0 -o json | jq -e '[.status.containerStatuses[].state.running.startedAt | fromdate] | max') || return 1
   kill "$rotate_pid" 2>/dev/null
   in_client touch "$w/stop-ledger" "$w/stop-watch" || return 1
   wait_for "the records to close" 60 in_client sh -c "tail -qn1 $w/ledger.jsonl $w/watch.jsonl | grep -c closed | grep -qx 2" || return 1
   in_client python3 /script/client.py dump --out "$w/stored.jsonl" --cell "$prefix" >>"$LOG" 2>&1 || return 1
+  # The last start of the store: score.py must know that it did not start again while it caught up or before its lines were read.
+  store_started=$(k -n "$LOGS" get pod log-store-0 -o json | jq -e '[.status.containerStatuses[].state.running.startedAt | fromdate] | max') || return 1
   id=$(in_client python3 /script/client.py pick --load "$w/load.jsonl" --stored "$w/stored.jsonl" --at "$at" --fault "$([ "$fault" = - ] && echo 0 || echo 1)") || return 1
   in_client python3 /script/client.py report --out "$w/report.json" --id "$id" --namespace "$SYS" >>"$LOG" 2>&1 || return 1
   k -n "$CNS" exec client -- tar -C "$w" -cf - . | tar -C "$d" -xf - || return 1
@@ -439,7 +439,7 @@ one_cell() {
   # The failures are read once more after the end: a counter that is still zero then says that no evaluation before it failed.
   while [ "$(date +%s)" -lt "$((${end%.*} + 20))" ]; do sleep 1; done
   local q until
-  for q in 'alerts=ALERTS{alertstate="firing"}' 'written=gpuaas_gateway_request_log_lines_total' 'newest=gpuaas_log_check_newest_line_timestamp_seconds' 'missing=gpuaas_log_check_lines_missing' \
+  for q in 'alerts=ALERTS{alertstate="firing"}' 'written=gpuaas_gateway_request_log_lines_total' 'newest=gpuaas_log_check_newest_line_timestamp_seconds' 'missing=gpuaas_log_check_lines_missing' 'silent=gpuaas_log_check_silent' \
     'evaluated=prometheus_rule_group_last_evaluation_timestamp_seconds{rule_group=~".*;gateway[.]logs"}' 'failed=prometheus_rule_evaluation_failures_total{rule_group=~".*;gateway[.]logs"}' 'checked=gpuaas_log_check_last_success_timestamp_seconds'; do
     until=$end
     [ "${q%%=*}" != failed ] || until=$((${end%.*} + 20))

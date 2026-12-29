@@ -180,7 +180,7 @@ A pause over two rotations still loses a file.
 No prediction, bound or rule of refutation is changed.
 The whole study of 24 cells has to be run again for a verdict on the changed system.
 
-Two reviews after that, on 2026-12-29 and before the second registered run, changed nine more things.
+Three reviews after that, on 2026-12-29 and before the second registered run, changed twelve more things.
 
 | First written | What it could hide | Now |
 |---|---|---|
@@ -191,8 +191,11 @@ Two reviews after that, on 2026-12-29 and before the second registered run, chan
 | Nothing said how old the log check's last answer was | Numbers from before the end could be judged as the last ones | The check had an answer in the last 60 s |
 | The store could hold more old lines than in the end | It had lost some of them, and the catch-up time says nothing then | That is no result |
 | The number of missing lines and the time of the last check were read apart | A new time could stand beside an old number | Both are of one scrape |
-| The check had only to be later than the catch-up | It leaves out the last 30 s, so it could have missed the recovered lines | It is at least 30 s later |
-| Equal counts of old lines were the catch-up even if the store had started again | One line could be gone and another still on its way | A store that starts again after its first answer is no result |
+| The check had only to be later than the catch-up | It judges nothing from its last 60 s, so it could have missed the recovered lines | Its question was asked at least 60 s later |
+| Equal counts of old lines were the catch-up even if the store had started again | One line could be gone and another still on its way | A store that starts again after its first answer is no result, up to the reading of its lines |
+| The catch-up was the start of the first question whose answer held all old lines | The answer can hold what came while it was on its way, and lines can still come after it | It is the end of the first answer after which no later one lacks an old line |
+| The log check showed when its answer had come | A slow answer looked as if it covered the lines that came meanwhile | It shows when the question was asked |
+| Nothing said whether the gauge behind GatewayLogSilent had been read | An alert without its series is as quiet as one with no reason to fire | It is read for the whole cell, as the others are |
 
-The third one is a change to the product.
-It was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.
+The third one and the one before the last are changes to the product.
+The third was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.

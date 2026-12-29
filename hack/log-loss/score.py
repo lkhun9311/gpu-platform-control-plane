@@ -35,8 +35,8 @@ SCRAPE_GAP_S, FOUND_S = 31, 60
 EVAL_GAP_S = 46
 # The age at which the alert about the check itself begins to count.
 CHECKED_S = 60
-# The check leaves out the lines of its last half minute, so it can judge a recovery only this long after it; settle in internal/incident/lines.go.
-SETTLE_S = 30
+# The check judges nothing younger than this, so it can judge a recovery only this long after it; settle and quiet in internal/incident/lines.go.
+SETTLE_S = 30 + 3 * MARK_S
 # How long every cell is under load.
 LOAD_S = BEFORE_S + FAULT_S + AFTER_S
 
@@ -199,8 +199,12 @@ def catch_up(meta, lines, watch):
         held, final = sum(w["old"].values()), sum(t < w["cutoff"] for t in times.values())
         if held > final:
             raise NoResult("the store held lines that it no longer has in the end")
-        if held == final and caught is None:
-            caught = round(w["t"] - meta["restored"], 1)
+        # The answer can hold what came until it was complete, so its end and not its start is when the store held that much.
+        # A later question that finds lines still on their way takes the first match back.
+        if held < final:
+            caught = None
+        elif caught is None:
+            caught = round(w["until"] - meta["restored"], 1)
     if caught is None:
         raise NoResult("the store never caught up with what it held in the end")
     return caught
@@ -216,12 +220,12 @@ def told(d, meta, cell):
             raise NoResult(f"Prometheus did not answer about {name}")
         series[name] = answer["data"]["result"]
     # An alert that nobody could evaluate is not one that stayed quiet.
-    mine = {name: [s for s in series[name] if s["metric"].get("pod") == pod] for name in ("written", "newest", "missing")}
+    mine = {name: [s for s in series[name] if s["metric"].get("pod") == pod] for name in ("written", "newest", "missing", "silent")}
     if not all(mine.values()):
         raise NoResult("Prometheus has no series of this gateway, so its silence says nothing")
     # Its own series end with the gateway: with its node, or when the healthy cell stops it in good order after the load.
     gone = meta["fault"] if cell["fault"] == "node" else meta["begin"] + LOAD_S if meta["cell"] == "healthy" else meta["end"]
-    for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"])):
+    for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"]), ("silent", meta["end"])):
         at = sorted(v[0] for s in mine[name] for v in s["values"])
         seen = [meta["begin"] + FOUND_S - SCRAPE_GAP_S, *(t for t in at if t <= until), until]
         if name == "written" and until < meta["begin"] + FOUND_S:
