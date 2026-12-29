@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,9 +95,10 @@ func (c racingClient) Update(ctx context.Context, obj client.Object, opts ...cli
 	return c.Client.Update(ctx, obj, opts...)
 }
 
-// It needs a real API server, because the claim is about what one update guarded by a resourceVersion does.
-// So it fails without envtest's binaries and does not skip: a skip reads as a pass.
-func TestDriverOnAnAPIServer(t *testing.T) {
+// apiServer starts a real API server with the CRDs.
+// It fails without envtest's binaries and does not skip: a skip reads as a pass.
+func apiServer(t *testing.T) (context.Context, client.Client) {
+	t.Helper()
 	assets := os.Getenv("KUBEBUILDER_ASSETS")
 	if assets == "" {
 		assets = filepath.Join("..", "..", "bin", "k8s", "1.36.2-linux-amd64")
@@ -110,7 +112,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	t.Cleanup(func() { _ = env.Stop() })
 	scheme := runtime.NewScheme()
 	if err := platformv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -120,15 +122,22 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
+	return ctx, cl
+}
 
-	deployment := func(name, uri string) *platformv1.InferenceDeployment {
-		d := &platformv1.InferenceDeployment{Spec: platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: "m", StorageURI: uri},
-			Image: "registry.example/engine:1", GPUCount: 1, Replicas: 2}}
-		d.Namespace, d.Name = "default", name
-		return d
-	}
-	for _, d := range []*platformv1.InferenceDeployment{deployment("m", "s3://models/m/1"), deployment("m-canary", "s3://models/m/2")} {
+// deployment is a deployment of the model in the default namespace that its owner handed to the release API.
+func deployment(model, name, uri string) *platformv1.InferenceDeployment {
+	d := &platformv1.InferenceDeployment{Spec: platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: model, StorageURI: uri},
+		Image: "registry.example/engine:1", GPUCount: 1, Replicas: 2}}
+	d.Namespace, d.Name, d.Labels = "default", name, map[string]string{OwnerLabel: OwnerValue}
+	return d
+}
+
+// It needs a real API server, because the claim is about what one update guarded by a resourceVersion does.
+func TestDriverOnAnAPIServer(t *testing.T) {
+	ctx, cl := apiServer(t)
+	for _, d := range []*platformv1.InferenceDeployment{deployment("m", "m", "s3://models/m/1"), deployment("m", "m-canary", "s3://models/m/2")} {
 		if err := cl.Create(ctx, d); err != nil {
 			t.Fatalf("create %s: %v", d.Name, err)
 		}
@@ -319,4 +328,176 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatalf("after the rollback: weight %q, affected %d, record %+v", obj.Annotations[WeightAnnotation], s.Affected(), s)
 	}
 	step(ActionWait)
+}
+
+// What starts, stops and ends a release, on a real API server.
+func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
+	ctx, cl := apiServer(t)
+	now := t0
+	clock := func() time.Time { return now }
+	ev := &fakeEvidence{gateways: []string{"gw-a@1"}}
+	prover := &fakeProver{now: clock, artifact: map[string]string{}, answering: map[string]int{}, asked: map[string]int{}}
+	dr := &Driver{Client: cl, Evidence: ev, Budget: &fakeBudget{state: BudgetOK}, Prover: prover, Now: clock}
+	plan := Plan{Steps: []Step{{10, time.Minute}, {100, time.Minute}}, MinSamples: 20, MaxErrorPermille: 50, Grace: 30 * time.Second, ProofMaxAge: time.Minute}
+	key := func(name string) types.NamespacedName { return types.NamespacedName{Namespace: "default", Name: name} }
+	create := func(model, name string, edit func(*platformv1.InferenceDeployment)) *platformv1.InferenceDeployment {
+		t.Helper()
+		d := deployment(model, name, "s3://models/"+name)
+		if edit != nil {
+			edit(d)
+		}
+		if err := cl.Create(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		prover.artifact[name], prover.answering[name] = "rev-"+name, 2
+		return d
+	}
+	begin := func(candidate, stable, release string) error {
+		_, err := dr.Begin(ctx, key(candidate), stable, release, plan, "rev-"+candidate, "")
+		return err
+	}
+	refused := func(what string, err error, words string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), words) {
+			t.Fatalf("%s: want a refusal that says %q, got %v", what, words, err)
+		}
+	}
+	state := func(name string) (*platformv1.InferenceDeployment, State) {
+		t.Helper()
+		var d platformv1.InferenceDeployment
+		if err := cl.Get(ctx, key(name), &d); err != nil {
+			t.Fatal(err)
+		}
+		s, _, err := ReadState(&d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &d, s
+	}
+
+	// The API server stamps creation to the second, so the names decide the order of two objects made in one.
+	create("a", "a-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	create("a", "a-2", nil)
+
+	// A release moves traffic from the older deployment to the younger, so of two that name each other only one can begin.
+	refused("the older deployment as the candidate", begin("a-1", "a-2", "r1"), "is not older than")
+	// Neither object may be one whose weight anybody could write.
+	for _, name := range []string{"a-1", "a-2"} {
+		d, _ := state(name)
+		delete(d.Labels, OwnerLabel)
+		if err := cl.Update(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		refused("with "+name+" not handed over", begin("a-2", "a-1", "r1"), OwnerLabel)
+		d.Labels = map[string]string{OwnerLabel: OwnerValue}
+		if err := cl.Update(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := begin("a-2", "a-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	// With no artifact named for the old revision, it is what its replicas answered with at the start.
+	if _, s := state("a-2"); s.StableArtifact != "rev-a-1" || s.CandidateArtifact != "rev-a-2" || s.StableReplicas != 2 {
+		t.Fatalf("the record began as %+v", s)
+	}
+
+	// Two releases of one model at once: the second is refused, whichever objects it names.
+	refused("the same pair again", begin("a-2", "a-1", "r2"), "already carries a release record")
+	refused("the pair the other way round", begin("a-1", "a-2", "r2"), "already carries a release record")
+	create("a", "a-3", nil)
+	refused("a second candidate beside the old revision", begin("a-3", "a-1", "r2"), "other backends serve the model")
+	refused("a second candidate beside the first", begin("a-3", "a-2", "r2"), "already carries a release record")
+	if d, _ := state("a-3"); len(d.Annotations) != 0 {
+		t.Fatalf("a refused start wrote %v", d.Annotations)
+	}
+	if err := cl.Delete(ctx, deployment("a", "a-3", "")); err != nil {
+		t.Fatal(err)
+	}
+	// Another model in the namespace is nobody's third backend.
+	create("b", "b-1", nil)
+
+	// A person aborts while the old revision cannot be proven: the weight stays, and the rollback is owed.
+	prover.answering["a-1"] = 1
+	d, err := dr.Abort(ctx, key("a-2"))
+	if err != nil || d.Action != ActionFreeze || d.Reason != ReasonUnproven {
+		t.Fatalf("Abort with the old revision unproven = %s (%s), %v", d.Action, d.Reason, err)
+	}
+	obj, s := state("a-2")
+	digest := ArtifactDigest(&obj.Spec)
+	if obj.Annotations[WeightAnnotation] != "10/"+digest+"/r1.1" || s.Phase != PhaseFrozen || !s.RollbackDue || s.Cause != ReasonAborted {
+		t.Fatalf("after the abort: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
+	}
+	// The loop, started again or not, pays it once the old revision answers from all it had.
+	prover.answering["a-1"] = 2
+	now = now.Add(5 * time.Second)
+	if d, err := dr.Step(ctx, key("a-2")); err != nil || d.Action != ActionRollBack || d.Reason != ReasonAborted {
+		t.Fatalf("the owed rollback = %s (%s), %v", d.Action, d.Reason, err)
+	}
+	if obj, s = state("a-2"); obj.Annotations[WeightAnnotation] != "0/"+digest+"/r1.2" || s.Phase != PhaseRolledBack || s.Cause != ReasonAborted {
+		t.Fatalf("after the rollback: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
+	}
+	// A release that is over is not aborted again, and one that was rolled back is not closed.
+	if d, err := dr.Abort(ctx, key("a-2")); err != nil || d.Action != ActionWait {
+		t.Fatalf("Abort after the rollback = %s, %v", d.Action, err)
+	}
+	refused("closing a release that was rolled back", dr.Close(ctx, key("a-2")), "no release that completed")
+
+	// An abort with the old revision proven rolls back at once.
+	create("c", "c-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	create("c", "c-2", nil)
+	if err := begin("c-2", "c-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := dr.Abort(ctx, key("c-2")); err != nil || d.Action != ActionRollBack || d.Next.Weight() != 0 {
+		t.Fatalf("Abort = %s, %v", d.Action, err)
+	}
+
+	// A release that completed is closed only when its candidate is the model's one deployment.
+	create("d", "d-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	cand := create("d", "d-2", nil)
+	if err := begin("d-2", "d-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	refused("closing a release that is running", dr.Close(ctx, key("d-2")), "no release that completed")
+	uid := string(cand.UID)
+	good := func(epoch string) Evidence {
+		return Evidence{Epoch: epoch, Backend: uid, Started: 100, OK: 100, Left: true, CoveredSince: t0.Add(-time.Hour)}
+	}
+	for _, want := range []Action{ActionCloseEpoch, ActionAdvance, ActionCloseEpoch, ActionComplete} {
+		now = now.Add(time.Minute)
+		_, s := state("d-2")
+		ev.rows = []Evidence{good(s.Epoch(s.Seq - 1)), good(s.Epoch(s.Seq))}
+		if d, err := dr.Step(ctx, key("d-2")); err != nil || d.Action != want {
+			t.Fatalf("Step = %s (%s), %v; want %s", d.Action, d.Reason, err, want)
+		}
+	}
+	// A completed release is not aborted: its rollback is a release of its own.
+	if d, err := dr.Abort(ctx, key("d-2")); err != nil || d.Action != ActionWait {
+		t.Fatalf("Abort after completion = %s, %v", d.Action, err)
+	}
+	refused("closing with the old revision still there", dr.Close(ctx, key("d-2")), "other deployments serve the model")
+	// The candidate cannot be the old revision of the next release while it carries this one.
+	create("d", "d-3", nil)
+	refused("the next release before the close", begin("d-3", "d-2", "r2"), "already carries a release record")
+	for _, name := range []string{"d-1", "d-3"} {
+		if err := cl.Delete(ctx, deployment("d", name, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := dr.Close(ctx, key("d-2")); err != nil {
+		t.Fatal(err)
+	}
+	if obj, _ := state("d-2"); obj.Annotations[WeightAnnotation] != "" || obj.Annotations[RecordAnnotation] != "" {
+		t.Fatalf("after the close the candidate carries %v", obj.Annotations)
+	}
+	// And then it can.
+	time.Sleep(1100 * time.Millisecond)
+	create("d", "d-4", nil)
+	if err := begin("d-4", "d-2", "r2"); err != nil {
+		t.Fatalf("the next release after the close: %v", err)
+	}
 }

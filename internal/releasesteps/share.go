@@ -35,6 +35,10 @@ const (
 	WeightAnnotation = "platform.lkhun9311.github.io/traffic-weight"
 	// RecordAnnotation carries the State as JSON.
 	RecordAnnotation = "platform.lkhun9311.github.io/release-steps"
+	// OwnerLabel with OwnerValue marks an object whose release fields the admission policy holds for the release identity.
+	// A release runs only on such objects, because on any other the weight and the record could be written by whoever may edit it.
+	OwnerLabel = "platform.lkhun9311.github.io/release-owner"
+	OwnerValue = "control-api"
 )
 
 // epochName is what State.Epoch writes: a release id, a dot and a sequence number.

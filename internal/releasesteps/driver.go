@@ -149,15 +149,26 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	if err := dr.Client.Get(ctx, candidate, &cand); err != nil {
 		return State{}, err
 	}
-	if _, has := cand.Annotations[RecordAnnotation]; has {
-		return State{}, fmt.Errorf("%s already carries a release record", candidate)
-	}
 	if err := dr.Client.Get(ctx, types.NamespacedName{Namespace: candidate.Namespace, Name: stableName}, &stable); err != nil {
 		return State{}, err
 	}
-	// A weight left on the old revision by an earlier release would take its percent first and leave the candidate less than its own.
-	if _, weighted := stable.Annotations[WeightAnnotation]; weighted {
-		return State{}, fmt.Errorf("%s still carries a traffic weight of an earlier release", stable.Name)
+	for _, d := range []*platformv1.InferenceDeployment{&cand, &stable} {
+		// A record is a release that began on the object, running or over, and a weight was given by one.
+		// On the candidate either would be replaced, and on the old revision a weight would take its percent before the candidate's.
+		if _, has := d.Annotations[RecordAnnotation]; has {
+			return State{}, fmt.Errorf("%s already carries a release record", d.Name)
+		}
+		if _, weighted := d.Annotations[WeightAnnotation]; weighted {
+			return State{}, fmt.Errorf("%s still carries a traffic weight of an earlier release", d.Name)
+		}
+		if d.Labels[OwnerLabel] != OwnerValue {
+			return State{}, fmt.Errorf("%s does not carry the label %s=%s, so its weight would not be held for the release identity", d.Name, OwnerLabel, OwnerValue)
+		}
+	}
+	// The candidate is the younger of the two.
+	// Of two releases that name each other's object as the old revision at most one meets this, so they cannot both begin.
+	if !Older(&stable, &cand) {
+		return State{}, fmt.Errorf("%s is not older than %s, and a release moves traffic from the older deployment to the younger", stable.Name, cand.Name)
 	}
 	if stable.Spec.Model.Name != cand.Spec.Model.Name {
 		return State{}, fmt.Errorf("%s serves %q and %s serves %q", cand.Name, cand.Spec.Model.Name, stable.Name, stable.Spec.Model.Name)
@@ -175,6 +186,10 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 		return State{}, fmt.Errorf("ask the old revision what it serves: %w", err)
 	}
 	now := dr.Now()
+	// With no artifact named, the old revision is whatever every one of its replicas answers with now.
+	if stableArtifact == "" && stableProof != nil {
+		stableArtifact = stableProof.Artifact
+	}
 	if !stableProof.holds(IdentityOf(&stable), stableArtifact, 1, now, plan.ProofMaxAge) {
 		return State{}, errors.New("no proof that every replica of the old revision answers with its artifact, so nothing could be rolled back to")
 	}
@@ -195,11 +210,62 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	return s, dr.write(ctx, &cand, s)
 }
 
+// Older reports whether a was created before b, by the order the gateway gives a model's deployments.
+func Older(a, b *platformv1.InferenceDeployment) bool {
+	if a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return a.Name < b.Name
+	}
+	return a.CreationTimestamp.Before(&b.CreationTimestamp)
+}
+
+// Abort takes the candidate's traffic away because a person asked, by the one way a weight goes down.
+//
+// The old revision is asked first, as for a failure.
+// When it cannot be proven the release freezes with the rollback owed, and Step rolls back once the proof holds.
+// A release that is over, or that owes a rollback already, is not changed.
+func (dr *Driver) Abort(ctx context.Context, candidate types.NamespacedName) (Decision, error) {
+	return dr.step(ctx, candidate, true)
+}
+
+// Close takes the weight and the record off a candidate whose release completed, so that it can be the old revision of the next.
+//
+// It needs the candidate to be the model's only deployment.
+// Without its weight the oldest deployment is the first choice again, and an old revision still there would take the traffic back unjudged.
+func (dr *Driver) Close(ctx context.Context, candidate types.NamespacedName) error {
+	var cand platformv1.InferenceDeployment
+	if err := dr.Client.Get(ctx, candidate, &cand); err != nil {
+		return err
+	}
+	s, has, err := ReadState(&cand)
+	if err != nil {
+		return err
+	}
+	if !has || s.Phase != PhaseCompleted {
+		return fmt.Errorf("%s carries no release that completed", candidate)
+	}
+	// Under the candidate's own name as the second to leave out, so every other deployment of the model is counted.
+	n, err := dr.others(ctx, &cand, cand.Name)
+	if err != nil {
+		return err
+	}
+	if n != 0 {
+		return fmt.Errorf("%d other deployments serve the model, and the oldest of them would be the first choice again", n)
+	}
+	out := cand.DeepCopy()
+	delete(out.Annotations, RecordAnnotation)
+	delete(out.Annotations, WeightAnnotation)
+	return dr.Client.Update(ctx, out)
+}
+
 // Step reads the record, decides once and writes what was decided.
 //
 // An error is a record that could not be read or written, and then nothing changed.
 // A source that fails is not an error: its part of the inputs is missing, which the decision counts as no evidence, an unknown budget or no proof.
 func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Decision, error) {
+	return dr.step(ctx, candidate, false)
+}
+
+func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abort bool) (Decision, error) {
 	var cand platformv1.InferenceDeployment
 	if err := dr.Client.Get(ctx, candidate, &cand); err != nil {
 		return Decision{}, err
@@ -214,7 +280,7 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 		return Decision{Action: ActionWait, Next: s}, fmt.Errorf("%w: found %q, the record says %q", ErrForeignWeight,
 			cand.Annotations[WeightAnnotation], s.Share().String())
 	}
-	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown}
+	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown, Abort: abort}
 	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable.Name); err != nil {
 		return Decision{Action: ActionWait, Next: s}, err
 	}

@@ -113,6 +113,8 @@ const (
 	ReasonSettling          = "settling"
 	ReasonClockBehind       = "clock-behind-record"
 	ReasonOver              = "over"
+	// ReasonAborted is the cause of a rollback a person asked for.
+	ReasonAborted = "aborted"
 	// ReasonSeen marks a reading that was put on record beside another cohort's failure.
 	ReasonSeen = "seen-at-failure"
 )
@@ -250,6 +252,8 @@ type Inputs struct {
 	OtherBackends int
 	// Gateways names every gateway process the evidence was read from.
 	Gateways []string
+	// Abort says a person asked for the candidate's traffic to be taken away.
+	Abort bool
 }
 
 // Action is what a decision writes.
@@ -418,7 +422,8 @@ func (s State) rollBackOrFreeze(in Inputs, cause string, v Verdict) Decision {
 		s.Phase, s.Seq, s.Since, s.Reason, s.RollbackDue, s.Cause = PhaseRolledBack, s.Seq+1, in.Now, cause, false, cause
 		return Decision{Action: ActionRollBack, Verdict: v, Reason: cause, Next: s}
 	}
-	if s.Phase == PhaseFrozen {
+	// A rollback that is owed already is on record, and one that a person asks for in a freeze is put there.
+	if s.Phase == PhaseFrozen && s.RollbackDue {
 		return Decision{Action: ActionWait, Reason: ReasonUnproven, Next: s}
 	}
 	s.Phase, s.Since, s.Reason, s.RollbackDue, s.Cause = PhaseFrozen, in.Now, ReasonUnproven, true, cause
@@ -456,6 +461,12 @@ func (s State) goOn(in Inputs, v Verdict) Decision {
 	return Decision{Action: ActionAdvance, Verdict: v, Next: s}
 }
 
+// Over reports whether nothing but a person's abort or close changes the release any more.
+// A freeze that owes a rollback is not over, because the rollback is paid once the old revision is proven.
+func (s State) Over() bool {
+	return s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)
+}
+
 // Decide is the one rule of what a release does next.
 //
 // It reads the record and the inputs and nothing else, so the same call after a restart gives the same answer.
@@ -464,10 +475,17 @@ func Decide(s State, in Inputs) Decision {
 	switch s.Phase {
 	case PhaseObserving, PhaseSettling, PhaseHeld:
 	case PhaseFrozen:
-		if !s.RollbackDue || in.Now.Before(s.Since) {
+		if in.Now.Before(s.Since) {
 			return Decision{Action: ActionWait, Reason: ReasonOver, Next: s}
 		}
-		return s.rollBackOrFreeze(in, s.Cause, VerdictNone)
+		if s.RollbackDue {
+			return s.rollBackOrFreeze(in, s.Cause, VerdictNone)
+		}
+		// A freeze for want of evidence waits for a person, and an abort is that person.
+		if in.Abort {
+			return s.rollBackOrFreeze(in, ReasonAborted, VerdictNone)
+		}
+		return Decision{Action: ActionWait, Reason: ReasonOver, Next: s}
 	default:
 		return Decision{Action: ActionWait, Reason: ReasonOver, Next: s}
 	}
@@ -483,6 +501,11 @@ func Decide(s State, in Inputs) Decision {
 			}
 		}
 		return s.record(VerdictFail, cause, e, in.Now).rollBackOrFreeze(in, cause, VerdictFail)
+	}
+	// An abort takes the same way down as a failure, so the old revision has to be proven for it as well.
+	// A failure found in the same look is named first, because it is what the record should say happened.
+	if in.Abort {
+		return s.rollBackOrFreeze(in, ReasonAborted, VerdictNone)
 	}
 	switch s.Phase {
 	case PhaseObserving:

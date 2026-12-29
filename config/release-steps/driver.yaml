@@ -1,0 +1,114 @@
+# The driver of releases in weighted steps (docs/superpowers/specs/2026-12-29-weighted-release-steps-design.md).
+#
+# It runs as the release API's ServiceAccount, because the weight and the record it writes are held for that identity by config/policy/release-owned-fields.yaml.
+# A ServiceAccount of its own would have to be named in that policy's binding, and would then be a second identity that may write what a deployment serves.
+# So the rights below are added to the one identity, and each is one the driver uses: internal/releasedriver/rbac_envtest_test.go takes each verb away in turn and sees the driver stop.
+#
+# The namespaces are the ones services/control-api/deploy and config/default use; a cluster that runs either elsewhere changes them here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: release-steps-driver
+rules:
+  # get reads the candidate and the old revision, list finds the releases and counts a model's other deployments, and update writes the weight with its record.
+  # There is no watch, because the driver keeps no cache, and no patch, create or delete, because it changes nothing but those two annotations.
+  # Cluster-wide, because a release runs in whichever namespace its tenant has.
+  - apiGroups: ["platform.lkhun9311.github.io"]
+    resources: ["inferencedeployments"]
+    verbs: ["get", "list", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: release-steps-driver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: release-steps-driver
+subjects:
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
+# Which gateway replicas run, so that each one's counts are read.
+# In the gateway's namespace only, and list only: the driver reads a Pod's name, address and container state, and never one Pod by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: release-steps-gateway-replicas
+  namespace: gpu-platform-control-plane-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: release-steps-gateway-replicas
+  namespace: gpu-platform-control-plane-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: release-steps-gateway-replicas
+subjects:
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-steps
+  namespace: control-api
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: release-steps
+spec:
+  # One is enough and two are safe: every write carries the resourceVersion it read, so of two drivers that decide on one record one is refused.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: release-steps
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-platform-control-plane
+        app.kubernetes.io/component: release-steps
+    spec:
+      serviceAccountName: control-api
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: release-steps
+          image: platformctl:latest
+          command: ["/platformctl", "release-steps", "run"]
+          args:
+            - -gateway-url=http://gateway.gpu-platform-control-plane-system.svc:8080
+            - -gateway-namespace=gpu-platform-control-plane-system
+            - -tenant-keys=/var/run/release-steps/tenant-keys
+            - -budget-file=/var/run/release-steps/budget/state
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: tenant-keys, mountPath: /var/run/release-steps/tenant-keys, readOnly: true}
+            - {name: budget, mountPath: /var/run/release-steps/budget, readOnly: true}
+      volumes:
+        # One key per tenant namespace, mounted and not read through the API, so the driver holds no right on Secrets.
+        - name: tenant-keys
+          secret:
+            secretName: release-steps-tenant-keys
+        # The budget's state as its calculator writes it: ok, spent or unknown.
+        # Without the ConfigMap the state is unknown, which holds every release at its weight.
+        - name: budget
+          configMap:
+            name: release-steps-budget
+            optional: true

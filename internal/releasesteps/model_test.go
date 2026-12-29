@@ -86,7 +86,8 @@ func witnessCandidate(s State, in Inputs) bool {
 
 // oracle is the decision as a flat list of questions.
 func oracle(s State, in Inputs) Action {
-	over := s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)
+	// A freeze for want of evidence waits for a person, and an abort is one.
+	over := s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue && !in.Abort)
 	if over || in.Now.Before(s.Since) {
 		return ActionWait
 	}
@@ -97,11 +98,17 @@ func oracle(s State, in Inputs) Action {
 	switch {
 	case s.Phase == PhaseFrozen && witnessProof(s, in):
 		return ActionRollBack
+	case s.Phase == PhaseFrozen && !s.RollbackDue:
+		return ActionFreeze
 	case s.Phase == PhaseFrozen:
 		return ActionWait
 	case witnessFail(s, in) && witnessProof(s, in):
 		return ActionRollBack
 	case witnessFail(s, in):
+		return ActionFreeze
+	case in.Abort && witnessProof(s, in):
+		return ActionRollBack
+	case in.Abort:
 		return ActionFreeze
 	case s.Phase == PhaseObserving && unwitnessed(s, in):
 		return ActionWitness
@@ -330,6 +337,8 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 					in.CandidateProof.Target = s.Stable
 				}
 			}
+			// A person aborts now and then, in any phase.
+			in.Abort = r.IntN(60) == 0
 			// The gateways are replaced now and then, so a new process shows up in the middle of a step.
 			if r.IntN(3) > 0 {
 				in.Gateways = []string{"gw-a@1", "gw-b@" + string(rune('1'+len(s.Verdicts)%3+r.IntN(2)))}
@@ -406,15 +415,21 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 				if n.Phase != PhaseRolledBack || n.Weight() != 0 || !witnessProof(s, in) {
 					fail("the weight went down without a proof of the old revision")
 				}
-				if !s.RollbackDue && !witnessFail(s, in) {
-					fail("rolled back with no failure")
+				if !s.RollbackDue && !witnessFail(s, in) && !in.Abort {
+					fail("rolled back with no failure and no abort")
 				}
 			}
 			if d.Verdict == VerdictNotEnough && (n.Weight() != s.Weight() || n.Phase != PhaseFrozen || n.RollbackDue) {
 				fail("not enough evidence did more than freeze")
 			}
-			if (s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)) && d.Action != ActionWait {
+			if (s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue && !in.Abort)) && d.Action != ActionWait {
 				fail("a release that was over moved")
+			}
+			// An abort never raises a weight, and without a failure beside it the record names it as the cause.
+			if in.Abort && d.Action != ActionWait && s.Phase != PhaseRolledBack && s.Phase != PhaseCompleted && !s.RollbackDue {
+				if n.Weight() > s.Weight() || (n.Phase != PhaseRolledBack && !n.RollbackDue) || (!witnessFail(s, in) && n.Cause != ReasonAborted) {
+					fail("an abort did something else than roll back or owe a rollback")
+				}
 			}
 			// Whatever Decide writes is a record the driver reads back after a restart.
 			if !n.coherent() {
@@ -439,7 +454,7 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 		ends[string(s.Phase)+" "+s.Reason]++
 	}
 	// A check that never reached an end would pass on anything.
-	for _, want := range []string{"completed ", "rolled-back " + ReasonErrorRate, "rolled-back " + ReasonCandidateChanged, "frozen " + ReasonNotEnough,
+	for _, want := range []string{"completed ", "rolled-back " + ReasonErrorRate, "rolled-back " + ReasonCandidateChanged, "rolled-back " + ReasonAborted, "frozen " + ReasonNotEnough,
 		"freeze that owes a rollback", "rollback that was owed", "action " + string(ActionHold), "action " + string(ActionAdvance), "action " + string(ActionCloseEpoch), "action " + string(ActionWitness), "decision lost"} {
 		if ends[want] < 20 {
 			t.Errorf("only %d traces reached %q of %v", ends[want], want, ends)
