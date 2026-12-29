@@ -26,6 +26,10 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		bound = 200 * time.Millisecond
 		// margin is what the handler may take past the bound, for the scheduler of a loaded test machine.
 		margin = 1500 * time.Millisecond
+		// fillWait is what the response may take to fill the client's side on such a machine.
+		fillWait = 30 * time.Second
+		// smallBuffer is the least an HTTP/2 stream may be given to receive into, and it serves the sockets too.
+		smallBuffer = 64 << 10
 	)
 	streamChunk := []byte("data: {\"choices\":[{\"delta\":{\"content\":\"" + strings.Repeat("x", 32<<10) + "\"}}]}\n\n")
 	streamBody := `{"model":"` + testModel + `","messages":[{"role":"user","content":"hi"}],"stream":true}`
@@ -58,13 +62,16 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		returned chan struct{}
 		// waiting is when the write or flush to the client that is in progress began, and zero between them.
 		waiting atomic.Int64
+		// waited is set once a write or flush has ended after waiting as long as stalled asks for.
+		waited atomic.Bool
 	}
-	// stalled reports that one write to the client has been waiting for a while, so the client's side is full.
+	// stalled reports that one write to the client waits, or waited, for a while, so the client's side is full.
+	// A write the gateway ends at its idle bound waits only that long, and a loaded machine can poll too late to see it.
 	// The engine's own writes do not show that: it also pauses while a slow gateway works through what is buffered.
 	stalled := func(g *gateway) func() bool {
 		return func() bool {
 			at := g.waiting.Load()
-			return at != 0 && time.Since(time.Unix(0, at)) > 100*time.Millisecond
+			return g.waited.Load() || at != 0 && time.Since(time.Unix(0, at)) > stallAfter
 		}
 	}
 	serve := func(s *Server, tlsH2 bool) *gateway {
@@ -72,8 +79,17 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		h := s.Handler()
 		g.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() { g.returned <- struct{}{} }()
-			h.ServeHTTP(&watchedWriter{ResponseWriter: w, waiting: &g.waiting}, r)
+			h.ServeHTTP(&watchedWriter{ResponseWriter: w, waiting: &g.waiting, waited: &g.waited}, r)
 		}))
+		// A small send buffer fills after a few chunks, where the kernel's own grows to megabytes that a race build on a
+		// shared runner did not write within the spec's wait.
+		g.srv.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+			if wrapped, ok := c.(*tls.Conn); ok {
+				c = wrapped.NetConn()
+			}
+			_ = c.(*net.TCPConn).SetWriteBuffer(smallBuffer)
+			return ctx
+		}
 		if tlsH2 {
 			g.srv.EnableHTTP2 = true
 			g.srv.StartTLS()
@@ -88,6 +104,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		conn, err := net.Dial("tcp", g.srv.Listener.Addr().String())
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(conn.Close)
+		Expect(conn.(*net.TCPConn).SetReadBuffer(smallBuffer)).To(Succeed())
 		var req bytes.Buffer
 		fmt.Fprintf(&req, "POST /v1/chat/completions HTTP/1.1\r\nHost: gw\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
 			testKey, len(body), body)
@@ -117,7 +134,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		g := serve(s, false)
 
 		conn := sendAndNeverRead(g, streamBody)
-		Eventually(stalled(g), 5*time.Second, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
 		Eventually(g.returned, bound+margin).Should(Receive(), "the request was still held past the idle bound")
 		Expect(lease.released.Load()).To(Equal(int32(1)), "the in-flight lease was not released")
 		tokens, streams := p.held(backend(e))
@@ -141,7 +158,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		g := serve(s, false)
 
 		sendAndNeverRead(g, streamBody)
-		Eventually(stalled(g), 5*time.Second, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
 		close(lease.lost)
 		Eventually(g.returned, margin).Should(Receive(), "the request was still held after its lease was lost")
 		Expect(lease.released.Load()).To(Equal(int32(1)))
@@ -156,7 +173,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		g := serve(s, false)
 
 		sendAndNeverRead(g, plainBody)
-		Eventually(stalled(g), 5*time.Second, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
 		Eventually(g.returned, bound+margin).Should(Receive(), "the request was still held past the idle bound")
 		Expect(lease.released.Load()).To(Equal(int32(1)))
 	})
@@ -259,6 +276,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		tr := client.Transport.(*http.Transport)
 		tr.TLSClientConfig.NextProtos = []string{"h2"}
 		tr.TLSClientConfig.MinVersion = tls.VersionTLS12
+		tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: smallBuffer}
 
 		post := func(body, key string) (*http.Response, bool) {
 			reused := false
@@ -275,7 +293,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		resp, _ := post(streamBody, testKey)
 		DeferCleanup(resp.Body.Close)
 		Expect(resp.ProtoMajor).To(Equal(2))
-		Eventually(stalled(g), 10*time.Second, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
 		Eventually(g.returned, bound+margin).Should(Receive(), "the request was still held past the idle bound")
 
 		// A request the gateway refuses needs no engine, and its answer shows the connection still serves.
@@ -324,23 +342,37 @@ func (d *deadlineWriter) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-// watchedWriter says since when a write or flush to the client has been waiting.
+// stallAfter is how long one write or flush waits before the client's side counts as full.
+const stallAfter = 100 * time.Millisecond
+
+// watchedWriter says since when a write or flush to the client has been waiting, and whether one waited for stallAfter.
 type watchedWriter struct {
 	http.ResponseWriter
 	waiting *atomic.Int64
+	waited  *atomic.Bool
+}
+
+// watch marks a write or flush as begun and returns what marks its end.
+func (w *watchedWriter) watch() func() {
+	began := time.Now()
+	w.waiting.Store(began.UnixNano())
+	return func() {
+		if time.Since(began) > stallAfter {
+			w.waited.Store(true)
+		}
+		w.waiting.Store(0)
+	}
 }
 
 func (w *watchedWriter) Write(b []byte) (int, error) {
-	w.waiting.Store(time.Now().UnixNano())
-	defer w.waiting.Store(0)
+	defer w.watch()()
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *watchedWriter) Flush() { _ = w.FlushError() }
 
 func (w *watchedWriter) FlushError() error {
-	w.waiting.Store(time.Now().UnixNano())
-	defer w.waiting.Store(0)
+	defer w.watch()()
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
