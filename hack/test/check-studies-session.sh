@@ -31,6 +31,8 @@ case "$tool $*" in
   "gh api --paginate "*) echo 0 ;;
   "docker login"*) cat >/dev/null ;;
   "aws ecr get-login-password"*) echo stub ;;
+  "aws ec2 describe-spot-price-history"*"--instance-types t3.large"*) [[ "${STUB_SPOT:-}" != none ]] || exit 1
+    echo "[[\"z1\",\"0.0163\"],[\"z2\",\"${STUB_SPOT:-0.0400}\"]]" ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
 esac
 EOF2
@@ -60,7 +62,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=kindstudies STUDIES_CONFIRM=2xt3.large TTL_MINUTES="$least" EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=kindstudies STUDIES_CONFIRM=2xt3.large-spot TTL_MINUTES="$least" EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -78,8 +80,11 @@ session() {
   fi
 }
 session "without the session's confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
-session "without the study's confirmation" "needs STUDIES_CONFIRM=2xt3.large" STUDIES_CONFIRM=
-session "with a yes that names no nodes" "needs STUDIES_CONFIRM=2xt3.large" STUDIES_CONFIRM=yes
+session "without the study's confirmation" "needs STUDIES_CONFIRM=2xt3.large-ondemand or -spot" STUDIES_CONFIRM=
+session "with a yes that names no nodes" "needs STUDIES_CONFIRM=2xt3.large-ondemand or -spot" STUDIES_CONFIRM=yes
+session "with a yes that does not say how they are bought" "needs STUDIES_CONFIRM=2xt3.large-ondemand or -spot" STUDIES_CONFIRM=2xt3.large
+session "with a Spot price above the On-Demand price in one zone" "over the ceiling" STUB_SPOT=0.1041
+session "with a Spot price that cannot be read" "could not read the t3.large Spot price" STUB_SPOT=none
 session "with a choice of studies" "reads no STUDIES; 1136 1132 1150 are not built" STUDIES=1136
 session "with a short TTL" "needs TTL_MINUTES of at least $least" TTL_MINUTES=$((least - 1))
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
@@ -98,10 +103,17 @@ session "with uncommitted changes" "the working tree has uncommitted changes"
 rm "$work/repo/dirty"
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"
-if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large' "$work/ex/run/session.log"; then
-  ok "the gates passed, and two t3.large are planned"
+if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT' "$work/ex/run/session.log"; then
+  ok "the gates passed, and two t3.large on Spot are planned"
 else
   bad "the control did not pass the gates: $(grep FATAL "$work/ex/run/session.log")"
+fi
+
+session "On-Demand with everything in order, and no Spot price asked for" "the images were not built or pushed" STUDIES_CONFIRM=2xt3.large-ondemand STUB_SPOT=none
+if grep -q -- '-var=cpu_capacity_type=ON_DEMAND' "$work/ex/run/session.log" && ! grep -q spot-price "$work/calls"; then
+  ok "and two On-Demand nodes are planned"
+else
+  bad "the On-Demand control did not plan On-Demand nodes: $(grep FATAL "$work/ex/run/session.log")"
 fi
 
 # --- 2. the images come from the commit, before the cluster -----------------------------------------------------------
@@ -417,7 +429,7 @@ if [[ -n "$sweep" && "$sweep" -lt "$census" ]]; then ok "the volumes are swept b
 
 # --- 4. a move of one replica, and a cell that ends at its limit ---------------------------------------------------------
 {
-  for f in until_true fact node_of moved_look other_node_ready only_the_volume_held up_cs reopen_node fault_move cell_kill note_volumes one_cell bounded_cell; do
+  for f in until_true fact node_of moved_look other_node_ready only_the_volume_held up_cs reopen_node fault_move cell_kill note_volumes note_nodes one_cell bounded_cell; do
     if [[ "$f" == fact ]]; then file=hack/billing-e2e-kind.sh; else file=hack/meter-replicas/cells.sh; fi
     awk -v f="$f() {" 'index($0, f) == 1 { on = 1 } on { print } on && ($0 == "}" || /}$/ && index($0, f) == 1) { exit }' "$file"
   done
@@ -547,6 +559,10 @@ if (cd "$work/m/cells/move-1" && sha256sum --quiet -c SHA256SUMS && grep -q ' ./
 else
   bad "a cell at its limit did not keep what it had: $(cat "$work/m/cells.tsv")"
 fi
+cells 'one_cell() { :; }; bounded_cell move-1'
+want "a cell keeps the nodes as they were before it and after it" \
+  "$cells $(jq -c '[.[] | [.name, .open]]' "$work/m/cells/move-1/nodes-open.json" "$work/m/cells/move-1/nodes-close.json" | paste -sd' ') $(grep -c nodes- "$work/m/cells/move-1/SHA256SUMS")" \
+  '0 [["n1",false],["n2",true]] [["n1",false],["n2",true]] 2'
 cells 'sort() { return 1; }; one_cell() { :; }; bounded_cell move-1'
 want "a cell whose files could not be sealed has not ended well" "$cells $(cut -f4 "$work/m/cells.tsv")" "1 unsealed"
 cells 'one_cell() { mkdir "$CD/SHA256SUMS"; }; bounded_cell move-1'

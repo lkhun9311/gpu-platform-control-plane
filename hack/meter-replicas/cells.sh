@@ -395,6 +395,13 @@ note_volumes() {
     log "could not read the volumes"
   fi
 }
+# note_nodes FILE: every node, whether it takes Pods, and since when it is Ready.
+# A Spot node can be taken away, and one that came or went while a cell ran is not what the cell asks about.
+note_nodes() {
+  k get nodes -o json 2>>"$LOG" | jq '[.items[] | {name: .metadata.name, uid: .metadata.uid, open: (.spec.unschedulable != true),
+    ready_since: ([.status.conditions[] | select(.type == "Ready" and .status == "True") | .lastTransitionTime][0])}] | sort_by(.name)' >"$1" 2>>"$LOG" ||
+    log "could not record the nodes in $1"
+}
 # bounded_cell NAME: the cell in a process group of its own, ended at its registered limit, and its files kept either way.
 bounded_cell() {
   local name=$1 rc=limit began sums
@@ -405,6 +412,7 @@ bounded_cell() {
     log "$name is not started: it may take $CELL_LIMIT s and $((DEADLINE - began)) s are left"
     return 1
   fi
+  [ "$TARGET" = kind ] || note_nodes "$OUT/nodes-open.json"
   # Job control gives the cell its own group, so what it leaves running can be ended without knowing what that is.
   set -m
   (one_cell "$name") &
@@ -426,7 +434,12 @@ bounded_cell() {
       >"$OUT/cells/$name/client-partial.jsonl" 2>>"$LOG" || log "could not keep the client's partial record of $name"
   fi
   reopen_node || log "could not open $(cat "$OUT/closed-node") again"
-  [ "$TARGET" = kind ] || note_volumes
+  if [ "$TARGET" != kind ]; then
+    note_volumes
+    # After the node of a move is open again, so both looks see the same nodes unless one was taken away.
+    mv "$OUT/nodes-open.json" "$OUT/cells/$name/" 2>>"$LOG"
+    note_nodes "$OUT/cells/$name/nodes-close.json"
+  fi
   # Sealed at once, so a later cell or a stop cannot change what this one left without it showing.
   # A cell without its whole seal has not ended well, or what it left could change unseen.
   if ! sums=$(set -o pipefail; cd "$OUT/cells/$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) ||
