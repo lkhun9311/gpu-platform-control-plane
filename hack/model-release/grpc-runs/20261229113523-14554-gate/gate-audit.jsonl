@@ -1,0 +1,3 @@
+{"actor" : "t-admin", "kind" : "CREATE", "effect" : "APPLIED", "code" : "OK", "operationId" : "20261229113523-14554-pass-create", "expectedGeneration" : 1}
+{"actor" : "t-admin", "kind" : "CREATE", "effect" : "APPLIED", "code" : "OK", "operationId" : "20261229113523-14554-fail-create", "expectedGeneration" : 2}
+{"actor" : "t-admin", "kind" : "ROLLBACK", "effect" : "APPLIED", "code" : "OK", "operationId" : "20261229113523-14554-fail-rollback", "expectedGeneration" : 3}
