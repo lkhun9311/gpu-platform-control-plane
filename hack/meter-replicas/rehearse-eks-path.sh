@@ -135,7 +135,7 @@ RESULT=FAIL
 STUDY_S=""
 # finish: the record's own verdict and its seal, on every way out, so a rehearsal that was cut is a record of a failure.
 finish() {
-  local sums
+  local sums why
   {
     echo "source=$SOURCE_ID"
     echo "commit=$HEAD_SHA"
@@ -158,6 +158,11 @@ finish() {
   # They go before the seal, so the seal is of the bytes that are committed; without them the record is not a pass.
   if ! redact_identifiers "$OUT" >"$OUT/redacted.txt" 2>&1; then
     echo "the record's identifiers could not be taken out; do not commit $OUT" >&2
+    sed -i 's/^result=.*/result=FAIL/' "$OUT/rehearsal.txt"
+  fi
+  # Packed after the identifiers are out and before the seal, so the seal is of the small form that is committed.
+  if ! why=$(studies_pack_cells "$OUT"); then
+    echo "the cells could not be packed ($why); do not commit $OUT" >&2
     sed -i 's/^result=.*/result=FAIL/' "$OUT/rehearsal.txt"
   fi
   if sums=$(set -o pipefail; cd "$OUT" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum); then

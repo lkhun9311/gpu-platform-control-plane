@@ -160,10 +160,27 @@ studies_seed_id() {
   sha256sum <<<"$lines" | cut -d' ' -f1
 }
 
+# studies_pack_cells DIR: every study's raw per-cell files under DIR become one cells.tar.xz beside its verdict.
+# A rehearsal's ten cells hold about 38 MB of ledgers and watches, which nobody opens and a public repository keeps for good.
+# The verdicts, the logs and the tables stay plain files, and the seal that is written afterwards covers the archive.
+# The directory goes only after the archive lists every file of it, so a pack that was cut loses nothing.
+studies_pack_cells() {
+  local run want got
+  for run in "$1"/studies/*/run; do
+    [[ -d "$run/cells" ]] || continue
+    want="$(cd "$run" && find cells -type f | LC_ALL=C sort)" || { echo "could not list the cells of $run"; return 1; }
+    tar -C "$run" -c cells | xz -6 >"$run/cells.tar.xz" || { echo "could not pack the cells of $run"; return 1; }
+    got="$(set -o pipefail; xz -dc "$run/cells.tar.xz" | tar -t | grep -v '/$' | LC_ALL=C sort)" || { echo "the archive of $run cannot be read back"; return 1; }
+    [[ "$want" == "$got" ]] || { echo "the archive of $run does not hold every file of its cells"; return 1; }
+    rm -rf "$run/cells" || { echo "could not remove the packed cells of $run"; return 1; }
+  done
+}
+
 # studies_rehearsed: the committed record of a rehearsal that passed for this source and from this handover, or why there is none.
 # The paid run of 2026-12-29 ended at an apply that no rehearsal had met, because none started from what Argo CD leaves.
 # What Argo CD leaves comes from other branches, so a record counts only while those still deploy what it started from.
 # A record counts only as it was sealed, so one that was edited to say PASS does not.
+# Every file that the seal names is read, the archive of the cells among them, so a record with a changed archive does not count either.
 studies_rehearsed() {
   local id seed rec dir seen="" stale=""
   id="$(studies_source_id)" || { echo "$id"; return 1; }

@@ -94,7 +94,10 @@ rehearsal() {
   rm -rf "$work/repo/results"
   mkdir -p "$dir"
   printf 'source=%s\nseed=%s\nresult=%s\n' "$id" "$seed" "$1" >"$dir/rehearsal.txt"
-  (cd "$dir" && sha256sum ./rehearsal.txt >SHA256SUMS)
+  # Its cells are packed as the rehearsal packs them, so the record that the gate reads here has the committed form.
+  mkdir -p "$dir/studies/1145/run/cells/steady" && echo row >"$dir/studies/1145/run/cells/steady/ledger.jsonl" && echo PASS >"$dir/studies/1145/run/verdict.txt"
+  studies_pack_cells "$dir" || { echo "FAIL: studies_pack_cells"; exit 1; }
+  (cd "$dir" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
   gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm rehearsal
 }
 rehearsal PASS
@@ -162,6 +165,20 @@ rehearsal FAIL
 sed -i 's/^result=FAIL$/result=PASS/' "$work/repo/$STUDIES_REHEARSALS/t/rehearsal.txt"
 gt -C "$work/repo" commit -qam "edited"
 rehearsed "a record that was edited after it was sealed"
+rehearsal PASS
+packed="$work/repo/$STUDIES_REHEARSALS/t/studies/1145/run"
+if [[ ! -e "$packed/cells" && "$(xz -dc "$packed/cells.tar.xz" | tar -t | grep -v '/$')" == cells/steady/ledger.jsonl && -f "$packed/verdict.txt" ]]; then
+  ok "a record's cells are one archive that holds every file of them, and its verdict stays a plain file"
+else
+  bad "the cells were not packed into one archive beside the verdict: $(ls "$packed")"
+fi
+# An archive that is not the sealed one: the cells behind a verdict could be anything.
+mkdir -p "$work/other/cells" && echo other >"$work/other/cells/ledger.jsonl" && tar -C "$work/other" -c cells | xz >"$packed/cells.tar.xz"
+gt -C "$work/repo" commit -qam "another archive"
+rehearsed "a record whose archive of cells was changed after it was sealed"
+rehearsal PASS
+gt -C "$work/repo" rm -q "$STUDIES_REHEARSALS/t/studies/1145/run/cells.tar.xz" && gt -C "$work/repo" commit -qm "no archive"
+rehearsed "a record whose archive of cells is gone"
 rehearsal PASS
 : >"$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS"
 gt -C "$work/repo" commit -qam "no seal"
