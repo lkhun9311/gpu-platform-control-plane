@@ -6,22 +6,27 @@
 # The engine is the CPU stub behind the platform's proxy (cmd/engineproxy).
 # The intruder is a Pod in a platform namespace with the gateway's label, so allow-gateway-to-engines lets it through and only the certificate can stop it.
 # Each check lands in summary.json as pass or fail beside the facts it was decided on:
-#   ready      the deployment reports engineTransport MTLS and the condition True, and the Pod's own port answers health
+#   ready      the deployment is Ready, reports engineTransport MTLS and has the condition True
 #   direct     the intruder is refused without a certificate, with another tenant's engine's certificate and in plain HTTP, on the Service and on the Pod's address, and the engine logs none of it
-#   open       the check before it can fail: the same intruder is served by a deployment without mutual TLS
+#   open       the check before it can fail: the same intruder is served by a deployment without mutual TLS, and the judgement of direct does not call that a refusal
 #   readers    a Pod with the operator's label reads the metrics on the proxy's port, and a completion sent there is not passed on
-#   gateway    the same request is served through the gateway
+#   gateway    the request the intruder sent, byte for byte, is served through the gateway
 #   unarmed    the check before it can fail: a gateway without its certificate answers 503 engine_tls_not_configured and the engine logs nothing
-#   renewal    both certificates are renewed while a response streams: the stream ends whole, and a later request is served with the two new certificates
+#   renewal    both certificates are renewed while a response streams: the stream ends whole, the same gateway Pod and proxy then shake hands with the two new certificates, and requests after that are served
+#   stale      the check before it can fail: the pair served before the renewal, and a pair with only one new certificate, are not the new pair
 #   cut        the check before it can fail: the same stream judged after its engine was killed is not whole
 #   off        the setting is turned off: the status goes to HTTP, the Certificate goes and the gateway still serves
 #
 # It costs nothing: no GPU, no cloud.
 # A stub engine says nothing about vLLM's or Triton's own behaviour behind the proxy, or about what the proxy costs in latency.
+# The proxy logs a pair of certificates when a handshake uses a new one, and not which request rode on it.
+# So renewal shows a handshake with the new pair and served requests after it, and does not tie one request to one handshake.
 #
 #   OUT=dir      where logs and objects go; it must be empty or absent
 #   KEEP=1       leaves the cluster up
 #   MEM_GB=12    refuses to start with less memory available
+#
+# The images are built from the working tree, so a run with uncommitted changes is not a run of its commit and never has the verdict pass.
 #
 # Exit 0 is every check passing, 1 a check that failed, 2 a setup failure.
 set -uo pipefail
@@ -41,6 +46,12 @@ CERT=chat-engine-tls
 LONG=600
 
 begin
+# Counted before anything is built.
+# The run's own output is left out when OUT lies inside the repository, because it is not what the images are built from.
+case $OUT/ in
+  "$PWD"/*) DIRTY=$(git status --porcelain -- . ":(exclude)${OUT#"$PWD"/}" | wc -l) ;;
+  *) DIRTY=$(git status --porcelain | wc -l) ;;
+esac
 log "== images, built from this commit"
 images
 image tlsstub ./cmd/benchharness benchharness '["/benchharness","stub-serve","--addr=:8090","--metrics","--tokens-from-request","--itl-ms=400","--stub-request-log=engine"]'
@@ -158,6 +169,8 @@ ip=$(engine_ip "$A" chat)
 # The caller verifies whom it reached, by name on the Pod's address too, because no certificate carries an address.
 # One CA issues every engine's certificate, so the other tenant's Secret holds the one that verifies this engine.
 engine_is=(--ca=/cert/ca.crt "--server-name=chat.$A.svc")
+# REFUSED_NONE is the judgement of a call without a certificate; open applies it to a call that was served.
+REFUSED_NONE='.status == 0 and (.error | contains("certificate required")) and .names == ["chat.'$A'.svc"]'
 n=0
 for at in "chat.$A.svc" "$ip"; do
   for how in none other plain; do
@@ -170,7 +183,7 @@ for at in "chat.$A.svc" "$ip"; do
     # A timeout is no refusal by the engine: a policy that dropped the packets would look the same.
     case $how in
       plain) want='.status == 400 and (.body | contains("HTTP request to an HTTPS server"))' ;;
-      none) want='.status == 0 and (.error | contains("certificate required")) and .names == ["chat.'$A'.svc"]' ;;
+      none) want=$REFUSED_NONE ;;
       other) want='.status == 0 and (.error | contains("bad certificate")) and .names == ["chat.'$A'.svc"]' ;;
     esac
     [ "$(jq "$want" <<<"${o:-null}")" = true ] || r=fail
@@ -184,6 +197,8 @@ check direct "$r" "$(jq -c --argjson l "$logged" '{asked: ., engineLogged: $l}' 
 r=pass
 o=$(probe "$AS_GATEWAY" open-1 "--url=http://plain.$A.svc:8090/v1/chat/completions") || r=fail
 [ "$(jq .status <<<"${o:-null}")" = 200 ] && [ "$(seen "$A" plain open-1)" = 1 ] || r=fail
+# The judgement that passed direct has to refuse a call that was served.
+[ "$(jq "$REFUSED_NONE" <<<"${o:-null}")" = false ] || r=fail
 check open "$r" "${o:-null}"
 
 r=pass
@@ -194,19 +209,23 @@ o=$(probe "$AS_OPERATOR" readers-2 "--url=http://$ip:18081/v1/chat/completions")
 check readers "$r" "$(jq -cn --argjson m "${m:-null}" --argjson o "${o:-null}" '{metrics: $m.status, completion: $o}')"
 
 log "== through the gateway"
-# ask ID TOKENS sends one streaming request through the gateway and prints what came back, with when it began and ended.
+# ask ID TOKENS [MODEL] [CONTENT] sends one streaming request through the gateway and prints what came back, with when it began and ended.
+# The body has the probe's own fields in the probe's order, so with CONTENT probe and two tokens it is the intruder's request byte for byte.
+# done is true only when [DONE] is the last line that was sent, and errorEvents counts error objects anywhere in the answer.
 ask() {
   # shellcheck disable=SC2016 # it expands in the Pod
   k -n "$EDGE" --request-timeout=0 exec client -- sh -c 'b=$(date +%s); out=$(curl -sN --max-time 400 -w "CODE%{http_code}" -H "X-Request-Id: $1" -H "Authorization: Bearer key-a" -H "Content-Type: application/json" \
-    -d "{\"model\":\"$4\",\"stream\":true,\"max_tokens\":$2,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}" "$3"); rc=$?
-    done=false; case "$out" in *"data: [DONE]"*) done=true ;; esac
-    echo "{\"began\":$b,\"ended\":$(date +%s),\"curl\":$rc,\"status\":${out##*CODE},\"done\":$done,\"tokens\":$(printf "%s" "$out" | grep -c "\"content\":\"[^\"]"),\"error\":\"$(printf "%s" "$out" | sed -n "s/.*\"error\":{\"code\":\"\([a-z_]*\)\".*/\1/p")\"}"' \
-    _ "$1" "$2" "http://gateway.$SYS.svc:8080/v1/chat/completions" "${3:-chat}" 2>>"$LOG"
+    -d "{\"model\":\"$4\",\"stream\":true,\"max_tokens\":$2,\"messages\":[{\"role\":\"user\",\"content\":\"$5\"}]}" "$3"); rc=$?
+    last=$(printf "%s" "${out%CODE*}" | tr -d "\r" | grep -v "^[[:space:]]*\$" | tail -n 1)
+    done=false; [ "$last" = "data: [DONE]" ] && done=true
+    echo "{\"began\":$b,\"ended\":$(date +%s),\"curl\":$rc,\"status\":${out##*CODE},\"done\":$done,\"tokens\":$(printf "%s" "$out" | grep -c "\"content\":\"[^\"]"),\"errorEvents\":$(printf "%s" "$out" | grep -c "\"error\":{"),\"error\":\"$(printf "%s" "$out" | sed -n "s/.*\"error\":{\"code\":\"\([a-z_]*\)\".*/\1/p")\"}"' \
+    _ "$1" "$2" "http://gateway.$SYS.svc:8080/v1/chat/completions" "${3:-chat}" "${4:-hello}" 2>>"$LOG"
 }
-whole() { [ "$(jq --argjson n "$2" '.status == 200 and .curl == 0 and .done and .tokens == $n' <<<"${1:-null}")" = true ]; }
+whole() { [ "$(jq --argjson n "$2" '.status == 200 and .curl == 0 and .done and .tokens == $n and .errorEvents == 0' <<<"${1:-null}")" = true ]; }
 r=pass
-o=$(ask gateway-1 4)
-whole "$o" 4 && [ "$(seen "$A" chat gateway-1)" = 1 ] || r=fail
+# The probe's own request: its content and its two tokens.
+o=$(ask gateway-1 2 chat probe)
+whole "$o" 2 && [ "$(seen "$A" chat gateway-1)" = 1 ] || r=fail
 check gateway "$r" "${o:-null}"
 
 gateway_from config/gateway
@@ -226,6 +245,11 @@ renew() {
 serial() { k -n "$1" get secret "$2" -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -serial | sed 's/^serial=//' | tr 'A-F' 'a-f' | sed 's/^0*//'; }
 # served prints the last pair of certificates the engine's proxy says it served with.
 served() { k -n "$A" logs -l "$CHAT_PODS" -c engine-proxy --tail=-1 2>>"$LOG" | sed -n "s/.*serving the gateway's certificate \([0-9a-f]*\) with the engine's \([0-9a-f]*\).*/\1 \2/p" | tail -1; }
+# gateway_pod prints the gateway's Pods that are not going away, each with its restart count.
+# A gateway that restarted would hold the new certificate without having reloaded it, so the renewal is judged on the same Pod.
+gateway_pod() { k -n "$SYS" get pods -l app.kubernetes.io/component=gateway -o json | jq -c '[.items[] | select(.metadata.deletionTimestamp == null) | {name: .metadata.name, restarts: ([.status.containerStatuses[]?.restartCount] | add)}]'; }
+# new_pair PAIR says whether the proxy's last served pair is the two renewed certificates.
+new_pair() { [ -n "$1" ] && [ "$1" = "$after" ]; }
 command -v openssl >/dev/null || die "missing tool openssl"
 run k -n "$SYS" get certificate gateway-engine-client || die "the gateway's Certificate"
 ENGINE_SECRET=$(engine_secret "$A")
@@ -233,6 +257,7 @@ ENGINE_SECRET=$(engine_secret "$A")
 before="$(serial "$SYS" gateway-engine-client-tls) $(serial "$A" "$ENGINE_SECRET")"
 ask warm-1 2 >/dev/null
 first=$(served)
+gatewayBefore=$(gateway_pod)
 ask renewal-long "$LONG" >"$OUT/results/long.json" &
 LONG_PID=$!
 for _ in $(seq 1 30); do [ "$(seen "$A" chat renewal-long)" = 1 ] && break; sleep 1; done
@@ -246,6 +271,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [ "$renewed" = true ] || die "cert-manager did not renew both certificates"
+renewedAt=$(date +%s)
 # The kubelet projects the new files into both Pods when it next looks, which is what takes the time here.
 later=null
 seenPair=
@@ -253,23 +279,45 @@ for i in $(seq 1 60); do
   later=$(ask "renewal-later-$i" 2)
   seenPair=$(served)
   whole "$later" 2 || break
-  [ "$seenPair" = "$after" ] && break
+  new_pair "$seenPair" && break
   sleep 3
 done
 laterAt=$(date +%s)
 running=false
 kill -0 "$LONG_PID" 2>/dev/null && running=true
+# Requests after the handshake with the new pair are served too, and the pair does not go back.
+followed=0
+for i in 1 2 3; do
+  f=$(ask "renewal-after-$i" 2)
+  whole "$f" 2 && new_pair "$(served)" && followed=$((followed + 1))
+done
 wait "$LONG_PID"
 long=$(cat "$OUT/results/long.json")
 restarts=$(k -n "$A" get pods -l "$CHAT_PODS" -o json | jq -c '[.items[].status | (.containerStatuses + .initContainerStatuses)[].restartCount] | add')
 r=pass
 whole "$long" "$LONG" || r=fail
 whole "$later" 2 || r=fail
-[ "$first" = "$before" ] && [ "$seenPair" = "$after" ] || r=fail
+gatewayAfter=$(gateway_pod)
+[ "$first" = "$before" ] && new_pair "$seenPair" || r=fail
 # A stream that had ended before the new certificates were in use would show nothing.
-[ "$running" = true ] && [ "$restarts" = 0 ] || r=fail
-check renewal "$r" "$(jq -cn --argjson long "${long:-null}" --argjson later "${later:-null}" --arg b "$before" --arg f "$first" --arg a "$after" --arg s "$seenPair" --argjson running "$running" --argjson restarts "${restarts:-null}" --argjson at "$laterAt" \
-  '{stream: $long, later: $later, laterAt: $at, streamStillRunning: $running, restarts: $restarts, certificates: {issuedBefore: $b, servedBefore: $f, issuedAfter: $a, servedAfter: $s}}')"
+[ "$running" = true ] && [ "$restarts" = 0 ] && [ "$followed" = 3 ] || r=fail
+# The client's own clock, on the same host: the stream began before the renewal and ended after the new pair was served.
+[ "$(jq --argjson r "$renewedAt" --argjson l "$laterAt" '.began <= $r and .ended >= $l' <<<"${long:-null}")" = true ] || r=fail
+[ "$(jq -n --argjson b "${gatewayBefore:-null}" --argjson a "${gatewayAfter:-null}" '($b | length) == 1 and $b == $a and $b[0].restarts == 0')" = true ] || r=fail
+check renewal "$r" "$(jq -cn --argjson long "${long:-null}" --argjson later "${later:-null}" --arg b "$before" --arg f "$first" --arg a "$after" --arg s "$seenPair" --argjson running "$running" --argjson restarts "${restarts:-null}" --argjson at "$laterAt" --argjson ra "$renewedAt" --argjson fo "$followed" \
+  --argjson gb "${gatewayBefore:-null}" --argjson ga "${gatewayAfter:-null}" \
+  '{stream: $long, later: $later, renewedAt: $ra, laterAt: $at, servedAfterwards: $fo, streamStillRunning: $running, restarts: $restarts, gateway: {before: $gb, after: $ga}, certificates: {issuedBefore: $b, servedBefore: $f, issuedAfter: $a, servedAfter: $s}}')"
+
+r=pass
+# The judgement that accepted the later request's pair has to refuse the pair served before the renewal.
+[ -n "$first" ] || r=fail
+new_pair "$first" && r=fail
+# One new certificate beside one old one is not the new pair either.
+halfGateway="${after% *} ${before#* }"
+halfEngine="${before% *} ${after#* }"
+new_pair "$halfGateway" && r=fail
+new_pair "$halfEngine" && r=fail
+check stale "$r" "$(jq -cn --arg f "$first" --arg g "$halfGateway" --arg e "$halfEngine" --arg a "$after" '{judged: [$f, $g, $e], newPair: $a}')"
 
 ask cut-long "$LONG" >"$OUT/results/cut.json" &
 CUT_PID=$!
@@ -288,7 +336,8 @@ settled "$A" chat MTLS >/dev/null || die "the engine did not come back"
 engine "$A" chat HTTP
 r=pass
 s=$(settled "$A" chat HTTP) || r=fail
-left=$(k -n "$A" get certificate "$CERT" --ignore-not-found -o name)
+# A lookup that failed prints nothing either, so only one that answered may say the Certificate is gone.
+left=$(k -n "$A" get certificate "$CERT" --ignore-not-found -o name 2>>"$LOG") || { left="lookup failed"; r=fail; }
 # At once and for a while, because an engine of the earlier transport can still be behind the Service only in the first moments.
 for i in $(seq 1 20); do
   o=$(ask "off-$i" 4)
@@ -299,7 +348,7 @@ check off "$r" "$(jq -cn --argjson s "$s" --argjson o "${o:-null}" --argjson n "
 
 k -n "$SYS" logs "$OP" >"$OUT/operator.log" 2>&1
 k -n "$SYS" logs deploy/gateway >"$OUT/gateway.log" 2>&1
-jq -s --arg commit "$(cat "$OUT/commit.txt")" --arg cluster "$CLUSTER" \
-  '{commit: $commit, cluster: $cluster, checks: ., verdict: (if length == 9 and all(.result == "pass") then "pass" else "fail" end)}' "$OUT/checks.jsonl" >"$OUT/summary.json"
+jq -s --arg commit "$(cat "$OUT/commit.txt")" --arg cluster "$CLUSTER" --argjson dirty "$DIRTY" \
+  '{commit: $commit, dirtyFiles: $dirty, cluster: $cluster, checks: ., verdict: (if $dirty == 0 and length == 10 and all(.result == "pass") then "pass" else "fail" end)}' "$OUT/checks.jsonl" >"$OUT/summary.json"
 log "verdict $(jq -r .verdict "$OUT/summary.json")"
 [ "$(jq -r .verdict "$OUT/summary.json")" = pass ] || exit 1
