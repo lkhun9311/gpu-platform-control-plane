@@ -90,6 +90,7 @@ By default the gateway tries a second `InferenceDeployment` of the model only wh
 The first attempt's connection is closed before the second is opened, so only one of them can reach the client and the usage ledger.
 A stream that has begun is never sent again.
 `--resend-share` (0.1) and `--resend-burst` (10) bound how many requests of a model that may be.
+The share is a whole number of thousandths, and any other value is refused at start, because the budget counts in thousandths and would round it.
 A request that admission charged to one backend, or whose engine an endpoint picker chose, is never sent again.
 [The design](superpowers/specs/2026-12-28-fence-and-resend-design.md) gives every phase and the limits.
 
