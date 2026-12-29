@@ -206,6 +206,9 @@ def catch_up(meta, lines, watch):
             caught = None
         elif caught is None:
             caught = round(w["until"] - meta["restored"], 1)
+    # Lines can still be on their way after the last question, so it has to be from the end of the cell.
+    if meta["end"] - last > WATCH_GAP_S:
+        raise NoResult("the store was not asked until the end of the cell")
     if caught is None:
         raise NoResult("the store never caught up with what it held in the end")
     return caught
@@ -222,16 +225,18 @@ def told(d, meta, cell):
         series[name] = answer["data"]["result"]
     # An alert that nobody could evaluate is not one that stayed quiet, so each of these must have been read.
     mine = {name: [s for s in series[name] if s["metric"].get("pod") == pod] for name in ("written", "newest", "missing", "silent")}
+    # GatewayLogNotChecked reads the time of the last check, which belongs to no Pod.
+    mine["checked"] = series["checked"]
     # Its own series end with the gateway: with its node, or when the healthy cell stops it in good order after the load.
     gone = meta["fault"] if cell["fault"] == "node" else meta["begin"] + LOAD_S if meta["cell"] == "healthy" else meta["end"]
-    for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"]), ("silent", meta["end"])):
+    for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"]), ("silent", meta["end"]), ("checked", meta["end"])):
         at = sorted(v[0] for s in mine[name] for v in s["values"])
         # The first minute is for finding the Pod, and one scrape may fail from then on.
         since = min(meta["begin"] + FOUND_S, until - SCRAPE_GAP_S)
         inside = [t for t in at if since <= t <= until]
         seen = [since, *inside, until]
         if not inside or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
-            raise NoResult(f"Prometheus did not read {name!r} of this gateway for the whole cell, so its silence says nothing")
+            raise NoResult(f"Prometheus did not read {name!r} for the whole cell, so its silence says nothing")
     # The value is the time of the evaluation itself, so a scrape that repeats an old one adds nothing.
     ran = sorted({float(v[1]) for s in series["evaluated"] for v in s["values"]})
     seen = [meta["begin"], *(t for t in ran if meta["begin"] < t <= meta["end"]), meta["end"]]

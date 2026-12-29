@@ -288,12 +288,20 @@ func stepsAround(from, to time.Time) (step time.Duration, start, end time.Time) 
 
 // silentOver finds the processes that lived, or may have lived, between start and end and have no stored line from then.
 // Each of lives covers a process as a whole, so its numbers say nothing about a gap.
+// A process that is in spans alone is judged by the spans it has.
 //
 // The spans reach beyond that time, so a process can have lines on both sides of it and consecutive numbers.
 // It writes a mark every gateway.LogMarkEvery all the same, so its silence is a gap; named holds the ones that are found already.
 func silentOver(lives, spans []span, named []LineGap, start, end time.Time) []LineGap {
 	var out []LineGap
-	for _, of := range byProcess(lives) {
+	processes := byProcess(lives)
+	// One whose start, marks and end are all lost shows only by the lines of its requests, and it can have been silent like any other.
+	for _, of := range byProcess(spans) {
+		if !slices.ContainsFunc(lives, func(l span) bool { return l.writer == of[0].writer && l.pod == of[0].pod }) {
+			processes = append(processes, of)
+		}
+	}
+	for _, of := range processes {
 		first, last := of[0], of[len(of)-1]
 		closed := slices.ContainsFunc(of, func(l span) bool { return l.closed })
 		its := func(sp span) bool { return sp.writer == last.writer && sp.pod == last.pod }

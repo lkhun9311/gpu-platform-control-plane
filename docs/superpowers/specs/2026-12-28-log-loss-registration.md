@@ -180,7 +180,7 @@ A pause over two rotations still loses a file.
 No prediction, bound or rule of refutation is changed.
 The whole study of 24 cells has to be run again for a verdict on the changed system.
 
-Four reviews after that, on 2026-12-29 and 30 and before the second registered run, changed sixteen more things.
+Five reviews after that, on 2026-12-29 and 30 and before the second registered run, changed twenty more things.
 
 | First written | What it could hide | Now |
 |---|---|---|
@@ -199,7 +199,11 @@ Four reviews after that, on 2026-12-29 and 30 and before the second registered r
 | The check had to cover the recovery and the end of the cell | A recovery that is seen at once says nothing of the lines that came later | It must also cover the end of the last proven request, 60 s after it |
 | The start of the store was compared as it is given, in whole seconds | An answer in the second of the start could be from before it | The start counts as one second later |
 | The number of missing lines and the time of the check were set one after the other | A scrape in between showed an old number beside a new time | A scrape shows one answer whole |
+| A gateway was looked for among the processes with a stored start, mark or end | One that lost all of these and has requests stored on both sides of the time was not named as silent | It is judged by the lines it has |
+| The catch-up asked for no question near the end of the cell | A watch that stopped after its first match says nothing of the lines that came later | The last question is at most 15 s before the end |
+| Nothing said whether the time of the last check had been read during the cell | GatewayLogNotChecked is quiet without it | It is read for the whole cell, as the others are |
+| The first loss was looked for among the requests whose end the client saw | A request that only the ledger proves could be the lost one, and the report was asked about another time | Both the runner and the scorer take every proven request |
 | A series had to be there from half a minute after the start | A Pod is found within the first minute, so a whole cell could be thrown away | One scrape may fail from the first minute on |
 
-The third one, the one about when the check shows its answer and the one about a scrape between two numbers are changes to the product.
+The third one, the one about when the check shows its answer, the one about a scrape between two numbers and the one about a gateway without a stored start, mark or end are changes to the product.
 The third was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.

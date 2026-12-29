@@ -4,6 +4,8 @@
 # when only this changes.
 # Both bases are pinned by digest, and Dependabot raises them, as in the other Dockerfiles.
 FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+# The legacy builder leaves this stage behind as an image without a tag, and hack/lib/build-stages.sh removes the old ones by this label.
+LABEL gpuaas.build-stage=1
 ARG TARGETOS
 ARG TARGETARCH
 

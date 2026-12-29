@@ -187,7 +187,10 @@ def pick(a):
             for r in map(json.loads, f):
                 if "_msg" in r:
                     have.setdefault(r["request_id"], set()).add(r["_msg"])
-        lost = [i for i in ended if len(have.get(i, ())) < 3]
+        # The ledger proves a request too whose answer the client did not see to its end, and score.py counts its lines.
+        with open(a.ledger, encoding="utf-8") as f:
+            proven = ended.keys() | {r["id"] for r in map(json.loads, f) if r.get("id") in sent}
+        lost = [i for i in proven if len(have.get(i, ())) < 3]
         if lost:
             before = min(sent[i] for i in lost)
     earlier = [(t, i) for i, t in ended.items() if t < before]
@@ -208,6 +211,7 @@ def main():
     p.add_argument("command", choices=("load", "ledger", "watch", "dump", "pick", "report"))
     p.add_argument("--out", default="")
     p.add_argument("--cell", default="")
+    p.add_argument("--ledger", default="")
     p.add_argument("--host", default="")
     p.add_argument("--namespace", default="")
     p.add_argument("--stop", default="")

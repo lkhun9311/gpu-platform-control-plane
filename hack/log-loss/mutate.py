@@ -48,8 +48,10 @@ MUTANTS = (
     ("the first answer is the catch-up", "if held < final:", "if False:"),
     ("a match stands though lines came later", "            caught = None\n        elif", "            pass\n        elif"),
     ("an answer counts from when it was asked", 'round(w["until"] - meta["restored"], 1)', 'round(w["t"] - meta["restored"], 1)'),
-    ("nobody need read the silent gauge", ', ("silent", meta["end"])):', "):"),
+    ("nobody need read the silent gauge", ', ("silent", meta["end"])', ""),
     ("a new line stands for an old one", 'held, final = sum(w["old"].values())', 'held, final = sum(w["held"].values())'),
+    ("the watch may stop before the end", 'if meta["end"] - last > WATCH_GAP_S:', "if False:"),
+    ("nobody need read when the logs were checked", ', ("checked", meta["end"])', ""),
     ("the last answer is the catch-up", "elif caught is None:", "else:"),
     ("a store that lost lines had caught up", "if held > final:", "if False:"),
     ("old numbers of the check count", 'if checked < meta["end"] - CHECKED_S:', "if False:"),
@@ -91,6 +93,7 @@ MUTANTS = (
 # The report is asked about one request, and one from before the loss would say that a named loss was not named.
 CLIENT_MUTANTS = (
     ("a loss is asked about at a time before it", "before = min(sent[i] for i in lost)", "pass"),
+    ("a request that only the ledger proves is left out", "lost = [i for i in proven", "lost = [i for i in ended"),
     ("a fault is asked about at the first loss", "    if not a.fault:", "    if True:"),
 )
 

@@ -99,7 +99,7 @@ class Cell:
                    for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
         ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
         scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[self.last, self.failures]]}],
-                    "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"]]}]}
+                    "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"] if not self.unscraped("checked", t)]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
             "meta.json": self.meta, "samples.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
@@ -144,6 +144,15 @@ class Holds(unittest.TestCase):
     def test_catch_up_is_when_all_that_comes_has_come(self):
         got = Cell("store").score()["catch_up_s"]
         self.assertTrue(4 <= got <= 6, got)
+
+    def test_a_watch_that_stops_after_its_first_match_gives_no_time(self):
+        c = Cell("store")
+        caught = RESTORED + c.score()["catch_up_s"]
+        c.edit["watch.jsonl"] = lambda watch: [w for w in watch if w["t"] <= caught + 2]
+        with self.assertRaisesRegex(s.NoResult, "until the end of the cell"):
+            c.score()
+        c.edit["watch.jsonl"] = lambda watch: [w for w in watch if w["t"] <= END - s.WATCH_GAP_S + 2]
+        self.assertAlmostEqual(RESTORED + c.score()["catch_up_s"], caught)
 
     def test_new_lines_do_not_stand_for_old_ones(self):
         """The store takes the newest lines first and the backlog ten seconds later; the totals fit long before."""
@@ -327,21 +336,27 @@ class Refuted(unittest.TestCase):
 class Pick(unittest.TestCase):
     """Which request the report is asked about."""
 
-    def pick(self, short=(), fault=0):
+    def pick(self, short=(), fault=0, unseen=()):
         with tempfile.TemporaryDirectory() as d:
-            with open(d + "/load", "w", encoding="utf-8") as f, open(d + "/stored", "w", encoding="utf-8") as g:
+            with open(d + "/load", "w", encoding="utf-8") as f, open(d + "/stored", "w", encoding="utf-8") as g, open(d + "/ledger", "w", encoding="utf-8") as h:
                 for i in range(100):
-                    f.write(json.dumps({"id": f"r{i}", "sent": T0 + i}) + "\n" + json.dumps({"id": f"r{i}", "ended": T0 + i + 0.5, "done": True}) + "\n")
+                    f.write(json.dumps({"id": f"r{i}", "sent": T0 + i}) + "\n" + json.dumps({"id": f"r{i}", "ended": T0 + i + 0.5, "done": i not in unseen}) + "\n")
                     for msg in s.WRITES[: 1 if i in short else 3]:
                         g.write(json.dumps({"request_id": f"r{i}", "_msg": msg}) + "\n")
+                    h.write(json.dumps({"id": f"r{i}"}) + "\n")
+                h.write(json.dumps({"pull": T0 + 200, "ok": True}) + "\n" + json.dumps({"closed": 101}) + "\n")
                 f.write(json.dumps({"closed": 200}) + "\n")
                 g.write(json.dumps({"closed": 0}) + "\n")
-            return client.pick(types.SimpleNamespace(load=d + "/load", stored=d + "/stored", at=T0 + 30, fault=fault))
+            return client.pick(types.SimpleNamespace(load=d + "/load", ledger=d + "/ledger", stored=d + "/stored", at=T0 + 30, fault=fault))
 
     # Mutations that turn this red: ask about the time given although lines were lost later; ask about a request that lost one.
     def test_a_loss_where_nothing_was_broken_is_asked_about_at_its_own_time(self):
         self.assertEqual(self.pick(short=range(80, 90)), "r79")
         self.assertEqual(self.pick(short=range(5)), "r0")
+
+    # Mutation that turns this red: look for the loss among the requests whose end the client saw.
+    def test_a_loss_of_a_request_that_only_the_ledger_proves_is_asked_about_too(self):
+        self.assertEqual(self.pick(short=[80], unseen=[80]), "r79")
 
     def test_a_fault_or_a_whole_cell_is_asked_about_at_the_time_given(self):
         self.assertEqual(self.pick(), "r34")
@@ -437,7 +452,7 @@ class Refuses(unittest.TestCase):
 
     def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
         for name in ("store", "healthy", "node", "rotate", "flood"):
-            for series in ("written", "newest", "missing", "silent"):
+            for series in ("written", "newest", "missing", "silent", "checked"):
                 for lo, hi in ((0, 95), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
                     if series == "written" and (name == "node" or name == "healthy" and lo > 270):
                         continue
