@@ -124,6 +124,7 @@ module "eks" {
       # the single NAT gateway, so this group's egress stays in-zone.
       subnet_ids     = [module.vpc.private_subnets[0]]
       instance_types = [var.node_instance_type]
+      capacity_type  = var.cpu_capacity_type
       min_size       = 1
       max_size       = 2
       desired_size   = var.cpu_node_count

@@ -66,6 +66,20 @@ variable "cpu_node_count" {
   }
 }
 
+variable "cpu_capacity_type" {
+  description = "Purchasing option of the CPU node group: ON_DEMAND, or SPOT for a session that refuses a cell whose nodes changed."
+  type        = string
+
+  # On-Demand, so every session that does not pass it plans the group exactly as before this variable existed.
+  # Every product Pod runs on these nodes, so an interruption takes away the thing that is measured.
+  default = "ON_DEMAND"
+
+  validation {
+    condition     = contains(["ON_DEMAND", "SPOT"], var.cpu_capacity_type)
+    error_message = "cpu_capacity_type must be ON_DEMAND or SPOT."
+  }
+}
+
 variable "gpu_shared_node_instance_type" {
   description = "Instance type for the sharing node group M5-c runs its matrix on."
   type        = string
