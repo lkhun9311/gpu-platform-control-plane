@@ -76,6 +76,18 @@ python3 -I -c 'import yaml' 2>/dev/null || abort "PyYAML for python3 is needed"
 for v in CELLS METER_CELLS METER_LIMITS AFTER_SETUP; do
   [ -z "${!v:-}" ] || abort "$v is set, and the rehearsal runs every registered cell as a paid session does"
 done
+# The host is looked at before the remote is, so a refusal here has not fetched anything.
+mem_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+[ "${mem_kb:-0}" -ge $((MIN_AVAIL_GIB * 1024 * 1024)) ] || abort "MemAvailable is $((mem_kb / 1024 / 1024)) GiB, below MIN_AVAIL_GIB=$MIN_AVAIL_GIB"
+listed=$(kind get clusters 2>&1) || abort "could not list the kind clusters: ${listed:0:200}"
+listed=$(grep -v '^No kind clusters found\.$' <<<"$listed")
+if grep -qxF -- "$CLUSTER_NAME" <<<"$listed"; then
+  abort "a kind cluster named $CLUSTER_NAME already exists; delete it yourself if it is yours"
+fi
+if [ -n "$listed" ] && [ "$ALLOW_OTHER_KIND" != 1 ]; then
+  abort "other kind clusters exist ($(tr '\n' ' ' <<<"$listed")); ALLOW_OTHER_KIND=1 runs beside them"
+fi
+
 dirty=$(git status --porcelain -- "${STUDIES_SOURCE_PATHS[@]}") || abort "could not read the tree's state"
 [ -z "$dirty" ] || abort "uncommitted changes under the rehearsed paths; the rehearsed code must be a commit:
 $dirty"
@@ -84,14 +96,6 @@ HEAD_SHA=$(git rev-parse HEAD) || abort "could not read HEAD"
 # Fetched here, so the digest and everything seeded below are of what the remote holds now.
 SEED_ID=$(studies_seed_id fetch) || abort "$SEED_ID"
 SEED_ROOT=$(git rev-parse --verify -q "$SEED_REMOTE/main^{commit}") || abort "no $SEED_REMOTE/main to read the Applications from"
-mem_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-[ "${mem_kb:-0}" -ge $((MIN_AVAIL_GIB * 1024 * 1024)) ] || abort "MemAvailable is $((mem_kb / 1024 / 1024)) GiB, below MIN_AVAIL_GIB=$MIN_AVAIL_GIB"
-listed=$(kind get clusters 2>&1) || abort "could not list the kind clusters: ${listed:0:200}"
-listed=$(grep -v '^No kind clusters found\.$' <<<"$listed")
-if [ -n "$listed" ] && [ "$ALLOW_OTHER_KIND" != 1 ]; then
-  abort "other kind clusters exist ($(tr '\n' ' ' <<<"$listed")); ALLOW_OTHER_KIND=1 runs beside them"
-fi
-
 # The session's own code, so what is rehearsed is what runs; a function that was renamed stops the rehearsal here.
 session_function() {
   awk -v s="$1() {" '$0 == s { on = 1 } on { print } on && $0 == "}" { exit }' hack/eks-gitops-session.sh
