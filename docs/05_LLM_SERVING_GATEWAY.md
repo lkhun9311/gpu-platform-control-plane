@@ -258,7 +258,7 @@ line named it `admission_guard_decisions_total`, which matches nothing a scrape 
 
 The four latency histograms (`request_duration_seconds`, `time_to_first_byte_seconds`, `time_to_first_content_seconds`, `inter_chunk_gap_seconds`) are labelled by model only.
 They carried a `tenant` label before, which made 61 series for every tenant and model on every replica, and no rule, panel or console query in this repository read it.
-A query that selects or groups these four by `tenant` returns nothing from a gateway with this change, so a private dashboard that does must change before the upgrade.
+A query that selects one `tenant` in these four finds nothing from a gateway with this change, and one that groups by `tenant` returns a single total, so a private dashboard that does either must change before the upgrade.
 A tenant's total latency is still in the request lines, as `duration_ms` on the finished line with its `tenant`; per-tenant first-content time and chunk gap are no longer exposed as series.
 The counters (`requests_total`, `rate_limited_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
 
