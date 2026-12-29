@@ -3,14 +3,15 @@ package gateway
 import (
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // clientWriteCut bounds the write to the client once the gateway has decided to end a response.
 //
 // The API server has no write timeout, because one would cut every generation longer than it.
-// So a write to a client that keeps its connection open and does not read waits for as long as the client likes.
-// Cancelling the attempt does not end that wait, because the handler is in the write and not in the upstream read.
+// So a write to the client has no deadline of its own, and cancelling the attempt does not end one: the handler is
+// then in the write and not in the upstream read.
 // The request's reservations, its in-flight slot and its usage record are released only when the handler returns.
 // This sets a write deadline at the moment the response is ended, so the handler returns then too.
 //
@@ -21,7 +22,8 @@ type clientWriteCut struct {
 	mu sync.Mutex
 	rc *http.ResponseController
 	// writing counts writes and flushes to the client that have started and not returned.
-	writing int
+	// It is atomic and not under mu, because it is on the path of every proxied byte.
+	writing atomic.Int32
 	// applied records that a deadline was set, and stopped that the proxy stage is over.
 	applied, stopped bool
 }
@@ -33,21 +35,15 @@ func newClientWriteCut(w http.ResponseWriter) *clientWriteCut {
 // enter and leave bracket one write or flush to the client.
 // A nil cut is one no response uses, as in a test that builds the tail writer alone.
 func (c *clientWriteCut) enter() {
-	if c == nil {
-		return
+	if c != nil {
+		c.writing.Add(1)
 	}
-	c.mu.Lock()
-	c.writing++
-	c.mu.Unlock()
 }
 
 func (c *clientWriteCut) leave() {
-	if c == nil {
-		return
+	if c != nil {
+		c.writing.Add(-1)
 	}
-	c.mu.Lock()
-	c.writing--
-	c.mu.Unlock()
 }
 
 // cut ends a write that is in progress and bounds any that follows.
@@ -67,7 +63,7 @@ func (c *clientWriteCut) cut() {
 		return
 	}
 	at := time.Now()
-	if c.writing == 0 {
+	if c.writing.Load() == 0 {
 		at = at.Add(errorEventWriteTimeout)
 	}
 	if c.rc.SetWriteDeadline(at) == nil {
