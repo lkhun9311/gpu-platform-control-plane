@@ -67,7 +67,7 @@ metadata: {name: gpu-platform-crds, namespace: argocd}
 spec:
   source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: deploy, path: config/crd}
   destination: {namespace: gpu-platform-control-plane-system}
-  syncPolicy: {automated: {}}
+  syncPolicy: {automated: {}, syncOptions: [ServerSideApply=true]}
 EOF2
 echo "kind: CustomResourceDefinition" >"$work/remote/config/crd/definition.yaml"
 if ! { gt -C "$work/remote" init -q && gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm init && gt -C "$work/remote" branch deploy &&
@@ -203,6 +203,19 @@ rehearsal PASS
 echo "kind: CustomResourceDefinition # with a new field" >"$work/remote/config/crd/definition.yaml"
 gt -C "$work/remote" checkout -q deploy && gt -C "$work/remote" commit -qam "the deploy branch moved" && gt -C "$work/remote" checkout -q main
 session "with other definitions on the deploy branch since the rehearsal" "what Argo CD leaves has changed since"
+rehearsal PASS
+# How Argo CD applies the same definitions decides what stays and who owns it, so it is part of what was rehearsed.
+apps="$work/remote/config/argocd/applications.yaml"
+sed -i 's/syncOptions: \[ServerSideApply=true\]/syncOptions: [ServerSideApply=true, RespectIgnoreDifferences=true]/' "$apps"
+gt -C "$work/remote" commit -qam "the sync options changed"
+session "with other sync options for the same definitions since the rehearsal" "what Argo CD leaves has changed since"
+for options in "client-side:CreateNamespace=true" "Force=true:ServerSideApply=true, Force=true"; do
+  sed -i "s/syncOptions: \[.*\]/syncOptions: [${options#*:}]/" "$apps"
+  gt -C "$work/remote" commit -qam "sync options ${options#*:}"
+  session "with the sync options ${options#*:}" "gpu-platform-crds is applied in a way the rehearsal does not reproduce (${options%%:*})"
+done
+sed -i 's/syncOptions: \[.*\]/syncOptions: [ServerSideApply=true]/' "$apps"
+gt -C "$work/remote" commit -qam "the sync options as rehearsed"
 gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
 session "with a remote that cannot be read" "what Argo CD would leave could not be read"
 gt -C "$work/repo" remote set-url origin "$work/remote"

@@ -126,7 +126,7 @@ The session refuses to build anything unless a committed record of it passed.
 | The record must | Why |
 |---|---|
 | be of the same source | the digest covers what the images are built from, what is applied and every script, so a later change needs a new rehearsal |
-| start from what Argo CD leaves now | the definitions and Kueue that stay on the cluster come from the `deploy` and `main` branches, which move without this commit changing |
+| start from what Argo CD leaves now | the definitions and Kueue that stay on the cluster come from the `deploy` and `main` branches, which move without this commit changing; how Argo CD applies them is part of the digest, and a way that the rehearsal does not reproduce is refused |
 | be committed and as it was sealed | a record that was edited to say PASS does not count |
 
 The rehearsal reads the Applications from the `main` branch.
@@ -142,6 +142,17 @@ What stands in for EKS:
 
 A pass says that the study runs from the handover and that every cell can be a result.
 It is not a result, and it says nothing about how long EBS takes.
+
+Two records of 2026-12-29 are kept under `results/kind-studies-eks-rehearsal`.
+
+| Record | Code | Outcome |
+|---|---|---|
+| `20261229T153518Z` | this branch with the three changes below taken out | FAIL: the study ended at the definitions after 25 s, with the conflict of run 1 |
+| `20261229T171027Z` | this branch | PASS: ten cells ran in 1312 s, each a result, and the four predictions held |
+
+The logs of a record have this machine's paths and the cluster's addresses replaced before it is sealed.
+The raw files of the cells are packed into one `cells.tar.xz` beside the verdict, and the seal covers that archive.
+A cell's own seal was made before the replacement, so a record cannot be scored again from the committed files.
 
 ## Runs
 

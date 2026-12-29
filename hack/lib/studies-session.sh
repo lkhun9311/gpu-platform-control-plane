@@ -85,12 +85,16 @@ studies_source_id() {
 
 # studies_seed_apps COMMIT DIR: one line for each Application that COMMIT's config/argocd declares, read from a copy in DIR.
 # The fields are its name, its file, cascade or orphan, automated or manual, the branch and the path it deploys from this
-# repository, its namespace, and whether Argo CD makes that namespace.
+# repository, its namespace, whether Argo CD makes that namespace, and how it applies what it deploys.
+# The last is "server-side" when the rehearsal's apply does the same thing, else what it cannot do, and a digest of the
+# sync options and the ignored differences.
 # An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
 studies_seed_apps() {
   mkdir -p "$2" && git archive -o "$2/argocd.tar" "$1" config/argocd && tar -x -f "$2/argocd.tar" -C "$2" || return 1
   python3 -I - "$2/config/argocd" <<'EOF'
-import glob, sys, yaml
+import glob, hashlib, json, sys, yaml
+# The options that the rehearsal reproduces, or that change nothing about the objects a first sync leaves.
+plain = {"CreateNamespace=true", "ServerSideApply=true", "RespectIgnoreDifferences=true", "Prune=false", "Replace=false"}
 for path in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
     for doc in yaml.safe_load_all(open(path)):
         if not doc or doc.get("kind") != "Application":
@@ -99,13 +103,16 @@ for path in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
         source = spec.get("source") or {}
         own = "gpu-platform-control-plane" in source.get("repoURL", "") and source.get("path")
         sync = spec.get("syncPolicy") or {}
+        options = sync.get("syncOptions") or []
         print("\t".join([
             meta["name"], path,
             "cascade" if "resources-finalizer.argocd.argoproj.io" in (meta.get("finalizers") or []) else "orphan",
             "automated" if "automated" in sync else "manual",
             source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
             (spec.get("destination") or {}).get("namespace", "-"),
-            "makes-namespace" if "CreateNamespace=true" in (sync.get("syncOptions") or []) else "-"]))
+            "makes-namespace" if "CreateNamespace=true" in options else "-",
+            ("client-side" if "ServerSideApply=true" not in options else ",".join(sorted(set(options) - plain)) or "server-side")
+            + ":" + hashlib.sha256(json.dumps([options, spec.get("ignoreDifferences")], sort_keys=True).encode()).hexdigest()[:12]]))
 EOF
 }
 
@@ -115,7 +122,7 @@ EOF
 # A fetch names where the branch lands, because a clone that follows one branch would otherwise fetch another without
 # moving what this reads.
 studies_seed_lines() {
-  local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes sha render why
+  local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes how sha render why
   if [[ "$fetch" == fetch ]]; then
     why="$(git fetch -q "$remote" "+refs/heads/main:refs/remotes/$remote/main" 2>&1)" || { echo "could not fetch main from $remote: ${why:0:200}"; return 1; }
   fi
@@ -123,9 +130,11 @@ studies_seed_lines() {
   printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
   apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
-  while IFS=$'\t' read -r name file cascade automated rev path ns makes; do
-    printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes"
+  while IFS=$'\t' read -r name file cascade automated rev path ns makes how; do
+    printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes" "$how"
     [[ "$cascade" == orphan && "$automated" == automated && "$rev" != - ]] || continue
+    # The rehearsal applies on the server's side, so what Argo CD applies in another way it has not rehearsed.
+    [[ "$how" == server-side:* ]] || { echo "$name is applied in a way the rehearsal does not reproduce (${how%:*}); teach hack/meter-replicas/rehearse-eks-path.sh to seed it so"; return 1; }
     if [[ "$fetch" == fetch ]]; then
       why="$(git fetch -q "$remote" "+refs/heads/$rev:refs/remotes/$remote/$rev" 2>&1)" || { echo "could not fetch the branch $rev from $remote: ${why:0:200}"; return 1; }
     fi

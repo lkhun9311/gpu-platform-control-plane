@@ -298,7 +298,7 @@ EOF
 run k wait --for=condition=Established crd/applications.argoproj.io --timeout=60s || die "the Application definition"
 run k create namespace argocd || die "namespace argocd"
 : >"$OUT/seed.tsv"
-while IFS=$'\t' read -r name file cascade automated rev path ns makes; do
+while IFS=$'\t' read -r name file cascade automated rev path ns makes _; do
   # A namespace that Argo CD made for an Application outlives it, whether or not what it deployed does.
   if [ "$automated" = automated ] && [ "$makes" = makes-namespace ] && ! k get namespace "$ns" >/dev/null 2>&1; then
     run k create namespace "$ns" || die "namespace $ns of $name"
