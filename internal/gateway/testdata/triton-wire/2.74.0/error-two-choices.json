@@ -3,11 +3,11 @@
  "request": "POST /v1/chat/completions HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\nContent-Length: 138\r\n\r\n{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"Say something short.\"}],\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}",
  "response": [
   {
-   "at_ms": 0.4,
-   "bytes": "HTTP/1.1 400 Bad Request\r\ndate: Tue, 29 Dec 2026 11:00:46 GMT\r\nserver: uvicorn\r\ncontent-length: 78\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n"
+   "at_ms": 0.3,
+   "bytes": "HTTP/1.1 400 Bad Request\r\ndate: Tue, 29 Dec 2026 11:06:09 GMT\r\nserver: uvicorn\r\ncontent-length: 78\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n"
   },
   {
-   "at_ms": 0.4,
+   "at_ms": 0.3,
    "bytes": "{\"detail\":\"Received n=2, but only single choice (n=1) is currently supported\"}"
   }
  ],

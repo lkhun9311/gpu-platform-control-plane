@@ -39,6 +39,18 @@ The gateway test replays a file from a plain TCP listener, segment by segment, b
 It asserts the status, the first content, the metered usage, the completion and the cut stream.
 It also asserts that the request the gateway sends upstream has no field beyond those of a captured request the frontend accepted.
 
+## What the review of this design added
+
+| Finding | Verdict |
+|---|---|
+| a replay that answers with usage whatever was asked cannot catch a gateway that stops asking | true: the replay now answers by the request it gets, with the capture taken with `include_usage` or the one taken without |
+| the capture without usage is a request the gateway never sends | true: it is what the replay answers a gateway that did not ask, and the caller's side of the strip is checked against the capture with usage |
+| `/v1/completions` is not a path of the gateway | true: that scenario was dropped, and the model list, which the gateway does read, was added |
+| the 422 for `priority` is a request the gateway never sends to Triton | true: a second 422 was captured for a field the gateway does pass on, and the `priority` one is kept as the evidence for why the gateway removes it |
+| a kill does not prove the capture is a cut stream | true: each scenario names how it must end and the capture refuses another end |
+| the layers were not shown to belong to the pinned image | true: the build fetches the manifest by its digest and refuses a layer that is not in it, and writes the record into the image |
+| a reused output directory mixes captures | true: the capture refuses a directory that is not empty |
+
 ## Rejected
 
 | Alternative | Why not |
@@ -65,6 +77,23 @@ A request field the frontend refuses (422), an unknown model (400), an unsupport
 Each new spec is seen red first, for a reason in its assertion.
 A difference from vLLM that the gateway handles wrongly gets a regression spec, the fix, and one mutation seen caught.
 Mutations for the guards: change one byte of a fixture file (checksum guard), drop the usage request (metering), judge a cut stream complete (outcome).
+
+## Result
+
+Fifteen specs replay thirteen recorded exchanges, and the gateway needed no change.
+What differs from vLLM, and what the gateway does with it:
+
+| Triton's frontend | The gateway |
+|---|---|
+| `text/event-stream; charset=utf-8` | read as an event stream |
+| every chunk has `"usage":null`, and the usage chunk has `"choices":[]` | metered from the usage chunk, which is kept from a caller that did not ask |
+| the last piece of text is in the event that carries `finish_reason` | counted as content |
+| `finish_reason` is `stop` when `max_tokens` ended the answer | recorded as completed; only the engine's count shows it was short |
+| errors are FastAPI's `{"detail": …}` | passed on unchanged, recorded as failed |
+| an engine failure under a stream sends no error event: the connection is dropped after the 200 | recorded as cut short, never as complete or as an engine error |
+| the model list has no `root` and no `revision` | read as a name without an artifact |
+
+Six mutations were run and each turned a spec red: no checksum comparison, no usage request, no strip, an empty content read as content, the media type compared as a whole string, and a cut recorded as completed.
 
 ## Limits
 

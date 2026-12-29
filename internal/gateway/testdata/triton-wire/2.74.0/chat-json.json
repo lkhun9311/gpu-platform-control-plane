@@ -3,12 +3,12 @@
  "request": "POST /v1/chat/completions HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\nContent-Length: 78\r\n\r\n{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"Say something short.\"}]}",
  "response": [
   {
-   "at_ms": 1.4,
-   "bytes": "HTTP/1.1 200 OK\r\ndate: Tue, 29 Dec 2026 11:00:46 GMT\r\nserver: uvicorn\r\ncontent-length: 385\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n"
+   "at_ms": 1.6,
+   "bytes": "HTTP/1.1 200 OK\r\ndate: Tue, 29 Dec 2026 11:06:09 GMT\r\nserver: uvicorn\r\ncontent-length: 385\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n"
   },
   {
-   "at_ms": 1.5,
-   "bytes": "{\"id\":\"cmpl-1989c8ac-0377-11f2-88f8-8d8dfbbe28f4\",\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"Triton answers in small pieces.\",\"tool_calls\":null,\"role\":\"assistant\",\"function_call\":null},\"logprobs\":null}],\"created\":1798542046,\"model\":\"qwen\",\"system_fingerprint\":null,\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":18,\"total_tokens\":24,\"completion_tokens\":6}}"
+   "at_ms": 1.6,
+   "bytes": "{\"id\":\"cmpl-da209b66-0377-11f2-a328-ebfa232109f7\",\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"Triton answers in small pieces.\",\"tool_calls\":null,\"role\":\"assistant\",\"function_call\":null},\"logprobs\":null}],\"created\":1798542369,\"model\":\"qwen\",\"system_fingerprint\":null,\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":18,\"total_tokens\":24,\"completion_tokens\":6}}"
   }
  ],
  "end": "complete"

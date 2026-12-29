@@ -1,33 +1,33 @@
 [transformers] PyTorch was not found. Models won't be available and only tokenizers, configuration and file/data utilities can be used.
-W1229 11:00:42.638210 1 pinned_memory_manager.cc:273] "Unable to allocate pinned system memory, pinned memory pool will not be available: CUDA driver version is insufficient for CUDA runtime version"
-E1229 11:00:42.638269 1 server.cc:248] "CudaDriverHelper has not been initialized."
-I1229 11:00:42.638247 1 cuda_memory_manager.cc:117] "CUDA memory pool disabled"
-I1229 11:00:42.638896 1 model_lifecycle.cc:478] "loading: qwen:1"
-I1229 11:00:44.701776 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
-I1229 11:00:44.786421 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
-I1229 11:00:44.786548 1 server.cc:640] 
+W1229 11:06:04.534349 1 pinned_memory_manager.cc:273] "Unable to allocate pinned system memory, pinned memory pool will not be available: CUDA driver version is insufficient for CUDA runtime version"
+E1229 11:06:04.534555 1 server.cc:248] "CudaDriverHelper has not been initialized."
+I1229 11:06:04.534506 1 cuda_memory_manager.cc:117] "CUDA memory pool disabled"
+I1229 11:06:04.538119 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1229 11:06:06.625562 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+I1229 11:06:06.703932 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+I1229 11:06:06.704018 1 server.cc:640] 
 +------------------+------+
 | Repository Agent | Path |
 +------------------+------+
 +------------------+------+
 
-I1229 11:00:44.786579 1 server.cc:667] 
+I1229 11:06:06.704043 1 server.cc:667] 
 +---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Backend | Path                                                  | Config                                                                                                                                                        |
 +---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | python  | /opt/tritonserver/backends/python/libtriton_python.so | {"cmdline":{"auto-complete-config":"true","backend-directory":"/opt/tritonserver/backends","min-compute-capability":"6.000000","default-max-batch-size":"4"}} |
 +---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
-I1229 11:00:44.786607 1 server.cc:710] 
+I1229 11:06:06.704074 1 server.cc:710] 
 +-------+---------+--------+
 | Model | Version | Status |
 +-------+---------+--------+
 | qwen  | 1       | READY  |
 +-------+---------+--------+
 
-W1229 11:00:44.787824 1 metrics.cc:873] "Cannot get CUDA device count, GPU metrics will not be available"
-I1229 11:00:44.787955 1 metrics.cc:782] "Collecting CPU metrics"
-I1229 11:00:44.788007 1 tritonserver.cc:2665] 
+W1229 11:06:06.708927 1 metrics.cc:873] "Cannot get CUDA device count, GPU metrics will not be available"
+I1229 11:06:06.709088 1 metrics.cc:782] "Collecting CPU metrics"
+I1229 11:06:06.709155 1 tritonserver.cc:2665] 
 +----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Option                           | Value                                                                                                                                                                                                           |
 +----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -54,6 +54,7 @@ Found model: name='qwen', backend='python'
 [WARNING] Adding CORS for the following origins: ['http://localhost']
 [INFO] HTTP request size limit set to 67108864 bytes
 INFO:     <address> - "GET /health/ready HTTP/1.1" 200 OK
+INFO:     <address> - "GET /v1/models HTTP/1.1" 200 OK
 INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
 INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
 INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
