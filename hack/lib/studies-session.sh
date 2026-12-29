@@ -54,6 +54,10 @@ STUDIES_LAST_S=600
 STUDY_1145_SETUP_S=2400
 STUDIES_SC=studies-gp3
 STUDIES_PROBE_NS=studies-probe
+# What a rehearsal vouches for: everything the images are built from, everything that is applied, and every script.
+STUDIES_SOURCE_PATHS=(cmd internal api config services Dockerfile Dockerfile.gateway Dockerfile.benchharness hack)
+# Where hack/meter-replicas/rehearse-eks-path.sh leaves its records, which are committed.
+STUDIES_REHEARSALS=results/kind-studies-eks-rehearsal
 
 study_1145_seconds() {
   local limits
@@ -65,6 +69,36 @@ study_1145_run() {
   # exec, so the time limit's signal reaches the runner itself, which then still scores what it has.
   exec env -u CELLS -u KEEP CONTEXT="$CLUSTER" IMAGES_ENV="$STUDIES_DIR/images.env" DEADLINE="$2" OUT="$1/run" \
     bash "$STUDIES_SRC/hack/meter-replicas/run-eks.sh"
+}
+
+# studies_source_id: one digest of the rehearsed paths as HEAD holds them, or why there is none.
+# It names the content and not the commit, so the commit that adds a rehearsal's record does not undo the rehearsal.
+studies_source_id() {
+  local trees
+  trees="$(git ls-tree HEAD -- "${STUDIES_SOURCE_PATHS[@]}" 2>&1)" || { echo "could not read the trees of HEAD: ${trees:0:200}"; return 1; }
+  [[ -n "$trees" ]] || { echo "HEAD holds none of the rehearsed paths"; return 1; }
+  sha256sum <<<"$trees" | cut -d' ' -f1
+}
+
+# studies_rehearsed: the committed record of a rehearsal that passed for this source, or why there is none.
+# The paid run of 2026-12-29 ended at an apply that no rehearsal had met, because none started from what Argo CD leaves.
+# A record counts only as it was sealed, so one that was edited to say PASS does not.
+studies_rehearsed() {
+  local id rec dir seen=""
+  id="$(studies_source_id)" || { echo "$id"; return 1; }
+  for rec in "$STUDIES_REHEARSALS"/*/rehearsal.txt; do
+    [[ -e "$rec" ]] || continue
+    grep -qxF -- "source=$id" "$rec" || continue
+    dir="${rec%/*}"
+    seen="$dir"
+    grep -qxF -- "result=PASS" "$rec" || continue
+    git ls-files --error-unmatch -- "$rec" "$dir/SHA256SUMS" >/dev/null 2>&1 || continue
+    grep -q ' \./rehearsal\.txt$' "$dir/SHA256SUMS" && (cd "$dir" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 || continue
+    echo "the rehearsal in $dir passed for this source ($id)"
+    return 0
+  done
+  echo "no committed rehearsal passed for this source ($id)${seen:+; $seen is of this source and did not pass, is not committed or is not as it was sealed}; run hack/meter-replicas/rehearse-eks-path.sh on this commit and commit its record"
+  return 1
 }
 
 # studies_below VALUE CEILING: a plain positive number no greater than CEILING.
@@ -125,6 +159,9 @@ studies_gates() {
   [[ ! -e "$STUDIES_DIR" ]] || die "STUDY=kindstudies needs an EXDIR without an earlier attempt: $STUDIES_DIR exists"
   why="$(git status --porcelain -- . 2>&1)" || die "STUDY=kindstudies could not read the tree: ${why:0:200}"
   [[ -z "$why" ]] || die "STUDY=kindstudies: the working tree has uncommitted changes, and the studies run only a commit"
+  # Free, so it is asked before the credential and the registry are.
+  why="$(studies_rehearsed)" || die "STUDY=kindstudies: $why"
+  log "STUDY=kindstudies: $why"
   # shellcheck source=hack/lib/restart-session.sh
   . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
   why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=kindstudies: $why"
@@ -327,6 +364,14 @@ studies_volumes_gone() {
   return $left
 }
 
+# studies_start ISSUE DIR BUDGET: the study's runner within BUDGET seconds, with what it says in DIR/console.log; its status.
+# The kind rehearsal starts the study through this too, so that it rehearses the call a paid session makes.
+studies_start() {
+  local s="$1" dir="$2" budget="$3"
+  CLUSTER="$CLUSTER" STUDIES_DIR="$STUDIES_DIR" STUDIES_SRC="$STUDIES_SRC" timeout --signal=TERM --kill-after=60 "$budget" bash -c "$(declare -f "study_${s}_run"); study_${s}_run \"\$@\"" - "$dir" $(($(date +%s) + budget)) \
+    >"$dir/console.log" 2>&1
+}
+
 # studies_one ISSUE: one study within its own time, its evidence sealed, and its stack and volumes gone; 1 when the next
 # study would meet what this one left.
 studies_one() {
@@ -340,8 +385,7 @@ studies_one() {
   fi
   mkdir -p "$dir"
   log "study $s: at most $budget s"
-  CLUSTER="$CLUSTER" STUDIES_DIR="$STUDIES_DIR" STUDIES_SRC="$STUDIES_SRC" timeout --signal=TERM --kill-after=60 "$budget" bash -c "$(declare -f "study_${s}_run"); study_${s}_run \"\$@\"" - "$dir" $(($(date +%s) + budget)) \
-    >"$dir/console.log" 2>&1 || rc=$?
+  studies_start "$s" "$dir" "$budget" || rc=$?
   case $rc in
     0) ok "study $s: PASS; $(grep -c ': holds:' "$dir/run/verdict.txt" 2>/dev/null || true) predictions held" ;;
     1) bad "study $s: FAIL; see $dir/run/verdict.txt" ;;

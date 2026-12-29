@@ -54,6 +54,19 @@ KILL_DESTROY_MINUTES=$(sed -n 's/^KILL_DESTROY_MINUTES=//p' hack/lib/session-tea
 studies_settings || { echo "FAIL: studies_settings"; exit 1; }
 least=$STUDIES_MIN_TTL
 
+# rehearsal RESULT [SOURCE]: the session's repository holds one committed record of a rehearsal, sealed as
+# hack/meter-replicas/rehearse-eks-path.sh seals it, and nothing else under that directory.
+rehearsal() {
+  local id dir="$work/repo/$STUDIES_REHEARSALS/t"
+  id=${2:-$(cd "$work/repo" && studies_source_id)} || { echo "FAIL: studies_source_id: $id"; exit 1; }
+  rm -rf "$work/repo/results"
+  mkdir -p "$dir"
+  printf 'source=%s\nresult=%s\n' "$id" "$1" >"$dir/rehearsal.txt"
+  (cd "$dir" && sha256sum ./rehearsal.txt >SHA256SUMS)
+  gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm rehearsal
+}
+rehearsal PASS
+
 # session NAME WANT [VAR=VALUE...]: the session refuses with WANT, creates nothing and arms nothing.
 session() {
   local name=$1 want=$2 out rc calls watchdog
@@ -101,6 +114,37 @@ session "with a credential that ends first" "the credential expires in" STUB_CRE
 echo x >"$work/repo/dirty"
 session "with uncommitted changes" "the working tree has uncommitted changes"
 rm "$work/repo/dirty"
+# A paid run needs a rehearsal that started from what Argo CD leaves and passed for the same source.
+# rehearsed NAME: studies_rehearsed refuses in the session's repository as it is now.
+rehearsed() {
+  local why
+  if why=$(cd "$work/repo" && studies_rehearsed); then bad "$1: taken as rehearsed: $why"; else ok "$1: not taken as rehearsed"; fi
+}
+gt -C "$work/repo" rm -rq results && gt -C "$work/repo" commit -qm "no rehearsal"
+session "without a rehearsal" "no committed rehearsal passed for this source"
+rehearsal FAIL
+session "with a rehearsal that failed" "is of this source and did not pass"
+rehearsal PASS 0000
+rehearsed "a rehearsal of another source"
+rehearsal FAIL
+sed -i 's/^result=FAIL$/result=PASS/' "$work/repo/$STUDIES_REHEARSALS/t/rehearsal.txt"
+gt -C "$work/repo" commit -qam "edited"
+rehearsed "a record that was edited after it was sealed"
+rehearsal PASS
+: >"$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS"
+gt -C "$work/repo" commit -qam "no seal"
+rehearsed "a record whose seal names nothing"
+rehearsal PASS
+gt -C "$work/repo" rm -rq --cached results && gt -C "$work/repo" commit -qm "not committed"
+rehearsed "a record that is not committed"
+rehearsal PASS
+echo "# a change after the rehearsal" >>"$work/repo/hack/meter-replicas/cells.sh"
+gt -C "$work/repo" commit -qam "changed after the rehearsal"
+session "with a script changed since the rehearsal" "no committed rehearsal passed for this source"
+echo "the record says how" >"$work/repo/$STUDIES_REHEARSALS/README.md"
+rehearsal PASS
+gt -C "$work/repo" commit -q --allow-empty -m "a later commit that changes no rehearsed path"
+if why=$(cd "$work/repo" && studies_rehearsed); then ok "a rehearsal still counts after a commit that changes no rehearsed path"; else bad "a later commit undid the rehearsal: $why"; fi
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"
 if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT' "$work/ex/run/session.log"; then
