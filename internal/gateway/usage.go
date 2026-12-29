@@ -259,7 +259,8 @@ func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
 			u.strip = true
 		}
 		opts["include_usage"] = json.RawMessage("true")
-		b, err := json.Marshal(opts)
+		// Encoded as the body is, so the caller's other options are no longer than they came.
+		b, err := encodeFields(opts)
 		if err != nil {
 			u.strip = false
 			return

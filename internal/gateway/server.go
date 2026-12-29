@@ -857,6 +857,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, tenant, meta.Model, http.StatusBadRequest)
 			return
 		}
+		// The body a held request keeps is the rewritten one, so that is the length the hold budget is charged.
+		meta.BodyBytes = r.ContentLength
 	}
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
