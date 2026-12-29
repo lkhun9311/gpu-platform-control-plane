@@ -47,6 +47,23 @@ SCENARIOS = [
 ]
 
 
+def chunked_complete(body):
+    """Walks the chunks of a chunked body and says whether the last-chunk and its closing line have arrived."""
+    at = 0
+    while True:
+        line_end = body.find(b"\r\n", at)
+        if line_end < 0:
+            return False
+        size = int(body[at:line_end].split(b";")[0], 16)
+        at = line_end + 2
+        if size == 0:
+            # No trailers are expected, so the blank line follows at once.
+            return body[at : at + 2] == b"\r\n"
+        at += size + 2
+        if at > len(body):
+            return False
+
+
 def body_complete(raw):
     """Says whether the response in raw is whole by its own framing."""
     head, sep, body = raw.partition(b"\r\n\r\n")
@@ -54,7 +71,7 @@ def body_complete(raw):
         return False
     headers = head.lower()
     if b"transfer-encoding: chunked" in headers:
-        return body.endswith(b"0\r\n\r\n")
+        return chunked_complete(body)
     for line in headers.split(b"\r\n"):
         if line.startswith(b"content-length:"):
             return len(body) >= int(line.split(b":")[1])

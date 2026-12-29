@@ -9,7 +9,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:?usage: capture.sh <output directory>}"
 IMAGE=triton-wire-capture:2.74.0
 NAME="triton-wire-capture-$$"
-CPUSET="${CPUSET:-16-31}"
+# CPUSET keeps the container on the CPUs named, for a shared host; without it Docker decides.
+CPU_ARGS=()
+[ -n "${CPUSET:-}" ] && CPU_ARGS=(--cpuset-cpus "$CPUSET")
 WORK="$(mktemp -d)"
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -23,7 +25,7 @@ mkdir -p "$OUT" "$WORK/models/qwen/1"
 cp "$HERE/model/config.pbtxt" "$WORK/models/qwen/"
 cp "$HERE/model/model.py" "$WORK/models/qwen/1/"
 chmod -R a+rX "$WORK"
-docker run -d --name "$NAME" --user "$(id -u):$(id -g)" --cpuset-cpus "$CPUSET" --shm-size 1g -p 127.0.0.1::9000 \
+docker run -d --name "$NAME" --user "$(id -u):$(id -g)" "${CPU_ARGS[@]}" --shm-size 1g -p 127.0.0.1::9000 \
   -e HOME=/tmp -v "$WORK/models:/models:ro" "$IMAGE" \
   --model-repository /models --tokenizer /opt/tokenizer --openai-port 9000 >/dev/null
 ADDR="$(docker port "$NAME" 9000/tcp | head -1)"
