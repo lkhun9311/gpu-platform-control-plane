@@ -50,6 +50,7 @@ fi
 
 # What the session's Argo CD would deploy: a remote whose main branch declares the root and one Application that leaves
 # what it deployed from the deploy branch.
+# The clone follows main alone, as a single-branch clone does, so the deploy branch is read only if the gate fetches it by name.
 mkdir -p "$work/remote/config/argocd" "$work/remote/config/crd"
 cat >"$work/remote/config/argocd/applications.yaml" <<'EOF2'
 apiVersion: argoproj.io/v1alpha1
@@ -70,7 +71,8 @@ spec:
 EOF2
 echo "kind: CustomResourceDefinition" >"$work/remote/config/crd/definition.yaml"
 if ! { gt -C "$work/remote" init -q && gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm init && gt -C "$work/remote" branch deploy &&
-  gt -C "$work/repo" remote add origin "$work/remote"; }; then
+  gt -C "$work/repo" remote add origin "$work/remote" &&
+  gt -C "$work/repo" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"; }; then
   echo "FAIL: could not make the remote that Argo CD deploys from"
   exit 1
 fi

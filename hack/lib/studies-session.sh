@@ -111,21 +111,26 @@ EOF
 
 # studies_seed_lines DIR [fetch]: what studies_seed_id digests, one line for each Application and one for what each
 # automated orphan deployed, or one line that says why it could not be read.
+# DIR/revs gets each branch that was read and the commit it was read at, so a caller can seed from exactly those.
+# A fetch names where the branch lands, because a clone that follows one branch would otherwise fetch another without
+# moving what this reads.
 studies_seed_lines() {
   local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes sha render why
   if [[ "$fetch" == fetch ]]; then
-    why="$(git fetch -q "$remote" main 2>&1)" || { echo "could not fetch main from $remote: ${why:0:200}"; return 1; }
+    why="$(git fetch -q "$remote" "+refs/heads/main:refs/remotes/$remote/main" 2>&1)" || { echo "could not fetch main from $remote: ${why:0:200}"; return 1; }
   fi
-  root="$(git rev-parse --verify -q "$remote/main^{commit}")" || { echo "there is no $remote/main to read the Applications from"; return 1; }
+  root="$(git rev-parse --verify -q "refs/remotes/$remote/main^{commit}")" || { echo "there is no $remote/main to read the Applications from"; return 1; }
+  printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
   apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
   while IFS=$'\t' read -r name file cascade automated rev path ns makes; do
     printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes"
     [[ "$cascade" == orphan && "$automated" == automated && "$rev" != - ]] || continue
     if [[ "$fetch" == fetch ]]; then
-      why="$(git fetch -q "$remote" "$rev" 2>&1)" || { echo "could not fetch $rev from $remote: ${why:0:200}"; return 1; }
+      why="$(git fetch -q "$remote" "+refs/heads/$rev:refs/remotes/$remote/$rev" 2>&1)" || { echo "could not fetch the branch $rev from $remote: ${why:0:200}"; return 1; }
     fi
-    sha="$(git rev-parse --verify -q "$remote/$rev^{commit}")" || { echo "$name deploys $rev, and there is no $remote/$rev"; return 1; }
+    sha="$(git rev-parse --verify -q "refs/remotes/$remote/$rev^{commit}")" || { echo "$name deploys $rev, and there is no $remote/$rev"; return 1; }
+    printf '%s\t%s\n' "$rev" "$sha" >>"$tmp/revs" || { echo "could not note the commit of $remote/$rev"; return 1; }
     [[ "$path" == config/* ]] || { echo "$name deploys $path, which is not under config"; return 1; }
     if [[ ! -d "$tmp/$sha" ]]; then
       mkdir -p "$tmp/$sha" && git archive -o "$tmp/$sha.tar" "$sha" config && tar -x -f "$tmp/$sha.tar" -C "$tmp/$sha" ||
@@ -136,17 +141,22 @@ studies_seed_lines() {
   done <<<"$apps"
 }
 
-# studies_seed_id [fetch]: one digest of what Argo CD leaves on the cluster when a study starts, or why there is none.
+# studies_seed_id [fetch [FILE]]: one digest of what Argo CD leaves on the cluster when a study starts, or why there is none.
 # It covers the Applications that the main branch declares and the manifests of every automated orphan, rendered from the
 # branch that it names.
 # With fetch the branches are read from the remote first, because Argo CD deploys what the remote holds now and not what
 # this clone last saw.
+# FILE gets the commit of each branch that the digest was read from.
 studies_seed_id() {
   local tmp lines rc=0
   tmp="$(mktemp -d)" || { echo "no temporary directory"; return 1; }
   lines="$(studies_seed_lines "$tmp" "${1:-}")" || rc=1
+  if ((rc == 0)) && [[ -n "${2:-}" ]]; then
+    cp "$tmp/revs" "$2" || { rc=1; lines="could not write the commits that were read to $2"; }
+  fi
   rm -rf "$tmp"
-  ((rc == 0)) || { echo "$lines"; return 1; }
+  # A failure's reason is its last line; the lines before it are what was read until then.
+  ((rc == 0)) || { echo "${lines##*$'\n'}"; return 1; }
   sha256sum <<<"$lines" | cut -d' ' -f1
 }
 

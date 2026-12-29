@@ -61,7 +61,6 @@ REG_PORT=${REG_PORT:-5078}
 SEED_REMOTE=$STUDIES_SEED_REMOTE
 # The registry image hack/argo-revert-drill.sh pins.
 REG_IMAGE=registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
-NODE_IMAGE=${NODE_IMAGE:-$KO_EKS_NODE_IMAGE}
 SYS_NS=gpu-platform-control-plane-system
 ARGO_MANAGER=argocd-controller
 SHARED=/shared-volumes
@@ -94,8 +93,14 @@ $dirty"
 SOURCE_ID=$(studies_source_id) || abort "$SOURCE_ID"
 HEAD_SHA=$(git rev-parse HEAD) || abort "could not read HEAD"
 # Fetched here, so the digest and everything seeded below are of what the remote holds now.
-SEED_ID=$(studies_seed_id fetch) || abort "$SEED_ID"
-SEED_ROOT=$(git rev-parse --verify -q "$SEED_REMOTE/main^{commit}") || abort "no $SEED_REMOTE/main to read the Applications from"
+# The commits are kept with it, so a branch that moves while the images build cannot change what is seeded under this digest.
+revs=$(mktemp) || abort "no temporary file"
+SEED_ID=$(studies_seed_id fetch "$revs") || { rm -f "$revs"; abort "$SEED_ID"; }
+declare -A SEED_REV=()
+while IFS=$'\t' read -r branch sha; do SEED_REV[$branch]=$sha; done <"$revs"
+rm -f "$revs"
+SEED_ROOT=${SEED_REV[main]:-}
+[ -n "$SEED_ROOT" ] || abort "the digest of what Argo CD leaves named no commit of main"
 # The session's own code, so what is rehearsed is what runs; a function that was renamed stops the rehearsal here.
 session_function() {
   awk -v s="$1() {" '$0 == s { on = 1 } on { print } on && $0 == "}" { exit }' hack/eks-gitops-session.sh
@@ -181,9 +186,9 @@ containerdConfigPatches:
   [plugins."io.containerd.grpc.v1.cri".registry]
     config_path = "/etc/containerd/certs.d"
 nodes:
-- {role: control-plane, image: "$NODE_IMAGE"}
-- {role: worker, image: "$NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
-- {role: worker, image: "$NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
+- {role: control-plane, image: "$KO_EKS_NODE_IMAGE"}
+- {role: worker, image: "$KO_EKS_NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
+- {role: worker, image: "$KO_EKS_NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
 EOF
 run ko_create "$CLUSTER_NAME" "$KO_MARK" --config "$WORK/kind.yaml" --wait 180s || die "kind create"
 CREATED=1
@@ -294,7 +299,8 @@ while IFS=$'\t' read -r name file cascade automated rev path ns makes; do
     apply -f "$file" || die "the Application $name"
     printf '%s\t%s\t%s\n' "$name" - "the Application only: it is not synced by itself, or deploys a chart" >>"$OUT/seed.tsv"
   else
-    sha=$(git rev-parse --verify -q "$SEED_REMOTE/$rev^{commit}") || die "$name deploys $rev, and there is no $SEED_REMOTE/$rev"
+    sha=${SEED_REV[$rev]:-}
+    [ -n "$sha" ] || die "$name deploys $rev, which the digest of what Argo CD leaves did not read"
     [[ $path == config/* ]] || die "$name deploys $path, which is not under config"
     seed_tree "$sha" || die "read config of $sha"
     kubectl kustomize "$WORK/seed/$sha/$path" >"$WORK/seed-$name.yaml" 2>>"$LOG" || die "render $path of $sha"
