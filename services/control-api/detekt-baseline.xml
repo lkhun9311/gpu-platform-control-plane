@@ -1,0 +1,100 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$id == null || storageUri == null || image.isNullOrEmpty() || revision == null</ID>
+    <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$override fun write( read: DeploymentState, current: ModelRelease, previous: ModelRelease?, operation: ReleaseOperation.Key?, attempt: String, beforeUpdate: Runnable, ): DeploymentState</ID>
+    <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun decodeOperations(value: String?, uid: String, live: Live): List&lt;ReleaseOperation&gt;</ID>
+    <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun send( read: DeploymentState, obj: GenericKubernetesResource, history: String?, beforeUpdate: Runnable, ): DeploymentState</ID>
+    <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun toState(o: GenericKubernetesResource): DeploymentState</ID>
+    <ID>CyclomaticComplexMethod:ModelReleaseContractTest.kt$ModelReleaseContractTest.Companion$fun render(file: Descriptors.FileDescriptor): List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$private fun rollout(caller: Caller?, request: StreamRolloutRequest, key: TenantApiKey): Flow&lt;WireStatus&gt;</ID>
+    <ID>CyclomaticComplexMethod:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite()</ID>
+    <ID>CyclomaticComplexMethod:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noOperationIsEverWrittenTwice()</ID>
+    <ID>CyclomaticComplexMethod:ReleaseIntentTest.kt$ReleaseIntentTest$private fun retryAfter( service: ModelReleaseService, name: String, image: String, asked: Content, steps: List&lt;Step&gt;, case: String, ): String</ID>
+    <ID>DestructuringDeclarationWithTooManyEntries:ReleaseCli.kt$val (_, verb, namespace, name) = args</ID>
+    <ID>LargeClass:ModelReleaseGrpcTest.kt$ModelReleaseGrpcTest : PostgresTest</ID>
+    <ID>LargeClass:ReleaseIntentTest.kt$ReleaseIntentTest : PostgresTest</ID>
+    <ID>LongMethod:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$private fun rollout(caller: Caller?, request: StreamRolloutRequest, key: TenantApiKey): Flow&lt;WireStatus&gt;</ID>
+    <ID>LongMethod:ReleaseCli.kt$internal suspend fun runVerb( stub: ModelReleaseServiceCoroutineStub, headers: Metadata, args: Array&lt;String&gt;, callDeadline: Duration = CALL_DEADLINE, streamDeadline: Duration = STREAM_DEADLINE, tenantKey: String = "", revision: String = "", print: (MessageOrBuilder) -&gt; Unit, )</ID>
+    <ID>LongMethod:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite()</ID>
+    <ID>LongMethod:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noOperationIsEverWrittenTwice()</ID>
+    <ID>LongParameterList:GrpcServerConfig.kt$GrpcServerConfig$( resolving: ResolveKeyUseCase, usage: TenantUsageQuery, releases: ModelReleaseUseCase, served: ServedRevisionUseCase, journal: ReleaseJournal, access: Access, auth: CallAuthInterceptor, calls: DomainCalls, props: GrpcProperties, )</ID>
+    <ID>LongParameterList:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$( key: ReleaseOperation.Key?, attempt: String, read: DeploymentState, sentSpec: Map&lt;*, *&gt;, current: ModelRelease, previous: ModelRelease?, )</ID>
+    <ID>LongParameterList:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$( private val releases: ModelReleaseUseCase, private val served: ServedRevisionUseCase, private val journal: ReleaseJournal, private val calls: ClusterCalls, private val maxStream: Duration, private val pollInterval: Duration, private val servedInterval: Duration, )</ID>
+    <ID>LongParameterList:ModelReleaseGrpcTest.kt$ModelReleaseGrpcTest$( namespace: String, name: String, phase: String, ready: Int, available: String, reason: String, observed: Long? = null, )</ID>
+    <ID>LongParameterList:ReleaseAuditTest.kt$ReleaseAuditTest$( id: String, user: String = "alice", uid: String = "", generation: Long = 0, operation: String = "", on: String = name, )</ID>
+    <ID>LongParameterList:ReleaseCli.kt$( stub: ModelReleaseServiceCoroutineStub, headers: Metadata, args: Array&lt;String&gt;, callDeadline: Duration = CALL_DEADLINE, streamDeadline: Duration = STREAM_DEADLINE, tenantKey: String = "", revision: String = "", print: (MessageOrBuilder) -&gt; Unit, )</ID>
+    <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( id: String, uid: String = "", generation: Long = 0, operation: String = "", user: String = "alice", on: ModelReleaseServiceCoroutineStub = stub, )</ID>
+    <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( id: String, uid: String, generation: Long, operation: String, user: String = "alice", name: String = "chat", )</ID>
+    <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( requestedImage: String, uid: String, generation: Long, operation: String, storage: String = "stub://chat/r1", name: String = "chat", id: String = "r2", )</ID>
+    <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( service: ModelReleaseService, name: String, image: String, asked: Content, steps: List&lt;Step&gt;, case: String, )</ID>
+    <ID>LongParameterList:ServedRevisionTest.kt$ServedRevisionTest$( pod: String, artifact: String = R1, args: List&lt;String&gt; = listOf("--model", "chat", "--model-path", R1), image: String = "engine:v1", revision: String = "", init: List&lt;String&gt; = emptyList(), sidecar: String? = null, sidecarName: String = "sidecar", )</ID>
+    <ID>LongParameterList:TenantComputeTest.kt$TenantComputeTest$(kind: ResourceDefinitionContext, name: String, namespace: String, spec: Map&lt;String, Any?&gt;, status: Map&lt;String, Any?&gt;, owner: GenericKubernetesResource? = null)</ID>
+    <ID>LongParameterList:TenantDeploymentStateTest.kt$TenantDeploymentStateTest$( reason: String, status: String = "False", ready: Int = 0, capacity: String = "", generation: Long = 3, observed: Long = 3, condition: Long = 3, )</ID>
+    <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$200</ID>
+    <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$401</ID>
+    <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$403</ID>
+    <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$404</ID>
+    <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$429</ID>
+    <ID>MagicNumber:GrpcProperties.kt$60</ID>
+    <ID>MagicNumber:GrpcProperties.kt$GrpcProperties$10</ID>
+    <ID>MagicNumber:GrpcProperties.kt$GrpcProperties$30</ID>
+    <ID>MagicNumber:GrpcProperties.kt$GrpcProperties$5</ID>
+    <ID>MagicNumber:GrpcTransport.kt$ServingCertificate$16</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$1000.0</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$1000L</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$3</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$4</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$5</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$6</ID>
+    <ID>MagicNumber:JdbcReleaseJournal.kt$JdbcReleaseJournal$7</ID>
+    <ID>MagicNumber:KubernetesEnginePods.kt$KubernetesEnginePods$403</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$429</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$500</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$400</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$401</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$404</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$408</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$409</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$422</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$429</ID>
+    <ID>MagicNumber:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$499</ID>
+    <ID>MatchingDeclarationName:GrpcTestSupport.kt$InProcessGrpc : AutoCloseable</ID>
+    <ID>MemberNameEqualsClassName:PersonErrorDispatchTest.kt$PersonErrorDispatchTest.Broken$@GetMapping("/broken") fun broken(): String</ID>
+    <ID>NestedBlockDepth:KubernetesAdaptersTest.kt$KubernetesAdaptersTest$@Test fun anUnauthorizedWriteIsNotResentWithARefreshedToken()</ID>
+    <ID>NestedBlockDepth:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite()</ID>
+    <ID>NestedBlockDepth:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noOperationIsEverWrittenTwice()</ID>
+    <ID>NestedBlockDepth:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noRetryEverReportsAReleaseTheObjectDidNotHold()</ID>
+    <ID>ReturnCount:GrpcAuth.kt$CallAuthInterceptor$override fun &lt;Q, R&gt; interceptCall( call: ServerCall&lt;Q, R&gt;, headers: Metadata, next: ServerCallHandler&lt;Q, R&gt;, ): ServerCall.Listener&lt;Q&gt;</ID>
+    <ID>ReturnCount:GrpcAuth.kt$CallAuthInterceptor$private fun authenticate(header: String?): Authentication?</ID>
+    <ID>ReturnCount:KubernetesEnginePods.kt$KubernetesEnginePods$override fun find(namespace: String, name: String): Optional&lt;EnginePod&gt;</ID>
+    <ID>ReturnCount:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun argoMarker(o: GenericKubernetesResource): String?</ID>
+    <ID>ReturnCount:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun decode(value: String?): ModelRelease?</ID>
+    <ID>SwallowedException:GrpcAuth.kt$CallAuthInterceptor$e: IllegalArgumentException</ID>
+    <ID>SwallowedException:GrpcTransportTest.kt$GrpcTransportTest$e: java.io.IOException</ID>
+    <ID>SwallowedException:JdbcReleaseJournal.kt$JdbcReleaseJournal$e: DuplicateKeyException</ID>
+    <ID>SwallowedException:KubernetesEnginePods.kt$KubernetesEnginePods$e: RuntimeException</ID>
+    <ID>SwallowedException:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$e: Exception</ID>
+    <ID>SwallowedException:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$e: InvalidRequestException</ID>
+    <ID>SwallowedException:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$e: TimeoutCancellationException</ID>
+    <ID>SwallowedException:ModelReleaseGrpcTest.kt$ModelReleaseGrpcTest$e: StopCollecting</ID>
+    <ID>SwallowedException:UsageGrpcService.kt$UsageGrpcService$e: TimeoutCancellationException</ID>
+    <ID>ThrowsCount:ClusterCalls.kt$ClusterCalls$suspend fun &lt;T&gt; run(ceilingMillis: Long? = null, block: () -&gt; T): T</ID>
+    <ID>ThrowsCount:DomainCalls.kt$DomainCalls$suspend fun &lt;T&gt; run(ceilingMillis: Long? = null, block: () -&gt; T): T</ID>
+    <ID>TooGenericExceptionCaught:ClusterCalls.kt$ClusterCalls$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:DomainCalls.kt$DomainCalls$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:GrpcServerConfig.kt$GrpcServerLifecycle$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:GrpcTransport.kt$ServingCertificate$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:KubernetesEnginePods.kt$KubernetesEnginePods$e: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ReleaseReconcilerLifecycle.kt$ReleaseReconcilerLifecycle$e: Exception</ID>
+    <ID>TooManyFunctions:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments : InferenceDeployments</ID>
+    <ID>TooManyFunctions:KubernetesTenantCompute.kt$KubernetesTenantCompute : TenantCompute</ID>
+    <ID>UseCheckOrError:GrpcTokenTest.kt$GrpcTokenTest.&lt;no name provided&gt;$throw IllegalStateException("no database")</ID>
+    <ID>UseCheckOrError:PersonErrorDispatchTest.kt$PersonErrorDispatchTest.Broken$throw IllegalStateException("an outage")</ID>
+    <ID>UseCheckOrError:ReleaseReconcilerTest.kt$ReleaseReconcilerTest.&lt;no name provided&gt;$throw IllegalStateException("cannot be read")</ID>
+    <ID>UseCheckOrError:ServedRevisionTest.kt$ServedRevisionTest.&lt;no name provided&gt;$throw IllegalStateException("could not check with $tenantApiKey")</ID>
+  </CurrentIssues>
+</SmellBaseline>

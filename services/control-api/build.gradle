@@ -171,3 +171,32 @@ tasks.register('releaseCli', JavaExec) {
     mainClass = 'io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt'
     standardInput = System.in
 }
+
+// detekt runs from its own classpath as a plain Java program, not as a Gradle plugin.
+// The plugin would have to match the Kotlin plugin's compiler version; the command line jar brings its own.
+// The baseline lists the findings recorded when the gate was added, so only a new finding fails.
+// The self-contained jar is taken alone, because dependency management would otherwise move its Kotlin compiler to this build's version.
+configurations {
+    detekt {
+        transitive = false
+    }
+}
+dependencies {
+    detekt 'io.gitlab.arturbosch.detekt:detekt-cli:1.23.8:all'
+}
+def detektArgs = ['--input', 'src/main/kotlin,src/test/kotlin', '--build-upon-default-config', '--config', 'detekt.yml',
+                  '--baseline', 'detekt-baseline.xml']
+tasks.register('detekt', JavaExec) {
+    group = 'verification'
+    description = 'Fails on a Kotlin finding that detekt-baseline.xml does not list.'
+    classpath = configurations.detekt
+    mainClass = 'io.gitlab.arturbosch.detekt.cli.Main'
+    args detektArgs
+}
+tasks.register('detektBaseline', JavaExec) {
+    group = 'verification'
+    description = 'Rewrites detekt-baseline.xml from the findings of the current sources.'
+    classpath = configurations.detekt
+    mainClass = 'io.gitlab.arturbosch.detekt.cli.Main'
+    args detektArgs + ['--create-baseline']
+}
