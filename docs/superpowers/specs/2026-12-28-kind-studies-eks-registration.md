@@ -17,7 +17,7 @@ kind's volumes are directories of that node, so no volume could follow a Pod, an
 | Part | Value |
 |---|---|
 | Cluster | one EKS cluster that the session creates and destroys |
-| Nodes | two `t3.large`, On-Demand, no GPU |
+| Nodes | two `t3.large`, no GPU, On-Demand or Spot as the approval names; on Spot nothing is built when an hour of one costs more than its On-Demand price of $0.104 |
 | Volumes | EBS `gp3` through the CSI driver, 10 GiB for each replica's ledger |
 | Gateway | three replicas of `config/gateway-ha-metered` with Redis, built from the session's commit |
 | Engine | the repository's CPU stub |
@@ -39,6 +39,11 @@ The session therefore checks the storage before it makes the stack:
 3. One claim must get a volume that a Pod can write to.
 
 When one of these fails, nothing is measured and the cluster is destroyed.
+
+**Spot can take a node away at any time.**
+The runner records both nodes before and after every cell: their identity, whether they take Pods, and since when they are Ready.
+A cell is no result when they are not the same two nodes without a break, because the loss of a node disturbed it and not its own fault.
+That holds for a cell that would have failed too, and what it saw of the bills still counts for the other cells.
 
 ## The cells, in order
 
@@ -109,6 +114,7 @@ Three moves show whether it works and roughly how long it takes, and they are to
 
 The least time to live is 296 minutes, which is the sum of every limit.
 With 40 minutes for a destroy by the watchdog, a session in which every limit is reached costs at most $2.50 by the prices in this repository, and the cap is $3.
+That figure counts the nodes at the On-Demand price, which is also the most the session accepts for Spot.
 Four prices are not known and are not in that figure: surplus CPU credits of the `t3` nodes, the control plane's logs, the encryption key and the image registry.
 
 ## The studies that follow
@@ -162,4 +168,5 @@ No cell had run on EKS, so no result was known when the rules changed.
 | Prediction 1 | the measured wait was the only sign of the deadline | the time of the last look is written down too and has to agree with it | one number alone could not be checked |
 | The cells of the kind run | a line that no row of the cell explains was left out | in a record whose lines carry no window it still counts | that record's runner had already chosen the cell's lines |
 | The cost cap | the cost was rounded to a millionth of a dollar, sometimes down | it is rounded up | a session could cost a fraction of a cent more than the cap |
+| The nodes | On-Demand, and nothing said whether they stayed | On-Demand or Spot as the approval names, and a cell whose nodes changed is no result | an interruption must not be read as an answer |
 | Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |
