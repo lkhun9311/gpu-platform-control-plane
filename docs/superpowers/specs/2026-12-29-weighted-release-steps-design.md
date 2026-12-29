@@ -70,6 +70,7 @@ No write lowers a weight except the one rollback, and none leaves `rolled back`,
 **Proof of a revision** is an answer from each of its replicas, not a condition.
 It names the object's UID and digest, the artifact the answering replicas reported, how many answered with it, how many differed or could not be asked, whether every way to the object was covered, and when.
 It holds when the object is the recorded one, the artifact is the one recorded at the start, nothing differed, everything was covered, and it is no older than `proofMaxAge`.
+A replica that answers and names no artifact counts with those that differ, and a release does not start beside an old revision whose artifact has no name.
 A release starts only with such a proof for the candidate, so a rollout that has not finished cannot be judged by the old Pods' answers.
 It starts only beside an old revision that is proven too and carries no weight of an earlier release.
 A rollback needs a proof for the old revision whose answering replicas are at least those that answered when the release began.
@@ -92,7 +93,10 @@ The gateway reads an epoch only in the form the driver writes, `<release id>.<nu
 **The evidence is read from every gateway process, and a cohort is held to the processes on its record.**
 The driver lists the gateway's Pods whose container runs and reads each one's metrics port.
 A process is named by its Pod's UID and its start time, so a restarted container is another process.
-When a step opens, the record takes the names of the processes that were read, and each look while the step is observed adds the ones that are new.
+When a step opens, the record takes the names of the processes that were read.
+Each look adds the ones that are new, while the step is observed and while its cohort settles.
+A replica that is listed and gives no answer goes on record by its Pod, and only a process of that Pod read at the verdict stands for it.
+A process has left a cohort when it credits a later epoch of the same model's release; another model's epoch says nothing.
 A cohort passes only when every process on its record is read again at the verdict, and every process read has left the epoch.
 A replica that cannot be read, one that restarted and one that was replaced each leave the cohort without a pass, so it ends as not enough evidence.
 A release starts only when every gateway replica could be read.
@@ -102,6 +106,8 @@ A release starts only when every gateway replica could be read.
 | every recorded process read, all left the epoch | judged by the counts |
 | a replica gives no answer | no pass |
 | a recorded process is gone, or its start time changed | no pass |
+| a replica that gave no answer in an earlier look is gone | no pass |
+| a process credits a later epoch of another model only | no pass |
 | a count is lower than the same process gave before | no pass |
 | two replicas answer as one process | the reading is refused |
 
@@ -141,7 +147,7 @@ A test on a real API server takes each of these rights away in turn and sees the
 | Call | Does | Refused when |
 |---|---|---|
 | start | writes the first weight and the record in one update | either object lacks the label, carries a record or a weight, the candidate is not the younger, the model has a third deployment, either proof does not hold, or a gateway replica could not be read |
-| run, after a restart | goes on from the record; holds nothing else | |
+| run, after a restart | goes on from the record; holds nothing else | either object no longer carries the label: nothing is written until it does |
 | abort | rolls back once the old revision is proven, and until then freezes with the rollback owed | the release is over, or owes a rollback already |
 | close | removes the weight and the record of a completed release | the release did not complete, or the model has another deployment |
 
@@ -227,6 +233,12 @@ The design and the diff were each read by a second engine that was asked to refu
 | A gateway replica that was replaced inside a cohort takes its counts with it | fixed: the cohort is held to the processes on its record |
 | A candidate whose replicas changed during a step is promoted on the step's counts | fixed: the candidate is asked again before each higher weight |
 | Two releases started on each other's object | fixed: the candidate must be the younger deployment, and neither object may carry a record |
+| Two models released under one release id close each other's cohort | fixed: a cohort is left by its own model's epoch |
+| A replica that names no artifact proves an empty one | fixed: it counts with those that differ, and the start is refused |
+| A release goes on after an operator took the object back | fixed: every look checks the label on both objects first |
+| A process first seen while a cohort settles vanishes before the next look | fixed: it goes on record, as does a replica that gave no answer |
+| A count that went back across a look that failed is compared with nothing | fixed: the earlier count is kept |
+| The first step is stamped before the gateways were read | fixed: the clock is read after every source answered |
 | A pass seen after the grace still promotes | rejected: the cohort is closed, so the evidence is whole; the grace bounds the wait |
 | A gateway that cannot speak the candidate's TLS charges the candidate | rejected: the requests picked for it fail, and that is what the verdict is about |
 | A model whose policy the shared store refuses is refused with weights too | rejected: it was refused before, and the weights do not change it |
