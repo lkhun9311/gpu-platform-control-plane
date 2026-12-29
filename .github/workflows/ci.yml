@@ -8,9 +8,11 @@ on:
 
 permissions: {}
 
+# A newer commit of a pull request makes the older run's result moot, so that run stops and frees its runners.
+# A run for a push is never stopped: on main it pushes images and then records them, and it must not be cut between the two.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   AWS_REGION: ap-northeast-2
@@ -58,6 +60,8 @@ jobs:
   image-scan:
     name: Image scan
     runs-on: ubuntu-latest
+    # The longest of the 33 runs of 2026-12-28 and 29 took 7.3 minutes.
+    timeout-minutes: 25
     permissions:
       contents: read
     env:

@@ -775,6 +775,9 @@ workflow-checks: actionlint ## Lint the workflows, and run the checks that read 
 	bash hack/test/check-ci-triggers.sh
 	@# The secret scan reads a pull request's own commits, and this runs that choice and the scan on scratch repositories.
 	bash hack/test/check-secret-scan-range.sh
+	@# Timeouts, token scope, checkout credentials, pinning, privileged triggers and cancellation were kept by habit in each file.
+	@# This reads every workflow, and each of its rules is failed once by a fixture.
+	bash hack/test/check-workflow-limits.sh
 
 # The recipe is one line and its comments are up here, so that a dry run prints one line the shard check can tell from a check's commands.
 # The lookup refuses an unknown name, and make is never started without targets, where it would build the default goal.
