@@ -75,10 +75,27 @@ func ReadState(d *platformv1.InferenceDeployment) (State, bool, error) {
 		return State{}, true, fmt.Errorf("release record of %s/%s: %w", d.Namespace, d.Name, err)
 	}
 	// A record that could not have been written here is not acted on, because Weight would index past its plan.
-	if s.Plan.Validate() != nil || s.Step < 0 || s.Step >= len(s.Plan.Steps) || s.Seq < 1 || s.Candidate.UID != string(d.UID) {
+	if s.Plan.Validate() != nil || s.Step < 0 || s.Step >= len(s.Plan.Steps) || s.Seq < 1 || s.Candidate.UID != string(d.UID) || !s.coherent() {
 		return State{}, true, fmt.Errorf("release record of %s/%s does not describe a release of this object", d.Namespace, d.Name)
 	}
 	return s, true, nil
+}
+
+// coherent reports whether the phase is one Decide could have written with the rest of the record.
+// A phase that claims a pass has to carry it, so a record edited into a later phase is not taken for one that earned it.
+func (s State) coherent() bool {
+	passed := len(s.Verdicts) > 0 && s.Verdicts[len(s.Verdicts)-1].Verdict == VerdictPass && s.Verdicts[len(s.Verdicts)-1].Step == s.Step
+	switch s.Phase {
+	case PhaseObserving, PhaseFrozen, PhaseRolledBack:
+		return true
+	case PhaseSettling:
+		return s.Judged >= 1 && s.Judged < s.Seq
+	case PhaseHeld:
+		return s.Judged >= 1 && s.Judged < s.Seq && passed
+	case PhaseCompleted:
+		return s.Step == len(s.Plan.Steps)-1 && passed
+	}
+	return false
 }
 
 // write puts the record and the weight that belongs to it on the candidate in one update.
@@ -128,6 +145,10 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	}
 	if err := dr.Client.Get(ctx, types.NamespacedName{Namespace: candidate.Namespace, Name: stableName}, &stable); err != nil {
 		return State{}, err
+	}
+	// A weight left on the old revision by an earlier release would take its percent first and leave the candidate less than its own.
+	if _, weighted := stable.Annotations[WeightAnnotation]; weighted {
+		return State{}, fmt.Errorf("%s still carries a traffic weight of an earlier release", stable.Name)
 	}
 	if stable.Spec.Model.Name != cand.Spec.Model.Name {
 		return State{}, fmt.Errorf("%s serves %q and %s serves %q", cand.Name, cand.Spec.Model.Name, stable.Name, stable.Spec.Model.Name)
@@ -185,7 +206,10 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 			epochs = append(epochs, s.Epoch(s.Judged))
 		}
 		// An error leaves the evidence empty, which can freeze a release and can never move its weight.
-		in.Evidence, _ = dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, epochs)
+		// Rows that came back beside the error are dropped too: the source says it could not read everything.
+		if in.Evidence, err = dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, epochs); err != nil {
+			in.Evidence = nil
+		}
 	}
 	if dr.Budget != nil {
 		in.Budget = dr.Budget.BudgetState(ctx, cand.Namespace, cand.Spec.Model.Name)
@@ -196,7 +220,8 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 		var stable platformv1.InferenceDeployment
 		if err := dr.Client.Get(ctx, types.NamespacedName{Namespace: cand.Namespace, Name: s.Stable.Name}, &stable); err == nil {
 			if proof, err := dr.Prover.Prove(ctx, &stable); err == nil {
-				in.StableProof = proof
+				// The clock is read again, because asking took time and the proof is stamped after the first reading.
+				in.StableProof, in.Now = proof, dr.Now()
 				d = Decide(s, in)
 			}
 		}

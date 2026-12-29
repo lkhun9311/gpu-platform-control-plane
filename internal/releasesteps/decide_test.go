@@ -80,7 +80,10 @@ func TestDecide(t *testing.T) {
 	late := t0.Add(time.Minute + 31*time.Second)
 	bad := counts("r1.1", 40, 30, 10, 0)
 	good := counts("r1.1", 100, 100, 0, 0)
-	held := with(settling(), func(s *State) { s.Phase, s.Reason = PhaseHeld, ReasonBudgetSpent })
+	held := with(settling(), func(s *State) {
+		s.Phase, s.Reason = PhaseHeld, ReasonBudgetSpent
+		s.Verdicts = []VerdictRecord{{Step: 0, Weight: 10, Epoch: "r1.1", Verdict: VerdictPass, Started: 100, OK: 95, Failed: 5}}
+	})
 	due := with(observing(), func(s *State) {
 		s.Phase, s.RollbackDue, s.Cause, s.Reason = PhaseFrozen, true, ReasonErrorRate, ReasonUnproven
 	})
@@ -175,13 +178,19 @@ func TestDecide(t *testing.T) {
 
 		{"held: goes on when the budget is ok, without a second verdict", held, in(late.Add(time.Hour), BudgetOK, nil), ActionAdvance, VerdictNone, "",
 			func(t *testing.T, n State) {
-				if n.Step != 1 || n.Seq != 3 || n.Phase != PhaseObserving || len(n.Verdicts) != 0 {
+				if n.Step != 1 || n.Seq != 3 || n.Phase != PhaseObserving || len(n.Verdicts) != 1 {
 					t.Errorf("next = %+v", n)
 				}
 			}},
 		{"held: stays while the budget is spent, also with no evidence left", held, in(late.Add(time.Hour), BudgetSpent, nil), ActionWait, VerdictNone, ReasonBudgetSpent, nil},
 		{"held: reports the budget as it is now", held, in(late, BudgetUnknown, nil), ActionWait, VerdictNone, ReasonBudgetUnknown, nil},
 		{"held: a failure in the open epoch still rolls back", held, in(late, BudgetOK, proven(late), counts("r1.2", 40, 30, 10, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"held: a later failure in the cohort that passed is counted once with its pass", held, in(late, BudgetOK, proven(late), evWith(counts("r1.1", 100, 92, 8, 0), func(e *Evidence) { e.Partial = true })), ActionRollBack, VerdictFail, ReasonErrorRate,
+			func(t *testing.T, n State) {
+				if len(n.Verdicts) != 2 || n.Affected() != 8 {
+					t.Errorf("affected %d of %+v, want the cohort's 8 failures once", n.Affected(), n.Verdicts)
+				}
+			}},
 
 		{"frozen, rollback due: rolls back once the proof arrives", due, in(late, BudgetOK, proven(late)), ActionRollBack, VerdictNone, ReasonErrorRate,
 			func(t *testing.T, n State) {
@@ -308,16 +317,35 @@ func TestReadStateRefusesARecordItCouldNotHaveWritten(t *testing.T) {
 	if s, has, err := ReadState(object(encode(observing()))); err != nil || !has || s.Weight() != 10 {
 		t.Fatalf("ReadState of a good record = %+v, %v, %v", s, has, err)
 	}
+	// Every record Decide writes is one ReadState takes back.
+	for _, good := range []State{settling(), with(settling(), func(s *State) {
+		s.Phase, s.Verdicts = PhaseHeld, []VerdictRecord{{Step: 0, Verdict: VerdictPass}}
+	}), with(observing(), func(s *State) {
+		s.Phase, s.Step, s.Verdicts = PhaseCompleted, 2, []VerdictRecord{{Step: 2, Verdict: VerdictPass}}
+	}), with(observing(), func(s *State) { s.Phase = PhaseRolledBack }), with(observing(), func(s *State) { s.Phase = PhaseFrozen })} {
+		if _, _, err := ReadState(object(encode(good))); err != nil {
+			t.Errorf("ReadState refused a record in phase %s: %v", good.Phase, err)
+		}
+	}
 	if _, has, err := ReadState(&platformv1.InferenceDeployment{}); has || err != nil {
 		t.Fatalf("ReadState without a record = %v, %v", has, err)
 	}
 	refused := map[string]string{
-		"not JSON":                   "{",
-		"a step past the plan":       encode(with(observing(), func(s *State) { s.Step = 3 })),
-		"a step before the plan":     encode(with(observing(), func(s *State) { s.Step = -1 })),
-		"no plan":                    encode(with(observing(), func(s *State) { s.Plan = Plan{} })),
-		"no epoch":                   encode(with(observing(), func(s *State) { s.Seq = 0 })),
-		"copied from another object": encode(with(observing(), func(s *State) { s.Candidate.UID = "uid-elsewhere" })),
+		"not JSON":                    "{",
+		"a step past the plan":        encode(with(observing(), func(s *State) { s.Step = 3 })),
+		"a step before the plan":      encode(with(observing(), func(s *State) { s.Step = -1 })),
+		"no plan":                     encode(with(observing(), func(s *State) { s.Plan = Plan{} })),
+		"no epoch":                    encode(with(observing(), func(s *State) { s.Seq = 0 })),
+		"copied from another object":  encode(with(observing(), func(s *State) { s.Candidate.UID = "uid-elsewhere" })),
+		"held with no pass on record": encode(with(observing(), func(s *State) { s.Phase, s.Judged, s.Seq = PhaseHeld, 1, 2 })),
+		"held on the pass of another step": encode(with(observing(), func(s *State) {
+			s.Phase, s.Judged, s.Seq, s.Step = PhaseHeld, 3, 4, 1
+			s.Verdicts = []VerdictRecord{{Step: 0, Verdict: VerdictPass}}
+		})),
+		"completed with no pass on record": encode(with(observing(), func(s *State) { s.Phase, s.Step = PhaseCompleted, 2 })),
+		"completed before the last step":   encode(with(observing(), func(s *State) { s.Phase, s.Verdicts = PhaseCompleted, []VerdictRecord{{Verdict: VerdictPass}} })),
+		"settling on no closed cohort":     encode(with(observing(), func(s *State) { s.Phase = PhaseSettling })),
+		"a phase nobody defined":           encode(with(observing(), func(s *State) { s.Phase = "promoted" })),
 	}
 	for name, record := range refused {
 		if s, _, err := ReadState(object(record)); err == nil {

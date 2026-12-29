@@ -34,10 +34,13 @@ import (
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
-type fakeEvidence struct{ rows []Evidence }
+type fakeEvidence struct {
+	rows []Evidence
+	err  error
+}
 
 func (f *fakeEvidence) Evidence(context.Context, string, string, []string) ([]Evidence, error) {
-	return f.rows, nil
+	return f.rows, f.err
 }
 
 type fakeBudget struct{ state BudgetState }
@@ -46,7 +49,9 @@ func (f *fakeBudget) BudgetState(context.Context, string, string) BudgetState { 
 
 // fakeProver answers for each deployment with what the test says its replicas reported.
 type fakeProver struct {
-	now       func() time.Time
+	now func() time.Time
+	// takes is called before the answer is stamped, as the time the asking took.
+	takes     func()
 	artifact  map[string]string
 	answering map[string]int
 	asked     map[string]int
@@ -54,6 +59,9 @@ type fakeProver struct {
 
 func (f *fakeProver) Prove(_ context.Context, d *platformv1.InferenceDeployment) (*Proof, error) {
 	f.asked[d.Name]++
+	if f.takes != nil {
+		f.takes()
+	}
 	return &Proof{Target: IdentityOf(d), Artifact: f.artifact[d.Name], Answering: f.answering[d.Name], Covered: true, CheckedAt: f.now()}, nil
 }
 
@@ -175,6 +183,10 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if _, err := driver(cl).Begin(ctx, key, "m", "r2", plan, "rev-new", "rev-old"); err == nil {
 		t.Fatal("a second Begin replaced a release that was running")
 	}
+	// The candidate of this release cannot be the old revision of the next while it still carries its weight.
+	if _, err := driver(cl).Begin(ctx, types.NamespacedName{Namespace: "default", Name: "m"}, "m-canary", "r3", plan, "rev-old", "rev-new"); err == nil {
+		t.Fatal("Begin accepted an old revision that still carries a weight")
+	}
 	good := func(epoch string) Evidence {
 		return Evidence{Epoch: epoch, Backend: uid, Started: 100, OK: 100, Left: true, CoveredSince: t0.Add(-time.Hour)}
 	}
@@ -207,8 +219,13 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatalf("after the close: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
 	}
 
-	// Two controllers decide on the same record: one update is taken and the other is refused.
+	// A reader that could not reach every gateway says so, and the rows it did get are not a pass.
 	now = t0.Add(70 * time.Second)
+	ev.err = errors.New("one gateway did not answer")
+	step(ActionWait)
+	ev.err = nil
+
+	// Two controllers decide on the same record: one update is taken and the other is refused.
 	var inner Decision
 	racer := racingClient{Client: cl, between: func() { inner = step(ActionAdvance) }}
 	if _, err := driver(racer).Step(ctx, key); !apierrors.IsConflict(err) {
@@ -246,8 +263,10 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	}
 	step(ActionWait)
 	// It answers from both again: the one rollback happens, and the record says how many requests the failure touched.
+	// Asking takes two seconds, so the proof is stamped after the driver first read the clock.
 	prover.answering["m"] = 2
 	now = now.Add(10 * time.Second)
+	prover.takes = func() { now = now.Add(2 * time.Second) }
 	step(ActionRollBack)
 	obj, s = read()
 	if obj.Annotations[WeightAnnotation] != "0/"+digest+"/r1.4" || s.Phase != PhaseRolledBack || s.Affected() != 50 {

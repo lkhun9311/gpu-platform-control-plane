@@ -351,6 +351,10 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if (s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue)) && d.Action != ActionWait {
 				fail("a release that was over moved")
 			}
+			// Whatever Decide writes is a record the driver reads back after a restart.
+			if !n.coherent() {
+				fail("Decide wrote a record ReadState would refuse")
+			}
 			if d.Action != ActionWait {
 				ends["action "+string(d.Action)]++
 			}

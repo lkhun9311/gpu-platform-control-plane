@@ -172,9 +172,14 @@ func (s State) Share() Share {
 }
 
 // Affected is the picks of the candidate that failed, and those still open when a failure was found.
+// A cohort that was read twice, once for its pass and once for a later failure, is counted once, by its last reading.
 func (s State) Affected() int64 {
-	var n int64
+	last := map[string]VerdictRecord{}
 	for _, v := range s.Verdicts {
+		last[v.Epoch] = v
+	}
+	var n int64
+	for _, v := range last {
 		n += v.Failed
 		if v.Verdict == VerdictFail {
 			n += v.Started - v.OK - v.Failed - v.Unjudged
