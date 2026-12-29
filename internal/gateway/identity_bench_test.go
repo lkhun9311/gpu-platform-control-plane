@@ -29,7 +29,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -126,7 +125,7 @@ func (e *identityEnv) setSecret(tb testing.TB, data map[string][]byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), identitySync)
 	defer cancel()
 	key := types.NamespacedName{Name: identitySecret, Namespace: identityNamespace}
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: identitySecret, Namespace: identityNamespace}, Data: data}
+	sec := &corev1.Secret{Name: identitySecret, Namespace: identityNamespace, Data: data}
 	var live corev1.Secret
 	switch err := e.direct.Get(ctx, key, &live); {
 	case apierrors.IsNotFound(err):
@@ -161,7 +160,7 @@ func (e *identityEnv) setKeys(tb testing.TB, n int) {
 // benchPolicy is the i-th tenant's policy.
 func benchPolicy(i int) *platformv1.GPUQuotaPolicy {
 	return &platformv1.GPUQuotaPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("bench-policy-%04d", i)},
+		Name: fmt.Sprintf("bench-policy-%04d", i),
 		Spec: platformv1.GPUQuotaPolicySpec{
 			Tenant:          benchTenant(i),
 			TargetNamespace: fmt.Sprintf("ns-%04d", i),

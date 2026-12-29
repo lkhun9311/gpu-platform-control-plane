@@ -266,7 +266,7 @@ func TestIdentityLookupThroughTheGatewayCache(t *testing.T) {
 	// This part is last because it removes the Secret.
 	// Mutation that turns this red: answer ok=false with a nil error when the Secret cannot be read.
 	t.Run("a deleted secret is an unreadable key store and not an unknown key", func(t *testing.T) {
-		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: identitySecret, Namespace: identityNamespace}}
+		sec := &corev1.Secret{Name: identitySecret, Namespace: identityNamespace}
 		if err := e.direct.Delete(ctx, sec); err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +285,7 @@ func TestIdentityLookupThroughTheGatewayCache(t *testing.T) {
 func TestTiedPoliciesOfATenantAreChosenByName(t *testing.T) {
 	at := metav1.NewTime(time.Unix(1_700_000_000, 0))
 	policy := func(name, tenant string, created metav1.Time) *platformv1.GPUQuotaPolicy {
-		return &platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, CreationTimestamp: created},
+		return &platformv1.GPUQuotaPolicy{Name: name, CreationTimestamp: created,
 			Spec: platformv1.GPUQuotaPolicySpec{Tenant: tenant}}
 	}
 	c := fake.NewClientBuilder().WithScheme(plainScheme(t)).
@@ -306,9 +306,9 @@ func TestAPolicyTheIndexHandsOverForAnotherTenantIsNotUsed(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(plainScheme(t)).
 		WithIndex(&platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, func(client.Object) []string { return []string{"mine", "theirs"} }).
 		WithObjects(
-			&platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: "a-theirs", CreationTimestamp: old},
+			&platformv1.GPUQuotaPolicy{Name: "a-theirs", CreationTimestamp: old,
 				Spec: platformv1.GPUQuotaPolicySpec{Tenant: "theirs"}},
-			&platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: "b-mine", CreationTimestamp: metav1.NewTime(old.Add(time.Hour))},
+			&platformv1.GPUQuotaPolicy{Name: "b-mine", CreationTimestamp: metav1.NewTime(old.Add(time.Hour)),
 				Spec: platformv1.GPUQuotaPolicySpec{Tenant: "mine"}}).Build()
 	got, err := (&Server{Client: c}).policyForTenant(context.Background(), "mine")
 	if err != nil || got.Name != "b-mine" {

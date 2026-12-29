@@ -30,7 +30,6 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -75,11 +74,11 @@ func manyTenantServer(t *testing.T, tenants int, model, upstream string) *Server
 	for i := range tenants {
 		tenant := fmt.Sprintf("series-tenant-%04d", i)
 		keys[HashedKeyEntry(fmt.Sprintf("series-key-%04d", i))] = []byte(tenant)
-		objs = append(objs, &platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: tenant},
+		objs = append(objs, &platformv1.GPUQuotaPolicy{Name: tenant,
 			Spec: platformv1.GPUQuotaPolicySpec{Tenant: tenant, TargetNamespace: testTenantNS,
 				RateLimit: &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 60, Burst: 5}}})
 	}
-	objs = append(objs, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: testSecret, Namespace: testGatewayNS}, Data: keys})
+	objs = append(objs, &corev1.Secret{Name: testSecret, Namespace: testGatewayNS, Data: keys})
 	cl := fake.NewClientBuilder().WithScheme(plainScheme(t)).
 		WithIndex(&platformv1.InferenceDeployment{}, ModelNameIndex, func(o client.Object) []string {
 			return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
