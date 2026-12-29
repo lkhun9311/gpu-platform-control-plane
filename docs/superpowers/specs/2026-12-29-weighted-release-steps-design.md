@@ -80,6 +80,74 @@ The weight and the record change in one update guarded by the resourceVersion th
 The decision is a pure function of the record and the inputs, so a restart reads the record and decides again; a decision that was not written did not happen.
 
 **Budget input for #1018:** `BudgetState(ctx, namespace, model)` returns `ok`, `spent` or `unknown`, and everything but `ok` holds.
+The driver reads it from a file that holds one of the three words, and a file that is missing or holds anything else is `unknown`.
+
+**Who may write the weight and the record.**
+Both annotations are held by the admission policy `release-owned-fields` (`config/policy`), next to the fields that say what a deployment serves.
+On an object that carries `platform.lkhun9311.github.io/release-owner=control-api`, only the release identity adds, changes or removes either of them.
+No object is created with them, or given the label while it carries them, by anybody: a weight that was there before the hand-over says nothing of who wrote it.
+A release starts only when the candidate and the old revision both carry the label, so every weight the gateway applies in a release was written under the rule.
+The gateway reads an epoch only in the form the driver writes, `<release id>.<number>`, and a weight with any other epoch is 0.
+
+**The evidence is read from every gateway process, and a cohort is held to the processes on its record.**
+The driver lists the gateway's Pods whose container runs and reads each one's metrics port.
+A process is named by its Pod's UID and its start time, so a restarted container is another process.
+When a step opens, the record takes the names of the processes that were read, and each look while the step is observed adds the ones that are new.
+A cohort passes only when every process on its record is read again at the verdict, and every process read has left the epoch.
+A replica that cannot be read, one that restarted and one that was replaced each leave the cohort without a pass, so it ends as not enough evidence.
+A release starts only when every gateway replica could be read.
+
+| Reading | Outcome for the cohort |
+|---|---|
+| every recorded process read, all left the epoch | judged by the counts |
+| a replica gives no answer | no pass |
+| a recorded process is gone, or its start time changed | no pass |
+| a count is lower than the same process gave before | no pass |
+| two replicas answer as one process | the reading is refused |
+
+**The served revision check is the proof, before a rollback and before a weight goes up.**
+The driver asks the gateway's route `GET /v1/gpuaas/deployments/{name}/served-revision` with the tenant's key, and the gateway asks every replica of the deployment by address.
+The answer is a proof only when it names the object and generation the driver read, lists nothing it could not cover, carries no refusal, and every replica that is not on its way out answered with one artifact.
+A rollback asks it of the old revision, as before.
+A step that passed asks it of the candidate before the next weight is written, and without it the release is held at its weight with `candidate-unproven` and asked again at the next look.
+So a candidate whose replicas were replaced by something else during a step is not given more requests on the strength of the step's counts.
+
+**A deployment at weight 0** is given no request while another deployment of the model can serve.
+The served revision check says so: its answer carries the refusal `traffic_weight_zero`, with the replicas' answers beside it.
+A refusal is no proof, so a deployment at weight 0 can be neither the old revision of a release nor the thing a rollback returns traffic to.
+After a rollback the candidate stays at weight 0 for as long as it exists, and what its replicas serve is still shown.
+Its owner deletes it; the record of a rollback is not cleared in place.
+
+**The driver runs in `platformctl`, under the release identity.**
+`platformctl release-steps run` is a loop that reads every record each round and writes at most one decision per release.
+It runs as a Deployment (`config/release-steps`) under the ServiceAccount the admission policy names as the release identity.
+`start`, `abort`, `close` and `status` are the same binary, run by a person or a pipeline under that identity.
+
+| Home | For | Against |
+|---|---|---|
+| `platformctl` under the release identity (chosen) | no new identity may write what a deployment serves; the policy's binding is unchanged; the binary existed and carries no controller | one more Deployment |
+| the operator's manager | a reconciler and a cache are there already | its ServiceAccount would be named a release writer, and would then hold every release-owned field on every handed-over object beside its rights on Nodes, Pods and quotas |
+
+| Right added to the release identity | Why |
+|---|---|
+| `inferencedeployments`: get, list, update, cluster-wide | read the two objects, find the records and count a model's deployments, write the weight with its record |
+| `pods`: list, in the gateway's namespace | find the gateway processes to read |
+
+The tenants' gateway keys are mounted from a Secret, one file per namespace, so the identity holds no right on Secrets.
+A test on a real API server takes each of these rights away in turn and sees the start refused, and sees that the identity cannot delete or create a deployment, read one Pod by name, or list Pods or Secrets elsewhere.
+
+**Start, resume, abort, close.**
+
+| Call | Does | Refused when |
+|---|---|---|
+| start | writes the first weight and the record in one update | either object lacks the label, carries a record or a weight, the candidate is not the younger, the model has a third deployment, either proof does not hold, or a gateway replica could not be read |
+| run, after a restart | goes on from the record; holds nothing else | |
+| abort | rolls back once the old revision is proven, and until then freezes with the rollback owed | the release is over, or owes a rollback already |
+| close | removes the weight and the record of a completed release | the release did not complete, or the model has another deployment |
+
+A second release of a model is refused while one runs.
+Its candidate is the same object, which carries a record; or another object, which is the model's third deployment; or the old revision, which is not the younger of the two.
+The candidate must be the younger deployment because the gateway orders a model's deployments by age, and it means that of two starts that name each other's object only one can be accepted.
 
 ## Rejected
 
@@ -120,6 +188,11 @@ The other choice is to serve an artifact nobody evaluated, and #1016 asks that i
 - Randomized model check: random plans, evidence (stale, partial, wrong epoch, not left), budgets, proofs and restarts, compared with a small oracle, asserting the three safety properties.
 - envtest: the record and the weight change together, a stale writer loses, a restart resumes the same step.
 - Gateway: share per epoch, weight 0, foreign digest, a late reply, a rescued attempt, a pick with a stale view after the epoch was left.
+- Admission, on a real API server: each of the two annotations added, changed and removed by the owner, a tenant and the release identity; creation and hand-over with them.
+- Evidence reader: a replica unread, restarted, replaced, unlisted, and a count that went back, each ending without a pass.
+- Prover: every way an answer falls short of a proof, and the gateway's answer for weight 0 read by the driver's own code.
+- Driver on a real API server under the shipped rights: start, a release finished by a second process, abort with and without a proven old revision, close, and a second release refused in each of its three shapes.
+- `hack/weighted-release/rehearse-kind.sh`: the five scenarios on kind, with the client's rows as the measure.
 
 ## What a kind and an EKS run would have to show
 
@@ -150,6 +223,10 @@ The design and the diff were each read by a second engine that was asked to refu
 | A slow reading starts the next step in the past | fixed: the clock is read after the sources answered |
 | A record edited to judge an earlier step's cohort | fixed: the judged epoch is the one just closed |
 | A failure in one cohort leaves the other's failures off the record | fixed: both readings are recorded |
+| A weight written by somebody else than the driver is applied | fixed: admission holds both annotations for the release identity, and a release runs only on handed-over objects |
+| A gateway replica that was replaced inside a cohort takes its counts with it | fixed: the cohort is held to the processes on its record |
+| A candidate whose replicas changed during a step is promoted on the step's counts | fixed: the candidate is asked again before each higher weight |
+| Two releases started on each other's object | fixed: the candidate must be the younger deployment, and neither object may carry a record |
 | A pass seen after the grace still promotes | rejected: the cohort is closed, so the evidence is whole; the grace bounds the wait |
 | A gateway that cannot speak the candidate's TLS charges the candidate | rejected: the requests picked for it fail, and that is what the verdict is about |
 | A model whose policy the shared store refuses is refused with weights too | rejected: it was refused before, and the weights do not change it |
@@ -157,15 +234,19 @@ The design and the diff were each read by a second engine that was asked to refu
 ## Limits
 
 - No latency rule: the verdict reads outcomes only.
-- The decision and its store are a library; the reader of the gateway's counts, the prover that calls the served revision check, and the call that starts a release are interfaces, not wired into a binary.
 - Counts live in each gateway process; every replica must be read, or the evidence is partial.
+- A gateway process is known to a cohort from the first look that reads it; the driver looks every two seconds.
+- Until its release starts, a candidate is an ordinary second deployment of the model and is reached as the routing policy says.
+- A candidate that cannot be proven before a higher weight is held, not rolled back; its requests are judged by the counts only.
+- The control API does not call the driver yet: a release in steps is started and aborted with `platformctl` under the release identity.
+- The budget is a file the driver reads; the calculator that writes it is #1018.
 - The share bound is per gateway process, and a fallback is not a pick.
 - A client that sends a failed request again is a second request.
 - The weight splits the backends a request can reach; when the old revision cannot serve a request at all, the candidate takes it whatever its weight.
-- The guard is one object's version, so two releases begun at the same moment on each other's object, or a third backend made while a rollback is decided, are not excluded by it; one writer per model is assumed.
+- The guard is one object's version, so a third deployment made while a start or a rollback is decided is seen at the next look and not by the write itself.
 - A gateway remembers the 512 epochs a model last left.
 - While a model has a weighted backend its routing policy is not applied, and with a `HoldCap` backend the weights are not applied.
 - The controller's and the gateway's clocks are compared for coverage; skew is not measured.
 - Looking often for a failure raises the chance of a false one; that errs towards the old revision.
-- Leaving a freeze is a person's edit; there is no call for it.
+- A freeze for want of evidence is left by an abort only; there is no call that takes it forward.
 - The digest covers what the spec carries; a tokenizer the spec does not name is not in it, and the promotion write stays with the pipeline.
