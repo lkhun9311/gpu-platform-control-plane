@@ -64,3 +64,4 @@ Every path in the tables below is under [`run/`](run).
 Addresses and home paths are taken out of `run/pods.txt` and `run/log.txt`; everything else is as the run wrote it.
 The first attempt ended in the setup, before any scenario, because an update of the gateway met a newer version of the object. The script now sends a patch.
 A second attempt passed all five scenarios too. A review then changed how a release's epochs are named, so the run was made again on the changed code, and this is that run.
+Three later commits are not in this run: a release now waits beside a third deployment, a candidate that was rolled back is no fallback, and a deployment made again under the old revision's name counts as a third one. The script passed all five scenarios once more with the first two. Tests cover the third.
