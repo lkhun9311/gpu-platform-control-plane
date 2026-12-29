@@ -32,8 +32,14 @@ data class InvoiceView(
     val vatIncluded: Boolean = false,
     val byModel: List<ModelView>,
     val byAccuracy: List<AccuracyView>,
-    val settlements: List<SettlementView>,
+    val settlements: List<Decision>,
 )
+
+/** A decision in what the reader may see of it, so a field added to one kind reaches no reader of the other. */
+sealed interface Decision
+
+/** What a tenant's own people get: that something was decided for this window and what it added to the bill. */
+data class TenantSettlementView(val uncountedRequests: Long?, val adjustmentUsd: String, val settledAt: String) : Decision
 
 /**
  * A decision a SETTLED invoice relies on, on a gap in the ledger or on requests without an engine count.
@@ -46,7 +52,7 @@ data class SettlementView(
     val adjustmentUsd: String,
     val reason: String,
     val settledAt: String,
-)
+) : Decision
 
 data class FxView(val rateDate: String, val version: Int, val krwPerUsd: String, val source: String, val sourceDate: String)
 
@@ -65,6 +71,21 @@ data class InvoiceRef(val windowFrom: String, val windowTo: String, val status: 
 
 data class LineView(val outcome: String, val accuracy: String?, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
 
+/** The windows a tenant has an invoice for, newest first; truncated says that older ones were left out. */
+data class WindowsView(val tenant: String, val truncated: Boolean, val windows: List<WindowView>)
+
+data class WindowView(
+    val windowFrom: String,
+    val windowTo: String,
+    val status: String,
+    val final: Boolean,
+    val totalUsd: String?,
+    val totalKrw: String?,
+)
+
+/** How many windows one answer lists; a setting, not a measurement. */
+const val MAX_WINDOWS = 200
+
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
@@ -79,6 +100,7 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
         }
         val key = parse(tenant, window)
         val inv = store.find(key) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no invoice for $tenant over $window")
+        val whole = access.readsAsThePlatform(auth)
         val rate = inv.fxRateId?.let(fx::byId)
         return InvoiceView(
             tenant = tenant,
@@ -101,7 +123,42 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
                 AccuracyView(it.accuracy, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
             },
             settlements = store.settlements(key).map {
-                SettlementView(it.id, it.gap, it.uncountedRequests, it.adjustmentUsd.toPlainString(), it.reason, it.settledAt.toString())
+                val usd = it.adjustmentUsd.toPlainString()
+                if (whole) {
+                    SettlementView(it.id, it.gap, it.uncountedRequests, usd, it.reason, it.settledAt.toString())
+                } else {
+                    TenantSettlementView(it.uncountedRequests, usd, it.settledAt.toString())
+                }
+            },
+        )
+    }
+
+    /**
+     * Which windows have an invoice, because [invoice] finds one only by its exact window.
+     * It has no parameter and refuses one, so nobody takes the whole list for a filtered one.
+     */
+    @GetMapping("/invoices/{tenant}/windows")
+    fun windows(@PathVariable tenant: String, @RequestParam params: Map<String, String>, auth: Authentication?): WindowsView {
+        if (!access.canRead(auth, tenant)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        }
+        if (params.isNotEmpty()) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "this read takes no parameters")
+        }
+        // One more than is shown tells a full answer from a cut one.
+        val found = store.newest(tenant, MAX_WINDOWS + 1)
+        return WindowsView(
+            tenant = tenant,
+            truncated = found.size > MAX_WINDOWS,
+            windows = found.take(MAX_WINDOWS).map {
+                WindowView(
+                    windowFrom = it.invoice.from.toString(),
+                    windowTo = it.invoice.to.toString(),
+                    status = it.invoice.status.name,
+                    final = it.invoice.final,
+                    totalUsd = it.totalUsd?.toPlainString(),
+                    totalKrw = it.totalKrw?.toPlainString(),
+                )
             },
         )
     }

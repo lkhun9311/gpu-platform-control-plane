@@ -3,6 +3,9 @@ billing:
     - {name: root, password: "{noop}root-pw", role: ADMIN}
     - {name: alice, password: "{noop}alice-pw", role: TENANT_ADMIN, tenant: team-a}
     - {name: bob, password: "{noop}bob-pw", role: VIEWER, tenant: team-b}
+    # The people of the tenant whose invoice relies on a decision.
+    - {name: dora, password: "{noop}dora-pw", role: TENANT_ADMIN, tenant: settled}
+    - {name: vera, password: "{noop}vera-pw", role: VIEWER, tenant: settled}
   control-api:
     # Unused: the tests replace the channel with an in-process one (FakeControlApi).
     target: dns:///unused.invalid:9090

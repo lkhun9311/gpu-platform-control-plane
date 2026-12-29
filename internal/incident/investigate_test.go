@@ -18,6 +18,7 @@ package incident
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -583,5 +584,49 @@ func TestInvestigateNothingLeft(t *testing.T) {
 	r := ask(Sources{}, Ask{})
 	if r.Verdict != Unknown || r.Sources["logs"].State != Missing || r.Sources["usage"].State != Missing || r.Sources["invoice"].State != Missing {
 		t.Fatalf("with no source: %s", r.Text())
+	}
+}
+
+// TestExplainRewordsEveryFailedRead holds that no raw error reaches a report whose reader may not see one.
+//
+// Mutations that turn it red: leave out explain in getAt, or decode with json.Unmarshal at one of the four sources.
+func TestExplainRewordsEveryFailedRead(t *testing.T) {
+	const raw = "RAW-UPSTREAM"
+	whole := oneCut()
+	stand := func(broken, body string) Sources {
+		s := whole.serve(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
+		t.Cleanup(srv.Close)
+		at := map[string]*Endpoint{"logs": &s.Logs, "trace": &s.Traces, "usage": &s.Usage, "invoice": &s.Billing}[broken]
+		at.URL = srv.URL
+		if body == "" {
+			// Nobody listens there any more, so the error names the address.
+			srv.Close()
+		}
+		s.Explain = func(error) error { return errors.New("plain words") }
+		return s
+	}
+	for _, source := range []string{"logs", "trace", "usage", "invoice"} {
+		for _, body := range []string{"", raw, `{"entries":[{"startedAt":"` + raw + `"}],"data":"` + raw + `","invoice":"` + raw + `","_time":["` + raw + `"]}`} {
+			r := ask(stand(source, body), Ask{})
+			if got := r.Sources[source]; got.State != Missing || !strings.HasSuffix(got.Reason, "plain words") {
+				t.Errorf("%s with the answer %q is %+v", source, body, got)
+			}
+			if text := string(r.Text()); strings.Contains(text, raw) || strings.Contains(text, "127.0.0.1") {
+				t.Errorf("%s with the answer %q put a raw error into the report:\n%s", source, body, text)
+			}
+		}
+	}
+}
+
+func TestAnEndpointsOwnClientReadsIt(t *testing.T) {
+	s := stores(t)
+	asked := 0
+	s.Billing.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		asked++
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	if r := ask(s, Ask{}); r.Verdict != NotCharged || asked != 1 {
+		t.Errorf("%q with %d reads through billing's own client", r.Verdict, asked)
 	}
 }

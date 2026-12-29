@@ -38,6 +38,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
 )
 
 const (
@@ -79,6 +81,11 @@ type Config struct {
 	GatewayPlaintext bool
 	// GatewayKeysDir holds one file per tenant, named after it, with an API key of that tenant's.
 	GatewayKeysDir string
+	// Evidence is the log store, the trace store and billing, for the administrators' alarm, log and request screens.
+	// Its Usage is not read: the ledger is the control API's, which is asked as the person.
+	Evidence incident.Sources
+	// EvidencePlaintext accepts http to a log store and a billing service that are not on this machine.
+	EvidencePlaintext bool
 	// Files is the built page.
 	Files http.FileSystem
 	// IssuerClient and ControlAPIClient are apart so that a private CA trusted for the control API is not trusted for the issuer.
@@ -110,6 +117,9 @@ func (c Config) Validate() error {
 	if !carriesSecrets(api, c.ControlAPIPlaintext) {
 		return errors.New("the control API's URL must be https, because each request carries a person's token; plaintext has a setting of its own")
 	}
+	if err := c.validateEvidence(); err != nil {
+		return err
+	}
 	if c.GatewayURL == "" {
 		return nil
 	}
@@ -128,8 +138,10 @@ func (c Config) Validate() error {
 
 // carriesSecrets says whether a credential may travel to u: over https, or over http on this machine or where the operator accepted it.
 func carriesSecrets(u *url.URL, plaintext bool) bool {
-	return u.Scheme == "https" || u.Scheme == "http" && (plaintext || loopback(u))
+	return u.Scheme == "https" || onTheWeb(u) && (plaintext || loopback(u))
 }
+
+func onTheWeb(u *url.URL) bool { return u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") }
 
 func loopback(u *url.URL) bool {
 	ip := net.ParseIP(u.Hostname())
@@ -150,6 +162,10 @@ type Server struct {
 	source *http.Client
 	// gateway carries a tenant's key and has no timeout of its own, because a reply streams for longer than a read may take.
 	gateway *http.Client
+	// evidence reads Prometheus and the log store for the operations routes.
+	evidence *http.Client
+	// investigations and opsReads hold one entry for each read of their kind that runs.
+	investigations, opsReads chan struct{}
 }
 
 // NewServer checks the configuration and prepares an empty set of sessions.
@@ -182,6 +198,7 @@ func NewServer(cfg Config) (*Server, error) {
 		exchanges: make(chan struct{}, maxExchanges),
 		issuer:    credentialClient(cfg.IssuerClient), api: credentialClient(cfg.ControlAPIClient),
 		source: &http.Client{Timeout: upstreamTimeout}, gateway: gateway,
+		evidence: credentialClient(nil), investigations: make(chan struct{}, maxInvestigations), opsReads: make(chan struct{}, maxOpsReads),
 	}, nil
 }
 
@@ -206,9 +223,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+callbackPath, s.callback)
 	mux.HandleFunc("POST /auth/logout", s.logout)
 	// Each upstream path is written out, so no path a browser sends reaches an upstream as it came.
-	mux.HandleFunc("GET /api/v1/tenants", func(w http.ResponseWriter, r *http.Request) {
-		s.readControlAPI(w, r, "/api/v1/tenants")
-	})
 	mux.HandleFunc("GET /api/v1/tenants/{tenant}/usage", func(w http.ResponseWriter, r *http.Request) {
 		tenant := r.PathValue("tenant")
 		if !tenantName.MatchString(tenant) {
@@ -226,6 +240,25 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.readControlAPI(w, r, "/api/v1/tenants/"+tenant+"/usage/requests")
 	})
+	// What a tenant may see of its deployments and of the audit log is the control API's decision, for this page and for REST alike.
+	for _, what := range []string{"deployments", "audit"} {
+		mux.HandleFunc("GET /api/v1/tenants/{tenant}/"+what, func(w http.ResponseWriter, r *http.Request) {
+			tenant := r.PathValue("tenant")
+			if !tenantName.MatchString(tenant) {
+				http.NotFound(w, r)
+				return
+			}
+			s.readControlAPI(w, r, "/api/v1/tenants/"+tenant+"/"+what)
+		})
+	}
+	mux.HandleFunc("GET "+auditPath, func(w http.ResponseWriter, r *http.Request) {
+		s.readControlAPI(w, r, auditPath)
+	})
+	for _, routes := range []map[string]http.HandlerFunc{s.opsRoutes(), s.clusterRoutes(), s.recordRoutes()} {
+		for path, handler := range routes {
+			mux.HandleFunc("GET "+path, handler)
+		}
+	}
 	mux.HandleFunc("GET /api/v1/playground/models", s.listModels)
 	mux.HandleFunc("POST /api/v1/playground/chat", s.chat)
 	mux.HandleFunc("GET /k8s"+inferenceDeploymentsPath, func(w http.ResponseWriter, r *http.Request) {

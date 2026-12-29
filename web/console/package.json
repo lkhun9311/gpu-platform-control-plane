@@ -13,6 +13,8 @@
     "dev:sample": "VITE_CONSOLE_DATA=sample vite"
   },
   "dependencies": {
+    "@cloudscape-design/components": "3.0.1442",
+    "@cloudscape-design/global-styles": "1.0.73",
     "react": "19.2.9",
     "react-dom": "19.2.9"
   },

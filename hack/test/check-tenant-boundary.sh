@@ -40,21 +40,29 @@ else
   bad "a tenant named null or a namespace named 0123 rendered as something other than a string"
 fi
 
-# The control API may read one named Pod of a tenant's namespace and nothing else there.
+# The control API may read one named Pod or ResourceQuota of a tenant's namespace, list three kinds there, and nothing else.
 if hack/tenant/render.sh t n --stdout | python3 -c '
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
-name = "control-api-served-revision"
-own = {d["kind"]: d for d in docs if d["metadata"]["name"] == name}
-role, binding = own["Role"], own["RoleBinding"]
-bound = [d for d in docs if d["kind"].endswith("Binding") and any(s["name"] == "control-api" for s in d["subjects"])]
-sys.exit(0 if role["rules"] == [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]
-         and binding["roleRef"]["kind"] == "Role" and binding["roleRef"]["name"] == name
-         and binding["subjects"] == [{"kind": "ServiceAccount", "name": "control-api", "namespace": "control-api"}]
-         and bound == [binding] and role["metadata"]["namespace"] == binding["metadata"]["namespace"] == "n" else 1)'; then
-  ok "the control API may get Pods in the tenant's namespace and nothing more"
+want = {
+    "control-api-served-revision": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}],
+    "control-api-tenant-deployments": [{"apiGroups": ["platform.lkhun9311.github.io"], "resources": ["inferencedeployments"], "verbs": ["list"]}],
+    "control-api-tenant-compute": [
+        {"apiGroups": ["platform.lkhun9311.github.io"], "resources": ["mltrainingjobs"], "verbs": ["list"]},
+        {"apiGroups": ["kueue.x-k8s.io"], "resources": ["localqueues"], "verbs": ["list"]},
+        {"apiGroups": [""], "resources": ["resourcequotas"], "verbs": ["get"]},
+    ],
+}
+bound = {d["metadata"]["name"]: d for d in docs if d["kind"].endswith("Binding") and any(s["name"] == "control-api" for s in d["subjects"])}
+roles = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Role"}
+sys.exit(0 if bound.keys() == want.keys() and all(
+    roles[n]["rules"] == rules
+    and bound[n]["roleRef"]["kind"] == "Role" and bound[n]["roleRef"]["name"] == n
+    and bound[n]["subjects"] == [{"kind": "ServiceAccount", "name": "control-api", "namespace": "control-api"}]
+    and roles[n]["metadata"]["namespace"] == bound[n]["metadata"]["namespace"] == "n" for n, rules in want.items()) else 1)'; then
+  ok "the control API may get Pods and ResourceQuotas and list InferenceDeployments, MLTrainingJobs and LocalQueues in the tenant's namespace and nothing more"
 else
-  bad "the bundle does not grant the control API exactly get on Pods in the tenant's namespace"
+  bad "the bundle does not grant the control API exactly get on Pods and ResourceQuotas and list on InferenceDeployments, MLTrainingJobs and LocalQueues in the tenant's namespace"
 fi
 
 # Orphaned children outlive their parent's count, so each kind the controllers create must be counted itself.

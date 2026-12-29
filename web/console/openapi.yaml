@@ -1,7 +1,7 @@
 # The contract the operations console is written against.
 # src/api/types.ts mirrors these schemas by hand, and src/api/client.ts names one method per operationId.
 # On an operator's machine the console fills it from kubectl proxy, Prometheus, the gateway's /usage and a labelled mock.
-# Signed in through cmd/console it fills getUsage from the control API (services/control-api/openapi.json), one tenant at a time.
+# Signed in through cmd/console it fills getUsage, the audit log and a tenant's own deployments from the control API (services/control-api/openapi.json).
 openapi: 3.0.3
 info:
   title: gpuaas operations console API
@@ -52,23 +52,57 @@ paths:
                   histograms:
                     type: array
                     items: { $ref: "#/components/schemas/Histogram" }
-  /api/v1/audit-events:
+  # The next three are served by the control API (services/control-api/openapi.json), which cmd/console asks as the signed-in person.
+  /api/v1/audit/recent:
     get:
       operationId: listAuditEvents
       parameters:
-        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 } }
       responses:
         "200":
-          description: Key issue and revoke events and deploy events, newest first.
+          description: Every tenant's entries as they were written, newest first, for an administrator.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next]
+                properties:
+                  entries: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+                  next: { type: integer, nullable: true }
+  /api/v1/tenants/{tenant}/deployments:
+    get:
+      operationId: listTenantDeployments
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The tenant's deployments in what its own people may see of them.
           content:
             application/json:
               schema:
                 type: object
                 required: [items]
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/AuditEvent" }
+                  items: { type: array, items: { $ref: "#/components/schemas/TenantDeployment" } }
+        "404": { description: "The tenant has no namespace of its own; code is no_namespace." }
+        "503": { description: "The cluster did not answer (code cluster_unreachable) or refused the control API (code deployments_unreadable)." }
+  /api/v1/tenants/{tenant}/audit:
+    get:
+      operationId: listTenantAudit
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The tenant's part of the audit log, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next]
+                properties:
+                  entries: { type: array, items: { $ref: "#/components/schemas/TenantAuditEntry" } }
+                  next: { type: integer, nullable: true }
   # The playground's three operations are served by cmd/console as they stand here, to a signed-in session with its X-CSRF-Token.
   /api/v1/playground/models:
     get:
@@ -136,6 +170,272 @@ paths:
       responses:
         "200":
           description: The tenant's records of that request id, none while the ledger's copy does not have it.
+  # The operations reads are served by cmd/console to an administrator, and a source that did not answer is said in the answer.
+  /api/v1/ops/alarms:
+    get:
+      operationId: listAlarms
+      responses:
+        "200":
+          description: One entry for each active alert, and one for each rule with none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmList" }
+  /api/v1/ops/alarms/{name}/graph:
+    get:
+      operationId: getAlarmGraph
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: What the alarm measures, with the query chosen by the server; 404 no_graph when it has none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmGraph" }
+  /api/v1/ops/logs:
+    get:
+      operationId: searchLogs
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: component, in: query, required: false, schema: { type: string } }
+        - { name: requestId, in: query, required: false, schema: { type: string } }
+        - { name: tenant, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: Stored lines, newest first, and how many there are over time.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogAnswer" }
+  /api/v1/ops/requests:
+    get:
+      operationId: listRequests
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: outcome, in: query, required: false, schema: { type: string, enum: [cut, refused, failed, ended] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: Requests by the gateway's last line of each, newest end first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RequestList" }
+  /api/v1/ops/requests/{requestId}:
+    get:
+      operationId: explainRequest
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+        - { name: tenant, in: query, required: false, schema: { type: string } }
+        - { name: entryId, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: The incident report of one request, with the changes around it; 422 request_id_not_kept when only a hash of the ID is stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+  # The cluster reads take no parameters, and a list says in truncated that it was cut.
+  /api/v1/ops/nodes:
+    get:
+      operationId: listGpuNodes
+      responses:
+        "200":
+          description: The nodes that have GPUs or are watched for GPU faults, and who holds their GPUs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GpuNodeList" }
+  /api/v1/ops/queues:
+    get:
+      operationId: listQueues
+      responses:
+        "200":
+          description: Kueue's shared queues and the queues that tenants submit to.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueList" }
+  /api/v1/ops/waiting-workloads:
+    get:
+      operationId: listWaitingWorkloads
+      responses:
+        "200":
+          description: What Kueue has not let start, with its reason, longest wait first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WaitingWorkloadList" }
+  /api/v1/ops/training-jobs:
+    get:
+      operationId: listTrainingJobs
+      responses:
+        "200":
+          description: Every tenant's training jobs, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrainingJobList" }
+  /api/v1/ops/quotas:
+    get:
+      operationId: listQuotas
+      responses:
+        "200":
+          description: Every GPU quota with its use, by tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QuotaList" }
+  /api/v1/ops/recovery-tests:
+    get:
+      operationId: listRecoveryTests
+      responses:
+        "200":
+          description: The recovery tests, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryTestList" }
+  /api/v1/ops/deployments/{namespace}/{name}:
+    get:
+      operationId: getDeploymentDetail
+      parameters:
+        - { name: namespace, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: One deployment without its image and its model's address; 404 not_found when there is none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeploymentDetailAnswer" }
+        default: { $ref: "#/components/responses/Refused" }
+  # The next reads are for a tenant's own people and for an administrator, and fields marked "administrators only" are absent for anybody else.
+  /api/v1/tenants:
+    get:
+      operationId: listTenants
+      responses:
+        "200":
+          description: The tenants the caller may read.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Tenant" } }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/tenants/{tenant}/keys:
+    get:
+      operationId: listKeys
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: What is known of the tenant's API keys, never a key itself; active ones first, then newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeyList" }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/key-snapshot:
+    get:
+      operationId: getKeySnapshot
+      responses:
+        "200":
+          description: Administrators only. How far the gateway's copy of the keys is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeySnapshot" }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/usage/sources:
+    get:
+      operationId: listUsageSources
+      responses:
+        "200":
+          description: Administrators only. The gateways whose usage records are read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageSourceList" }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/tenants/{tenant}/usage/gaps:
+    get:
+      operationId: listUsageGaps
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: The times in the window for which usage records are missing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageGapList" }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/tenants/{tenant}/usage/settlements:
+    get:
+      operationId: listSettlements
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: What an administrator decided about missing records of exactly this window.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettlementList" }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/tenants/{tenant}/invoices:
+    get:
+      operationId: listInvoices
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Which windows have an invoice, newest first and at most 200.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceList" }
+        default: { $ref: "#/components/responses/Refused" }
+  /api/v1/tenants/{tenant}/invoices/window:
+    get:
+      operationId: getInvoice
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time }, description: "windowFrom of a listed invoice." }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time }, description: "windowTo of the same invoice." }
+      responses:
+        "200":
+          description: One invoice; 404 not_found when no invoice has exactly this window.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceAnswer" }
+        default: { $ref: "#/components/responses/Refused" }
+  # The control API answers the next three (services/control-api/openapi.json), and its refusals carry a code: no_namespace, cluster_unreachable or compute_unreadable.
+  /api/v1/tenants/{tenant}/training-jobs:
+    get:
+      operationId: listTenantTrainingJobs
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The tenant's training jobs in its own namespace, newest first and at most 200.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantTrainingJobList" }
+  /api/v1/tenants/{tenant}/queues:
+    get:
+      operationId: listTenantQueues
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The queues the tenant submits training jobs to, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantQueueList" }
+  /api/v1/tenants/{tenant}/quota:
+    get:
+      operationId: getTenantQuota
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The tenant's GPU and request limits and its GPUs in use.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantQuota" }
 components:
   responses:
     Refused:
@@ -156,6 +456,676 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    SourceState:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [answered, missing] }
+        detail: { type: string, description: "Why it is missing, or what an answer does not hold." }
+    Sources:
+      type: object
+      description: One entry for each source of the answer; a list or a figure whose source is missing is empty or null and never zero.
+      additionalProperties: { $ref: "#/components/schemas/SourceState" }
+    Condition:
+      type: object
+      required: [type, status, reason, message, observedGeneration, lastTransitionTime]
+      properties:
+        type: { type: string }
+        status: { type: string }
+        reason: { type: string }
+        message: { type: string }
+        observedGeneration: { type: integer }
+        lastTransitionTime: { type: string, format: date-time, nullable: true }
+    GpuNodeList:
+      type: object
+      required: [sources, truncated, nodes]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        truncated: { type: boolean }
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [name, ready, schedulable, gpus, gpusAllocatable, gpusHeld, health, holders]
+            properties:
+              name: { type: string }
+              ready: { type: boolean, nullable: true, description: "Null when the node has stopped reporting." }
+              schedulable: { type: boolean }
+              gpuClass: { type: string }
+              gpuProduct: { type: string }
+              machineType: { type: string }
+              gpus: { type: integer, nullable: true, description: "Null when the node reports no GPUs." }
+              gpusAllocatable: { type: integer, nullable: true }
+              gpusHeld: { type: integer, nullable: true, description: "Null when the Pods are not known in full." }
+              health:
+                type: object
+                nullable: true
+                description: Null when no NodeHealth watches the node, or when that source is missing.
+                required: [phase, since]
+                properties:
+                  phase: { type: string, description: "Pending, Ready or Quarantine." }
+                  signalSource: { type: string }
+                  signalCode: { type: string }
+                  since: { type: string, format: date-time, nullable: true }
+              holders:
+                type: array
+                items:
+                  type: object
+                  required: [tenant, namespace, pod, gpus]
+                  properties:
+                    tenant: { type: string, nullable: true, description: "Null when no quota policy names the namespace for exactly one tenant." }
+                    namespace: { type: string }
+                    pod: { type: string }
+                    gpus: { type: integer }
+    QueueList:
+      type: object
+      required: [sources, truncated, clusterQueues, localQueues]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        truncated: { type: boolean }
+        clusterQueues:
+          type: array
+          items:
+            type: object
+            required: [name, tenant, active, gpuQuota, gpusUsed, gpusBorrowed, waiting, admitted]
+            properties:
+              name: { type: string }
+              tenant: { type: string, nullable: true }
+              cohort: { type: string }
+              active: { type: boolean, nullable: true, description: "Null until Kueue has looked at it." }
+              reason: { type: string, description: "Why it is not active." }
+              message: { type: string }
+              gpuQuota: { type: integer, nullable: true }
+              gpusUsed: { type: integer, nullable: true }
+              gpusBorrowed: { type: integer, nullable: true, description: "Part of gpusUsed." }
+              waiting: { type: integer, nullable: true }
+              admitted: { type: integer, nullable: true }
+        localQueues:
+          type: array
+          items:
+            type: object
+            required: [namespace, name, tenant, clusterQueue, active, gpusUsed, waiting, admitted]
+            properties:
+              namespace: { type: string }
+              name: { type: string }
+              tenant: { type: string, nullable: true }
+              clusterQueue: { type: string }
+              active: { type: boolean, nullable: true }
+              reason: { type: string }
+              message: { type: string }
+              gpusUsed: { type: integer, nullable: true }
+              waiting: { type: integer, nullable: true }
+              admitted: { type: integer, nullable: true }
+    WaitingWorkloadList:
+      type: object
+      required: [sources, truncated, workloads]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        truncated: { type: boolean }
+        workloads:
+          type: array
+          items:
+            type: object
+            required: [namespace, name, tenant, queue, gpus, priority, stage, reason, message, createdAt, since]
+            properties:
+              namespace: { type: string }
+              name: { type: string }
+              tenant: { type: string, nullable: true }
+              queue: { type: string }
+              ownerKind: { type: string }
+              ownerName: { type: string }
+              gpus: { type: integer }
+              priority: { type: integer, nullable: true }
+              stage: { type: string, enum: [queued, admissionChecks, deactivated] }
+              reason: { type: string, description: "Kueue's own; empty while it has not looked." }
+              message: { type: string }
+              evictedFor: { type: string, description: "Why it was stopped, for one that ran before." }
+              createdAt: { type: string, format: date-time }
+              since: { type: string, format: date-time, nullable: true, description: "Since when it has had this reason." }
+    TrainingJobList:
+      type: object
+      required: [sources, truncated, jobs]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        truncated: { type: boolean }
+        jobs:
+          type: array
+          items:
+            type: object
+            required: [namespace, name, tenant, queue, phase, pods, gpusPerPod, gpus, distributed, readyRanks, maxRestarts, attempts, createdAt, admittedAt, runningAt, admitToRunningSeconds, phaseSince]
+            properties:
+              namespace: { type: string }
+              name: { type: string }
+              tenant: { type: string, nullable: true }
+              queue: { type: string }
+              phase: { type: string, description: "Pending, Admitted, Running, Succeeded, Failed, or empty before the first reconcile." }
+              gpuClass: { type: string }
+              pods: { type: integer }
+              gpusPerPod: { type: integer }
+              gpus: { type: integer }
+              distributed: { type: boolean }
+              readyRanks: { type: integer, nullable: true }
+              maxRestarts: { type: integer }
+              attempts:
+                type: array
+                items:
+                  type: object
+                  required: [number, state, nodes, createdAt, allRanksReadyAt, failureObservedAt, stopConfirmedAt]
+                  properties:
+                    number: { type: integer }
+                    state: { type: string }
+                    trigger: { type: string }
+                    waitingFor: { type: string }
+                    nodes: { type: array, items: { type: string } }
+                    createdAt: { type: string, format: date-time, nullable: true }
+                    allRanksReadyAt: { type: string, format: date-time, nullable: true }
+                    failureObservedAt: { type: string, format: date-time, nullable: true }
+                    stopConfirmedAt: { type: string, format: date-time, nullable: true }
+              createdAt: { type: string, format: date-time }
+              admittedAt: { type: string, format: date-time, nullable: true }
+              runningAt: { type: string, format: date-time, nullable: true }
+              admitToRunningSeconds: { type: string, nullable: true, description: "A decimal; null when the start was not watched." }
+              phaseSince: { type: string, format: date-time, nullable: true }
+    QuotaList:
+      type: object
+      required: [sources, truncated, quotas]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        truncated: { type: boolean }
+        quotas:
+          type: array
+          items:
+            type: object
+            required: [name, tenant, namespace, gpuLimit, gpusUsed, usedFrom, requestsPerMinute, burst, phase, phaseSince]
+            properties:
+              name: { type: string }
+              tenant: { type: string }
+              namespace: { type: string }
+              gpuClass: { type: string }
+              gpuLimit: { type: integer }
+              gpusUsed: { type: integer, nullable: true }
+              usedFrom: { type: string, enum: [clusterQueue, resourceQuota] }
+              requestsPerMinute: { type: integer, nullable: true }
+              burst: { type: integer, nullable: true }
+              phase: { type: string, description: "Pending, Synced, Degraded, or empty before the first reconcile." }
+              reason: { type: string }
+              message: { type: string }
+              phaseSince: { type: string, format: date-time, nullable: true }
+    RecoveryTestList:
+      type: object
+      required: [sources, truncated, tests]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        truncated: { type: boolean }
+        tests:
+          type: array
+          items:
+            type: object
+            required: [namespace, name, scenario, targetKind, targetName, phase, verdict, windowSeconds, recoversWithinSeconds, observedUnhealthy, recoveredAtSeconds, relapsedAtSeconds, createdAt, startedAt, lastObservedAt]
+            properties:
+              namespace: { type: string }
+              name: { type: string }
+              scenario: { type: string }
+              targetKind: { type: string }
+              targetName: { type: string }
+              targetNamespace: { type: string }
+              phase: { type: string }
+              verdict: { type: string, nullable: true, description: "Null without an answer, as for a refused test." }
+              reason: { type: string }
+              windowSeconds: { type: integer }
+              recoversWithinSeconds: { type: integer }
+              observedUnhealthy: { type: boolean }
+              recoveredAtSeconds: { type: integer, nullable: true, description: "Seconds after startedAt." }
+              relapsedAtSeconds: { type: integer, nullable: true }
+              createdAt: { type: string, format: date-time }
+              startedAt: { type: string, format: date-time, nullable: true }
+              lastObservedAt: { type: string, format: date-time, nullable: true }
+    DeploymentDetailAnswer:
+      type: object
+      required: [sources, deployment]
+      properties:
+        sources: { $ref: "#/components/schemas/Sources" }
+        deployment: { nullable: true, allOf: [{ $ref: "#/components/schemas/DeploymentDetail" }] }
+    DeploymentDetail:
+      type: object
+      required: [namespace, name, model, generation, observedGeneration, deleting, phase, desiredReplicas, readyReplicas, createdAt, phaseSince, engine, release, autoscaling, routing, admission, conditions]
+      properties:
+        namespace: { type: string }
+        name: { type: string }
+        model: { type: string }
+        backend: { type: string }
+        generation: { type: integer }
+        observedGeneration: { type: integer }
+        deleting: { type: boolean }
+        phase: { type: string }
+        desiredReplicas: { type: integer, nullable: true, description: "Null when an autoscaler or an external owner sets it." }
+        readyReplicas: { type: integer }
+        createdAt: { type: string, format: date-time }
+        phaseSince: { type: string, format: date-time, nullable: true }
+        engine:
+          type: object
+          required: [kind, gpusPerReplica]
+          properties:
+            kind: { type: string, description: "vllm, triton, or empty when the spec names neither." }
+            profile: { type: string }
+            modelRevision: { type: string }
+            rollout: { type: string }
+            capacityPolicy: { type: string }
+            silentNodeSeconds: { type: integer }
+            transport: { type: string }
+            liveTransport: { type: string }
+            gpuClass: { type: string }
+            gpusPerReplica: { type: integer }
+        release:
+          type: object
+          required: [current]
+          properties:
+            owner: { type: string }
+            id: { type: string, description: "Absent when the control API has released nothing here." }
+            generation: { type: integer }
+            current: { type: boolean, description: "False when the spec was changed after that release." }
+            previousId: { type: string, description: "What a rollback goes back to." }
+        autoscaling:
+          type: object
+          nullable: true
+          required: [minReplicas, maxReplicas, lastReading]
+          properties:
+            minReplicas: { type: integer }
+            maxReplicas: { type: integer }
+            targetWaitingPerReplica: { type: integer }
+            targetKVCacheUsagePercent: { type: integer }
+            lastReading:
+              type: object
+              nullable: true
+              required: [desiredReplicas, enginesRead, waitingRequests, kvCacheUsagePercent, lastScaleTime, scaleDownSince]
+              properties:
+                desiredReplicas: { type: integer }
+                enginesRead: { type: integer }
+                waitingRequests: { type: integer }
+                kvCacheUsagePercent: { type: integer }
+                lastScaleTime: { type: string, format: date-time, nullable: true }
+                scaleDownSince: { type: string, format: date-time, nullable: true }
+        routing:
+          type: object
+          properties:
+            policy: { type: string }
+            endpointSelection: { type: string }
+            liveEndpointSelection: { type: string }
+        admission:
+          type: object
+          nullable: true
+          required: [mode, maxHold]
+          properties:
+            mode: { type: string }
+            maxHold: { type: string, nullable: true, description: "Such as 20s." }
+            liveMode: { type: string }
+        conditions: { type: array, items: { $ref: "#/components/schemas/Condition" } }
+    Tenant:
+      type: object
+      required: [id, displayName, createdAt]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, description: Administrators only. }
+    KeyList:
+      type: object
+      required: [truncated, keys]
+      properties:
+        truncated: { type: boolean }
+        keys:
+          type: array
+          items:
+            type: object
+            required: [id, keyPrefix, scopes, status, createdAt, revokedAt]
+            properties:
+              id: { type: string }
+              keyPrefix: { type: string }
+              scopes: { type: array, items: { type: string } }
+              status: { type: string, enum: [active, revoked] }
+              createdAt: { type: string, format: date-time }
+              revokedAt: { type: string, format: date-time, nullable: true }
+              createdBy: { type: string, description: Administrators only. }
+              revokedBy: { type: string, description: Administrators only. }
+    KeySnapshot:
+      type: object
+      required: [databaseVersion, publishedVersion, publishedAt, inStep, problem]
+      properties:
+        databaseVersion: { type: integer }
+        publishedVersion: { type: integer }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        inStep: { type: boolean, description: "Whether the gateway's copy holds every key change." }
+        problem: { type: string, nullable: true, enum: [publishing_off, database_unreadable, gateway_copy_unwritable, gateway_copy_ahead, other, null] }
+    UsageSourceList:
+      type: object
+      required: [truncated, sources]
+      properties:
+        truncated: { type: boolean }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [source, configured, holdsInvoices, caughtUp, stoppedAt]
+            properties:
+              source: { type: string }
+              configured: { type: boolean }
+              holdsInvoices: { type: boolean, description: "Whether an invoice waits for this source's records." }
+              caughtUp: { type: string, format: date-time, nullable: true }
+              stoppedAt: { type: string, format: date-time, nullable: true }
+    UsageGapList:
+      type: object
+      required: [truncated, gaps]
+      properties:
+        truncated: { type: boolean }
+        gaps:
+          type: array
+          items:
+            type: object
+            required: [from, to]
+            properties:
+              from: { type: string, format: date-time }
+              to: { type: string, format: date-time, nullable: true, description: "Null while the gap is open." }
+              source: { type: string, description: Administrators only. }
+              key: { type: string, description: Administrators only. }
+              records: { type: integer, nullable: true, description: "Administrators only; null when nobody knows how many are missing." }
+              reason: { type: string, description: Administrators only. }
+    Settlement:
+      type: object
+      required: [about, uncountedRequests, adjustment, unit, settledAt]
+      properties:
+        about: { type: string, enum: [gap, uncountedRequests] }
+        uncountedRequests: { type: integer, nullable: true }
+        adjustment: { type: string, description: "A decimal, which can be negative." }
+        unit: { type: string }
+        settledAt: { type: string, format: date-time }
+        id: { type: integer, description: Administrators only. }
+        source: { type: string, description: Administrators only. }
+        gapKey: { type: string, description: Administrators only. }
+        reason: { type: string, description: Administrators only. }
+        settledBy: { type: string, description: "Administrators only, and absent on an invoice." }
+    SettlementList:
+      type: object
+      required: [truncated, settlements]
+      properties:
+        truncated: { type: boolean }
+        settlements: { type: array, items: { $ref: "#/components/schemas/Settlement" } }
+    InvoiceSummary:
+      type: object
+      required: [windowFrom, windowTo, status, final, totalUsd, totalKrw]
+      properties:
+        windowFrom: { type: string, format: date-time }
+        windowTo: { type: string, format: date-time }
+        status: { type: string, enum: [OPEN, RECONCILED, SETTLED, MISMATCH] }
+        final: { type: boolean }
+        totalUsd: { type: string, nullable: true, description: "A decimal; null until the invoice is final." }
+        totalKrw: { type: string, nullable: true }
+    InvoiceList:
+      type: object
+      required: [source, truncated, invoices]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        invoices: { type: array, items: { $ref: "#/components/schemas/InvoiceSummary" } }
+    InvoiceAnswer:
+      type: object
+      required: [source, invoice]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        invoice: { nullable: true, allOf: [{ $ref: "#/components/schemas/Invoice" }] }
+    Invoice:
+      allOf:
+        - { $ref: "#/components/schemas/InvoiceSummary" }
+        - type: object
+          required: [tenant, priceVersion, requests, inputTokens, outputTokens, amountUsdExact, fx, vatIncluded, byModel, byAccuracy, settlements]
+          properties:
+            tenant: { type: string }
+            priceVersion: { type: integer }
+            requests: { type: integer, nullable: true }
+            inputTokens: { type: integer, nullable: true }
+            outputTokens: { type: integer, nullable: true }
+            amountUsdExact: { type: string, nullable: true, description: "The sum of byModel and of the settlements' adjustments." }
+            fx:
+              type: object
+              nullable: true
+              required: [rateDate, krwPerUsd, source, sourceDate]
+              properties:
+                rateDate: { type: string }
+                krwPerUsd: { type: string }
+                source: { type: string, description: "Who published the exchange rate." }
+                sourceDate: { type: string }
+            vatIncluded: { type: boolean }
+            byModel:
+              type: array
+              items:
+                type: object
+                required: [model, lines, inputTokens, outputTokens, amountUsdExact]
+                properties:
+                  model: { type: string }
+                  lines: { type: integer }
+                  inputTokens: { type: integer }
+                  outputTokens: { type: integer }
+                  amountUsdExact: { type: string }
+            byAccuracy:
+              type: array
+              items:
+                type: object
+                required: [accuracy, lines, inputTokens, outputTokens, amountUsdExact]
+                properties:
+                  accuracy: { type: string, nullable: true }
+                  lines: { type: integer }
+                  inputTokens: { type: integer }
+                  outputTokens: { type: integer }
+                  amountUsdExact: { type: string }
+            settlements: { type: array, items: { $ref: "#/components/schemas/Settlement" } }
+    TenantTrainingJobList:
+      type: object
+      required: [truncated, items]
+      properties:
+        truncated: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, queue, state, pods, gpusPerPod, gpus, readyRanks, attempts, maxRestarts, createdAt, admittedAt, runningAt, secondsToStart, changedAt, reason]
+            properties:
+              name: { type: string }
+              queue: { type: string }
+              state: { type: string, enum: [WAITING, STARTING, RUNNING, SUCCEEDED, FAILED, REMOVING, UNKNOWN] }
+              pods: { type: integer }
+              gpusPerPod: { type: integer }
+              gpus: { type: integer }
+              readyRanks: { type: integer, nullable: true }
+              attempts: { type: integer }
+              maxRestarts: { type: integer }
+              createdAt: { type: string, format: date-time, nullable: true }
+              admittedAt: { type: string, format: date-time, nullable: true }
+              runningAt: { type: string, format: date-time, nullable: true }
+              secondsToStart: { type: string, nullable: true }
+              changedAt: { type: string, format: date-time, nullable: true }
+              reason:
+                type: object
+                nullable: true
+                required: [code, message, action]
+                properties:
+                  code: { type: string, enum: [NOT_PICKED_UP, WAITING_FOR_QUOTA, STARTING, JOB_FAILED, NAME_TAKEN, NOT_ACCEPTED, RESTARTS_USED_UP, BEING_REMOVED, UNKNOWN] }
+                  message: { type: string }
+                  action: { type: string }
+    TenantQueueList:
+      type: object
+      required: [truncated, items]
+      properties:
+        truncated: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, state, gpusUsed, waiting, admitted, message]
+            properties:
+              name: { type: string }
+              state: { type: string, enum: [OPEN, CLOSED, UNKNOWN] }
+              gpusUsed: { type: integer, nullable: true }
+              waiting: { type: integer, nullable: true }
+              admitted: { type: integer, nullable: true }
+              message: { type: string, nullable: true, description: "Null when it is open." }
+    TenantQuota:
+      type: object
+      required: [state, gpuLimit, gpusUsed, usedFrom, requestsPerMinute, burst, message]
+      properties:
+        state: { type: string, enum: [ACTIVE, PENDING, PROBLEM] }
+        gpuLimit: { type: integer }
+        gpusUsed: { type: integer, nullable: true }
+        usedFrom: { type: string, enum: [TRAINING_QUEUE, NAMESPACE] }
+        requestsPerMinute: { type: integer, nullable: true }
+        burst: { type: integer, nullable: true }
+        message: { type: string, nullable: true }
+    AlarmList:
+      type: object
+      required: [source, truncated, alarms]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        alarms:
+          type: array
+          items:
+            type: object
+            required: [name, state, severity, labels, summary, description, expr, forSeconds, graph]
+            properties:
+              name: { type: string }
+              state: { type: string, enum: [firing, pending, inactive, unknown] }
+              severity: { type: string }
+              since: { type: string, format: date-time }
+              labels: { type: object, additionalProperties: { type: string } }
+              summary: { type: string }
+              description: { type: string }
+              runbook: { type: string }
+              expr: { type: string }
+              forSeconds: { type: number }
+              graph: { type: boolean }
+    AlarmGraph:
+      type: object
+      required: [source, unit, stepSeconds, limit, condition, truncated, series]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        unit: { type: string, enum: [ratio, count] }
+        stepSeconds: { type: integer }
+        limit: { type: number, nullable: true, description: "Null when the series have different ones." }
+        condition: { type: string }
+        truncated: { type: boolean }
+        series:
+          type: array
+          items:
+            type: object
+            required: [name, labels, limit, points]
+            properties:
+              name: { type: string }
+              labels: { type: object, additionalProperties: { type: string } }
+              limit: { type: number }
+              points:
+                type: array
+                description: "[time, value], and a null value is no data."
+                items: { type: array, minItems: 2, maxItems: 2, items: {} }
+        parts:
+          type: object
+          description: The causes of the series named in "of", which add up to it at every time where one of them is known. Left out when it has none.
+          required: [source, of, series]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            of: { type: string }
+            series:
+              type: array
+              items:
+                type: object
+                required: [cause, labels, points]
+                properties:
+                  cause: { type: string }
+                  labels: { type: object, additionalProperties: { type: string } }
+                  points:
+                    type: array
+                    description: "[time, value], and a null value is no data."
+                    items: { type: array, minItems: 2, maxItems: 2, items: {} }
+    LogAnswer:
+      type: object
+      required: [source, truncated, bucketSeconds, buckets, lines]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        bucketSeconds: { type: integer }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [at, lines, cutShort]
+            properties:
+              at: { type: string, format: date-time }
+              lines: { type: integer }
+              cutShort: { type: integer }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [at, component, message, fields]
+            properties:
+              at: { type: string, format: date-time }
+              component: { type: string }
+              message: { type: string }
+              requestId: { type: string }
+              tenant: { type: string }
+              entryId: { type: string }
+              fields: { type: object, additionalProperties: { type: string } }
+    RequestList:
+      type: object
+      required: [source, truncated, bucketSeconds, buckets, requests]
+      properties:
+        source: { $ref: "#/components/schemas/SourceState" }
+        truncated: { type: boolean }
+        bucketSeconds: { type: integer }
+        buckets:
+          type: array
+          description: Counts of every outcome, whichever one is listed. A bucket nothing ended in is left out.
+          items:
+            type: object
+            required: [at, cut, refused, failed, ended]
+            properties:
+              at: { type: string, format: date-time }
+              cut: { type: integer }
+              refused: { type: integer }
+              failed: { type: integer }
+              ended: { type: integer }
+        requests:
+          type: array
+          items:
+            type: object
+            required: [requestId, hashed, entryId, tenant, model, endedAt, durationMs, outcome, status]
+            properties:
+              requestId: { type: string }
+              hashed: { type: boolean }
+              entryId: { type: string }
+              tenant: { type: string }
+              model: { type: string }
+              startedAt: { type: string, format: date-time }
+              endedAt: { type: string, format: date-time }
+              durationMs: { type: integer, nullable: true }
+              outcome: { type: string, enum: [cut, refused, failed, ended] }
+              cause: { type: string }
+              status: { type: integer }
+    Incident:
+      type: object
+      description: internal/incident's Report as platformctl prints it, with the changes from an hour before the request to its last evidence.
+      required: [requestId, sources, ledgerGaps, leftOut, timeline, handlings, verdict, why, truncated, changes]
+      properties:
+        requestId: { type: string }
+        tenant: { type: string }
+        entryId: { type: string }
+        sources: { type: object, additionalProperties: { type: object, required: [state], properties: { state: { type: string }, reason: { type: string } } } }
+        ledgerGaps: { type: array, nullable: true, items: { type: string } }
+        ledgerReadTo: { type: string, format: date-time }
+        leftOut: { type: array, nullable: true, items: { type: string } }
+        timeline: { type: array, nullable: true, items: { type: object } }
+        handlings: { type: array, nullable: true, items: { type: object } }
+        verdict: { type: string }
+        why: { type: string }
+        truncated: { type: boolean }
+        changes: { type: object }
     Deployment:
       type: object
       required: [namespace, name, model, generation, observedGeneration, desiredReplicas, readyReplicas, phase, conditions]
@@ -231,13 +1201,44 @@ components:
             properties:
               q: { type: number }
               seconds: { type: number, nullable: true }
+    # The page's own shape; the control API calls tenant tenantId and target targetId.
     AuditEvent:
       type: object
-      required: [id, at, type, actor, target]
+      required: [id, at, action, actor, tenant, target, detail]
       properties:
-        id: { type: string }
+        id: { type: integer }
         at: { type: string, format: date-time }
-        type: { type: string, enum: [key.issued, key.revoked, deployment.created, deployment.updated, deployment.deleted] }
+        action: { type: string }
         actor: { type: string }
+        tenant: { type: string, nullable: true }
         target: { type: string }
-        detail: { type: string }
+        detail: { type: string, description: JSON }
+    TenantDeployment:
+      type: object
+      required: [name, model, state, readyReplicas, desiredReplicas, changedAt, reason]
+      properties:
+        name: { type: string }
+        model: { type: string }
+        state: { type: string, enum: [READY, STARTING, UPDATING, WAITING, FAILED, STOPPED, REMOVING, UNKNOWN] }
+        readyReplicas: { type: integer }
+        desiredReplicas: { type: integer, nullable: true }
+        changedAt: { type: string, format: date-time, nullable: true }
+        reason:
+          type: object
+          nullable: true
+          required: [code, message, action]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            action: { type: string }
+    TenantAuditEntry:
+      type: object
+      required: [position, at, action, actorKind, actor, target, detail]
+      properties:
+        position: { type: integer }
+        at: { type: string, format: date-time }
+        action: { type: string }
+        actorKind: { type: string, enum: [YOU, MEMBER, ADMINISTRATOR] }
+        actor: { type: string, nullable: true }
+        target: { type: string, nullable: true }
+        detail: { type: string, nullable: true }

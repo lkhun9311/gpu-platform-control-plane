@@ -15,6 +15,28 @@ const BY_CODE: Record<string, Problem> = {
     advice: "A chat is paid for by the tenant, so it takes the right to issue the tenant's API keys. An administrator can grant it.",
     retry: false,
   },
+  cluster_unreachable: {
+    title: "The cluster cannot be reached",
+    advice: "Nobody can say now what state your deployments, jobs and queues are in. They may still be working.",
+    retry: true,
+  },
+  deployments_unreadable: {
+    title: "The platform may not read this",
+    advice: "An operator has to grant the control API that right. What your tenant runs may still be working.",
+    retry: true,
+  },
+  request_id_not_kept: {
+    title: "This request cannot be looked up by its ID",
+    advice: "The gateway keeps only a hash of an ID like this one. The report needs the ID as its client sent it.",
+    retry: false,
+  },
+  busy: { title: "Too many questions at once", advice: "The console asks its sources only so many at a time. Try again in a moment.", retry: true },
+  no_graph: { title: "This alarm has no graph", advice: "The console has no measure to draw for it.", retry: false },
+  no_namespace: {
+    title: "Nothing is set up for this tenant yet",
+    advice: "A tenant's work runs in a namespace of its own, and this one has none. Ask a platform administrator to set it up.",
+    retry: true,
+  },
   no_policy: {
     title: "This tenant has no quota policy",
     advice: "The gateway serves no tenant without one. Ask a platform administrator to add it.",

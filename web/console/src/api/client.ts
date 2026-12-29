@@ -1,23 +1,38 @@
+import type { ComputeApi } from "./compute-types";
 import type {
+  AlarmGraph,
+  AlarmList,
   AuditEvent,
   ChatRequest,
   Deployment,
+  Incident,
   LatencySnapshot,
   LatencyWindow,
+  LogAnswer,
+  LogFilter,
+  Page,
   PlaygroundModels,
   ReplyEnd,
+  RequestFilter,
+  RequestList,
   RequestUsage,
   Sourced,
+  TenantAuditEntry,
+  TenantDeployment,
   UsageReport,
 } from "./types";
 
 // ConsoleApi has one method per operationId in openapi.yaml.
 // Screens depend on this interface only, so swapping the per-source adapters for the Spring management API changes one constructor.
-export interface ConsoleApi {
+export interface ConsoleApi extends ComputeApi {
   listDeployments(signal?: AbortSignal): Promise<Sourced<Deployment[]>>;
   getUsage(from: Date, to: Date, signal?: AbortSignal): Promise<Sourced<UsageReport>>;
   getLatency(window: LatencyWindow, signal?: AbortSignal): Promise<Sourced<LatencySnapshot>>;
-  listAuditEvents(limit: number, signal?: AbortSignal): Promise<Sourced<AuditEvent[]>>;
+  // Newest first, below the place a page's next names, or from the newest entry when before is undefined.
+  listAuditEvents(before: number | undefined, signal?: AbortSignal): Promise<Sourced<Page<AuditEvent>>>;
+  // The two reads of a signed-in tenant about itself.
+  listTenantDeployments(signal?: AbortSignal): Promise<Sourced<TenantDeployment[]>>;
+  listTenantAudit(before: number | undefined, signal?: AbortSignal): Promise<Sourced<Page<TenantAuditEntry>>>;
   listModels(signal?: AbortSignal): Promise<Sourced<PlaygroundModels>>;
   // text gets the seconds since sending beside each piece, by this browser's clock.
   // chat never rejects; aborting the signal ends the reply at the model server too.
@@ -27,6 +42,13 @@ export interface ConsoleApi {
     signal: AbortSignal,
   ): Promise<ReplyEnd>;
   getRequestUsage(requestId: string, signal?: AbortSignal): Promise<Sourced<RequestUsage>>;
+  // The operations pages' reads, which the server answers to administrators only.
+  listAlarms(signal?: AbortSignal): Promise<Sourced<AlarmList>>;
+  getAlarmGraph(name: string, range: { from: Date; to: Date }, signal?: AbortSignal): Promise<Sourced<AlarmGraph>>;
+  searchLogs(filter: LogFilter, signal?: AbortSignal): Promise<Sourced<LogAnswer>>;
+  listRequests(filter: RequestFilter, signal?: AbortSignal): Promise<Sourced<RequestList>>;
+  // tenant and entryId narrow a request ID that several requests carry.
+  explainRequest(ask: { requestId: string; tenant?: string; entryId?: string }, signal?: AbortSignal): Promise<Sourced<Incident>>;
 }
 
 export class ApiError extends Error {
@@ -51,8 +73,10 @@ export async function apiErrorOf(res: Response, url: string): Promise<ApiError> 
   const body = (await res.text().catch(() => "")).trim();
   let code: string | undefined;
   try {
-    const parsed = JSON.parse(body) as { error?: { code?: unknown } } | null;
-    if (typeof parsed?.error?.code === "string") code = parsed.error.code;
+    // The gateway and the console put the code in an error object, and the control API beside its problem's status.
+    const parsed = JSON.parse(body) as { code?: unknown; error?: { code?: unknown } } | null;
+    const said = parsed?.error?.code ?? parsed?.code;
+    if (typeof said === "string") code = said;
   } catch {
     // Not every source answers in JSON, and its text is kept below either way.
   }

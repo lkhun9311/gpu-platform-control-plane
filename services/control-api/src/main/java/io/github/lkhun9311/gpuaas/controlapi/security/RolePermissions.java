@@ -23,8 +23,8 @@ class RolePermissions implements Permissions {
     private static boolean inItsTenant(Role role, Verb verb, Resource resource) {
         return switch (resource) {
             case APIKEYS, RELEASES -> verb == Verb.GET || role == Role.TENANT_ADMIN;
-            case USAGE, TENANTS -> verb == Verb.GET;
-            case AUDIT, ALL -> false;
+            case COMPUTE, USAGE, TENANTS, AUDIT -> verb == Verb.GET;
+            case ALL -> false;
         };
     }
 }

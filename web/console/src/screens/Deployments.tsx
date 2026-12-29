@@ -7,11 +7,14 @@ import {
   LoadingState,
   PageHeader,
   SourceBadge,
+  SourceLine,
   StatusPill,
   Term,
   Updated,
   type Tone,
 } from "../components/common";
+import { link } from "../route";
+import { fmtShortWhen } from "../time";
 import { usePoll } from "../usePoll";
 
 // A rollout is watched closely and a settled fleet loosely, so an operator sees a replica come Ready within seconds without the console hammering the apiserver the rest of the time.
@@ -87,40 +90,44 @@ function Engine({ d }: { d: Deployment }) {
   );
 }
 
-function Row({ d }: { d: Deployment }) {
+function Row({ d, detail }: { d: Deployment; detail: boolean }) {
   const state = STATE[rolloutState(d)];
   const cond = available(d);
   return (
-    <tr>
-      <th scope="row">
-        <span className="ns">{d.namespace} /</span> {d.name}
-        <div className="sub">{d.model || "—"}</div>
+    <tr role="row">
+      <th scope="row" role="rowheader">
+        <span className="ns">{d.namespace} /</span> {detail ? <a href={link("deployments", `${d.namespace}/${d.name}`)}>{d.name}</a> : d.name}
+        {d.model !== d.name && <div className="sub">{d.model || "—"}</div>}
       </th>
-      <td>
+      <td role="cell" data-name="Status"><div>
         <StatusPill tone={state.tone}>{state.label}</StatusPill>
         {cond?.status === "False" && cond.message && <div className="sub">{cond.message}</div>}
-      </td>
-      <td className="num">
+      </div></td>
+      <td role="cell" className="num" data-name="Ready / wanted"><div>
         <Replicas d={d} />
-      </td>
-      <td>
+      </div></td>
+      <td role="cell" data-name="Engine"><div>
         <Engine d={d} />
-      </td>
-      <td className="num">
+      </div></td>
+      <td role="cell" className="num" data-name="Seen / spec"><div>
         {d.observedGeneration} / {d.generation}
-      </td>
-      <td>{d.lastTransitionTime ? new Date(d.lastTransitionTime).toLocaleString() : "—"}</td>
+      </div></td>
+      <td role="cell" className="nowrap" data-name="Available changed"><div>{d.lastTransitionTime ? `${fmtShortWhen(d.lastTransitionTime)} UTC` : "—"}</div></td>
     </tr>
   );
 }
 
-export function Deployments({ api }: { api: ConsoleApi }) {
+// find is a name a link or the search asked for.
+// detail is false on an operator's own machine, where no server answers the page of one deployment.
+export function Deployments({ api, find = "", detail = false }: { api: ConsoleApi; find?: string; detail?: boolean }) {
   const poll = usePoll(
     (signal) => api.listDeployments(signal),
     (last) => (last?.data.some((d) => rolloutState(d) !== "ready") ? ROLLOUT_POLL_MS : SETTLED_POLL_MS),
     "deployments",
   );
   const items = poll.data?.data;
+  const wanted = find.trim().toLowerCase();
+  const shown = items?.filter((d) => `${d.namespace}/${d.name} ${d.model}`.toLowerCase().includes(wanted));
   const counts = { ready: 0, moving: 0, bad: 0 };
   let ready = 0;
   let desired = 0;
@@ -167,30 +174,36 @@ export function Deployments({ api }: { api: ConsoleApi }) {
           No InferenceDeployment exists in any namespace you can read. Once one is applied it appears here with its rollout.
         </EmptyState>
       )}
+      {items !== undefined && items.length > 0 && wanted !== "" && (
+        <p role="status">
+          Showing {shown?.length ?? 0} of {items.length}, those with <b>{find}</b> in the name or model. <a href={link("deployments")}>Show all</a>
+        </p>
+      )}
       {items !== undefined && items.length > 0 && (
         <div className="panel table-wrap">
-          <table>
+          <table className="cards" role="table">
             <caption className="visually-hidden">Model deployments and their rollout state</caption>
-            <thead>
-              <tr>
-                <th scope="col">Deployment</th>
-                <th scope="col">Status</th>
-                <th scope="col">Ready / wanted</th>
-                <th scope="col">Engine</th>
-                <th scope="col">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Deployment</th>
+                <th scope="col" role="columnheader">Status</th>
+                <th scope="col" role="columnheader">Ready / wanted</th>
+                <th scope="col" role="columnheader">Engine</th>
+                <th scope="col" role="columnheader">
                   <Term k="generation">Seen / spec</Term>
                 </th>
-                <th scope="col">Available changed</th>
+                <th scope="col" role="columnheader">Available changed</th>
               </tr>
             </thead>
-            <tbody>
-              {items.map((d) => (
-                <Row key={`${d.namespace}/${d.name}`} d={d} />
+            <tbody role="rowgroup">
+              {(shown ?? []).map((d) => (
+                <Row key={`${d.namespace}/${d.name}`} d={d} detail={detail} />
               ))}
             </tbody>
           </table>
         </div>
       )}
+      <SourceLine source={poll.data?.source} />
     </section>
   );
 }

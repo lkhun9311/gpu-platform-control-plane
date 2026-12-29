@@ -1,18 +1,18 @@
+import Button from "@cloudscape-design/components/button";
 import type { ReactNode } from "react";
 import { Icon } from "../components/common";
 import { LOGIN_PATH } from "../api/session";
+import logo from "../design/logo.svg";
 
 function Gate({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="gate">
       <section className="panel gate-card" aria-labelledby="gate-h">
         <p className="product">
-          GPU platform
-          <span>operations console</span>
+          <img src={logo} alt="" width="28" height="28" />
+          GPU Platform
         </p>
-        <h2 id="gate-h" className="headline">
-          {title}
-        </h2>
+        <h1 id="gate-h">{title}</h1>
         {children}
       </section>
     </main>
@@ -25,9 +25,9 @@ export function SignedOut({ expired }: { expired: boolean }) {
     <Gate title={expired ? "Your session has ended" : "Sign in to the console"}>
       {expired && <p>A session lasts about an hour. What was on this page is gone. Nothing else was changed.</p>}
       <p>You see the tenant your account belongs to. Platform administrators see every tenant.</p>
-      <a className="btn" href={LOGIN_PATH}>
+      <Button variant="primary" href={LOGIN_PATH}>
         Sign in with Google
-      </a>
+      </Button>
     </Gate>
   );
 }
@@ -40,12 +40,10 @@ export function NoAccess({ subject, onSignOut }: { subject: string; onSignOut: (
       <p>Send this account ID to a platform administrator to ask for access:</p>
       <p className="mono">{subject}</p>
       <div className="gate-actions">
-        <a className="btn" href={LOGIN_PATH}>
-          Use another account
-        </a>
-        <button type="button" className="btn btn-quiet" onClick={onSignOut}>
+        <Button href={LOGIN_PATH}>Use another account</Button>
+        <Button variant="link" onClick={onSignOut}>
           Sign out
-        </button>
+        </Button>
       </div>
     </Gate>
   );
