@@ -22,6 +22,11 @@ def stamp(text):
     return datetime.fromisoformat(text).timestamp()
 
 
+def load(path):
+    with open(path) as f:
+        return json.load(f)
+
+
 def lines(path):
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
@@ -65,7 +70,7 @@ class Checks:
 def judge(scenario, d):
     c = Checks()
     figures = {}
-    final = json.load(open(d + "/status-final.json"))
+    final = load(d + "/status-final.json")
     rec = final["record"]
     timeline = lines(d + "/timeline.jsonl")
     rows = lines(d + "/rows.jsonl")
@@ -107,7 +112,7 @@ def judge(scenario, d):
             ok = sh["share"] is not None and sh["of"] >= 100 and abs(sh["share"] - sh["weight"] / 100) <= 0.05
             c.add("the client saw the candidate's share within 5 points of weight %d" % sh["weight"], ok, sh)
     if scenario == "resume":
-        kill = json.load(open(d + "/kill.json"))
+        kill = load(d + "/kill.json")
         figures["driverKilled"] = kill
         c.add("the driver was killed inside a step, and another process finished the release",
               kill["phaseAtKill"] == "observing" and kill["podBefore"] != kill["podAfter"] and kill["stepAtKill"] < steps - 1, kill)
@@ -136,8 +141,8 @@ def judge(scenario, d):
         c.add("the record's count of touched requests is the client's count of failed answers", failed == final["affected"], [failed, final["affected"]])
 
     if scenario == "evidence":
-        kill = json.load(open(d + "/kill.json"))
-        frozen = json.load(open(d + "/status-frozen.json"))
+        kill = load(d + "/kill.json")
+        frozen = load(d + "/status-frozen.json")
         figures["gatewayReplaced"], figures["frozen"] = kill, {k: frozen["record"].get(k) for k in ("phase", "reason", "rollbackDue", "step")}
         v = frozen["record"].get("verdicts", [])
         c.add("a gateway replica of the cohort was replaced", kill["podGone"] and kill["phaseAtKill"] == "observing", kill)
@@ -154,10 +159,10 @@ def judge(scenario, d):
         c.add("an abort then rolled the candidate back", rec["phase"] == "rolled-back" and rec.get("cause") == "aborted", [rec["phase"], rec.get("cause")])
 
     if scenario == "unproven":
-        blocked = json.load(open(d + "/status-blocked.json"))
+        blocked = load(d + "/status-blocked.json")
         b = blocked["record"]
         figures["blocked"] = {k: b.get(k) for k in ("phase", "reason", "rollbackDue", "cause")}
-        figures["stableDown"] = json.load(open(d + "/down.json"))
+        figures["stableDown"] = load(d + "/down.json")
         c.add("the candidate's step failed", any(x["verdict"] == "fail" for x in b.get("verdicts", [])), [x["verdict"] for x in b.get("verdicts", [])])
         c.add("the rollback is owed and not done", b["phase"] == "frozen" and b.get("rollbackDue") is True and blocked["weight"] == 10,
               [b["phase"], b.get("rollbackDue"), blocked["weight"]])
