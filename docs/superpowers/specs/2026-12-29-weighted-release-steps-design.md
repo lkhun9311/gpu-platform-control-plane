@@ -145,6 +145,11 @@ The design and the diff were each read by a second engine that was asked to refu
 | An old revision that still carries a weight starves the candidate | fixed: the start is refused |
 | A cohort read twice is counted twice in the affected requests | fixed |
 | A record edited into `held` promotes | fixed: a record must carry the pass its phase claims |
+| A request that read the old epoch is routed after the process learnt of the new one, and reopens the old | fixed: the epoch is read again under the lock that counts the pick |
+| The gateway's own 502 after it lost its lease counted as the candidate's | fixed: unjudged |
+| A slow reading starts the next step in the past | fixed: the clock is read after the sources answered |
+| A record edited to judge an earlier step's cohort | fixed: the judged epoch is the one just closed |
+| A failure in one cohort leaves the other's failures off the record | fixed: both readings are recorded |
 | A pass seen after the grace still promotes | rejected: the cohort is closed, so the evidence is whole; the grace bounds the wait |
 | A gateway that cannot speak the candidate's TLS charges the candidate | rejected: the requests picked for it fail, and that is what the verdict is about |
 | A model whose policy the shared store refuses is refused with weights too | rejected: it was refused before, and the weights do not change it |
@@ -156,6 +161,9 @@ The design and the diff were each read by a second engine that was asked to refu
 - Counts live in each gateway process; every replica must be read, or the evidence is partial.
 - The share bound is per gateway process, and a fallback is not a pick.
 - A client that sends a failed request again is a second request.
+- The weight splits the backends a request can reach; when the old revision cannot serve a request at all, the candidate takes it whatever its weight.
+- The guard is one object's version, so two releases begun at the same moment on each other's object, or a third backend made while a rollback is decided, are not excluded by it; one writer per model is assumed.
+- A gateway remembers the 512 epochs a model last left.
 - While a model has a weighted backend its routing policy is not applied, and with a `HoldCap` backend the weights are not applied.
 - The controller's and the gateway's clocks are compared for coverage; skew is not measured.
 - Looking often for a failure raises the chance of a false one; that errs towards the old revision.
