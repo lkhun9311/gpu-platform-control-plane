@@ -1,0 +1,15 @@
+{
+ "name": "error-engine-json",
+ "request": "POST /v1/chat/completions HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\nContent-Length: 73\r\n\r\n{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"WIRE-FAIL-FIRST\"}]}",
+ "response": [
+  {
+   "at_ms": 2.7,
+   "bytes": "HTTP/1.1 500 Internal Server Error\r\ndate: Tue, 29 Dec 2026 11:00:46 GMT\r\nserver: uvicorn\r\ncontent-length: 241\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n"
+  },
+  {
+   "at_ms": 2.7,
+   "bytes": "{\"detail\":\"('stand-in engine failed before its first piece', InferenceResponse(model={'name': 'qwen', 'version': 1, 'state': None}, request_id='', parameters={}, outputs={}, error=InternalError(...), classification_label=None, final=True))\"}"
+  }
+ ],
+ "end": "complete"
+}

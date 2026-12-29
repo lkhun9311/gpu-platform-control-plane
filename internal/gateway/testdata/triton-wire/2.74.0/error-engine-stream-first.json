@@ -1,0 +1,15 @@
+{
+ "name": "error-engine-stream-first",
+ "request": "POST /v1/chat/completions HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\nContent-Length: 127\r\n\r\n{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"WIRE-FAIL-FIRST\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}",
+ "response": [
+  {
+   "at_ms": 0.6,
+   "bytes": "HTTP/1.1 200 OK\r\ndate: Tue, 29 Dec 2026 11:00:46 GMT\r\nserver: uvicorn\r\ncontent-type: text/event-stream; charset=utf-8\r\nvary: Origin\r\nTransfer-Encoding: chunked\r\n\r\n"
+  },
+  {
+   "at_ms": 0.7,
+   "bytes": "122\r\ndata: {\"id\":\"cmpl-19911c89-0377-11f2-9904-8d8dfbbe28f4\",\"choices\":[{\"delta\":{\"content\":\"\",\"function_call\":null,\"role\":\"assistant\"},\"logprobs\":null,\"finish_reason\":null,\"index\":0}],\"created\":1798542046,\"model\":\"qwen\",\"system_fingerprint\":null,\"object\":\"chat.completion.chunk\",\"usage\":null}\n\n\r\n"
+  }
+ ],
+ "end": "closed"
+}
