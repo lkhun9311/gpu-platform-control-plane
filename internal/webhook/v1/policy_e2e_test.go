@@ -74,14 +74,17 @@ func installStaticPolicy(t *testing.T, ctx context.Context, c client.Client) {
 		err := c.Create(ctx, mltj("policy-liveness-probe", func(j *platformv1.MLTrainingJob) {
 			j.Spec.Image = "busybox:latest"
 		}))
-		if err != nil {
+		// Only the policy's own refusal counts.
+		// A busy machine also answers with a webhook timeout, or with a probe that is still being deleted, and
+		// taking either for enforcement let the caller's object in before the policy was live.
+		if err != nil && strings.Contains(err.Error(), "latest") {
 			return
 		}
-		// It was admitted, which means the policy is not enforcing yet.
+		// It was admitted or failed for another reason, so nothing says that the policy is enforcing yet.
 		// Remove it and try again.
 		_ = c.Delete(ctx, mltj("policy-liveness-probe", nil))
 		if time.Now().After(deadline) {
-			t.Fatal("the policy admitted a :latest image for 30s; it never started enforcing")
+			t.Fatalf("the policy did not refuse a :latest image within 30s; the last answer was: %v", err)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
