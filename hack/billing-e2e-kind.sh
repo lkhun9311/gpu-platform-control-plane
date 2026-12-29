@@ -607,7 +607,7 @@ api() {
     cx wget -q -O - -T 30 --header "Authorization: Basic $ADMIN_B64" "$API$2"
   fi
 }
-for _ in $(seq 1 60); do cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" 2>>"$LOG" && break; sleep 2; done
+for _ in $(seq 1 60); do cx wget -q -O /dev/null -T 5 "$API/readyz" 2>>"$LOG" && break; sleep 2; done
 # On EKS the integration run made the tenant already.
 [ "$TARGET" = eks ] || api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"Billing e2e\"}" >>"$LOG" || die "tenant $TENANT"
 LOAD_KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' | jq -r .secret) || die "issue the key"

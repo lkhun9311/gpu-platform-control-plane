@@ -96,6 +96,14 @@ the invoice names another.
 `--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
 run; the manifest's comment has the kubectl command.
 
+## Metrics
+
+Billing exports none, and Prometheus has no monitor for it.
+It is deployed as a CronJob that opens no HTTP port and exits when the day is rated, so a scrape would have nothing to reach.
+A run's result is its exit code, the Job's status and the reconciliation row in billing's database.
+The invoice API answers only where the image is started as a web service, which no shipped manifest does; a deployment that
+does so needs a metrics port of its own first, as the control API has.
+
 ## What CI runs
 
 Each command below is the one a workflow job runs, from the directory shown.

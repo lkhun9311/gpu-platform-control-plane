@@ -65,6 +65,10 @@ OUTSIDE_READS = {
     "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/RequestEvidenceTest.java": [
         "config/incident-logs/collector-config.yaml",
     ],
+    "services/control-api/src/test/kotlin/io/github/lkhun9311/gpuaas/controlapi/MetricsScrapeTest.kt": [
+        "config/prometheus/control_api_monitor.yaml",
+        "config/prometheus/kustomization.yaml",
+    ],
     "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/release/EngineCommandLineTest.java": [
         "internal/controller/testdata/**",
         "internal/controller/inference_engine.go",

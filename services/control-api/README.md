@@ -28,6 +28,7 @@ The control API writes that Secret; the gateway change is only a second lookup f
   An older version never overwrites a newer one, so a slow writer cannot bring a revoked key back.
 - Plaintext entries an operator added by hand are carried over untouched.
 - It publishes right after each change and again every `resync` (15s), so a failed write is repaired by the next pass.
+  That timer has a thread of its own, so a usage pull that waits on a gateway does not hold it up.
   A pass that cannot read the database writes nothing, so a database outage leaves the last snapshot in place.
 
 Why a Secret rather than the gateway pulling a versioned snapshot over HTTP: the gateway already watches this Secret,
@@ -118,7 +119,7 @@ An administrator can decide to close it as it is:
 ```
 
 - `from` and `to` are the invoice's own window; a decision for another window is not used for it.
-  A bound finer than a microsecond is refused with 400, because the database would round it to another window.
+  Its bounds follow the rule in "Windows" below.
 - `adjustment` is what the invoice adds and is never negative; `0` accepts the usage as it was recorded.
   It is money and not tokens, because a gap does not say which model was used, and billing prices by model.
 - A decision is never changed or taken back, by the database's own rule, so of two callers the second gets a 409.
@@ -184,6 +185,30 @@ Every decision is made in `security/Access.java` on the resolved caller, whichev
 
 `openapi.json` is the served spec; `OpenApiSpecTest` fails when they differ (`./gradlew test -DupdateOpenApi=true`
 rewrites it).
+
+## Windows
+
+Every usage window is made by `UsageWindow`, so REST and gRPC refuse the same ones: an empty or inverted window, one longer
+than 31 days, and one with a bound finer than a microsecond.
+PostgreSQL rounds a time to the microsecond, so a window that starts 100 ns after a row would otherwise count that row.
+A bound the service makes itself, for an end left out, is cut to the microsecond and never refused.
+The position a stream resumes `after` follows the same rule.
+
+## Metrics
+
+`GET /actuator/prometheus` on the management port (`CONTROL_API_MANAGEMENT_PORT`, 8081) gives the service's meters: the HTTP
+requests by route and status, the JVM, the connection pool and the timers.
+`config/prometheus/control_api_monitor.yaml` scrapes it through the Service `control-api-metrics`, and the Service callers
+use does not name that port.
+
+- The port answers health and metrics without a credential, as the gateway's metrics port does, and serves no other endpoint
+  of the actuator and nothing of the API.
+- On the REST port there are no metrics, and `/livez` and `/readyz` are the probes; `/actuator/health` is on the management
+  port only.
+- Set to the REST port, the management port gives the metrics to nobody.
+- The gRPC calls are not in these series, and no dashboard or alert reads them yet.
+- `MetricsScrapeTest` holds the monitor, the Service, the Pod and the port to each other; no cluster has scraped this yet.
+- No NetworkPolicy of this repository selects this Pod, so none keeps Prometheus out; one that is added must admit it to 8081.
 
 ## Tracing
 
@@ -452,10 +477,10 @@ Each command below is the one a workflow job runs, from the directory shown.
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-646 tests: `TenantAnswersTest` (8, which fields each role gets of every route a tenant reaches), `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `TenantComputeTest` (23, the training jobs, queue and GPU quota a tenant reads, that nothing meant for the platform is in them, and a cluster that does not answer), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (12, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (65), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
-fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
+656 tests: `TenantAnswersTest` (8, which fields each role gets of every route a tenant reaches), `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `TenantComputeTest` (23, the training jobs, queue and GPU quota a tenant reads, that nothing meant for the platform is in them, and a cluster that does not answer), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (12, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (65), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `KeySnapshotScheduleTest` (1, the resync beside a usage pull that does not come back), `MetricsPortTest` (3, what each port answers to a scrape), `MetricsOnOnePortTest` (1), `MetricsScrapeTest` (2, the ServiceMonitor against the deployed Service), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (21), `GrpcErrorsTest` (2),
 `GrpcTokenTest` (21, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
 issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (11,
 the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (51, fabric8

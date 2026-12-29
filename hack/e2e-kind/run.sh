@@ -342,8 +342,8 @@ else
   forward "$CNS" svc/control-api 8080 || die "control API port-forward"
   API=$FWD_URL
 fi
-for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
-curl -sf "$API/actuator/health/readiness" >/dev/null || die "control API not ready"
+for _ in $(seq 1 60); do curl -sf "$API/readyz" >/dev/null && break; sleep 2; done
+curl -sf "$API/readyz" >/dev/null || die "control API not ready"
 done_step
 
 step tenant-and-key

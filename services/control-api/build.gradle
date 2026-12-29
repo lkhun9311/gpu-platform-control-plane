@@ -82,6 +82,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-jdbc'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    // Serves the service's meters as /actuator/prometheus on the management port.
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
     implementation 'org.flywaydb:flyway-core'
     implementation 'org.flywaydb:flyway-database-postgresql'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:2.8.13'
@@ -145,6 +147,10 @@ tasks.named('test') {
     inputs.files(fileTree('../../internal/controller/testdata'))
     // RequestEvidenceTest reads the collector's configuration for the fields the request log keeps.
     inputs.file('../../config/incident-logs/collector-config.yaml')
+    // MetricsScrapeTest holds the ServiceMonitor to the Service and the Pod of this service's manifest.
+    inputs.file('../../config/prometheus/control_api_monitor.yaml')
+    inputs.file('../../config/prometheus/kustomization.yaml')
+    inputs.file('deploy/kind.yaml')
     testLogging {
         events 'failed'
         exceptionFormat 'full'
