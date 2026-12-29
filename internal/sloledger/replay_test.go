@@ -217,6 +217,12 @@ func TestRecordsTheReplayCannotPlaceAreRefused(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
+	// A part of a millisecond is lost where the evaluations are timed and kept where the samples are, so the two would drift apart.
+	for _, step := range []time.Duration{1500 * time.Microsecond, time.Minute + time.Nanosecond} {
+		if _, err := BuildSeries([]Process{p.process()}, ReplayConfig{Namespace: "gw", Step: step}); err == nil {
+			t.Errorf("a step of %v was accepted", step)
+		}
+	}
 	if _, err := BuildSeries([]Process{p.process()}, ReplayConfig{Namespace: "gw"}); err == nil {
 		t.Error("no step: no error")
 	}

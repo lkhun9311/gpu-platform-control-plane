@@ -252,20 +252,25 @@ func join(c *ClientRow, hs []handling) ([3]Verdict, string) {
 	case len(hs) > 1:
 		return unknown, WhySeveral
 	}
-	if len(hs) == 0 || hs[0].done == nil {
-		if view.undecided {
-			return unknown, WhyClientUndecided
-		}
-		v := [3]Verdict{view.completion, Unknown, Unknown}
-		if view.refusedStatus {
-			v[FirstContent], v[Gap] = Excluded, Excluded
-		}
-		return v, WhyClientOnly
+	g, why := unknown, ""
+	if len(hs) == 1 && hs[0].done != nil {
+		g, why = gatewayVerdicts(hs[0].done)
 	}
-	g, why := gatewayVerdicts(hs[0].done)
+	// A done line that says nothing is a missing gateway end like any other, so it must not silence a client that saw the loss.
+	if why != WhyGatewayOnly {
+		switch {
+		case !view.undecided:
+			v := [3]Verdict{view.completion, Unknown, Unknown}
+			if view.refusedStatus {
+				v[FirstContent], v[Gap] = Excluded, Excluded
+			}
+			return v, WhyClientOnly
+		case why != "":
+			return unknown, why
+		}
+		return unknown, WhyClientUndecided
+	}
 	switch {
-	case why != WhyGatewayOnly:
-		return unknown, why
 	case view.undecided:
 		return g, WhyGatewayDecided
 	case g[Completion] != view.completion:
@@ -316,7 +321,8 @@ var allUnknown = [3]Verdict{Unknown, Unknown, Unknown}
 // addClient puts the client's requests in the ledger, each joined with the gateway's handlings under its id.
 //
 // It returns the ids it used, and demote: whether a gateway handling without a client row may still have one that cannot be found.
-func (res *Result) addClient(client *ClientRecords, byID map[string][]handling) (paired map[string]bool, demote bool) {
+// It also returns whether the list is whole: it has rows, and no fewer than its meta counts.
+func (res *Result) addClient(client *ClientRecords, byID map[string][]handling) (paired map[string]bool, demote, whole bool) {
 	paired = map[string]bool{}
 	rows, conflicts := bySlot(client.Rows)
 	for range conflicts {
@@ -368,7 +374,9 @@ func (res *Result) addClient(client *ClientRecords, byID map[string][]handling) 
 	case client.Truncated:
 		res.Missing = append(res.Missing, "the client file is truncated and no meta file says how many rows it had")
 	}
-	return paired, demote
+	// A list with no row, or with rows the meta counts and the file does not hold, names fewer requests than were sent.
+	whole = len(rows) > 0 && (client.Written < 0 || client.Written == held) && !client.Truncated
+	return paired, demote, whole
 }
 
 // Score joins the records and counts them.
@@ -376,9 +384,9 @@ func (res *Result) addClient(client *ClientRecords, byID map[string][]handling) 
 func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 	res := &Result{Why: map[string]int{}, Outside: map[string]int{}}
 	byID, order := handlingsByID(gw, res)
-	paired, demote := map[string]bool{}, false
+	paired, demote, whole := map[string]bool{}, false, false
 	if client != nil {
-		paired, demote = res.addClient(client, byID)
+		paired, demote, whole = res.addClient(client, byID)
 	}
 	gatewayOnly := 0
 	for _, id := range order {
@@ -402,7 +410,8 @@ func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 	}
 	// With the client's whole list the population is that list, and a torn gateway file only leaves some of it to the client's word.
 	// Without it, or with handlings of other callers in the file, nothing says how many requests the missing end held.
-	if gw != nil && gw.Truncated && (client == nil || gatewayOnly > 0) {
+	// A list that is not whole cannot say whose requests the lost end held either.
+	if gw != nil && gw.Truncated && (!whole || gatewayOnly > 0) {
 		res.Missing = append(res.Missing, "a gateway file is truncated and no client list bounds what it lost")
 	}
 	sort.Strings(res.Models)

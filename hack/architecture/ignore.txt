@@ -69,6 +69,7 @@ go:cmd/platformctl	a command line reader of the ledgers
 go:cmd/queuelabrun	drives the queue studies
 go:cmd/queueload	a load generator of the queue studies
 go:cmd/reclaimoracle	searches small clusters for reclaims that break the rules of Kueue
+go:cmd/sloledger	scores recorded requests against the stream objectives after the fact, run by hand and on no path of a request
 go:cmd/strandedrun	drives the stranded GPU study
 go:cmd/workloadrunctl	runs the drawn WorkloadRun controller alone, for one evidence run
 go:internal/bench	scores the studies
@@ -95,6 +96,7 @@ go:internal/gateway/retire.go	renews pooled connections when a backend leaves th
 go:internal/incident	a command line reader of the logs, the usage ledger and the invoices, run by hand after an incident
 go:internal/ledger	the operations ledger, projected once by hand
 go:internal/queuelab	scores the queue studies
+go:internal/sloledger	the arithmetic of that scorer; nothing drawn reads its budget state yet
 k8s:config/webhook-component/manager_webhook_volume_patch.yaml#Deployment/controller-manager	a patch of the drawn operator
 tf:bootstrap/aws_ecr_lifecycle_policy	identity and data protection, drawn on its own later
 tf:bootstrap/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later

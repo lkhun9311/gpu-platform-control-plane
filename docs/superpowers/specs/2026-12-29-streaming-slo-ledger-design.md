@@ -45,6 +45,7 @@ Request handling does not change.
 `streamOutcome` is always written, as `none` for a request counted under no stream outcome, so a done line without it is known to come from a gateway that could not say.
 A record without the fields is not guessed at: it counts as no gateway end, so its request is unknown unless a client row saw how it ended.
 A done line that no gateway writes, with a time that runs backwards or an answer complete under a status that is not 2xx, is believed in nothing.
+Such a line, an outcome the gateway could not see and an outcome name this reader does not know all count as no gateway end as well: a client row that saw how the request ended still decides its completion.
 
 **The join.** The key is the request ID, and no time of one clock is ever subtracted from a time of the other.
 
@@ -71,6 +72,7 @@ One request can then be counted as two unknowns, which only widens the answer.
 
 **Missing evidence.** A last line without its newline is dropped and the file is marked truncated.
 A truncated gateway file with no client rows gives NO RESULT, because nothing says how many requests are missing.
+So does one beside a client list that is empty or has rows missing, because such a list cannot say whose requests the lost end held.
 A client file shorter than its meta's `rows_written` adds the difference as unknown requests, and a truncated client file without a meta gives NO RESULT.
 A line that is not JSON anywhere else is an error and nothing is reported.
 
@@ -79,6 +81,7 @@ The verdict is MET when the upper bound is within the budget, MISSED when the lo
 Refused and excluded requests are printed beside every objective.
 
 **Replay.** The same done lines become the counter series the gateway would have exported, one series per gateway process, sampled on a fixed step.
+The step is a whole number of milliseconds, as Prometheus times its evaluations, and any other is refused.
 The rules' arithmetic, `rate` and `increase` with Prometheus' extrapolation and counter resets, the ratio, the bar and the count of five, is evaluated at each step, and the first firing and the recovery of each of the four burn alerts are printed.
 The three alerts on missing series are not replayed, because a record says nothing about a scrape.
 It replays one clock only.

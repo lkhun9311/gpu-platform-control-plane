@@ -78,7 +78,7 @@ var stories = []story{
 		want: [4]Verdict{G, E, E, G}, why: WhyGatewayDecided},
 	{name: "a 404 the caller caused", client: "http_other", cStatus: 404, gw: "caller_error", want: [4]Verdict{E, E, E, E}, why: WhyGatewayDecided},
 	{name: "a 404 an engine caused", client: "http_other", cStatus: 404, gw: "failed", want: [4]Verdict{B, E, E, B}, why: WhyGatewayDecided},
-	{name: "a compressed answer", client: "completed", cDone: true, cStatus: 200, gw: "unknown", want: [4]Verdict{U, U, U, U}, why: WhyOpaque},
+	{name: "a compressed answer", client: "completed", cDone: true, cStatus: 200, gw: "unknown", want: [4]Verdict{G, U, U, U}, why: WhyClientOnly},
 	{name: "the records disagree", client: "completed", cDone: true, cStatus: 200, gw: "cut_after_content", waitMs: 300,
 		want: [4]Verdict{U, U, U, U}, why: WhyDisagree},
 	{name: "the client lost an answer the gateway delivered", client: "transport", gw: "complete", waitMs: 300,
@@ -377,6 +377,20 @@ func TestMissingAndDamagedEvidence(t *testing.T) {
 			t.Fatalf("got %+v missing %v, want two good, the second by the client's word alone", res.Requests, res.Missing)
 		}
 	})
+	t.Run("a torn gateway file beside a client list with rows missing bounds nothing", func(t *testing.T) {
+		// Every handling still in the file is paired, and the list does not say whose requests the lost end held.
+		res := scoreText(t, gw[:len(gw)-40], cl, 3, true, true)
+		if b := res.Budget(); len(res.Missing) != 1 || b.Objectives[Completion].Result != NoResult || b.State != StateUnknown {
+			t.Fatalf("missing %v and completion %s, want NO RESULT", res.Missing, b.Objectives[Completion].Result)
+		}
+	})
+	t.Run("a torn gateway file beside an empty client list bounds nothing", func(t *testing.T) {
+		torn := strings.SplitAfter(gw, "\n")[0]
+		res := scoreText(t, torn[:len(torn)-40], "", 0, true, true)
+		if len(res.Missing) != 1 || res.Budget().State != StateUnknown {
+			t.Fatalf("missing %v, want the torn file named as missing evidence", res.Missing)
+		}
+	})
 	t.Run("a torn gateway file alone bounds nothing", func(t *testing.T) {
 		res := scoreText(t, gw[:len(gw)-40], "", -1, true, false)
 		b := res.Budget()
@@ -442,6 +456,41 @@ func TestRecordsThatCannotBeRead(t *testing.T) {
 	res := scoreText(t, old, "", -1, true, false)
 	if len(res.Requests) != 1 || res.Requests[0].Why != WhyOldRecord || res.Counts[Completion].Unknown != 1 {
 		t.Fatalf("got %+v, want a record of a gateway older than the stream fields kept as one unknown request", res.Requests)
+	}
+
+	// A record that cannot say how the request ended is a missing gateway end, and a client that saw the loss still establishes it.
+	for name, gateway := range map[string]string{
+		"arrive and done of an old gateway":    old,
+		"a done line alone without an outcome": strings.SplitAfter(old, "\n")[1],
+		"a new arrive and a done without one":  `{"ev":"arrive","requestId":"a","tenant":"t","arrivedUnixNanos":5,"stream":true}` + "\n" + strings.SplitAfter(old, "\n")[1],
+	} {
+		for row, want := range map[string][4]Verdict{
+			`{"step":0,"seq":1,"status":200,"outcome":"stream_cut","done":false,"attempts":1,"request_id":"a"}`: {B, U, U, B},
+			`{"step":0,"seq":1,"status":503,"outcome":"http_5xx","done":false,"attempts":1,"request_id":"a"}`:   {B, E, E, B},
+		} {
+			res = scoreText(t, gateway, row+"\n", 1, true, true)
+			if len(res.Requests) != 1 || res.Requests[0].V != want || res.Requests[0].Why != WhyClientOnly {
+				t.Errorf("%s with %s: got %+v, want %v by the client's word", name, row, res.Requests, want)
+			}
+		}
+	}
+
+	// So is a done line that says nothing a reader can use: one that contradicts itself, an outcome the gateway could not see, a name not known here.
+	cut := &set{}
+	cut.add(stories[1])
+	for name, edit := range map[string][2]string{
+		"a record that contradicts itself":     {`"streamEndedUnixNanos":`, `"streamEndedUnixNanos":99`},
+		"an outcome the gateway could not see": {`"streamOutcome":"cut_after_content"`, `"streamOutcome":"unknown"`},
+		"an outcome this reader does not know": {`"streamOutcome":"cut_after_content"`, `"streamOutcome":"a_later_name"`},
+	} {
+		silent := strings.Replace(cut.gateway[1], edit[0], edit[1], 1)
+		if silent == cut.gateway[1] {
+			t.Fatalf("%s: the edit changed nothing", name)
+		}
+		res = scoreText(t, cut.gateway[0]+"\n"+silent+"\n", text(cut.client), 1, true, true)
+		if len(res.Requests) != 1 || res.Requests[0].V != [4]Verdict{B, U, U, B} || res.Requests[0].Why != WhyClientOnly {
+			t.Errorf("%s: got %+v, want the cut the client saw", name, res.Requests)
+		}
 	}
 
 	// The same gateway killed with the request in flight: only the arrive line, and it does not say whether a stream was asked for.

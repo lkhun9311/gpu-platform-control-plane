@@ -120,8 +120,9 @@ func increments(p Process) (incs []increment, begins map[group]int64, last int64
 // Every series of a tenant and model begins at zero on the first step after that pair's first stream entered, because the gateway creates them all then.
 // Each process is sampled once more after its last record; a process that was killed may not have been.
 func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
-	if cfg.Step < time.Millisecond {
-		return nil, errors.New("replay: the step must be at least a millisecond")
+	// Prometheus times evaluations in whole milliseconds, and a part of one would be kept by the samples and lost by the evaluations.
+	if cfg.Step < time.Millisecond || cfg.Step%time.Millisecond != 0 {
+		return nil, errors.New("replay: the step must be a whole number of milliseconds, and at least one")
 	}
 	step := cfg.Step.Nanoseconds()
 	byKey := map[string]*Series{}
