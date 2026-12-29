@@ -781,9 +781,12 @@ workflow-checks: actionlint ## Lint the workflows, and run the checks that read 
 
 # The recipe is one line and its comments are up here, so that a dry run prints one line the shard check can tell from a check's commands.
 # The lookup refuses an unknown name, and make is never started without targets, where it would build the default goal.
+# The name is read from the command line only, as SHARD is.
+# make also exports it to every recipe, and a recipe that started this target again would otherwise run the same shard inside itself.
+INFRA_SHARD_NAME := $(if $(filter command line,$(origin INFRA_SHARD)),$(INFRA_SHARD))
 .PHONY: infra-shard
 infra-shard: ## Run the share of infra-validate that hack/infra-shards.tsv gives to the shard named by INFRA_SHARD.
-	@args=$$(python3 hack/infra-shards.py targets "$(INFRA_SHARD)") && [ -n "$$args" ] && $(MAKE) --no-print-directory $$args
+	@args=$$(python3 hack/infra-shards.py targets "$(INFRA_SHARD_NAME)") && [ -n "$$args" ] && $(MAKE) --no-print-directory $$args
 
 .PHONY: docs-check
 docs-check: ## Check that every name the published docs put in backticks and every path they link to exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.

@@ -9,8 +9,13 @@
 # a runner that drops or repeats a script, a leg missing from the workflow, and a new check nobody gave to a shard.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
-# make runs this, and the make calls below must not inherit its flags: with the shard's own INFRA_SHARD they would run the shard again.
-unset MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES
+# The static shard runs this, and one case below starts make infra-shard.
+# If that make were given the shard's own name, it would run the static shard, and this file, again without end.
+# make hands a command-line variable down twice, in its flags and in the environment, so both are cleared, and a second
+# start of this file inside the first one stops here.
+[[ -z "${INFRA_SHARDS_CHECK:-}" ]] || { echo "FAIL: check-infra-shards.sh was started by itself"; exit 1; }
+export INFRA_SHARDS_CHECK=1
+unset MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES INFRA_SHARD SHARD LIST
 fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
@@ -109,6 +114,9 @@ out=$(make --no-print-directory infra-shard INFRA_SHARD=no-such-shard 2>&1); rc=
 [[ $rc != 0 ]] && grep -q "no shard named 'no-such-shard'" <<<"$out" && ok "an unknown shard is refused" || bad "an unknown shard: exit $rc: $out"
 out=$(make --no-print-directory infra-shard 2>&1); rc=$?
 [[ $rc != 0 ]] && grep -q "no shard named ''" <<<"$out" && ok "a shard run without a name is refused" || bad "no shard name: exit $rc: $out"
+# The name is read from the command line only, so a name left in the environment starts nothing.
+out=$(INFRA_SHARD=no-such-shard make --no-print-directory infra-shard 2>&1); rc=$?
+[[ $rc != 0 ]] && grep -q "no shard named ''" <<<"$out" && ok "a shard name in the environment is not used" || bad "a shard name in the environment: exit $rc: $out"
 
 # The runner itself, on stand-in scripts: it must run every script of its share, time each, and fail when any failed.
 mkdir -p "$W/run"

@@ -159,7 +159,7 @@ def targets(name, root):
 
 def make(root, *args):
     """What make prints for args, as lines, with the make that called this script taken out of the environment."""
-    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
+    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "INFRA_SHARD", "SHARD", "LIST")}
     p = subprocess.run(["make", "--no-print-directory", *args], cwd=root, env=env, text=True, capture_output=True)
     if p.returncode != 0:
         die(f"make {' '.join(args)} exited {p.returncode}: {p.stderr.strip()[-400:]}", 1)
