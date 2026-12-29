@@ -237,8 +237,15 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if gpuDecision != nil {
 		requeue, err := r.recordGPUFault(ctx, &nh, *gpuDecision, &node)
 		if err != nil {
+			// The taint may be on the node already, so a new latch that may not have reached the NodeHealth is kept
+			// for the retry.
+			// Keeping one that did reach it changes nothing, because the annotation is read first.
+			if gpuDecision.newLatch {
+				r.GPUFault.remember(nh.Name, *gpuDecision)
+			}
 			return ctrl.Result{}, err
 		}
+		r.GPUFault.forget(nh.Name)
 		result.RequeueAfter = requeue
 	}
 

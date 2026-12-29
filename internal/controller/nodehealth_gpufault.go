@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -123,6 +124,43 @@ type GPUFaultConfig struct {
 	Events chan event.GenericEvent
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+
+	// unwritten holds, by NodeHealth name, each latch that was decided and whose write to the NodeHealth failed.
+	mu        sync.Mutex
+	unwritten map[string]unwrittenLatch
+}
+
+// unwrittenLatch is a latch the node was tainted for and the NodeHealth does not carry yet.
+type unwrittenLatch struct {
+	latch      string
+	observedAt time.Time
+}
+
+// remember keeps a latch whose write failed, so the next reconcile still judges its reading against it.
+// The taint is on the node by then, and a reading that no longer showed the fault would otherwise be judged with no
+// latch at all and take the taint off a card that was never read clean.
+// It lasts as long as the operator process: a restart before the retry is not covered.
+func (c *GPUFaultConfig) remember(name string, d gpuFaultDecision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.unwritten == nil {
+		c.unwritten = map[string]unwrittenLatch{}
+	}
+	c.unwritten[name] = unwrittenLatch{latch: d.latch, observedAt: d.observedAt}
+}
+
+// forget drops what remember kept, once the NodeHealth carries the decision.
+func (c *GPUFaultConfig) forget(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.unwritten, name)
+}
+
+func (c *GPUFaultConfig) remembered(name string) (unwrittenLatch, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u, ok := c.unwritten[name]
+	return u, ok
 }
 
 func (c *GPUFaultConfig) now() time.Time {
@@ -325,9 +363,21 @@ func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 // decideGPUFaultFor reads the inputs of decideGPUFault off the NodeHealth and the store.
 func (r *NodeHealthReconciler) decideGPUFaultFor(nh *platformv1.NodeHealth) gpuFaultDecision {
 	obs, ok := r.GPUFault.Store.Get(nh.Spec.NodeName)
-	return decideGPUFault(obs, ok, r.GPUFault.now(), r.GPUFault.StaleAfter,
-		nh.Annotations[annGPUFaultFingerprint], nh.Annotations[annGPUFaultAcknowledged],
+	latched := nh.Annotations[annGPUFaultFingerprint]
+	// A latch whose write failed is the latch all the same: the node was tainted for it.
+	pending, unwritten := r.GPUFault.remembered(nh.Name)
+	unwritten = unwritten && latched == ""
+	if unwritten {
+		latched = pending.latch
+	}
+	d := decideGPUFault(obs, ok, r.GPUFault.now(), r.GPUFault.StaleAfter,
+		latched, nh.Annotations[annGPUFaultAcknowledged],
 		meta.FindStatusCondition(nh.Status.Conditions, conditionGPUHealthy))
+	if unwritten && d.latch == latched && !d.newLatch {
+		// Still held and still not on the NodeHealth, so it is written now, with the time it was first read.
+		d.newLatch, d.observedAt = true, pending.observedAt
+	}
+	return d
 }
 
 // applyGPUFaultToNode changes the node's taints as decided and reports whether they changed.
