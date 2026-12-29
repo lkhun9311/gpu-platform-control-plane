@@ -8,7 +8,7 @@
 # It uses the session's die, log, ok, bad and kc, its lease and kill switch, and the STUDY=e2e functions that clear Argo CD's
 # copies and account for the volumes.
 #
-#   STUDIES_CONFIRM   2xt3.large: SESSION_CONFIRM says that money may be spent, and this says on what
+#   STUDIES_CONFIRM   2xt3.large-ondemand or 2xt3.large-spot: SESSION_CONFIRM says that money may be spent, and this says on what
 #   STUDIES_COST_CAP  lowers the registered ceiling of the session's bounded cost, and never raises it
 #
 # The studies run in the order of STUDIES_BUILT, and each is three functions:
@@ -24,7 +24,11 @@
 STUDIES_BUILT=(1145)
 STUDIES_LATER=(1136 1132 1150)
 
-# The control plane, two t3.large and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
+# STUDIES_CONFIRM names how the nodes are bought.
+# With Spot nothing is built when an hour of one costs more than its On-Demand price of $0.104 in any zone.
+# Either kind can lose a node, and Spot does so more often, so the runner records the nodes at both ends of a cell and a cell whose nodes changed is no result.
+STUDIES_MAX_SPOT=0.104
+# The control plane, two t3.large at that ceiling and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
 STUDIES_CLUSTER_HOUR=0.367
 # The NAT gateway's public address, two 20 GB node disks, and claims of 43 GB counted for the whole session, at $0.0912 a
 # GB-month of 730 hours: 0.005 + 0.005 + 0.0054.
@@ -92,8 +96,11 @@ studies_gates() {
   why="$(studies_settings)" || die "STUDY=kindstudies: $why"
   # Called again in this shell, because the substitution above kept what it set.
   studies_settings
-  [[ "${STUDIES_CONFIRM:-}" == "${STUDIES_NODES}x$STUDIES_TYPE" ]] ||
-    die "STUDY=kindstudies needs STUDIES_CONFIRM=${STUDIES_NODES}x$STUDIES_TYPE, which names the two nodes it pays for; it is '${STUDIES_CONFIRM:-}'"
+  case "${STUDIES_CONFIRM:-}" in
+    "${STUDIES_NODES}x$STUDIES_TYPE-ondemand") STUDIES_CAPACITY=ON_DEMAND ;;
+    "${STUDIES_NODES}x$STUDIES_TYPE-spot") STUDIES_CAPACITY=SPOT ;;
+    *) die "STUDY=kindstudies needs STUDIES_CONFIRM=${STUDIES_NODES}x$STUDIES_TYPE-ondemand or -spot, which names the two nodes it pays for; it is '${STUDIES_CONFIRM:-}'" ;;
+  esac
   [[ -z "${STUDIES:-}" ]] ||
     die "STUDY=kindstudies runs ${STUDIES_BUILT[*]} and reads no STUDIES; ${STUDIES_LATER[*]} are not built, and each needs a kind result on dev first"
   [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=kindstudies buys no GPU and clears what Argo CD deployed; it does not combine with SERVE or TRAIN"
@@ -107,7 +114,7 @@ studies_gates() {
   total="$(studies_cost $((TTL_MINUTES + KILL_DESTROY_MINUTES)))"
   studies_below "$total" "$STUDIES_COST_CAP" ||
     die "STUDY=kindstudies: every deadline reached costs \$$total, above the cap of \$$STUDIES_COST_CAP; lower TTL_MINUTES"
-  log "STUDY=kindstudies: ${STUDIES_BUILT[*]} on $STUDIES_NODES x $STUDIES_TYPE and no GPU; bounded cost \$$(printf '%.4f' "$total"), cap \$$STUDIES_COST_CAP"
+  log "STUDY=kindstudies: ${STUDIES_BUILT[*]} on $STUDIES_NODES x $STUDIES_TYPE ($STUDIES_CAPACITY) and no GPU; bounded cost \$$(printf '%.4f' "$total"), cap \$$STUDIES_COST_CAP"
   for t in python3 git timeout gh java docker jq openssl make; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=kindstudies needs $t"
   done
@@ -128,9 +135,15 @@ studies_gates() {
   for r in "${E2E_REPOS[@]}"; do
     grep -qw -- "$r" <<<"$repos" || die "STUDY=kindstudies: ECR repository $r is missing"
   done
+  if [[ "$STUDIES_CAPACITY" == SPOT ]]; then
+    # shellcheck source=hack/lib/train-session.sh
+    . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
+    why="$(train_spot_price_gate "$REGION" "$STUDIES_TYPE" "$STUDIES_MAX_SPOT")" || die "STUDY=kindstudies: $why"
+    log "$why"
+  fi
   # The two nodes are in one zone (infra/aws/cluster/eks.tf), so a volume can follow a Pod from one to the other.
   # Passed to every apply and destroy of the cluster root, the watchdog's included.
-  TF_TRAIN_VARS="-var=cpu_node_count=$STUDIES_NODES -var=node_instance_type=$STUDIES_TYPE"
+  TF_TRAIN_VARS="-var=cpu_node_count=$STUDIES_NODES -var=node_instance_type=$STUDIES_TYPE -var=cpu_capacity_type=$STUDIES_CAPACITY"
   log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
 }
 

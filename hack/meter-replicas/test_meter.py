@@ -475,6 +475,7 @@ def on_eks(name):
         for r in c.fault[part]:
             r |= {"node": "n1", "volume": "v-" + r["claim"]}
     c.clock = {"open": [-0.2, 0.1], "close": [-0.1, 0.3]}
+    c.nodes = {end: [{"name": n, "uid": "u-" + n, "open": True, "ready_since": iso(BEGIN - 900)} for n in ("n1", "n2")] for end in ("open", "close")}
     c.watch = []
     if score.moves(name):
         new = next(r for r in c.fault["after"] if r["name"] == "gateway-1")
@@ -496,6 +497,8 @@ def save_on_eks(c, root):
     d = c.save(root)
     if c.clock is not None:
         Cell.write(d, "clock.json", json.dumps(c.clock))
+    for end, nodes in c.nodes.items():
+        Cell.write(d, f"nodes-{end}.json", json.dumps(nodes))
     Cell.write(d, "watch.ndjson", "".join(json.dumps(e) + "\n" for e in c.watch))
     # Every copied row of the tenant: this cell's, and what a test puts beside them.
     rows = [{k: r[k] for k in ("entry_id", "request_id")} for r in c.last["copy"]] + c.copied_elsewhere
@@ -559,10 +562,15 @@ class Eks(unittest.TestCase):
         got = self.judge(on_eks("move-2"))
         self.assertEqual(got["times"], {"ready_s": 18, "created_s": 2, "scheduled_s": 3, "started_s": 15, "detached_seen_s": 6.5, "attached_seen_s": 9.0, "reader_delay_s": 0.9})
 
-    def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
+    @staticmethod
+    def stayed_away():
         c = on_eks("move-1")
+        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": c.fault["before"], "deletion_asked": BEGIN + 1, "returned": False, "waited_s": 600, "last_look": BEGIN + 601, "other_ready": True, "only_volume_held": True}
+        return c
+
+    def test_a_replica_that_never_comes_back_fails_only_when_another_node_could_take_it(self):
+        c = self.stayed_away()
         before = c.fault["before"]
-        c.fault = {"target": "gateway-1", "closed": "n1", "begin": BEGIN, "before": before, "deletion_asked": BEGIN + 1, "returned": False, "waited_s": 600, "last_look": BEGIN + 601, "other_ready": True, "only_volume_held": True}
         # The reader saw the new Pod ready, so it did come back and went away again.
         got = self.judge(c)
         self.assertEqual(got["verdict"], "NO RESULT")
@@ -611,6 +619,35 @@ class Eks(unittest.TestCase):
                 got = self.judge(c)
                 self.assertEqual(got["verdict"], "NO RESULT")
                 self.assertIn(want, got["why"][0])
+
+    def test_a_node_that_came_or_went_leaves_the_cell_without_a_result(self):
+        def replaced(n):
+            n["close"][1] |= {"name": "n3", "uid": "u-n3"}
+        def same_name(n):
+            n["close"][1]["uid"] = "u-again"
+        def flapped(n):
+            n["close"][1]["ready_since"] = iso(BEGIN + 5)
+        def not_ready(n):
+            n["open"][1]["ready_since"] = n["close"][1]["ready_since"] = None
+        def closed(n):
+            n["open"][1]["open"] = n["close"][1]["open"] = False
+        def third(n):
+            for end in n.values():
+                end.append({"name": "n3", "uid": "u-n3", "open": True, "ready_since": iso(BEGIN - 900)})
+        changed, count = "a node was replaced", "not two nodes"
+        for change, want in ((replaced, changed), (same_name, changed), (flapped, changed), (not_ready, count), (closed, count), (third, count),
+                             (lambda n: n.pop("open"), "nodes-open.json"), (lambda n: n.pop("close"), "nodes-close.json")):
+            for back in (True, False):
+                with self.subTest(want=want, back=back):
+                    c = on_eks("move-1")
+                    # A replica that did not come back would refute the claim, and it does not when a node was taken away.
+                    if not back:
+                        c = self.stayed_away()
+                        c.watch = c.watch[:1]
+                    change(c.nodes)
+                    got = self.judge(c)
+                    self.assertEqual(got["verdict"], "NO RESULT")
+                    self.assertIn(want, got["why"][0])
 
     def test_clocks_that_may_be_apart_or_were_not_compared_are_no_result(self):
         for clock, want in ((None, "clock.json"), ({"open": [0, 0.1]}, "at the cell's close"), ({"open": [-0.1, 1.2], "close": [0, 0]}, "s from the cluster's"),
