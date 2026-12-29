@@ -29,7 +29,7 @@ def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-bac
     rows = []
     for i in range(800):
         sent = T0 + i * 0.05
-        bad = (sent < T0 + rollback_at and i % failed_every == 0) or (sent >= T0 + 25 and i < 500 + late_failures)
+        bad = (sent < T0 + rollback_at and i % failed_every == failed_every - 1) or (sent >= T0 + 25 and i < 500 + late_failures)
         rows.append({"sent": sent, "ended": sent + 0.01, "status": 503 if bad else 200, "said": "" if bad else "stable"})
     failed = sum(1 for r in rows if r["status"] == 503)
     plan = {"steps": [{"weight": 10, "observe": 1}, {"weight": 50, "observe": 1}, {"weight": 100, "observe": 1}]}
@@ -59,7 +59,7 @@ class CheckTest(unittest.TestCase):
     def test_a_larger_share_than_the_weight_allows_fails(self):
         name = "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process"
         self.assertIn(name, self.failed(self.judge("failing", failed_every=7)))
-        self.assertIn(name, self.failed(self.judge("failing", failed_every=100000, affected=0)))
+        self.assertIn(name, self.failed(self.judge("failing", failed_every=100000)))
 
     def test_a_rollback_after_two_failures_passes(self):
         out = self.judge("failing", rollback_at=2.0)
