@@ -16,6 +16,7 @@ import sys
 import time
 
 CHAT = "/v1/chat/completions"
+MODELS = "/v1/models"
 
 
 def chat(content, **extra):
@@ -27,8 +28,10 @@ WHOLE, CUT = "complete", "closed"
 # Each entry is a name, a JSON body, how the exchange must end and the number of content frames after which the server
 # is killed.
 # A capture whose exchange ends another way is refused, so a file's name never says more than its bytes.
-# Only chat completions are captured, because that is the one inference path the gateway serves.
+# Chat completions and the model list are captured, because those are the two engine answers the gateway reads.
+# The model list is asked for with a GET and no body.
 SCENARIOS = [
+    ("models", None, WHOLE, 0),
     ("chat-stream-usage", chat("Say something short.", **USAGE), WHOLE, 0),
     ("chat-stream-no-usage", chat("Say something short.", stream=True), WHOLE, 0),
     ("chat-json", chat("Say something short."), WHOLE, 0),
@@ -58,12 +61,15 @@ def body_complete(raw):
     return False
 
 
-def exchange(host, port, path, payload, kill_after, kill_cmd):
-    body = json.dumps(payload, separators=(",", ":")).encode()
-    request = (
-        f"POST {path} HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\n"
-        f"Content-Length: {len(body)}\r\n\r\n"
-    ).encode() + body
+def exchange(host, port, payload, kill_after, kill_cmd):
+    if payload is None:
+        request = f"GET {MODELS} HTTP/1.1\r\nHost: triton-wire\r\n\r\n".encode()
+    else:
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        request = (
+            f"POST {CHAT} HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\n\r\n"
+        ).encode() + body
     sock = socket.create_connection((host, port), timeout=30)
     start = time.monotonic()
     sock.sendall(request)
@@ -103,7 +109,7 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     for name, payload, want_end, kill_after in SCENARIOS:
-        rec = {"name": name, **exchange(args.host, args.port, CHAT, payload, kill_after, args.kill_cmd)}
+        rec = {"name": name, **exchange(args.host, args.port, payload, kill_after, args.kill_cmd)}
         if rec["end"] != want_end:
             raise SystemExit(f"{name}: the exchange ended {rec['end']}, and this scenario is {want_end}")
         with open(os.path.join(args.out, name + ".json"), "w", encoding="utf-8", newline="") as f:
