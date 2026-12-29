@@ -1,0 +1,36 @@
+{
+  "trivy_image": "aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa",
+  "scanned": [
+    {"name": "operator", "dockerfile": "Dockerfile", "context": ".",
+     "why": "The controller manager, which CI publishes."},
+    {"name": "gateway", "dockerfile": "Dockerfile.gateway", "context": ".",
+     "why": "The inference gateway, which CI publishes."},
+    {"name": "engine-proxy", "dockerfile": "Dockerfile.engine-proxy", "context": ".",
+     "why": "Runs beside every engine and holds its private key."},
+    {"name": "model-fetch", "dockerfile": "Dockerfile.model-fetch", "context": ".",
+     "why": "Runs in every engine Pod and holds a tenant's object store credential."},
+    {"name": "control-api", "dockerfile": "services/control-api/Dockerfile", "context": "services/control-api",
+     "gradle": "services/control-api",
+     "why": "Holds identity, API keys and the usage ledger."},
+    {"name": "billing", "dockerfile": "services/billing/Dockerfile", "context": "services/billing",
+     "gradle": "services/billing",
+     "why": "Rates usage into invoices."}
+  ],
+  "not_scanned": [
+    {"dockerfile": "Dockerfile.benchharness", "why": "A measurement tool and its stub backend, run in lab clusters only."},
+    {"dockerfile": "Dockerfile.gpu-simulator", "why": "Simulates GPUs on lab nodes that have none."},
+    {"dockerfile": "experiments/checkpoint-resume/Dockerfile", "why": "An experiment's workload."},
+    {"dockerfile": "experiments/cpu-ddp/Dockerfile", "why": "An experiment's workload."},
+    {"dockerfile": "experiments/distributed-restart/Dockerfile", "why": "An experiment's workload."},
+    {"dockerfile": "experiments/distributed-restart/Dockerfile.cuda", "why": "An experiment's workload."},
+    {"dockerfile": "experiments/mlops-lineage/Dockerfile", "why": "An experiment's workload."},
+    {"dockerfile": "experiments/multi-gpu-throughput/nccl-tests/Dockerfile", "why": "An experiment's workload."},
+    {"dockerfile": "experiments/slurm-lab/Dockerfile", "why": "An experiment's lab host."},
+    {"dockerfile": "hack/distributed-restart-kind-20261104T122732Z/trainer-context/Dockerfile", "why": "The archived build context of one recorded run."},
+    {"dockerfile": "hack/distributed-restart-kind-20261104T124600Z/trainer-context/Dockerfile", "why": "The archived build context of one recorded run."},
+    {"dockerfile": "hack/eks-serve/release-study/fake-vllm/Dockerfile", "why": "A stand-in engine for one study."},
+    {"dockerfile": "hack/serving-stub/Dockerfile", "why": "A stand-in engine for rehearsals."},
+    {"dockerfile": "hack/takeover-drill/Dockerfile", "why": "The operator with a failpoint compiled in, for one drill."},
+    {"dockerfile": "hack/test/slurm-ec2/Dockerfile", "why": "A test fixture."}
+  ]
+}

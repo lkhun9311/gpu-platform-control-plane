@@ -1,0 +1,83 @@
+name: JVM gates
+
+# The lint and the dependency scan of the two JVM services, beside the test workflows each service already has.
+# Both services run on a change to either, because billing compiles the control API's .proto and the two pin one gRPC line.
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - .github/workflows/jvm-gates.yml
+      - services/control-api/**
+      - services/billing/**
+      - hack/vuln-scan.py
+      - hack/vuln-scan/**
+  pull_request:
+    paths:
+      - .github/workflows/jvm-gates.yml
+      - services/control-api/**
+      - services/billing/**
+      - hack/vuln-scan.py
+      - hack/vuln-scan/**
+
+permissions: {}
+
+# A newer push to the same ref makes the older run's result moot, so it stops and frees the runner.
+concurrency:
+  group: jvm-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # detekt with a recorded baseline: the findings of the day the gate was added are listed, and only a new one fails.
+  kotlin-lint:
+    name: Kotlin lint (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [control-api, billing]
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Lint
+        working-directory: services/${{ matrix.service }}
+        run: ./gradlew detekt --console=plain
+
+  # The libraries inside the jar the image ships, scanned without building the image.
+  dependencies:
+    name: Dependency scan (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [control-api, billing]
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build the jar and scan its libraries
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: python3 -I hack/vuln-scan.py jar "services/$SERVICE"
