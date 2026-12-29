@@ -2,6 +2,8 @@ name: Control API
 
 # internal/usage writes the export this service reads, and GatewayExportContractTest reads its golden, so a change
 # there runs this suite too.
+# The engine's command line, its goldens and the served revision design are read by EngineCommandLineTest and
+# ServedEvidenceTest; build.gradle declares each as a test input, and hack/check-component-gates.py holds this list to it.
 on:
   push:
     paths:
@@ -9,12 +11,20 @@ on:
       - services/control-api/**
       - hack/check-control-api-test-count.py
       - internal/usage/**
+      - internal/controller/inference_engine.go
+      - internal/controller/testdata/**
+      - internal/engineargs/**
+      - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
   pull_request:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
       - hack/check-control-api-test-count.py
       - internal/usage/**
+      - internal/controller/inference_engine.go
+      - internal/controller/testdata/**
+      - internal/engineargs/**
+      - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
 
 permissions: {}
 

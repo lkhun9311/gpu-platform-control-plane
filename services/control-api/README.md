@@ -426,6 +426,26 @@ spec:
 - To replace the CA itself, first give clients a bundle with the old and the new CA and restart them, then change the
   issuer, and drop the old CA once the certificate it signed has been replaced.
 
+## What CI runs
+
+Each command below is the one a workflow job runs, from the directory shown.
+`hack/check-component-gates.py` fails when a job's command is missing from this list.
+
+| Gate | Directory | Command | Workflow |
+|---|---|---|---|
+| Tests | `services/control-api` | `./gradlew test --console=plain` | `control-api.yml` |
+| Stated test count | repository root | `python3 -I hack/check-control-api-test-count.py` | `control-api.yml` |
+| Kotlin lint | `services/control-api` | `./gradlew detekt --console=plain` | `jvm-gates.yml` |
+| Library scan | repository root | `python3 -I hack/vuln-scan.py jar services/control-api` | `jvm-gates.yml` |
+| Image scan | repository root | `python3 -I hack/vuln-scan.py image control-api` | `image-scan.yml` |
+
+- The lint is detekt with `detekt-baseline.xml`: the findings of the day the gate was added are listed there, and only a new one fails.
+  `./gradlew detektBaseline` rewrites the list; a change to it is reviewed like code.
+  `detekt.yml` holds the rules changed from detekt's defaults.
+- The two scans fail on a HIGH or CRITICAL finding that has a fixed version, in the jar's libraries and in the image's packages.
+  `hack/vuln-scan/trivyignore.yaml` lists what is accepted for now, each with its reason and the day that ends.
+- CodeQL analyses the Java and Kotlin of this service from a build of its own (`codeql.yml`).
+
 ## Tests
 
 ```

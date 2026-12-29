@@ -96,6 +96,26 @@ the invoice names another.
 `--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
 run; the manifest's comment has the kubectl command.
 
+## What CI runs
+
+Each command below is the one a workflow job runs, from the directory shown.
+`hack/check-component-gates.py` fails when a job's command is missing from this list.
+
+| Gate | Directory | Command | Workflow |
+|---|---|---|---|
+| Tests | `services/billing` | `./gradlew test --console=plain` | `billing.yml` |
+| Stated test count | repository root | `python3 -I hack/check-control-api-test-count.py services/billing/README.md services/billing/build/test-results/test` | `billing.yml` |
+| Kotlin lint | `services/billing` | `./gradlew detekt --console=plain` | `jvm-gates.yml` |
+| Library scan | repository root | `python3 -I hack/vuln-scan.py jar services/billing` | `jvm-gates.yml` |
+| Image scan | repository root | `python3 -I hack/vuln-scan.py image billing` | `image-scan.yml` |
+
+- The lint is detekt with `detekt-baseline.xml`: the findings of the day the gate was added are listed there, and only a new one fails.
+  `./gradlew detektBaseline` rewrites the list; a change to it is reviewed like code.
+  `detekt.yml` holds the rules changed from detekt's defaults.
+- The two scans fail on a HIGH or CRITICAL finding that has a fixed version, in the jar's libraries and in the image's packages.
+  `hack/vuln-scan/trivyignore.yaml` lists what is accepted for now, each with its reason and the day that ends.
+- CodeQL analyses the Java and Kotlin of this service from a build of its own (`codeql.yml`).
+
 ## Tests
 
 81 tests: `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
