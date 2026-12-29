@@ -1,7 +1,8 @@
 # The studies that ran only on kind, repeated on EKS: registration
 
 Issue #1158, starting with the metering of three gateway replicas from #1145.
-Status: **registered, not run.** No cell has run on EKS.
+Status: **registered, and no cell has run on EKS.**
+One paid session on 2026-12-29 ended before the first cell; [the runs](#runs) say why.
 It was changed once on 2026-12-28, before any cell ran on EKS, after a code review; [the last section](#what-changed-before-any-run) says what and why.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
@@ -116,6 +117,56 @@ The least time to live is 296 minutes, which is the sum of every limit.
 With 40 minutes for a destroy by the watchdog, a session in which every limit is reached costs at most $2.50 by the prices in this repository, and the cap is $3.
 That figure counts the nodes at the On-Demand price, which is also the most the session accepts for Spot.
 Four prices are not known and are not in that figure: surplus CPU credits of the `t3` nodes, the control plane's logs, the encryption key and the image registry.
+
+## The rehearsal a paid run needs
+
+`hack/meter-replicas/rehearse-eks-path.sh` runs the study for free on a kind cluster, from the state in which a session hands its cluster over.
+The session refuses to build anything unless a committed record of it passed.
+
+| The record must | Why |
+|---|---|
+| be of the same source | the digest covers what the images are built from, what is applied and every script, so a later change needs a new rehearsal |
+| start from what Argo CD leaves now | the definitions and Kueue that stay on the cluster come from the `deploy` and `main` branches, which move without this commit changing |
+| be committed and as it was sealed | a record that was edited to say PASS does not count |
+
+The rehearsal reads the Applications from the `main` branch.
+What each one without a cascade finalizer deploys is applied as Argo CD's field manager, from the branch that it names.
+Then the session's own clearing code runs, and the study is started by the session's own call.
+
+What stands in for EKS:
+
+- Argo CD is not installed, and its Applications are objects of a stand-in definition.
+- The volumes are directories under one path that both workers mount, so a volume follows a Pod to the other node.
+- The storage check of the session is replaced by one claim that is written on one worker and read on the other.
+
+A pass says that the study runs from the handover and that every cell can be a result.
+It is not a result, and it says nothing about how long EBS takes.
+
+## Runs
+
+| # | Date | Commit | Nodes | Outcome |
+|---|---|---|---|---|
+| 1 | 2026-12-29 | `d7f58e8d4` | two On-Demand `t3.large` | **no result: no cell ran** |
+
+**Run 1 ended in the study's setup, 25 s after the study started.**
+The session's log gives the start as 12:30:58 UTC and the failure as 12:31:23 UTC.
+The study applies this commit's resource definitions server-side.
+Argo CD had applied the `deploy` branch's definitions before, and they stay on the cluster when its Applications are cleared.
+One of the six definitions differed between the two branches, so the apply ended in a conflict with Argo CD's field manager.
+The session then deleted what the study had made and destroyed the cluster.
+What the session cost was not measured for this document.
+
+No kind rehearsal had met this, because each had started on an empty cluster.
+Three things changed afterwards, and none of them is a prediction, a bound, a rule or the order of the cells:
+
+| Change | Why |
+|---|---|
+| The study takes the definitions over with a forced apply | this commit's definitions must win, because the operator is built for them |
+| The session's clearing also deletes Kueue's roles and bindings | they are in no namespace, and they would be the next conflict as soon as this commit's Kueue differs from the `main` branch's |
+| A paid session needs the rehearsal above | the state that broke run 1 is now where the free run starts |
+
+Only the definitions are forced.
+Kueue, the operator and the gateway are applied without a force, so an owner that the clearing missed still stops the run.
 
 ## The studies that follow
 
